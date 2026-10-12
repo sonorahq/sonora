@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Crossfade the end of one track into the next by setting a length under Settings → Playback.
+
 ## [0.51.1] - 2026-12-01
 
 ### Added

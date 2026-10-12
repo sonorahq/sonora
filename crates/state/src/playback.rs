@@ -63,8 +63,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::devices::collection_of;
 use crate::{
-    AppSettings, Devices, Elsewhere, Equalizer, Io, Network, Outcome, QueueKind, QueuePosition,
-    Session, SessionEvent, SessionState, Sonora, Target, Toast, Toasts,
+    AppSettings, CROSSFADE_MAX_MILLISECONDS, Devices, Elsewhere, Equalizer, Io, Network, Outcome,
+    QueueKind, QueuePosition, Session, SessionEvent, SessionState, Sonora, Target, Toast, Toasts,
 };
 
 const POSITION_INTERVAL: Duration = Duration::from_millis(500);
@@ -617,6 +617,7 @@ pub struct Playback {
     sliding: Option<Slide>,
     normalisation: bool,
     gapless: bool,
+    crossfade_milliseconds: u64,
     transcode: Transcode,
     quality: Quality,
     /// Whether tracks that played are cached in `vault`, so playing one again downloads nothing.
@@ -807,6 +808,7 @@ impl Playback {
         let level = settings.read(cx).volume();
         let normalisation = settings.read(cx).normalisation();
         let gapless = settings.read(cx).gapless();
+        let crossfade_milliseconds = settings.read(cx).crossfade_milliseconds();
         let transcode = settings.read(cx).transcode();
         let quality = settings.read(cx).quality();
         let keep_tracks = settings.read(cx).keep_tracks();
@@ -834,6 +836,7 @@ impl Playback {
             sliding: None,
             normalisation,
             gapless,
+            crossfade_milliseconds,
             transcode,
             quality,
             keep_tracks,
@@ -2183,7 +2186,9 @@ impl Playback {
         };
         if duration.is_zero()
             || self.state != PlaybackState::Playing
-            || duration.saturating_sub(position) > PRELOAD_BEFORE_END
+            // the next track has to be in before its fade starts
+            || duration.saturating_sub(position)
+                > PRELOAD_BEFORE_END + Duration::from_millis(self.crossfade_milliseconds)
         {
             return;
         }
@@ -3268,6 +3273,26 @@ impl Playback {
         self.gapless
     }
 
+    pub fn crossfade_milliseconds(&self) -> u64 {
+        self.crossfade_milliseconds
+    }
+
+    /// Sets how long one track overlaps the next, on both engines and in settings.
+    pub fn set_crossfade_milliseconds(&mut self, milliseconds: u64, cx: &mut Context<Self>) {
+        let milliseconds = milliseconds.min(CROSSFADE_MAX_MILLISECONDS);
+        if self.crossfade_milliseconds == milliseconds {
+            return;
+        }
+        self.crossfade_milliseconds = milliseconds;
+        self.settings.update(cx, |settings, cx| {
+            settings.set_crossfade_milliseconds(milliseconds, cx)
+        });
+        for engine in [&self.engine, &self.local_engine].into_iter().flatten() {
+            engine.set_crossfade(Duration::from_millis(milliseconds));
+        }
+        cx.notify();
+    }
+
     pub fn transcode(&self) -> Transcode {
         self.transcode
     }
@@ -3602,6 +3627,7 @@ impl Playback {
         let config = PlaybackConfig {
             normalisation: self.normalisation,
             gapless: self.gapless,
+            crossfade: Duration::from_millis(self.crossfade_milliseconds),
             position_interval: POSITION_INTERVAL,
             gain: gain(self.level),
             transcode: self.transcode,
@@ -3629,6 +3655,7 @@ impl Playback {
         let config = PlaybackConfig {
             normalisation: self.normalisation,
             gapless: self.gapless,
+            crossfade: Duration::from_millis(self.crossfade_milliseconds),
             position_interval: POSITION_INTERVAL,
             gain: gain(self.level),
             transcode: self.transcode,

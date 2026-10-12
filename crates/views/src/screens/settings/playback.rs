@@ -6,16 +6,18 @@ use gpui::{AnyElement, App, Context, Div, MouseUpEvent, SharedString, Window, di
 use i18n::t;
 use music::drm::Origin;
 use music::{Codec, Encoding, Offer, Quality, Transcode};
-use state::{CdmState, Sleep, SoloistState};
+use state::{CROSSFADE_MAX_MILLISECONDS, CdmState, Sleep, SoloistState};
 use ui::{ActiveTheme as _, Button, MenuItem, OptionCard, Picker, Scrubber, Switch, Text};
 
-use super::rows::{Announced as _, grid, segmented};
+use super::rows::{Announced as _, Row, grid, segmented};
 use super::{Group, SettingsView, Slot};
 use crate::shared::confirm::{Confirm, Kind};
 
 /// How many quality cards a row is laid out for, however few levels a service has.
 const QUALITY_COLUMNS: usize = 4;
 const STREAM_BITRATES: &str = "stream-bitrates";
+/// The step a dragged crossfade snaps to.
+const CROSSFADE_STEP_MILLISECONDS: u64 = 100;
 /// How wide the sleep slider and the time beside it stand, in covers.
 const SLEEP_WIDTH: f32 = 1.;
 const SLEEP_LABEL: f32 = 0.7;
@@ -33,7 +35,7 @@ const SLEEP_LAST: usize = (SLEEP_MAX_MINUTES - SLEEP_MIN_MINUTES + 1) as usize
 impl SettingsView {
     pub(super) fn playback_groups(&self, cx: &App) -> Vec<Group> {
         let capabilities = self.session.read(cx).capabilities();
-        let mut playing = vec![Slot::Normalisation, Slot::Gapless];
+        let mut playing = vec![Slot::Normalisation, Slot::Gapless, Slot::Crossfade];
         if self.session.read(cx).provider_slug() == Some("youtube") {
             playing.push(Slot::SponsorBlock);
         }
@@ -96,6 +98,62 @@ impl SettingsView {
                 }))
                 .into_any_element(),
         )
+    }
+
+    /// The crossfade length as a slider with the time before it. While Soloist plays Spotify a
+    /// line under the name says it reaches local files only.
+    pub(super) fn crossfade_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = *cx.theme();
+        let current = self.playback.read(cx).crossfade_milliseconds();
+        let fraction = current as f32 / CROSSFADE_MAX_MILLISECONDS as f32;
+        let value = t!("settings-crossfade-value", milliseconds = current);
+
+        let control = div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(
+                ui::spoken("settings-crossfade-length", value.clone())
+                    .flex_none()
+                    .w(theme.metrics.cover * SLEEP_LABEL)
+                    .whitespace_nowrap()
+                    .text_right(),
+            )
+            .child(
+                div()
+                    .id("settings-crossfade-slider")
+                    .role(Role::Group)
+                    .aria_label(t!("settings-crossfade"))
+                    .w(theme.metrics.cover * SLEEP_WIDTH)
+                    .child(
+                        Scrubber::new(&self.crossfade, fraction)
+                            .name(t!("settings-crossfade"))
+                            .value(value)
+                            .colors(
+                                theme.progress_bar,
+                                theme.muted_foreground.opacity(0.3),
+                                theme.foreground,
+                            )
+                            .on_move(cx.listener(|this, fraction: &f32, _, cx| {
+                                let steps =
+                                    CROSSFADE_MAX_MILLISECONDS / CROSSFADE_STEP_MILLISECONDS;
+                                let step = (fraction.clamp(0., 1.) * steps as f32).round() as u64;
+                                this.playback.update(cx, |playback, cx| {
+                                    playback.set_crossfade_milliseconds(
+                                        step * CROSSFADE_STEP_MILLISECONDS,
+                                        cx,
+                                    )
+                                });
+                            })),
+                    ),
+            );
+
+        let row = Row::new(t!("settings-crossfade"), control.into_any_element());
+        match self.local_only(cx) {
+            Some(note) => row.warning(note),
+            None => row,
+        }
+        .into_any_element()
     }
 
     pub(super) fn sponsorblock_row(&self, cx: &mut Context<Self>) -> AnyElement {
