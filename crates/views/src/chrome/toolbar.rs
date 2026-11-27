@@ -1,14 +1,13 @@
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable as _, Pixels, Render, SharedString,
-    Window, div, px, rems,
+    AnyElement, App, Context, Entity, FocusHandle, Focusable as _, Render, SharedString,
+    Subscription, Window, div, rems,
 };
 use input::FILTER_CONTEXT;
 use ui::{Activate, Dismiss, Input, Listing, PageDown, PageUp, SelectNext, SelectPrevious};
-use ui::{Button, Slots};
+use ui::{ActiveTheme as _, Button, SMALL_INSET, Slots};
 
-const WIDEST: Pixels = px(280.);
 /// The room between two tools, in rems.
 const GAP: f32 = 0.25;
 /// The key of the search field's slot, which opens and closes like a tool.
@@ -66,10 +65,13 @@ pub(crate) struct Toolbar {
     apply: Option<Apply>,
     tools: Option<Tools>,
     open: bool,
+    query: String,
     /// Where focus was before the field took it, handed back when the field closes.
     restore: Option<FocusHandle>,
     /// The places of the tools and the search field, which grow and fold as they come and go.
     slots: Slots,
+    /// Focus-loss subscription for closing an empty search field.
+    blur: Option<Subscription>,
 }
 
 impl Toolbar {
@@ -77,11 +79,18 @@ impl Toolbar {
         let input = cx.new(|cx| {
             Input::new("common-search", cx)
                 .icon("icons/search.svg")
+                .icon_foreground()
                 .compact()
+                .tucked()
+                .transparent()
         });
 
         cx.observe(&input, |this, input, cx| {
             let query = input.read(cx).text().to_owned();
+            if this.query == query {
+                return;
+            }
+            this.query.clone_from(&query);
             if let Some(apply) = &this.apply {
                 apply(&query, cx);
             }
@@ -94,8 +103,10 @@ impl Toolbar {
             apply: None,
             tools: None,
             open: false,
+            query: String::new(),
             restore: None,
             slots: Slots::new(rems(GAP)),
+            blur: None,
         }
     }
 
@@ -132,6 +143,11 @@ impl Toolbar {
         cx.notify();
     }
 
+    /// Sets the localized search hint for the current page.
+    pub fn set_hint(&mut self, key: &'static str, cx: &mut Context<Self>) {
+        self.input.update(cx, |input, cx| input.set_hint(key, cx));
+    }
+
     pub fn wire<V: Tooled>(&mut self, view: &Entity<V>, cx: &mut Context<Self>) {
         let source = view.downgrade();
         self.tools = Some(Box::new(move |cx| {
@@ -166,22 +182,30 @@ impl Toolbar {
         let own = self.input.read(cx).focus_handle(cx);
         if !own.is_focused(window) {
             self.restore = window.focused(cx);
+            self.blur = Some(cx.on_blur(&own, window, |this, window, cx| {
+                if this.open && this.input.read(cx).text().is_empty() {
+                    this.close(window, cx);
+                }
+            }));
         }
         window.focus(&own, cx);
         cx.notify();
     }
 
-    fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.open {
-            true => self.close(window, cx),
-            false => self.focus(window, cx),
-        }
+    /// Sets the query without invoking the search callback.
+    pub fn switch_query(&mut self, query: &str, cx: &mut Context<Self>) {
+        self.open = !query.is_empty();
+        self.restore = None;
+        self.query = query.to_owned();
+        self.input.update(cx, |input, cx| input.set_text(query, cx));
+        cx.notify();
     }
 
     /// Empties and hides the field, and hands focus back to where it was before the field took
     /// it. Focus left on a field that is no longer drawn reaches no handler, shortcuts included.
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open = false;
+        self.blur = None;
         self.input.update(cx, |input, cx| input.set_text("", cx));
         let restore = self.restore.take();
         if self.input.read(cx).focus_handle(cx).is_focused(window) {
@@ -208,18 +232,59 @@ impl Render for Toolbar {
             })
             .collect::<Vec<_>>();
         let field = self.apply.is_some().then(|| {
+            let theme = *cx.theme();
+            let input = self.input.read(cx);
+            let active = !input.text().is_empty();
+            let focused = input.focus_handle(cx).is_focused(window);
+            let width = ui::text_width(input.text().to_owned(), window)
+                .max(ui::text_width(input.placeholder(), window))
+                + theme.metrics.control * 2.
+                + theme.metrics.pad * 3.
+                + SMALL_INSET;
             let field = div()
-                .flex()
                 .relative()
-                .flex_1()
+                .flex()
+                .items_center()
+                .gap_1()
                 .min_w_0()
-                .child(self.input.clone())
-                // A closing field takes no click, which would hand it focus as it goes.
-                .when(!self.open, |this| {
-                    this.child(div().absolute().inset_0().occlude())
+                .flex_shrink(1.)
+                .h(theme.metrics.control_small)
+                .px(SMALL_INSET)
+                .rounded_full()
+                .border_1()
+                .border_color(match focused {
+                    true => theme.primary,
+                    false => theme.border,
+                })
+                .bg(theme.secondary)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .h(theme.metrics.control_small)
+                        .rounded_full()
+                        .mr_1()
+                        .when(active, |field| {
+                            field
+                                .bg(super::tools::active_filter_background(cx))
+                                .text_color(theme.primary)
+                        })
+                        .child(self.input.clone()),
+                )
+                .child(
+                    Button::new("search-dismiss")
+                        .icon("icons/x.svg")
+                        .tooltip("common-dismiss")
+                        .small()
+                        .ghost()
+                        .px_1()
+                        .when(active, |button| button.tint(theme.primary))
+                        .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
+                )
+                .when(!self.open, |field| {
+                    field.child(div().absolute().inset_0().occlude())
                 });
-            self.slots
-                .sized(FIELD, self.open, WIDEST, field, window, cx)
+            self.slots.sized(FIELD, self.open, width, field, window, cx)
         });
         self.slots.settle();
 
@@ -231,6 +296,7 @@ impl Render for Toolbar {
             })
             .flex()
             .min_w_0()
+            .flex_shrink(1.)
             .items_center()
             .justify_end()
             .gap(rems(GAP))
@@ -258,21 +324,17 @@ impl Render for Toolbar {
                     })
             })
             .children(tools)
-            .when(self.apply.is_some(), |this| {
-                this.children(field.flatten()).child(
+            .children(field.flatten())
+            .when(self.apply.is_some() && !self.open, |this| {
+                this.child(
                     Button::new("search-toggle")
-                        .icon(match self.open {
-                            true => "icons/x.svg",
-                            false => "icons/search.svg",
-                        })
-                        .tooltip(match self.open {
-                            true => "common-dismiss",
-                            false => "common-search",
-                        })
+                        .icon("icons/search.svg")
+                        .tooltip("common-search")
                         .small()
                         .ghost()
-                        .aria_expanded(self.open)
-                        .on_click(cx.listener(|this, _, window, cx| this.toggle(window, cx))),
+                        .tint(cx.theme().foreground)
+                        .aria_expanded(false)
+                        .on_click(cx.listener(|this, _, window, cx| this.focus(window, cx))),
                 )
             })
     }

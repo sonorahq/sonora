@@ -8,6 +8,24 @@ use super::TrackField;
 use crate::shared::blend::Joined;
 use crate::shared::text::{fold, holds};
 
+/// Labels stored on a track for the optional metadata columns.
+pub(super) fn words(track: &Track, field: TrackField) -> &[String] {
+    match field {
+        TrackField::Genre => &track.genres,
+        TrackField::Mood => &track.meta.moods,
+        TrackField::Tags => &track.meta.tags,
+        _ => &[],
+    }
+}
+
+/// Translates inferred moods while leaving provider and file labels as written.
+pub(super) fn mood_label(mood: &str) -> SharedString {
+    match mood.starts_with("mood-") {
+        true => i18n::lookup(mood, None),
+        false => mood.to_owned().into(),
+    }
+}
+
 /// Puts `rows` in `direction` order by one field. Date added on a list that dates its rows
 /// differently and date liked live outside the track, so the source orders those itself.
 pub(super) fn by_field(
@@ -23,10 +41,16 @@ pub(super) fn by_field(
         TrackField::Title => ranked(rows, direction, |row| text(row, |track| &track.name)),
         TrackField::Artists => ranked(rows, direction, |row| text(row, |track| &track.artists)),
         TrackField::Album => ranked(rows, direction, |row| text(row, |track| &track.album)),
-        TrackField::Genre => ranked(rows, direction, |row| {
-            genres_of(tracks, row)
+        TrackField::Genre | TrackField::Mood | TrackField::Tags => ranked(rows, direction, |row| {
+            tracks
+                .get(row)
+                .map(|track| words(track, field))
+                .unwrap_or_default()
                 .iter()
-                .map(|genre| fold(genre))
+                .map(|word| match field == TrackField::Mood {
+                    true => fold(&mood_label(word)),
+                    false => fold(word),
+                })
                 .collect::<Vec<_>>()
         }),
         TrackField::AddedAt | TrackField::PlayedAt => ranked(rows, direction, |row| {
@@ -35,6 +59,24 @@ pub(super) fn by_field(
         TrackField::AddedBy => ranked(rows, direction, |row| text(row, contributor)),
         TrackField::Plays => ranked(rows, direction, |row| {
             tracks.get(row).and_then(|track| track.meta.playcount)
+        }),
+        TrackField::Bpm => {
+            let bpm = |row| {
+                tracks
+                    .get(row)
+                    .and_then(|track| track.meta.bpm)
+                    .unwrap_or(f32::NEG_INFINITY)
+            };
+            rows.sort_by(|&a, &b| match direction {
+                Sort::Ascending => bpm(a).total_cmp(&bpm(b)),
+                Sort::Descending => bpm(b).total_cmp(&bpm(a)),
+            });
+        }
+        TrackField::Year => ranked(rows, direction, |row| {
+            tracks.get(row).and_then(|track| track.release_date)
+        }),
+        TrackField::Popularity => ranked(rows, direction, |row| {
+            tracks.get(row).map(|track| track.popularity)
         }),
         TrackField::Duration => ranked(rows, direction, |row| {
             tracks.get(row).map(|track| track.duration)
@@ -76,20 +118,17 @@ pub(super) fn group(
         TrackField::Title => Some(initial(&track.name)),
         TrackField::Artists => Some(initial(&track.artists)),
         TrackField::Album => Some(initial(&track.album)),
-        TrackField::Genre => Some(match track.genres.first() {
+        TrackField::Genre | TrackField::Tags => Some(match words(track, field).first() {
             Some(genre) => SharedString::from(genre.clone()),
+            None => initial(""),
+        }),
+        TrackField::Mood => Some(match track.meta.moods.first() {
+            Some(mood) => mood_label(mood),
             None => initial(""),
         }),
         TrackField::AddedBy => Some(initial(contributor(track))),
         _ => None,
     }
-}
-
-fn genres_of<'a>(tracks: Joined<'a, Track>, index: usize) -> &'a [String] {
-    tracks
-        .get(index)
-        .map(|track| track.genres.as_slice())
-        .unwrap_or_default()
 }
 
 fn contributor(track: &Track) -> &str {

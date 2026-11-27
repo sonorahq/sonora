@@ -163,6 +163,9 @@ pub trait TableSource: 'static {
     fn columns(&self) -> &'static [ColumnSpec<Self::Field>];
     fn rows(&self, cx: &App) -> usize;
 
+    /// Clears cached source data before the table rebuilds after a content change.
+    fn invalidate(&mut self) {}
+
     fn populated(&self, _field: Self::Field, _cx: &App) -> bool {
         true
     }
@@ -400,6 +403,9 @@ pub struct TableDelegate<S: TableSource> {
     /// The headings drawn between the rows, in display order. Only the source's own order has
     /// any, since sorting scatters a section across the table.
     headings: Vec<Heading>,
+    /// Every row in the table's sort order, before the query and filters drop any. Dropped by
+    /// `reorder` and reused by `refilter`.
+    ranked: Option<Vec<usize>>,
     /// The most rows the table shows, counted after sorting so a shorter list is the head of
     /// the longer one in the same order.
     limit: Option<usize>,
@@ -436,6 +442,7 @@ impl<S: TableSource> TableDelegate<S> {
             order: Vec::new(),
             unnumbered: Vec::new(),
             headings: Vec::new(),
+            ranked: None,
             limit: None,
             revision: 0,
             locked: None,
@@ -828,7 +835,7 @@ impl<S: TableSource> TableDelegate<S> {
     pub fn set_query(&mut self, query: &str, cx: &App) {
         let searching = !self.query.is_empty();
         self.query = query.trim().to_lowercase();
-        self.reorder(cx);
+        self.refilter(cx);
         match self.query.is_empty() {
             true => self.pending_reveal |= searching,
             false => self.pending_reveal = false,
@@ -852,18 +859,36 @@ impl<S: TableSource> TableDelegate<S> {
                 .partition_point(|&skipped| skipped < display)
     }
 
+    /// Sorts every row again and then filters them. Use it when the rows or the sort changed.
     fn reorder(&mut self, cx: &App) {
+        self.ranked = None;
+        self.refilter(cx);
+    }
+
+    /// Filters the rows to the query and the source's filters, keeping the sorted order of the
+    /// last `reorder`. A filter or search edit changes only which rows show, and a drag on a
+    /// range slider edits it on every step, so sorting the whole list each time would stall it.
+    fn refilter(&mut self, cx: &App) {
+        let rows = self.source.rows(cx);
+        let ranked = match self.ranked.take() {
+            Some(ranked) if ranked.len() == rows => ranked,
+            _ => {
+                let mut all: Vec<usize> = (0..rows).collect();
+                if let Some((field, direction)) = self.sort {
+                    self.source.sort(field, direction, &mut all, cx);
+                }
+                all
+            }
+        };
         let every = self.query.is_empty() && !self.source.filtered(cx);
-        let mut order: Vec<usize> = (0..self.source.rows(cx))
+        let mut order: Vec<usize> = ranked
+            .iter()
+            .copied()
             .filter(|row| {
                 self.source.listed(*row, cx)
                     && (every || self.source.matches(*row, &self.query, cx))
             })
             .collect();
-
-        if let Some((field, direction)) = self.sort {
-            self.source.sort(field, direction, &mut order, cx);
-        }
         order.sort_by_key(|row| !self.source.leads(*row, cx));
         if let Some(limit) = self.limit {
             order.truncate(limit);
@@ -875,6 +900,7 @@ impl<S: TableSource> TableDelegate<S> {
             .filter(|(_, row)| !self.source.numbered(**row, cx))
             .map(|(display, _)| display)
             .collect();
+        self.ranked = Some(ranked);
         self.order = order;
         self.headings = match self.sort {
             Some(_) => Vec::new(),
@@ -1676,6 +1702,7 @@ impl<S: TableSource> TableState<S> {
     /// Reads the rows again after the source changed. An open context menu follows its items
     /// to their new rows, and closes when the source names no rows or one of the items left.
     pub fn rebuild(&mut self, cx: &mut Context<Self>) {
+        self.delegate.source.invalidate();
         self.delegate.rebuild(cx);
         self.context_menu = self
             .context_menu
@@ -2887,7 +2914,7 @@ impl<S: TableSource> Listing for Entity<TableState<S>> {
     fn filter(&self, change: FilterChange, cx: &mut App) {
         self.update(cx, |table, cx| {
             if table.delegate_mut().source_mut().filter(change, cx) {
-                table.delegate_mut().reorder(cx);
+                table.delegate_mut().refilter(cx);
                 table.refresh(cx);
             }
         });

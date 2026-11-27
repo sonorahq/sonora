@@ -9,6 +9,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Filter tracks by release year, play count, popularity, collaborations and tags, with genre, mood and BPM filters where available.
 - Turn on Open at login in Settings → General to have Sonora start when you log in to your computer.
 - Pick the small picture on your Discord status: the service the song came from, the artist's picture or Sonora's icon. Click the badge on the status preview under Settings → Discord to choose.
 - Long song lists mark the playing song on the scrollbar while it is off screen, and clicking the mark scrolls to it.
@@ -22,6 +23,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Turn on Block AI music under Settings → Playback to keep songs marked as made by AI out of your queue and radio on Spotify, Deezer, Tidal, Apple Music and YouTube Music.
 
 ### Changed
+
+- Page controls sit beside their content, and the filter button shows active filters.
+- Turn on release year and popularity columns in any track list.
 
 - Clearing the search in a song list scrolls back to the song you picked.
 
