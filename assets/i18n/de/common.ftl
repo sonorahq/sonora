@@ -56,6 +56,7 @@ runtime-hours = { $hours } h { $minutes } min
 # navigation
 nav-history = Verlauf
 nav-home = Start
+nav-new = Neu
 nav-search = Suche
 nav-library = Deine Bibliothek
 sidebar-library = Bibliothek
