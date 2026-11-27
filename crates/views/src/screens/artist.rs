@@ -991,6 +991,7 @@ impl ArtistView {
                         count: appears,
                         tile: card,
                         columns,
+                        note: None,
                     },
                     window,
                     cx,

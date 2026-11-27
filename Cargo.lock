@@ -4210,6 +4210,7 @@ dependencies = [
  "anyhow",
  "fastrand",
  "futures",
+ "jiff",
  "log",
  "lyrics",
  "music",
@@ -6890,6 +6891,7 @@ version = "0.52.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "futures",
  "jiff",
  "log",
  "md-5 0.11.0",

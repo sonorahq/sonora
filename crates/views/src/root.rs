@@ -28,6 +28,7 @@ use crate::chrome::{
 use crate::screens::radio::RadioView;
 use crate::screens::search::SearchView;
 use crate::screens::settings::SettingsHeader;
+use crate::screens::stats::StatsView;
 use crate::shared::ambient::{self, Ambient};
 use crate::shared::confirm::Confirm;
 use crate::shared::menus::CardMenu;
@@ -61,6 +62,7 @@ struct Screens {
     home: Entity<HomeView>,
     history: Entity<HistoryView>,
     releases: Entity<ReleasesView>,
+    stats: Entity<StatsView>,
     library: Entity<LibraryView>,
     radio: Entity<RadioView>,
     artist: Option<Entity<ArtistView>>,
@@ -292,6 +294,9 @@ impl Root {
         let releases = cx.new(|cx| ReleasesView::new(releases, playback.clone(), cx));
         let radio = cx.new(|cx| RadioView::new(playback.clone(), window, cx));
 
+        let stats =
+            cx.new(|cx| StatsView::new(Sonora::global(cx).stats.clone(), playback.clone(), cx));
+
         let stations = Sonora::global(cx).radio_stations.clone();
         let searcher = |cx: &mut Context<Search>| {
             Search::new(
@@ -451,6 +456,7 @@ impl Root {
                 home,
                 history,
                 releases,
+                stats,
                 library: library_view,
                 radio,
                 artist: None,
@@ -812,6 +818,10 @@ impl Root {
                 let radio = self.screens.radio.clone();
                 Box::new(move |cx| radio.read(cx).is_loading(cx))
             }
+            Destination::Stats => {
+                let stats = Sonora::global(cx).stats.clone();
+                Box::new(move |cx| stats.read(cx).is_loading())
+            }
             Destination::Library(_) => {
                 let session = Sonora::global(cx).session.clone();
                 let streaming = shelf(Shelf::Streaming);
@@ -862,6 +872,10 @@ impl Root {
             Destination::History => {
                 let history = Sonora::global(cx).history.clone();
                 history.update(cx, |history, cx| history.reload(cx));
+            }
+            Destination::Stats => {
+                let stats = Sonora::global(cx).stats.clone();
+                stats.update(cx, |stats, cx| stats.refresh(cx));
             }
             Destination::Releases => {
                 let releases = Sonora::global(cx).releases.clone();
@@ -1163,6 +1177,11 @@ impl Root {
                 let radio = self.screens.radio.clone();
                 toolbar = Some(radio.read(cx).toolbar());
                 radio.into()
+            }
+            Destination::Stats => {
+                let stats = self.screens.stats.clone();
+                stats.update(cx, |view, cx| view.ensure(cx));
+                stats.into()
             }
             Destination::Library(tab) => {
                 self.screens

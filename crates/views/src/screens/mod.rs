@@ -12,4 +12,5 @@ pub(crate) mod releases;
 pub(crate) mod search;
 pub(crate) mod settings;
 pub(crate) mod song;
+pub(crate) mod stats;
 pub(crate) mod user;
