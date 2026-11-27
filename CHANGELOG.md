@@ -7,6 +7,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Filter tracks by release year, play count, popularity, collaborations and tags, with genre, mood and BPM filters where available.
+
+### Changed
+
+- Page controls sit beside their content, and the filter button shows active filters.
+- Turn on release year and popularity columns in any track list.
+
 ## [0.51.1] - 2026-12-01
 
 ### Added
