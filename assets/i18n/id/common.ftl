@@ -54,7 +54,7 @@ runtime-minutes = { $minutes }m { $seconds }d
 runtime-hours = { $hours }j { $minutes }m
 
 # navigation
-nav-history = Terbaru
+nav-history = Baru diputar
 nav-home = Beranda
 nav-search = Cari
 nav-library = Koleksi Anda

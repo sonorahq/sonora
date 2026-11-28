@@ -2018,8 +2018,7 @@ pub(super) fn group_heading(label: SharedString, icon: Option<&'static str>, cx:
 /// A group's name as it stands in the column beside the group, read as a level two heading. A
 /// name wider than the column wraps onto more lines, since translations often run longer.
 pub(super) fn group_label(id: SharedString, label: SharedString, cx: &App) -> Stateful<Div> {
-    ui::faint(cx)
-        .child(label.clone())
+    ui::eyebrow(label.clone(), cx)
         .flex_1()
         .min_w_0()
         .id(id)
