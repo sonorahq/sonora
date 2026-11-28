@@ -2087,6 +2087,10 @@ impl Playback {
             )
     }
 
+    pub fn can_next_on_last_queue_song(&self, cx: &App) -> bool {
+        self.repeat == Repeat::All && self.queue.read(cx).ahead() == 0
+    }
+
     /// Skips to the next playable track.
     pub fn next(&mut self, cx: &mut Context<Self>) {
         if self.steer(|_| Command::Next, cx) {
@@ -2095,7 +2099,7 @@ impl Playback {
         self.fetch = None;
         let start = self.burst();
         // Next on the last song of a repeating queue wraps like the end of the song does
-        if self.repeat == Repeat::All && self.queue.read(cx).ahead() == 0 {
+        if self.can_next_on_last_queue_song(cx) {
             if let Some(track) = self.queue.update(cx, |queue, cx| queue.rewind(cx)) {
                 self.follow_after(track, start, cx);
             }
