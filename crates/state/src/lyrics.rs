@@ -1,10 +1,10 @@
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::hash::{Hash as _, Hasher as _};
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{App, Context, Entity, Task};
-use logic::lyrics::{awaits_better, gather, ordered};
+use logic::lyrics::{awaits_better, gather_with_fallback, ordered};
 use lyrics::LOCAL;
 use music::{LyricsHit, LyricsProvider, LyricsQuery, Track, TrackKey};
 
@@ -282,29 +282,23 @@ impl Lyrics {
         cx.background_executor().spawn(async move {
             let cached = cached.await.unwrap_or_default();
             let providers = cached.pending(asked, &query, &enabled);
-            let mut hits = cached.held(&enabled, &providers);
+            let (mut hits, fallback) = cached.for_lookup(&enabled, &providers);
             let all_failed = match providers.is_empty() {
                 true => false,
                 false => {
                     let (sender, mut incoming) = tokio::sync::mpsc::unbounded_channel();
-                    let requested: Vec<_> =
-                        providers.iter().map(|provider| provider.name()).collect();
                     let search = query.clone();
-                    let worker = io.spawn(async move { gather(providers, search, sender).await });
+                    let worker =
+                        io.spawn(gather_with_fallback(providers, search, sender, fallback));
                     while let Some((_, mut found)) = incoming.recv().await {
                         hits.append(&mut found);
                     }
                     let answered = join(worker)
                         .await
                         .map_err(|error| LyricsState::Failed(error.to_string()))?;
-                    hits.extend(cached.fallback(&requested, &answered));
                     answered.is_empty()
                 }
             };
-            if all_failed {
-                hits = cached.held(&enabled, &[]);
-            }
-
             let instrumental = lyrics::instrumental(&query, &hits);
             let ranked = ordered(&query, hits, &priority, worded_first);
             let state = state_for(&ranked, instrumental);
@@ -610,16 +604,15 @@ impl Lyrics {
             }
 
             // The cached hits from enabled sources go in first, as if they had just arrived.
-            let held = cached.held(&enabled, &providers);
+            let (held, fallback) = cached.for_lookup(&enabled, &providers);
             let (sender, mut incoming) = tokio::sync::mpsc::unbounded_channel();
             if !held.is_empty() {
                 sender.send((None, held)).ok();
             }
             let mut pending: Vec<&'static str> =
                 providers.iter().map(|provider| provider.name()).collect();
-            let requested = pending.clone();
             let ranking = query.clone();
-            let worker = io.spawn(async move { gather(providers, query, sender).await });
+            let worker = io.spawn(gather_with_fallback(providers, query, sender, fallback));
             let mut hits = Vec::new();
             let mut displayed: Option<LyricsHit> = None;
             let mut synced = false;
@@ -655,7 +648,6 @@ impl Lyrics {
                 match answered {
                     Ok(answered) => {
                         crate::Network::reached(cx);
-                        hits.extend(cached.fallback(&requested, &answered));
                         this.keep(id, key, cached, &hits, answered, cx);
                         if current {
                             let instrumental = lyrics::instrumental(&ranking, &hits);
@@ -874,22 +866,23 @@ impl Found {
         asked
     }
 
-    /// Keeps an older sheet usable when refreshing its provider failed.
-    fn fallback(&self, requested: &[&str], answered: &[&str]) -> impl Iterator<Item = LyricsHit> {
-        self.hits
-            .iter()
-            .filter(|hit| requested.contains(&hit.source) && !answered.contains(&hit.source))
-            .cloned()
-    }
-
-    /// Enabled sheets whose sources will not be asked for a fresh answer.
-    fn held(&self, enabled: &[&str], pending: &[Arc<dyn LyricsProvider>]) -> Vec<LyricsHit> {
-        self.hits
-            .iter()
-            .filter(|hit| enabled.contains(&hit.source))
-            .filter(|hit| !pending.iter().any(|provider| provider.name() == hit.source))
-            .cloned()
-            .collect()
+    /// Shows cached sheets immediately unless their source is being refreshed. Those sheets
+    /// are held back until the source fails.
+    fn for_lookup(
+        &self,
+        enabled: &[&str],
+        pending: &[Arc<dyn LyricsProvider>],
+    ) -> (Vec<LyricsHit>, HashMap<&'static str, Vec<LyricsHit>>) {
+        let mut held = Vec::new();
+        let mut fallback = HashMap::<_, Vec<_>>::new();
+        for hit in self.hits.iter().filter(|hit| enabled.contains(&hit.source)) {
+            if pending.iter().any(|provider| provider.name() == hit.source) {
+                fallback.entry(hit.source).or_default().push(hit.clone());
+            } else {
+                held.push(hit.clone());
+            }
+        }
+        (held, fallback)
     }
 
     /// Whether an enabled source has lyrics that can be shown, or confirms an instrumental.

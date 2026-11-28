@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use anyhow::{Context as _, Result};
-use roxmltree::{Document, Node};
+use roxmltree::{Document, Node, NodeType};
 
 use music::{Lyrics, LyricsLane, LyricsLine, LyricsWord, Voice};
 
@@ -38,7 +38,7 @@ pub fn parse(xml: &str) -> Result<Sheet> {
                 .descendants()
                 .filter(|node| role(*node) == Some("x-translation"))
             {
-                line.add_translation(span.attribute((XML, "lang")), &translated_text(span));
+                line.add_translation(language(span), &translated_text(span));
             }
             Some(line)
         })
@@ -86,17 +86,22 @@ fn translations_by_key<'a>(document: &'a Document<'a>) -> Translations<'a> {
         .descendants()
         .filter(|node| named(*node, "translation"))
     {
-        let language = layer.attribute((XML, "lang"));
         for entry in layer.children().filter(|node| named(*node, "text")) {
             if let Some(key) = entry.attribute("for") {
-                entries.entry(key).or_default().push((
-                    entry.attribute((XML, "lang")).or(language),
-                    translated_text(entry),
-                ));
+                entries
+                    .entry(key)
+                    .or_default()
+                    .push((language(entry), translated_text(entry)));
             }
         }
     }
     entries
+}
+
+/// The closest xml:lang applies, including an empty declaration that clears an inherited one.
+fn language<'a>(node: Node<'a, 'a>) -> Option<&'a str> {
+    node.ancestors()
+        .find_map(|parent| parent.attribute((XML, "lang")))
 }
 
 /// Joins the lead translation's word fragments. A backing vocal can carry its own translation
@@ -104,13 +109,16 @@ fn translations_by_key<'a>(document: &'a Document<'a>) -> Translations<'a> {
 fn translated_text(node: Node) -> String {
     let text: String = node
         .descendants()
-        .filter(Node::is_text)
         .filter(|text| {
             !text
                 .ancestors()
                 .any(|parent| role(parent) == Some(BACKGROUND))
         })
-        .filter_map(|text| text.text())
+        .filter_map(|part| match part.node_type() {
+            NodeType::Text => part.text(),
+            NodeType::Element if named(part, "br") => Some(" "),
+            _ => None,
+        })
         .collect();
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }

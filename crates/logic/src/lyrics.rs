@@ -1,5 +1,6 @@
 //! Asking every lyrics source at once and putting what comes back in order.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use music::{LyricsHit, LyricsProvider, LyricsQuery};
@@ -55,7 +56,19 @@ pub async fn gather(
     query: LyricsQuery,
     sender: tokio::sync::mpsc::UnboundedSender<Reply>,
 ) -> anyhow::Result<Vec<&'static str>> {
+    gather_with_fallback(providers, query, sender, HashMap::new()).await
+}
+
+/// Sends a failed source's cached sheets in its reply so they take part in the same ranking
+/// as fresh sheets. A successful empty reply supersedes that source's cache.
+pub async fn gather_with_fallback(
+    providers: Vec<Arc<dyn LyricsProvider>>,
+    query: LyricsQuery,
+    sender: tokio::sync::mpsc::UnboundedSender<Reply>,
+    mut fallback: HashMap<&'static str, Vec<LyricsHit>>,
+) -> anyhow::Result<Vec<&'static str>> {
     let mut tasks = JoinSet::new();
+    fallback.retain(|name, _| providers.iter().any(|provider| provider.name() == *name));
     for provider in providers {
         let query = query.clone();
         tasks.spawn(async move {
@@ -87,13 +100,22 @@ pub async fn gather(
             _ = sender.closed() => break,
             found = tasks.join_next() => {
                 if let Some(Ok((name, found))) = found {
-                    if found.is_some() {
-                        answered.push(name);
-                    }
-                    sender.send((Some(name), found.unwrap_or_default())).ok();
+                    let cached = fallback.remove(name).unwrap_or_default();
+                    let hits = match found {
+                        Some(hits) => {
+                            answered.push(name);
+                            hits
+                        }
+                        None => cached,
+                    };
+                    sender.send((Some(name), hits)).ok();
                 }
             }
         }
+    }
+    // A provider task that stopped without a reply can still have a cached sheet.
+    for (name, hits) in fallback {
+        sender.send((Some(name), hits)).ok();
     }
     Ok(answered)
 }

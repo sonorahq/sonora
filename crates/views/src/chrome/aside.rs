@@ -1446,10 +1446,16 @@ impl Aside {
         let wrap_width = (row_width - verse_pad * 2.).max(Pixels::ZERO);
         let rewrapped =
             self.lyrics_wrap_width != Some(wrap_width) || self.lyrics_wrap_size != Some(wrap_size);
+        let reflowed = rewrapped
+            || self
+                .sheet_layout
+                .is_some_and(|layout| layout.translation != translation_index);
         if rewrapped {
             self.lyrics_wrap_width = Some(wrap_width);
             self.lyrics_wrap_size = Some(wrap_size);
             self.forget_measurements();
+        }
+        if reflowed {
             self.reflowed = true;
             // The hold keeps the followed line where it stood while the rows take their new
             // heights, so the sheet only aims again, for when the end of the sheet moved it.
@@ -2060,7 +2066,7 @@ impl Aside {
         let sheet = Scroller::new("lyrics", &self.verse_bar)
             .hold_while(!self.pinned || kept.is_some())
             .keep(kept)
-            .reflowed(rewrapped)
+            .reflowed(reflowed)
             .bottom_inset(self.bottom(cx))
             .bar_bottom(self.bar_clearance)
             .when(lines.is_some(), Scroller::manual_presentation)
