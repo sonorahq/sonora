@@ -17,9 +17,9 @@ use crate::{
     QueuePosition, QueueSections, Session, SessionEvent, Toasts, Whence,
 };
 
-/// Librespot's 80-track report window avoids overloading Spotify's web player.
+/// How many upcoming tracks Connect reports, few enough not to overload Spotify's web player.
 const UPCOMING: usize = 80;
-/// Match librespot’s recent-history window; the local queue retains its longer history.
+/// How many played tracks Connect reports. The local queue keeps a longer history of its own.
 const PREVIOUS: usize = 10;
 /// Resolving a queue should not fan out into a request for every track at once.
 const QUEUE_READS: usize = 8;

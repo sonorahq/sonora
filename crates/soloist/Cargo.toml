@@ -18,7 +18,6 @@ serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 tokio.workspace = true
-tokio-tungstenite.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
