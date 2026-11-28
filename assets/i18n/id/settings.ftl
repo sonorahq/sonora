@@ -184,7 +184,7 @@ settings-language-search = Cari bahasa
 settings-language-none = Bahasa tidak ditemukan
 settings-typeface = Font
 settings-typeface-detail = Jenis huruf yang digunakan di seluruh antarmuka Sonora
-settings-typeface-system = Default
+settings-typeface-system = Bawaan
 settings-typeface-search = Cari font
 settings-typeface-none = Font tidak ditemukan
 settings-server-side-decorations = Dekorasi jendela bawaan sistem
@@ -492,7 +492,7 @@ settings-scrobble-disconnect = Putuskan
 settings-scrobble-title = Hubungkan { $service }
 settings-scrobble-request = Dapatkan API key
 settings-scrobble-token-request = Dapatkan token
-settings-scrobble-secret = API secret
+settings-scrobble-secret = Rahasia API
 settings-scrobble-token = Token pengguna
 settings-scrobble-server-optional = Alamat server (opsional)
 settings-scrobble-handle = Handle
@@ -522,18 +522,18 @@ settings-role-contributor = Kontributor
 settings-notice = Hak cipta © 2026 Sonora Contributors. Sonora hadir tanpa jaminan apa pun. Ini adalah perangkat lunak bebas, dan Anda dipersilakan untuk mendistribusikannya kembali sesuai dengan ketentuan GNU General Public License versi 3 atau yang lebih baru. Sonora bersifat tidak resmi dan tidak berafiliasi dengan Spotify AB.
 
 # themes
-theme-system = System
-theme-dark = Dark
-theme-light = Light
+theme-system = Sistem
+theme-dark = Gelap
+theme-light = Terang
 theme-install-title = Pasang { $name }?
 theme-install-detail = Ini akan menambahkannya ke folder tema Anda.
 theme-install-confirm = Instal
 
 # corners
-corners-square = Square
-corners-subtle = Subtle
-corners-rounded = Rounded
-corners-round = Round
+corners-square = Siku
+corners-subtle = Halus
+corners-rounded = Membulat
+corners-round = Bulat
 
 # row height
 row-size-compact = Ringkas

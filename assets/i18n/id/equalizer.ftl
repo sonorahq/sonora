@@ -1,7 +1,7 @@
 equalizer-advanced = Lanjutan
 equalizer-simple = Sederhana
 equalizer-sound = Suara
-equalizer-profile-default = Default
+equalizer-profile-default = Bawaan
 equalizer-profile-new = Profil { $number }
 equalizer-profile-pasted = Profil tempelan
 equalizer-profile-name-hint = Nama profil
@@ -100,7 +100,7 @@ equalizer-invalid-preamp = Preamp harus antara { $low } dan { $high } dB
 equalizer-overload = Clipping sebesar { $db } dB
 equalizer-overload-slight = Clipping di bawah 0,1 dB
 equalizer-lower-preamp = Turunkan preamp
-equalizer-level = Level
+equalizer-level = Tingkat
 equalizer-status-bit-perfect = Bit-perfect
 equalizer-status-bit-perfect-detail = Bit-perfect dari Sonora
 equalizer-status-server = Server suara lalu mengonversinya ke { $khz } kHz
