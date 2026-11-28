@@ -220,8 +220,8 @@ impl RenderOnce for Popover {
                 },
             )
         });
-        let from = held.as_ref().and_then(|held| match held.read(cx).phase {
-            HoldPhase::Open(at) => Some(at),
+        let press = held.as_ref().and_then(|held| match held.read(cx).phase {
+            HoldPhase::Open(at) => Some((at, held.downgrade())),
             _ => None,
         });
         let toggle: Toggle = {
@@ -269,8 +269,17 @@ impl RenderOnce for Popover {
             ),
             (None, None) => None,
         };
-        let menu = match from {
-            Some(at) => hold_menu.map(|menu| menu.pressed_at(MouseButton::Left, at)),
+        let menu = match press {
+            Some((at, held)) => hold_menu.map(|menu| {
+                let group = group.clone();
+                let active = Rc::new(move |cx: &App| {
+                    group.shows(key)
+                        && held.upgrade().is_some_and(|held| {
+                            matches!(held.read(cx).phase, HoldPhase::Open(start) if start == at)
+                        })
+                });
+                menu.pressed_at(MouseButton::Left, at, Some(active))
+            }),
             None => menu,
         };
         let body = menu.filter(|_| open).map(|menu| {

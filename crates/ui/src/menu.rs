@@ -47,6 +47,7 @@ const PRIORITY: usize = 2;
 
 type Close = Rc<dyn Fn(&(), &mut Window, &mut App) + 'static>;
 type Action = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+type ReleaseGuard = Rc<dyn Fn(&App) -> bool>;
 
 #[derive(Default)]
 struct Escape(Rc<RefCell<Option<Close>>>);
@@ -585,6 +586,14 @@ impl MenuItem {
     }
 }
 
+/// The press that opened a menu and can pick a row on release.
+#[derive(Clone)]
+struct MenuPress {
+    button: MouseButton,
+    at: Point<Pixels>,
+    active: Option<ReleaseGuard>,
+}
+
 #[derive(IntoElement)]
 pub struct Menu {
     base: Stateful<Div>,
@@ -602,7 +611,7 @@ pub struct Menu {
     /// The states of the submenus this submenu sits inside, outermost first.
     outer: Vec<SubmenuState>,
     trigger: Option<Trigger>,
-    pressed: Option<(MouseButton, Point<Pixels>)>,
+    pressed: Option<MenuPress>,
     above: bool,
     /// How far from its trigger the panel opens when it stands beside it rather than under it.
     beside: Option<Pixels>,
@@ -663,10 +672,15 @@ impl Menu {
         self
     }
 
-    /// Where the button that opened the menu went down. A menu that knows this lets go of the
-    /// button over an item to pick it, as long as the pointer moved `HOLD_REACH` away first.
-    pub(crate) fn pressed_at(mut self, button: MouseButton, at: Point<Pixels>) -> Self {
-        self.pressed = Some((button, at));
+    /// Lets `button` pick a row on release after moving away from `at`. When given, `active`
+    /// checks that the original press still counts even if the menu's last frame is still drawn.
+    pub(crate) fn pressed_at(
+        mut self,
+        button: MouseButton,
+        at: Point<Pixels>,
+        active: Option<ReleaseGuard>,
+    ) -> Self {
+        self.pressed = Some(MenuPress { button, at, active });
         self
     }
 
@@ -863,6 +877,7 @@ impl RenderOnce for Menu {
             })
             .collect();
         let (row_window, row_cx) = (&mut *window, &mut *cx);
+        let row_press = pressed.clone();
         let rows = items.into_iter().enumerate().map(move |(place, item)| {
             let MenuItem {
                 id,
@@ -913,7 +928,7 @@ impl RenderOnce for Menu {
             let leading = leading.filter(|_| !has_artwork && icon.is_none());
             let detailed = detail.is_some();
             let pressable = press.is_some() && !disabled;
-            let pressed = pressed.filter(|_| !disabled);
+            let pressed = row_press.as_ref().filter(|_| !disabled);
             let row_id = id.clone();
             // The row keeps its hover fill for a short fade after the pointer leaves. It feeds the
             // glow itself, since a row with a submenu already listens for hover.
@@ -1039,15 +1054,18 @@ impl RenderOnce for Menu {
                             action(event, window, cx);
                         }
                     })
-                    .when_some(pressed, |this, (button, from)| {
+                    .when_some(pressed.cloned(), |this, press| {
+                        let MenuPress { button, at, active } = press;
                         this.on_mouse_up(button, move |event, window, cx| {
-                            if (event.position - from).magnitude() <= HOLD_REACH {
+                            if (event.position - at).magnitude() <= HOLD_REACH
+                                || active.as_ref().is_some_and(|active| !active(cx))
+                            {
                                 return;
                             }
                             let click = ClickEvent::Mouse(MouseClickEvent {
                                 down: MouseDownEvent {
                                     button,
-                                    position: from,
+                                    position: at,
                                     modifiers: event.modifiers,
                                     click_count: 1,
                                     first_mouse: false,
@@ -1066,7 +1084,7 @@ impl RenderOnce for Menu {
                         submenu.menu.action = action.clone();
                     }
                     if submenu.menu.pressed.is_none() {
-                        submenu.menu.pressed = pressed;
+                        submenu.menu.pressed = pressed.cloned();
                     }
                     submenu.menu.priority = submenu.menu.priority.max(priority + 1);
                     submenu.menu.outer = inner_outer.clone();
@@ -1312,7 +1330,7 @@ impl RenderOnce for Menu {
         // sized to the panel and fading in on the same curve.
         // A context menu opened somewhere else is another showing of the same element, so the
         // one before it still fades out where it stood.
-        let turn = pressed.map_or(0, |(_, at)| {
+        let turn = pressed.map_or(0, |MenuPress { at, .. }| {
             u64::from(f32::from(at.x).to_bits()) << 32 | u64::from(f32::from(at.y).to_bits())
         });
         let frosted = Linger::new(

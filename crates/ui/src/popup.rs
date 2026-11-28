@@ -67,7 +67,7 @@ impl RenderOnce for Popup {
             above,
             sticky,
         } = self;
-        let menu = menu.pressed_at(MouseButton::Right, at);
+        let menu = menu.pressed_at(MouseButton::Right, at, None);
         let (menu, nudge) = match above {
             true => (menu.above(), point(NUDGE, -NUDGE)),
             false => (menu, point(NUDGE, NUDGE)),
