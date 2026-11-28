@@ -1,14 +1,24 @@
+members-title = Membros
+members-empty = Inicie ou entre numa Sessão para ver quem está a ouvir consigo
+members-picked = Pôs na fila a música que está a tocar
+
 # login
 login-restoring = A verificar a sua sessão guardada…
 login-authorizing = A aguardar autorização no seu navegador…
+login-browser-confirmed = Sessão iniciada. Pode voltar ao Sonora.
 login-signed-in = Sessão iniciada como { $name }
 login-failed-title = Falha ao iniciar sessão
+login-window-title = Iniciar sessão no { $provider }
 login-problem-region = O Spotify não abrirá uma sessão a partir do país onde está. Inicie sessão a partir do seu país de origem ou altere o país na sua conta do Spotify.
-login-problem-credentials = A sua sessão guardada do Spotify já não é válida. Inicie sessão novamente para continuar.
+login-problem-credentials = A sua sessão guardada deste serviço já não é válida. Inicie sessão novamente para continuar.
+login-problem-password = O servidor não aceitou esse utilizador e palavra-passe. Verifique-os e tente novamente.
 login-problem-network = O Sonora não conseguiu aceder ao serviço de música. Verifique a sua ligação à internet e tente novamente.
-login-problem-cancelled = Fechou a página do navegador antes de aprovar o início de sessão. Recomece para concluir.
+login-problem-blocked = O serviço de música está a recusar ligações da sua rede. Se usa uma VPN, experimente outro servidor ou desligue-a.
+login-problem-cancelled = O início de sessão não foi aprovado no navegador ou o tempo esgotou. Recomece para concluir.
 login-problem-refused = O Spotify recusou o início de sessão. Aguarde um momento e tente novamente.
 login-problem-premium = O Sonora usa o Spotify Premium para reproduzir, e esta conta não tem esse plano. Inicie sessão com uma conta Premium para continuar.
+login-problem-subscription = Este ID Apple não tem nenhuma subscrição ativa.
+login-subscription-check = Verificar o Apple Music
 login-sign-in = Iniciar sessão com { $provider }
 login-connect-cookies = Colar cookies manualmente
 login-cookie-open = Abrir { $provider }
@@ -34,15 +44,30 @@ login-guest-use = Usar modo convidado
 login-usage-consent = Ajude-nos a estimar quantas pessoas usam o Sonora.
 login-device-code = Introduza este código em { $url }
 login-server-title = Ligue-se ao seu servidor Subsonic
-login-server-detail = Introduza o endereço de qualquer servidor Subsonic ou OpenSubsonic (Navidrome, Airsonic, Gonic, …) e inicie sessão com o seu utilizador e palavra-passe do servidor. A sessão permanece neste dispositivo.
+login-server-detail = Navidrome, Gonic ou qualquer servidor OpenSubsonic.
 login-server-hint = https://music.example.com
+login-jellyfin-title = Ligar ao Jellyfin
+login-jellyfin-detail = Inicie sessão com a sua conta Jellyfin.
+login-quick-connect = Iniciar sessão com o Quick Connect
 login-username-hint = Utilizador
 login-password-hint = Palavra-passe
-login-server-submit = Ligar
+login-server-submit = Iniciar sessão
 login-account-title = Escolha uma conta
 login-account-detail = Esta sessão está iniciada em mais de uma conta Google. Escolha qual o Sonora deve usar.
+login-profile-title = Escolha um perfil
+login-profile-detail = Esta conta tem mais de um perfil. Escolha qual o Sonora deve usar.
+login-server-pick-title = Escolha um servidor
+login-server-pick-detail = Esta conta Plex pode usar mais de um servidor. Escolha a partir de qual o Sonora deve tocar.
+login-library-title = Escolha uma biblioteca de música
+login-library-detail = Este servidor tem mais de uma biblioteca de música. Escolha qual o Sonora deve mostrar.
 login-choose-title = Iniciar sessão no { $provider }
 login-choose-detail = Escolha como iniciar sessão no { $provider }.
+login-providers = Serviços de música
+login-welcome-title = Bem-vindo ao Sonora
+login-welcome-detail = Pode adicionar mais serviços mais tarde nas Definições.
+login-or = ou
+login-offline-title = Offline
+login-offline-use = Continuar offline
 
 # album and playlist pages
 
@@ -52,8 +77,17 @@ artist-monthly-listeners = { $count ->
     [one] { $value } ouvinte mensal
    *[other] { $value } ouvintes mensais
 }
+artist-followers = { $count ->
+    [one] { $value } seguidor
+   *[other] { $value } seguidores
+}
 artist-popular = Populares
 artist-popular-empty = Nada para tocar deste artista ainda
+artist-favorite-songs = As suas músicas favoritas
+artist-favorite-songs-count = { $count ->
+    [one] { $count } música nas suas Favoritas
+   *[other] { $count } músicas nas suas Favoritas
+}
 artist-releases = Lançamentos
 artist-filter-all = Tudo
 artist-filter-singles = Singles
@@ -79,15 +113,23 @@ user-playlists-empty = Nenhuma playlist pública ainda
 home-quick-picks = Escolhas rápidas
 home-quick-picks-empty = Marque algumas músicas como favoritas e elas aparecerão aqui
 home-recently-added = Adicionados recentemente
+home-newest-releases = Lançamentos mais recentes
 home-recently-played = Tocados recentemente
+home-most-played = Mais tocadas
 home-favorite-albums = Álbuns favoritos
 home-artists = Artistas
 home-collection-albums = Álbuns da sua coleção
 
+# powerbar (quick search)
+powerbar-title = Pesquisa rápida
+powerbar-open = Abrir
+powerbar-song = Ir para a música
+
 # search page
 search-placeholder = O que quer ouvir?
-search-browse = Explorar tudo
+search-browse = Explorar
 search-submit = Pesquisar
+search-open-link = Abrir ligação no Sonora
 search-recent = Pesquisas recentes
 search-forget = Remover do histórico
 genre-empty = Nada para mostrar aqui ainda
@@ -108,6 +150,7 @@ song-eyebrow = Música
 song-view-album = Ver álbum
 song-about = Sobre esta música
 song-album = Álbum
+song-album-artist = Artista do álbum
 song-released = Lançada
 song-streams = Reproduções
 song-position = Posição
@@ -119,14 +162,19 @@ song-credits = Créditos
 song-performed-by = Interpretada por
 song-details = Géneros e detalhes
 song-genres = Géneros
+song-tempo = Andamento
+song-moods = Ambientes
+song-tags = Etiquetas
 song-language = Idioma
 song-content = Conteúdo
 song-explicit = Explícito
+song-local = Ficheiro local
 song-clean = Limpo
 artist-about = Sobre o artista
 artist-about-fallback = Explore as músicas e lançamentos populares do artista.
 artist-about-open = Ir para o artista
 song-copyright = © { $notice }
+track-row-name = { $title } de { $artists }
 
 # tags
 tags-edit-title = Editar etiquetas

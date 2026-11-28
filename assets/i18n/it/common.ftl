@@ -54,13 +54,14 @@ runtime-minutes = { $minutes }m { $seconds }s
 runtime-hours = { $hours }h { $minutes }m
 
 # navigation
-nav-history = Cronologia
-nav-home = Schermata principale
+nav-history = Recenti
+nav-home = Home
 nav-search = Cerca
 nav-library = La tua libreria
 sidebar-library = Libreria
 nav-settings = Impostazioni
 account-manage = Gestisci account
+account-label-numbered = { $label } ({ $number })
 nav-songs = Brani
 nav-albums = Album
 nav-playlists = Playlist
@@ -135,7 +136,7 @@ column-artist = Artista
 column-album = Album
 column-genre = Genere
 column-date-added = Data aggiunta
-column-date-liked = Data aggiunta ai preferiti
+column-date-liked = Data preferito
 column-added-by = Aggiunto da
 column-modified = Modificato
 column-length = Durata

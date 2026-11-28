@@ -23,6 +23,8 @@ equalizer-filters = Фільтри
 equalizer-no-filters = Фільтрів ще немає. Додайте фільтр, виберіть пресет вище або імпортуйте профіль.
 equalizer-add-filter = Додати фільтр
 equalizer-remove-filter = Видалити фільтр
+equalizer-filter = Фільтр { $number }
+equalizer-filter-kind = Тип фільтра { $number }
 equalizer-kind-peak = Піковий
 equalizer-kind-low-shelf = Полиця НЧ
 equalizer-kind-high-shelf = Полиця ВЧ
@@ -74,6 +76,21 @@ equalizer-rule-other = Будь-який інший пристрій
 equalizer-rule-playing = Грає зараз
 equalizer-rule-replaces = Замінює його правило
 equalizer-rule-choose-device = Виберіть пристрій
+equalizer-mode = Режим
+equalizer-preamp-level = Рівень передпідсилення
+equalizer-no-gain-spoken = Без підсилення
+equalizer-filter-frequency = Частота фільтра { $number }
+equalizer-filter-gain = Підсилення фільтра { $number }
+equalizer-filter-width = Ширина фільтра { $number }
+equalizer-graph = Частотна характеристика
+equalizer-graph-detail = { $count ->
+    [0] Немає фільтрів
+    [one] { $count } фільтр
+    [few] { $count } фільтри
+    [many] { $count } фільтрів
+   *[other] { $count } фільтра
+    }, передпідсилення { $db } дБ
+equalizer-rule-device = Пристрій
 equalizer-rule-choose-sound = Виберіть звук
 equalizer-rule-add = Додати правило
 equalizer-rule-remove = Видалити правило
@@ -96,6 +113,7 @@ equalizer-status-separator = {", "}
 equalizer-status-equalized = EQ
 equalizer-status-volume = Гучність
 equalizer-status-normalized = Нормалізація
+equalizer-status-direct = Грає Soloist, в обхід Sonora
 equalizer-status-rate = { $from } → { $to } кГц
 equalizer-status-bits = { $from } → { $to } біт
 equalizer-status-float = Float → { $to } біт

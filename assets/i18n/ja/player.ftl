@@ -12,6 +12,7 @@ queue-added-by = { $name } が追加
 queue-empty = 再生キューは空です
 queue-similar = 似ている曲
 queue-radio = 似ている曲を自動再生
+queue-recommended = スマートシャッフルのおすすめ
 queue-return-playing = 再生中の曲に戻る
 
 # player bar
@@ -24,9 +25,12 @@ player-mute = ミュート
 player-unmute = ミュート解除
 player-previous = 前の曲
 player-next = 次の曲
-player-fullscreen = フルスクリーン
-player-fullscreen-leave = フルスクリーンを終了
+player-fullscreen = 再生画面
+player-fullscreen-leave = 再生画面を閉じる
+player-time-left = -{ $time }
+player-time-left-spoken = 残り { $time }
 devices-this-computer = このコンピューター
+devices-connecting = 接続中…
 devices-jam-join = Jam に参加…
 devices-jam-join-title = Jam に参加
 devices-jam-join-detail = フレンドから共有されたリンクを貼り付けてください
@@ -42,13 +46,37 @@ devices-jam-end = Jam を終了
 devices-jam-host = ホスト
 devices-jam-you = あなた
 devices-jam-remove = 削除
+devices-jam-people = { $count ->
+   *[other] この Jam には{ $count }人が参加しています
+    }
+devices-jam-remove-member = { $name } を削除
 devices-jam-invite-title = { $host } の Jam に参加しますか？
 devices-jam-invite-title-anonymous = この Jam に参加しますか？
 devices-jam-invite-detail = { $count ->
    *[other] この Jam にはすでに{ $count }人が参加しています。
 }
 devices-jam-invite-join = 参加
+player-sessions = セッション
+devices-spotify-jams = Spotify Jam
+devices-session-start = セッションを開始
+devices-session-join = セッションに参加…
+devices-session-join-title = セッションに参加
+devices-session-join-detail = フレンドから共有されたコードを入力してください
+devices-session-join-confirm = 参加
+devices-session-code = セッションコード
+devices-session-code-menu = セッションコードを表示
+devices-session-code-title = あなたのセッションコード
+devices-session-code-detail = { $provider } にサインインしている人なら誰でもこのコードで参加できます
+devices-session-code-close = 完了
+devices-session-copy = コードをコピー
+devices-session-leave = セッションから退出
+devices-session-end = セッションを終了
+devices-session-reconnecting = 再接続中…
+devices-session-people = { $count ->
+   *[other] このセッションには{ $count }人が参加しています
+    }
 fullscreen-artwork = アートワーク
+fullscreen-panels = 再生画面の表示
 
 # play button
 play-pause = 一時停止
@@ -65,6 +93,9 @@ lyrics-missing = 歌詞が見つかりませんでした
 lyrics-instrumental = この曲はインストゥルメンタルです
 lyrics-failed = 歌詞サービスに接続できませんでした
 lyrics-follow = 歌詞の自動スクロールを再開
+lyrics-copy = 歌詞をコピー
 lyrics-source = 歌詞の提供元: { $source }
 lyrics-source-local = ローカルファイルの歌詞
 lyrics-writers = 作詞: { $writers }
+lyrics-via = 提供元: { $service }
+lyrics-instrumental-break = 間奏

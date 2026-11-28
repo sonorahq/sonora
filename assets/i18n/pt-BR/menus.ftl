@@ -17,6 +17,7 @@ menu-remove-tracks-from-history = { $count ->
 menu-download = Baixar
 menu-remove-download = Remover download
 menu-downloading = Baixando. Clique para parar
+menu-start-radio = Iniciar rádio
 menu-go-to-album = Ir para o álbum
 menu-go-to-artist = Ir para o artista
 menu-go-to-playlist = Ir para a playlist
@@ -53,13 +54,13 @@ menu-delete-track-files = { $count ->
     [1] Excluir arquivo da faixa
    *[other] Excluir { $count } arquivos de faixa
 }
-
-# playlist editor
 menu-add-to-playlist = { $count ->
     [1] Adicionar à playlist
     [one] Adicionar { $count } faixa à playlist
    *[other] Adicionar { $count } faixas à playlist
 }
+
+# smart rules
 smart-rules-create-title = Nova playlist inteligente
 smart-rules-edit-title = Regras inteligentes
 smart-rules-loading = Carregando as regras do servidor…
@@ -100,6 +101,8 @@ smart-rules-problem-truth = A regra precisa de um valor verdadeiro ou falso
 smart-rules-problem-compared = O valor não é válido para esta regra
 smart-rules-problem-boolean = Um campo booleano precisa de um valor verdadeiro ou falso
 smart-rules-problem-bad-order = A ordem deve ser asc ou desc
+
+# playlist editor
 playlist-name-placeholder = Nome da playlist
 playlist-create-title = Criar playlist
 playlist-create-shelf = Salvar em
@@ -109,6 +112,8 @@ playlist-cover-remove = Remover capa
 playlist-cover-unopenable = O Sonora não consegue abrir este arquivo
 playlist-cover-too-large = Esta imagem tem mais de 40 MB
 playlist-cover-not-a-picture = Este arquivo não é uma imagem JPEG, PNG ou WebP
+
+# cover viewer
 playlist-delete-title = Excluir playlist
 playlist-again-title = Adicionar novamente?
 playlist-again-confirm = Esta faixa já está em "{ $name }". Adicionar outra cópia?
@@ -116,13 +121,18 @@ playlist-again-add = Adicionar novamente
 
 # confirm
 
-# confirm
+# cover viewer
 cover-view = Ver capa
 cover-zoom-in = Ampliar
 cover-zoom-out = Reduzir
 cover-zoom-fit = Ajustar à janela
+
+# confirm
 confirm-delete-track-files-title = Excluir arquivos das faixas?
-confirm-delete-track-files = Os arquivos serão excluídos permanentemente do disco. Isto não pode ser desfeito.
+confirm-delete-track-files = { $count ->
+    [one] O arquivo será excluído do disco permanentemente. Isto não pode ser desfeito.
+   *[other] Os { $count } arquivos serão excluídos do disco permanentemente. Isto não pode ser desfeito.
+    }
 confirm-uninstall-widevine-title = Desinstalar o módulo Widevine?
 confirm-uninstall-widevine = O Sonora exclui a cópia que baixou do Google. As faixas do Apple Music param de tocar até que ele seja baixado novamente.
 confirm-remove-soloist-title = Remover o Soloist?

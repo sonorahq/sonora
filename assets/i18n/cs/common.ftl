@@ -29,6 +29,13 @@ common-not-now = Teď ne
 common-not-connected = Nepřipojeno
 common-sonora = Sonora
 common-more-count = +{ $count }
+option-variants = Varianty: { $name }
+table-sorted-ascending = Seřazeno vzestupně
+table-sorted-descending = Seřazeno sestupně
+range-from = Od
+range-to = Do
+rail-back = Posunout zpět
+rail-forward = Posunout vpřed
 number-group = { "\u00A0" }
 
 # units
@@ -36,6 +43,7 @@ unit-percent = { $value } %
 unit-db = { $value } dB
 unit-hz = { $value } Hz
 unit-khz = { $value } kHz
+unit-bpm = { $value } BPM
 unit-kbps = { $value } kb/s
 unit-gb = { $value } GB
 unit-mb = { $value } MB
@@ -46,11 +54,14 @@ runtime-minutes = { $minutes } min { $seconds } s
 runtime-hours = { $hours } h { $minutes } min
 
 # navigation
-nav-history = Historie
+nav-history = Nedávné
 nav-home = Domů
 nav-search = Hledat
 nav-library = Tvoje knihovna
+sidebar-library = Knihovna
 nav-settings = Nastavení
+account-manage = Spravovat účty
+account-label-numbered = { $label } ({ $number })
 nav-songs = Skladby
 nav-albums = Alba
 nav-playlists = Playlisty
@@ -58,6 +69,7 @@ nav-artists = Interpreti
 nav-local = Místní hudba
 nav-back = Zpět
 nav-forward = Vpřed
+nav-trail = Historie navigace
 nav-sidebar = Přepnout postranní panel
 nav-sidebar-right = Zobrazit nebo skrýt texty a frontu
 nav-pinned = Připnuté
@@ -84,6 +96,20 @@ library-local-unconfigured = Nastav svou místní knihovnu
 
 # app menu
 app-refresh = Obnovit
+app-dev-badge = dev
+app-dev-build = Vývojové sestavení
+app-dev-build-branch = Vývojové sestavení z větve { $branch }
+downloads-active = Stahuje se
+downloads-left = { $count ->
+    [one] Zbývá { $count } skladba
+    [few] Zbývají { $count } skladby
+    [many] Zbývá { $count } skladby
+   *[other] Zbývá { $count } skladeb
+}
+downloads-eta = Zbývá asi { $minutes } min
+downloads-paused = Pozastaveno službou, pokračuje za { $seconds } s
+downloads-cancel = Zrušit stahování
+downloads-cancel-all = Zrušit všechna stahování
 app-sign-out = Odhlásit se
 app-quit = Ukončit
 app-settings = Nastavení…
@@ -96,6 +122,8 @@ app-window = Okno
 app-close-window = Zavřít okno
 app-minimize = Minimalizovat
 app-zoom = Zvětšit
+window-maximize = Maximalizovat
+window-restore = Obnovit
 
 # tray menu
 tray-show = Zobrazit Sonoru
@@ -110,7 +138,8 @@ column-artist = Interpret
 column-album = Album
 column-genre = Žánr
 column-date-added = Datum přidání
-column-added-by = Přidáno uživatelem
+column-date-liked = Datum označení
+column-added-by = Přidal
 column-modified = Změněno
 column-length = Délka
 column-plays = Přehrání
@@ -131,10 +160,13 @@ filter-album = Filtrovat skladby alba
 filter-reset = Resetovat filtry
 filter-duration = Délka
 filter-year = Rok
+filter-tracks = Skladby
 filter-hide-explicit = Skrýt explicitní
 filter-favorites = Jen oblíbené
 filter-downloaded = Stažené
 filter-owned = Vytvořené tebou
+filter-local-only = Jen místní
+filter-streaming-only = Jen streamované
 
 # view
 view-list = Seznam
@@ -143,6 +175,7 @@ view-cards = Mřížka
 # toolbar
 tool-sort = Řazení
 tool-filters = Filtry
+tool-account = Účet
 
 # release kinds
 release-album = Album
@@ -194,6 +227,7 @@ date-minutes-ago = Před { $count } minutami
 date-today = Dnes v { $time }
 date-yesterday = Včera v { $time }
 date-time = { $date }, { $time }
+date-month-year = { $month } { $year }
 date-full = { $day }. { $month } { $year }
 month-1 = led
 month-2 = úno
