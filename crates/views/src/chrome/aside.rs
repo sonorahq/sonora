@@ -9,8 +9,8 @@ use gpui::accesskit::{Role, Toggled};
 use gpui::{
     Animation, AnimationExt as _, App, Bounds, Context, Div, DragMoveEvent, Entity, ExternalPaths,
     FontWeight, MouseDownEvent, MouseUpEvent, Pixels, Point, Render, ScrollHandle, SharedString,
-    Size, SpringConfig, SpringState, StyledText, Task, TextShadow, UniformListScrollHandle, Window,
-    canvas, div, ease_in_out, px, relative, size, svg, uniform_list,
+    Size, SpringConfig, SpringState, StyledText, Task, TextShadow, UniformListScrollHandle,
+    WeakEntity, Window, canvas, div, ease_in_out, px, relative, size, svg, uniform_list,
 };
 use i18n::t;
 use music::{Contributor, RadioSeed, Shape, Track, Voice};
@@ -403,7 +403,8 @@ pub(crate) struct Aside {
     /// in for while the bounds the scroll handle holds are the last frame's.
     laid: Rc<Cell<bool>>,
     sheet_layout: Option<SheetLayout>,
-    translation_menu: ui::Popovers,
+    /// The rendered picker owns its open state. Fullscreen only needs to know if it is visible.
+    translation_menu: Option<WeakEntity<ui::Popovers>>,
     /// Which rows this frame drew with nothing about them in motion, by row.
     settled: Vec<bool>,
     /// The same for the frame before, which the scroll handle's bounds describe.
@@ -529,7 +530,7 @@ impl Aside {
             credit: None,
             laid: Rc::new(Cell::new(false)),
             sheet_layout: None,
-            translation_menu: ui::Popovers::default(),
+            translation_menu: None,
             settled: Vec::new(),
             was_settled: Vec::new(),
         }
@@ -549,8 +550,13 @@ impl Aside {
     }
 
     /// Keeps the fullscreen controls awake while a track or translation menu is open.
-    pub(crate) fn menu_open(&self) -> bool {
-        self.context_menu.is_some() || self.translation_menu.any()
+    pub(crate) fn menu_open(&self, cx: &App) -> bool {
+        self.context_menu.is_some()
+            || self
+                .translation_menu
+                .as_ref()
+                .and_then(WeakEntity::upgrade)
+                .is_some_and(|menu| menu.read(cx).any())
     }
 
     /// Whether the pointer is parked on the panel's scrollbar. Fullscreen
@@ -1244,21 +1250,31 @@ impl Aside {
     }
 
     /// The source credit opens a language picker when the listener can choose a translation.
-    fn source_credit(&self, from: SharedString, cx: &Context<Self>) -> gpui::AnyElement {
+    fn source_credit(
+        &mut self,
+        from: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
         let lyrics = self.lyrics.read(cx);
-        let languages = lyrics.translation_languages();
-        if languages.len() < 2 || !self.settings.read(cx).translated_lyrics() {
+        if lyrics.translation_languages().len() < 2 || !self.settings.read(cx).translated_lyrics() {
             return ui::spoken("lyrics-credit-source", from).into_any_element();
         }
+        let revision = lyrics.revision();
+        let menu = window.use_keyed_state(("lyric-languages", revision), cx, |_, _| {
+            ui::Popovers::default()
+        });
+        self.translation_menu = Some(menu.downgrade());
+        let lyrics = self.lyrics.read(cx);
+        let languages = lyrics.translation_languages();
         let selected = lyrics.translation_index(i18n::language().id());
-        ui::Picker::new("lyric-languages", &self.translation_menu, from)
+        ui::Picker::new("lyric-languages", menu.read(cx), from)
             .name(t!("lyrics-translation-choose"))
             .tooltip("lyrics-translation-choose")
             .ghost()
             .left()
             .items(languages.iter().enumerate().map(|(i, tag)| {
                 let tag = tag.clone();
-                let revision = lyrics.revision();
                 ui::MenuItem::new(
                     SharedString::from(format!(
                         "lyric-language-{}",
@@ -2036,7 +2052,7 @@ impl Aside {
                 .flex_col()
                 .text_size(theme.text(Text::Small))
                 .text_color(quiet(&theme))
-                .child(self.source_credit(from, cx))
+                .child(self.source_credit(from, window, cx))
                 .children(by.map(|by| ui::spoken("lyrics-credit-writers", by)))
                 .children(via.map(|(via, url)| {
                     div()

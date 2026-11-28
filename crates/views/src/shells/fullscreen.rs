@@ -472,7 +472,7 @@ impl FullscreenView {
             || self.pending.is_some()
             || self.context_menu.is_some()
             || self.sessions.read(cx).open()
-            || (self.panel.is_some() && self.aside.read(cx).menu_open())
+            || (self.panel.is_some() && self.aside.read(cx).menu_open(cx))
             || Sonora::global(cx).devices.read(cx).invite().is_some()
     }
 
