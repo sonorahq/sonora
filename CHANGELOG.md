@@ -7,6 +7,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Sonora is fully translated into every language it ships, with outdated strings brought up to date and long labels shortened to fit.
+
+### Fixed
+
+- Long group names in Settings wrap onto a second line instead of running into the setting beside them.
+
 ## [0.51.0] - 2026-11-28
 
 ### Added

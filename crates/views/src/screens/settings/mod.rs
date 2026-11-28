@@ -2015,9 +2015,11 @@ pub(super) fn group_heading(label: SharedString, icon: Option<&'static str>, cx:
     ui::eyebrow_with(icon, label, cx).mb(cx.theme().metrics.pad)
 }
 
-/// A group's name as it stands in the column beside the group, read as a level two heading.
+/// A group's name as it stands in the column beside the group, read as a level two heading. A
+/// name wider than the column wraps onto more lines, since translations often run longer.
 pub(super) fn group_label(id: SharedString, label: SharedString, cx: &App) -> Stateful<Div> {
-    ui::eyebrow_with(None, label.clone(), cx)
+    ui::faint(cx)
+        .child(label.clone())
         .flex_1()
         .min_w_0()
         .id(id)

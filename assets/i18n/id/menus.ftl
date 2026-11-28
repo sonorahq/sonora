@@ -15,6 +15,7 @@ menu-remove-tracks-from-history = { $count ->
 menu-download = Unduh
 menu-remove-download = Hapus unduhan
 menu-downloading = Mengunduh. Klik untuk berhenti
+menu-start-radio = Mulai radio
 menu-go-to-album = Buka album
 menu-go-to-artist = Buka artis
 menu-go-to-playlist = Buka daftar putar
@@ -122,7 +123,9 @@ cover-zoom-fit = Sesuaikan dengan jendela
 
 # confirm
 confirm-delete-track-files-title = Hapus file lagu?
-confirm-delete-track-files = File akan dihapus permanen dari disk. Tindakan ini tidak dapat dibatalkan.
+confirm-delete-track-files = { $count ->
+   *[other] { $count } file akan dihapus permanen dari disk. Tindakan ini tidak dapat dibatalkan.
+    }
 confirm-uninstall-widevine-title = Copot modul Widevine?
 confirm-uninstall-widevine = Sonora akan menghapus salinan yang diunduhnya dari Google. Lagu Apple Music tidak dapat diputar sampai modul diunduh lagi.
 confirm-remove-soloist-title = Hapus Soloist?

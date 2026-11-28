@@ -43,6 +43,7 @@ unit-percent = { $value }%
 unit-db = { $value } dB
 unit-hz = { $value } Hz
 unit-khz = { $value } kHz
+unit-bpm = { $value } BPM
 unit-kbps = { $value } kbps
 unit-gb = { $value } GB
 unit-mb = { $value } MB
@@ -53,13 +54,14 @@ runtime-minutes = { $minutes }m { $seconds }d
 runtime-hours = { $hours }j { $minutes }m
 
 # navigation
-nav-history = Riwayat
+nav-history = Terbaru
 nav-home = Beranda
 nav-search = Cari
 nav-library = Koleksi Anda
 sidebar-library = Perpustakaan
 nav-settings = Pengaturan
 account-manage = Kelola akun
+account-label-numbered = { $label } ({ $number })
 nav-songs = Lagu
 nav-albums = Album
 nav-playlists = Playlist
@@ -94,11 +96,15 @@ library-local-unconfigured = Atur folder musik lokal Anda
 
 # app menu
 app-refresh = Muat ulang
+app-dev-badge = dev
+app-dev-build = Build pengembangan
+app-dev-build-branch = Build pengembangan dari { $branch }
 downloads-active = Sedang mengunduh
 downloads-left = { $count ->
    *[other] { $count } lagu tersisa
 }
 downloads-eta = Sekitar { $minutes } menit lagi
+downloads-paused = Dijeda oleh layanan, dilanjutkan dalam { $seconds } d
 downloads-cancel = Batalkan unduhan
 downloads-cancel-all = Batalkan semua unduhan
 app-sign-out = Keluar
@@ -128,7 +134,7 @@ column-title = Judul
 column-artist = Artis
 column-album = Album
 column-genre = Genre
-column-date-added = Tanggal Ditambahkan
+column-date-added = Ditambahkan
 column-date-liked = Tanggal disukai
 column-added-by = Ditambahkan Oleh
 column-modified = Diubah
@@ -151,6 +157,7 @@ filter-album = Filter trek album
 filter-reset = Reset filter
 filter-duration = Durasi
 filter-year = Tahun
+filter-tracks = Trek
 filter-hide-explicit = Sembunyikan eksplisit
 filter-favorites = Hanya favorit
 filter-downloaded = Diunduh
@@ -211,6 +218,7 @@ date-minutes-ago = { $count } menit yang lalu
 date-today = Hari ini pukul { $time }
 date-yesterday = Kemarin pukul { $time }
 date-time = { $date }, { $time }
+date-month-year = { $month } { $year }
 date-full = { $day } { $month } { $year }
 month-1 = Jan
 month-2 = Feb
