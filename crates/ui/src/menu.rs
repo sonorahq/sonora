@@ -36,10 +36,7 @@ const SUBMENU_TOP: Pixels = px(-14.);
 const WINDOW_MARGIN: Pixels = px(8.);
 pub(crate) const TRIGGER_GAP: Pixels = px(4.);
 const PANEL_SLACK: Pixels = px(6.);
-/// How far the pointer has to travel from where a context menu was opened before letting go of
-/// the button picks the item under it. A plain click never moves this far, so it only opens the
-/// menu, while a press held and dragged onto an item behaves the way a context menu is expected
-/// to.
+/// How far the pointer has to travel from where it was pressed before release picks a menu item.
 const HOLD_REACH: f64 = 8.;
 const SAFE_X: Pixels = px(6.);
 const SAFE_Y: Pixels = px(12.);
@@ -605,7 +602,7 @@ pub struct Menu {
     /// The states of the submenus this submenu sits inside, outermost first.
     outer: Vec<SubmenuState>,
     trigger: Option<Trigger>,
-    pressed: Option<Point<Pixels>>,
+    pressed: Option<(MouseButton, Point<Pixels>)>,
     above: bool,
     /// How far from its trigger the panel opens when it stands beside it rather than under it.
     beside: Option<Pixels>,
@@ -668,8 +665,8 @@ impl Menu {
 
     /// Where the button that opened the menu went down. A menu that knows this lets go of the
     /// button over an item to pick it, as long as the pointer moved `HOLD_REACH` away first.
-    pub(crate) fn pressed_at(mut self, at: Point<Pixels>) -> Self {
-        self.pressed = Some(at);
+    pub(crate) fn pressed_at(mut self, button: MouseButton, at: Point<Pixels>) -> Self {
+        self.pressed = Some((button, at));
         self
     }
 
@@ -916,6 +913,7 @@ impl RenderOnce for Menu {
             let leading = leading.filter(|_| !has_artwork && icon.is_none());
             let detailed = detail.is_some();
             let pressable = press.is_some() && !disabled;
+            let pressed = pressed.filter(|_| !disabled);
             let row_id = id.clone();
             // The row keeps its hover fill for a short fade after the pointer leaves. It feeds the
             // glow itself, since a row with a submenu already listens for hover.
@@ -1041,14 +1039,14 @@ impl RenderOnce for Menu {
                             action(event, window, cx);
                         }
                     })
-                    .when_some(pressed.filter(|_| !disabled), |this, from| {
-                        this.on_mouse_up(MouseButton::Right, move |event, window, cx| {
+                    .when_some(pressed, |this, (button, from)| {
+                        this.on_mouse_up(button, move |event, window, cx| {
                             if (event.position - from).magnitude() <= HOLD_REACH {
                                 return;
                             }
                             let click = ClickEvent::Mouse(MouseClickEvent {
                                 down: MouseDownEvent {
-                                    button: MouseButton::Right,
+                                    button,
                                     position: from,
                                     modifiers: event.modifiers,
                                     click_count: 1,
@@ -1314,7 +1312,7 @@ impl RenderOnce for Menu {
         // sized to the panel and fading in on the same curve.
         // A context menu opened somewhere else is another showing of the same element, so the
         // one before it still fades out where it stood.
-        let turn = pressed.map_or(0, |at| {
+        let turn = pressed.map_or(0, |(_, at)| {
             u64::from(f32::from(at.x).to_bits()) << 32 | u64::from(f32::from(at.y).to_bits())
         });
         let frosted = Linger::new(

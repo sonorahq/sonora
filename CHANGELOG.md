@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Hold the account button, drag onto a connected service or server, and release to switch in one gesture.
+
 ### Changed
 
 - Sonora is fully translated into every language it ships, with outdated strings brought up to date and long labels shortened to fit.

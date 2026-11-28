@@ -1,19 +1,47 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Div, MouseButton, SharedString, StyleRefinement, Window, div,
+    AnyElement, App, ClickEvent, Div, Entity, MouseButton, MouseUpEvent, Pixels, Point,
+    SharedString, StyleRefinement, Subscription, Task, Window, div,
 };
 
 use crate::button::Button;
 use crate::menu::{Menu, Trigger};
 
+/// Gives an ordinary click time to finish before the alternate menu opens.
+const HOLD_DELAY: Duration = Duration::from_millis(240);
+
 /// Runs when a click on the trigger opens the popover.
 pub(crate) type Open = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 /// Opens or closes the popover from a click on its trigger, shared by either kind of trigger.
 type Toggle = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+/// The state of a single press on a trigger with an alternate menu.
+enum HoldPhase {
+    Idle,
+    Waiting { _timer: Task<()> },
+    Open(Point<Pixels>),
+}
+
+/// Stores the hold between frames and cancels it when the window loses activation.
+struct Hold {
+    phase: HoldPhase,
+    _activation: Subscription,
+}
+
+impl Hold {
+    /// Clears the press, dismissing the alternate menu if it is still open.
+    fn clear(&mut self, group: &Popovers, key: &'static str) {
+        if matches!(self.phase, HoldPhase::Open(_)) && group.shows(key) {
+            group.close();
+        }
+        self.phase = HoldPhase::Idle;
+    }
+}
 
 #[derive(Clone, Default)]
 pub struct Popovers {
@@ -65,6 +93,7 @@ pub struct Popover {
     /// What a screen reader calls the `face` trigger, which draws no text the reader can reach.
     name: Option<SharedString>,
     menu: Option<Menu>,
+    hold_menu: Option<Menu>,
     selected: bool,
     commands: bool,
     on_open: Option<Open>,
@@ -80,6 +109,7 @@ impl Popover {
             face: None,
             name: None,
             menu: None,
+            hold_menu: None,
             selected: false,
             commands: false,
             on_open: None,
@@ -106,6 +136,12 @@ impl Popover {
 
     pub fn menu(mut self, menu: Menu) -> Self {
         self.menu = Some(menu);
+        self
+    }
+
+    /// Shows an alternate menu during a long press on the button trigger.
+    pub(crate) fn hold_menu(mut self, menu: Menu) -> Self {
+        self.hold_menu = Some(menu);
         self
     }
 
@@ -137,7 +173,7 @@ impl Styled for Popover {
 }
 
 impl RenderOnce for Popover {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let Self {
             mut base,
             key,
@@ -146,6 +182,7 @@ impl RenderOnce for Popover {
             face,
             name,
             menu,
+            hold_menu,
             selected,
             commands,
             on_open,
@@ -154,9 +191,41 @@ impl RenderOnce for Popover {
 
         let open = group.shows(key);
         let trigger = group.trigger(key);
+        let held = hold_menu.as_ref().map(|_| {
+            let group = group.clone();
+            window.use_keyed_state(
+                SharedString::from(format!("{key}-hold")),
+                cx,
+                |window, cx| {
+                    let activation =
+                        cx.observe_window_activation(window, move |hold: &mut Hold, window, cx| {
+                            if !window.is_window_active() && !matches!(hold.phase, HoldPhase::Idle)
+                            {
+                                hold.clear(&group, key);
+                                cx.notify();
+                            }
+                        });
+                    Hold {
+                        phase: HoldPhase::Idle,
+                        _activation: activation,
+                    }
+                },
+            )
+        });
+        let from = held.as_ref().and_then(|held| match held.read(cx).phase {
+            HoldPhase::Open(at) => Some(at),
+            _ => None,
+        });
         let toggle: Toggle = {
             let group = group.clone();
+            let held = held.clone();
             Rc::new(move |event, window, cx| {
+                if held
+                    .as_ref()
+                    .is_some_and(|held| matches!(held.read(cx).phase, HoldPhase::Open(_)))
+                {
+                    return;
+                }
                 group.toggle(key);
                 if let Some(on_open) = on_open.as_ref().filter(|_| group.shows(key)) {
                     on_open(event, window, cx);
@@ -180,14 +249,20 @@ impl RenderOnce for Popover {
                 ),
             ),
             (None, Some(button)) => Some(
-                head(trigger.clone()).child(
-                    button
-                        .selected(selected || open)
-                        .expanded(open)
-                        .on_click(move |event, window, cx| toggle(event, window, cx)),
-                ),
+                head(trigger.clone())
+                    .when_some(held, |head, held| track_hold(head, held, key, &group))
+                    .child(
+                        button
+                            .selected(selected || open)
+                            .expanded(open)
+                            .on_click(move |event, window, cx| toggle(event, window, cx)),
+                    ),
             ),
             (None, None) => None,
+        };
+        let menu = match from {
+            Some(at) => hold_menu.map(|menu| menu.pressed_at(MouseButton::Left, at)),
+            None => menu,
         };
         let body = menu.filter(|_| open).map(|menu| {
             let outside = group.clone();
@@ -210,6 +285,53 @@ impl RenderOnce for Popover {
         popover.style().refine(&overrides);
         popover
     }
+}
+
+/// Tracks the button across the entire window, leaving release over a row to the menu.
+fn track_hold(head: Div, held: Entity<Hold>, key: &'static str, group: &Popovers) -> Div {
+    let down = held.clone();
+    let opening = group.clone();
+    let closing = group.clone();
+    let release = move |event: &MouseUpEvent, window: &mut Window, cx: &mut App| {
+        if event.button != MouseButton::Left || matches!(held.read(cx).phase, HoldPhase::Idle) {
+            return;
+        }
+        let held = held.clone();
+        let closing = closing.clone();
+        // Let the row handle this release before removing the held menu.
+        window.defer(cx, move |_, cx| {
+            held.update(cx, |hold, cx| {
+                hold.clear(&closing, key);
+                cx.notify();
+            });
+        });
+    };
+    head.capture_any_mouse_down(move |event, window, cx| {
+        if event.button != MouseButton::Left {
+            return;
+        }
+        let at = event.position;
+        let opening = opening.clone();
+        let waiting = down.downgrade();
+        let timer = window.spawn(cx, async move |cx| {
+            cx.background_executor().timer(HOLD_DELAY).await;
+            cx.update(|_, cx| {
+                waiting
+                    .update(cx, |hold, cx| {
+                        hold.phase = HoldPhase::Open(at);
+                        opening.open(key);
+                        cx.notify();
+                    })
+                    .ok();
+            })
+            .ok();
+        });
+        down.update(cx, |hold, _| {
+            hold.phase = HoldPhase::Waiting { _timer: timer }
+        });
+    })
+    .capture_any_mouse_up(release.clone())
+    .on_mouse_up_out(MouseButton::Left, release)
 }
 
 fn head(trigger: Trigger) -> Div {

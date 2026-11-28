@@ -264,7 +264,47 @@ impl TitleBar {
         let session = Sonora::global(cx).session.clone();
         let local_only = session.read(cx).local_only();
         let infos: Vec<ProviderInfo> = session.read(cx).providers().collect();
-        let guest = infos.iter().find(|info| info.guest);
+        let guest = || {
+            infos.iter().find(|info| info.guest).map(|info| {
+                switch_item(&session, info.slug, t!("login-guest-title"), info.active)
+                    .icon("icons/hat-glasses.svg")
+            })
+        };
+        let offline = || {
+            let session = session.clone();
+            MenuItem::new("account-offline", t!("login-offline-title"))
+                .icon(crate::shared::blend::LOCAL_MARK)
+                .selected(local_only)
+                .on_click(move |_, _, cx| {
+                    if session.read(cx).local_only() {
+                        return;
+                    }
+                    match session.read(cx).local_paths().is_empty() {
+                        true => crate::shared::local::choose_offline_folder(open_startup, cx),
+                        false => {
+                            session.update(cx, |session, cx| session.use_local(cx));
+                            open_startup(cx);
+                        }
+                    }
+                })
+        };
+        let quick = infos
+            .iter()
+            .filter(|info| info.stored && !info.guest)
+            .map(|info| {
+                let label = match crate::shared::account_label(info) {
+                    Some(server) => t!(
+                        "account-service-server",
+                        service = info.name,
+                        server = &server
+                    ),
+                    None => info.name.into(),
+                };
+                switch_item(&session, info.slug, label, info.active)
+                    .icon(crate::shared::provider_logo(info.slug))
+            })
+            .chain(guest())
+            .chain((local_only || !session.read(cx).local_paths().is_empty()).then(offline));
         let mut groups: Vec<Vec<&ProviderInfo>> = Vec::new();
         for info in infos.iter().filter(|info| info.stored && !info.guest) {
             match groups.iter_mut().find(|group| group[0].kind == info.kind) {
@@ -325,39 +365,8 @@ impl TitleBar {
                     ),
             );
         }
-        if let Some(info) = guest {
-            let slug = info.slug;
-            let session = session.clone();
-            services.push(
-                MenuItem::new("account-guest", t!("login-guest-title"))
-                    .icon("icons/hat-glasses.svg")
-                    .selected(info.active)
-                    .on_click(move |_, _, cx| {
-                        let before = session.read(cx).provider_slug();
-                        session.update(cx, |session, cx| session.switch(slug, cx));
-                        if session.read(cx).provider_slug() != before {
-                            open_startup(cx);
-                        }
-                    }),
-            );
-        }
-        services.push(
-            MenuItem::new("account-offline", t!("login-offline-title"))
-                .icon(crate::shared::blend::LOCAL_MARK)
-                .selected(local_only)
-                .on_click(move |_, _, cx| {
-                    if session.read(cx).local_only() {
-                        return;
-                    }
-                    match session.read(cx).local_paths().is_empty() {
-                        true => crate::shared::local::choose_offline_folder(open_startup, cx),
-                        false => {
-                            session.update(cx, |session, cx| session.use_local(cx));
-                            open_startup(cx);
-                        }
-                    }
-                }),
-        );
+        services.extend(guest());
+        services.push(offline());
 
         div()
             .flex()
@@ -368,8 +377,10 @@ impl TitleBar {
             .child(
                 Picker::icon("account", &self.popovers, "icons/circle-user-round.svg")
                     .tooltip("tool-account")
+                    .name(t!("tool-account"))
                     .width(Picker::REGULAR)
                     .items(services)
+                    .hold_items(quick)
                     .item(MenuItem::separator("account-services"))
                     .item(
                         MenuItem::new("account-manage", t!("account-manage"))
