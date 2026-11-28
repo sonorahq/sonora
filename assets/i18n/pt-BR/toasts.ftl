@@ -202,7 +202,7 @@ toast-widevine-download-failed = Não foi possível baixar o Widevine
 toast-widevine-install-failed = Não foi possível instalar o Widevine
 toast-widevine-remove-failed = Não foi possível remover o Widevine
 toast-library-scanned = { $count ->
-    [one] Varredura concluída, uma música encontrada
+    [1] Varredura concluída, uma música encontrada
    *[other] Varredura concluída, { $count } músicas encontradas
 }
 toast-scan-failed = Não foi possível varrer suas pastas de música
