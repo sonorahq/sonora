@@ -125,6 +125,7 @@ fn line(line: &Line) -> Option<LyricsLine> {
         text: text.to_owned(),
         romanized: None,
         words,
+        translations: Vec::new(),
         secondary: Vec::new(),
         voice: Voice::Lead,
     })

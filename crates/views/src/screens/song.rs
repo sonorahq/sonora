@@ -40,27 +40,6 @@ pub(crate) struct SongView {
 }
 
 impl SongView {
-    fn language_label(code: &str) -> SharedString {
-        match code {
-            "ar" => t!("language-ar"),
-            "de" => t!("language-de"),
-            "en" => t!("language-en"),
-            "es" => t!("language-es"),
-            "fr" => t!("language-fr"),
-            "hi" => t!("language-hi"),
-            "it" => t!("language-it"),
-            "ja" => t!("language-ja"),
-            "ko" => t!("language-ko"),
-            "pt" => t!("language-pt"),
-            "ru" => t!("language-ru"),
-            "tr" => t!("language-tr"),
-            "uk" => t!("language-uk"),
-            "zh" => t!("language-zh"),
-            "zxx" => t!("language-zxx"),
-            _ => SharedString::from(code.to_owned()),
-        }
-    }
-
     pub(crate) fn new(
         detail: Entity<SongDetail>,
         playback: Entity<Playback>,
@@ -393,7 +372,7 @@ impl SongView {
                 track
                     .languages
                     .iter()
-                    .map(|language| Self::language_label(language))
+                    .map(|language| crate::shared::language_label(language))
                     .collect::<Vec<_>>()
                     .join(", "),
             ),

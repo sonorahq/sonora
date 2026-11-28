@@ -17,6 +17,9 @@ const CAPACITY: usize = 500;
 /// left out and gets asked next time.
 #[derive(Serialize, Deserialize)]
 struct Kept {
+    /// Older sheets kept only the original words or could use a backing translation for the lead.
+    #[serde(default)]
+    read_lead_translations: bool,
     stored: u64,
     #[serde(default)]
     answered: Vec<String>,
@@ -83,6 +86,10 @@ impl Sheets {
         let answered = kept
             .answered
             .iter()
+            .filter(|source| {
+                kept.read_lead_translations
+                    || !matches!(source.as_str(), "NetEase" | "Kugou" | lyrics::LRC_RED)
+            })
             .filter_map(|source| known.iter().copied().find(|name| name == source))
             .collect();
         let hits = kept
@@ -98,6 +105,7 @@ impl Sheets {
         Unsaved {
             key,
             kept: Kept {
+                read_lead_translations: true,
                 stored: now(),
                 answered: answered.iter().map(|name| (*name).to_owned()).collect(),
                 hits: hits.iter().map(Held::of).collect(),

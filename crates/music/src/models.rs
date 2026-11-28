@@ -1,7 +1,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+use unic_langid::LanguageIdentifier;
 
 use crate::ReleaseDate;
 
@@ -525,6 +526,19 @@ impl Default for Lyrics {
 }
 
 impl Lyrics {
+    /// Original row positions and their translations, for comparing versions of the same song.
+    pub fn translated_lines(&self) -> impl Iterator<Item = (usize, &[LyricTranslation])> {
+        let lines: &[LyricsLine] = match self {
+            Self::Plain { .. } => &[],
+            Self::Synced { lines } => lines,
+        };
+        lines
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| !line.translations.is_empty())
+            .map(|(index, line)| (index, line.translations.as_slice()))
+    }
+
     pub fn synced(&self) -> bool {
         matches!(self, Self::Synced { .. })
     }
@@ -561,6 +575,13 @@ pub struct LyricsLine {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end: Option<Duration>,
     pub text: String,
+    /// Renderings of this line supplied by the same lyric sheet.
+    #[serde(
+        default,
+        deserialize_with = "read_translations",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub translations: Vec<LyricTranslation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub romanized: Option<RomanizedText>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -571,7 +592,55 @@ pub struct LyricsLine {
     pub voice: Voice,
 }
 
+/// A provider's translated line. Some sources supply the words without naming the language.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct LyricTranslation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+    pub text: String,
+}
+
+impl LyricTranslation {
+    /// Keeps the first nonempty translation for each language, regardless of tag casing.
+    fn insert(entries: &mut Vec<Self>, language: Option<&str>, text: &str) {
+        let text = text.trim();
+        if text.is_empty() {
+            return;
+        }
+        let language = language
+            .map(str::trim)
+            .filter(|tag| !tag.is_empty() && !tag.eq_ignore_ascii_case("und"))
+            .map(|tag| match tag.parse::<LanguageIdentifier>() {
+                Ok(id) => id.to_string(),
+                Err(_) => tag.to_ascii_lowercase(),
+            });
+        if !entries.iter().any(|entry| entry.language == language) {
+            entries.push(Self {
+                language,
+                text: text.to_owned(),
+            });
+        }
+    }
+}
+
+/// Cached lines can contain several spellings of the same tag. Apply the same rule as a fresh sheet.
+fn read_translations<'de, D: Deserializer<'de>>(
+    reader: D,
+) -> Result<Vec<LyricTranslation>, D::Error> {
+    let cached = Vec::<LyricTranslation>::deserialize(reader)?;
+    let mut entries = Vec::with_capacity(cached.len());
+    for entry in cached {
+        LyricTranslation::insert(&mut entries, entry.language.as_deref(), &entry.text);
+    }
+    Ok(entries)
+}
+
 impl LyricsLine {
+    /// Attaches a translation to its source line, keeping one entry per language.
+    pub fn add_translation(&mut self, language: Option<&str>, text: &str) {
+        LyricTranslation::insert(&mut self.translations, language, text);
+    }
+
     pub fn worded(&self) -> bool {
         self.words.as_ref().is_some_and(|words| !words.is_empty())
             || self.secondary.iter().any(LyricsLane::worded)

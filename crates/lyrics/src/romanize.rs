@@ -162,6 +162,7 @@ mod tests {
             text: "Привет".to_owned(),
             romanized: None,
             words: None,
+            translations: Vec::new(),
             secondary: vec![LyricsLane {
                 start: Duration::ZERO,
                 end: None,

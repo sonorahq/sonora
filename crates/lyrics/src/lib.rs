@@ -136,9 +136,9 @@ fn layered(lyrics: &Lyrics) -> bool {
     let Lyrics::Synced { lines } = lyrics else {
         return false;
     };
-    lines
-        .iter()
-        .any(|line| !line.secondary.is_empty() || !line.voice.lead())
+    lines.iter().any(|line| {
+        !line.translations.is_empty() || !line.secondary.is_empty() || !line.voice.lead()
+    })
 }
 
 pub fn eligible(query: &LyricsQuery, hit: &LyricsHit) -> bool {
@@ -265,9 +265,17 @@ fn stretched_shout(text: &str) -> bool {
     uppercase && !lowercase && longest >= 3
 }
 
-/// What two sheets share when they are the same lyrics: their letters and digits, lowercased,
-/// behind what kind of sheet they are. It is written into one buffer sized for the whole sheet.
-fn fingerprint(lyrics: &Lyrics) -> String {
+/// Identifies duplicate sheets by their sung text and the translations attached to each row.
+fn fingerprint(lyrics: &Lyrics) -> impl Eq + std::hash::Hash + use<> {
+    let translations: Vec<_> = lyrics
+        .translated_lines()
+        .map(|(index, texts)| (index, texts.to_vec()))
+        .collect();
+    (sung_fingerprint(lyrics), translations)
+}
+
+/// Normalizes sung text into one buffer, including its timing kind and backing vocals.
+fn sung_fingerprint(lyrics: &Lyrics) -> String {
     let trim = |print: &mut String, text: &str| {
         print.extend(
             text.chars()
@@ -395,6 +403,7 @@ mod tests {
             text: text.to_owned(),
             romanized: None,
             words: None,
+            translations: Vec::new(),
             secondary: Vec::new(),
             voice: Voice::Lead,
         }

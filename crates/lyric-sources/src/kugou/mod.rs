@@ -282,8 +282,51 @@ fn hit(song: &Song, krc: &str, title: &str) -> Option<LyricsHit> {
     })
 }
 
+#[derive(Deserialize)]
+struct Languages {
+    content: Vec<LanguageLayer>,
+}
+
+/// The translation layer indexes the original timed rows, including blanks and credits.
+#[derive(Deserialize)]
+struct LanguageLayer {
+    #[serde(rename = "type")]
+    kind: u8,
+    #[serde(rename = "lyricContent")]
+    rows: Vec<Vec<String>>,
+}
+
+fn language_layers(line: &str) -> Option<Languages> {
+    let encoded = line.trim().strip_prefix("[language:")?.strip_suffix(']')?;
+    serde_json::from_slice(&STANDARD.decode(encoded).ok()?).ok()
+}
+
 fn parse(krc: &str) -> Vec<LyricsLine> {
-    krc.lines().filter_map(read).collect()
+    let mut rows: Vec<_> = krc
+        .lines()
+        .filter(|line| {
+            line.strip_prefix('[')
+                .and_then(|line| line.split_once(']'))
+                .and_then(|(header, _)| pair_of(header))
+                .is_some()
+        })
+        .map(read)
+        .collect();
+    if let Some(languages) = krc.lines().find_map(language_layers) {
+        let count = rows.len();
+        for layer in languages
+            .content
+            .into_iter()
+            .filter(|layer| layer.kind == 1 && layer.rows.len() == count)
+        {
+            for (line, words) in rows.iter_mut().zip(layer.rows) {
+                if let Some(line) = line {
+                    line.add_translation(None, &words.concat());
+                }
+            }
+        }
+    }
+    rows.into_iter().flatten().collect()
 }
 
 fn read(line: &str) -> Option<LyricsLine> {
@@ -324,6 +367,7 @@ fn read(line: &str) -> Option<LyricsLine> {
         words: (!words.is_empty()).then_some(words),
         text,
         romanized: None,
+        translations: Vec::new(),
         secondary: Vec::new(),
         voice: Voice::Lead,
     })

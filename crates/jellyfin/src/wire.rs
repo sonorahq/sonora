@@ -484,6 +484,7 @@ pub fn synced(answer: &LyricsAnswer) -> Option<Vec<LyricsLine>> {
                     text: line.text.trim().to_owned(),
                     romanized: None,
                     words: (!words.is_empty()).then_some(words),
+                    translations: Vec::new(),
                     secondary: Vec::new(),
                     voice: Voice::Lead,
                 }

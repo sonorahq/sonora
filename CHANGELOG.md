@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Show line translations supplied by NetEase, Kugou, or an Apple Music or local TTML lyric sheet alongside the original lyrics.
+
 ### Changed
 
 - Sonora is fully translated into every language it ships, with outdated strings brought up to date and long labels shortened to fit.

@@ -59,6 +59,25 @@ const TEALFM: u32 = 0x14b8a6;
 /// The theme's grey is about that share of white over the page colour.
 const QUIET: f32 = 0.56;
 
+/// The name shown in lyric credits and settings, falling back to the provider's own name.
+pub(crate) fn lyric_source_name(provider: &str) -> gpui::SharedString {
+    let key = match provider {
+        lyrics::LOCAL => "common-local-files",
+        "Subsonic" => "settings-lyrics-provider-subsonic",
+        "Jellyfin" => "settings-lyrics-provider-jellyfin",
+        "Plex" => "settings-lyrics-provider-plex",
+        "Spotify" => "settings-lyrics-provider-spotify",
+        "YouTube Music" => "settings-lyrics-provider-youtube",
+        "Apple Music" => "settings-lyrics-provider-apple-music",
+        "Musixmatch" => "settings-lyrics-provider-musixmatch",
+        "LrcLib" => "settings-lyrics-provider-lrclib",
+        "Kugou" => "settings-lyrics-provider-kugou",
+        "NetEase" => "settings-lyrics-provider-netease",
+        _ => return gpui::SharedString::from(provider.to_owned()),
+    };
+    i18n::lookup(key, None)
+}
+
 /// The mark of the provider an account slug belongs to, whichever of its accounts it is.
 pub(crate) fn provider_logo(slug: &str) -> &'static str {
     match music::credentials::kind(slug) {
@@ -129,4 +148,26 @@ pub(crate) fn provider_brand(slug: &str, cx: &gpui::App) -> gpui::Hsla {
 /// behind it, while translucent light takes them on.
 pub(crate) fn quiet(theme: &ui::Theme) -> gpui::Hsla {
     theme.foreground.opacity(QUIET)
+}
+
+/// Localized name for a language code reported by a music or lyrics source.
+pub(crate) fn language_label(code: &str) -> gpui::SharedString {
+    match code {
+        "ar" => i18n::t!("language-ar"),
+        "de" => i18n::t!("language-de"),
+        "en" => i18n::t!("language-en"),
+        "es" => i18n::t!("language-es"),
+        "fr" => i18n::t!("language-fr"),
+        "hi" => i18n::t!("language-hi"),
+        "it" => i18n::t!("language-it"),
+        "ja" => i18n::t!("language-ja"),
+        "ko" => i18n::t!("language-ko"),
+        "pt" => i18n::t!("language-pt"),
+        "ru" => i18n::t!("language-ru"),
+        "tr" => i18n::t!("language-tr"),
+        "uk" => i18n::t!("language-uk"),
+        "zh" => i18n::t!("language-zh"),
+        "zxx" => i18n::t!("language-zxx"),
+        _ => gpui::SharedString::from(code.to_owned()),
+    }
 }

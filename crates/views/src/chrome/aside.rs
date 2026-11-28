@@ -31,7 +31,7 @@ use unicode_bidi::{BidiClass, Direction};
 use crate::chrome::{Chrome, PlayerBar, section_label};
 use crate::shared::menus::ItemMenu;
 use crate::shared::pins::Pinned as _;
-use crate::shared::{effects, quiet};
+use crate::shared::{effects, lyric_source_name, quiet};
 
 const QUEUE: &str = "queue";
 /// How many text heights across the picture of whoever queued a song is.
@@ -269,6 +269,7 @@ enum Dragged<'a> {
 /// in, since the sheet redraws every frame while a song plays.
 struct Credit {
     source: &'static str,
+    has_translation: bool,
     writers: Vec<String>,
     language: i18n::Language,
     lines: CreditLines,
@@ -293,6 +294,7 @@ struct SheetLayout {
     verse: Pixels,
     lane: Pixels,
     scripts: Option<RomanizationScripts>,
+    translation: Option<usize>,
     rem: Pixels,
     scale: f32,
     font: u64,
@@ -401,6 +403,7 @@ pub(crate) struct Aside {
     /// in for while the bounds the scroll handle holds are the last frame's.
     laid: Rc<Cell<bool>>,
     sheet_layout: Option<SheetLayout>,
+    translation_menu: ui::Popovers,
     /// Which rows this frame drew with nothing about them in motion, by row.
     settled: Vec<bool>,
     /// The same for the frame before, which the scroll handle's bounds describe.
@@ -526,6 +529,7 @@ impl Aside {
             credit: None,
             laid: Rc::new(Cell::new(false)),
             sheet_layout: None,
+            translation_menu: ui::Popovers::default(),
             settled: Vec::new(),
             was_settled: Vec::new(),
         }
@@ -544,9 +548,9 @@ impl Aside {
         }
     }
 
-    /// Whether a track menu is open over the panel, which keeps the fullscreen chrome awake.
+    /// Keeps the fullscreen controls awake while a track or translation menu is open.
     pub(crate) fn menu_open(&self) -> bool {
-        self.context_menu.is_some()
+        self.context_menu.is_some() || self.translation_menu.any()
     }
 
     /// Whether the pointer is parked on the panel's scrollbar. Fullscreen
@@ -1239,6 +1243,41 @@ impl Aside {
         }
     }
 
+    /// The source credit opens a language picker when the listener can choose a translation.
+    fn source_credit(&self, from: SharedString, cx: &Context<Self>) -> gpui::AnyElement {
+        let lyrics = self.lyrics.read(cx);
+        let languages = lyrics.translation_languages();
+        if languages.len() < 2 || !self.settings.read(cx).translated_lyrics() {
+            return ui::spoken("lyrics-credit-source", from).into_any_element();
+        }
+        let selected = lyrics.translation_index(i18n::language().id());
+        ui::Picker::new("lyric-languages", &self.translation_menu, from)
+            .name(t!("lyrics-translation-choose"))
+            .tooltip("lyrics-translation-choose")
+            .ghost()
+            .left()
+            .items(languages.iter().enumerate().map(|(i, tag)| {
+                let tag = tag.clone();
+                let revision = lyrics.revision();
+                ui::MenuItem::new(
+                    SharedString::from(format!(
+                        "lyric-language-{}",
+                        tag.as_deref().unwrap_or("und")
+                    )),
+                    translation_label(tag.as_deref()),
+                )
+                .selected(selected == Some(i))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.lyrics.update(cx, |lyrics, cx| {
+                        if revision == lyrics.revision() {
+                            lyrics.choose_translation(i, cx);
+                        }
+                    });
+                }))
+            }))
+            .into_any_element()
+    }
+
     fn verses(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *cx.theme();
         let playback = self.playback.read(cx);
@@ -1252,6 +1291,13 @@ impl Aside {
         let lyrics = self.lyrics.read(cx);
         let state = lyrics.state().clone();
         let shown = lyrics.current().is_some();
+        let translations_on = self.settings.read(cx).translated_lyrics();
+        let translation_index = translations_on
+            .then(|| lyrics.translation_index(i18n::language().id()))
+            .flatten();
+        let language = translation_index
+            .and_then(|index| lyrics.translation_languages().get(index))
+            .cloned();
         let mirrored = lyrics
             .current()
             .is_some_and(|hit| reads_right_to_left(&hit.lyrics));
@@ -1261,17 +1307,20 @@ impl Aside {
         };
         if let Some(hit) = lyrics.current() {
             let language = i18n::language();
+            let has_translation = !lyrics.translation_languages().is_empty();
             let fresh = self.credit.as_ref().is_some_and(|credit| {
                 credit.source == hit.source
+                    && credit.has_translation == has_translation
                     && credit.writers == hit.writers
                     && credit.language == language
             });
             if !fresh {
                 self.credit = Some(Credit {
                     source: hit.source,
+                    has_translation,
                     writers: hit.writers.clone(),
                     language,
-                    lines: credit_lines(hit.source, &hit.writers),
+                    lines: credit_lines(hit.source, &hit.writers, has_translation),
                 });
             }
         }
@@ -1416,6 +1465,7 @@ impl Aside {
             verse,
             lane: lane_size,
             scripts: romanization_scripts,
+            translation: translation_index,
             rem: window.rem_size(),
             scale: window.scale_factor(),
             font: font_key(self.settings.read(cx).font()),
@@ -1758,6 +1808,12 @@ impl Aside {
                     // ends it where the words do. A wrapped verse spans the row instead of
                     // ending at its longest row.
                     let spans_row = wrapped.is_some_and(|plan| plan.text.len() > 1);
+                    let translated = language.as_ref().and_then(|language| {
+                        line.translations
+                            .iter()
+                            .find(|entry| &entry.language == language)
+                            .map(|entry| entry.text.clone())
+                    });
                     let content = div()
                         .flex()
                         .flex_col()
@@ -1776,8 +1832,11 @@ impl Aside {
                         .child(primary)
                         .when_some(
                             selected_romanization(&line.romanized, romanization_scripts),
-                            |this, text| this.child(romanized_lyrics_lane(text, lane_size, &theme)),
+                            |this, text| this.child(secondary_text(text, lane_size, &theme)),
                         )
+                        .when_some(translated.clone(), |this, text| {
+                            this.child(secondary_text(text, lane_size, &theme))
+                        })
                         .children(lanes)
                         .when(depth > 0., |this| {
                             this.layer_scale(1. - (1. - PRESSED) * depth)
@@ -1797,6 +1856,7 @@ impl Aside {
                     // the romanization and the backing vocals under a line are read after it
                     let lanes_spoken = selected_romanization(&line.romanized, romanization_scripts)
                         .into_iter()
+                        .chain(translated)
                         .chain(line.secondary.iter().map(|lane| lane.text.clone()))
                         .filter(|text| !text.is_empty())
                         .collect::<Vec<_>>()
@@ -1915,7 +1975,7 @@ impl Aside {
                                                     .filter(|line| !line.is_empty()),
                                                 |this, line| {
                                                     this.child(
-                                                        romanized_lyrics_lane(
+                                                        secondary_text(
                                                             (*line).to_owned(),
                                                             lane_size,
                                                             &theme,
@@ -1970,7 +2030,7 @@ impl Aside {
                 .flex_col()
                 .text_size(theme.text(Text::Small))
                 .text_color(quiet(&theme))
-                .child(ui::spoken("lyrics-credit-source", from))
+                .child(self.source_credit(from, cx))
                 .children(by.map(|by| ui::spoken("lyrics-credit-writers", by)))
                 .children(via.map(|(via, url)| {
                     div()
@@ -2754,8 +2814,11 @@ pub(crate) fn verse(
                 .child(primary)
                 .when_some(
                     selected_romanization(&line.romanized, look.scripts),
-                    |this, text| this.child(romanized_lyrics_lane(text, look.lane, theme)),
-                ),
+                    |this, text| this.child(secondary_text(text, look.lane, theme)),
+                )
+                .when_some(line.translations.first(), |this, translation| {
+                    this.child(secondary_text(translation.text.clone(), look.lane, theme))
+                }),
         )
         .when(haze > 0., |this| this.opacity(1. - VEIL * haze))
         .map(|this| match look.size * BLUR * haze {
@@ -3546,7 +3609,7 @@ fn secondary_lyrics_lane(
         .child(lyrics)
         .when_some(
             selected_romanization(&lane.romanized, sung.scripts),
-            |this, text| this.child(romanized_lyrics_lane(text, size, theme)),
+            |this, text| this.child(secondary_text(text, size, theme)),
         )
         .into_any_element()
 }
@@ -3567,10 +3630,13 @@ fn selected_romanization(
 
 /// Which source a sheet came from, who wrote the song when it names them, and the service it came
 /// through when that service asks to be credited.
-fn credit_lines(source: &str, writers: &[String]) -> CreditLines {
-    let from = match source == lyrics::LOCAL {
-        true => t!("lyrics-source-local"),
-        false => t!("lyrics-source", source = source),
+fn credit_lines(source: &str, writers: &[String], has_translation: bool) -> CreditLines {
+    let name = lyric_source_name(source);
+    let from = match (source, has_translation) {
+        (lyrics::LOCAL, false) => t!("lyrics-source-local"),
+        (lyrics::LOCAL, true) => t!("lyrics-source-local-translated"),
+        (_, false) => t!("lyrics-source", source = &name),
+        (_, true) => t!("lyrics-source-translated", source = &name),
     };
     let by = (!writers.is_empty()).then(|| {
         let writers = writers.join(", ");
@@ -3588,7 +3654,22 @@ fn font_key(font: &str) -> u64 {
     hasher.finish()
 }
 
-fn romanized_lyrics_lane(text: String, size: Pixels, theme: &ui::Theme) -> Div {
+fn translation_label(tag: Option<&str>) -> SharedString {
+    let Some(tag) = tag else {
+        return t!("lyrics-translation-untagged");
+    };
+    let (base, region) = tag
+        .split_once('-')
+        .map_or((tag, None), |(base, region)| (base, Some(region)));
+    let name = crate::shared::language_label(base);
+    let language = match region {
+        Some(region) => format!("{name} ({region})"),
+        None => name.to_string(),
+    };
+    t!("lyrics-translation-language", language = language.as_str())
+}
+
+fn secondary_text(text: String, size: Pixels, theme: &ui::Theme) -> Div {
     div()
         .text_size(size)
         .text_color(quiet(theme))

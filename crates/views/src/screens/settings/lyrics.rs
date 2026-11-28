@@ -14,6 +14,7 @@ use ui::{
 
 use super::rows::drill;
 use super::{Group, SettingsView, Slot};
+use crate::shared::lyric_source_name;
 
 /// A lyrics source being dragged within the priority list. It draws as a chip under the cursor
 /// and changes the saved order only when dropped.
@@ -36,6 +37,7 @@ impl SettingsView {
             Slot::BlurLyrics,
             Slot::ScrollPlainLyrics,
             Slot::Romanized,
+            Slot::Translated,
             Slot::PanelLyricsSize,
             Slot::FullscreenLyricsSize,
         ]));
@@ -244,7 +246,7 @@ impl SettingsView {
             SharedString::from(format!("lyrics-source-on-{provider}")),
             on,
         )
-        .name(source_name(provider))
+        .name(lyric_source_name(provider))
         .on_click(cx.listener(move |this, _, _, cx| {
             this.settings.update(cx, |settings, cx| {
                 settings.set_lyrics_provider(provider, !on, cx)
@@ -265,7 +267,7 @@ impl SettingsView {
         div()
             .id(SharedString::from(format!("lyrics-source-{provider}")))
             .role(Role::ListItem)
-            .aria_label(source_name(provider))
+            .aria_label(lyric_source_name(provider))
             .aria_position_in_set(index + 1)
             .aria_size_of_set(total)
             .flex()
@@ -278,7 +280,7 @@ impl SettingsView {
                     .min_w_0()
                     .truncate()
                     .text_color(theme.muted_foreground)
-                    .child(source_name(provider)),
+                    .child(lyric_source_name(provider)),
             )
             .child(self.lyrics_source_switch(provider, false, cx))
             .into_any_element()
@@ -296,7 +298,7 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = *cx.theme();
-        let name = source_name(&provider);
+        let name = lyric_source_name(&provider);
         let id = SharedString::from(format!("lyrics-source-{provider}"));
         let edge = match self.lyrics_drop_gap {
             Some(gap) if gap == index => Some(ui::Edge::Above),
@@ -376,6 +378,21 @@ impl SettingsView {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.settings
                         .update(cx, |settings, cx| settings.set_karaoke_lyrics(!on, cx));
+                }))
+                .into_any_element(),
+        )
+    }
+
+    pub(super) fn translated_lyrics_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.settings.read(cx).translated_lyrics();
+
+        self.row(
+            t!("settings-translated-lyrics"),
+            Switch::new("translated-lyrics", on)
+                .name(t!("settings-translated-lyrics"))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.settings
+                        .update(cx, |settings, cx| settings.set_translated_lyrics(!on, cx));
                 }))
                 .into_any_element(),
         )
@@ -470,25 +487,6 @@ impl Render for DraggedSource {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         Ghost::new(self.position, self.label.clone())
     }
-}
-
-/// The name a lyrics source goes by in the settings, falling back to the provider's own name.
-pub(super) fn source_name(provider: &str) -> SharedString {
-    let key = match provider {
-        lyrics::LOCAL => "common-local-files",
-        "Subsonic" => "settings-lyrics-provider-subsonic",
-        "Jellyfin" => "settings-lyrics-provider-jellyfin",
-        "Plex" => "settings-lyrics-provider-plex",
-        "Spotify" => "settings-lyrics-provider-spotify",
-        "YouTube Music" => "settings-lyrics-provider-youtube",
-        "Apple Music" => "settings-lyrics-provider-apple-music",
-        "Musixmatch" => "settings-lyrics-provider-musixmatch",
-        "LrcLib" => "settings-lyrics-provider-lrclib",
-        "Kugou" => "settings-lyrics-provider-kugou",
-        "NetEase" => "settings-lyrics-provider-netease",
-        _ => return SharedString::from(provider.to_owned()),
-    };
-    i18n::lookup(key, None)
 }
 
 /// A lyrics scale as the percentage its stepper shows.

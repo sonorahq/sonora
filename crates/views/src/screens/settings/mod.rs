@@ -112,6 +112,7 @@ enum Slot {
     BlurLyrics,
     ScrollPlainLyrics,
     Romanized,
+    Translated,
     PanelLyricsSize,
     FullscreenLyricsSize,
     LyricsSources,
@@ -1215,6 +1216,10 @@ impl SettingsView {
                 t!("settings-karaoke-lyrics"),
                 t!("settings-karaoke-lyrics-detail"),
             ),
+            Slot::Translated => (
+                t!("settings-translated-lyrics"),
+                t!("settings-translated-lyrics-detail"),
+            ),
             Slot::Romanized => (
                 t!("settings-romanized-lyrics"),
                 t!("settings-romanized-lyrics-detail"),
@@ -1380,6 +1385,7 @@ impl SettingsView {
             Slot::WordSyncedFirst => self.word_synced_first_row(cx),
             Slot::Lyrics => self.lyrics_row(cx),
             Slot::Karaoke => self.karaoke_lyrics_row(cx),
+            Slot::Translated => self.translated_lyrics_row(cx),
             Slot::Romanized => self.romanized_lyrics_row(cx),
             Slot::LyricsForLocal => self.lyrics_for_local_files_row(cx),
             Slot::SpotifyConnect => self.spotify_connect_row(cx),
