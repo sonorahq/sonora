@@ -711,16 +711,15 @@ impl DetailView {
             }
             .on_click(move |_, _, cx| {
                 downloads.update(cx, |downloads, cx| match (progress, &album, &playlist) {
-                    (None | Some(Progress::Failed), Some(album), _) => {
-                        // Read on the click, so a render never copies the whole track list.
-                        let tracks = page.read(cx).tracks().to_vec();
-                        downloads.download_album(
-                            AlbumDetail {
-                                album: album.clone(),
-                                tracks,
-                            },
-                            cx,
-                        );
+                    (None | Some(Progress::Failed), Some(_), _) => {
+                        // Both come from the page as it is now, so a render never copies the
+                        // whole track list and the album always goes with its own tracks.
+                        let page = page.read(cx);
+                        let Some(album) = page.album().cloned() else {
+                            return;
+                        };
+                        let tracks = page.tracks().to_vec();
+                        downloads.download_album(AlbumDetail { album, tracks }, cx);
                     }
                     (None | Some(Progress::Failed), None, Some(playlist)) => {
                         downloads.download_playlist_by_id(playlist, cx);
