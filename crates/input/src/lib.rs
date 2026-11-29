@@ -30,6 +30,7 @@ actions!(
         SeekForward,
         ToggleShuffle,
         ToggleRepeat,
+        CycleRepeat,
         NavigateBack,
         NavigateForward,
         OpenFilter,

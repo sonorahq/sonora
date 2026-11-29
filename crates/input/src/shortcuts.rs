@@ -8,10 +8,10 @@ use gpui::{Action, App, KeyBinding, KeyBindingContextPredicate, Keystroke, Opera
 use ui::{FORM_CONTEXT, INPUT_CONTEXT, MENU_CONTEXT, TABLE_CONTEXT};
 
 use crate::{
-    DecreaseFontSize, IncreaseFontSize, NavigateBack, NavigateForward, OpenFilter, OpenSearch,
-    OpenSettings, POWERBAR_CONTEXT, Refresh, ResetFontSize, SEARCH_CONTEXT, SeekBack, SeekForward,
-    SongNext, SongPrevious, ToggleFullscreen, ToggleLyrics, TogglePlayback, TogglePowerbar,
-    ToggleQueue, ToggleRepeat, ToggleShuffle, ToggleWindowFullscreen, VolumeDown, VolumeUp,
+    CycleRepeat, DecreaseFontSize, IncreaseFontSize, NavigateBack, NavigateForward, OpenFilter,
+    OpenSearch, OpenSettings, POWERBAR_CONTEXT, Refresh, ResetFontSize, SEARCH_CONTEXT, SeekBack,
+    SeekForward, SongNext, SongPrevious, ToggleFullscreen, ToggleLyrics, TogglePlayback,
+    TogglePowerbar, ToggleQueue, ToggleShuffle, ToggleWindowFullscreen, VolumeDown, VolumeUp,
     WORKSPACE_CONTEXT,
 };
 
@@ -206,7 +206,7 @@ const SHORTCUTS: &[Shortcut] = &[
         key: "keybind-toggle-repeat",
         section: Section::Playback,
         scope: Scope::Anywhere,
-        bind: bind::<ToggleRepeat>,
+        bind: bind::<CycleRepeat>,
         defaults: &[],
         mac: &[],
     },
