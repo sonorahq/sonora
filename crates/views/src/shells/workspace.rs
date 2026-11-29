@@ -11,7 +11,7 @@ use input::WORKSPACE_CONTEXT;
 use state::{AppSettings, Playback, Queue, SideTab, Sonora};
 use ui::{
     Activate, ActiveTheme as _, Deselect, Entrance, Remove, SelectNext, SelectPrevious, Sprung,
-    VeilEdge, entering, shown_listing, veil, veiled,
+    VeilEdge, VeilRamp, entering, shown_listing, veil, veiled,
 };
 
 use crate::chrome::{
@@ -30,8 +30,13 @@ const SLIDE: SpringConfig = ui::spring(0.2, 0.);
 const SHIFT_REST: f32 = 0.002;
 /// How tall the band the page fades out through under the island stands, as a multiple of the
 /// island's bar, and how far the page blurs at its foot.
-const ISLAND_FADE: f32 = 1.2;
+const ISLAND_FADE: f32 = 2.;
 const ISLAND_BLUR: Pixels = px(6.);
+/// How far towards the sheet's colour the page fades at the window's foot.
+const ISLAND_HAZE: f32 = 0.5;
+/// How many straight pieces the eased fade under the island is drawn in, since a gradient only
+/// runs straight between two stops.
+const HAZE_PIECES: usize = 8;
 
 pub(crate) struct Workspace {
     sidebar: Entity<SidebarLeft>,
@@ -483,6 +488,20 @@ impl Render for Workspace {
                     // stacks the alpha of every fill laid over another, so there each sidebar and
                     // the sheet paint only their own part of it.
                     .when(!theme.transparent, |this| this.bg(theme.sidebar))
+                    // The right sidebar comes after the sheet, so a blur on the page would find
+                    // nothing painted beside its right edge yet and let the desktop through
+                    // there. Its fill is laid first instead.
+                    .when(theme.transparent && right > Pixels::ZERO, |this| {
+                        this.child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .bottom_0()
+                                .right_0()
+                                .w(right)
+                                .bg(theme.sidebar),
+                        )
+                    })
                     .when(!overlay, |this| this.child(sidebar))
                     .child(
                         div()
@@ -617,13 +636,22 @@ fn slid(
         .into_any_element()
 }
 
-/// The band at the foot of the sheet that the island floats over. The page blurs and fades into
-/// the sheet's colour towards the window's edge, so what scrolls under the island passes behind
-/// it rather than through it. The part as tall as the island's bar takes no hover or click, so
-/// nothing lights up around the pill, though the page still scrolls there.
+/// The band at the foot of the sheet that the island floats over. The page blurs and fades part
+/// of the way into the sheet's colour towards the window's edge, both easing in and out, so what
+/// scrolls under the island passes behind it rather than through it. A see-through window only
+/// blurs, since its colour laid over the sheet's own fill would darken the foot into a shadow.
+/// The part as tall as the island's bar takes no hover or click, so nothing lights up around the
+/// pill, though the page still scrolls there.
 fn island_fade(bar: Pixels, window: &Window, cx: &App) -> Div {
-    let background = cx.theme().background;
+    let theme = cx.theme();
+    let background = theme.background;
     let band = bar * ISLAND_FADE;
+    let edges: Vec<Pixels> = (0..=HAZE_PIECES)
+        .map(|piece| ui::snapped(band * (piece as f32 / HAZE_PIECES as f32), window))
+        .collect();
+    let haze = |at: usize| {
+        background.opacity(ISLAND_HAZE * VeilRamp::Gentle.at(at as f32 / HAZE_PIECES as f32))
+    };
     div()
         .absolute()
         .left_0()
@@ -632,17 +660,33 @@ fn island_fade(bar: Pixels, window: &Window, cx: &App) -> Div {
         .h(band)
         .child(veil(
             VeilEdge::Bottom,
+            VeilRamp::Gentle,
             band,
             ISLAND_BLUR,
             background,
             Corners::default(),
             window,
         ))
-        .child(div().absolute().inset_0().bg(linear_gradient(
-            180.,
-            linear_color_stop(background.opacity(0.), 0.),
-            linear_color_stop(background, 1.),
-        )))
+        .when(!theme.transparent, |this| {
+            this.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .flex_col()
+                    .children((0..HAZE_PIECES).map(|piece| {
+                        div()
+                            .flex_none()
+                            .w_full()
+                            .h(edges[piece + 1] - edges[piece])
+                            .bg(linear_gradient(
+                                180.,
+                                linear_color_stop(haze(piece), 0.),
+                                linear_color_stop(haze(piece + 1), 1.),
+                            ))
+                    })),
+            )
+        })
         .child(
             div()
                 .id("island-guard")

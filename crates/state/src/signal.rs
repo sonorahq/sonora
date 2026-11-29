@@ -78,8 +78,6 @@ pub enum Change {
     Direct,
     /// A fixed normalisation gain, in decibels.
     Normalised(f32),
-    /// librespot's normaliser, whose gain follows the music.
-    Limited,
     /// Sonora's resampler, for a track at another rate than the stream.
     Resampled {
         from: u32,
@@ -115,10 +113,10 @@ impl SignalPath {
         if let Some(from) = bits.filter(|bits| *bits > FLOAT_BITS) {
             changes.push(Change::Rounded { from });
         }
-        match self.track.as_ref().map(|track| track.normalisation) {
-            Some(Normalisation::Gain(db)) if db != 0. => changes.push(Change::Normalised(db)),
-            Some(Normalisation::Limited) => changes.push(Change::Limited),
-            _ => {}
+        if let Some(Normalisation::Gain(db)) = self.track.as_ref().map(|track| track.normalisation)
+            && db != 0.
+        {
+            changes.push(Change::Normalised(db));
         }
         if let Some((from, to)) = self.resampled() {
             changes.push(Change::Resampled { from, to });

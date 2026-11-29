@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{Context, Entity, Pixels, Render, Window, div, px};
 use router::{Destination, SettingsPage, SettingsTab, navigate};
-use ui::{ActiveTheme as _, Button, Room, TabBar, VeilEdge, effects, veil};
+use ui::{ActiveTheme as _, Button, Room, TabBar, VeilEdge, VeilRamp, effects, veil};
 
 use super::{Layout, SettingsView};
 use crate::chrome::Chrome;
@@ -120,6 +120,7 @@ impl Render for SettingsHeader {
             .when(effects() || !theme.transparent, |header| {
                 header.child(veil(
                     VeilEdge::Top,
+                    VeilRamp::Steep,
                     layout.top,
                     BLUR,
                     theme.background,

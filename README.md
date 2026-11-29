@@ -31,15 +31,15 @@ Stream from your favorite services and play local files — all in one **native*
     <table>
       <tr>
         <td colspan="2">
-          <img width="1556" height="967" alt="image" src="https://github.com/user-attachments/assets/c797cb19-9631-45b0-91b6-695f28f4143d" />
+          <img width="1660" height="1030" alt="Fullscreen lyrics of The Emptiness Machine" src="./.github/screenshots/now-playing.png" />
         </td>
       </tr>
       <tr>
         <td width="50%">
-          <img width="1555" height="966" alt="image" src="https://github.com/user-attachments/assets/b556bcd0-2823-485f-83f3-41e1099fdc45" />
+          <img width="1660" height="1030" alt="The Eternal Blue album with the queue open" src="./.github/screenshots/album.png" />
         </td>
         <td width="50%">
-          <img width="1555" height="966" alt="image" src="https://github.com/user-attachments/assets/f27400ab-9264-4d82-9a70-e0a60e0c3a5f" />
+          <img width="1660" height="1030" alt="The Kinokoteikoku artist page with romanized lyrics" src="./.github/screenshots/artist.png" />
         </td>
       </tr>
     </table>
@@ -197,24 +197,24 @@ Discord is the primary one, but we do have a Matrix bridge.
 
 | Language | Translated | Coverage |
 | --- | --- | --- |
-| English (`en-US`) | 1471/1471 | 100% |
-| Deutsch (`de`) | 1063/1471 | 72% |
-| Español (`es`) | 1063/1471 | 72% |
-| Français (`fr`) | 1063/1471 | 72% |
-| Italiano (`it`) | 1452/1471 | 99% |
-| Bahasa Indonesia (`id`) | 1364/1471 | 93% |
-| 日本語 (`ja`) | 1061/1471 | 72% |
-| 한국어 (`ko`) | 1452/1471 | 99% |
-| Русский (`ru`) | 1185/1471 | 81% |
-| Українська (`uk`) | 1064/1471 | 72% |
-| Polski (`pl`) | 1064/1471 | 72% |
-| Čeština (`cs`) | 1061/1471 | 72% |
-| Português (Brasil) (`pt-BR`) | 1374/1471 | 93% |
-| Português (Portugal) (`pt-PT`) | 1061/1471 | 72% |
-| 简体中文 (`zh-CN`) | 1061/1471 | 72% |
-| Türkçe (`tr`) | 1370/1471 | 93% |
-| Shqip (`sq`) | 1061/1471 | 72% |
-| Tiếng Việt (`vi`) | 1282/1471 | 87% |
+| English (`en-US`) | 1476/1476 | 100% |
+| Deutsch (`de`) | 1474/1476 | 100% |
+| Español (`es`) | 1474/1476 | 100% |
+| Français (`fr`) | 1474/1476 | 100% |
+| Italiano (`it`) | 1474/1476 | 100% |
+| Bahasa Indonesia (`id`) | 1474/1476 | 100% |
+| 日本語 (`ja`) | 1474/1476 | 100% |
+| 한국어 (`ko`) | 1474/1476 | 100% |
+| Русский (`ru`) | 1474/1476 | 100% |
+| Українська (`uk`) | 1474/1476 | 100% |
+| Polski (`pl`) | 1474/1476 | 100% |
+| Čeština (`cs`) | 1474/1476 | 100% |
+| Português (Brasil) (`pt-BR`) | 1474/1476 | 100% |
+| Português (Portugal) (`pt-PT`) | 1474/1476 | 100% |
+| 简体中文 (`zh-CN`) | 1474/1476 | 100% |
+| Türkçe (`tr`) | 1474/1476 | 100% |
+| Shqip (`sq`) | 1474/1476 | 100% |
+| Tiếng Việt (`vi`) | 1474/1476 | 100% |
 
 <!-- i18n:end -->
 
@@ -233,7 +233,6 @@ Discord is the primary one, but we do have a Matrix bridge.
 Sonora is built with the help of some incredible open-source projects, including:
 
 - [Zed](https://github.com/zed-industries/zed) — a wonderful editor (~~ab~~)used by all core team members. Conveniently provides `gpui` — their native Rust rendering stack.
-- [librespot](https://github.com/librespot-org/librespot) — Spotify playback and library integration.
 - [yt-dlp](https://github.com/yt-dlp/yt-dlp) — certain YouTube ideas implemented in [ytmusic-rs](https://github.com/sonorahq/ytmusic-rs) :)
 
 ## Code signing policy

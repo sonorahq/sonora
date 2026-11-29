@@ -15,7 +15,7 @@ use router::{Destination, Link as _, navigate};
 use state::{Playback, Sonora};
 use ui::{
     ActiveTheme as _, Artwork, Avatar, Badge, Cell, InlineLink, InlineLinks, Pin, PinKind,
-    Pinnable, ROW_GROUP, STACKED_LEADING, Text, Theme, clock, tabular,
+    Pinnable, ROW_GROUP, STACKED_LEADING, Tails as _, Text, Theme, clock, tabular,
 };
 
 use crate::chrome::Chrome;
@@ -489,6 +489,7 @@ pub(crate) fn title<F>(
         .aria_label(value.clone())
         .min_w_0()
         .truncate()
+        .tails()
         .child(value);
 
     let top = match under.is_some() {

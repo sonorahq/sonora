@@ -29,6 +29,13 @@ common-not-now = 後で
 common-not-connected = 未接続
 common-sonora = Sonora
 common-more-count = +{ $count }
+option-variants = { $name } のバリエーション
+table-sorted-ascending = 昇順で並べ替え済み
+table-sorted-descending = 降順で並べ替え済み
+range-from = 開始
+range-to = 終了
+rail-back = 前にスクロール
+rail-forward = 次にスクロール
 number-group = { "," }
 
 # units
@@ -36,6 +43,7 @@ unit-percent = { $value }%
 unit-db = { $value } dB
 unit-hz = { $value } Hz
 unit-khz = { $value } kHz
+unit-bpm = { $value } BPM
 unit-kbps = { $value } kbps
 unit-gb = { $value } GB
 unit-mb = { $value } MB
@@ -46,11 +54,14 @@ runtime-minutes = { $minutes }分{ $seconds }秒
 runtime-hours = { $hours }時間{ $minutes }分
 
 # navigation
-nav-history = 履歴
+nav-history = 最近再生した曲
 nav-home = ホーム
 nav-search = 検索
 nav-library = ライブラリ
+sidebar-library = ライブラリ
 nav-settings = 設定
+account-manage = アカウントを管理
+account-label-numbered = { $label }（{ $number }）
 nav-songs = 曲
 nav-albums = アルバム
 nav-playlists = プレイリスト
@@ -58,6 +69,7 @@ nav-artists = アーティスト
 nav-local = ローカル音楽
 nav-back = 戻る
 nav-forward = 進む
+nav-trail = 移動履歴
 nav-sidebar = サイドバーを切り替え
 nav-sidebar-right = 歌詞と再生キューを表示・非表示
 nav-pinned = ピン留め
@@ -84,6 +96,17 @@ library-local-unconfigured = ローカルライブラリを設定する
 
 # app menu
 app-refresh = 再読み込み
+app-dev-badge = dev
+app-dev-build = 開発版
+app-dev-build-branch = { $branch } の開発版
+downloads-active = ダウンロード中
+downloads-left = { $count ->
+   *[other] 残り{ $count }曲
+}
+downloads-eta = 残り約{ $minutes }分
+downloads-paused = サービスにより一時停止中。{ $seconds }秒後に再開します
+downloads-cancel = ダウンロードをキャンセル
+downloads-cancel-all = すべてのダウンロードをキャンセル
 app-sign-out = サインアウト
 app-quit = 終了
 app-settings = 設定…
@@ -96,6 +119,8 @@ app-window = ウインドウ
 app-close-window = ウインドウを閉じる
 app-minimize = しまう
 app-zoom = 拡大/縮小
+window-maximize = 最大化
+window-restore = 元に戻す
 
 # tray menu
 tray-show = Sonora を表示
@@ -110,6 +135,7 @@ column-artist = アーティスト
 column-album = アルバム
 column-genre = ジャンル
 column-date-added = 追加日
+column-date-liked = お気に入り登録日
 column-added-by = 追加者
 column-modified = 更新日
 column-length = 長さ
@@ -131,10 +157,13 @@ filter-album = アルバムの曲を絞り込む
 filter-reset = フィルターをリセット
 filter-duration = 長さ
 filter-year = 年
+filter-tracks = 曲
 filter-hide-explicit = 露骨な表現を含む曲を隠す
 filter-favorites = お気に入りのみ
 filter-downloaded = ダウンロード済み
 filter-owned = 自分のもの
+filter-local-only = ローカルのみ
+filter-streaming-only = ストリーミングのみ
 
 # view
 view-list = リスト
@@ -143,6 +172,7 @@ view-cards = グリッド
 # toolbar
 tool-sort = 並べ替え
 tool-filters = フィルター
+tool-account = アカウント
 
 # release kinds
 release-album = アルバム
@@ -190,6 +220,7 @@ date-minutes-ago = { $count }分前
 date-today = 今日 { $time }
 date-yesterday = 昨日 { $time }
 date-time = { $date } { $time }
+date-month-year = { $year }年{ $month }
 date-full = { $year }年{ $month }{ $day }日
 month-1 = 1月
 month-2 = 2月

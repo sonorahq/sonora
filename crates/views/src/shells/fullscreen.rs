@@ -38,7 +38,7 @@ use crate::shared::volume::{
 };
 use crate::shared::{self, ambient};
 use crate::shells::Shell;
-use ui::{VeilEdge, veil};
+use ui::{VeilEdge, VeilRamp, veil};
 
 /// How many body text heights across the face of whoever queued the playing song stands.
 const ADDER_FACE: f32 = 1.5;
@@ -1810,6 +1810,7 @@ impl Render for FullscreenView {
                     .opacity(backdrops * veiled * (visualizer_presence * VEIL_LEAD).min(1.))
                     .child(veil(
                         VeilEdge::Bottom,
+                        VeilRamp::Steep,
                         band,
                         VEIL_BLUR,
                         theme.background,

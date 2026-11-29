@@ -43,7 +43,7 @@ impl PlaybackFactory for Factory {
                 shelf: config
                     .vault
                     .as_ref()
-                    .map(|vault| vault.shelf("plex").within(self.client.identity())),
+                    .map(|vault| vault.shelf("plex").within(self.client.identity()).plain()),
             },
             config,
         )
@@ -96,6 +96,7 @@ impl Plex {
                 peak: facts.peak,
             }),
             part: None,
+            label: None,
         });
         Some(Loaded { stream, details })
     }
@@ -136,6 +137,10 @@ impl Fetch for Plex {
         };
         let stream = Stream::pulling(body, total, Plain).primed().await?;
         Ok(Loaded { stream, details })
+    }
+
+    async fn label(&self, id: &str) -> Option<String> {
+        self.client.details(id).await.ok()?.label
     }
 
     fn length(&self, loaded: &Loaded) -> Option<Duration> {

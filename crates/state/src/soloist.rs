@@ -39,7 +39,7 @@ pub enum SoloistStep {
 pub enum SoloistState {
     /// Reading the disk, which is only a moment after sign-in.
     Looking,
-    /// Not set up. Spotify plays through librespot.
+    /// Not set up. Spotify plays through Sonora's own engine.
     Off,
     /// The setup dialog is open on this step.
     Setup(SoloistStep),
@@ -210,8 +210,8 @@ impl Soloist {
         }));
     }
 
-    /// Spotify denied the account an audio key, so nothing plays through librespot. The setup
-    /// is offered for it, once a run.
+    /// Spotify denied the account an audio key, so nothing plays through Sonora's own engine. The
+    /// setup is offered for it, once a run.
     pub(crate) fn refused(&mut self, cx: &mut Context<Self>) {
         self.denied = true;
         self.offer(cx);

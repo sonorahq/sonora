@@ -258,7 +258,7 @@ impl TitleBar {
     }
 
     /// The account button and the menu it opens: the connected services to switch between, a
-    /// stored guest session, offline, a way to manage them, then History and Settings. Guest mode
+    /// stored guest session, offline, a way to manage them, then Settings. Guest mode
     /// itself starts from its provider's sign-in.
     fn account(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let session = Sonora::global(cx).session.clone();
@@ -379,11 +379,6 @@ impl TitleBar {
                             }),
                     )
                     .item(MenuItem::separator("account-pages"))
-                    .item(
-                        MenuItem::new("account-history", t!("nav-history"))
-                            .icon("icons/rotate-ccw-clock.svg")
-                            .on_click(|_, _, cx| navigate(Destination::History, cx)),
-                    )
                     .item(
                         MenuItem::new("account-settings", t!("nav-settings"))
                             .icon("icons/settings.svg")
@@ -544,7 +539,7 @@ impl Render for TitleBar {
                     .gap_1()
                     .items_center()
                     .when(navigation, |this| this.child(self.history(window, cx)))
-                    .when(cfg!(debug_assertions), |this| this.child(dev_badge()))
+                    .when(dev_badge_shown(), |this| this.child(dev_badge()))
                     .child(div().flex_1())
                     .when(navigation, |this| {
                         this.child(
@@ -634,6 +629,14 @@ fn traffic_lights_inset(settings: &AppSettings, height: Pixels) -> Option<Pixels
     #[cfg(not(target_os = "macos"))]
     let _ = (settings, height);
     None
+}
+
+/// Whether the title bar shows the dev badge. A debug build shows it unless `SONORA_DEV_BADGE=0`
+/// hides it, for screenshots that should look like a release.
+fn dev_badge_shown() -> bool {
+    static SHOWN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    cfg!(debug_assertions)
+        && *SHOWN.get_or_init(|| std::env::var("SONORA_DEV_BADGE").as_deref() != Ok("0"))
 }
 
 /// The tag a debug build carries in its title bar, so it is never mistaken for a release. It names

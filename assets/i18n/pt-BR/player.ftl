@@ -12,6 +12,7 @@ queue-added-by = Adicionado por { $name }
 queue-empty = Sua fila está vazia
 queue-similar = Faixas semelhantes
 queue-radio = Reprodução automática de faixas semelhantes
+queue-recommended = Recomendada pelo aleatório inteligente
 queue-return-playing = Voltar ao que está tocando
 
 # player bar
@@ -24,8 +25,8 @@ player-mute = Silenciar
 player-unmute = Ativar som
 player-previous = Faixa anterior
 player-next = Próxima faixa
-player-fullscreen = Tela cheia
-player-fullscreen-leave = Sair da tela cheia
+player-fullscreen = Tocando agora
+player-fullscreen-leave = Sair do Tocando agora
 player-mini-player = Miniplayer
 mini-player-title = Miniplayer
 mini-player-restore = Voltar para a janela principal
@@ -36,6 +37,7 @@ mini-player-lyrics-unsynced = Letras não sincronizadas disponíveis na janela p
 player-time-left = -{ $time }
 player-time-left-spoken = Tempo restante: { $time }
 devices-this-computer = Este computador
+devices-connecting = Conectando…
 devices-jam-join = Entrar em uma Jam…
 devices-jam-join-title = Entrar em uma Jam
 devices-jam-join-detail = Cole o link que um amigo compartilhou com você
@@ -84,9 +86,9 @@ devices-session-people = { $count ->
    *[other] { $count } pessoas nesta sessão
 }
 fullscreen-artwork = Capa
+fullscreen-panels = Visualizações de Tocando agora
 
 # play button
-fullscreen-panels = Visualizações de Tocando agora
 play-pause = Pausar
 play-resume = Retomar
 signal-path-codec-alac = ALAC
@@ -101,8 +103,9 @@ lyrics-missing = Nenhuma letra encontrada, desculpe!
 lyrics-instrumental = Esta música é instrumental
 lyrics-failed = Não foi possível acessar o serviço de letras
 lyrics-follow = Acompanhe a música novamente
+lyrics-copy = Copiar letras
 lyrics-source = Letras de { $source }
 lyrics-source-local = Letras do arquivo local
 lyrics-writers = Escrita por { $writers }
-
+lyrics-via = Via { $service }
 lyrics-instrumental-break = Trecho instrumental

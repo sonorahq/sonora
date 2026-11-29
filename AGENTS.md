@@ -17,9 +17,11 @@ crates/
               (no GPUI)
   sound/      the real-time sound path: decoders, progressive download, equalizer, analysers,
               paced output queue, output devices (no models, no GPUI)
-  engine/     the one playback engine every provider but Spotify plays through
+  engine/     the one playback engine every provider plays through, Spotify included
   spotify/ youtube/ apple/ tidal/ deezer/ subsonic/ jellyfin/ plex/ local/
               one crate per provider
+  spotifyapis/
+              Spotify's own protocol: OAuth, access point, spclient, dealer websocket and protobufs
   soloist/    Spotify's headless player: its download, pairing and the engine that drives it
   scrobble/   scrobbling to Last.fm, Libre.fm, ListenBrainz, Maloja and teal.fm
   lyrics/     LRC and TTML parsing, romanisation and the ranking of what every source found
@@ -47,6 +49,7 @@ sonora → views → state → logic → lyrics → music → sound
          providers, state, views → lyrics
          state → artwork → music
          spotify → soloist → music
+         spotify → spotifyapis
          state, views → soloist, scrobble → music
          state, local → storage
          state → webview
@@ -69,8 +72,8 @@ sonora → views → state → logic → lyrics → music → sound
 - `engine` is the one playback engine and `sound::stream` the one progressive download. A
   provider implements `engine::Fetch` and `stream::Body` rather than writing its own. The engine
   applies loudness normalisation, so a provider only reports a track's level through
-  `Fetch::loudness`. Spotify is the one exception, because librespot decodes and normalises
-  inside its own player.
+  `Fetch::loudness`. Soloist is the one exception, because Spotify's own player decodes and
+  normalises in its own process.
 - `sound` and `engine` are built at `opt-level = 3` in debug builds, every other crate at the
   default. Generic code compiles in the crate that names its types, so a provider hands the
   engine a `sound::decode::Decoded` over a `decode::Media`, never a decoder type of its own, and
@@ -85,8 +88,8 @@ sonora → views → state → logic → lyrics → music → sound
   writing a sibling. New elements copy the shape of `ui/src/button.rs`, including the
   `mem::take` and `refine` of caller styles.
 - **Never call the Spotify Web API.** No `reqwest` to `api.spotify.com`, no client secret, no
-  `rspotify`. Spotify data comes from librespot's `spclient`, and auth uses Spotify's own client id
-  in `auth.rs`.
+  `rspotify`. Spotify data comes from spclient through `spotifyapis`, and auth uses Spotify's own
+  client id in `crates/spotify/src/auth.rs`.
 - **Never hardcode a color, radius or size.** Read them from `cx.theme()` and `theme.metrics`. A
   literal `px(…)` is allowed only for a local, non-scaling detail declared as a module `const`. A
   new color token goes into `Theme`, every `Theme::*()` constructor, `ThemeOverrides` and
@@ -107,7 +110,7 @@ sonora → views → state → logic → lyrics → music → sound
   tooltip). Keep ids stable across frames and unique within a list: wrap rows in
   `div().id(("kind", stable_id))` with `aria_position_in_set`/`aria_size_of_set`, never a bare
   row index. Extend `crates/ui/tests/a11y_tree.rs` with every new primitive.
-- **Network work runs on tokio.** Anything touching `MusicApi`, librespot or sockets goes inside
+- **Network work runs on tokio.** Anything touching `MusicApi`, `spotifyapis` or sockets goes inside
   `Io::global(cx).spawn`, awaited from `cx.spawn` and applied in `this.update` ending with
   `cx.notify()`. Store the returned `Task` in a field and never detach a data load. Network-backed
   features belong in a `state` entity, not a view. An entity that caches provider data clears on

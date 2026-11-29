@@ -29,6 +29,13 @@ common-not-now = Ahora no
 common-not-connected = No conectado
 common-sonora = Sonora
 common-more-count = +{ $count }
+option-variants = Variantes de { $name }
+table-sorted-ascending = Orden ascendente
+table-sorted-descending = Orden descendente
+range-from = Desde
+range-to = Hasta
+rail-back = Desplazar hacia atrás
+rail-forward = Desplazar hacia delante
 number-group = { "\u00A0" }
 
 # units
@@ -36,6 +43,7 @@ unit-percent = { $value } %
 unit-db = { $value } dB
 unit-hz = { $value } Hz
 unit-khz = { $value } kHz
+unit-bpm = { $value } BPM
 unit-kbps = { $value } kbps
 unit-gb = { $value } GB
 unit-mb = { $value } MB
@@ -46,18 +54,22 @@ runtime-minutes = { $minutes } min { $seconds } s
 runtime-hours = { $hours } h { $minutes } min
 
 # navigation
-nav-history = Historial
+nav-history = Recientes
 nav-home = Inicio
 nav-search = Buscar
 nav-library = Tu biblioteca
+sidebar-library = Biblioteca
 nav-settings = Ajustes
+account-manage = Gestionar cuentas
+account-label-numbered = { $label } ({ $number })
 nav-songs = Canciones
 nav-albums = Álbumes
-nav-playlists = Listas de reproducción
+nav-playlists = Playlists
 nav-artists = Artistas
 nav-local = Música local
 nav-back = Atrás
 nav-forward = Adelante
+nav-trail = Historial de navegación
 nav-sidebar = Mostrar u ocultar la barra lateral
 nav-sidebar-right = Mostrar u ocultar la letra y la cola
 nav-pinned = Fijados
@@ -84,6 +96,18 @@ library-local-unconfigured = Configura tu biblioteca local
 
 # app menu
 app-refresh = Actualizar
+app-dev-badge = dev
+app-dev-build = Compilación de desarrollo
+app-dev-build-branch = Compilación de desarrollo de { $branch }
+downloads-active = Descargando
+downloads-left = { $count ->
+    [one] Queda { $count } canción
+   *[other] Quedan { $count } canciones
+}
+downloads-eta = Quedan unos { $minutes } min
+downloads-paused = En pausa por el servicio, se reanuda en { $seconds } s
+downloads-cancel = Cancelar la descarga
+downloads-cancel-all = Cancelar todas las descargas
 app-sign-out = Cerrar sesión
 app-quit = Salir
 app-settings = Ajustes…
@@ -96,6 +120,8 @@ app-window = Ventana
 app-close-window = Cerrar ventana
 app-minimize = Minimizar
 app-zoom = Zoom
+window-maximize = Maximizar
+window-restore = Restaurar
 
 # tray menu
 tray-show = Mostrar Sonora
@@ -110,6 +136,7 @@ column-artist = Artista
 column-album = Álbum
 column-genre = Género
 column-date-added = Fecha de adición
+column-date-liked = Fecha en Favoritos
 column-added-by = Añadido por
 column-modified = Modificado
 column-length = Duración
@@ -131,10 +158,13 @@ filter-album = Filtrar las pistas del álbum
 filter-reset = Restablecer los filtros
 filter-duration = Duración
 filter-year = Año
+filter-tracks = Pistas
 filter-hide-explicit = Ocultar explícitas
 filter-favorites = Solo favoritos
 filter-downloaded = Descargadas
 filter-owned = Tuyas
+filter-local-only = Solo locales
+filter-streaming-only = Solo streaming
 
 # view
 view-list = Lista
@@ -143,6 +173,7 @@ view-cards = Cuadrícula
 # toolbar
 tool-sort = Ordenar
 tool-filters = Filtros
+tool-account = Cuenta
 
 # release kinds
 release-album = Álbum
@@ -192,6 +223,7 @@ date-minutes-ago = Hace { $count } minutos
 date-today = Hoy a las { $time }
 date-yesterday = Ayer a las { $time }
 date-time = { $date }, { $time }
+date-month-year = { $month } { $year }
 date-full = { $day } { $month } { $year }
 month-1 = ene.
 month-2 = feb.

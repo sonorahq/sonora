@@ -12,6 +12,7 @@ queue-added-by = Додано: { $name }
 queue-empty = Черга порожня
 queue-similar = Схожі треки
 queue-radio = Автовідтворення схожих треків
+queue-recommended = Рекомендовано розумним перемішуванням
 queue-return-playing = До поточного треку
 
 # player bar
@@ -24,8 +25,8 @@ player-mute = Вимкнути звук
 player-unmute = Увімкнути звук
 player-previous = Попередній трек
 player-next = Наступний трек
-player-fullscreen = Повноекранний режим
-player-fullscreen-leave = Вийти з повноекранного режиму
+player-fullscreen = Зараз грає
+player-fullscreen-leave = Закрити «Зараз грає»
 player-mini-player = Мініплеєр
 mini-player-title = Мініплеєр
 mini-player-restore = Повернутися до головного вікна
@@ -33,7 +34,10 @@ mini-player-close = Закрити мініплеєр
 mini-player-nothing-playing = Нічого не грає
 mini-player-lyrics = Текст наживо
 mini-player-lyrics-unsynced = Несинхронізований текст доступний у головному вікні
+player-time-left = -{ $time }
+player-time-left-spoken = Лишилося { $time }
 devices-this-computer = Цей комп'ютер
+devices-connecting = Підключення…
 devices-jam-join = Приєднатися до Jam…
 devices-jam-join-title = Приєднатися до Jam
 devices-jam-join-detail = Вставте посилання, яким поділився друг
@@ -49,6 +53,13 @@ devices-jam-end = Завершити Jam
 devices-jam-host = Організатор
 devices-jam-you = Ви
 devices-jam-remove = Вилучити
+devices-jam-people = { $count ->
+    [one] { $count } учасник у цьому Jam
+    [few] { $count } учасники в цьому Jam
+    [many] { $count } учасників у цьому Jam
+   *[other] { $count } учасника в цьому Jam
+    }
+devices-jam-remove-member = Вилучити { $name }
 devices-jam-invite-title = Приєднатися до Jam користувача { $host }?
 devices-jam-invite-title-anonymous = Приєднатися до цього Jam?
 devices-jam-invite-detail = { $count ->
@@ -57,7 +68,30 @@ devices-jam-invite-detail = { $count ->
    *[other] У цьому Jam уже { $count } учасників.
 }
 devices-jam-invite-join = Приєднатися
+player-sessions = Сесії
+devices-spotify-jams = Spotify Jams
+devices-session-start = Почати сесію
+devices-session-join = Приєднатися до сесії…
+devices-session-join-title = Приєднатися до сесії
+devices-session-join-detail = Введіть код, яким із вами поділився друг
+devices-session-join-confirm = Приєднатися
+devices-session-code = Код сесії
+devices-session-code-menu = Показати код сесії
+devices-session-code-title = Код вашої сесії
+devices-session-code-detail = Приєднатися за цим кодом може будь-хто, хто увійшов у { $provider }
+devices-session-code-close = Готово
+devices-session-copy = Скопіювати код
+devices-session-leave = Вийти із сесії
+devices-session-end = Завершити сесію
+devices-session-reconnecting = Повторне підключення…
+devices-session-people = { $count ->
+    [one] { $count } учасник у цій сесії
+    [few] { $count } учасники в цій сесії
+    [many] { $count } учасників у цій сесії
+   *[other] { $count } учасника в цій сесії
+    }
 fullscreen-artwork = Обкладинка
+fullscreen-panels = Екрани «Зараз грає»
 
 # play button
 play-pause = Пауза
@@ -74,6 +108,9 @@ lyrics-missing = Тексту не знайшлося, вибачте!
 lyrics-instrumental = Ця пісня інструментальна
 lyrics-failed = Не вдалося зв'язатися зі службою текстів
 lyrics-follow = Знову стежити за піснею
+lyrics-copy = Скопіювати текст
 lyrics-source = Текст із { $source }
 lyrics-source-local = Текст із локального файлу
 lyrics-writers = Автори: { $writers }
+lyrics-via = Через { $service }
+lyrics-instrumental-break = Інструментальний програш

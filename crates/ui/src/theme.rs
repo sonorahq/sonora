@@ -27,6 +27,10 @@ const TEXT_TINT: f32 = 0.12;
 const MAX_WASH_SATURATION: f32 = 0.7;
 const MIN_ACCENT_SATURATION: f32 = 0.6;
 const MAX_ACCENT_SATURATION: f32 = 0.85;
+/// The contrast secondary text keeps against every fill it sits on, the WCAG minimum for text.
+const READABLE: f32 = 4.5;
+/// How far `readable_muted` moves secondary text's lightness per try.
+const LIFT_STEP: f32 = 0.005;
 /// Art lighter than this wears a dark control and art darker than it a light
 /// one, which is the whole of what tells a white sleeve from a black one.
 const NEUTRAL_PIVOT: f32 = 0.5;
@@ -494,7 +498,7 @@ impl Theme {
             muted: rgb(0x262626).into(),
             overlay: rgba(0x0000008c).into(),
             overlay_foreground: rgb(0xfafafa).into(),
-            muted_foreground: rgb(0x909090).into(),
+            muted_foreground: rgb(0x919191).into(),
             secondary: rgb(0x171717).into(),
             secondary_hover: rgba(0x36363666).into(),
             secondary_active: rgba(0x4d4d4d66).into(),
@@ -542,7 +546,7 @@ impl Theme {
             muted: rgb(0xe5e5e5).into(),
             overlay: rgba(0x0000008c).into(),
             overlay_foreground: rgb(0xfafafa).into(),
-            muted_foreground: rgb(0x606060).into(),
+            muted_foreground: rgb(0x5e5e5e).into(),
             secondary: rgb(0xf5f5f5).into(),
             secondary_hover: rgba(0xd5d5d566).into(),
             secondary_active: rgba(0xb7b7b766).into(),
@@ -551,7 +555,7 @@ impl Theme {
             primary_hover: rgba(0x262626b3).into(),
             danger: rgb(0xb91c1c).into(),
             danger_foreground: rgb(0xfef2f2).into(),
-            danger_hover: rgba(0x991b1bb3).into(),
+            danger_hover: rgba(0x991b1bc1).into(),
             popover: rgb(0xffffff).into(),
             popover_foreground: rgb(0x171717).into(),
             progress_bar: rgb(0x262626).into(),
@@ -650,7 +654,42 @@ impl Theme {
             ..self.selection
         };
         self.table_active_border = self.primary;
+        self.muted_foreground = self.readable_muted(dark);
         self
+    }
+
+    /// `muted_foreground` moved away from the background just far enough to read at `READABLE`
+    /// on every surface and fill secondary text sits on. A tint keeps each colour's lightness but
+    /// not its luminance, so a saturated cover would otherwise sink secondary text into a selected
+    /// row.
+    fn readable_muted(&self, dark: bool) -> Hsla {
+        let grounds = [self.background, self.popover, self.sidebar];
+        let fills = [
+            self.table_active,
+            self.table_hover,
+            self.secondary_active,
+            self.secondary_hover,
+            self.secondary,
+            self.muted,
+            self.sidebar_accent,
+        ];
+        let reads = |text: Hsla| {
+            grounds.iter().all(|&ground| {
+                contrast(text, ground) >= READABLE
+                    && fills
+                        .iter()
+                        .all(|&fill| contrast(text, ground.blend(fill)) >= READABLE)
+            })
+        };
+        let step = match dark {
+            true => LIFT_STEP,
+            false => -LIFT_STEP,
+        };
+        let mut text = self.muted_foreground;
+        while !reads(text) && (0. ..=1.).contains(&(text.l + step)) {
+            text.l += step;
+        }
+        text
     }
 
     /// The primary fill for a hue the theme is not wearing, so an element can
@@ -1004,6 +1043,22 @@ fn wash(base: Hsla, tint: Hsla, strength: f32) -> Hsla {
         l: base.l,
         a: base.a,
     }
+}
+
+/// The WCAG contrast ratio between two opaque colours, from 1 to 21.
+fn contrast(a: Hsla, b: Hsla) -> f32 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// The WCAG relative luminance of a colour, ignoring its alpha.
+fn luminance(color: Hsla) -> f32 {
+    let Rgba { r, g, b, .. } = color.to_rgb();
+    let linear = |c: f32| match c <= 0.04045 {
+        true => c / 12.92,
+        false => ((c + 0.055) / 1.055).powf(2.4),
+    };
+    0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
 }
 
 fn parse_color(value: &str) -> Option<Hsla> {

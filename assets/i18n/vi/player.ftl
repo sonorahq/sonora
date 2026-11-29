@@ -12,6 +12,7 @@ queue-added-by = Do { $name } thêm
 queue-empty = Hàng đợi của bạn đang trống
 queue-similar = Bài hát tương tự
 queue-radio = Tự động phát bài hát tương tự
+queue-recommended = Đề xuất bởi phát ngẫu nhiên thông minh
 queue-return-playing = Quay lại bài đang phát
 
 # player bar
@@ -36,6 +37,7 @@ mini-player-lyrics-unsynced = Lời bài hát chưa đồng bộ có sẵn ở c
 player-time-left = -{ $time }
 player-time-left-spoken = Còn { $time }
 devices-this-computer = Máy tính này
+devices-connecting = Đang kết nối…
 devices-jam-join = Tham gia Jam…
 devices-jam-join-title = Tham gia Jam
 devices-jam-join-detail = Dán liên kết mà bạn bè đã chia sẻ với bạn
@@ -98,7 +100,9 @@ lyrics-missing = Rất tiếc, không tìm thấy lời bài hát!
 lyrics-instrumental = Bài hát này là nhạc không lời
 lyrics-failed = Không thể kết nối với dịch vụ lời bài hát
 lyrics-follow = Theo dõi lại bài hát
+lyrics-copy = Sao chép lời bài hát
 lyrics-source = Lời bài hát từ { $source }
 lyrics-source-local = Lời bài hát từ tệp cục bộ
 lyrics-writers = Sáng tác: { $writers }
+lyrics-via = Qua { $service }
 lyrics-instrumental-break = Đoạn nhạc không lời

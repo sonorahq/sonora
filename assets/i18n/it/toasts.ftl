@@ -43,18 +43,33 @@ toast-last-artist = L'artista verrà riprodotto per ultimo
 toast-queue-failed = Impossibile aggiungere alla coda
 toast-transfer-failed = Impossibile riprodurre su quel dispositivo
 toast-queue-local-elsewhere = I file locali non si possono mettere in coda su un altro dispositivo
-toast-queued-tracks = { $count } brani aggiunti alla coda
-toast-next-tracks = { $count } brani verranno riprodotti per prossimi
-toast-last-tracks = { $count } brani verranno riprodotti per ultimi
+toast-queued-tracks = { $count ->
+    [one] { $count } brano aggiunto alla coda
+   *[other] { $count } brani aggiunti alla coda
+}
+toast-next-tracks = { $count ->
+    [one] { $count } brano verrà riprodotto subito dopo
+   *[other] { $count } brani verranno riprodotti subito dopo
+}
+toast-last-tracks = { $count ->
+    [one] { $count } brano verrà riprodotto per ultimo
+   *[other] { $count } brani verranno riprodotti per ultimi
+}
 toast-queue-cleared = Coda svuotata
 toast-queue-removed-track = { $name } rimosso dalla coda
-toast-queue-removed-tracks = { $count } brani rimossi dalla coda
+toast-queue-removed-tracks = { $count ->
+    [one] { $count } brano rimosso dalla coda
+   *[other] { $count } brani rimossi dalla coda
+}
 toast-sleep-ended = Timer di spegnimento terminato
 toast-radio-failed = Impossibile avviare la radio di { $name }
 toast-similar-failed = Impossibile trovare brani simili a { $name }
 toast-open-failed = Impossibile aprire { $name }
 toast-open-unsupported = { $name } non è un file audio che Sonora può riprodurre
-toast-open-all-failed = Impossibile aprire { $count } file
+toast-open-all-failed = { $count ->
+    [one] Impossibile aprire { $count } file
+   *[other] Impossibile aprire { $count } file
+}
 toast-open-some-failed = Impossibile aprire alcuni file
 toast-keys-error = Errore di chiave
 toast-keys-refused = Spotify forse non va
@@ -120,7 +135,7 @@ toast-output-select-failed = Impossibile selezionare { $name }
 toast-output-default-failed = Impossibile selezionare il dispositivo predefinito di sistema
 toast-output-direct-failed = Impossibile riprodurre direttamente sul dispositivo
 toast-output-rate-failed = Impossibile cambiare la frequenza di campionamento del dispositivo
-toast-library-pin-failed = Impossibile aggiornare l'elemento fissato su Spotify.
+toast-library-pin-failed = Impossibile aggiornare l'elemento fissato.
 toast-jam-unreadable = Questo link non porta a una Jam a cui puoi unirti.
 toast-jam-needs-connect = Attiva “Mostra come dispositivo Spotify” nelle impostazioni per unirti a una Jam
 toast-jam-failed = Impossibile avviare la Jam o unirsi.
@@ -173,6 +188,7 @@ toast-downloads-cancelled = { $count ->
 toast-settings-broken = Correggi la riga { $name } di settings.json per salvare le modifiche
 toast-tray-unavailable = Non c'è un'area di notifica in cui mettere l'icona
 toast-link-copied = Link copiato
+toast-lyrics-copied = Testo copiato
 toast-link-sign-in = Accedi a { $name } per aprire questo link
 toast-keybind-taken = { $name } non ha più quella scorciatoia
 toast-link-unreadable = Questo link non porta a nulla che Sonora possa aprire
