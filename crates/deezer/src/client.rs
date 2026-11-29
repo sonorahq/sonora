@@ -145,9 +145,6 @@ const PACE: Duration = Duration::from_millis(110);
 const RETRIES: u32 = 3;
 const BACKOFF: Duration = Duration::from_secs(1);
 
-/// How long an album waits for the gateway's disc numbers before it opens without them.
-const NUMBERING_WAIT: Duration = Duration::from_secs(5);
-
 /// The public api's error codes for a call that goes through once asked again later.
 const QUOTA_ERROR: u64 = 4;
 const SERVICE_BUSY: u64 = 700;
@@ -762,6 +759,30 @@ impl DeezerClient {
             .await
             .with_context(|| format!("deezer {method} refused the change"))?;
         Ok(())
+    }
+
+    /// Every track of an album in its order, with the disc and place of each. The album answer
+    /// itself embeds only the first 25 tracks and leaves both numbers out, so the list is read
+    /// page by page from the album's own tracklist.
+    async fn album_songs(&self, album_id: &str) -> Result<Vec<Track>> {
+        let mut tracks = Vec::new();
+        loop {
+            let path = format!(
+                "/album/{}/tracks?index={}&limit={RELEASE_SONGS}",
+                escape::component(album_id),
+                tracks.len()
+            );
+            let page = self.public(&path).await?;
+            let listed = wire::track_list(&page);
+            let total = wire::number(&page, &["total"]).unwrap_or(0) as usize;
+            if listed.is_empty() {
+                return Ok(tracks);
+            }
+            tracks.extend(listed);
+            if tracks.len() >= total {
+                return Ok(tracks);
+            }
+        }
     }
 
     /// Up to `SUGGESTIONS` of the artist's own albums without the album the page is already
@@ -1433,32 +1454,24 @@ impl MusicApi for DeezerClient {
 
     async fn album(&self, album_id: &str) -> Result<AlbumDetail> {
         let path = format!("/album/{}", escape::component(album_id));
-        let (detail, listing) = tokio::join!(
-            self.public(&path),
-            tokio::time::timeout(
-                NUMBERING_WAIT,
-                self.gw(
-                    "song.getListByAlbum",
-                    json!({ "ALB_ID": album_id, "NB": RELEASE_SONGS }),
-                ),
-            ),
-        );
+        let (detail, songs) = tokio::join!(self.public(&path), self.album_songs(album_id));
         let detail = detail.with_context(|| format!("cannot load the album {album_id}"))?;
-        let mut tracks = detail
-            .get("tracks")
-            .map(wire::track_list)
-            .unwrap_or_default();
-        match listing {
-            Ok(Ok(listing)) => wire::number_tracks(&mut tracks, &listing),
-            Ok(Err(error)) => {
-                log::warn!("deezer: cannot read the disc numbers of album {album_id}: {error:#}")
-            }
-            Err(_) => {
-                log::warn!("deezer: the disc numbers of album {album_id} took too long")
-            }
-        }
         let album =
             wire::album(&detail).with_context(|| format!("cannot read the album {album_id}"))?;
+        let mut tracks = match songs {
+            Ok(songs) if !songs.is_empty() => songs,
+            Ok(_) => Vec::new(),
+            Err(error) => {
+                log::warn!("deezer: cannot read the tracklist of album {album_id}: {error:#}");
+                Vec::new()
+            }
+        };
+        if tracks.is_empty() {
+            tracks = detail
+                .get("tracks")
+                .map(wire::track_list)
+                .unwrap_or_default();
+        }
         let genres: Vec<_> = detail["genres"]["data"]
             .as_array()
             .into_iter()
@@ -1467,6 +1480,7 @@ impl MusicApi for DeezerClient {
             .collect();
         album.date_tracks(&mut tracks);
         for track in &mut tracks {
+            wire::shelve(track, &album);
             if track.genres.is_empty() {
                 track.genres.clone_from(&genres);
             }
