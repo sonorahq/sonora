@@ -99,14 +99,15 @@ struct Shift {
 }
 
 impl Shift {
-    /// Whether `reported` shows what was asked. A seek counts once the device reports the asked
-    /// position, however long after the ask it measured it.
+    /// Whether `reported` shows what was asked. A seek counts once the device is somewhere between
+    /// the asked position and where the asked clock has run to, so one it carried out late still
+    /// counts while a report from before the ask does not.
     fn landed(&self, reported: &Snapshot) -> bool {
-        let near = |a: Duration, b: Duration| a.abs_diff(b) < SEEK_MATCH;
+        let live = reported.live_position();
         current_id(reported) == current_id(&self.state)
             && (self.new_track
-                || near(reported.position, self.state.position)
-                || near(reported.live_position(), self.state.live_position()))
+                || (live + SEEK_MATCH >= self.state.position
+                    && live <= self.state.live_position() + SEEK_MATCH))
     }
 
     /// The report with the asked track, queue and position drawn over it.
@@ -842,6 +843,10 @@ impl Devices {
         {
             elsewhere.state = held.value.reported.clone();
         }
+        // the songs read for the prediction replaced those of the report, so read them again
+        self.listing = None;
+        self.unreadable.clear();
+        self.list(cx);
         self.tick(cx);
         self.redraw(cx);
     }
