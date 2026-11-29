@@ -1494,6 +1494,17 @@ impl Session {
         self.rescan_local(false, cx);
     }
 
+    /// Whether the local library scans `path`, because it is a configured music folder or sits
+    /// inside one. Only a scanned file reaches the library, so anything else is beyond its
+    /// reach until the folder is added.
+    pub fn scans(&self, path: &Path) -> bool {
+        let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        self.local_folders.iter().any(|folder| {
+            let folder = std::fs::canonicalize(folder).unwrap_or_else(|_| folder.clone());
+            path.starts_with(&folder)
+        })
+    }
+
     /// Adds a folder to the local library, then rescans every configured folder together so
     /// artists and albums that span more than one root merge into one, seamlessly.
     pub fn add_local_folder(&mut self, path: PathBuf, cx: &mut Context<Self>) {
@@ -1714,7 +1725,9 @@ fn offline_mode() -> Failure {
 }
 
 /// The folder's own name for a toast, or the whole path when it has none, such as `/`.
-fn folder_name(path: &Path) -> String {
+/// What a folder is called in a message about it: its own name, or its whole path when it has
+/// none, as a filesystem root does.
+pub(crate) fn folder_name(path: &Path) -> String {
     path.file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.display().to_string())

@@ -26,6 +26,7 @@ toast-playlist-imported-partly = Плейлист { $name } импортиров
        *[other] { $count } треков, которых
     } нет в медиатеке
 toast-playlist-import-empty = Ни одного трека из { $name } нет в медиатеке
+toast-playlist-folder-unscanned = Папка { $name } не входит в ваши музыкальные папки
 toast-playlist-exported = Плейлист экспортирован
 toast-file-dialog-failed = Не удалось открыть окно выбора файла
 toast-queued-track = { $name } добавлен в очередь
