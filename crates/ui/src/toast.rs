@@ -1,3 +1,7 @@
+use std::cell::Cell;
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+use std::rc::Rc;
+
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, FontWeight, HighlightStyle, Hsla, InteractiveText,
@@ -24,11 +28,22 @@ const MESSAGE_LIFT: f32 = 0.2;
 /// How many lines the muted detail may take before it ends in an ellipsis, so a long list of
 /// failures cannot push the card off the top of the window.
 const DETAIL_LINES: usize = 6;
+/// How many lines the text may run to with the buttons beside it. Past that the buttons move
+/// under the text so it can take the card's whole width.
+const LINES_BESIDE: f32 = 2.;
 
 type Press = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 /// Opens what a toast names.
 type Open = Box<dyn Fn(&mut Window, &mut App) + 'static>;
 type Measure = Box<dyn Fn(Pixels, &mut Window, &mut App) + 'static>;
+
+/// Whether a toast's text came out too tall with the buttons beside it, for the contents it was
+/// measured with, so a toast whose contents change measures again.
+#[derive(Default)]
+struct Stacking {
+    contents: u64,
+    under: bool,
+}
 
 /// One toast card: an optional icon, a message with an optional muted line under it, up to two
 /// buttons and a close button. The card fills the width it is given, and a caller that sets its
@@ -203,7 +218,7 @@ impl InteractiveElement for Toast {
 impl StatefulInteractiveElement for Toast {}
 
 impl RenderOnce for Toast {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let Self {
             mut base,
             id,
@@ -240,6 +255,43 @@ impl RenderOnce for Toast {
             }
             (detail, percent) => detail.or(percent),
         };
+
+        let buttons = cancel.is_some() || action.is_some();
+        let contents_key = contents_key(
+            [
+                Some(message.as_ref()),
+                detail.as_deref(),
+                cancel.as_ref().map(|(label, _)| label.as_ref()),
+                action.as_ref().map(|(label, _)| label.as_ref()),
+                action_icon.as_deref(),
+            ],
+            [
+                icon.is_some() || loading || progress.is_some(),
+                dismiss.is_some(),
+                single_line,
+            ],
+            window.rem_size(),
+        );
+        let stacking =
+            window.use_keyed_state((id.clone(), "stacking"), cx, |_, _| Stacking::default());
+        if stacking.read(cx).contents != contents_key {
+            stacking.update(cx, |stacking, _| {
+                *stacking = Stacking {
+                    contents: contents_key,
+                    under: false,
+                }
+            });
+        }
+        let under = buttons && stacking.read(cx).under;
+        let line = window
+            .text_style()
+            .line_height
+            .to_pixels(theme.text(Text::Label).into(), window.rem_size());
+        // Half a line of slack keeps a message and a smaller detail line, which together sit just
+        // over two message lines, beside the buttons.
+        let tallest_beside = line * (LINES_BESIDE + 0.5);
+        // Set in the frame that moves the buttons under the text, whose height is never reported.
+        let moving = Rc::new(Cell::new(false));
 
         let leading = match (progress, loading, icon) {
             (Some(done), _, _) => Some(
@@ -300,38 +352,11 @@ impl RenderOnce for Toast {
                 )
             });
 
-        let body = div()
-            .flex()
-            .items_center()
-            .gap_3()
-            .w_full()
-            .children(leading)
-            .child(text)
-            .children(progress.map(|done| {
-                div()
-                    .flex_none()
-                    .text_color(theme.muted_foreground)
-                    .child(i18n::t!(
-                        "unit-percent",
-                        value = (done * 100.).floor() as usize
-                    ))
-            }))
-            .children(dismiss.map(|dismiss| {
-                Button::new((id.clone(), "dismiss"))
-                    .ghost()
-                    .small()
-                    .icon("icons/x.svg")
-                    .tint(theme.muted_foreground)
-                    .tooltip("common-dismiss")
-                    .when(!inert, |button| {
-                        button.on_click(move |event, window, cx| dismiss(event, window, cx))
-                    })
-            }));
-
-        let actions = (cancel.is_some() || action.is_some()).then(|| {
+        let actions = buttons.then(|| {
             div()
                 .flex()
-                .justify_end()
+                .flex_none()
+                .items_center()
                 .gap_1p5()
                 .children(cancel.map(|(label, press)| {
                     Button::new((id.clone(), "cancel"))
@@ -353,21 +378,81 @@ impl RenderOnce for Toast {
                         })
                 }))
         });
+        let percentage = progress.map(|done| {
+            div()
+                .flex_none()
+                .text_color(theme.muted_foreground)
+                .child(i18n::t!(
+                    "unit-percent",
+                    value = (done * 100.).floor() as usize
+                ))
+        });
+        let text_at = usize::from(leading.is_some());
 
         let body = div()
             .flex()
-            .flex_col()
-            .gap_2()
+            .flex_none()
+            .items_center()
+            .gap_3()
             .w_full()
             .p(pad)
             .opacity(shown)
-            .child(body)
-            .children(actions);
+            .children(leading)
+            .map(|body| match under {
+                true => body.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_3()
+                                .child(text)
+                                .children(percentage),
+                        )
+                        .child(div().flex().justify_end().children(actions)),
+                ),
+                false => body.child(text).children(percentage).children(actions),
+            })
+            .children(dismiss.map(|dismiss| {
+                Button::new((id.clone(), "dismiss"))
+                    .ghost()
+                    .small()
+                    .icon("icons/x.svg")
+                    .tint(theme.muted_foreground)
+                    .tooltip("common-dismiss")
+                    .when(!inert, |button| {
+                        button.on_click(move |event, window, cx| dismiss(event, window, cx))
+                    })
+            }))
+            .when(buttons && !under, |body| {
+                let moving = moving.clone();
+                body.on_children_prepainted(move |bounds, _, cx| {
+                    let Some(text) = bounds.get(text_at) else {
+                        return;
+                    };
+                    if text.size.height <= tallest_beside {
+                        return;
+                    }
+                    moving.set(true);
+                    stacking.update(cx, |stacking, cx| {
+                        stacking.under = true;
+                        cx.notify();
+                    });
+                })
+            });
 
         let contents = match measure {
             Some(measure) => div()
                 .w_full()
                 .on_children_prepainted(move |bounds, window, cx| {
+                    if moving.get() {
+                        return;
+                    }
                     if let Some(body) = bounds.first() {
                         measure(body.size.height + BORDER * 2., window, cx);
                     }
@@ -426,4 +511,18 @@ fn with_name_emphasised(
     InteractiveText::new((id.clone(), "link"), text)
         .on_click(vec![named], move |_, window, cx| open(window, cx))
         .into_any_element()
+}
+
+/// A hash of everything that sets how much room the text gets beside the buttons and how tall it
+/// comes out there: the strings, which parts are drawn, and the font size.
+fn contents_key<const S: usize, const F: usize>(
+    strings: [Option<&str>; S],
+    flags: [bool; F],
+    rem: Pixels,
+) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    strings.hash(&mut hasher);
+    flags.hash(&mut hasher);
+    (rem / px(1.)).to_bits().hash(&mut hasher);
+    hasher.finish()
 }
