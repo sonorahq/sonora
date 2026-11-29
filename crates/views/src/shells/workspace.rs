@@ -483,6 +483,20 @@ impl Render for Workspace {
                     // stacks the alpha of every fill laid over another, so there each sidebar and
                     // the sheet paint only their own part of it.
                     .when(!theme.transparent, |this| this.bg(theme.sidebar))
+                    // The right sidebar comes after the sheet, so a blur on the page would find
+                    // nothing painted beside its right edge yet and let the desktop through
+                    // there. Its fill is laid first instead.
+                    .when(theme.transparent && right > Pixels::ZERO, |this| {
+                        this.child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .bottom_0()
+                                .right_0()
+                                .w(right)
+                                .bg(theme.sidebar),
+                        )
+                    })
                     .when(!overlay, |this| this.child(sidebar))
                     .child(
                         div()
@@ -619,10 +633,13 @@ fn slid(
 
 /// The band at the foot of the sheet that the island floats over. The page blurs and fades into
 /// the sheet's colour towards the window's edge, so what scrolls under the island passes behind
-/// it rather than through it. The part as tall as the island's bar takes no hover or click, so
-/// nothing lights up around the pill, though the page still scrolls there.
+/// it rather than through it. A see-through window only blurs, since its colour laid over the
+/// sheet's own fill would darken the foot into a shadow. The part as tall as the island's bar
+/// takes no hover or click, so nothing lights up around the pill, though the page still scrolls
+/// there.
 fn island_fade(bar: Pixels, window: &Window, cx: &App) -> Div {
-    let background = cx.theme().background;
+    let theme = cx.theme();
+    let background = theme.background;
     let band = bar * ISLAND_FADE;
     div()
         .absolute()
@@ -638,11 +655,13 @@ fn island_fade(bar: Pixels, window: &Window, cx: &App) -> Div {
             Corners::default(),
             window,
         ))
-        .child(div().absolute().inset_0().bg(linear_gradient(
-            180.,
-            linear_color_stop(background.opacity(0.), 0.),
-            linear_color_stop(background, 1.),
-        )))
+        .when(!theme.transparent, |this| {
+            this.child(div().absolute().inset_0().bg(linear_gradient(
+                180.,
+                linear_color_stop(background.opacity(0.), 0.),
+                linear_color_stop(background, 1.),
+            )))
+        })
         .child(
             div()
                 .id("island-guard")
