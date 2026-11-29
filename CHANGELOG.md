@@ -16,6 +16,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Long group names in Settings wrap onto a second line instead of running into the setting beside them.
 - Sorting a long playlist or album by a column no longer holds the app up for most of a second.
+- While Spotify plays through Soloist, skipping, picking a song, seeking and dragging the volume take effect on screen at once, and the Sessions menu no longer lists Soloist as a device.
 
 ## [0.51.0] - 2026-11-28
 
