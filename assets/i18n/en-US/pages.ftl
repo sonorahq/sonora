@@ -123,6 +123,7 @@ home-collection-albums = Albums from your collection
 # powerbar (quick search)
 powerbar-title = Quick search
 powerbar-open = Open
+powerbar-queue = Queue
 powerbar-song = Go to song
 
 # search page

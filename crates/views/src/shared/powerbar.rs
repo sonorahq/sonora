@@ -6,7 +6,7 @@ use gpui::{
     point, px,
 };
 use i18n::t;
-use input::{POWERBAR_CONTEXT, PowerbarDetails};
+use input::{POWERBAR_CONTEXT, PowerbarDetails, PowerbarQueue};
 use router::{Destination, navigate};
 use state::{Hit, Origin, Playback, Search};
 use ui::{
@@ -322,6 +322,21 @@ impl Powerbar {
         self.close(window, cx);
     }
 
+    /// Shift+Enter: queues the chosen song. Other results have nothing to queue.
+    fn queue(&mut self, _: &PowerbarQueue, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(hit) = self.target() else {
+            return;
+        };
+        let Hit::Song(track) = &hit else {
+            return;
+        };
+        let track = track.as_ref().clone();
+        hit.remember(cx);
+        self.playback
+            .update(cx, |playback, cx| playback.enqueue(track, cx));
+        self.close(window, cx);
+    }
+
     /// Whether the panel lists the search history rather than answers to a query.
     fn recalling(&self, cx: &App) -> bool {
         self.input.read(cx).text().trim().is_empty()
@@ -468,8 +483,8 @@ impl Powerbar {
 
     /// The row of key hints along the foot of the panel.
     /// The Enter hint names what Enter does to the result it would act on, or says it searches
-    /// when the cursor is in the field. The Ctrl+Enter hint shows only for a song, since for
-    /// anything else Enter already opens it.
+    /// when the cursor is in the field. The other two hints show only for a song, which is what
+    /// they queue and open.
     fn hints(&self, cx: &App) -> impl IntoElement {
         let theme = cx.theme();
         let target = self.target();
@@ -504,6 +519,11 @@ impl Powerbar {
             .child(hint("powerbar-hint-enter", "enter", enter))
             .when(song, |this| {
                 this.child(hint(
+                    "powerbar-hint-queue",
+                    "shift-enter",
+                    t!("powerbar-queue"),
+                ))
+                .child(hint(
                     "powerbar-hint-details",
                     "secondary-enter",
                     t!("powerbar-song"),
@@ -676,6 +696,7 @@ impl Render for Powerbar {
                     .on_action(cx.listener(Self::select_next))
                     .on_action(cx.listener(Self::select_previous))
                     .on_action(cx.listener(Self::activate))
+                    .on_action(cx.listener(Self::queue))
                     .on_action(cx.listener(Self::details))
                     .on_action(cx.listener(|this, _: &Dismiss, window, cx| {
                         cx.stop_propagation();
