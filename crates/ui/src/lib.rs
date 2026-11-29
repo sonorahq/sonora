@@ -24,6 +24,7 @@ mod layout;
 mod lazy;
 mod level_meter;
 mod linger;
+mod long_press;
 mod menu;
 mod metrics;
 mod modal;

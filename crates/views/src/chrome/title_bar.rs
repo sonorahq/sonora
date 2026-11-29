@@ -259,7 +259,7 @@ impl TitleBar {
 
     /// The account button and the menu it opens: the connected services to switch between, a
     /// stored guest session, offline, a way to manage them, then Settings. Guest mode
-    /// itself starts from its provider's sign-in.
+    /// itself starts from its provider's sign-in. Holding the button opens only the accounts.
     fn account(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let session = Sonora::global(cx).session.clone();
         let mut infos: Vec<ProviderInfo> = Vec::new();
@@ -267,12 +267,40 @@ impl TitleBar {
         for source in session.read(cx).sources() {
             match source {
                 Source::Account(info) => infos.push(info),
-                Source::Offline { active, .. } => offline = Some(offline_item(&session, active)),
+                Source::Offline { active, .. } => offline = Some(active),
             }
         }
-        let guest = infos.iter().find(|info| info.guest);
+        let guest = || {
+            infos.iter().find(|info| info.guest).map(|info| {
+                switch_item(&session, info.slug, t!("login-guest-title"), info.active)
+                    .icon("icons/hat-glasses.svg")
+            })
+        };
+        let stored: Vec<&ProviderInfo> = infos
+            .iter()
+            .filter(|info| info.stored && !info.guest)
+            .collect();
+        // The hold menu lists every stored account flat, each named with its server, so one drag
+        // reaches any of them. Offline joins it only when it can start without asking for a folder.
+        let ready = offline.filter(|&active| active || !session.read(cx).local_paths().is_empty());
+        let quick = stored
+            .iter()
+            .map(|info| {
+                let label = match crate::shared::account_label(info) {
+                    Some(server) => t!(
+                        "account-service-server",
+                        service = info.name,
+                        server = &server
+                    ),
+                    None => info.name.into(),
+                };
+                switch_item(&session, info.slug, label, info.active)
+                    .icon(crate::shared::provider_logo(info.slug))
+            })
+            .chain(guest())
+            .chain(ready.map(|active| offline_item(&session, active)));
         let mut groups: Vec<Vec<&ProviderInfo>> = Vec::new();
-        for info in infos.iter().filter(|info| info.stored && !info.guest) {
+        for &info in &stored {
             match groups.iter_mut().find(|group| group[0].kind == info.kind) {
                 Some(group) => group.push(info),
                 None => groups.push(vec![info]),
@@ -331,23 +359,8 @@ impl TitleBar {
                     ),
             );
         }
-        if let Some(info) = guest {
-            let slug = info.slug;
-            let session = session.clone();
-            services.push(
-                MenuItem::new("account-guest", t!("login-guest-title"))
-                    .icon("icons/hat-glasses.svg")
-                    .selected(info.active)
-                    .on_click(move |_, _, cx| {
-                        let before = session.read(cx).provider_slug();
-                        session.update(cx, |session, cx| session.switch(slug, cx));
-                        if session.read(cx).provider_slug() != before {
-                            open_startup(cx);
-                        }
-                    }),
-            );
-        }
-        services.extend(offline);
+        services.extend(guest());
+        services.extend(offline.map(|active| offline_item(&session, active)));
 
         div()
             .flex()
@@ -358,8 +371,10 @@ impl TitleBar {
             .child(
                 Picker::icon("account", &self.popovers, "icons/circle-user-round.svg")
                     .tooltip("tool-account")
+                    .name(t!("tool-account"))
                     .width(Picker::REGULAR)
                     .items(services)
+                    .hold_items(quick)
                     .item(MenuItem::separator("account-services"))
                     .item(
                         MenuItem::new("account-manage", t!("account-manage"))

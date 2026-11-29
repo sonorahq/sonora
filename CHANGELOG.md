@@ -9,6 +9,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Hold any menu button, drag onto an item and release to pick it in one gesture. Held, the account button lists every connected service and server to switch to.
 - Albums that span more than one disc show a heading over each disc, and each disc counts its songs from 1.
 
 ### Changed
