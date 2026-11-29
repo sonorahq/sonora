@@ -10,7 +10,7 @@ use gpui::{
 use i18n::t;
 use music::{AccountChoices, SignIn, SignInPrompt};
 use router::{Destination, SettingsPage, navigate};
-use state::{Failure, Outcome, Scan, SessionState, Sonora, Toast, Toasts};
+use state::{Failure, Outcome, Scan, SessionState, Sonora, Source, Toast, Toasts};
 use ui::{
     ActiveTheme as _, Avatar, Button, Checkbox, HoverFade, Initials, LEADING, MenuItem, Modal,
     Perch, Picker, Radio, Room, Skeleton, Text, Theme, Tipped as _, mix,
@@ -70,6 +70,15 @@ pub(super) struct Account {
     error: Option<Failure>,
 }
 
+/// One card of the streaming services page, in the order `Session::sources` lists them.
+pub(super) enum Card {
+    Account(Account),
+    /// The offline card, with whether it is in use or the one just picked while it loads.
+    Offline {
+        active: bool,
+    },
+}
+
 /// The settings view, for the account menu to add a server through from outside the page.
 struct Installed(WeakEntity<SettingsView>);
 
@@ -121,36 +130,35 @@ impl SettingsView {
     /// plays, as the row's description.
     pub(super) fn accounts_link_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = *cx.theme();
-        let providers = self.providers(cx);
-        let offline = self.session.read(cx).local_only();
+        let cards = self.account_cards(cx);
         let faint = theme.muted_foreground.opacity(UNUSED_MARK);
-        let current = match offline {
-            true => Some(t!("login-offline-title")),
-            false => providers
-                .iter()
-                .find(|account| account.active)
-                .map(|account| match account.guest {
-                    true => t!("login-guest-title"),
-                    false => SharedString::from(account.name),
-                }),
-        };
-        let marks = providers
+        let current = cards.iter().find_map(|card| match card {
+            Card::Offline { active: true } => Some(t!("login-offline-title")),
+            Card::Account(account) if account.active => Some(match account.guest {
+                true => t!("login-guest-title"),
+                false => SharedString::from(account.name),
+            }),
+            _ => None,
+        });
+        let marks = cards
             .iter()
-            .map(|account| {
-                let color = match (account.active, account.stored) {
-                    (true, _) => crate::shared::provider_brand(account.slug, cx),
-                    (false, true) => theme.foreground,
-                    (false, false) => faint,
-                };
-                (crate::shared::provider_logo(account.slug), color)
+            .map(|card| match card {
+                Card::Account(account) => {
+                    let color = match (account.active, account.stored) {
+                        (true, _) => crate::shared::provider_brand(account.slug, cx),
+                        (false, true) => theme.foreground,
+                        (false, false) => faint,
+                    };
+                    (crate::shared::provider_logo(account.slug), color)
+                }
+                Card::Offline { active } => {
+                    let color = match active {
+                        true => theme.foreground,
+                        false => faint,
+                    };
+                    (crate::shared::blend::LOCAL_MARK, color)
+                }
             })
-            .chain(std::iter::once((
-                crate::shared::blend::LOCAL_MARK,
-                match offline {
-                    true => theme.foreground,
-                    false => faint,
-                },
-            )))
             .map(|(logo, color)| {
                 svg()
                     .path(icons::path(logo))
@@ -767,9 +775,9 @@ impl SettingsView {
             });
     }
 
-    /// The provider cards as plain data, shared by the row, its height and its search entry, so
-    /// the three never disagree about what is shown. The accounts of one provider share a card.
-    pub(super) fn providers(&self, cx: &App) -> Vec<Account> {
+    /// The cards as plain data, shared by the row, its height and its search entry, so the three
+    /// never disagree about what is shown. The accounts of one provider share a card.
+    pub(super) fn account_cards(&self, cx: &App) -> Vec<Card> {
         let session = self.session.read(cx);
         let signed_out = matches!(session.state(), SessionState::SignedOut);
         let offline = session.local_only();
@@ -789,10 +797,23 @@ impl SettingsView {
             None => info.active && !signed_out && !offline,
         };
         let mut groups: Vec<Vec<state::ProviderInfo>> = Vec::new();
-        for info in session.providers() {
-            match groups.iter_mut().find(|group| group[0].kind == info.kind) {
-                Some(group) => group.push(info),
-                None => groups.push(vec![info]),
+        let mut local = None;
+        for source in session.sources() {
+            match source {
+                Source::Account(info) => {
+                    match groups.iter_mut().find(|group| group[0].kind == info.kind) {
+                        Some(group) => group.push(info),
+                        None => groups.push(vec![info]),
+                    }
+                }
+                Source::Offline { active, .. } => {
+                    local = Some(Card::Offline {
+                        active: match chosen {
+                            Some(picked) => picked == OFFLINE,
+                            None => active,
+                        },
+                    });
+                }
             }
         }
         groups
@@ -817,7 +838,7 @@ impl SettingsView {
                     .or_else(|| group.iter().position(|info| info.stored))
                     .unwrap_or(0);
                 let info = group.into_iter().nth(shown)?;
-                Some(Account {
+                Some(Card::Account(Account {
                     slug: info.slug,
                     name: info.name,
                     label: crate::shared::account_label(&info),
@@ -830,30 +851,24 @@ impl SettingsView {
                     guest: info.guest,
                     cancel,
                     error,
-                })
+                }))
             })
+            .chain(local)
             .collect()
     }
 
-    /// Whether the offline card is the one in use, or the one just picked while it loads.
-    fn offline_active(&self, cx: &App) -> bool {
-        let session = self.session.read(cx);
-        match self.chosen.filter(|_| session.is_pending()) {
-            Some(picked) => picked == OFFLINE,
-            None => session.local_only(),
-        }
-    }
-
-    /// The words the accounts row answers a search with: every provider name, guest mode and
-    /// offline.
+    /// The words the accounts row answers a search with: every provider name, offline and
+    /// guest mode.
     pub(super) fn account_words(&self, cx: &App) -> String {
         let mut names: Vec<String> = self
-            .providers(cx)
+            .account_cards(cx)
             .iter()
-            .map(|account| account.name.to_string())
+            .map(|card| match card {
+                Card::Account(account) => account.name.to_string(),
+                Card::Offline { .. } => t!("login-offline-title").to_string(),
+            })
             .collect();
         names.push(t!("login-guest-title").to_string());
-        names.push(t!("login-offline-title").to_string());
         names.join(" ")
     }
 
@@ -861,13 +876,16 @@ impl SettingsView {
     /// tight.
     pub(super) fn accounts_cards(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let pending = self.session.read(cx).is_pending();
-        let providers = self.providers(cx);
-        let count = providers.len() + 1;
-        let mut cards = Vec::new();
-        for (place, account) in providers.into_iter().enumerate() {
-            cards.push(self.account_card(account, pending, (place, count), cx));
-        }
-        cards.push(self.offline_card(pending, (count - 1, count), cx));
+        let cards = self.account_cards(cx);
+        let count = cards.len();
+        let cards: Vec<AnyElement> = cards
+            .into_iter()
+            .enumerate()
+            .map(|(place, card)| match card {
+                Card::Account(account) => self.account_card(account, pending, (place, count), cx),
+                Card::Offline { active } => self.offline_card(active, pending, (place, count), cx),
+            })
+            .collect();
         let columns = match super::Layout::of(window, cx).room() {
             Room::Tight => 1,
             _ => 2,
@@ -974,11 +992,11 @@ impl SettingsView {
     /// for the sign-in screen.
     pub(super) fn offline_card(
         &self,
+        active: bool,
         pending: bool,
         place: (usize, usize),
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let active = self.offline_active(cx);
         let status = active.then(|| t!("settings-provider-current"));
         let leave = active.then(|| {
             let slug = self.session.read(cx).local_slug();

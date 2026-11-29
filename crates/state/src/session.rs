@@ -121,6 +121,18 @@ pub struct ProviderInfo {
     pub error: Option<Failure>,
 }
 
+/// A place music can be played from: an account slot of a streaming provider, or the music
+/// folders played offline. Every list that offers where to listen walks these, so offline is
+/// never left out of one.
+pub enum Source {
+    Account(ProviderInfo),
+    /// The music folders, under the slug the settings remember a local-only run by.
+    Offline {
+        slug: &'static str,
+        active: bool,
+    },
+}
+
 pub struct Session {
     state: SessionState,
     providers: Vec<Arc<dyn MusicProvider>>,
@@ -490,6 +502,17 @@ impl Session {
                 }
             },
         )
+    }
+
+    /// Every account slot `providers` lists, then offline.
+    pub fn sources(&self) -> impl Iterator<Item = Source> + '_ {
+        let offline = Source::Offline {
+            slug: self.local_slug(),
+            active: self.local_only,
+        };
+        self.providers()
+            .map(Source::Account)
+            .chain(std::iter::once(offline))
     }
 
     /// Adds an empty account slot to every provider that keeps several accounts and has none
