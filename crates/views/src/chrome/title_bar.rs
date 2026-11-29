@@ -18,7 +18,7 @@ use crate::chrome::downloads::DownloadsButton;
 use i18n::t;
 use input::Refresh;
 use router::{Destination, Navigation, Screen, SettingsPage, navigate, open_settings};
-use state::{AppSettings, ProviderInfo, Session, Sonora};
+use state::{AppSettings, ProviderInfo, Session, Sonora, Source};
 
 const SYSTEM_ZOOMS: bool = cfg!(target_os = "windows");
 /// The rule between the current screen's controls and the account and sidebar segment.
@@ -262,8 +262,14 @@ impl TitleBar {
     /// itself starts from its provider's sign-in.
     fn account(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let session = Sonora::global(cx).session.clone();
-        let local_only = session.read(cx).local_only();
-        let infos: Vec<ProviderInfo> = session.read(cx).providers().collect();
+        let mut infos: Vec<ProviderInfo> = Vec::new();
+        let mut offline = None;
+        for source in session.read(cx).sources() {
+            match source {
+                Source::Account(info) => infos.push(info),
+                Source::Offline { active, .. } => offline = Some(offline_item(&session, active)),
+            }
+        }
         let guest = infos.iter().find(|info| info.guest);
         let mut groups: Vec<Vec<&ProviderInfo>> = Vec::new();
         for info in infos.iter().filter(|info| info.stored && !info.guest) {
@@ -341,23 +347,7 @@ impl TitleBar {
                     }),
             );
         }
-        services.push(
-            MenuItem::new("account-offline", t!("login-offline-title"))
-                .icon(crate::shared::blend::LOCAL_MARK)
-                .selected(local_only)
-                .on_click(move |_, _, cx| {
-                    if session.read(cx).local_only() {
-                        return;
-                    }
-                    match session.read(cx).local_paths().is_empty() {
-                        true => crate::shared::local::choose_offline_folder(open_startup, cx),
-                        false => {
-                            session.update(cx, |session, cx| session.use_local(cx));
-                            open_startup(cx);
-                        }
-                    }
-                }),
-        );
+        services.extend(offline);
 
         div()
             .flex()
@@ -702,6 +692,26 @@ fn switch_item(
             session.update(cx, |session, cx| session.switch(slug, cx));
             if session.read(cx).provider_slug() != before {
                 open_startup(cx);
+            }
+        })
+}
+
+/// The account menu's offline entry. Picking it with no music folder chosen asks for one first.
+fn offline_item(session: &Entity<Session>, active: bool) -> MenuItem {
+    let session = session.clone();
+    MenuItem::new("account-offline", t!("login-offline-title"))
+        .icon(crate::shared::blend::LOCAL_MARK)
+        .selected(active)
+        .on_click(move |_, _, cx| {
+            if session.read(cx).local_only() {
+                return;
+            }
+            match session.read(cx).local_paths().is_empty() {
+                true => crate::shared::local::choose_offline_folder(open_startup, cx),
+                false => {
+                    session.update(cx, |session, cx| session.use_local(cx));
+                    open_startup(cx);
+                }
             }
         })
 }

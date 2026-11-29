@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Context, SharedString, div};
 use i18n::{Language, t};
 use router::Screen;
-use state::ProviderInfo;
+use state::Source;
 use ui::{Button, MenuItem, Picker, Saver, Switch};
 
 use super::{Group, LANGUAGES, SettingsView, Slot};
@@ -56,21 +56,26 @@ impl SettingsView {
         let providers: Vec<_> = self
             .session
             .read(cx)
-            .providers()
-            // every kept account, and a provider with none under its own slug
-            .filter(|provider| provider.stored || !provider.spare)
-            .fold(Vec::new(), |mut listed: Vec<ProviderInfo>, provider| {
-                let open = !provider.stored
-                    && listed
-                        .iter()
-                        .any(|shown| shown.kind == provider.kind && !shown.stored);
-                if !open {
-                    listed.push(provider);
+            .sources()
+            // every kept account, a provider with none under its own slug, and offline
+            .filter(|source| match source {
+                Source::Account(provider) => provider.stored || !provider.spare,
+                Source::Offline { .. } => true,
+            })
+            .fold(Vec::new(), |mut listed: Vec<Source>, source| {
+                let taken = empty_slot(&source)
+                    .is_some_and(|kind| listed.iter().any(|shown| empty_slot(shown) == Some(kind)));
+                if !taken {
+                    listed.push(source);
                 }
                 listed
             })
             .into_iter()
-            .map(|provider| {
+            .map(|source| {
+                let provider = match source {
+                    Source::Offline { slug, .. } => return (slug, t!("login-offline-title")),
+                    Source::Account(provider) => provider,
+                };
                 // the accounts of a provider kept on several servers go by their own names
                 let label = crate::shared::account_label(&provider).filter(|_| provider.several);
                 let name = match label {
@@ -327,6 +332,14 @@ fn taskbar_slots() -> Vec<Slot> {
     match cfg!(target_os = "windows") {
         true => vec![Slot::TaskbarProgress],
         false => Vec::new(),
+    }
+}
+
+/// The provider whose empty slot `source` is, so a list can show one empty slot per provider.
+fn empty_slot(source: &Source) -> Option<&'static str> {
+    match source {
+        Source::Account(provider) if !provider.stored => Some(provider.kind),
+        _ => None,
     }
 }
 
