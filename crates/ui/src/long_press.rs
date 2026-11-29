@@ -1,3 +1,4 @@
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::prelude::*;
@@ -6,7 +7,7 @@ use gpui::{
     Subscription, Task, Window,
 };
 
-use crate::menu::{HOLD_REACH, Menu};
+use crate::menu::{self, HOLD_REACH, Menu, MenuSearch};
 use crate::popover::{Open, Popovers};
 
 /// How long a trigger has to stay pressed before its menu opens for a drag onto an item.
@@ -33,6 +34,8 @@ pub(crate) struct LongPress {
     phase: Phase,
     group: Popovers,
     key: &'static str,
+    /// The searches of the menu this press holds open, which hand focus back when it closes it.
+    searches: Rc<[MenuSearch]>,
     _activation: Subscription,
 }
 
@@ -54,7 +57,7 @@ impl LongPress {
                         if !window.is_window_active()
                             && matches!(press.phase, Phase::Waiting { .. } | Phase::Open(_))
                         {
-                            press.end(Phase::Cancelled, false);
+                            press.end(Phase::Cancelled, false, window, cx);
                             cx.notify();
                         }
                     });
@@ -62,6 +65,7 @@ impl LongPress {
                     phase: Phase::Idle,
                     group,
                     key,
+                    searches: Rc::from([]),
                     _activation: activation,
                 }
             },
@@ -74,19 +78,22 @@ impl LongPress {
         this: &Entity<Self>,
         menu: Option<Menu>,
         hold_menu: Option<Menu>,
-        cx: &App,
+        cx: &mut App,
     ) -> Option<Menu> {
         let Phase::Open(at) = this.read(cx).phase else {
             return menu;
         };
         let press = this.downgrade();
-        hold_menu.or(menu).map(|menu| {
+        let shown = hold_menu.or(menu).map(|menu| {
             menu.held_at(at, move |cx| {
                 press
                     .upgrade()
                     .is_some_and(|press| press.read(cx).holds(at))
             })
-        })
+        });
+        let searches = shown.as_ref().map_or_else(|| Rc::from([]), Menu::searches);
+        this.update(cx, |press, _| press.searches = searches);
+        shown
     }
 
     /// Whether a click on the trigger ends a long press rather than toggling the popover.
@@ -103,9 +110,11 @@ impl LongPress {
         matches!(self.phase, Phase::Open(start) if start == at) && self.group.shows(self.key)
     }
 
-    /// Moves on to `next`, closing the menu this press opened unless `keep` is set.
-    fn end(&mut self, next: Phase, keep: bool) {
+    /// Moves on to `next`, closing the menu this press opened unless `keep` is set. Closing hands
+    /// focus back from the menu's searches, which a release over an item has already done.
+    fn end(&mut self, next: Phase, keep: bool, window: &mut Window, cx: &mut App) {
         if !keep && matches!(self.phase, Phase::Open(_)) && self.group.shows(self.key) {
+            menu::release(&self.searches, window, cx);
             self.group.close();
         }
         self.phase = next;
@@ -128,9 +137,9 @@ pub(crate) fn track(head: Div, press: Entity<LongPress>, on_open: Option<Open>) 
         };
         let press = press.clone();
         // The item under the pointer and the trigger's click see this release before it ends.
-        window.defer(cx, move |_, cx| {
+        window.defer(cx, move |window, cx| {
             press.update(cx, |press, cx| {
-                press.end(Phase::Idle, keep);
+                press.end(Phase::Idle, keep, window, cx);
                 cx.notify();
             });
         });
