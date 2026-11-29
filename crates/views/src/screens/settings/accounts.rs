@@ -191,6 +191,8 @@ impl SettingsView {
             .find(|info| info.active)
             .map(|info| info.name.to_string());
 
+        let offline = self.session.read(cx).local_only();
+
         div()
             .flex()
             .items_center()
@@ -200,7 +202,9 @@ impl SettingsView {
                     Some(avatar) => Avatar::new(Some(avatar.clone()))
                         .size(px(64.))
                         .into_any_element(),
-                    None => Initials::new(profile.display_name.clone(), px(64.)).into_any_element(),
+                    None => Initials::new(profile.display_name.clone(), px(64.))
+                        .when(offline, |this| this.icon(crate::shared::blend::LOCAL_MARK))
+                        .into_any_element(),
                 },
                 _ => Skeleton::new().size(px(64.)).circle().into_any_element(),
             })
