@@ -2087,8 +2087,15 @@ impl Playback {
             )
     }
 
-    pub fn can_next_on_last_queue_song(&self, cx: &App) -> bool {
-        self.repeat == Repeat::All && self.queue.read(cx).ahead() == 0
+    /// Whether a next press has a track to go to. Another device that has playback decides for
+    /// itself, and repeat-all wraps a queue that has played anything back to its start.
+    pub fn can_next(&self, cx: &App) -> bool {
+        if self.steering(cx).is_some() {
+            return true;
+        }
+        let sections = &self.queue.read(cx).sections;
+        sections.upcoming > 0
+            || (self.repeat == Repeat::All && (sections.current || sections.past > 0))
     }
 
     /// Skips to the next playable track.
@@ -2099,7 +2106,7 @@ impl Playback {
         self.fetch = None;
         let start = self.burst();
         // Next on the last song of a repeating queue wraps like the end of the song does
-        if self.can_next_on_last_queue_song(cx) {
+        if self.repeat == Repeat::All && self.queue.read(cx).ahead() == 0 {
             if let Some(track) = self.queue.update(cx, |queue, cx| queue.rewind(cx)) {
                 self.follow_after(track, start, cx);
             }

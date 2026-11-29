@@ -275,12 +275,7 @@ fn previous(playback: &Entity<Playback>, frosted: bool, cx: &App) -> Button {
 }
 
 fn next(playback: &Entity<Playback>, frosted: bool, cx: &App) -> Button {
-    let readable_playback = playback.read(cx);
-    let queue = readable_playback.shown_queue(cx);
-    let enabled = !queue.editable()
-        || queue.sections.upcoming > 0
-        || readable_playback.can_next_on_last_queue_song(cx);
-
+    let enabled = playback.read(cx).can_next(cx);
     let playback = playback.clone();
 
     Button::new("next")
