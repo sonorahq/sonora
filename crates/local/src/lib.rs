@@ -78,11 +78,11 @@ impl LocalProvider {
         let store = store::Store::new(self.database.clone());
         store.reconcile(&scanned.report, &scanned.tracks)?;
         match store.missing_tracks(&scanned.tracks, &roots) {
-            Ok(missing) => scanned.report.issues.extend(missing),
-            Err(error) => scanned
-                .report
-                .issues
-                .push(format!("cannot check missing music references: {error:#}")),
+            Ok(0) => {}
+            Ok(missing) => {
+                log::info!("local: {missing} playlist or favorite songs point to missing files")
+            }
+            Err(error) => log::warn!("local: cannot check missing music references: {error:#}"),
         }
         let api: Arc<dyn MusicApi> = Arc::new(client::LocalClient::new(
             scanned,

@@ -112,9 +112,9 @@ impl Store {
             .context("cannot forget a deleted local track")
     }
 
-    /// Reports missing references only inside the currently configured music folders. References
-    /// in a removed folder remain stored for re-adding it and are not scan failures.
-    pub fn missing_tracks(&self, tracks: &[Track], roots: &[PathBuf]) -> Result<Vec<String>> {
+    /// Counts the playlist and favorite references whose file is gone from the configured music
+    /// folders. The rows stay stored, so a file that returns takes its old place again.
+    pub fn missing_tracks(&self, tracks: &[Track], roots: &[PathBuf]) -> Result<usize> {
         let ids: HashSet<&str> = tracks
             .iter()
             .filter_map(|track| track.id.as_deref())
@@ -123,17 +123,14 @@ impl Store {
         let mut query = connection
             .prepare("SELECT track_id FROM favorites UNION SELECT track_id FROM playlist_tracks")?;
         let rows = query.query_map([], |row| row.get::<_, String>(0))?;
-        let mut missing = Vec::new();
+        let mut missing = 0;
         for id in rows {
             let id = id?;
             if !ids.contains(id.as_str())
                 && let Some(path) = super::wire::path_from_track_id(&id)
                 && roots.iter().any(|root| path.starts_with(root))
             {
-                missing.push(format!(
-                    "cannot find music file referenced by a playlist or favorite: {}",
-                    path.display()
-                ));
+                missing += 1;
             }
         }
         Ok(missing)
