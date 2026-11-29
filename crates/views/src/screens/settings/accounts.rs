@@ -8,7 +8,7 @@ use gpui::{
     SharedString, StyledText, WeakEntity, Window, div, px, relative, svg,
 };
 use i18n::t;
-use music::{AccountChoices, SignIn, SignInPrompt};
+use music::{AccountChoices, ScanDepth, SignIn, SignInPrompt};
 use router::{Destination, SettingsPage, navigate};
 use state::{Failure, Outcome, Scan, SessionState, Sonora, Source, Toast, Toasts};
 use ui::{
@@ -614,7 +614,7 @@ impl SettingsView {
     }
 
     /// The music folders page's list: one row per watched folder with its remove button, then
-    /// the row that adds a folder or scans them all again, with how the last scan went.
+    /// the row that adds a folder or scans them again, with how the last scan went.
     pub(super) fn folders(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = *cx.theme();
         let paths = self.session.read(cx).local_paths();
@@ -639,13 +639,28 @@ impl SettingsView {
         };
 
         let rescan = (!paths.is_empty()).then(|| {
-            Button::new("rescan-local-folder")
-                .label(t!("settings-rescan"))
-                .icon("icons/refresh-cw.svg")
-                .small()
-                .outline()
-                .disabled(scanning.is_some())
-                .on_click(cx.listener(|this, _, _, cx| this.rescan_local_folder(cx)))
+            [
+                Button::new("update-local-metadata")
+                    .label(t!("settings-update-metadata"))
+                    .icon("icons/file-music.svg")
+                    .tooltip("settings-update-metadata-tooltip")
+                    .small()
+                    .outline()
+                    .disabled(scanning.is_some())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.rescan_local_folder(ScanDepth::Changed, cx)
+                    })),
+                Button::new("rescan-local-folder")
+                    .label(t!("settings-rescan"))
+                    .icon("icons/refresh-cw.svg")
+                    .tooltip("settings-rescan-tooltip")
+                    .small()
+                    .outline()
+                    .disabled(scanning.is_some())
+                    .on_click(
+                        cx.listener(|this, _, _, cx| this.rescan_local_folder(ScanDepth::Full, cx)),
+                    ),
+            ]
         });
 
         let count = paths.len();
@@ -683,7 +698,7 @@ impl SettingsView {
                     .gap_2()
                     .h(theme.metrics.list_row)
                     .child(add)
-                    .children(rescan)
+                    .children(rescan.into_iter().flatten())
                     .child(div().flex_1())
                     .children(note.map(|note| {
                         ui::spoken("local-folders-scan", note)
@@ -762,12 +777,14 @@ impl SettingsView {
             .into_any_element()
     }
 
-    pub(super) fn rescan_local_folder(&mut self, cx: &mut Context<Self>) {
+    /// Scans the music folders again at `depth`, a scan the user asked for and whose time the
+    /// page reports.
+    pub(super) fn rescan_local_folder(&mut self, depth: ScanDepth, cx: &mut Context<Self>) {
         Scan::global(cx).update(cx, |scan, _| scan.asked());
         Sonora::global(cx)
             .library
             .clone()
-            .update(cx, |library, cx| library.rescan_local(true, cx));
+            .update(cx, |library, cx| library.rescan_local(depth, cx));
     }
 
     pub(super) fn remove_local_folder(&mut self, path: String, cx: &mut Context<Self>) {

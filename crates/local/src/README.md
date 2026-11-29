@@ -16,9 +16,14 @@
    folder (a `CD1`/`Disc 2` folder counts as the one above it), so tracks with different features
    still make one album. Such an album is credited to the artists every track shares after
    splitting on `,`, `;`, `feat.`, `ft.` and `featuring`, or `Various Artists`.
-7. No incremental index — every scan (startup, add/remove folder, Rescan) rebuilds `Scanned` from
-   scratch. Folders are merged *before* grouping, so an artist/album split across folders still
-   merges into one entry.
+7. Scans are incremental. The index in `cache.sqlite` keeps every file's time, size and tags and
+   every folder's time, and a scan goes as deep as it is asked to. A quick scan (startup, Sonora's
+   own tag edits) lists a folder whose time has not moved from the index and opens none of its
+   files. Update metadata lists every folder and stats every file, then reads the tags again of a
+   file whose time or size moved. Rescan reads every file's tags again. Refresh on a library page
+   is Update metadata when every folder is on a local disk and a quick scan when any is on network
+   storage, since a stat per file costs a round trip on a share. Folders are merged *before*
+   grouping, so an artist/album split across folders still merges into one entry.
 
 ## Playback
 

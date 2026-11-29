@@ -104,7 +104,7 @@ impl Index {
     }
 
     /// Forgets every folder, so the next scan lists them all again and stats every file. This is
-    /// what the Rescan button means: do not trust what you remember.
+    /// what Update metadata and Rescan mean: do not trust what you remember.
     pub fn distrust(&self) {
         let forgotten = self
             .cache
