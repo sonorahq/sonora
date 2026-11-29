@@ -551,7 +551,7 @@ impl Theme {
             primary_hover: rgba(0x262626b3).into(),
             danger: rgb(0xb91c1c).into(),
             danger_foreground: rgb(0xfef2f2).into(),
-            danger_hover: rgba(0x991b1bb3).into(),
+            danger_hover: rgba(0x991b1bbf).into(),
             popover: rgb(0xffffff).into(),
             popover_foreground: rgb(0x171717).into(),
             progress_bar: rgb(0x262626).into(),
