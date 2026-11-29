@@ -302,12 +302,9 @@ impl RenderOnce for Toast {
 
         let body = div()
             .flex()
-            .flex_none()
             .items_center()
             .gap_3()
             .w_full()
-            .p(pad)
-            .opacity(shown)
             .children(leading)
             .child(text)
             .children(progress.map(|done| {
@@ -319,36 +316,6 @@ impl RenderOnce for Toast {
                         value = (done * 100.).floor() as usize
                     ))
             }))
-            .when(cancel.is_some() || action.is_some(), |body| {
-                body.child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap_1p5()
-                        .children(cancel.map(|(label, press)| {
-                            Button::new((id.clone(), "cancel"))
-                                .ghost()
-                                .small()
-                                .label(label)
-                                .when(!inert, |button| {
-                                    button
-                                        .on_click(move |event, window, cx| press(event, window, cx))
-                                })
-                        }))
-                        .children(action.map(|(label, press)| {
-                            Button::new((id.clone(), "action"))
-                                .outline()
-                                .small()
-                                .label(label)
-                                .when_some(action_icon, Button::trailing)
-                                .when(!inert, |button| {
-                                    button
-                                        .on_click(move |event, window, cx| press(event, window, cx))
-                                })
-                        })),
-                )
-            })
             .children(dismiss.map(|dismiss| {
                 Button::new((id.clone(), "dismiss"))
                     .ghost()
@@ -360,6 +327,42 @@ impl RenderOnce for Toast {
                         button.on_click(move |event, window, cx| dismiss(event, window, cx))
                     })
             }));
+
+        let actions = (cancel.is_some() || action.is_some()).then(|| {
+            div()
+                .flex()
+                .justify_end()
+                .gap_1p5()
+                .children(cancel.map(|(label, press)| {
+                    Button::new((id.clone(), "cancel"))
+                        .ghost()
+                        .small()
+                        .label(label)
+                        .when(!inert, |button| {
+                            button.on_click(move |event, window, cx| press(event, window, cx))
+                        })
+                }))
+                .children(action.map(|(label, press)| {
+                    Button::new((id.clone(), "action"))
+                        .outline()
+                        .small()
+                        .label(label)
+                        .when_some(action_icon, Button::trailing)
+                        .when(!inert, |button| {
+                            button.on_click(move |event, window, cx| press(event, window, cx))
+                        })
+                }))
+        });
+
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .w_full()
+            .p(pad)
+            .opacity(shown)
+            .child(body)
+            .children(actions);
 
         let contents = match measure {
             Some(measure) => div()
