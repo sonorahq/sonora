@@ -21,7 +21,7 @@ use symphonia::core::formats::probe::Hint;
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::{MetadataContainer, MetadataOptions, StandardTag};
 
-use super::id3;
+use super::{id3, tags};
 
 const COVER_NAMES: &[&str] = &[
     "cover.jpg",
@@ -623,10 +623,9 @@ pub fn track_from_file(
                     .find_map(|key| parse_bpm(tag.get_string(key)?)),
                 listed(ItemKey::Composer),
                 listed(ItemKey::Language),
-                listed(ItemKey::Label)
-                    .into_iter()
-                    .chain(listed(ItemKey::Publisher))
-                    .next()
+                tagged
+                    .as_ref()
+                    .map(|file| tags::publisher(file, path))
                     .unwrap_or_default(),
             )
         }
