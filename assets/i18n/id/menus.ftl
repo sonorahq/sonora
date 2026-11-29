@@ -133,3 +133,6 @@ confirm-remove-soloist = Sonora akan menghapus program Soloist, kunci API Anda, 
 confirm-remove-downloads-title = Hapus semua unduhan?
 confirm-remove-downloads = Semua lagu yang Anda unduh dari semua layanan akan dihapus dari komputer ini. Lagu-lagu itu akan di-stream lagi sampai Anda mengunduhnya kembali.
 confirm-delete-named = Hapus “{ $name }”? Tindakan ini tidak dapat dibatalkan.
+confirm-open-website-title = Buka situs web?
+confirm-open-website = { $url } akan dibuka di browser Anda.
+confirm-continue = Lanjutkan

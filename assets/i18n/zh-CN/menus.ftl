@@ -139,3 +139,6 @@ confirm-remove-soloist = Sonora 将删除 Soloist 程序、你的 API 密钥及�
 confirm-remove-downloads-title = 移除所有下载？
 confirm-remove-downloads = 你从所有服务下载的歌曲都将从此电脑上删除。在重新下载之前，它们将改为在线串流。
 confirm-delete-named = 删除“{ $name }”？此操作无法撤销。
+confirm-open-website-title = 打开网站？
+confirm-open-website = 将在浏览器中打开 { $url }。
+confirm-continue = 继续

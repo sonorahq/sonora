@@ -149,3 +149,6 @@ confirm-remove-soloist = Sonora видалить програму Soloist, ва�
 confirm-remove-downloads-title = Видалити всі завантаження?
 confirm-remove-downloads = Усі завантажені треки з усіх сервісів буде видалено з цього комп'ютера. Вони знову гратимуть із мережі, доки ви не завантажите їх ще раз.
 confirm-delete-named = Видалити «{ $name }»? Цю дію неможливо скасувати.
+confirm-open-website-title = Відкрити сайт?
+confirm-open-website = Посилання { $url } відкриється в браузері.
+confirm-continue = Продовжити
