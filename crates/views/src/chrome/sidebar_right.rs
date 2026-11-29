@@ -248,8 +248,9 @@ impl Render for SidebarRight {
                 cx.notify();
             }))
             // It lies on the chrome beside the page's sheet, which draws the only edge between
-            // them.
-            .bg(theme.sidebar)
+            // them. Under a see-through window the workspace lays its fill before the sheet, so a
+            // blur at the sheet's edge finds the sidebar there rather than the desktop.
+            .when(!theme.transparent, |this| this.bg(theme.sidebar))
             .border_color(gpui::transparent_black())
             .child(
                 div()
