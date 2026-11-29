@@ -1714,8 +1714,9 @@ impl<S: TableSource> TableState<S> {
     }
 
     /// The heading at index `ix` of the delegate's headings, laid in `slot` like a row and
-    /// announced to screen readers as a heading. Its text lines up with the second column, and
-    /// the first holds the source's heading icon, if it has one.
+    /// announced to screen readers as a heading. When the first column is an anchored one such
+    /// as the row number, the source's heading icon sits in it and the text lines up with the
+    /// next column. Otherwise the icon leads the text.
     fn heading(
         &self,
         ix: usize,
@@ -1727,13 +1728,23 @@ impl<S: TableSource> TableState<S> {
         let theme = cx.theme();
         let section = self.delegate.headings[ix].section;
         let label = self.delegate.source.heading(section, cx);
-        let icon = self.delegate.source.heading_icon();
+        let glyph = self.delegate.source.heading_icon().map(|icon| {
+            svg()
+                .path(icons::path(icon))
+                .flex_none()
+                .size(theme.text(Text::Body))
+                .text_color(theme.muted_foreground)
+        });
         let lead = self
             .delegate
             .columns
             .first()
-            .filter(|_| self.delegate.columns.len() > 1)
+            .filter(|column| column.spec.anchored && self.delegate.columns.len() > 1)
             .map(|column| (column.width, column.spec.align));
+        let (lead_glyph, inline_glyph) = match lead {
+            Some(_) => (glyph, None),
+            None => (None, glyph),
+        };
         div()
             .id(("heading", ix))
             .role(gpui::accesskit::Role::Heading)
@@ -1761,17 +1772,19 @@ impl<S: TableSource> TableState<S> {
                             TextAlign::Center => this.justify_center(),
                             _ => this,
                         })
-                        .when_some(icon, |this, icon| {
-                            this.child(
-                                svg()
-                                    .path(icons::path(icon))
-                                    .size(theme.text(Text::Body))
-                                    .text_color(theme.muted_foreground),
-                            )
-                        }),
+                        .children(lead_glyph),
                 )
             })
-            .child(div().min_w_0().px(PADDING).truncate().child(label))
+            .child(
+                div()
+                    .min_w_0()
+                    .px(PADDING)
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .children(inline_glyph)
+                    .child(div().min_w_0().truncate().child(label)),
+            )
             .into_any_element()
     }
 

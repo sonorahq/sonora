@@ -766,20 +766,18 @@ impl DeezerClient {
     /// page by page from the album's own tracklist.
     async fn album_songs(&self, album_id: &str) -> Result<Vec<Track>> {
         let mut tracks = Vec::new();
+        let mut offset = 0;
         loop {
             let path = format!(
-                "/album/{}/tracks?index={}&limit={RELEASE_SONGS}",
-                escape::component(album_id),
-                tracks.len()
+                "/album/{}/tracks?index={offset}&limit={RELEASE_SONGS}",
+                escape::component(album_id)
             );
             let page = self.public(&path).await?;
-            let listed = wire::track_list(&page);
+            let listed = page["data"].as_array().map_or(0, Vec::len);
             let total = wire::number(&page, &["total"]).unwrap_or(0) as usize;
-            if listed.is_empty() {
-                return Ok(tracks);
-            }
-            tracks.extend(listed);
-            if tracks.len() >= total {
+            tracks.extend(wire::track_list(&page));
+            offset += listed;
+            if listed == 0 || offset >= total {
                 return Ok(tracks);
             }
         }
