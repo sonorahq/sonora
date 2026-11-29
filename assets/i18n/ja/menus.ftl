@@ -130,3 +130,6 @@ confirm-remove-soloist = Soloist のプログラム、API キー、サインイ�
 confirm-remove-downloads-title = すべてのダウンロードを削除しますか？
 confirm-remove-downloads = ダウンロードした曲は、どのサービスのものもすべてこのコンピューターから削除されます。もう一度ダウンロードするまではストリーミングで再生されます。
 confirm-delete-named = 「{ $name }」を削除しますか？この操作は取り消せません。
+confirm-open-website-title = ウェブサイトを開きますか？
+confirm-open-website = { $url } をブラウザで開きます。
+confirm-continue = 続ける

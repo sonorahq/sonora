@@ -134,3 +134,6 @@ confirm-remove-soloist = Sonora sẽ xóa chương trình Soloist, khóa API và
 confirm-remove-downloads-title = Xóa tất cả bản tải xuống?
 confirm-remove-downloads = Mọi bài hát bạn đã tải xuống từ mọi dịch vụ sẽ bị xóa khỏi máy tính này. Chúng sẽ được phát trực tuyến lại cho đến khi bạn tải xuống lần nữa.
 confirm-delete-named = Xóa “{ $name }”? Không thể hoàn tác thao tác này.
+confirm-open-website-title = Mở trang web?
+confirm-open-website = { $url } sẽ được mở trong trình duyệt.
+confirm-continue = Tiếp tục
