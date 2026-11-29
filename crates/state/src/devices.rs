@@ -726,13 +726,22 @@ impl Devices {
                     .or_insert_with(|| track.clone());
             }
         }
+        // a start plays, whatever play or pause was asked before it
+        if self
+            .held_playing
+            .as_ref()
+            .is_some_and(|held| held.device == device)
+        {
+            self.held_playing = None;
+        }
         let asked = start.state.clone();
         self.control(device, Command::Start(start));
         self.predict(device, |state| started(state, &asked), cx);
     }
 
     /// Shows the playback `predict` expects of `device` after a command until the device reports
-    /// it. Nothing changes while that device is not the one playing or `predict` cannot tell.
+    /// it. When `predict` cannot tell, an earlier prediction for the device is dropped, since the
+    /// command replaces what it asked.
     fn predict(
         &mut self,
         device: &str,
@@ -748,10 +757,17 @@ impl Devices {
             return;
         };
         let Some(mut state) = predict(&elsewhere.state) else {
+            if self
+                .held_shift
+                .as_ref()
+                .is_some_and(|held| held.device == device)
+            {
+                self.held_shift = None;
+            }
             return;
         };
         let new_track = current_id(&state) != current_id(&elsewhere.state);
-        if new_track {
+        if new_track || state.duration.is_zero() {
             state.duration = current_id(&state)
                 .and_then(|id| self.listed.get(id))
                 .map_or(Duration::ZERO, |track| track.duration);
@@ -808,6 +824,10 @@ impl Devices {
                 }
             }
         }
+        let reported_playing = roster
+            .elsewhere
+            .as_ref()
+            .map(|elsewhere| elsewhere.state.playing);
         let shift = self.held_shift.as_ref().and_then(|held| {
             let elsewhere = roster.elsewhere.as_mut()?;
             held.holds_for(&elsewhere.device.id, SHIFT_HOLD)
@@ -824,10 +844,13 @@ impl Devices {
                 .then_some((held.value, elsewhere))
         });
         match playing {
-            Some((playing, elsewhere)) if elsewhere.state.playing == playing => {
+            Some((playing, _)) if reported_playing == Some(playing) => {
                 self.held_playing = None;
             }
-            Some((playing, elsewhere)) => hold_playing(&mut elsewhere.state, playing),
+            Some((playing, elsewhere)) if elsewhere.state.playing != playing => {
+                hold_playing(&mut elsewhere.state, playing)
+            }
+            Some(_) => {}
             None => self.held_playing = None,
         }
     }
