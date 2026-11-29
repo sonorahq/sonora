@@ -36,7 +36,8 @@ const SUBMENU_TOP: Pixels = px(-14.);
 const WINDOW_MARGIN: Pixels = px(8.);
 pub(crate) const TRIGGER_GAP: Pixels = px(4.);
 const PANEL_SLACK: Pixels = px(6.);
-/// How far the pointer has to travel from where it was pressed before release picks a menu item.
+/// How far the pointer has to travel from where the button went down before letting go of it over
+/// an item picks that item. A plain click never moves this far, so it only opens the menu.
 const HOLD_REACH: f64 = 8.;
 const SAFE_X: Pixels = px(6.);
 const SAFE_Y: Pixels = px(12.);
@@ -47,7 +48,7 @@ const PRIORITY: usize = 2;
 
 type Close = Rc<dyn Fn(&(), &mut Window, &mut App) + 'static>;
 type Action = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
-type ReleaseGuard = Rc<dyn Fn(&App) -> bool>;
+type StillHeld = Rc<dyn Fn(&App) -> bool>;
 
 #[derive(Default)]
 struct Escape(Rc<RefCell<Option<Close>>>);
@@ -586,12 +587,13 @@ impl MenuItem {
     }
 }
 
-/// The press that opened a menu and can pick a row on release.
+/// The press that opened a menu, which picks the row it is released over.
 #[derive(Clone)]
 struct MenuPress {
     button: MouseButton,
     at: Point<Pixels>,
-    active: Option<ReleaseGuard>,
+    /// Whether the press still counts, for a menu whose last frame can outlive the press.
+    still_held: Option<StillHeld>,
 }
 
 #[derive(IntoElement)]
@@ -672,15 +674,29 @@ impl Menu {
         self
     }
 
-    /// Lets `button` pick a row on release after moving away from `at`. When given, `active`
-    /// checks that the original press still counts even if the menu's last frame is still drawn.
-    pub(crate) fn pressed_at(
+    /// Where the right button that opened a context menu went down. Letting go of it over an
+    /// item picks that item, as long as the pointer moved `HOLD_REACH` away first.
+    pub(crate) fn pressed_at(mut self, at: Point<Pixels>) -> Self {
+        self.pressed = Some(MenuPress {
+            button: MouseButton::Right,
+            at,
+            still_held: None,
+        });
+        self
+    }
+
+    /// Where the left button held on the trigger went down, picking an item on release like
+    /// `pressed_at`. A release is ignored once `still_held` says the press has ended.
+    pub(crate) fn held_at(
         mut self,
-        button: MouseButton,
         at: Point<Pixels>,
-        active: Option<ReleaseGuard>,
+        still_held: impl Fn(&App) -> bool + 'static,
     ) -> Self {
-        self.pressed = Some(MenuPress { button, at, active });
+        self.pressed = Some(MenuPress {
+            button: MouseButton::Left,
+            at,
+            still_held: Some(Rc::new(still_held)),
+        });
         self
     }
 
@@ -928,7 +944,7 @@ impl RenderOnce for Menu {
             let leading = leading.filter(|_| !has_artwork && icon.is_none());
             let detailed = detail.is_some();
             let pressable = press.is_some() && !disabled;
-            let pressed = row_press.as_ref().filter(|_| !disabled);
+            let pressed = row_press.clone().filter(|_| !disabled);
             let row_id = id.clone();
             // The row keeps its hover fill for a short fade after the pointer leaves. It feeds the
             // glow itself, since a row with a submenu already listens for hover.
@@ -1054,11 +1070,15 @@ impl RenderOnce for Menu {
                             action(event, window, cx);
                         }
                     })
-                    .when_some(pressed.cloned(), |this, press| {
-                        let MenuPress { button, at, active } = press;
+                    .when_some(pressed.clone(), |this, press| {
+                        let MenuPress {
+                            button,
+                            at,
+                            still_held,
+                        } = press;
                         this.on_mouse_up(button, move |event, window, cx| {
                             if (event.position - at).magnitude() <= HOLD_REACH
-                                || active.as_ref().is_some_and(|active| !active(cx))
+                                || still_held.as_ref().is_some_and(|held| !held(cx))
                             {
                                 return;
                             }
@@ -1084,7 +1104,7 @@ impl RenderOnce for Menu {
                         submenu.menu.action = action.clone();
                     }
                     if submenu.menu.pressed.is_none() {
-                        submenu.menu.pressed = pressed.cloned();
+                        submenu.menu.pressed = pressed;
                     }
                     submenu.menu.priority = submenu.menu.priority.max(priority + 1);
                     submenu.menu.outer = inner_outer.clone();

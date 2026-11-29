@@ -259,7 +259,7 @@ impl TitleBar {
 
     /// The account button and the menu it opens: the connected services to switch between, a
     /// stored guest session, offline, a way to manage them, then Settings. Guest mode
-    /// itself starts from its provider's sign-in.
+    /// itself starts from its provider's sign-in. Holding the button opens only the accounts.
     fn account(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let session = Sonora::global(cx).session.clone();
         let local_only = session.read(cx).local_only();
@@ -288,9 +288,14 @@ impl TitleBar {
                     }
                 })
         };
-        let quick = infos
+        let stored: Vec<&ProviderInfo> = infos
             .iter()
             .filter(|info| info.stored && !info.guest)
+            .collect();
+        // The hold menu lists every stored account flat, each named with its server, so one drag
+        // reaches any of them.
+        let quick = stored
+            .iter()
             .map(|info| {
                 let label = match crate::shared::account_label(info) {
                     Some(server) => t!(
@@ -306,7 +311,7 @@ impl TitleBar {
             .chain(guest())
             .chain((local_only || !session.read(cx).local_paths().is_empty()).then(offline));
         let mut groups: Vec<Vec<&ProviderInfo>> = Vec::new();
-        for info in infos.iter().filter(|info| info.stored && !info.guest) {
+        for &info in &stored {
             match groups.iter_mut().find(|group| group[0].kind == info.kind) {
                 Some(group) => group.push(info),
                 None => groups.push(vec![info]),
