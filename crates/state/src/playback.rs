@@ -2087,6 +2087,17 @@ impl Playback {
             )
     }
 
+    /// Whether a next press has a track to go to. Another device that has playback decides for
+    /// itself, and repeat-all wraps a queue that has played anything back to its start.
+    pub fn can_next(&self, cx: &App) -> bool {
+        if self.steering(cx).is_some() {
+            return true;
+        }
+        let sections = &self.queue.read(cx).sections;
+        sections.upcoming > 0
+            || (self.repeat == Repeat::All && (sections.current || sections.past > 0))
+    }
+
     /// Skips to the next playable track.
     pub fn next(&mut self, cx: &mut Context<Self>) {
         if self.steer(|_| Command::Next, cx) {
