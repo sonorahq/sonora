@@ -145,6 +145,10 @@ const PACE: Duration = Duration::from_millis(110);
 const RETRIES: u32 = 3;
 const BACKOFF: Duration = Duration::from_secs(1);
 
+/// How long an album waits for its full tracklist before it opens with the tracks the album
+/// answer embeds.
+const TRACKLIST_WAIT: Duration = Duration::from_secs(10);
+
 /// The public api's error codes for a call that goes through once asked again later.
 const QUOTA_ERROR: u64 = 4;
 const SERVICE_BUSY: u64 = 700;
@@ -1452,15 +1456,21 @@ impl MusicApi for DeezerClient {
 
     async fn album(&self, album_id: &str) -> Result<AlbumDetail> {
         let path = format!("/album/{}", escape::component(album_id));
-        let (detail, songs) = tokio::join!(self.public(&path), self.album_songs(album_id));
+        let (detail, songs) = tokio::join!(
+            self.public(&path),
+            tokio::time::timeout(TRACKLIST_WAIT, self.album_songs(album_id)),
+        );
         let detail = detail.with_context(|| format!("cannot load the album {album_id}"))?;
         let album =
             wire::album(&detail).with_context(|| format!("cannot read the album {album_id}"))?;
         let mut tracks = match songs {
-            Ok(songs) if !songs.is_empty() => songs,
-            Ok(_) => Vec::new(),
-            Err(error) => {
+            Ok(Ok(songs)) => songs,
+            Ok(Err(error)) => {
                 log::warn!("deezer: cannot read the tracklist of album {album_id}: {error:#}");
+                Vec::new()
+            }
+            Err(_) => {
+                log::warn!("deezer: the tracklist of album {album_id} took too long");
                 Vec::new()
             }
         };
