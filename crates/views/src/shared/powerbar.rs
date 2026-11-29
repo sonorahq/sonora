@@ -519,17 +519,16 @@ impl Powerbar {
             .child(hint("powerbar-hint-enter", "enter", enter))
             .when(song, |this| {
                 this.child(hint(
-                    "powerbar-hint-queue",
-                    "shift-enter",
-                    t!("powerbar-queue"),
-                ))
-                .child(hint(
                     "powerbar-hint-details",
                     "secondary-enter",
                     t!("powerbar-song"),
                 ))
+                .child(hint(
+                    "powerbar-hint-queue",
+                    "shift-enter",
+                    t!("powerbar-queue"),
+                ))
             })
-            .child(hint("powerbar-hint-close", "escape", t!("common-dismiss")))
     }
 }
 
