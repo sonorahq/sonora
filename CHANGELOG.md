@@ -27,6 +27,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Deezer albums with more than 25 songs show every song instead of only the first 25.
 - Offline can be picked as the provider Sonora starts with.
 - Rescanning local music or editing a song's tags no longer warns about every playlist song or favorite whose file you deleted.
+- A warning with a long list of problems stops after a few lines instead of running off the top of the window, and the full list goes to the log.
 
 ## [0.51.0] - 2026-11-28
 

@@ -1682,6 +1682,9 @@ impl Session {
                             .collect();
                         this.local_report = report;
                         if !this.local_report.issues.is_empty() {
+                            for issue in &this.local_report.issues {
+                                log::warn!("session: local scan: {issue}");
+                            }
                             this.local_warning = Some(Toasts::post(
                                 Toast::new(Outcome::Warning, "toast-scan-issues")
                                     .count(this.local_report.issues.len())
