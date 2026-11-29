@@ -30,8 +30,8 @@
     "table_head": "#002b36e6",
     "table_head_foreground": "#839496",
     "table_row_border": "#073642b3",
-    "table_hover": "#586e7566",
-    "table_active": "#268bd233",
+    "table_hover": "#586e753d",
+    "table_active": "#268bd22a",
     "table_active_border": "#268bd2"
   }
 }
