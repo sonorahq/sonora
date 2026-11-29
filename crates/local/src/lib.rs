@@ -3,7 +3,6 @@
 //! metadata is read.
 
 mod client;
-mod id3;
 mod index;
 mod lyrics;
 mod m3u;

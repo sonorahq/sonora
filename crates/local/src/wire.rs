@@ -21,8 +21,6 @@ use symphonia::core::formats::probe::Hint;
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::{MetadataContainer, MetadataOptions, StandardTag};
 
-use super::id3;
-
 const COVER_NAMES: &[&str] = &[
     "cover.jpg",
     "cover.jpeg",
@@ -505,19 +503,12 @@ pub fn track_from_file(
         duration = fb.duration;
     }
 
-    // Last resort: `lofty` failed to open the tag at all, which also means `probe_symphonia`'s
-    // own text-frame reading gave up on it (its id3v2-skip retry above only ever recovers
-    // duration, never metadata, since that retry starts past the whole tag on purpose). This
-    // hand-rolled reader skips a frame it doesn't understand by its declared size alone, so it
-    // can still recover the other, perfectly well-formed frames around it.
-    let lenient = tag.is_none().then(|| id3::read(path)).flatten();
-    let readable = tagged.is_some() || fallback.is_some() || lenient.is_some();
+    let readable = tagged.is_some() || fallback.is_some();
 
     let (inferred_title, inferred_artist) = infer_from_stem(&file_stem(path));
 
     let name = clean(tag.and_then(Accessor::title))
         .or_else(|| fallback.as_ref().and_then(|fb| fb.title.clone()))
-        .or_else(|| lenient.as_ref().and_then(|l| l.title.clone()))
         .or(inferred_title)
         .unwrap_or_else(|| file_stem(path));
 
@@ -525,7 +516,6 @@ pub fn track_from_file(
     let artist = (!artist_names.is_empty())
         .then(|| artist_names.join(", "))
         .or_else(|| fallback.as_ref().and_then(|fb| fb.artist.clone()))
-        .or_else(|| lenient.as_ref().and_then(|l| l.artist.clone()))
         .or_else(|| artist_hint.map(str::to_owned))
         .or(inferred_artist)
         .unwrap_or_else(|| "Unknown Artist".to_owned());
@@ -534,15 +524,13 @@ pub fn track_from_file(
     let album_artist_names = one_or_many(tag, Field::AlbumArtist);
     let album_artist = (!album_artist_names.is_empty())
         .then(|| album_artist_names.join(", "))
-        .or_else(|| fallback.as_ref().and_then(|fb| fb.album_artist.clone()))
-        .or_else(|| lenient.as_ref().and_then(|l| l.album_artist.clone()));
+        .or_else(|| fallback.as_ref().and_then(|fb| fb.album_artist.clone()));
     let album_artists = album_artist
         .as_deref()
         .map_or_else(Vec::new, |name| artist_refs(name, album_artist_names));
 
     let album_name = clean(tag.and_then(Accessor::album))
         .or_else(|| fallback.as_ref().and_then(|fb| fb.album.clone()))
-        .or_else(|| lenient.as_ref().and_then(|l| l.album.clone()))
         .or_else(|| album_hint.map(str::to_owned))
         .unwrap_or_default();
 
@@ -554,7 +542,6 @@ pub fn track_from_file(
                 .map(|fb| fb.track_number)
                 .filter(|n| *n > 0)
         })
-        .or_else(|| lenient.as_ref().and_then(|l| l.track_number))
         .unwrap_or(0);
 
     let disc_number = tag
@@ -565,19 +552,12 @@ pub fn track_from_file(
                 .map(|fb| fb.disc_number)
                 .filter(|n| *n > 0)
         })
-        .or_else(|| lenient.as_ref().and_then(|l| l.disc_number))
         .unwrap_or(0);
 
     let mut cover = extract_cover(tag, cache_dir);
     if cover.is_none()
         && let Some(ref fb) = fallback
         && let Some((ref data, ref mime)) = fb.cover_data
-    {
-        cover = cache_image_data(data, mime, cache_dir);
-    }
-    if cover.is_none()
-        && let Some(ref l) = lenient
-        && let Some((ref data, ref mime)) = l.cover
     {
         cover = cache_image_data(data, mime, cache_dir);
     }
@@ -597,8 +577,7 @@ pub fn track_from_file(
                 i32::from(date.day.unwrap_or_default()),
             )
         })
-        .or_else(|| fallback.as_ref()?.release_date)
-        .or_else(|| music::ReleaseDate::from_parts(lenient.as_ref()?.year?, 0, 0));
+        .or_else(|| fallback.as_ref()?.release_date);
     let year = release_date.map(|date| date.year() as i32);
 
     let release = match tag {
