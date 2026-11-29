@@ -11,6 +11,7 @@ use ui::{ActiveTheme as _, Avatar, Button, Glowing as _, Switch, Text};
 use super::rows::{Row, outward, segmented};
 use super::{Group, SettingsView, Slot, beside, group_label};
 use crate::shared::cells::relative_stamp;
+use crate::shared::confirm::Confirm;
 
 /// How large the app icon stands, in covers.
 const MARK_TILE: f32 = 0.5;
@@ -280,8 +281,8 @@ impl SettingsView {
     }
 
     /// The people behind Sonora in one row beside the name of the list, each an avatar over
-    /// their login that opens their GitHub profile. Their roles are left to screen readers, which
-    /// hear them as each link's description.
+    /// their login that asks before opening their GitHub profile. Their roles are left to screen
+    /// readers, which hear them as each link's description.
     pub(super) fn team(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement {
         let theme = *cx.theme();
         let heading = group_label("settings-team".into(), t!("settings-team"), cx);
@@ -307,7 +308,7 @@ impl SettingsView {
                     .px_1()
                     .rounded(theme.radius)
                     .cursor_pointer()
-                    .on_click(move |_, _, cx| cx.open_url(member.profile))
+                    .on_click(move |_, _, cx| Confirm::website(member.profile, cx))
                     .child(Avatar::new(Some(member.avatar)).size(theme.metrics.thumb * AVATAR))
                     .child(
                         div()

@@ -140,3 +140,6 @@ confirm-remove-soloist = Sonora elimina il programma Soloist, la tua chiave API 
 confirm-remove-downloads-title = Rimuovere tutti i download?
 confirm-remove-downloads = Ogni brano scaricato verrà eliminato da questo computer, per tutti i servizi. Torneranno in streaming finché non li scaricherai di nuovo.
 confirm-delete-named = Eliminare “{ $name }”? Questa operazione non può essere annullata.
+confirm-open-website-title = Aprire un sito web?
+confirm-open-website = { $url } verrà aperto nel browser.
+confirm-continue = Continua

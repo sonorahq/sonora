@@ -2,7 +2,6 @@
 //! SCREAMING_SNAKE and the public REST api in snake_case, and neither is a stable contract,
 //! so every read goes through tolerant helpers rather than derived structs.
 
-use std::collections::HashMap;
 use std::time::Duration;
 
 use music::{
@@ -274,7 +273,7 @@ pub fn track(value: &Value) -> Option<Track> {
             .unwrap_or(0),
         explicit: truthy(value, &["explicit_lyrics", "EXPLICIT_LYRICS"]),
         track_number: number(value, &["TRACK_NUMBER", "track_position"]).unwrap_or(0) as u32,
-        disc_number: number(value, &["DISK_NUMBER"]).unwrap_or(1) as u32,
+        disc_number: number(value, &["DISK_NUMBER", "disk_number"]).unwrap_or(1) as u32,
         isrc: None,
         tags: Vec::new(),
         languages: Vec::new(),
@@ -291,20 +290,17 @@ pub fn track_list(value: &Value) -> Vec<Track> {
         .unwrap_or_default()
 }
 
-/// Copies the disc and track numbers of a gateway album listing onto the same tracks by id.
-/// The public album answer leaves both out, so a multi-disc album would otherwise count
-/// straight through. A track the listing does not name keeps what it had.
-pub fn number_tracks(tracks: &mut [Track], listing: &Value) {
-    let positions: HashMap<String, (u32, u32)> = track_list(listing)
-        .into_iter()
-        .filter_map(|listed| Some((listed.id?, (listed.disc_number, listed.track_number))))
-        .collect();
-    for track in tracks {
-        let Some(&(disc, number)) = track.id.as_ref().and_then(|id| positions.get(id)) else {
-            continue;
-        };
-        track.disc_number = disc;
-        track.track_number = number;
+/// Files a track listed on its album's own tracklist under that album. Such a listing leaves
+/// out the album each track belongs to, so its title, id and cover come from the album.
+pub fn shelve(track: &mut Track, album: &Album) {
+    if track.album.is_empty() {
+        track.album.clone_from(&album.name);
+    }
+    if track.album_id.is_none() {
+        track.album_id = Some(album.id.clone());
+    }
+    if track.cover.is_none() {
+        track.cover.clone_from(&album.cover);
     }
 }
 

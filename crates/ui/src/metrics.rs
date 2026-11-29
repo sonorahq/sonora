@@ -146,7 +146,7 @@ impl Metrics {
             row,
             table_row: zoom(42. * rows.scale()),
             table_stack: zoom(47. * rows.scale()),
-            table_thumb: zoom(34.),
+            table_thumb: zoom(36.),
             header: px((row / px(1.) * HEADER).round()),
             pad: px(8.),
             inset: px(24.),

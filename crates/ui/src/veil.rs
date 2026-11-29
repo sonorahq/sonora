@@ -6,9 +6,7 @@ use crate::snapped;
 /// How many strips the blur fades in through. They cost nothing beyond a quad each, so more of
 /// them only make the crossfade smoother.
 const STRIPS: usize = 64;
-/// How steeply the haze rises from the clear edge, as the exponent in `1 - (1 - t)^RISE`. The
-/// first strip starts near zero, so no line shows where the blur begins, and the haze still
-/// reaches working strength within the first half of the band.
+/// How steeply a steep haze rises from the clear edge, as the exponent in `1 - (1 - t)^RISE`.
 const RISE: f32 = 2.5;
 
 /// Which side of a veil holds the full blur. The other one is clear.
@@ -16,6 +14,28 @@ const RISE: f32 = 2.5;
 pub enum VeilEdge {
     Top,
     Bottom,
+}
+
+/// How a veil's haze grows from its clear edge to its full one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VeilRamp {
+    /// Starts near zero, so no line shows where the blur begins, and reaches working strength
+    /// within the first half of the band, for chrome that has to stay readable over it.
+    Steep,
+    /// Starts and settles flat along a smoothstep, so no part of the band reads as where the
+    /// haze begins, for a band that only has to let content pass behind something.
+    Gentle,
+}
+
+impl VeilRamp {
+    /// How strong the haze is `across` the band, from 0 at the clear edge to 1 at the full one.
+    pub fn at(self, across: f32) -> f32 {
+        let across = across.clamp(0., 1.);
+        match self {
+            Self::Steep => 1. - (1. - across).powf(RISE),
+            Self::Gentle => across * across * (3. - 2. * across),
+        }
+    }
 }
 
 /// Whether backdrop blurs are drawn at all. `SONORA_BLUR=0` turns them off for a renderer that
@@ -26,8 +46,8 @@ pub fn effects() -> bool {
 }
 
 /// A band that blurs what passes under it, at full strength along `edge` and fading to nothing
-/// across `height`, so chrome floating over content stays readable without a hard line where
-/// the treatment stops. It fills its parent, which has to be `height` tall and `relative`.
+/// across `height` along `ramp`, so chrome floating over content stays readable without a hard
+/// line where the treatment stops. It fills its parent, which has to be `height` tall and `relative`.
 ///
 /// The renderer blurs a run of consecutive backdrops once, by the widest radius among them, and
 /// honours each one's opacity, so the strips cost one blur pass a frame. Interleaving anything
@@ -41,6 +61,7 @@ pub fn effects() -> bool {
 /// stops at its curve rather than blurring what a see-through corner lets show.
 pub fn veil(
     edge: VeilEdge,
+    ramp: VeilRamp,
     height: Pixels,
     blur: Pixels,
     background: Hsla,
@@ -95,7 +116,7 @@ pub fn veil(
                     .w_full()
                     .h(cut)
                     .when(slice == rounded, round)
-                    .opacity(1. - (1. - held).powf(RISE))
+                    .opacity(ramp.at(held))
                     .backdrop_blur(blur)
             })
         })

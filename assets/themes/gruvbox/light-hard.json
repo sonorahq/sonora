@@ -9,13 +9,13 @@
     "muted": "#ebdbb2",
     "overlay": "#0000008c",
     "overlay_foreground": "#ebdbb2",
-    "muted_foreground": "#7c6f64",
+    "muted_foreground": "#5b524c",
     "secondary": "#f2e5bc",
     "secondary_hover": "#d5c4a166",
     "secondary_active": "#bdae9366",
     "primary": "#af3a03",
     "primary_foreground": "#f9f5d7",
-    "primary_hover": "#953103b3",
+    "primary_hover": "#953103c9",
     "danger": "#9d0006",
     "danger_foreground": "#f9f5d7",
     "danger_hover": "#850005b3",
@@ -28,10 +28,14 @@
     "sidebar_border": "#d5c4a1",
     "title_bar_border": "#d5c4a1",
     "table_head": "#f2e5bce6",
-    "table_head_foreground": "#7c6f64",
+    "table_head_foreground": "#665c54",
     "table_row_border": "#d5c4a1b3",
     "table_hover": "#d5c4a166",
     "table_active": "#af3a0333",
-    "table_active_border": "#af3a03"
+    "table_active_border": "#af3a03",
+    "status_error": "#9d0006",
+    "status_success": "#79740e",
+    "status_warning": "#b57614",
+    "status_info": "#076678"
   }
 }
