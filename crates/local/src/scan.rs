@@ -80,11 +80,11 @@ pub(super) struct Look {
 /// folder's time, so a folder that has not been touched is listed from memory and the files in
 /// it are never opened. A folder's time moves when an entry is added, removed or renamed, so an
 /// edit in place hides from it: Sonora's own tag editor drops the file it wrote from the index,
-/// and a `Changed` scan drops every folder, which is what makes it thorough.
+/// and a `Changed` scan trusts no folder, which is what makes it thorough.
 #[cfg(test)]
 pub fn scan(roots: &[PathBuf], cache_dir: &Path, index: &Index) -> Scanned {
     let _scan = index.scanning();
-    scan_running(roots, cache_dir, index, progress::start(), false)
+    scan_running(roots, cache_dir, index, progress::start(), ScanDepth::Quick)
 }
 
 /// Runs only the worker reserved by the current folder request and serializes index commits.
@@ -103,26 +103,26 @@ pub fn reserved(
         ScanDepth::Refresh => ScanDepth::Changed,
         depth => depth,
     };
-    if depth >= ScanDepth::Changed {
-        index.distrust();
-    }
-    let scanned = scan_running(roots, cache_dir, index, progress, depth == ScanDepth::Full);
+    let scanned = scan_running(roots, cache_dir, index, progress, depth);
     ticket.live().then_some(scanned)
 }
 
 /// Walks and commits under the index's scan lock; cancellation never applies a partial catalogue.
-/// With `reread` every file's tags are read again, even those the index holds for its time and
-/// size.
+/// `depth` is already settled, so a `Refresh` here counts as `Quick`.
 fn scan_running(
     roots: &[PathBuf],
     cache_dir: &Path,
     index: &Index,
     progress: progress::Scan,
-    reread: bool,
+    depth: ScanDepth,
 ) -> Scanned {
     let started = std::time::Instant::now();
     let mut scanned = Scanned::default();
-    let remembered = index.load();
+    let mut remembered = index.load();
+    if depth >= ScanDepth::Changed {
+        remembered.distrust();
+    }
+    let reread = depth == ScanDepth::Full;
 
     let mut files = Vec::new();
     let mut folders = Vec::new();
