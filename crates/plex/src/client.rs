@@ -57,6 +57,8 @@ pub struct Details {
     pub loudness: Option<Loudness>,
     /// Where the file is served from, on the server.
     pub part: Option<String>,
+    /// The artist and title, which a plain download's file is named after.
+    pub label: Option<String>,
 }
 
 #[derive(Clone)]
@@ -1436,19 +1438,30 @@ impl MusicApi for PlexClient {
     }
 }
 
-/// The length, loudness and file of a track, from what the server says about it.
+/// The length, loudness, file and label of a track, from what the server says about it.
 fn details_of(item: &Item) -> Details {
     let part = item.media.iter().flat_map(|media| &media.part).next();
     let audio = part
         .into_iter()
         .flat_map(|part| &part.stream)
         .find(|stream| stream.stream_type == Some(AUDIO_STREAM));
+    let artist = item
+        .original_title
+        .as_deref()
+        .or(item.grandparent_title.as_deref())
+        .map(str::trim)
+        .filter(|artist| !artist.is_empty());
+    let label = match artist {
+        Some(artist) => format!("{artist} - {}", item.title.trim()),
+        None => item.title.trim().to_owned(),
+    };
     Details {
         duration: item.duration.map(Duration::from_millis),
         loudness: audio.and_then(loudness_of),
         part: part
             .map(|part| part.key.clone())
             .filter(|key| !key.is_empty()),
+        label: Some(label),
     }
 }
 
