@@ -10,8 +10,8 @@ use i18n::t;
 use music::link::Linked;
 use music::{
     Capabilities, Catalog, Libraries, Library, MusicApi, MusicProvider, PlaybackFactory,
-    PromptSink, ProviderSession, ScanReport, Shape, SignIn, SignInFailure, SignInProblem,
-    SignInPrompt, Track, UserProfile,
+    PromptSink, ProviderSession, ScanDepth, ScanReport, Shape, SignIn, SignInFailure,
+    SignInProblem, SignInPrompt, Track, UserProfile,
 };
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::AbortHandle;
@@ -177,9 +177,10 @@ pub struct Session {
     local_warning: Option<usize>,
     /// Whether a local scan is under way, so the UI can show its progress.
     scanning: bool,
-    /// Whether the scan under way is one the user started, so its end is reported. An automatic
-    /// rescan that cancels it takes the report over.
-    scan_asked: bool,
+    /// The deepest scan asked for since the last one finished. One of at least `Changed` depth is
+    /// one the user started, so its end is reported, and an automatic rescan that cancels it
+    /// takes the depth and the report over.
+    scan_depth: ScanDepth,
     watch: Option<Task<()>>,
     reconnect: Option<Task<()>>,
     reconnecting: bool,
@@ -260,7 +261,7 @@ impl Session {
             local_revision: 0,
             local_warning: None,
             scanning: false,
-            scan_asked: false,
+            scan_depth: ScanDepth::Quick,
             watch: None,
             reconnect: None,
             reconnecting: false,
@@ -1514,7 +1515,7 @@ impl Session {
         if self.local_folders.is_empty() {
             return;
         }
-        self.rescan_local(false, cx);
+        self.rescan_local(ScanDepth::Quick, cx);
     }
 
     /// Adds a folder to the local library, then rescans every configured folder together so
@@ -1541,7 +1542,7 @@ impl Session {
         if folders.len() == self.local_folders.len() {
             return;
         }
-        self.set_local_folders(folders, true, cx);
+        self.set_local_folders(folders, ScanDepth::Changed, cx);
     }
 
     /// Drops a folder from the local library and offers to put it back.
@@ -1555,7 +1556,7 @@ impl Session {
         };
         let mut folders = self.local_folders.clone();
         let removed = folders.remove(at);
-        self.set_local_folders(folders, true, cx);
+        self.set_local_folders(folders, ScanDepth::Changed, cx);
 
         let session = cx.entity().downgrade();
         let toast = Toast::new(Outcome::Plain, "toast-folder-removed")
@@ -1606,22 +1607,25 @@ impl Session {
                 None => at.min(folders.len()),
             });
         folders.insert(at, path);
-        self.set_local_folders(folders, true, cx);
+        self.set_local_folders(folders, ScanDepth::Changed, cx);
     }
 
     /// Rescans every configured local folder without changing the list, e.g. after files
-    /// changed on disk or a tag was edited. A `thorough` rescan is the one the user asked for:
-    /// it forgets what the last scan recorded, so every folder is listed and every file stat'd
-    /// again, which is the only way an edit made behind Sonora's back is noticed.
-    pub fn rescan_local(&mut self, thorough: bool, cx: &mut Context<Self>) {
-        self.set_local_folders(self.local_folders.clone(), thorough, cx);
+    /// changed on disk or a tag was edited. Only a scan of at least `Changed` depth notices an
+    /// edit made behind Sonora's back, and only such a scan reports its end in a toast.
+    pub fn rescan_local(&mut self, depth: ScanDepth, cx: &mut Context<Self>) {
+        self.set_local_folders(self.local_folders.clone(), depth, cx);
     }
 
     /// Points the local library at `folders` and scans them. A scan already under way is
     /// cancelled first: its folders may be the ones just removed, and two scans would only
-    /// fight over the same disk. An `asked` scan is one the user started, and its end or
-    /// failure is reported in a toast.
-    fn set_local_folders(&mut self, folders: Vec<PathBuf>, asked: bool, cx: &mut Context<Self>) {
+    /// fight over the same disk. The new scan goes as deep as the deepest one still pending.
+    fn set_local_folders(
+        &mut self,
+        folders: Vec<PathBuf>,
+        depth: ScanDepth,
+        cx: &mut Context<Self>,
+    ) {
         let ticket = music::progress::reserve();
         if let Some(warning) = self.local_warning.take() {
             Toasts::close(warning, cx);
@@ -1633,10 +1637,10 @@ impl Session {
         self.settings.update(cx, |settings, cx| {
             settings.set_local_folders(folders.clone(), cx)
         });
-        self.scan_asked |= asked;
+        self.scan_depth = self.scan_depth.max(depth);
         if folders.is_empty() {
             self.scanning = false;
-            self.scan_asked = false;
+            self.scan_depth = ScanDepth::Quick;
             self.local_provider.sign_out();
             self.local_folders = Vec::new();
             self.settings.update(cx, |settings, cx| {
@@ -1655,12 +1659,12 @@ impl Session {
 
         let provider = self.local_provider.clone();
         let io = self.io.clone();
-        let thorough = self.scan_asked;
+        let depth = self.scan_depth;
         self.scanning = true;
         cx.notify();
         self.local_task = Some(cx.spawn(async move |this, cx| {
             let signed_in = join(io.spawn(async move {
-                let session = provider.scan(folders, ticket, thorough).await?;
+                let session = provider.scan(folders, ticket, depth).await?;
                 let tracks = session.api.all_tracks().await?;
                 let report = session.api.scan_report();
                 anyhow::Ok((session, tracks, report))
@@ -1672,7 +1676,7 @@ impl Session {
                     return;
                 }
                 this.scanning = false;
-                let asked = std::mem::take(&mut this.scan_asked);
+                let asked = std::mem::take(&mut this.scan_depth) >= ScanDepth::Changed;
                 match signed_in {
                     Ok((session, tracks, report)) => {
                         let songs = tracks.len();

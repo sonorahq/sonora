@@ -7,6 +7,7 @@ mod index;
 mod lyrics;
 mod m3u;
 mod playback;
+mod remote;
 mod scan;
 mod store;
 mod tags;
@@ -20,7 +21,7 @@ use anyhow::{Context as _, Result, anyhow};
 use async_trait::async_trait;
 use music::{
     Arrival, Capabilities, Catalog, InputSource, MusicApi, MusicProvider, PlaybackFactory,
-    PromptSink, ProviderSession, Shape, SignIn, Track, UserProfile,
+    PromptSink, ProviderSession, ScanDepth, Shape, SignIn, Track, UserProfile,
 };
 use storage::{Cache, Database};
 
@@ -45,13 +46,13 @@ impl LocalProvider {
         &self,
         paths: Vec<PathBuf>,
         ticket: music::progress::Ticket,
-        thorough: bool,
+        depth: ScanDepth,
     ) -> Result<ProviderSession> {
         let cache_dir = self.cache_dir.clone();
         let index = self.index.clone();
         let roots = paths.clone();
         let mut scanned = tokio::task::spawn_blocking(move || {
-            scan::reserved(&paths, &cache_dir, &index, ticket, thorough)
+            scan::reserved(&paths, &cache_dir, &index, ticket, depth)
         })
         .await
         .context("local scan task panicked")?
@@ -136,10 +137,6 @@ impl MusicProvider for LocalProvider {
         "local"
     }
 
-    fn forget_scan(&self) {
-        self.index.distrust();
-    }
-
     fn playback_factory(&self) -> Option<Arc<dyn PlaybackFactory>> {
         Some(Arc::new(playback::Factory))
     }
@@ -179,7 +176,7 @@ impl MusicProvider for LocalProvider {
                 "local files can only be configured with a folder path"
             ));
         };
-        self.scan_paths(paths, music::progress::reserve(), false)
+        self.scan_paths(paths, music::progress::reserve(), ScanDepth::Quick)
             .await
     }
 
@@ -187,9 +184,9 @@ impl MusicProvider for LocalProvider {
         &self,
         paths: Vec<PathBuf>,
         ticket: music::progress::Ticket,
-        thorough: bool,
+        depth: ScanDepth,
     ) -> Result<ProviderSession> {
-        self.scan_paths(paths, ticket, thorough).await
+        self.scan_paths(paths, ticket, depth).await
     }
 
     fn sign_out(&self) {}
