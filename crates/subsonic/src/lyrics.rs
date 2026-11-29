@@ -155,6 +155,7 @@ fn sheet(entry: StructuredLyrics) -> Option<Lyrics> {
                             text: line.value.trim().to_owned(),
                             romanized: None,
                             words: None,
+                            translations: Vec::new(),
                             secondary: Vec::new(),
                             voice: Voice::Lead,
                         });
@@ -177,6 +178,7 @@ fn sheet(entry: StructuredLyrics) -> Option<Lyrics> {
                         .filter(|a| a.role == "voice")
                         .map_or(Voice::Lead, |_| Voice::Counter),
                         words: Some(parse_cues(&group[0].cue, offset)).filter(|w| !w.is_empty()),
+                        translations: Vec::new(),
                         secondary: parse_secondaries(group, offset),
                     })
                 })
@@ -193,6 +195,7 @@ fn sheet(entry: StructuredLyrics) -> Option<Lyrics> {
                         text: line.value.trim().to_owned(),
                         romanized: None,
                         words: None,
+                        translations: Vec::new(),
                         secondary: Vec::new(),
                         voice: Voice::Lead,
                     })

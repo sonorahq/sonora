@@ -496,6 +496,7 @@ struct Values {
     blur_lyrics: bool,
     /// Whether lyrics without timing scroll on their own over the length of the song.
     scroll_plain_lyrics: bool,
+    translated_lyrics: bool,
     romanized_lyrics: bool,
     panel_lyrics_scale: f32,
     fullscreen_lyrics_scale: f32,
@@ -850,6 +851,7 @@ impl Default for Values {
             karaoke_lyrics: true,
             blur_lyrics: true,
             scroll_plain_lyrics: true,
+            translated_lyrics: false,
             romanized_lyrics: true,
             panel_lyrics_scale: DEFAULT_LYRICS_SCALE,
             fullscreen_lyrics_scale: DEFAULT_LYRICS_SCALE,
@@ -1416,6 +1418,10 @@ impl AppSettings {
 
     pub fn scroll_plain_lyrics(&self) -> bool {
         self.values.scroll_plain_lyrics
+    }
+
+    pub fn translated_lyrics(&self) -> bool {
+        self.values.translated_lyrics
     }
 
     pub fn romanized_lyrics(&self) -> bool {
@@ -2096,6 +2102,11 @@ impl AppSettings {
 
     pub fn set_scroll_plain_lyrics(&mut self, scroll: bool, cx: &mut Context<Self>) {
         self.values.scroll_plain_lyrics = scroll;
+        self.schedule_save(cx);
+    }
+
+    pub fn set_translated_lyrics(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.values.translated_lyrics = enabled;
         self.schedule_save(cx);
     }
 

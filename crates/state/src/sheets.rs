@@ -9,6 +9,7 @@ use music::{Lyrics as Sheet, LyricsHit};
 use serde::{Deserialize, Serialize};
 
 const VERSION: u32 = 5;
+const TRANSLATION_FORMAT: u8 = 1;
 const PASSING: bool = cfg!(debug_assertions);
 const CAPACITY: usize = 500;
 
@@ -17,6 +18,9 @@ const CAPACITY: usize = 500;
 /// left out and gets asked next time.
 #[derive(Serialize, Deserialize)]
 struct Kept {
+    /// Older cached translations may lack inherited language tags or explicit word breaks.
+    #[serde(default)]
+    translation_format: u8,
     stored: u64,
     #[serde(default)]
     answered: Vec<String>,
@@ -83,6 +87,10 @@ impl Sheets {
         let answered = kept
             .answered
             .iter()
+            .filter(|source| {
+                kept.translation_format >= TRANSLATION_FORMAT
+                    || !matches!(source.as_str(), "NetEase" | "Kugou" | lyrics::LRC_RED)
+            })
             .filter_map(|source| known.iter().copied().find(|name| name == source))
             .collect();
         let hits = kept
@@ -98,6 +106,7 @@ impl Sheets {
         Unsaved {
             key,
             kept: Kept {
+                translation_format: TRANSLATION_FORMAT,
                 stored: now(),
                 answered: answered.iter().map(|name| (*name).to_owned()).collect(),
                 hits: hits.iter().map(Held::of).collect(),

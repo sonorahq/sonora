@@ -253,6 +253,7 @@ fn verse(sung: Rich) -> LyricsLine {
         text: sung.text,
         romanized: None,
         words: (!words.is_empty()).then_some(words),
+        translations: Vec::new(),
         secondary: Vec::new(),
         voice: Voice::Lead,
     }
@@ -293,6 +294,7 @@ fn cued(cues: &[Cue]) -> Vec<LyricsLine> {
             text: cue.text.clone(),
             romanized: None,
             words: None,
+            translations: Vec::new(),
             secondary: Vec::new(),
             voice: Voice::Lead,
         })

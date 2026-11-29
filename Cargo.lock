@@ -4559,6 +4559,7 @@ dependencies = [
  "sound",
  "tempfile",
  "tokio",
+ "unic-langid",
  "widevine",
 ]
 

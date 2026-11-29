@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use anyhow::{Context as _, Result};
-use roxmltree::{Document, Node};
+use roxmltree::{Document, Node, NodeType};
 
 use music::{Lyrics, LyricsLane, LyricsLine, LyricsWord, Voice};
 
@@ -10,6 +10,9 @@ const META: &str = "http://www.w3.org/ns/ttml#metadata";
 const XML: &str = "http://www.w3.org/XML/1998/namespace";
 const BACKGROUND: &str = "x-bg";
 const ASIDES: [&str; 2] = ["x-translation", "x-roman"];
+
+/// Language-tagged translations indexed by the original paragraph's key.
+type Translations<'a> = HashMap<&'a str, Vec<(Option<&'a str>, String)>>;
 
 pub struct Sheet {
     pub lyrics: Lyrics,
@@ -20,13 +23,31 @@ pub fn parse(xml: &str) -> Result<Sheet> {
     let document = Document::parse(xml).context("cannot read the ttml")?;
     let singers = singers(&document);
     let lead = lead(&document, &singers);
+    let translations = translations_by_key(&document);
     let mut lines: Vec<LyricsLine> = paragraphs(&document)
-        .filter_map(|paragraph| line(paragraph, lead, &singers))
+        .filter_map(|paragraph| {
+            let mut line = line(paragraph, lead, &singers)?;
+            if let Some(key) = paragraph.attributes().find(|attr| attr.name() == "key")
+                && let Some(entries) = translations.get(key.value())
+            {
+                for (language, text) in entries {
+                    line.add_translation(*language, text);
+                }
+            }
+            for span in paragraph
+                .descendants()
+                .filter(|node| role(*node) == Some("x-translation"))
+            {
+                line.add_translation(language(span), &translated_text(span));
+            }
+            Some(line)
+        })
         .collect();
 
     let timed = lines
         .iter()
-        .any(|line| line.end.is_some() || line.words.is_some());
+        .any(|line| line.end.is_some() || line.words.is_some())
+        || paragraphs(&document).any(|paragraph| stamp(paragraph, "begin").is_some());
     let lyrics = match timed {
         true => {
             super::lrc::normalize(&mut lines);
@@ -50,7 +71,56 @@ pub fn parse(xml: &str) -> Result<Sheet> {
 }
 
 fn paragraphs<'a>(document: &'a Document<'a>) -> impl Iterator<Item = Node<'a, 'a>> {
-    document.descendants().filter(|node| named(*node, "p"))
+    document
+        .descendants()
+        .find(|node| named(*node, "body"))
+        .into_iter()
+        .flat_map(|body| body.descendants())
+        .filter(|node| named(*node, "p"))
+}
+
+/// Apple identifies the original paragraph with a key. Translations can arrive in any order.
+fn translations_by_key<'a>(document: &'a Document<'a>) -> Translations<'a> {
+    let mut entries = HashMap::<_, Vec<_>>::new();
+    for layer in document
+        .descendants()
+        .filter(|node| named(*node, "translation"))
+    {
+        for entry in layer.children().filter(|node| named(*node, "text")) {
+            if let Some(key) = entry.attribute("for") {
+                entries
+                    .entry(key)
+                    .or_default()
+                    .push((language(entry), translated_text(entry)));
+            }
+        }
+    }
+    entries
+}
+
+/// The closest xml:lang applies, including an empty declaration that clears an inherited one.
+fn language<'a>(node: Node<'a, 'a>) -> Option<&'a str> {
+    node.ancestors()
+        .find_map(|parent| parent.attribute((XML, "lang")))
+}
+
+/// Joins the lead translation's word fragments. A backing vocal can carry its own translation
+/// inside the same paragraph or keyed entry.
+fn translated_text(node: Node) -> String {
+    let text: String = node
+        .descendants()
+        .filter(|text| {
+            !text
+                .ancestors()
+                .any(|parent| role(parent) == Some(BACKGROUND))
+        })
+        .filter_map(|part| match part.node_type() {
+            NodeType::Text => part.text(),
+            NodeType::Element if named(part, "br") => Some(" "),
+            _ => None,
+        })
+        .collect();
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn writers(document: &Document) -> Vec<String> {
@@ -102,6 +172,7 @@ fn line(paragraph: Node, lead: Option<&str>, singers: &HashMap<&str, bool>) -> O
         text,
         romanized: None,
         words: (!words.is_empty()).then_some(words),
+        translations: Vec::new(),
         secondary,
         voice: voice(paragraph, lead, singers),
     })

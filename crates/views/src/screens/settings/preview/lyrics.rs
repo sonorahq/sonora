@@ -54,6 +54,7 @@ pub(in crate::screens::settings) struct LyricsPreview {
 struct Look {
     karaoke: bool,
     blur: bool,
+    translated: bool,
     scripts: Option<RomanizationScripts>,
 }
 
@@ -85,6 +86,7 @@ impl Render for LyricsPreview {
         let look = Look {
             karaoke: settings.karaoke_lyrics(),
             blur: settings.blur_lyrics(),
+            translated: settings.translated_lyrics(),
             scripts: settings
                 .romanized_lyrics()
                 .then(|| settings.romanization_scripts()),
@@ -108,7 +110,7 @@ impl Render for LyricsPreview {
 /// and lane sizes in `sizes`, over the whole of a parent `height` tall. The one being sung starts
 /// at `ANCHOR` of the height whatever the sizes, so a large text size never pushes it out of view.
 fn lines(look: Look, sizes: (Pixels, Pixels), height: Pixels, theme: &Theme) -> Div {
-    let lines = sample();
+    let lines = sample(look.translated);
     let (size, lane) = sizes;
     let gap = verse_gap(size);
     let position = lines[SUNG_LINE].start + SUNG.mul_f32(STILL);
@@ -168,7 +170,7 @@ fn lines(look: Look, sizes: (Pixels, Pixels), height: Pixels, theme: &Theme) -> 
 }
 
 /// The sample lines, timed so the third is being sung and the ones before it are over.
-fn sample() -> Vec<LyricsLine> {
+fn sample(translated: bool) -> Vec<LyricsLine> {
     SAMPLE
         .iter()
         .enumerate()
@@ -184,6 +186,13 @@ fn sample() -> Vec<LyricsLine> {
                 end: Some(start + SUNG),
                 words: Some(timed(&text, start)),
                 text,
+                translations: (translated && index == SUNG_LINE)
+                    .then(|| music::LyricTranslation {
+                        language: Some(i18n::language().id().to_owned()),
+                        text: i18n::t!("settings-lyrics-sample-translation").to_string(),
+                    })
+                    .into_iter()
+                    .collect(),
                 romanized,
                 ..Default::default()
             }

@@ -1,10 +1,10 @@
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::hash::{Hash as _, Hasher as _};
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{App, Context, Entity, Task};
-use logic::lyrics::{awaits_better, gather, ordered};
+use logic::lyrics::{awaits_better, gather_with_fallback, ordered};
 use lyrics::LOCAL;
 use music::{LyricsHit, LyricsProvider, LyricsQuery, Track, TrackKey};
 
@@ -31,6 +31,9 @@ pub struct Lyrics {
     state: LyricsState,
     hits: Vec<LyricsHit>,
     chosen: usize,
+    /// Available languages for this sheet, including an unnamed version when supplied.
+    translation_languages: Vec<Option<String>>,
+    chosen_translation: Option<usize>,
     picked: bool,
     settled: bool,
     revision: u64,
@@ -144,6 +147,8 @@ impl Lyrics {
             state: LyricsState::Idle,
             hits: Vec::new(),
             chosen: 0,
+            translation_languages: Vec::new(),
+            chosen_translation: None,
             picked: false,
             settled: false,
             revision: 0,
@@ -187,6 +192,67 @@ impl Lyrics {
         self.hits.get(self.chosen)
     }
 
+    pub fn translation_languages(&self) -> &[Option<String>] {
+        &self.translation_languages
+    }
+
+    /// Picks a manual choice, the only version, or a match for the interface language.
+    pub fn translation_index(&self, locale: &str) -> Option<usize> {
+        if self.translation_languages.len() == 1 {
+            return Some(0);
+        }
+        let base = locale.split('-').next()?;
+        self.chosen_translation.or_else(|| {
+            let languages = &self.translation_languages;
+            languages
+                .iter()
+                .position(|tag| {
+                    tag.as_deref()
+                        .is_some_and(|tag| tag.eq_ignore_ascii_case(locale))
+                })
+                .or_else(|| {
+                    languages.iter().position(|tag| {
+                        tag.as_deref()
+                            .is_some_and(|tag| tag.eq_ignore_ascii_case(base))
+                    })
+                })
+                .or_else(|| {
+                    let mut matches = languages.iter().enumerate().filter(|(_, tag)| {
+                        tag.as_deref().is_some_and(|tag| {
+                            tag.split('-')
+                                .next()
+                                .is_some_and(|part| part.eq_ignore_ascii_case(base))
+                        })
+                    });
+                    let (index, _) = matches.next()?;
+                    matches.next().is_none().then_some(index)
+                })
+        })
+    }
+
+    /// Selects one of the translations from the current sheet.
+    pub fn choose_translation(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index < self.translation_languages.len() {
+            self.chosen_translation = Some(index);
+            cx.notify();
+        }
+    }
+
+    fn refresh_translations(&mut self) {
+        let mut languages = Vec::new();
+        if let Some(hit) = self.current() {
+            for (_, entries) in hit.lyrics.translated_lines() {
+                for entry in entries {
+                    if !languages.contains(&entry.language) {
+                        languages.push(entry.language.clone());
+                    }
+                }
+            }
+        }
+        self.translation_languages = languages;
+        self.chosen_translation = None;
+    }
+
     /// Looks up the lyrics for a song without changing the sheet the player follows.
     pub(crate) fn for_song(
         &self,
@@ -216,26 +282,23 @@ impl Lyrics {
         cx.background_executor().spawn(async move {
             let cached = cached.await.unwrap_or_default();
             let providers = cached.pending(asked, &query, &enabled);
-            let mut hits = cached.held(&enabled, &providers);
+            let (mut hits, fallback) = cached.for_lookup(&enabled, &providers);
             let all_failed = match providers.is_empty() {
                 true => false,
                 false => {
                     let (sender, mut incoming) = tokio::sync::mpsc::unbounded_channel();
                     let search = query.clone();
-                    let worker = io.spawn(async move { gather(providers, search, sender).await });
+                    let worker =
+                        io.spawn(gather_with_fallback(providers, search, sender, fallback));
                     while let Some((_, mut found)) = incoming.recv().await {
                         hits.append(&mut found);
                     }
-                    join(worker)
+                    let answered = join(worker)
                         .await
-                        .map_err(|error| LyricsState::Failed(error.to_string()))?
-                        .is_empty()
+                        .map_err(|error| LyricsState::Failed(error.to_string()))?;
+                    answered.is_empty()
                 }
             };
-            if all_failed {
-                hits = cached.held(&enabled, &[]);
-            }
-
             let instrumental = lyrics::instrumental(&query, &hits);
             let ranked = ordered(&query, hits, &priority, worded_first);
             let state = state_for(&ranked, instrumental);
@@ -257,6 +320,7 @@ impl Lyrics {
             return;
         }
         self.chosen = index;
+        self.refresh_translations();
         self.picked = true;
         self.revision = self.revision.wrapping_add(1);
         cx.notify();
@@ -331,6 +395,7 @@ impl Lyrics {
         self.task = None;
         self.settled = true;
         self.hits = ordered(query, hits, &priority, worded_first);
+        self.refresh_translations();
         self.state = state_for(&self.hits, instrumental);
         cx.notify();
         self.prefetch(cx);
@@ -459,6 +524,7 @@ impl Lyrics {
         self.following = None;
         self.following_query = None;
         self.hits.clear();
+        self.refresh_translations();
         self.chosen = 0;
         self.picked = false;
         self.settled = false;
@@ -469,6 +535,7 @@ impl Lyrics {
 
     fn load(&mut self, id: String, track: Track, cx: &mut Context<Self>) {
         self.hits.clear();
+        self.refresh_translations();
         self.state = LyricsState::Loading;
         cx.notify();
 
@@ -537,7 +604,7 @@ impl Lyrics {
             }
 
             // The cached hits from enabled sources go in first, as if they had just arrived.
-            let held = cached.held(&enabled, &providers);
+            let (held, fallback) = cached.for_lookup(&enabled, &providers);
             let (sender, mut incoming) = tokio::sync::mpsc::unbounded_channel();
             if !held.is_empty() {
                 sender.send((None, held)).ok();
@@ -545,7 +612,7 @@ impl Lyrics {
             let mut pending: Vec<&'static str> =
                 providers.iter().map(|provider| provider.name()).collect();
             let ranking = query.clone();
-            let worker = io.spawn(async move { gather(providers, query, sender).await });
+            let worker = io.spawn(gather_with_fallback(providers, query, sender, fallback));
             let mut hits = Vec::new();
             let mut displayed: Option<LyricsHit> = None;
             let mut synced = false;
@@ -731,6 +798,7 @@ impl Lyrics {
         self.chosen = 0;
         self.picked &= held;
         if before.as_ref() != self.current().map(|hit| &hit.lyrics) {
+            self.refresh_translations();
             self.revision = self.revision.wrapping_add(1);
         }
     }
@@ -770,6 +838,10 @@ fn same(left: &LyricsHit, right: &LyricsHit) -> bool {
         && left.album == right.album
         && left.duration == right.duration
         && left.lyrics.worded() == right.lyrics.worded()
+        && left
+            .lyrics
+            .translated_lines()
+            .eq(right.lyrics.translated_lines())
 }
 
 /// What the services have said about one track: every hit matched to it, unranked and from every
@@ -794,14 +866,23 @@ impl Found {
         asked
     }
 
-    /// Enabled sheets whose sources will not be asked for a fresh answer.
-    fn held(&self, enabled: &[&str], pending: &[Arc<dyn LyricsProvider>]) -> Vec<LyricsHit> {
-        self.hits
-            .iter()
-            .filter(|hit| enabled.contains(&hit.source))
-            .filter(|hit| !pending.iter().any(|provider| provider.name() == hit.source))
-            .cloned()
-            .collect()
+    /// Shows cached sheets immediately unless their source is being refreshed. Those sheets
+    /// are held back until the source fails.
+    fn for_lookup(
+        &self,
+        enabled: &[&str],
+        pending: &[Arc<dyn LyricsProvider>],
+    ) -> (Vec<LyricsHit>, HashMap<&'static str, Vec<LyricsHit>>) {
+        let mut held = Vec::new();
+        let mut fallback = HashMap::<_, Vec<_>>::new();
+        for hit in self.hits.iter().filter(|hit| enabled.contains(&hit.source)) {
+            if pending.iter().any(|provider| provider.name() == hit.source) {
+                fallback.entry(hit.source).or_default().push(hit.clone());
+            } else {
+                held.push(hit.clone());
+            }
+        }
+        (held, fallback)
     }
 
     /// Whether an enabled source has lyrics that can be shown, or confirms an instrumental.

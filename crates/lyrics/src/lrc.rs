@@ -81,6 +81,13 @@ const SECTIONS: &[&str] = &[
 ];
 
 pub fn parse(lrc: &str) -> Vec<LyricsLine> {
+    let mut lines = timed_lines(lrc);
+    normalize(&mut lines);
+    lines
+}
+
+/// Reads timestamped text with its file offset, before any treatment specific to sung lyrics.
+pub fn timed_lines(lrc: &str) -> Vec<LyricsLine> {
     let mut shift = 0i64;
     let mut lines: Vec<LyricsLine> = Vec::new();
     for line in lrc.lines() {
@@ -93,7 +100,6 @@ pub fn parse(lrc: &str) -> Vec<LyricsLine> {
     if shift != 0 {
         apply_shift(&mut lines, -shift);
     }
-    normalize(&mut lines);
     lines
 }
 
@@ -788,6 +794,7 @@ fn read(line: &str) -> Vec<LyricsLine> {
                 text,
                 romanized: None,
                 words: words.map(|words| shifted(words, start)),
+                translations: Vec::new(),
                 secondary: Vec::new(),
                 voice: Voice::Lead,
             }
@@ -973,6 +980,7 @@ mod tests {
                     text: " after".to_owned(),
                 },
             ]),
+            translations: Vec::new(),
             secondary: Vec::new(),
             voice: Voice::Lead,
         }];
@@ -1014,6 +1022,7 @@ mod tests {
                     text: ", они все".to_owned(),
                 },
             ]),
+            translations: Vec::new(),
             secondary: Vec::new(),
             voice: Voice::Lead,
         }];
@@ -1047,6 +1056,7 @@ mod tests {
                     end: Duration::from_secs(2),
                     text: "Lead".to_owned(),
                 }]),
+                translations: Vec::new(),
                 secondary: Vec::new(),
                 voice: Voice::Lead,
             },
@@ -1060,6 +1070,7 @@ mod tests {
                     end: Duration::from_secs(3),
                     text: "(echo)".to_owned(),
                 }]),
+                translations: Vec::new(),
                 secondary: Vec::new(),
                 voice: Voice::Lead,
             },

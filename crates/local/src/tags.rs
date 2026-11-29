@@ -246,6 +246,7 @@ fn line(start: Duration, text: String, words: Option<Vec<LyricsWord>>) -> Lyrics
         text,
         romanized: None,
         words,
+        translations: Vec::new(),
         secondary: Vec::new(),
         voice: Voice::Lead,
     }

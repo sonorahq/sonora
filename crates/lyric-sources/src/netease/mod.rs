@@ -88,6 +88,8 @@ struct Named {
 struct Sheet {
     lrc: Option<Verse>,
     yrc: Option<Verse>,
+    tlyric: Option<Verse>,
+    ytlrc: Option<Verse>,
     #[serde(default, rename = "pureMusic")]
     pure_music: bool,
 }
@@ -170,15 +172,23 @@ fn hit(song: &Song, sheet: &Sheet) -> Option<LyricsHit> {
     let lines = lyric(&sheet.yrc)
         .map(|yrc| parse_yrc(&yrc))
         .filter(|lines| !lines.is_empty())
+        .map(|lines| (lines, lyric(&sheet.ytlrc).or_else(|| lyric(&sheet.tlyric))))
         .or_else(|| {
             lyric(&sheet.lrc)
                 .map(|text| lrc::parse(&text))
                 .filter(|lines| !lines.is_empty())
+                .map(|lines| (lines, lyric(&sheet.tlyric)))
         });
-    let quiet = sheet.pure_music || lines.as_deref().is_some_and(lyrics::sheet::instrumental);
+    let quiet = sheet.pure_music
+        || lines
+            .as_ref()
+            .is_some_and(|(lines, _)| lyrics::sheet::instrumental(lines));
     let lyrics = match (lines, quiet) {
         (_, true) => lyrics::plain(""),
-        (Some(mut lines), false) => {
+        (Some((mut lines, translation)), false) => {
+            if let Some(text) = translation {
+                attach_translation(&mut lines, &text);
+            }
             let artists: Vec<String> = song
                 .artists
                 .iter()
@@ -219,6 +229,29 @@ fn hit(song: &Song, sheet: &Sheet) -> Option<LyricsHit> {
                 writers
             }),
     })
+}
+
+/// Both sheets name line starts in milliseconds. A repeated or missing start is ambiguous.
+fn attach_translation(lines: &mut [LyricsLine], text: &str) {
+    let mut translated = lrc::timed_lines(text);
+    translated.sort_by_key(|line| line.start);
+    for group in lines.chunk_by_mut(|left, right| left.start == right.start) {
+        let [line] = group else { continue };
+        let first = translated.partition_point(|other| other.start < line.start);
+        let Some(other) = translated
+            .get(first)
+            .filter(|other| other.start == line.start)
+        else {
+            continue;
+        };
+        if translated
+            .get(first + 1)
+            .is_some_and(|next| next.start == line.start)
+        {
+            continue;
+        }
+        line.add_translation(None, &other.text);
+    }
 }
 
 #[derive(Deserialize)]
@@ -303,6 +336,7 @@ fn read_yrc(line: &str) -> Option<LyricsLine> {
         words: (!words.is_empty()).then_some(words),
         text,
         romanized: None,
+        translations: Vec::new(),
         secondary: Vec::new(),
         voice: Voice::Lead,
     })

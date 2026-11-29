@@ -84,6 +84,7 @@ pub fn conform(worded: &Lyrics, guide: &Lyrics) -> Option<Lyrics> {
             text: line.text.clone(),
             romanized: None,
             words: Some(words),
+            translations: Vec::new(),
             secondary: Vec::new(),
             voice: Voice::Lead,
         });
