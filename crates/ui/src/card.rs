@@ -12,7 +12,7 @@ use crate::artwork::cover_palette;
 use crate::artwork::{Artwork, Avatar};
 use crate::button::Button;
 use crate::glass::{GLASS_BLUR, blurring};
-use crate::label::Tails as _;
+use crate::label::{TAILS, Tails as _};
 use crate::metrics::{Text, snapped};
 use crate::motion::{PRESS_SCALE, PRESS_SCALE_CARD, glow_fill, glowing, pressing, solid_fill};
 use crate::skeleton::Skeleton;
@@ -156,9 +156,10 @@ impl Card {
         let line = |step: Text| px((theme.text(step) / px(1.) * STACKED_LEADING).round());
 
         // The cover is added unsnapped, so a cover that grows smoothly grows the tile with it
-        // instead of in whole steps that move every row under it.
+        // instead of in whole steps that move every row under it. The tails of the last line
+        // hang below its tight line box, so the tile keeps room for them.
         art + snapped(
-            rem * (0.5 + TEXT_GAP) + line(Text::Body) + line(Text::Small),
+            rem * (0.5 + TEXT_GAP + TAILS.0) + line(Text::Body) + line(Text::Small),
             window,
         )
     }
@@ -730,6 +731,7 @@ impl RenderOnce for Card {
                     .flex_1()
                     .min_w_0()
                     .overflow_hidden()
+                    .tails()
                     .line_height(relative(STACKED_LEADING))
                     .when(tile.is_some(), |this| this.w_full().flex_none())
                     .when(glance, |this| this.hidden())
