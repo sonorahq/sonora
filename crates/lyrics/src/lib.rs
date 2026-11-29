@@ -39,6 +39,9 @@ const TRUSTED: u32 = 25;
 /// The grade of a full synced sheet, and of one timed word by word when those rank apart.
 const SYNCED_GRADE: u8 = 2;
 const WORDED_GRADE: u8 = 3;
+/// The selectors that ask for text or emoji presentation of a symbol, so `♥` and `♥️` compare
+/// equal.
+const VARIATION_SELECTORS: [char; 2] = ['\u{fe0e}', '\u{fe0f}'];
 
 /// The service a source's sheets come through, which has to be named with a link back wherever
 /// they are shown.
@@ -333,10 +336,14 @@ fn artist_names(artists: &str) -> impl Iterator<Item = &str> {
         .filter(|artist| !artist.is_empty())
 }
 
+/// A title or name folded for comparison: the lowercase letters and digits outside brackets and
+/// before any ` - ` suffix. A name with no letter or digit, such as `☆♥`, keeps its other visible
+/// characters instead, so it still matches itself.
 pub(crate) fn undecorated(text: &str) -> String {
     let text = text.split(" - ").next().unwrap_or(text);
     let mut depth = 0usize;
-    text.chars()
+    let bare: Vec<char> = text
+        .chars()
         .filter(|letter| match letter {
             '(' | '[' => {
                 depth += 1;
@@ -348,8 +355,17 @@ pub(crate) fn undecorated(text: &str) -> String {
             }
             _ => depth == 0,
         })
+        .collect();
+    let letters: String = bare
+        .iter()
         .filter(|letter| letter.is_alphanumeric())
-        .flat_map(char::to_lowercase)
+        .flat_map(|letter| letter.to_lowercase())
+        .collect();
+    if !letters.is_empty() {
+        return letters;
+    }
+    bare.into_iter()
+        .filter(|symbol| !symbol.is_whitespace() && !VARIATION_SELECTORS.contains(symbol))
         .collect()
 }
 
@@ -505,6 +521,25 @@ mod tests {
         assert!(!low_quality(&Lyrics::Synced {
             lines: lines.into()
         }));
+    }
+
+    #[test]
+    fn a_title_of_symbols_alone_matches_itself() {
+        let query = LyricsQuery {
+            title: "☆♥".to_owned(),
+            ..query()
+        };
+
+        let ranked = rank(
+            &query,
+            vec![
+                hit("😂", "Spiritbox", 263, true),
+                hit("☆ ♥\u{fe0f}", "Spiritbox", 263, false),
+            ],
+        );
+
+        assert_eq!(ranked.len(), 1);
+        assert_eq!(ranked[0].title, "☆ ♥\u{fe0f}");
     }
 
     #[test]
