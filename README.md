@@ -197,24 +197,24 @@ Discord is the primary one, but we do have a Matrix bridge.
 
 | Language | Translated | Coverage |
 | --- | --- | --- |
-| English (`en-US`) | 1433/1433 | 100% |
-| Deutsch (`de`) | 1425/1433 | 99% |
-| Español (`es`) | 1425/1433 | 99% |
-| Français (`fr`) | 1425/1433 | 99% |
-| Italiano (`it`) | 1425/1433 | 99% |
-| Bahasa Indonesia (`id`) | 1425/1433 | 99% |
-| 日本語 (`ja`) | 1425/1433 | 99% |
-| 한국어 (`ko`) | 1425/1433 | 99% |
-| Русский (`ru`) | 1425/1433 | 99% |
-| Українська (`uk`) | 1425/1433 | 99% |
-| Polski (`pl`) | 1425/1433 | 99% |
-| Čeština (`cs`) | 1425/1433 | 99% |
-| Português (Brasil) (`pt-BR`) | 1425/1433 | 99% |
-| Português (Portugal) (`pt-PT`) | 1425/1433 | 99% |
-| 简体中文 (`zh-CN`) | 1433/1433 | 100% |
-| Türkçe (`tr`) | 1425/1433 | 99% |
-| Shqip (`sq`) | 1425/1433 | 99% |
-| Tiếng Việt (`vi`) | 1425/1433 | 99% |
+| English (`en-US`) | 1439/1439 | 100% |
+| Deutsch (`de`) | 1428/1439 | 99% |
+| Español (`es`) | 1428/1439 | 99% |
+| Français (`fr`) | 1428/1439 | 99% |
+| Italiano (`it`) | 1428/1439 | 99% |
+| Bahasa Indonesia (`id`) | 1428/1439 | 99% |
+| 日本語 (`ja`) | 1428/1439 | 99% |
+| 한국어 (`ko`) | 1428/1439 | 99% |
+| Русский (`ru`) | 1428/1439 | 99% |
+| Українська (`uk`) | 1428/1439 | 99% |
+| Polski (`pl`) | 1428/1439 | 99% |
+| Čeština (`cs`) | 1428/1439 | 99% |
+| Português (Brasil) (`pt-BR`) | 1428/1439 | 99% |
+| Português (Portugal) (`pt-PT`) | 1428/1439 | 99% |
+| 简体中文 (`zh-CN`) | 1436/1439 | 100% |
+| Türkçe (`tr`) | 1428/1439 | 99% |
+| Shqip (`sq`) | 1428/1439 | 99% |
+| Tiếng Việt (`vi`) | 1428/1439 | 99% |
 
 <!-- i18n:end -->
 
@@ -233,7 +233,6 @@ Discord is the primary one, but we do have a Matrix bridge.
 Sonora is built with the help of some incredible open-source projects, including:
 
 - [Zed](https://github.com/zed-industries/zed) — a wonderful editor (~~ab~~)used by all core team members. Conveniently provides `gpui` — their native Rust rendering stack.
-- [librespot](https://github.com/librespot-org/librespot) — Spotify playback and library integration.
 - [yt-dlp](https://github.com/yt-dlp/yt-dlp) — certain YouTube ideas implemented in [ytmusic-rs](https://github.com/sonorahq/ytmusic-rs) :)
 
 ## Code signing policy

@@ -9,15 +9,26 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Hold any menu button, drag onto an item and release to pick it in one gesture. Held, the account button lists every connected service and server to switch to.
+- Albums that span more than one disc show a heading over each disc, and each disc counts its songs from 1.
 - Show line translations supplied by NetEase, Kugou, or an Apple Music or local TTML lyric sheet alongside the original lyrics.
 
 ### Changed
 
 - Sonora is fully translated into every language it ships, with outdated strings brought up to date and long labels shortened to fit.
+- Plex downloads are now ordinary audio files named after the artist and title, which any other player opens. Downloads you already have are converted the next time you sign in, and Open downloads under Settings → Storage shows the folder.
 
 ### Fixed
 
 - Long group names in Settings wrap onto a second line instead of running into the setting beside them.
+- Seeking into the last seconds of a song no longer leaves the next one stuck silent.
+- Sorting a long playlist or album by a column no longer holds the app up for most of a second.
+- While Spotify plays through Soloist, skipping, picking a song, seeking and dragging the volume take effect on screen at once, and the Sessions menu no longer lists Soloist as a device.
+- The built-in themes are easier to read, and toast icons no longer wash out on Catppuccin Latte, Gruvbox Light, Rosé Pine Dawn and Solarized Light.
+- Deezer albums with more than 25 songs show every song instead of only the first 25.
+- Offline can be picked as the provider Sonora starts with.
+- Rescanning local music or editing a song's tags no longer warns about every playlist song or favorite whose file you deleted.
+- A warning with a long list of problems stops after a few lines instead of running off the top of the window, and the full list goes to the log.
 
 ## [0.51.0] - 2026-11-28
 

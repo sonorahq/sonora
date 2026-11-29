@@ -751,9 +751,6 @@ pub enum Normalisation {
     Off,
     /// A fixed gain in decibels, zero when nothing says how loud the track is.
     Gain(f32),
-    /// Spotify's players, librespot and Soloist, normalise inside themselves with a limiter, so
-    /// the gain is not known and changes with the music.
-    Limited,
 }
 
 /// What a server that converts audio on request is asked to send. Only Subsonic honours it, and

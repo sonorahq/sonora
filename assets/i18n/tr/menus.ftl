@@ -131,3 +131,6 @@ confirm-remove-soloist = Sonora, Soloist uygulamasını, API anahtarını ve Sol
 confirm-remove-downloads-title = Tüm indirmeler kaldırılsın mı?
 confirm-remove-downloads = İndirdiğin her şarkı, her servisten, bu bilgisayardan silinir. Yeniden indirene kadar internetten çalınırlar.
 confirm-delete-named = “{ $name }” silinsin mi? Bu işlem geri alınamaz.
+confirm-open-website-title = Web sitesi açılsın mı?
+confirm-open-website = { $url } tarayıcınızda açılacak.
+confirm-continue = Devam

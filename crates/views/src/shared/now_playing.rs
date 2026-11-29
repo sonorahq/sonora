@@ -21,7 +21,8 @@ type OpenMenu<V> = fn(&mut V, Point<Pixels>, &mut Window, &mut Context<V>);
 /// The playing track's title and artist links with its explicit badge and heart, the way the
 /// player bar draws them beside its cover. A sparkle leads the title when smart shuffle
 /// recommended the song. The fullscreen player draws the same block where the
-/// bar has it, so the two read as one. `centered` keeps the title centred without moving the
+/// bar has it, so the two read as one. Its two lines are spaced like a track row's stacked title
+/// and artists. `centered` keeps the title centred without moving the
 /// heart into it, and a right click on the title calls `open_menu`.
 pub(crate) fn track_details<V: 'static>(
     track: Option<&music::Track>,
@@ -102,7 +103,7 @@ pub(crate) fn track_details<V: 'static>(
                     .items_center()
                     .gap_1()
                     .min_w_0()
-                    .min_h(theme.text(ui::Text::Body) * ui::LEADING)
+                    .min_h(theme.text(ui::Text::Body) * ui::STACKED_LEADING)
                     .when(recommended, |this| this.child(Sparkle::new()))
                     .child(title)
                     .child(
@@ -122,7 +123,7 @@ pub(crate) fn track_details<V: 'static>(
             .flex()
             .min_w_0()
             .items_center()
-            .h(theme.text(ui::Text::Body) * ui::LEADING)
+            .h(theme.text(ui::Text::Body) * ui::STACKED_LEADING)
             .gap_1()
             .when(recommended, |this| this.child(Sparkle::new()))
             .child(title)
@@ -131,8 +132,8 @@ pub(crate) fn track_details<V: 'static>(
     div()
         .flex()
         .flex_col()
-        .line_height(gpui::relative(ui::LEADING))
-        .gap(theme.metrics.pad / 2.)
+        .line_height(gpui::relative(ui::STACKED_LEADING))
+        .gap_1p5()
         .when(centered, |this| this.items_center())
         .justify_center()
         .flex_1()

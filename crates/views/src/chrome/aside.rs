@@ -1028,7 +1028,7 @@ impl Aside {
             }))
         })
         .when(queue_index.is_some(), |card| {
-            card.action(
+            card.collapsed_action(
                 Button::new(SharedString::from(format!("remove-queued-track-{key}")))
                     .ghost()
                     .small()

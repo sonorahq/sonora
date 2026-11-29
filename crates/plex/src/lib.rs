@@ -307,6 +307,7 @@ fn session(client: PlexClient, profile: music::UserProfile) -> ProviderSession {
         capabilities: Capabilities {
             collection_radio: &[RadioSeed::Artist],
             playlist_visibility: false,
+            plain_downloads: true,
             ..Capabilities::ALL
         },
     }

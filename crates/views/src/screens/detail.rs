@@ -690,7 +690,7 @@ impl DetailView {
         }
         let album = detail.album().cloned();
         let playlist = detail.playlist().cloned();
-        let tracks = detail.tracks().to_vec();
+        let page = self.detail.clone();
         let share = downloads.read(cx).share(kind, &id);
         let ring = |done: f32, color: Hsla| {
             ArrowRing::new("detail-download-ring", Some(done)).color(color)
@@ -711,14 +711,15 @@ impl DetailView {
             }
             .on_click(move |_, _, cx| {
                 downloads.update(cx, |downloads, cx| match (progress, &album, &playlist) {
-                    (None | Some(Progress::Failed), Some(album), _) => {
-                        downloads.download_album(
-                            AlbumDetail {
-                                album: album.clone(),
-                                tracks: tracks.clone(),
-                            },
-                            cx,
-                        );
+                    (None | Some(Progress::Failed), Some(_), _) => {
+                        // Both come from the page as it is now, so a render never copies the
+                        // whole track list and the album always goes with its own tracks.
+                        let page = page.read(cx);
+                        let Some(album) = page.album().cloned() else {
+                            return;
+                        };
+                        let tracks = page.tracks().to_vec();
+                        downloads.download_album(AlbumDetail { album, tracks }, cx);
                     }
                     (None | Some(Progress::Failed), None, Some(playlist)) => {
                         downloads.download_playlist_by_id(playlist, cx);

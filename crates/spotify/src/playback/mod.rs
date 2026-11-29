@@ -11,8 +11,7 @@ use tokio::sync::oneshot;
 
 use music::connect::{Collection, Command, Connect, QueuedTrack, Request, Snapshot, Start};
 use music::{
-    Encoding, Fraction, Offer, PlaybackConfig, PlaybackEvents, PlaybackFactory,
-    Player as MusicPlayer, Quality,
+    Encoding, Fraction, Offer, PlaybackConfig, PlaybackEvents, PlaybackFactory, Player, Quality,
 };
 
 use super::session::Session;
@@ -47,7 +46,7 @@ impl Factory {
 }
 
 impl PlaybackFactory for Factory {
-    fn start(&self, config: PlaybackConfig) -> (Box<dyn MusicPlayer>, Box<dyn PlaybackEvents>) {
+    fn start(&self, config: PlaybackConfig) -> (Box<dyn Player>, Box<dyn PlaybackEvents>) {
         let audio = media::Audio {
             shelf: config.vault.as_ref().map(|vault| vault.shelf("spotify")),
             session: Some(self.session.clone()),
@@ -107,7 +106,7 @@ impl Official {
     }
 }
 
-impl MusicPlayer for Official {
+impl Player for Official {
     fn download(&self, track_id: &str, progress: Fraction) -> BoxFuture<'static, Result<()>> {
         let (Some(session), Some(shelf)) = (self.audio.session.clone(), self.audio.shelf.clone())
         else {

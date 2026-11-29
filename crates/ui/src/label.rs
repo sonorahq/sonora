@@ -8,7 +8,7 @@ use crate::theme::ActiveTheme as _;
 
 /// How far the tails of letters may hang below a clipped line, as a share of the font size. The
 /// Arabic fallback font draws ر and ز lower than the line box leaves room for.
-const TAILS: Rems = rems(0.25);
+pub(crate) const TAILS: Rems = rems(0.25);
 const TAILS_RETURNED: Rems = rems(-0.25);
 
 /// Room below a clipped line of text for the tails of its letters.

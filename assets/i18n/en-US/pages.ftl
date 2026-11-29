@@ -96,6 +96,7 @@ artist-appears-on = Appears on
 album-also-like = You might also like
 album-tab-artists = Artists
 album-label = ℗ { $label }
+album-disc = Disc { $number }
 
 # user profile page
 user-eyebrow = Profile
@@ -123,6 +124,7 @@ home-collection-albums = Albums from your collection
 # powerbar (quick search)
 powerbar-title = Quick search
 powerbar-open = Open
+powerbar-queue = Queue
 powerbar-song = Go to song
 
 # search page

@@ -140,3 +140,6 @@ confirm-remove-soloist = Sonora fshin programin Soloist, çelësin tënd API dhe
 confirm-remove-downloads-title = Të hiqen të gjitha shkarkimet?
 confirm-remove-downloads = Çdo këngë që ke shkarkuar fshihet nga ky kompjuter, nga çdo shërbim. Ato transmetohen përsëri derisa t'i shkarkosh sërish.
 confirm-delete-named = Fshi “{ $name }”? Kjo nuk mund të zhbëhet.
+confirm-open-website-title = Të hapet një faqe interneti?
+confirm-open-website = { $url } do të hapet në shfletuesin tuaj.
+confirm-continue = Vazhdo
