@@ -827,7 +827,11 @@ impl Devices {
         elsewhere.state = state.clone();
         let expire = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SHIFT_HOLD).await;
-            this.update(cx, |this, cx| this.restore_report(cx)).ok();
+            this.update(cx, |this, cx| {
+                this.restore_report(cx);
+                this.redraw(cx);
+            })
+            .ok();
         });
         self.held_shift = Some(Held::new(
             device,
@@ -851,6 +855,7 @@ impl Devices {
 
     /// Drops the held prediction and puts back what the device last reported. A prediction that
     /// went unconfirmed for `SHIFT_HOLD`, or that a command it cannot predict overtook, ends here.
+    /// It notifies only this entity, since playback may already be updating when this runs.
     fn restore_report(&mut self, cx: &mut Context<Self>) {
         let Some(held) = self.held_shift.take() else {
             return;
@@ -868,7 +873,7 @@ impl Devices {
         self.unreadable.clear();
         self.list(cx);
         self.tick(cx);
-        self.redraw(cx);
+        cx.notify();
     }
 
     /// Shows what was last asked of another device over what it reports, until it reports it
