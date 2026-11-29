@@ -1,5 +1,7 @@
+use std::rc::Rc;
+
 use gpui::prelude::*;
-use gpui::{AnyElement, App, ClickEvent, Hsla, Pixels, SharedString, StyleRefinement, Window, px};
+use gpui::{AnyElement, App, Hsla, Pixels, SharedString, StyleRefinement, Window, px};
 
 use crate::button::Button;
 use crate::menu::{Menu, MenuItem, TRIGGER_GAP};
@@ -185,12 +187,10 @@ impl Picker {
         self
     }
 
-    /// Runs `handler` when a click opens the menu, as for reading afresh what it lists.
-    pub fn on_open(
-        mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_open = Some(Box::new(handler));
+    /// Runs `handler` when a click or a long press opens the menu, as for reading afresh what it
+    /// lists.
+    pub fn on_open(mut self, handler: impl Fn(&(), &mut Window, &mut App) + 'static) -> Self {
+        self.on_open = Some(Rc::new(handler));
         self
     }
 
@@ -199,7 +199,7 @@ impl Picker {
         self
     }
 
-    /// Shows these choices during a long press. Dragging onto a choice and releasing picks it.
+    /// Shows these choices instead of the menu while a long press holds it open.
     pub fn hold_items(mut self, items: impl IntoIterator<Item = MenuItem>) -> Self {
         self.hold_items.extend(items);
         self
@@ -298,17 +298,20 @@ impl RenderOnce for Picker {
                 .when_some(name.clone(), Menu::name)
                 .when_else(left, |menu| menu.left_0(), |menu| menu.right_0())
         };
-        let hold_menu = (!disabled && !hold_items.is_empty()).then(|| {
+        let hold_menu = (!hold_items.is_empty()).then(|| {
             place_menu(scrolling_menu(format!("{key}-hold-menu"), window, cx).items(hold_items))
         });
 
         let mut popover = Popover::new(key, group)
             .button(button)
             .selected(selected)
+            .disabled(disabled)
             .menu(place_menu(menu.items(items)))
             .when_some(hold_menu, Popover::hold_menu)
             .when(!sticky, Popover::commands)
-            .when_some(on_open, |popover, on_open| popover.on_open(on_open));
+            .when_some(on_open, |popover, on_open| {
+                popover.on_open(move |_, window, cx| on_open(&(), window, cx))
+            });
         *popover.style() = style;
         popover
     }

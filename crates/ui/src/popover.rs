@@ -1,108 +1,20 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Div, Entity, MouseButton, MouseUpEvent, Pixels, Point,
-    SharedString, StyleRefinement, Subscription, Task, Window, div,
+    AnyElement, App, ClickEvent, Div, MouseButton, SharedString, StyleRefinement, Window, div,
 };
 
 use crate::button::Button;
+use crate::long_press::{self, LongPress};
 use crate::menu::{Menu, Trigger};
 
-/// How long the button trigger has to stay pressed before the hold menu replaces its click.
-const HOLD_DELAY: Duration = Duration::from_millis(240);
-
-/// Runs when a click on the trigger opens the popover.
-pub(crate) type Open = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+/// Runs when a click or a long press on the trigger opens the popover.
+pub(crate) type Open = Rc<dyn Fn(&(), &mut Window, &mut App) + 'static>;
 /// Opens or closes the popover from a click on its trigger, shared by either kind of trigger.
 type Toggle = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
-
-/// Where a press on a trigger with a hold menu stands.
-enum HoldPhase {
-    Idle,
-    /// The button is down and the timer opens the hold menu unless it comes up first.
-    Waiting {
-        _timer: Task<()>,
-    },
-    /// The hold menu is open for the press that went down at this point.
-    Open(Point<Pixels>),
-    /// The window lost focus during the press, so the click its release ends in is ignored.
-    Cancelled,
-}
-
-/// The press on one popover's button trigger, kept across frames and cancelled when the window
-/// loses focus.
-struct Hold {
-    phase: HoldPhase,
-    group: Popovers,
-    key: &'static str,
-    _activation: Subscription,
-}
-
-impl Hold {
-    fn keyed(
-        key: &'static str,
-        group: &Popovers,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Entity<Self> {
-        let group = group.clone();
-        window.use_keyed_state(
-            SharedString::from(format!("{key}-hold")),
-            cx,
-            |window, cx| {
-                let activation =
-                    cx.observe_window_activation(window, |hold: &mut Self, window, cx| {
-                        if !window.is_window_active()
-                            && matches!(hold.phase, HoldPhase::Waiting { .. } | HoldPhase::Open(_))
-                        {
-                            hold.end(HoldPhase::Cancelled);
-                            cx.notify();
-                        }
-                    });
-                Self {
-                    phase: HoldPhase::Idle,
-                    group,
-                    key,
-                    _activation: activation,
-                }
-            },
-        )
-    }
-
-    /// Where the press that opened the hold menu went down, while that menu is open.
-    fn open_at(&self) -> Option<Point<Pixels>> {
-        match self.phase {
-            HoldPhase::Open(at) => Some(at),
-            _ => None,
-        }
-    }
-
-    /// Whether the hold menu opened by the press at `at` is still showing.
-    fn holds(&self, at: Point<Pixels>) -> bool {
-        self.open_at() == Some(at) && self.group.shows(self.key)
-    }
-
-    /// Whether `event` ends a hold rather than asking for the regular menu.
-    fn swallows(&self, event: &ClickEvent) -> bool {
-        match self.phase {
-            HoldPhase::Open(_) => true,
-            HoldPhase::Cancelled => matches!(event, ClickEvent::Mouse(_)),
-            HoldPhase::Idle | HoldPhase::Waiting { .. } => false,
-        }
-    }
-
-    /// Closes the hold menu if it is showing and moves on to `next`.
-    fn end(&mut self, next: HoldPhase) {
-        if matches!(self.phase, HoldPhase::Open(_)) && self.group.shows(self.key) {
-            self.group.close();
-        }
-        self.phase = next;
-    }
-}
 
 #[derive(Clone, Default)]
 pub struct Popovers {
@@ -143,6 +55,8 @@ impl Popovers {
     }
 }
 
+/// A trigger and the menu it opens. A click toggles the menu, and a long press opens it for a
+/// drag onto an item that picks it on release.
 #[derive(IntoElement)]
 pub struct Popover {
     base: Div,
@@ -154,8 +68,10 @@ pub struct Popover {
     /// What a screen reader calls the `face` trigger, which draws no text the reader can reach.
     name: Option<SharedString>,
     menu: Option<Menu>,
+    /// What a long press shows in place of `menu`.
     hold_menu: Option<Menu>,
     selected: bool,
+    disabled: bool,
     commands: bool,
     on_open: Option<Open>,
 }
@@ -172,6 +88,7 @@ impl Popover {
             menu: None,
             hold_menu: None,
             selected: false,
+            disabled: false,
             commands: false,
             on_open: None,
         }
@@ -200,7 +117,7 @@ impl Popover {
         self
     }
 
-    /// Shows an alternate menu during a long press on the button trigger.
+    /// Shows `menu` instead of the regular one while a long press holds the popover open.
     pub(crate) fn hold_menu(mut self, menu: Menu) -> Self {
         self.hold_menu = Some(menu);
         self
@@ -211,18 +128,21 @@ impl Popover {
         self
     }
 
+    /// Keeps a long press from opening the menu. A disabled button trigger already ignores clicks.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
     pub fn commands(mut self) -> Self {
         self.commands = true;
         self
     }
 
-    /// Runs `handler` when a click on the trigger opens the popover, not when it closes it, as
-    /// for reading afresh what the menu lists.
-    pub fn on_open(
-        mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_open = Some(Box::new(handler));
+    /// Runs `handler` when a click or a long press opens the popover, not when a click closes
+    /// it, as for reading afresh what the menu lists.
+    pub fn on_open(mut self, handler: impl Fn(&(), &mut Window, &mut App) + 'static) -> Self {
+        self.on_open = Some(Rc::new(handler));
         self
     }
 }
@@ -245,6 +165,7 @@ impl RenderOnce for Popover {
             menu,
             hold_menu,
             selected,
+            disabled,
             commands,
             on_open,
         } = self;
@@ -252,39 +173,35 @@ impl RenderOnce for Popover {
 
         let open = group.shows(key);
         let trigger = group.trigger(key);
-        let hold = hold_menu
-            .is_some()
-            .then(|| Hold::keyed(key, &group, window, cx));
-        // While a hold is open the hold menu takes the regular one's place.
-        let held_at = hold
-            .as_ref()
-            .and_then(|hold| Some((hold.read(cx).open_at()?, hold.downgrade())));
-        let menu = match (held_at, hold_menu) {
-            (Some((at, hold)), Some(hold_menu)) => Some(hold_menu.held_at(at, move |cx| {
-                hold.upgrade().is_some_and(|hold| hold.read(cx).holds(at))
-            })),
-            _ => menu,
+        let press =
+            (menu.is_some() && !disabled).then(|| LongPress::keyed(key, &group, window, cx));
+        let menu = match &press {
+            Some(press) => LongPress::menu(press, menu, hold_menu, cx),
+            None => menu,
         };
         let toggle: Toggle = {
             let group = group.clone();
-            let hold = hold.clone();
+            let press = press.clone();
+            let on_open = on_open.clone();
             Rc::new(move |event, window, cx| {
-                if hold
+                if press
                     .as_ref()
-                    .is_some_and(|hold| hold.read(cx).swallows(event))
+                    .is_some_and(|press| press.read(cx).swallows(event))
                 {
                     return;
                 }
                 group.toggle(key);
                 if let Some(on_open) = on_open.as_ref().filter(|_| group.shows(key)) {
-                    on_open(event, window, cx);
+                    on_open(&(), window, cx);
                 }
                 cx.refresh_windows();
             })
         };
+        let head = head(trigger.clone())
+            .when_some(press, |head, press| long_press::track(head, press, on_open));
         let head = match (face, button) {
             (Some(face), _) => Some(
-                head(trigger.clone()).max_w_full().child(
+                head.max_w_full().child(
                     div()
                         .id(key)
                         .role(gpui::accesskit::Role::Button)
@@ -298,7 +215,7 @@ impl RenderOnce for Popover {
                 ),
             ),
             (None, Some(button)) => Some(
-                head(trigger.clone()).when_some(hold, track_hold).child(
+                head.child(
                     button
                         .selected(selected || open)
                         .expanded(open)
@@ -328,47 +245,6 @@ impl RenderOnce for Popover {
         popover.style().refine(&overrides);
         popover
     }
-}
-
-/// Starts a hold when the left button goes down on `head` and ends it wherever the button comes
-/// up, which leaves a release over a row of the hold menu to that row.
-fn track_hold(head: Div, hold: Entity<Hold>) -> Div {
-    let pressed = hold.clone();
-    let release = move |event: &MouseUpEvent, window: &mut Window, cx: &mut App| {
-        if event.button != MouseButton::Left || matches!(hold.read(cx).phase, HoldPhase::Idle) {
-            return;
-        }
-        let hold = hold.clone();
-        // The row under the pointer and the trigger's click see this release before it ends.
-        window.defer(cx, move |_, cx| {
-            hold.update(cx, |hold, cx| {
-                hold.end(HoldPhase::Idle);
-                cx.notify();
-            });
-        });
-    };
-    head.capture_any_mouse_down(move |event, _, cx| {
-        if event.button != MouseButton::Left {
-            return;
-        }
-        let at = event.position;
-        let waiting = pressed.downgrade();
-        let timer = cx.spawn(async move |cx| {
-            cx.background_executor().timer(HOLD_DELAY).await;
-            waiting
-                .update(cx, |hold, cx| {
-                    hold.phase = HoldPhase::Open(at);
-                    hold.group.open(hold.key);
-                    cx.notify();
-                })
-                .ok();
-        });
-        pressed.update(cx, |hold, _| {
-            hold.phase = HoldPhase::Waiting { _timer: timer }
-        });
-    })
-    .capture_any_mouse_up(release.clone())
-    .on_mouse_up_out(MouseButton::Left, release)
 }
 
 fn head(trigger: Trigger) -> Div {

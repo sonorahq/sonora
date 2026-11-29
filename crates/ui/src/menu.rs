@@ -38,7 +38,7 @@ pub(crate) const TRIGGER_GAP: Pixels = px(4.);
 const PANEL_SLACK: Pixels = px(6.);
 /// How far the pointer has to travel from where the button went down before letting go of it over
 /// an item picks that item. A plain click never moves this far, so it only opens the menu.
-const HOLD_REACH: f64 = 8.;
+pub(crate) const HOLD_REACH: f64 = 8.;
 const SAFE_X: Pixels = px(6.);
 const SAFE_Y: Pixels = px(12.);
 const NEAR: usize = Near::InnerBar as usize + 1;
