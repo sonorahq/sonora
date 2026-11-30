@@ -11,6 +11,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Hold any menu button, drag onto an item and release to pick it in one gesture. Held, the account button lists every connected service and server to switch to.
 - Albums that span more than one disc show a heading over each disc, and each disc counts its songs from 1.
+- Sort songs, albums, playlists and artists by the # column.
 
 ### Changed
 
@@ -31,6 +32,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Rescanning local music or editing a song's tags no longer warns about every playlist song or favorite whose file you deleted.
 - A warning with a long list of problems stops after a few lines instead of running off the top of the window, and the full list goes to the log.
 - MP3 files with large cover art embedded in their tags play again instead of failing to load.
+- Resizing a column changes only the two columns beside the edge you drag, and Length keeps its width when the window resizes.
 
 ## [0.51.0] - 2026-11-28
 
