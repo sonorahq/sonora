@@ -3,7 +3,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, img};
+use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, img, px};
 use i18n::t;
 use state::{Channel, UpdateState};
 use ui::{ActiveTheme as _, Avatar, Button, Glowing as _, Switch, Text};
@@ -21,6 +21,23 @@ const APP_ICON: &str = "brand/sonora.svg";
 const AVATAR: f32 = 1.2;
 const LICENSE_URL: &str = "https://www.gnu.org/licenses/gpl-3.0.html";
 const SOURCE_URL: &str = "https://github.com/sonorahq/sonora";
+const CONTRIBUTORS_URL: &str = "https://github.com/sonorahq/sonora/graphs/contributors";
+/// How many people GitHub counts among the contributors besides the members shown, as of the
+/// last time someone counted. It leaves out bots.
+const OTHERS: usize = 96;
+/// The GitHub logins whose faces stand for the other contributors, the most active first.
+const FACES: [&str; 6] = [
+    "Tu2525",
+    "kevin9327",
+    "Artezon",
+    "atleugim",
+    "OneNoted",
+    "Brezinben",
+];
+/// How large a face in the stack of other contributors draws, as a share of a list thumbnail.
+const FACE: f32 = 0.6;
+/// How far each face in that stack tucks under the one before it, as a share of its size.
+const FACE_OVERLAP: f32 = 0.3;
 
 #[derive(Clone, Copy)]
 struct Member {
@@ -282,7 +299,8 @@ impl SettingsView {
 
     /// The people behind Sonora in one row beside the name of the list, each an avatar over
     /// their login that asks before opening their GitHub profile. Their roles are left to screen
-    /// readers, which hear them as each link's description.
+    /// readers, which hear them as each link's description. Everyone else who contributed is
+    /// counted under them.
     pub(super) fn team(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement {
         let theme = *cx.theme();
         let heading = group_label("settings-team".into(), t!("settings-team"), cx);
@@ -324,11 +342,61 @@ impl SettingsView {
             Some(heading.into_any_element()),
             true,
             false,
-            members,
+            div()
+                .flex()
+                .flex_col()
+                .gap_4()
+                .child(members)
+                .child(div().flex().justify_center().child(others(cx))),
             window,
             cx,
         )
     }
+}
+
+/// The faces of a few more contributors beside a count of everyone not on the team. The whole
+/// pill asks before opening the contributors graph on GitHub, and it turns square with square
+/// corners.
+fn others(cx: &Context<SettingsView>) -> impl IntoElement {
+    let theme = *cx.theme();
+    let caption = t!("settings-team-others", count = OTHERS);
+    let size = theme.metrics.thumb * FACE;
+
+    let faces = div()
+        .flex()
+        .children(FACES.into_iter().enumerate().map(move |(index, login)| {
+            div()
+                .when(index > 0, |face| face.ml(-size * FACE_OVERLAP))
+                .rounded_full()
+                .border_2()
+                .border_color(theme.background)
+                .child(Avatar::new(Some(format!("https://github.com/{login}.png"))).size(size))
+        }));
+
+    div()
+        .id("settings-team-others")
+        .role(gpui::accesskit::Role::Link)
+        .aria_label(caption.clone())
+        .flex()
+        .items_center()
+        .gap_3()
+        .px_3()
+        .py_1p5()
+        .when_else(
+            theme.radius == px(0.),
+            |pill| pill.rounded_none(),
+            |pill| pill.rounded_full(),
+        )
+        .cursor_pointer()
+        .on_click(|_, _, cx| Confirm::website(CONTRIBUTORS_URL, cx))
+        .child(faces)
+        .child(
+            div()
+                .text_color(theme.muted_foreground)
+                .text_size(theme.text(Text::Small))
+                .child(caption),
+        )
+        .glowed(theme.secondary_hover)
 }
 
 /// Notepad on Windows refuses a file that Sonora still writes to, so the button opens a copy.
