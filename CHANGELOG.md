@@ -29,6 +29,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The built-in themes are easier to read, and toast icons no longer wash out on Catppuccin Latte, Gruvbox Light, Rosé Pine Dawn and Solarized Light.
 - Deezer albums with more than 25 songs show every song instead of only the first 25.
 - Offline can be picked as the provider Sonora starts with.
+- On Ubuntu 24.04, Linux Mint 22 and other distributions with an older Flatpak, the Flatpak keeps running in the tray when its window closes, and media controls and keeping the screen awake work again.
 - Rescanning local music or editing a song's tags no longer warns about every playlist song or favorite whose file you deleted.
 - A warning with a long list of problems stops after a few lines instead of running off the top of the window, and the full list goes to the log.
 - MP3 files with large cover art embedded in their tags play again instead of failing to load.
