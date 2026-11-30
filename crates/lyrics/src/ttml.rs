@@ -78,21 +78,6 @@ fn lead<'a>(document: &'a Document<'a>, singers: &HashMap<&str, bool>) -> Option
     paragraphs(document)
         .filter_map(|paragraph| paragraph.attribute((META, "agent")))
         .find(|agent| sings(singers, agent))
-        .or_else(|| {
-            paragraphs(document)
-                .filter_map(|paragraph| paragraph.attribute((META, "agent")))
-                .find(|agent| {
-                    agent
-                        .strip_prefix('v')
-                        .or_else(|| agent.strip_prefix('V'))
-                        .is_some_and(|number| number == "1")
-                })
-        })
-        .or_else(|| {
-            paragraphs(document)
-                .filter_map(|paragraph| paragraph.attribute((META, "agent")))
-                .next()
-        })
 }
 
 fn line(paragraph: Node, lead: Option<&str>, singers: &HashMap<&str, bool>) -> Option<LyricsLine> {
@@ -126,14 +111,6 @@ fn voice(paragraph: Node, lead: Option<&str>, singers: &HashMap<&str, bool>) -> 
     let Some(agent) = paragraph.attribute((META, "agent")) else {
         return Voice::Lead;
     };
-    if let Some(number) = agent.strip_prefix('v').or_else(|| agent.strip_prefix('V')) {
-        if number.bytes().all(|letter| letter.is_ascii_digit()) {
-            return match number {
-                "1" => Voice::Lead,
-                _ => Voice::Counter,
-            };
-        }
-    }
     match sings(singers, agent) && Some(agent) != lead {
         true => Voice::Counter,
         false => Voice::Lead,
@@ -160,16 +137,6 @@ fn sung(parent: Node) -> (Vec<LyricsWord>, Vec<LyricsLane>) {
         match role(child) {
             Some(BACKGROUND) => lanes.extend(lane(child)),
             Some(role) if ASIDES.contains(&role) => {}
-            _ if child.has_attribute("begin")
-                && child
-                    .descendants()
-                    .skip(1)
-                    .any(|node| node.is_element() && node.has_attribute("begin")) =>
-            {
-                let (inner, mut nested) = sung(child);
-                words.extend(inner);
-                lanes.append(&mut nested);
-            }
             _ if child.has_attribute("begin") => words.extend(word(child)),
             _ => {
                 let (inner, mut nested) = sung(child);
@@ -200,7 +167,7 @@ fn word(span: Node) -> Option<LyricsWord> {
     let start = stamp(span, "begin")?;
     let end = stamp(span, "end").unwrap_or(start);
     let text: String = span
-        .descendants()
+        .children()
         .filter(Node::is_text)
         .filter_map(|node| node.text())
         .collect();

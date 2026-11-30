@@ -182,7 +182,6 @@ const SLICE_BLEED: f32 = 0.5;
 // what a lane row actually takes, plus the gaps between lanes
 const LANE_GAP_REM: f32 = 0.25;
 const LANE_SLACK: f32 = 0.25;
-const MIN_LANE_VISIBILITY: f32 = 0.95;
 
 /// A place in the sheet the pointer can be over: a verse, or the melody break
 /// above it. They share a line index, so they need telling apart.
@@ -1687,37 +1686,40 @@ impl Aside {
                         (_, _, true) => Some(("lane-out", self.departure, animations)),
                         _ => None,
                     };
-                    let room =
-                        (!line.secondary.is_empty()).then(|| match self.lane_rooms.get(&index) {
-                            Some(room) => *room,
-                            None => {
-                                let room = lanes_room(
-                                    &line.secondary,
-                                    romanization_scripts,
-                                    lane_size,
-                                    line_height,
-                                    wrap_width,
-                                    window,
-                                );
-                                self.lane_rooms.insert(index, room);
-                                room
-                            }
-                        });
+                    let room = fade.map(|_| match self.lane_rooms.get(&index) {
+                        Some(room) => *room,
+                        None => {
+                            let room = lanes_room(
+                                &line.secondary,
+                                romanization_scripts,
+                                lane_size,
+                                line_height,
+                                wrap_width,
+                                window,
+                            );
+                            self.lane_rooms.insert(index, room);
+                            room
+                        }
+                    });
                     // gpui wraps a lane by assuming each glyph sits right of the one before
                     // it, which right-to-left text breaks, so such a lane is measured here
-                    let lane_plans = line
-                        .secondary
-                        .iter()
-                        .map(|lane| {
-                            has_right_to_left(&lane.text)
-                                .then(|| {
-                                    let parts = lyrics_parts(&lane.text, lane.words.as_deref());
-                                    lyrics_wrap_rows(&parts, lane_size, wrap_width, window)
-                                })
-                                .flatten()
-                        })
-                        .collect::<Vec<_>>();
-                    let lanes = room.map(|room| {
+                    let lane_plans = match fade.is_some() {
+                        true => line
+                            .secondary
+                            .iter()
+                            .map(|lane| {
+                                has_right_to_left(&lane.text)
+                                    .then(|| {
+                                        let parts = lyrics_parts(&lane.text, lane.words.as_deref());
+                                        lyrics_wrap_rows(&parts, lane_size, wrap_width, window)
+                                    })
+                                    .flatten()
+                            })
+                            .collect::<Vec<_>>(),
+                        false => Vec::new(),
+                    };
+                    let lanes = fade.zip(room).map(|((tag, take, animated), room)| {
+                        let arriving = tag == "lane-in";
                         let group = div().flex().flex_col().gap_1().children(
                             line.secondary.iter().zip(&lane_plans).map(|(lane, plan)| {
                                 let sung_by_end = line
@@ -1734,28 +1736,22 @@ impl Aside {
                                 )
                             }),
                         );
-                        match fade {
-                            Some((tag, take, true)) => {
-                                let arriving = tag == "lane-in";
-                                group
-                                    .overflow_hidden()
-                                    .with_animation(
-                                        (tag, take as usize),
-                                        Animation::new(Motion::Base.span())
-                                            .with_easing(ease_in_out),
-                                        move |this, t| {
-                                            let progress = match arriving {
-                                                true => t,
-                                                false => 1. - t,
-                                            };
-                                            let shown = MIN_LANE_VISIBILITY
-                                                + (1. - MIN_LANE_VISIBILITY) * progress;
-                                            this.opacity(shown).max_h(room * shown)
-                                        },
-                                    )
-                                    .into_any_element()
-                            }
-                            _ => group.into_any_element(),
+                        match animated {
+                            true => group
+                                .overflow_hidden()
+                                .with_animation(
+                                    (tag, take as usize),
+                                    Animation::new(Motion::Base.span()).with_easing(ease_in_out),
+                                    move |this, t| {
+                                        let shown = match arriving {
+                                            true => t,
+                                            false => 1. - t,
+                                        };
+                                        this.opacity(shown).max_h(room * shown)
+                                    },
+                                )
+                                .into_any_element(),
+                            false => group.into_any_element(),
                         }
                     });
                     // The hover tint sits on the content rather than the row, so a one-row verse
@@ -3499,6 +3495,7 @@ fn secondary_lyrics_lane(
             (false, false, false) => quiet(theme).opacity(AHEAD),
         }
     };
+    // a lane only shows under the line being sung
     let tint = shade(true);
     let size = sung.lane;
     let karaoke_capable = sung.karaoke && lane.worded();
