@@ -738,7 +738,10 @@ impl Render for Scrollbar {
                 self.fade.follow(target, config, FADE_REST, window, cx)
             }
         };
-        let resting = IDLE + (RESTING - IDLE) * shown;
+        let resting = match self.passive {
+            true => RESTING * shown,
+            false => IDLE + (RESTING - IDLE) * shown,
+        };
 
         let jump = target.clone();
         let drag = target.clone();

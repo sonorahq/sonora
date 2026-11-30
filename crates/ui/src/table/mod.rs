@@ -2481,11 +2481,12 @@ impl<S: TableSource> Render for TableState<S> {
             false => pinned + head,
         };
         let column_menu = self.column_menu.map(|at| self.column_menu(at, cx));
-        let playing = self
+        let playing_slot = self
             .delegate
             .order
             .iter()
-            .position(|row| self.delegate.source.playing(*row, cx));
+            .position(|row| self.delegate.source.playing(*row, cx))
+            .map(|display| self.delegate.slot_of(display));
         let context_menu = self.context_menu.clone().and_then(|open| {
             let visible = self.delegate.visible();
             self.delegate
@@ -2503,11 +2504,11 @@ impl<S: TableSource> Render for TableState<S> {
             .when_some(self.bar.clone(), |this, bar| {
                 let scroll = bar.read(cx).scroll().clone();
                 this.on_children_prepainted(move |bounds, _, cx| {
-                    let position = playing.and_then(|display| {
+                    let position = playing_slot.and_then(|slot| {
                         bounds.first().map(|bounds| {
                             let top =
                                 bounds.top() - masked - scroll.bounds().top() - scroll.offset().y;
-                            top + head + row * (display as f32 + 0.5)
+                            top + head + row * (slot as f32 + 0.5)
                         })
                     });
                     bar.update(cx, |bar, cx| bar.set_table_marker(position, cx));
