@@ -30,6 +30,7 @@ actions!(
         SeekForward,
         ToggleShuffle,
         ToggleRepeat,
+        CycleRepeat,
         NavigateBack,
         NavigateForward,
         OpenFilter,
@@ -40,6 +41,8 @@ actions!(
         ToggleLyrics,
         TogglePowerbar,
         PowerbarDetails,
+        PowerbarQueue,
+        SearchQueue,
         ShowMembers,
         CloseWindow,
         MinimizeWindow,
@@ -64,6 +67,9 @@ pub const WORKSPACE_CONTEXT: &str = "Workspace";
 pub const COVER_VIEWER_CONTEXT: &str = "CoverViewer";
 pub const SEARCH_CONTEXT: &str = "Search";
 pub const POWERBAR_CONTEXT: &str = "Powerbar";
+/// The context of an open list of checkboxes, where Space ticks the row under the cursor and
+/// Enter keeps what is ticked.
+pub const CHECKLIST_CONTEXT: &str = "Checklist";
 
 /// Every key binding, in precedence order: GPUI prefers the deepest matching context and,
 /// within one, the binding registered last, so the macOS set at the end overrides the shared one.
@@ -118,8 +124,10 @@ fn shared() -> Vec<KeyBinding> {
         KeyBinding::new("left", SelectLeft, Some(&results)),
         KeyBinding::new("right", SelectRight, Some(&results)),
         KeyBinding::new("enter", Activate, Some(&results)),
+        KeyBinding::new("shift-enter", SearchQueue, Some(&results)),
         KeyBinding::new("escape", Deselect, Some(&results)),
         KeyBinding::new("enter", Submit, Some(&typing)),
+        KeyBinding::new("shift-enter", SearchQueue, Some(&typing)),
         KeyBinding::new("down", SelectNext, menu),
         KeyBinding::new("up", SelectPrevious, menu),
         KeyBinding::new("tab", SelectNext, menu),
@@ -130,6 +138,7 @@ fn shared() -> Vec<KeyBinding> {
         KeyBinding::new("down", SelectNext, Some(POWERBAR_CONTEXT)),
         KeyBinding::new("up", SelectPrevious, Some(POWERBAR_CONTEXT)),
         KeyBinding::new("enter", Submit, Some(POWERBAR_CONTEXT)),
+        KeyBinding::new("shift-enter", PowerbarQueue, Some(POWERBAR_CONTEXT)),
         KeyBinding::new("ctrl-enter", PowerbarDetails, Some(POWERBAR_CONTEXT)),
         KeyBinding::new("cmd-enter", PowerbarDetails, Some(POWERBAR_CONTEXT)),
         KeyBinding::new("cmd-z", Undo, Some(&away_from_text)),
@@ -173,6 +182,8 @@ fn shared() -> Vec<KeyBinding> {
         KeyBinding::new("escape", Dismiss, form),
         KeyBinding::new("tab", NextField, form),
         KeyBinding::new("shift-tab", PreviousField, form),
+        KeyBinding::new("space", Activate, Some(CHECKLIST_CONTEXT)),
+        KeyBinding::new("enter", Submit, Some(CHECKLIST_CONTEXT)),
         KeyBinding::new("+", ZoomIn, Some(COVER_VIEWER_CONTEXT)),
         KeyBinding::new("=", ZoomIn, Some(COVER_VIEWER_CONTEXT)),
         KeyBinding::new("-", ZoomOut, Some(COVER_VIEWER_CONTEXT)),

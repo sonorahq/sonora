@@ -57,6 +57,8 @@ pub struct Details {
     pub loudness: Option<Loudness>,
     /// Where the file is served from, on the server.
     pub part: Option<String>,
+    /// The artist and title, which a plain download's file is named after.
+    pub label: Option<String>,
 }
 
 #[derive(Clone)]
@@ -69,6 +71,9 @@ struct Inner {
     /// Talks to plex.tv, which can take longer to connect to than a server on the same network.
     tv: reqwest::Client,
     client_id: String,
+    /// The slug of the account this client signs in as, which names the file a new address
+    /// is kept in.
+    slug: &'static str,
     stored: Credentials,
     /// The address of the server that last answered. It moves when the server does.
     uri: RwLock<String>,
@@ -79,7 +84,7 @@ struct Inner {
 }
 
 impl PlexClient {
-    pub fn new(stored: Credentials, client_id: String) -> Result<Self> {
+    pub fn new(stored: Credentials, client_id: String, slug: &'static str) -> Result<Self> {
         let http = reqwest::Client::builder()
             .connect_timeout(CONNECT)
             .read_timeout(STALL)
@@ -95,6 +100,7 @@ impl PlexClient {
                 http,
                 tv,
                 client_id,
+                slug,
                 uri: RwLock::new(stored.server.uri.clone()),
                 stored,
                 revoked: AtomicBool::new(false),
@@ -145,12 +151,12 @@ impl PlexClient {
         )
         .await?;
         log::info!("plex: reached {} at {uri}", stored.server.name);
-        if let Some(mut remembered) = auth::load()
+        if let Some(mut remembered) = auth::load(self.inner.slug)
             && remembered.server.id == stored.server.id
             && remembered.server.uri != uri
         {
             remembered.server.uri = uri.clone();
-            if let Err(error) = auth::store(&remembered) {
+            if let Err(error) = auth::store(self.inner.slug, &remembered) {
                 log::warn!("plex: cannot keep the new address: {error:#}");
             }
         }
@@ -1432,19 +1438,30 @@ impl MusicApi for PlexClient {
     }
 }
 
-/// The length, loudness and file of a track, from what the server says about it.
+/// The length, loudness, file and label of a track, from what the server says about it.
 fn details_of(item: &Item) -> Details {
     let part = item.media.iter().flat_map(|media| &media.part).next();
     let audio = part
         .into_iter()
         .flat_map(|part| &part.stream)
         .find(|stream| stream.stream_type == Some(AUDIO_STREAM));
+    let artist = item
+        .original_title
+        .as_deref()
+        .or(item.grandparent_title.as_deref())
+        .map(str::trim)
+        .filter(|artist| !artist.is_empty());
+    let label = match artist {
+        Some(artist) => format!("{artist} - {}", item.title.trim()),
+        None => item.title.trim().to_owned(),
+    };
     Details {
         duration: item.duration.map(Duration::from_millis),
         loudness: audio.and_then(loudness_of),
         part: part
             .map(|part| part.key.clone())
             .filter(|key| !key.is_empty()),
+        label: Some(label),
     }
 }
 

@@ -8,9 +8,9 @@ use std::ops::Range;
 use gpui::prelude::*;
 use gpui::{
     AbsoluteLength, AnyElement, App, Context, Corners, Div, DragMoveEvent, Empty, Entity,
-    EventEmitter, FocusHandle, Focusable, Global, Interactivity, MouseButton, MouseDownEvent,
-    MouseUpEvent, Pixels, Point, ScrollHandle, SharedString, Stateful, StyleRefinement, TextAlign,
-    Window, actions, div, point, px, rems, svg,
+    EventEmitter, FocusHandle, Focusable, FontWeight, Global, Interactivity, MouseButton,
+    MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollHandle, SharedString, Stateful,
+    StyleRefinement, TextAlign, Window, actions, div, point, px, rems, svg,
 };
 
 use i18n::t;
@@ -72,6 +72,9 @@ pub const ROW_GROUP: &str = "table-row";
 pub const STACKED_LEADING: f32 = 1.1;
 /// The rule under a row, which its own height includes.
 const ROW_RULE: Pixels = px(1.);
+/// The share of its slot a section heading leaves empty above itself, so it sits against the
+/// rows it heads rather than reading as one more row.
+const HEADING_LIFT: f32 = 0.35;
 /// The list a row dragged within its own table names, so a drop on another row can tell it
 /// from a pin dragged in from elsewhere.
 const ROWS: &str = "table-rows";
@@ -99,6 +102,12 @@ pub struct Cell<F> {
     pub row: usize,
     /// The folded column this cell draws on a second line under its own value.
     pub carries: Option<F>,
+    /// Whether the row folds a column under its title, so a text column can step down a size and
+    /// let the title lead.
+    pub stacked: bool,
+    /// Whether section headings stand over the rows, so a cell can leave out what its heading
+    /// already says.
+    pub sectioned: bool,
 }
 
 impl<F> Cell<F> {
@@ -191,6 +200,22 @@ pub trait TableSource: 'static {
         None
     }
 
+    /// The section source `row` belongs to, such as the disc an album track sits on. A table
+    /// shown in the source's own order draws a heading over the first row of every section.
+    fn section(&self, _row: usize, _cx: &App) -> Option<u32> {
+        None
+    }
+
+    /// The text of the heading over `section`, read every frame the heading is in view.
+    fn heading(&self, _section: u32, _cx: &App) -> SharedString {
+        SharedString::default()
+    }
+
+    /// The icon drawn in the first column of every heading row.
+    fn heading_icon(&self) -> Option<&'static str> {
+        None
+    }
+
     fn compare(&self, _field: Self::Field, a: usize, b: usize, _cx: &App) -> Ordering {
         a.cmp(&b)
     }
@@ -245,6 +270,23 @@ fn frame(width: Pixels, align: TextAlign) -> Div {
         .text_align(align)
 }
 
+/// A heading over the first displayed row of a section. It takes a row's height, so the
+/// table lays rows and headings out as one run of equal slots.
+struct Heading {
+    /// The displayed row the heading stands over.
+    display: usize,
+    /// The slot the heading takes, which is its row's place plus the headings above it.
+    slot: usize,
+    section: u32,
+}
+
+/// What one slot of the table holds.
+enum Slot {
+    /// The heading at this index of the delegate's headings.
+    Heading(usize),
+    Row(usize),
+}
+
 pub struct TableDelegate<S: TableSource> {
     source: S,
     columns: Vec<Resolved<S::Field>>,
@@ -258,6 +300,9 @@ pub struct TableDelegate<S: TableSource> {
     sort: Option<(S::Field, Sort)>,
     query: String,
     order: Vec<usize>,
+    /// The headings drawn between the rows, in display order. Only the source's own order has
+    /// any, since sorting scatters a section across the table.
+    headings: Vec<Heading>,
     /// The most rows the table shows, counted after sorting so a shorter list is the head of
     /// the longer one in the same order.
     limit: Option<usize>,
@@ -290,6 +335,7 @@ impl<S: TableSource> TableDelegate<S> {
             sort: None,
             query: String::new(),
             order: Vec::new(),
+            headings: Vec::new(),
             limit: None,
             revision: 0,
             locked: None,
@@ -447,6 +493,34 @@ impl<S: TableSource> TableDelegate<S> {
     pub fn group(&self, display: usize, cx: &App) -> Option<SharedString> {
         let (field, _) = self.sort?;
         self.source.group(field, self.row(display), cx)
+    }
+
+    /// How many slots the rows and the headings between them take together.
+    fn slots(&self) -> usize {
+        self.order.len() + self.headings.len()
+    }
+
+    /// The slot displayed row `display` sits in, below every heading over it or an earlier row.
+    fn slot_of(&self, display: usize) -> usize {
+        display
+            + self
+                .headings
+                .partition_point(|heading| heading.display <= display)
+    }
+
+    /// The displayed row at or right after `slot`, so a run of slots maps onto the rows in it.
+    fn display_at(&self, slot: usize) -> usize {
+        slot - self.headings.partition_point(|heading| heading.slot < slot)
+    }
+
+    fn at_slot(&self, slot: usize) -> Slot {
+        let above = self
+            .headings
+            .partition_point(|heading| heading.slot <= slot);
+        match above.checked_sub(1) {
+            Some(ix) if self.headings[ix].slot == slot => Slot::Heading(ix),
+            _ => Slot::Row(slot - above),
+        }
     }
 
     pub fn row_count(&self) -> usize {
@@ -642,6 +716,10 @@ impl<S: TableSource> TableDelegate<S> {
         }
 
         self.order = order;
+        self.headings = match self.sort {
+            Some(_) => Vec::new(),
+            None => headings(&self.source, &self.order, cx),
+        };
         self.revision = self.revision.wrapping_add(1);
         self.prune_selection();
     }
@@ -1034,7 +1112,7 @@ impl<S: TableSource> TableState<S> {
         let metrics = cx.theme().metrics;
         let row = snapped(self.delegate.row_height(metrics), window);
         let head = snapped(metrics.header, window);
-        let top = head + row * display as f32;
+        let top = head + row * self.delegate.slot_of(display) as f32;
         let above = self.viewport.top + head;
         let below = self.viewport.top + self.viewport.height - self.viewport.covered;
 
@@ -1105,9 +1183,9 @@ impl<S: TableSource> TableState<S> {
                                 let reach = inner.min(text)
                                     * SKELETON_REACH[(display + ix) % SKELETON_REACH.len()];
                                 let skeleton = match (column.spec.width, column.carries) {
-                                    (Width::Thumb, _) => {
-                                        Skeleton::new().size(theme.metrics.thumb).into_any_element()
-                                    }
+                                    (Width::Thumb, _) => Skeleton::new()
+                                        .size(theme.metrics.table_thumb)
+                                        .into_any_element(),
                                     (_, Some(_)) => stacked_skeleton(reach, cx),
                                     _ => Skeleton::new().w(reach).h(bar).into_any_element(),
                                 };
@@ -1164,7 +1242,6 @@ impl<S: TableSource> TableState<S> {
 
         let key = column.spec.key;
         self.delegate.cycle(key, cx);
-        self.delegate.rebuild(cx);
         cx.emit(TableEvent::SortChanged);
         cx.notify();
     }
@@ -1329,7 +1406,7 @@ impl<S: TableSource> TableState<S> {
             .when_else(
                 blurring(cx),
                 // The menu material is nearly opaque, so a see-through window takes the
-                // player bar's thin fill instead and the head stays as clear as the page.
+                // player bar's surface instead and the head stays as clear as the page.
                 |this| match theme.transparent {
                     true => bar_surface(this, cx),
                     false => popover_surface(this, cx),
@@ -1475,7 +1552,8 @@ impl<S: TableSource> TableState<S> {
         let theme = *cx.theme();
         let count = self.delegate.order.len();
         let first = self.viewport.first(head, row_height);
-        let last = (first + self.viewport.rows(row_height)).min(count);
+        let last = (first + self.viewport.rows(row_height)).min(self.delegate.slots());
+        let sectioned = !self.delegate.headings.is_empty();
         let bottom = self.corners.bottom_left.max(self.corners.bottom_right);
         let marked = &self.delegate.marked;
         // Focus stays on the table while the arrow keys walk its rows, so the row they reached
@@ -1487,7 +1565,11 @@ impl<S: TableSource> TableState<S> {
             .filter(|_| moves == RowMoves::On && cx.has_active_drag());
 
         let mut rows: Vec<AnyElement> = (first..last)
-            .map(|display| {
+            .map(|slot| {
+                let display = match self.delegate.at_slot(slot) {
+                    Slot::Row(display) => display,
+                    Slot::Heading(ix) => return self.heading(ix, slot, head, row_height, cx),
+                };
                 let row = self.delegate.row(display);
                 let tail = display + 1 == count;
                 let ruled = !tail || bottom == Pixels::ZERO;
@@ -1499,6 +1581,7 @@ impl<S: TableSource> TableState<S> {
                 };
                 let selected = marked.contains(&row);
                 let playing = self.delegate.source.playing(row, cx);
+                let stacked = self.delegate.stacked();
                 let cells: Vec<AnyElement> = (0..self.delegate.columns.len())
                     .map(|ix| {
                         let column = &self.delegate.columns[ix];
@@ -1510,6 +1593,8 @@ impl<S: TableSource> TableState<S> {
                             display,
                             row,
                             carries: column.carries.map(|spec| spec.field),
+                            stacked,
+                            sectioned,
                         };
                         self.delegate.source.cell(cell, cx)
                     })
@@ -1528,7 +1613,7 @@ impl<S: TableSource> TableState<S> {
                     .aria_size_of_set(count)
                     .group(ROW_GROUP)
                     .absolute()
-                    .top(head + row_height * display as f32)
+                    .top(head + row_height * slot as f32)
                     .left_0()
                     .w_full()
                     .flex()
@@ -1618,10 +1703,89 @@ impl<S: TableSource> TableState<S> {
             })
             .collect();
         rows.push(
-            self.upcoming(first..last, row_height, cx)
-                .into_any_element(),
+            self.upcoming(
+                self.delegate.display_at(first)..self.delegate.display_at(last),
+                row_height,
+                cx,
+            )
+            .into_any_element(),
         );
         rows
+    }
+
+    /// The heading at index `ix` of the delegate's headings, laid in `slot` like a row and
+    /// announced to screen readers as a heading. When the first column is an anchored one such
+    /// as the row number, the source's heading icon sits in it and the text lines up with the
+    /// next column. Otherwise the icon leads the text.
+    fn heading(
+        &self,
+        ix: usize,
+        slot: usize,
+        head: Pixels,
+        row_height: Pixels,
+        cx: &App,
+    ) -> AnyElement {
+        let theme = cx.theme();
+        let section = self.delegate.headings[ix].section;
+        let label = self.delegate.source.heading(section, cx);
+        let glyph = self.delegate.source.heading_icon().map(|icon| {
+            svg()
+                .path(icons::path(icon))
+                .flex_none()
+                .size(theme.text(Text::Body))
+                .text_color(theme.muted_foreground)
+        });
+        let lead = self
+            .delegate
+            .columns
+            .first()
+            .filter(|column| column.spec.anchored && self.delegate.columns.len() > 1)
+            .map(|column| (column.width, column.spec.align));
+        let (lead_glyph, inline_glyph) = match lead {
+            Some(_) => (glyph, None),
+            None => (None, glyph),
+        };
+        div()
+            .id(("heading", ix))
+            .role(gpui::accesskit::Role::Heading)
+            .aria_label(label.clone())
+            .absolute()
+            .top(head + row_height * slot as f32)
+            .left_0()
+            .w_full()
+            .h(row_height)
+            .flex()
+            .items_center()
+            .pt(row_height * HEADING_LIFT)
+            .text_size(theme.text(Text::Body))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(theme.muted_foreground)
+            .when_some(lead, |this, (width, align)| {
+                this.child(
+                    div()
+                        .w(width)
+                        .flex_none()
+                        .px(PADDING)
+                        .flex()
+                        .map(|this| match align {
+                            TextAlign::Right => this.justify_end(),
+                            TextAlign::Center => this.justify_center(),
+                            _ => this,
+                        })
+                        .children(lead_glyph),
+                )
+            })
+            .child(
+                div()
+                    .min_w_0()
+                    .px(PADDING)
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .children(inline_glyph)
+                    .child(div().min_w_0().truncate().child(label)),
+            )
+            .into_any_element()
     }
 
     /// The thumbnail cells of the rows within `PREFETCH_REACH` of the drawn ones, laid out
@@ -1649,6 +1813,8 @@ impl<S: TableSource> TableState<S> {
                     display,
                     row,
                     carries: None,
+                    stacked: false,
+                    sectioned: false,
                 };
                 cells.push(self.delegate.source.cell(cell, cx));
             }
@@ -1763,6 +1929,25 @@ fn sort_icon(direction: Option<Sort>) -> &'static str {
     }
 }
 
+/// The headings of rows shown in `order`: one over every row whose section differs from the
+/// row above it, and none over a row outside any section.
+fn headings<S: TableSource>(source: &S, order: &[usize], cx: &App) -> Vec<Heading> {
+    let mut headings = Vec::new();
+    let mut last = None;
+    for (display, &row) in order.iter().enumerate() {
+        let section = source.section(row, cx);
+        if let Some(section) = section.filter(|_| section != last) {
+            headings.push(Heading {
+                display,
+                slot: display + headings.len(),
+                section,
+            });
+        }
+        last = section;
+    }
+    headings
+}
+
 impl<S: TableSource> Render for TableState<S> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.delegate.measure(window, cx);
@@ -1771,7 +1956,7 @@ impl<S: TableSource> Render for TableState<S> {
         let row = snapped(self.delegate.row_height(metrics), window);
         let head = snapped(metrics.header, window);
         let placeholders = self.placeholders(row, cx);
-        let height = self.height(head, row, self.delegate.row_count().max(placeholders));
+        let height = self.height(head, row, self.delegate.slots().max(placeholders));
         let pinned = snapped(self.viewport.top.clamp(Pixels::ZERO, height - head), window);
         // The head takes the page's corners only once it sticks to the top of the viewport,
         // since anywhere lower it sits square in the middle of the page.

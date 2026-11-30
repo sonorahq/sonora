@@ -15,6 +15,7 @@ menu-remove-tracks-from-history = { $count ->
 menu-download = Tải xuống
 menu-remove-download = Xóa bản tải xuống
 menu-downloading = Đang tải xuống. Nhấp để dừng
+menu-start-radio = Bắt đầu radio
 menu-go-to-album = Chuyển đến album
 menu-go-to-artist = Chuyển đến nghệ sĩ
 menu-go-to-playlist = Chuyển đến danh sách phát
@@ -53,9 +54,52 @@ menu-add-to-playlist = { $count ->
    *[other] Thêm { $count } bài hát vào danh sách phát
 }
 
+# smart rules
+smart-rules-create-title = Danh sách phát thông minh mới
+smart-rules-edit-title = Quy tắc thông minh
+smart-rules-loading = Đang đọc quy tắc từ máy chủ…
+smart-rules-saving = Đang lưu…
+smart-rules-failed-title = Không đọc được quy tắc
+smart-rules-match-all = Khớp tất cả
+smart-rules-match-any = Khớp bất kỳ
+smart-rules-match-toggle = Khớp tất cả các quy tắc này, hoặc bất kỳ quy tắc nào
+smart-rules-of-following = các điều kiện sau
+smart-rules-add-condition = Thêm điều kiện
+smart-rules-add-group = Thêm nhóm
+smart-rules-remove-group = Xóa nhóm này
+smart-rules-remove-condition = Xóa quy tắc này
+smart-rules-empty-group = Chưa có quy tắc nào
+smart-rules-field = Trường
+smart-rules-operator = Toán tử
+smart-rules-value-placeholder = Giá trị
+smart-rules-range-and = và
+smart-rules-true = Có
+smart-rules-false = Không
+smart-rules-unknown-note = Giữ nguyên như máy chủ đã gửi
+smart-rules-synced-title = Danh sách phát này đồng bộ từ một tệp
+smart-rules-synced-message = Lần quét tiếp theo có thể ghi đè thay đổi bạn thực hiện ở đây.
+smart-rules-sort-label = Sắp xếp theo
+smart-rules-sort-placeholder = title, dateloved, random…
+smart-rules-order-none = Không có chiều
+smart-rules-order-asc = Tăng dần
+smart-rules-order-desc = Giảm dần
+smart-rules-order-toggle = Chiều sắp xếp
+smart-rules-limit-label = Giới hạn
+smart-rules-limit-placeholder = Tất cả kết quả khớp
+smart-rules-problem-empty-group = Nhóm không có quy tắc nào
+smart-rules-problem-missing-field = Điều kiện chưa chọn trường
+smart-rules-problem-range = Khoảng giá trị cần có cận dưới và cận trên
+smart-rules-problem-days = Số ngày phải là một con số
+smart-rules-problem-playlist = Quy tắc danh sách phát cần chọn một danh sách phát
+smart-rules-problem-truth = Quy tắc cần một giá trị đúng hoặc sai
+smart-rules-problem-compared = Giá trị không phù hợp với quy tắc
+smart-rules-problem-boolean = Trường đúng/sai cần một giá trị đúng hoặc sai
+smart-rules-problem-bad-order = Thứ tự phải là asc hoặc desc
+
 # playlist editor
 playlist-name-placeholder = Tên danh sách phát
 playlist-create-title = Tạo danh sách phát
+playlist-create-shelf = Lưu vào
 playlist-edit-title = Sửa danh sách phát
 playlist-cover-choose = Chọn ảnh
 playlist-cover-remove = Xóa ảnh bìa
@@ -79,7 +123,10 @@ cover-zoom-fit = Vừa với cửa sổ
 
 # confirm
 confirm-delete-track-files-title = Xóa tệp bài hát?
-confirm-delete-track-files = Các tệp sẽ bị xóa vĩnh viễn khỏi ổ đĩa. Không thể hoàn tác thao tác này.
+confirm-delete-track-files = { $count ->
+    [1] Tệp sẽ bị xóa vĩnh viễn khỏi ổ đĩa. Không thể hoàn tác thao tác này.
+   *[other] { $count } tệp sẽ bị xóa vĩnh viễn khỏi ổ đĩa. Không thể hoàn tác thao tác này.
+    }
 confirm-uninstall-widevine-title = Gỡ cài đặt mô-đun Widevine?
 confirm-uninstall-widevine = Sonora sẽ xóa bản đã tải từ Google. Bài hát Apple Music sẽ không phát được cho đến khi tải lại mô-đun.
 confirm-remove-soloist-title = Gỡ bỏ Soloist?
@@ -87,3 +134,6 @@ confirm-remove-soloist = Sonora sẽ xóa chương trình Soloist, khóa API và
 confirm-remove-downloads-title = Xóa tất cả bản tải xuống?
 confirm-remove-downloads = Mọi bài hát bạn đã tải xuống từ mọi dịch vụ sẽ bị xóa khỏi máy tính này. Chúng sẽ được phát trực tuyến lại cho đến khi bạn tải xuống lần nữa.
 confirm-delete-named = Xóa “{ $name }”? Không thể hoàn tác thao tác này.
+confirm-open-website-title = Mở trang web?
+confirm-open-website = { $url } sẽ được mở trong trình duyệt.
+confirm-continue = Tiếp tục

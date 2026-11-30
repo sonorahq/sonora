@@ -35,7 +35,7 @@ pub use models::{
     Contributor, CoverSize, Credit, Found, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed,
     ImportedPlaylist, Lyrics, LyricsHit, LyricsLane, LyricsLine, LyricsQuery, LyricsWord,
     PinOutcome, PinTarget, PinTargetKind, Playlist, PlaylistDetail, ReleaseType, RomanizedText,
-    SavedArtist, ScanReport, Track, TrackKey, TrackTags, UserDetail, UserProfile, Voice,
+    SavedArtist, ScanDepth, ScanReport, Track, TrackKey, TrackTags, UserDetail, UserProfile, Voice,
     WritingSystem,
 };
 pub use redact::redact;
@@ -262,8 +262,9 @@ pub trait MusicApi: Send + Sync {
     }
 
     /// Tells the provider a track has started playing, so the play counts on the provider's
-    /// own side. A provider that keeps no history keeps the default and makes no request.
-    async fn report_play(&self, _track_id: &str) -> Result<()> {
+    /// own side. `playlist_id` names the playlist it came from, when there is one. A provider
+    /// that keeps no history keeps the default and makes no request.
+    async fn report_play(&self, _track_id: &str, _playlist_id: Option<&str>) -> Result<()> {
         Ok(())
     }
 
@@ -759,9 +760,6 @@ pub enum Normalisation {
     Off,
     /// A fixed gain in decibels, zero when nothing says how loud the track is.
     Gain(f32),
-    /// Spotify's players, librespot and Soloist, normalise inside themselves with a limiter, so
-    /// the gain is not known and changes with the music.
-    Limited,
 }
 
 /// What a server that converts audio on request is asked to send. Only Subsonic honours it, and
@@ -1368,35 +1366,58 @@ pub struct Library {
     pub name: Option<String>,
 }
 
+/// The libraries a self-hosted server offers an account.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Libraries {
+    pub all: Vec<Library>,
+    /// Whether the server reads several of them together, so an account can be limited to more
+    /// than one. A server that cannot reads only the first library a request names.
+    pub several: bool,
+}
+
 #[async_trait]
 pub trait MusicProvider: Send + Sync {
     fn name(&self) -> &'static str;
+    /// The slug this account goes by in settings, caches and downloads. A provider's further
+    /// accounts carry a suffix that [`credentials::kind`] strips.
     fn slug(&self) -> &'static str;
 
-    /// Whether a stored account can be limited to one library of its server. Only such a
+    /// Whether the user can keep more than one account of this provider, one per server, and
+    /// switch between them.
+    fn keeps_several(&self) -> bool {
+        false
+    }
+    /// An empty account slot of the same provider under a slug no account uses yet, for adding
+    /// another server. Only a provider that keeps several accounts makes one.
+    fn spare(&self) -> Option<Arc<dyn MusicProvider>> {
+        None
+    }
+    /// The further accounts of this provider that have a sign-in kept on disk, each as a provider
+    /// of its own, oldest first. Only the provider's first account answers.
+    fn siblings(&self) -> Vec<Arc<dyn MusicProvider>> {
+        Vec::new()
+    }
+
+    /// Whether a stored account can be limited to some libraries of its server. Only such a
     /// provider answers the other library calls.
     fn has_libraries(&self) -> bool {
         false
     }
-    /// The library the stored account is limited to, or `None` when it reads the whole server.
-    /// It reads what is stored and asks the server nothing.
-    fn library(&self) -> Option<Library> {
-        None
+    /// The libraries the stored account is limited to, empty when it reads the whole server. It
+    /// reads what is stored and asks the server nothing.
+    fn chosen_libraries(&self) -> Vec<Library> {
+        Vec::new()
     }
-    /// Every library the stored account's server offers.
-    async fn libraries(&self) -> Result<Vec<Library>> {
+    /// Every library the stored account's server offers, and whether it reads several at once.
+    async fn libraries(&self) -> Result<Libraries> {
         anyhow::bail!("this provider has no libraries")
     }
-    /// Keeps the library the stored account reads, or the whole server with `None`. It only
-    /// stores the choice, so a live session applies it once it is rebuilt.
-    fn choose_library(&self, _library: Option<Library>) -> Result<()> {
+    /// Keeps the libraries the stored account reads, or the whole server when `libraries` is
+    /// empty. It only stores the choice, so a live session applies it once it is rebuilt.
+    fn choose_libraries(&self, _libraries: Vec<Library>) -> Result<()> {
         anyhow::bail!("this provider has no libraries")
     }
 
-    /// Forgets whatever the provider remembers about its last scan, so the next one reads
-    /// everything again. Only a provider that scans files has anything to forget, and only a
-    /// rescan the user asked for should ask it to.
-    fn forget_scan(&self) {}
     /// A factory for the provider's playback engine that can work without sign-in and scan,
     /// so playback can start before the library has loaded. Only for a provider whose tracks
     /// are files.
@@ -1414,6 +1435,12 @@ pub trait MusicProvider: Send + Sync {
     /// can tell the two apart. A provider without an anonymous sign-in never says yes.
     fn stored_guest(&self) -> bool {
         false
+    }
+    /// A short name that tells this account apart from the provider's other accounts without
+    /// giving away where its server is: the server's own name, or the username where the server
+    /// has none. `None` while nothing is stored.
+    fn account_name(&self) -> Option<String> {
+        None
     }
     fn location(&self) -> Option<String> {
         None
@@ -1467,16 +1494,14 @@ pub trait MusicProvider: Send + Sync {
         None
     }
     async fn restore(&self) -> Result<Option<ProviderSession>>;
-    /// Scans local folders under a reservation made before the worker was scheduled.
+    /// Scans local folders under a reservation made before the worker was scheduled. `depth`
+    /// says how much of the last scan to trust, and only a provider that scans files reads it.
     async fn scan(
         &self,
         paths: Vec<PathBuf>,
         _ticket: progress::Ticket,
-        thorough: bool,
+        _depth: ScanDepth,
     ) -> Result<ProviderSession> {
-        if thorough {
-            self.forget_scan();
-        }
         let (_sender, receiver) = tokio::sync::mpsc::unbounded_channel();
         self.sign_in(SignIn::Path(paths), Arc::new(|_| {}), receiver)
             .await

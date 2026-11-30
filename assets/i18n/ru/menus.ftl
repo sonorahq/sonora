@@ -19,8 +19,10 @@ menu-remove-tracks-from-history = { $count ->
 menu-download = Скачать
 menu-remove-download = Удалить загрузку
 menu-downloading = Скачивается. Щёлкните для остановки
+menu-start-radio = Запустить радио
 menu-go-to-album = Перейти к альбому
 menu-go-to-artist = Перейти к исполнителю
+menu-go-to-playlist = Перейти к плейлисту
 menu-view-details = Подробнее
 menu-copy-link = Копировать ссылку
 menu-select-all = Выделить всё
@@ -64,6 +66,48 @@ menu-add-to-playlist = { $count ->
    *[other] Добавить { $count } треков в плейлист
 }
 
+# smart rules
+smart-rules-create-title = Новый умный плейлист
+smart-rules-edit-title = Умные правила
+smart-rules-loading = Читаем правила с сервера…
+smart-rules-saving = Сохранение…
+smart-rules-failed-title = Не удалось прочитать правила
+smart-rules-match-all = Все
+smart-rules-match-any = Любое
+smart-rules-match-toggle = Выполнять все эти правила или любое из них
+smart-rules-of-following = из следующих правил
+smart-rules-add-condition = Добавить условие
+smart-rules-add-group = Добавить группу
+smart-rules-remove-group = Удалить эту группу
+smart-rules-remove-condition = Удалить это правило
+smart-rules-empty-group = Здесь пока нет правил
+smart-rules-field = Поле
+smart-rules-operator = Оператор
+smart-rules-value-placeholder = Значение
+smart-rules-range-and = и
+smart-rules-true = Да
+smart-rules-false = Нет
+smart-rules-unknown-note = Сохранено так, как прислал сервер
+smart-rules-synced-title = Этот плейлист синхронизируется из файла
+smart-rules-synced-message = Следующее сканирование может перезаписать изменения, сделанные здесь.
+smart-rules-sort-label = Сортировка
+smart-rules-sort-placeholder = title, dateloved, random…
+smart-rules-order-none = Без направления
+smart-rules-order-asc = По возрастанию
+smart-rules-order-desc = По убыванию
+smart-rules-order-toggle = Направление сортировки
+smart-rules-limit-label = Лимит
+smart-rules-limit-placeholder = Все совпадения
+smart-rules-problem-empty-group = В группе нет правил
+smart-rules-problem-missing-field = В условии не указано поле
+smart-rules-problem-range = Для диапазона нужны нижняя и верхняя границы
+smart-rules-problem-days = Для числа дней нужно число
+smart-rules-problem-playlist = Для правила плейлиста нужен плейлист
+smart-rules-problem-truth = Правилу нужно значение «да» или «нет»
+smart-rules-problem-compared = Значение не подходит для правила
+smart-rules-problem-boolean = Логическому полю нужно значение «да» или «нет»
+smart-rules-problem-bad-order = Порядок может быть только asc или desc
+
 # playlist editor
 playlist-name-placeholder = Название плейлиста
 playlist-create-title = Создать плейлист
@@ -74,6 +118,8 @@ playlist-cover-remove = Убрать обложку
 playlist-cover-unopenable = Sonora не может открыть этот файл
 playlist-cover-too-large = Картинка больше 40 МБ
 playlist-cover-not-a-picture = Это не картинка в JPEG, PNG или WebP
+
+# cover viewer
 playlist-delete-title = Удалить плейлист
 playlist-again-title = Добавить ещё раз?
 playlist-again-confirm = Этот трек уже есть в «{ $name }». Добавить копию?
@@ -81,9 +127,20 @@ playlist-again-add = Добавить ещё раз
 
 # confirm
 
+# cover viewer
+cover-view = Посмотреть обложку
+cover-zoom-in = Увеличить
+cover-zoom-out = Уменьшить
+cover-zoom-fit = По размеру окна
+
 # confirm
 confirm-delete-track-files-title = Удалить файлы треков?
-confirm-delete-track-files = Файлы будут безвозвратно удалены с диска. Это действие нельзя отменить.
+confirm-delete-track-files = { $count ->
+    [one] { $count } файл будет безвозвратно удалён с диска. Это действие нельзя отменить.
+    [few] { $count } файла будут безвозвратно удалены с диска. Это действие нельзя отменить.
+    [many] { $count } файлов будут безвозвратно удалены с диска. Это действие нельзя отменить.
+   *[other] { $count } файла будут безвозвратно удалены с диска. Это действие нельзя отменить.
+    }
 confirm-uninstall-widevine-title = Удалить модуль Widevine?
 confirm-uninstall-widevine = Sonora удалит копию, скачанную у Google. Треки Apple Music перестанут играть, пока модуль не будет скачан снова.
 confirm-remove-soloist-title = Удалить Soloist?
@@ -91,3 +148,6 @@ confirm-remove-soloist = Sonora удалит программу Soloist, ваш 
 confirm-remove-downloads-title = Удалить все загрузки?
 confirm-remove-downloads = Все скачанные треки из всех сервисов будут удалены с этого компьютера. Они снова будут играть по сети, пока вы не скачаете их заново.
 confirm-delete-named = Удалить «{ $name }»? Это действие нельзя отменить.
+confirm-open-website-title = Открыть сайт?
+confirm-open-website = Ссылка { $url } откроется в браузере.
+confirm-continue = Продолжить

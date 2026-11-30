@@ -12,6 +12,7 @@ queue-added-by = Добавил(а): { $name }
 queue-empty = Очередь пуста
 queue-similar = Похожие треки
 queue-radio = Автовоспроизведение похожих треков
+queue-recommended = Рекомендовано умным перемешиванием
 queue-return-playing = К текущему треку
 
 # player bar
@@ -24,9 +25,12 @@ player-mute = Выключить звук
 player-unmute = Включить звук
 player-previous = Предыдущий трек
 player-next = Следующий трек
-player-fullscreen = Полноэкранный режим
-player-fullscreen-leave = Выйти из полноэкранного режима
+player-fullscreen = Сейчас играет
+player-fullscreen-leave = Закрыть «Сейчас играет»
+player-time-left = -{ $time }
+player-time-left-spoken = Осталось { $time }
 devices-this-computer = Этот компьютер
+devices-connecting = Подключение…
 devices-jam-join = Присоединиться к Jam…
 devices-jam-join-title = Присоединиться к Jam
 devices-jam-join-detail = Вставьте ссылку, которой поделился друг
@@ -42,6 +46,13 @@ devices-jam-end = Завершить Jam
 devices-jam-host = Организатор
 devices-jam-you = Вы
 devices-jam-remove = Убрать
+devices-jam-people = { $count ->
+    [one] { $count } человек в этом Jam
+    [few] { $count } человека в этом Jam
+    [many] { $count } человек в этом Jam
+   *[other] { $count } человека в этом Jam
+    }
+devices-jam-remove-member = Убрать { $name }
 devices-jam-invite-title = Присоединиться к Jam { $host }?
 devices-jam-invite-title-anonymous = Присоединиться к этому Jam?
 devices-jam-invite-detail = { $count ->
@@ -72,6 +83,7 @@ devices-session-people = { $count ->
    *[many] { $count } человек в этой сессии
     }
 fullscreen-artwork = Обложка
+fullscreen-panels = Экраны «Сейчас играет»
 
 # play button
 play-pause = Пауза
@@ -88,6 +100,9 @@ lyrics-missing = Текста не нашлось, извините!
 lyrics-instrumental = Эта песня инструментальная
 lyrics-failed = Не удалось связаться со службой текстов
 lyrics-follow = Снова следовать за песней
+lyrics-copy = Копировать текст
 lyrics-source = Текст из { $source }
 lyrics-source-local = Текст из локального файла
 lyrics-writers = Авторы: { $writers }
+lyrics-via = Через { $service }
+lyrics-instrumental-break = Инструментальный проигрыш

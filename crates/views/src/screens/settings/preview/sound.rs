@@ -124,7 +124,6 @@ pub(in crate::screens::settings) fn preview(
     let normalised = match track.as_ref().map(|track| track.normalisation) {
         Some(Normalisation::Off) => None,
         Some(Normalisation::Gain(db)) => Some(Some(db)),
-        Some(Normalisation::Limited) => Some(None),
         None => view.settings.read(cx).normalisation().then_some(None),
     };
     if let Some(gain) = normalised {

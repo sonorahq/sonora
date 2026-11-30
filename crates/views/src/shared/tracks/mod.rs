@@ -25,7 +25,7 @@ use state::{
 };
 use ui::{
     ArrowRing, Button, Cell, ColumnSpec, Menu, Pending, Pin, ROW_GROUP, RowMoves, Scrollbar,
-    TableSource, TableState,
+    TableSource, TableState, Text,
 };
 
 use crate::shared::blend::{Joined, Reach};
@@ -397,7 +397,7 @@ impl TrackSource {
     }
 
     /// The label a row rests at, or `None` to let the cell count the rows.
-    fn number(&self, track: &Track, cx: &App) -> Option<SharedString> {
+    fn number(&self, track: &Track, sectioned: bool, cx: &App) -> Option<SharedString> {
         if track.track_number == 0 {
             return None;
         }
@@ -405,6 +405,7 @@ impl TrackSource {
         match self.numbering(cx) {
             Numbering::Listing => None,
             Numbering::Track => Some(track.track_number.to_string().into()),
+            Numbering::Disc if sectioned => Some(track.track_number.to_string().into()),
             Numbering::Disc => Some(format!("{}.{}", disc(track), track.track_number).into()),
         }
     }
@@ -453,8 +454,28 @@ impl TrackSource {
         )
     }
 
-    /// The album's name, which opens the album and, right-clicked, the album's own menu.
+    /// The album's name, which opens the album and, right-clicked, the album's own menu. In a row
+    /// with artists under the title it steps down a size, so the title leads the row.
     fn album_cell(
+        &self,
+        cell: &Cell<TrackField>,
+        track: &Track,
+        color: Hsla,
+        cx: &App,
+    ) -> AnyElement {
+        let name = self.album_name(cell, track, color, cx);
+        match cell.stacked {
+            true => div()
+                .flex_none()
+                .h_full()
+                .text_size(cx.theme().text(Text::Label))
+                .child(name)
+                .into_any_element(),
+            false => name,
+        }
+    }
+
+    fn album_name(
         &self,
         cell: &Cell<TrackField>,
         track: &Track,
@@ -533,7 +554,7 @@ impl TrackSource {
             }
         };
 
-        let number = self.number(track, cx);
+        let number = self.number(track, cell.sectioned, cx);
 
         cells::index(cell, playing, playable, number, preload, press, cx)
     }
@@ -1010,6 +1031,22 @@ impl TableSource for TrackSource {
 
     fn group(&self, field: TrackField, row: usize, cx: &App) -> Option<SharedString> {
         sort::group(self.provider.tracks(cx), field, row)
+    }
+
+    /// An album that spans more than one disc sections its tracks by disc.
+    fn section(&self, row: usize, cx: &App) -> Option<u32> {
+        match self.numbering(cx) {
+            Numbering::Disc => self.provider.tracks(cx).get(row).map(disc),
+            _ => None,
+        }
+    }
+
+    fn heading(&self, section: u32, _cx: &App) -> SharedString {
+        t!("album-disc", number = section)
+    }
+
+    fn heading_icon(&self) -> Option<&'static str> {
+        Some("icons/disc-3.svg")
     }
 }
 

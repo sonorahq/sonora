@@ -8,7 +8,7 @@ use gpui::{
     MouseDownEvent, Pixels, Point, Render, ScrollHandle, SharedString, WeakEntity, Window, div,
 };
 use i18n::t;
-use input::SEARCH_CONTEXT;
+use input::{SEARCH_CONTEXT, SearchQueue};
 use music::{Album, Playlist, SavedArtist, Track};
 use router::{Destination, navigate};
 use ui::Input;
@@ -700,25 +700,46 @@ impl SearchView {
         cx.notify();
     }
 
-    fn activate_hit(&mut self, _: &Activate, window: &mut Window, cx: &mut Context<Self>) {
+    /// The hit under the results cursor, or the best match when the cursor rests there.
+    fn selected_hit(&self, window: &Window, cx: &App) -> Option<Hit> {
         if self.on_best {
-            if let Some(best) = self.search.read(cx).best().cloned() {
-                self.open_hit(best, window, cx);
-            }
-            return;
+            return self.search.read(cx).best().cloned();
         }
-        let Some((column, row)) = self.cursor else {
-            return;
-        };
+        let (column, row) = self.cursor?;
         let stacked = stacked(window, cx);
         let seats = self.seats(kinds(column, stacked), cx);
-        let Some(&(at, _)) = seats.get(row) else {
+        let &(at, _) = seats.get(row)?;
+        self.result_hits(stacked, cx).get(at).cloned()
+    }
+
+    fn activate_hit(&mut self, _: &Activate, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(hit) = self.selected_hit(window, cx) {
+            self.open_hit(hit, window, cx);
+        }
+    }
+
+    /// Shift+Enter: queues the song under the keyboard, in the suggestions or in the results.
+    fn queue_hit(&mut self, _: &SearchQueue, window: &mut Window, cx: &mut Context<Self>) {
+        let picked = self
+            .pick
+            .filter(|_| self.panel_open(window, cx))
+            .and_then(|at| self.offers(cx).into_iter().nth(at));
+        let hit = match picked {
+            Some(Offer::Recent(hit) | Offer::Hit(hit)) => Some(*hit),
+            Some(Offer::Link(_)) => None,
+            None => self.selected_hit(window, cx),
+        };
+        let Some(hit) = hit else {
             return;
         };
-        let Some(hit) = self.result_hits(stacked, cx).get(at).cloned() else {
+        let Hit::Song(track) = &hit else {
             return;
         };
-        self.open_hit(hit, window, cx);
+        let track = track.as_ref().clone();
+        hit.remember(cx);
+        self.playback
+            .update(cx, |playback, cx| playback.enqueue(track, cx));
+        self.close_panel(cx);
     }
 
     /// What choosing a hit does: a song plays its radio, or pauses and resumes when it is the one
@@ -854,7 +875,7 @@ impl SearchView {
             _ => false,
         };
 
-        hit_card(hit, place, compact, current, cx.theme())
+        hit_card(hit, place, compact, current, cx)
             .when(opens(hit), |card| card.press(pressed(hit, me)))
             .when_some(self.transport(hit, me, cx), |card, (playing, play)| {
                 card.play(playing, play)
@@ -926,7 +947,7 @@ impl SearchView {
         };
 
         let me = cx.entity().downgrade();
-        let card = Card::new("best", title)
+        let card = cards::marked_local(Card::new("best", title), marks_local(hit, cx))
             .art(theme.metrics.cover * 0.45)
             .cover(cover(hit))
             .when(matches!(kind, Kind::Artist), Card::circle)
@@ -1432,14 +1453,11 @@ fn meta(hit: &Hit, compact: bool) -> SharedString {
 
 /// The card for one hit, shared by the search page and the quick search so a hit looks and
 /// links the same in both. `compact` is the mixed list, where the subtitle leads with the kind
-/// and a song names its album. The caller decides what a press and the play button do.
-pub(crate) fn hit_card(
-    hit: &Hit,
-    place: usize,
-    compact: bool,
-    current: bool,
-    theme: &Theme,
-) -> Card {
+/// and a song names its album. A local hit carries the library's local file badge unless every
+/// hit is local. The caller decides what a press and the play button do.
+pub(crate) fn hit_card(hit: &Hit, place: usize, compact: bool, current: bool, cx: &App) -> Card {
+    let theme = cx.theme();
+    let local = marks_local(hit, cx);
     let meta = subtitle(hit, place, compact, theme);
     let card = match hit {
         Hit::Song(track) => Card::new(("song", place), track.name.clone())
@@ -1471,11 +1489,18 @@ pub(crate) fn hit_card(
             .underline(),
     };
 
-    card.meta(meta)
+    cards::marked_local(card, local)
+        .meta(meta)
         .when_some(hit.pin(), Pinnable::pin)
         .when(compact, Card::tucked)
         // The mixed list tags each row with its kind, which the card's name leaves out.
         .when(compact, |card| card.aria_description(noun(hit.kind())))
+}
+
+/// Whether `hit` carries the local file badge. A local hit does unless the session plays local
+/// files alone, when every hit is local and the badge would tell nothing apart.
+fn marks_local(hit: &Hit, cx: &App) -> bool {
+    !Sonora::global(cx).session.read(cx).local_only() && hit.id().is_some_and(music::is_local_id)
 }
 
 /// The line under a hit's name, where every artist, owner and album links to its page.
@@ -1652,6 +1677,7 @@ impl Render for SearchView {
             .on_action(cx.listener(Self::select_left))
             .on_action(cx.listener(Self::select_right))
             .on_action(cx.listener(Self::activate_hit))
+            .on_action(cx.listener(Self::queue_hit))
             .on_action(cx.listener(Self::deselect_hit))
             .on_action(cx.listener(Self::submit))
             .on_action(cx.listener(Self::dismiss))

@@ -15,7 +15,7 @@ use router::{Destination, Link as _, navigate};
 use state::{Playback, Sonora};
 use ui::{
     ActiveTheme as _, Artwork, Avatar, Badge, Cell, InlineLink, InlineLinks, Pin, PinKind,
-    Pinnable, ROW_GROUP, STACKED_LEADING, Text, Theme, clock, tabular,
+    Pinnable, ROW_GROUP, STACKED_LEADING, Tails as _, Text, Theme, clock, tabular,
 };
 
 use crate::chrome::Chrome;
@@ -69,7 +69,7 @@ impl RenderOnce for Thumb {
 
         Artwork::new(self.url)
             .id(("artwork", self.row))
-            .size(theme.metrics.thumb)
+            .size(theme.metrics.table_thumb)
     }
 }
 
@@ -82,7 +82,7 @@ impl RenderOnce for Face {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
 
-        Avatar::new(self.url).size(theme.metrics.thumb)
+        Avatar::new(self.url).size(theme.metrics.table_thumb)
     }
 }
 
@@ -434,8 +434,8 @@ pub(crate) fn relative_stamp(seconds: Option<i64>) -> SharedString {
     };
     let zone = jiff::tz::TimeZone::system();
     let now = jiff::Timestamp::now();
-    let played = stamp.to_zoned(zone.clone());
-    let today = now.to_zoned(zone).date();
+    let played = stamp.to_zoned_datetime(zone.clone());
+    let today = now.to_zoned_datetime(zone).date();
     let minutes = (now.as_second() - stamp.as_second()) / 60;
     let time = played.strftime("%H:%M").to_string();
 
@@ -489,6 +489,7 @@ pub(crate) fn title<F>(
         .aria_label(value.clone())
         .min_w_0()
         .truncate()
+        .tails()
         .child(value);
 
     let top = match under.is_some() {

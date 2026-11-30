@@ -12,6 +12,7 @@ queue-added-by = Ekleyen: { $name }
 queue-empty = Sıran boş
 queue-similar = Benzer parçalar
 queue-radio = Benzer parçaları kendiliğinden çal
+queue-recommended = Akıllı karıştırma önerdi
 queue-return-playing = Çalana geri dön
 
 # player bar
@@ -24,9 +25,12 @@ player-mute = Sesi kapat
 player-unmute = Sesi aç
 player-previous = Önceki parça
 player-next = Sonraki parça
-player-fullscreen = Tam ekran
-player-fullscreen-leave = Tam ekrandan çık
+player-fullscreen = Şimdi çalıyor
+player-fullscreen-leave = Şimdi çalıyor ekranından çık
+player-time-left = -{ $time }
+player-time-left-spoken = { $time } kaldı
 devices-this-computer = Bu bilgisayar
+devices-connecting = Bağlanılıyor…
 devices-jam-join = Jam'e katıl…
 devices-jam-join-title = Jam'e katıl
 devices-jam-join-detail = Bir arkadaşının paylaştığı bağlantıyı yapıştır
@@ -42,39 +46,17 @@ devices-jam-end = Jam'i bitir
 devices-jam-host = Ev sahibi
 devices-jam-you = Sen
 devices-jam-remove = Çıkar
+devices-jam-people = { $count ->
+    [one] Bu Jam'de { $count } kişi var
+   *[other] Bu Jam'de { $count } kişi var
+    }
+devices-jam-remove-member = { $name } adlı üyeyi çıkar
 devices-jam-invite-title = { $host } ile Jam'e katılmak ister misin?
 devices-jam-invite-title-anonymous = Bu Jam'e katılmak ister misin?
 devices-jam-invite-detail = { $count ->
    *[other] Bu Jam'de zaten { $count } kişi var.
 }
 devices-jam-invite-join = Katıl
-fullscreen-artwork = Kapak
-
-# play button
-play-pause = Duraklat
-play-resume = Sürdür
-signal-path-codec-alac = ALAC
-signal-path-codec-pcm = PCM
-signal-path-codec-other = Diğer kodek
-
-# lyrics
-lyrics-title = Şarkı sözleri
-lyrics-idle = Sözlerini görmek için bir şey çal
-lyrics-loading = Şarkı sözleri aranıyor…
-lyrics-missing = Şarkı sözü bulunamadı, üzgünüz!
-lyrics-instrumental = Bu şarkı enstrümantal
-lyrics-failed = Şarkı sözü servisine ulaşılamadı
-lyrics-follow = Şarkıyı yeniden takip et
-lyrics-source = Şarkı sözleri kaynağı: { $source }
-lyrics-source-local = Şarkı sözleri yerel dosyadan
-lyrics-writers = Yazan: { $writers }
-player-time-left = -{ $time }
-player-time-left-spoken = { $time } kaldı
-devices-jam-people = { $count ->
-    [one] Bu Jam'de { $count } kişi var
-   *[other] Bu Jam'de { $count } kişi var
-    }
-devices-jam-remove-member = { $name } adlı üyeyi çıkar
 player-sessions = Oturumlar
 devices-spotify-jams = Spotify Jam'leri
 devices-session-start = Oturum başlat
@@ -95,5 +77,27 @@ devices-session-people = { $count ->
     [one] Bu oturumda { $count } kişi var
    *[other] Bu oturumda { $count } kişi var
     }
+fullscreen-artwork = Kapak
 fullscreen-panels = Şimdi çalıyor görünümleri
+
+# play button
+play-pause = Duraklat
+play-resume = Sürdür
+signal-path-codec-alac = ALAC
+signal-path-codec-pcm = PCM
+signal-path-codec-other = Diğer kodek
+
+# lyrics
+lyrics-title = Şarkı sözleri
+lyrics-idle = Sözlerini görmek için bir şey çal
+lyrics-loading = Şarkı sözleri aranıyor…
+lyrics-missing = Şarkı sözü bulunamadı, üzgünüz!
+lyrics-instrumental = Bu şarkı enstrümantal
+lyrics-failed = Şarkı sözü servisine ulaşılamadı
+lyrics-follow = Şarkıyı yeniden takip et
+lyrics-copy = Şarkı sözlerini kopyala
+lyrics-source = Şarkı sözleri kaynağı: { $source }
+lyrics-source-local = Şarkı sözleri yerel dosyadan
+lyrics-writers = Yazan: { $writers }
+lyrics-via = { $service } aracılığıyla
 lyrics-instrumental-break = Enstrümantal ara

@@ -842,6 +842,11 @@ impl Root {
     /// workspace plays the entrance over the whole window, a move within the workspace plays it
     /// over the page, and reduced motion skips them all.
     fn transition_to(&mut self, destination: Destination, cx: &mut Context<Self>) {
+        if self.screens.song_detail.read(cx).lyrics_loading() {
+            self.screens
+                .song_detail
+                .update(cx, SongDetail::cancel_lyrics);
+        }
         self.navigation_transition = None;
         self.shell_entrance = None;
         self.shell_zoom = None;
@@ -1576,7 +1581,11 @@ impl Render for Root {
             .flex()
             .font(self.font(cx))
             .flex_col()
-            .size_full()
+            // Under a fractional scale a whole number of logical pixels can end between two
+            // device pixels. Laying the root out on the device grid keeps everything hung from
+            // the window's foot on it too, so the player bar draws the same at every height.
+            .w(ui::snapped(viewport.width, window))
+            .h(ui::snapped(viewport.height, window))
             .when_some(radius, |this, radius| {
                 this.rounded(radius).overflow_hidden()
             })

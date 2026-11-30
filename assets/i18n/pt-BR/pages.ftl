@@ -1,16 +1,20 @@
-# login
 members-title = Participantes
 members-empty = Inicie uma sessão ou entre em uma para ver quem está ouvindo com você
+members-picked = Adicionou à fila a música que está tocando
+
+# login
 login-restoring = Verificando sua sessão salva…
 login-authorizing = Aguardando autorização no seu navegador…
+login-browser-confirmed = Login concluído. Você já pode voltar ao Sonora.
 login-signed-in = Conectado como { $name }
 login-failed-title = Falha no login
+login-window-title = Entrar no { $provider }
 login-problem-region = O Spotify não abrirá uma sessão do país onde você está. Faça login do seu país de origem ou altere o país na sua conta do Spotify.
-login-problem-credentials = Sua sessão salva do Spotify não é mais válida. Faça login novamente para continuar.
+login-problem-credentials = Sua sessão salva deste serviço não é mais válida. Faça login novamente para continuar.
 login-problem-password = O servidor não aceitou esse nome de usuário e senha. Confira os dados e tente novamente.
 login-problem-network = O Sonora não conseguiu acessar o serviço de música. Verifique sua conexão com a internet e tente novamente.
 login-problem-blocked = O serviço de música está recusando conexões da sua rede. Se você usa uma VPN, tente outro servidor ou desative-a.
-login-problem-cancelled = Você fechou a página do navegador antes de aprovar o login. Recomece para finalizar.
+login-problem-cancelled = O login não foi aprovado no navegador ou o tempo esgotou. Recomece para finalizar.
 login-problem-refused = O Spotify recusou o login. Aguarde um momento e tente novamente.
 login-problem-premium = O Sonora usa o Spotify Premium para reproduzir, e esta conta não possui o plano. Faça login com uma conta Premium para continuar.
 login-problem-subscription = Este ID Apple não tem uma assinatura ativa.
@@ -40,28 +44,34 @@ login-guest-use = Usar modo convidado
 login-usage-consent = Ajude-nos a estimar quantas pessoas usam o Sonora.
 login-device-code = Digite este código em { $url }
 login-server-title = Conecte-se ao seu servidor Subsonic
-login-server-detail = Digite o endereço de qualquer servidor Subsonic ou OpenSubsonic (Navidrome, Airsonic, Gonic, …) e faça login com seu usuário e senha do servidor. A sessão permanece neste dispositivo.
+login-server-detail = Navidrome, Gonic ou qualquer servidor OpenSubsonic.
 login-server-hint = https://music.example.com
 login-jellyfin-title = Conectar ao Jellyfin
 login-jellyfin-detail = Entre com sua conta do Jellyfin.
 login-quick-connect = Entrar com Quick Connect
 login-username-hint = Usuário
 login-password-hint = Senha
-login-server-submit = Conectar
+login-server-submit = Entrar
 login-account-title = Escolha uma conta
 login-account-detail = Esta sessão está conectada a mais de uma conta Google. Escolha qual o Sonora deve usar.
 login-profile-title = Escolha um perfil
 login-profile-detail = Esta conta tem mais de um perfil. Escolha qual o Sonora deve usar.
+login-server-pick-title = Escolha um servidor
+login-server-pick-detail = Esta conta do Plex pode usar mais de um servidor. Escolha de qual o Sonora deve tocar.
+login-library-title = Escolha uma biblioteca de música
+login-library-detail = Este servidor tem mais de uma biblioteca de música. Escolha qual o Sonora deve mostrar.
 login-choose-title = Entrar no { $provider }
 login-choose-detail = Escolha como entrar no { $provider }.
-
-# album and playlist pages
-
-# artist page
 login-providers = Serviços de música
 login-welcome-title = Boas-vindas ao Sonora
 login-welcome-detail = Você pode adicionar mais serviços depois nas configurações.
 login-or = ou
+login-offline-title = Offline
+login-offline-use = Continuar offline
+
+# album and playlist pages
+
+# artist page
 artist-eyebrow = Artista
 artist-monthly-listeners = { $count ->
     [one] { $value } ouvinte mensal
@@ -103,18 +113,21 @@ user-playlists-empty = Nenhuma playlist pública ainda
 home-quick-picks = Escolhas rápidas
 home-quick-picks-empty = Curta algumas músicas e elas aparecerão aqui
 home-recently-added = Adicionados recentemente
+home-newest-releases = Lançamentos mais recentes
 home-recently-played = Tocados recentemente
 home-most-played = Mais ouvidas
 home-favorite-albums = Álbuns favoritos
 home-artists = Artistas
 home-collection-albums = Álbuns da sua coleção
 
-# search page
+# powerbar (quick search)
 powerbar-title = Pesquisa rápida
 powerbar-open = Abrir
 powerbar-song = Ir para a música
+
+# search page
 search-placeholder = O que você quer ouvir?
-search-browse = Explorar tudo
+search-browse = Explorar
 search-submit = Buscar
 search-open-link = Abrir link no Sonora
 search-recent = Buscas recentes
@@ -137,6 +150,7 @@ song-eyebrow = Música
 song-view-album = Ver álbum
 song-about = Sobre esta música
 song-album = Álbum
+song-album-artist = Artista do álbum
 song-released = Lançada
 song-streams = Reproduções
 song-position = Posição
@@ -148,6 +162,9 @@ song-credits = Créditos
 song-performed-by = Interpretada por
 song-details = Gêneros e detalhes
 song-genres = Gêneros
+song-tempo = Andamento
+song-moods = Climas
+song-tags = Tags
 song-language = Idioma
 song-content = Conteúdo
 song-explicit = Explícito
@@ -157,9 +174,9 @@ artist-about = Sobre o artista
 artist-about-fallback = Explore as músicas e lançamentos populares do artista.
 artist-about-open = Ir para o artista
 song-copyright = © { $notice }
+track-row-name = { $title } de { $artists }
 
 # tags
-track-row-name = { $title } de { $artists }
 tags-edit-title = Editar tags
 tags-sheet-song = Música
 tags-sheet-album = Álbum

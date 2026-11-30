@@ -29,6 +29,13 @@ common-not-now = Не сейчас
 common-not-connected = Не подключено
 common-sonora = Sonora
 common-more-count = +{ $count }
+option-variants = Варианты: { $name }
+table-sorted-ascending = Сортировка по возрастанию
+table-sorted-descending = Сортировка по убыванию
+range-from = От
+range-to = До
+rail-back = Прокрутить назад
+rail-forward = Прокрутить вперёд
 number-group = { "\u00A0" }
 
 # units
@@ -36,6 +43,7 @@ unit-percent = { $value }%
 unit-db = { $value } дБ
 unit-hz = { $value } Гц
 unit-khz = { $value } кГц
+unit-bpm = { $value } BPM
 unit-kbps = { $value } кбит/с
 unit-gb = { $value } ГБ
 unit-mb = { $value } МБ
@@ -46,13 +54,14 @@ runtime-minutes = { $minutes } мин { $seconds } с
 runtime-hours = { $hours } ч { $minutes } мин
 
 # navigation
-nav-history = История
+nav-history = Недавние
 nav-home = Главная
 nav-search = Поиск
 nav-library = Моя медиатека
 sidebar-library = Медиатека
 nav-settings = Настройки
-account-manage = Управление аккаунтами
+account-manage = Мои аккаунты
+account-label-numbered = { $label } ({ $number })
 nav-songs = Треки
 nav-albums = Альбомы
 nav-playlists = Плейлисты
@@ -60,6 +69,7 @@ nav-artists = Исполнители
 nav-local = Локальная музыка
 nav-back = Назад
 nav-forward = Вперёд
+nav-trail = История переходов
 nav-sidebar = Показать или скрыть боковую панель
 nav-sidebar-right = Показать или скрыть текст и очередь
 nav-pinned = Закреплённое
@@ -86,6 +96,20 @@ library-local-unconfigured = Настройте локальную библио�
 
 # app menu
 app-refresh = Обновить
+app-dev-badge = dev
+app-dev-build = Сборка для разработки
+app-dev-build-branch = Сборка для разработки из ветки { $branch }
+downloads-active = Скачивание
+downloads-left = { $count ->
+    [one] Остался { $count } трек
+    [few] Осталось { $count } трека
+    [many] Осталось { $count } треков
+   *[other] Осталось { $count } трека
+}
+downloads-eta = Осталось около { $minutes } мин
+downloads-paused = Сервис приостановил скачивание, продолжим через { $seconds } с
+downloads-cancel = Отменить скачивание
+downloads-cancel-all = Отменить все загрузки
 app-sign-out = Выйти
 app-quit = Выход
 app-settings = Настройки…
@@ -98,6 +122,8 @@ app-window = Окно
 app-close-window = Закрыть окно
 app-minimize = Свернуть
 app-zoom = Изменить масштаб
+window-maximize = Развернуть
+window-restore = Восстановить
 
 # tray menu
 tray-show = Показать Sonora
@@ -112,6 +138,7 @@ column-artist = Исполнитель
 column-album = Альбом
 column-genre = Жанр
 column-date-added = Дата добавления
+column-date-liked = В избранном с
 column-added-by = Добавил
 column-modified = Изменён
 column-length = Длительность
@@ -134,7 +161,7 @@ filter-reset = Сбросить фильтры
 filter-duration = Длительность
 filter-year = Год
 filter-tracks = Треки
-filter-hide-explicit = Скрыть с ненормативной лексикой
+filter-hide-explicit = Скрыть 18+
 filter-favorites = Только избранное
 filter-downloaded = Скачанное
 filter-owned = Ваши
@@ -143,7 +170,7 @@ filter-streaming-only = Только стриминг
 
 # view
 view-list = Список
-view-cards = Карточки
+view-cards = Сетка
 
 # toolbar
 tool-sort = Сортировка
@@ -205,6 +232,7 @@ date-minutes-ago =
 date-today = Сегодня в { $time }
 date-yesterday = Вчера в { $time }
 date-time = { $date }, { $time }
+date-month-year = { $month } { $year }
 date-full = { $day } { $month } { $year }
 month-1 = янв.
 month-2 = фев.

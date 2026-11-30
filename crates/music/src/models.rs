@@ -71,6 +71,24 @@ pub struct Credit {
     pub id: Option<String>,
 }
 
+/// How much a local scan may take from what the previous one recorded. The variants run from
+/// the cheapest to the most thorough, so two pending requests merge into the larger one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ScanDepth {
+    /// Trusts every folder whose modification time has not moved, so an edit in place goes
+    /// unnoticed. Startup and Sonora's own tag edits use it.
+    #[default]
+    Quick,
+    /// The Refresh button. It means `Changed` when every folder sits on a local disk and `Quick`
+    /// when any of them is on network storage, where a stat per file costs a round trip.
+    Refresh,
+    /// Lists every folder and stats every file, then reads the tags again of every file whose
+    /// modification time or size moved.
+    Changed,
+    /// Reads the tags of every file again, whatever the index holds for it.
+    Full,
+}
+
 /// Diagnostics and exact file moves discovered by a local library scan.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -687,11 +705,17 @@ pub struct LyricsQuery {
 }
 
 impl LyricsQuery {
+    /// The track's id when it belongs to `provider`, on whichever of its accounts.
     pub fn id_for(&self, provider: &str) -> Option<&str> {
+        self.key_for(provider).map(|track| track.id.as_str())
+    }
+
+    /// The track and the slug of the account it belongs to, when that account is one of
+    /// `provider`'s.
+    pub fn key_for(&self, provider: &str) -> Option<&TrackKey> {
         self.track
             .as_ref()
-            .filter(|track| track.provider == provider)
-            .map(|track| track.id.as_str())
+            .filter(|track| crate::credentials::kind(track.provider) == provider)
     }
 }
 

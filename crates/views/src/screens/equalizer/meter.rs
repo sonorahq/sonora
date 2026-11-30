@@ -240,7 +240,7 @@ impl From<Change> for Alter {
         match change {
             Change::Direct => Self::Direct,
             Change::Rounded { from } => Self::Rounded(from),
-            Change::Normalised(_) | Change::Limited => Self::Normalized,
+            Change::Normalised(_) => Self::Normalized,
             Change::Resampled { from, to } => Self::Resampled(from, to),
             Change::Equalized => Self::Equalized,
             Change::Volume(_) => Self::Volume,

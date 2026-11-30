@@ -707,9 +707,9 @@ impl Control {
         };
         let library = self.library.read(cx).state(Shelf::Streaming);
         let ranked = search::rank(
-            library.tracks(),
-            library.albums(),
-            library.playlists(),
+            &[library.tracks()],
+            &[library.albums()],
+            &[library.playlists()],
             &catalog,
             &HashMap::new(),
             &query.text,
@@ -735,6 +735,7 @@ impl Control {
             ProviderCommand::List => Value::Providers(
                 session
                     .providers()
+                    .filter(|info| !info.spare)
                     .map(|info| wire::Provider {
                         slug: info.slug.to_owned(),
                         stored: info.stored,

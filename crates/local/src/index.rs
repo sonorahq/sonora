@@ -34,6 +34,8 @@ pub struct Remembered {
     pub files: HashMap<PathBuf, Known>,
     pub folders: HashMap<PathBuf, Seen>,
     children: HashMap<PathBuf, Children>,
+    /// Set by `distrust`, so no folder is listed from memory.
+    distrusted: bool,
 }
 
 #[derive(Default)]
@@ -52,9 +54,18 @@ impl Remembered {
     /// safe to list from memory. A folder's time moves when an entry is added, removed or
     /// renamed, so only an edit in place hides from it.
     pub fn unchanged(&self, folder: &Path, mtime: i64) -> bool {
-        self.folders
-            .get(folder)
-            .is_some_and(|seen| seen.mtime == mtime)
+        !self.distrusted
+            && self
+                .folders
+                .get(folder)
+                .is_some_and(|seen| seen.mtime == mtime)
+    }
+
+    /// Stops trusting every folder's modification time, so the walk lists each folder and stats
+    /// each file. This is what Update metadata and Rescan mean. The folder records stay, so a
+    /// folder that cannot be reached keeps its art and portrait.
+    pub fn distrust(&mut self) {
+        self.distrusted = true;
     }
 }
 
@@ -103,8 +114,8 @@ impl Index {
         }
     }
 
-    /// Forgets every folder, so the next scan lists them all again and stats every file. This is
-    /// what the Rescan button means: do not trust what you remember.
+    /// Forgets every folder, so the next scan lists them all again and stats every file.
+    #[cfg(test)]
     pub fn distrust(&self) {
         let forgotten = self
             .cache

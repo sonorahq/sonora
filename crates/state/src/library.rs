@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use gpui::{App, Context, Entity, SharedString, Task};
 use music::{
     Album, Arrival, Catalog, ImportedPlaylist, MediaKind, MusicApi, Page, Pages, Playlist,
-    SavedArtist, Shape, Track,
+    SavedArtist, ScanDepth, Shape, Track,
 };
 use tokio::sync::{Semaphore, oneshot};
 
@@ -1000,10 +1000,12 @@ impl Savable for Track {
         library.set_saved(item, saved);
     }
 
-    /// Puts the track onto the shelf's own pages where the library is a set apart from the
-    /// favorites. Apple Music, the one such provider, adds a favorited song to the library
-    /// itself, so the Songs page lists it without a reload, at the end Apple will list it.
+    /// Announces the favorite and puts the track onto the shelf's own pages where the library
+    /// is a set apart from the favorites. Apple Music, the one such provider, adds a favorited
+    /// song to the library itself, so the Songs page lists it without a reload, at the end
+    /// Apple will list it.
     fn admit(library: &mut Library, track: Self, cx: &mut Context<Library>) {
+        cx.emit(LibraryEvent::TrackSaved);
         let Some(id) = track.id.clone() else {
             return;
         };
@@ -1147,6 +1149,8 @@ pub enum LibraryEvent {
         track: String,
     },
     TracksHidden(Vec<String>),
+    /// The provider agreed to favorite a track the listener liked in Sonora.
+    TrackSaved,
     /// A playlist a failed change may have altered in part, or whose cover changed, so a page
     /// showing it loads it again.
     PlaylistChanged(String),
@@ -1807,11 +1811,10 @@ impl Library {
             .update(cx, |session, cx| session.remove_local_folder(&path, cx));
     }
 
-    /// Reads the local folders again. `thorough` is the Rescan button: it distrusts the scan
-    /// index, so nothing is taken on the word of a folder's modification time.
-    pub fn rescan_local(&mut self, thorough: bool, cx: &mut Context<Self>) {
+    /// Reads the local folders again, trusting as much of the last scan as `depth` allows.
+    pub fn rescan_local(&mut self, depth: ScanDepth, cx: &mut Context<Self>) {
         self.session
-            .update(cx, |session, cx| session.rescan_local(thorough, cx));
+            .update(cx, |session, cx| session.rescan_local(depth, cx));
     }
 
     pub fn hide_local_tracks(&mut self, ids: &[String], cx: &mut Context<Self>) {
@@ -3905,7 +3908,7 @@ impl Library {
         match shelf {
             Shelf::Streaming => self.sync_pin_targets(cx),
             Shelf::Local if !self.session.read(cx).local_paths().is_empty() => {
-                self.rescan_local(false, cx);
+                self.rescan_local(ScanDepth::Refresh, cx);
                 return;
             }
             Shelf::Local => {}

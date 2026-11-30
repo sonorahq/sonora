@@ -23,6 +23,8 @@ equalizer-filters = Filtres
 equalizer-no-filters = Aucun filtre pour l'instant. Ajoutez-en un, choisissez un préréglage ci-dessus ou importez un profil.
 equalizer-add-filter = Ajouter un filtre
 equalizer-remove-filter = Retirer le filtre
+equalizer-filter = Filtre { $number }
+equalizer-filter-kind = Type du filtre { $number }
 equalizer-kind-peak = Cloche
 equalizer-kind-low-shelf = Plateau grave
 equalizer-kind-high-shelf = Plateau aigu
@@ -72,6 +74,19 @@ equalizer-rule-other = Tout autre périphérique
 equalizer-rule-playing = En lecture
 equalizer-rule-replaces = Remplace sa règle
 equalizer-rule-choose-device = Choisir un périphérique
+equalizer-mode = Mode
+equalizer-preamp-level = Niveau du préampli
+equalizer-no-gain-spoken = Aucun gain
+equalizer-filter-frequency = Fréquence du filtre { $number }
+equalizer-filter-gain = Gain du filtre { $number }
+equalizer-filter-width = Largeur du filtre { $number }
+equalizer-graph = Réponse en fréquence
+equalizer-graph-detail = { $count ->
+    [0] Aucun filtre
+    [one] 1 filtre
+   *[other] { $count } filtres
+    }, préampli à { $db } dB
+equalizer-rule-device = Périphérique
 equalizer-rule-choose-sound = Choisir un son
 equalizer-rule-add = Ajouter une règle
 equalizer-rule-remove = Retirer la règle
@@ -94,6 +109,7 @@ equalizer-status-separator = {", "}
 equalizer-status-equalized = EQ
 equalizer-status-volume = Volume
 equalizer-status-normalized = Normalisé
+equalizer-status-direct = Lu par Soloist, sans passer par Sonora
 equalizer-status-rate = { $from } → { $to } kHz
 equalizer-status-bits = { $from } → { $to } bits
 equalizer-status-float = Flottant → { $to } bits
