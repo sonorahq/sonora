@@ -10,10 +10,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - A floating mini player opened from the player bar or keyboard shortcut lets you control playback, adjust volume, and view live or fullscreen karaoke lyrics on top of other windows, with orientation, size, theme, and control options under Settings → Player bar.
+- Hold any menu button, drag onto an item and release to pick it in one gesture. Held, the account button lists every connected service and server to switch to.
 - Albums that span more than one disc show a heading over each disc, and each disc counts its songs from 1.
+- Import playlist or folder turns a whole folder of your music, subfolders included, into a new local playlist, so a library sorted into folders can be played folder by folder.
+- Sort songs, albums, playlists and artists by the # column.
+- Credit a local album to more than one album artist in Edit tags.
 
 ### Changed
 
+- Refresh on a local library page picks up tags edited in other apps, unless a music folder is on network storage.
+- Settings → Music folders has Update metadata, which reads again only the songs whose Date Modified changed, beside a full Rescan.
 - Sonora is fully translated into every language it ships, with outdated strings brought up to date and long labels shortened to fit.
 - Plex downloads are now ordinary audio files named after the artist and title, which any other player opens. Downloads you already have are converted the next time you sign in, and Open downloads under Settings → Storage shows the folder.
 
@@ -25,6 +31,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - While Spotify plays through Soloist, skipping, picking a song, seeking and dragging the volume take effect on screen at once, and the Sessions menu no longer lists Soloist as a device.
 - The built-in themes are easier to read, and toast icons no longer wash out on Catppuccin Latte, Gruvbox Light, Rosé Pine Dawn and Solarized Light.
 - Deezer albums with more than 25 songs show every song instead of only the first 25.
+- Offline can be picked as the provider Sonora starts with.
+- On Ubuntu 24.04, Linux Mint 22 and other distributions with an older Flatpak, the Flatpak keeps running in the tray when its window closes, and media controls and keeping the screen awake work again.
+- Rescanning local music or editing a song's tags no longer warns about every playlist song or favorite whose file you deleted.
+- A warning with a long list of problems stops after a few lines instead of running off the top of the window, and the full list goes to the log.
+- MP3 files with large cover art embedded in their tags play again instead of failing to load.
+- Resizing a column changes only the two columns beside the edge you drag, and Length keeps its width when the window resizes.
 
 ## [0.51.0] - 2026-11-28
 

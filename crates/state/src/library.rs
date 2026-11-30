@@ -10,10 +10,11 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use gpui::{App, Context, Entity, SharedString, Task};
 use music::{
     Album, Arrival, Catalog, ImportedPlaylist, MediaKind, MusicApi, Page, Pages, Playlist,
-    SavedArtist, Shape, Track,
+    SavedArtist, ScanDepth, Shape, Track,
 };
 use tokio::sync::{Semaphore, oneshot};
 
+use crate::session::folder_name;
 use crate::snapshot::{Kind, Remembered, Snapshots};
 use crate::{
     Io, Network, Outcome, Session, SessionEvent, SessionState, Target, Toast, Toasts, join, mosaic,
@@ -1811,11 +1812,10 @@ impl Library {
             .update(cx, |session, cx| session.remove_local_folder(&path, cx));
     }
 
-    /// Reads the local folders again. `thorough` is the Rescan button: it distrusts the scan
-    /// index, so nothing is taken on the word of a folder's modification time.
-    pub fn rescan_local(&mut self, thorough: bool, cx: &mut Context<Self>) {
+    /// Reads the local folders again, trusting as much of the last scan as `depth` allows.
+    pub fn rescan_local(&mut self, depth: ScanDepth, cx: &mut Context<Self>) {
         self.session
-            .update(cx, |session, cx| session.rescan_local(thorough, cx));
+            .update(cx, |session, cx| session.rescan_local(depth, cx));
     }
 
     pub fn hide_local_tracks(&mut self, ids: &[String], cx: &mut Context<Self>) {
@@ -2397,10 +2397,28 @@ impl Library {
         );
     }
 
-    /// Reads the M3U playlist at `path` into a new local playlist named after the file. The
-    /// toast says how many of its songs were left out for not being in the library, and nothing
-    /// is made when none of them is.
+    /// Reads the M3U playlist at `path`, or gathers the folder at `path`, into a new local
+    /// playlist named after what was picked. The toast says how many songs were left out for not
+    /// being in the library, and nothing is made when none of them is.
+    ///
+    /// A folder the library does not scan holds no songs it knows, so it is refused by name
+    /// rather than reported empty, and the toast offers to add it as a music folder.
     pub fn import_playlist(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if path.is_dir() && !self.session.read(cx).scans(&path) {
+            let session = self.session.clone();
+            let folder = path.clone();
+            Toasts::post(
+                Toast::new(Outcome::Failed, "toast-playlist-folder-unscanned")
+                    .name(folder_name(&path))
+                    .action("settings-add-folder", move |cx| {
+                        session.update(cx, |session, cx| {
+                            session.add_local_folder(folder.clone(), cx)
+                        });
+                    }),
+                cx,
+            );
+            return;
+        }
         self.mutate_playlist(
             PlaylistMutation {
                 action: "import playlist",
@@ -3909,7 +3927,7 @@ impl Library {
         match shelf {
             Shelf::Streaming => self.sync_pin_targets(cx),
             Shelf::Local if !self.session.read(cx).local_paths().is_empty() => {
-                self.rescan_local(false, cx);
+                self.rescan_local(ScanDepth::Refresh, cx);
                 return;
             }
             Shelf::Local => {}

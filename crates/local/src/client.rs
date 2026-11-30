@@ -15,7 +15,7 @@ use music::{
 use storage::Database;
 
 use super::index::Index;
-use super::scan::Scanned;
+use super::scan::{self, Scanned};
 use super::store::{Starred, Store, Stored};
 use super::{m3u, tags, wire};
 
@@ -524,14 +524,26 @@ impl MusicApi for LocalClient {
         self.store.reorder(playlist_id, &stored)
     }
 
+    /// Reads a playlist file, or gathers a whole folder of music. Either way only tracks the
+    /// library already holds go in, so a file the scan never took is counted rather than stored.
     async fn import_playlist(&self, path: &Path) -> Result<ImportedPlaylist> {
-        let bytes =
-            std::fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
-        let folder = path.parent().unwrap_or_else(|| Path::new(""));
-        let (found, skipped) = self.find_files(&m3u::read(&bytes, folder));
-        let name = path
-            .file_stem()
-            .map(|stem| stem.to_string_lossy().trim().to_owned())
+        let folder = path.is_dir();
+        let (found, skipped) = match folder {
+            true => self.find_files(&audio_files(path)),
+            false => {
+                let bytes = std::fs::read(path)
+                    .with_context(|| format!("cannot read {}", path.display()))?;
+                let beside = path.parent().unwrap_or_else(|| Path::new(""));
+                self.find_files(&m3u::read(&bytes, beside))
+            }
+        };
+        // A folder is named by itself, while a playlist file drops its extension.
+        let named = match folder {
+            true => path.file_name(),
+            false => path.file_stem(),
+        };
+        let name = named
+            .map(|name| name.to_string_lossy().trim().to_owned())
             .unwrap_or_default();
         if found.is_empty() {
             return Ok(ImportedPlaylist {
@@ -939,6 +951,45 @@ impl MusicApi for LocalClient {
             quick_picks: Some(quick_tracks),
             sections,
         })
+    }
+}
+
+/// Every music file under `folder`, those in folders inside it included, in path order. That
+/// order plays a folder of albums the way its files are laid out, and it uses the scan's own
+/// notion of a music file, so a file turned up here that the library does not hold is one the
+/// scan left out rather than one this walk invented.
+fn audio_files(folder: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    gather(folder, &mut found);
+    found
+}
+
+/// Adds the music files of `folder`, and of every folder inside it, to `found`. A folder that
+/// cannot be read contributes nothing and is logged: a playlist of what was reachable is worth
+/// more than no playlist at all.
+fn gather(folder: &Path, found: &mut Vec<PathBuf>) {
+    let listing = match std::fs::read_dir(folder) {
+        Ok(listing) => listing,
+        Err(error) => {
+            log::warn!("local: cannot read folder {}: {error}", folder.display());
+            return;
+        }
+    };
+    let mut here: Vec<(PathBuf, bool)> = listing
+        .flatten()
+        .map(|entry| {
+            let path = entry.path();
+            let folder = scan::is_folder(&entry, &path);
+            (path, folder)
+        })
+        .collect();
+    here.sort();
+    for (path, folder) in here {
+        match folder {
+            true => gather(&path, found),
+            false if scan::is_audio_file(&path) => found.push(path),
+            false => {}
+        }
     }
 }
 

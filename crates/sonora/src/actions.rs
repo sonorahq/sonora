@@ -1,7 +1,7 @@
 use gpui::{App, Context, Menu, MenuItem, OsAction};
 use i18n::t;
 use input::{
-    CloseMiniPlayer, CloseWindow, DecreaseFontSize, ExpandMiniPlayer, Hide, HideOthers,
+    CloseMiniPlayer, CloseWindow, CycleRepeat, DecreaseFontSize, ExpandMiniPlayer, Hide, HideOthers,
     IncreaseFontSize, MinimizeWindow, OpenSettings, Quit, Redo, Refresh, ResetFontSize, SeekBack,
     SeekForward, ShowAll, SignOut, SongNext, SongPrevious, ToggleMiniPlayer, TogglePlayback,
     ToggleRepeat, ToggleShuffle, Undo, VolumeDown, VolumeUp, ZoomWindow,
@@ -140,6 +140,11 @@ pub fn register(lingers: bool, cx: &mut App) {
     cx.on_action(|_: &ToggleRepeat, cx: &mut App| {
         let playback = Sonora::global(cx).playback.clone();
         playback.update(cx, |playback, cx| playback.toggle_repeat(cx));
+    });
+
+    cx.on_action(|_: &CycleRepeat, cx: &mut App| {
+        let playback = Sonora::global(cx).playback.clone();
+        playback.update(cx, |playback, cx| playback.cycle_repeat(cx));
     });
 
     cx.on_action(|_: &Undo, cx: &mut App| edit_equalizer(cx, Equalizer::undo));

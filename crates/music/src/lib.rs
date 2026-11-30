@@ -35,7 +35,7 @@ pub use models::{
     Contributor, CoverSize, Credit, Found, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed,
     ImportedPlaylist, Lyrics, LyricsHit, LyricsLane, LyricsLine, LyricsQuery, LyricsWord,
     PinOutcome, PinTarget, PinTargetKind, Playlist, PlaylistDetail, ReleaseType, RomanizedText,
-    SavedArtist, ScanReport, Track, TrackKey, TrackTags, UserDetail, UserProfile, Voice,
+    SavedArtist, ScanDepth, ScanReport, Track, TrackKey, TrackTags, UserDetail, UserProfile, Voice,
     WritingSystem,
 };
 pub use redact::redact;
@@ -387,9 +387,9 @@ pub trait MusicApi: Send + Sync {
         anyhow::bail!("this provider cannot reorder a playlist")
     }
 
-    /// Reads the M3U or M3U8 playlist at `path` into a new playlist named after the file, for a
-    /// provider whose tracks are files. Entries naming a file outside the library are left out
-    /// and counted.
+    /// Reads the M3U or M3U8 playlist at `path`, or gathers the folder at `path` with every
+    /// folder inside it, into a new playlist named after what was picked, for a provider whose
+    /// tracks are files. A file the library does not hold is left out and counted.
     async fn import_playlist(&self, _path: &Path) -> Result<ImportedPlaylist> {
         anyhow::bail!("this provider cannot import playlist files")
     }
@@ -1409,10 +1409,6 @@ pub trait MusicProvider: Send + Sync {
         anyhow::bail!("this provider has no libraries")
     }
 
-    /// Forgets whatever the provider remembers about its last scan, so the next one reads
-    /// everything again. Only a provider that scans files has anything to forget, and only a
-    /// rescan the user asked for should ask it to.
-    fn forget_scan(&self) {}
     /// A factory for the provider's playback engine that can work without sign-in and scan,
     /// so playback can start before the library has loaded. Only for a provider whose tracks
     /// are files.
@@ -1489,16 +1485,14 @@ pub trait MusicProvider: Send + Sync {
         None
     }
     async fn restore(&self) -> Result<Option<ProviderSession>>;
-    /// Scans local folders under a reservation made before the worker was scheduled.
+    /// Scans local folders under a reservation made before the worker was scheduled. `depth`
+    /// says how much of the last scan to trust, and only a provider that scans files reads it.
     async fn scan(
         &self,
         paths: Vec<PathBuf>,
         _ticket: progress::Ticket,
-        thorough: bool,
+        _depth: ScanDepth,
     ) -> Result<ProviderSession> {
-        if thorough {
-            self.forget_scan();
-        }
         let (_sender, receiver) = tokio::sync::mpsc::unbounded_channel();
         self.sign_in(SignIn::Path(paths), Arc::new(|_| {}), receiver)
             .await

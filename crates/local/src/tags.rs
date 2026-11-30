@@ -33,7 +33,7 @@ pub fn read(path: &Path) -> Result<TrackTags> {
         title: text(tag.title()),
         artists: wire::artists(tag),
         album: text(tag.album()),
-        album_artist: held(tag, ItemKey::AlbumArtist),
+        album_artists: wire::album_artists(tag),
         track_number: number(tag.track()),
         track_total: number(tag.track_total()),
         disc_number: number(tag.disk()),
@@ -260,10 +260,7 @@ pub fn write(path: &Path, tags: &TrackTags) -> Result<()> {
         set(tag, ItemKey::TrackTitle, &tags.title);
         set_artists(tag, &tags.artists);
         set(tag, ItemKey::AlbumTitle, &tags.album);
-        if held(tag, ItemKey::AlbumArtist) != tags.album_artist.trim() {
-            tag.remove_key(ItemKey::AlbumArtists);
-            set(tag, ItemKey::AlbumArtist, &tags.album_artist);
-        }
+        set_album_artists(tag, &tags.album_artists);
         set(tag, ItemKey::Genre, &tags.genre);
         set(tag, ItemKey::Composer, &tags.composer);
         set(tag, ItemKey::Publisher, &tags.publisher);
@@ -429,26 +426,41 @@ fn set(tag: &mut Tag, key: ItemKey, value: &str) {
     }
 }
 
-/// Writes one value per artist under both artist keys. An unchanged list leaves the original
-/// credit untouched when editing another field.
+/// Writes one value per artist under both track artist keys. An unchanged list leaves the
+/// original credit untouched when editing another field.
 fn set_artists(tag: &mut Tag, artists: &[String]) {
-    let artists: Vec<String> = artists
+    if wire::artists(tag) != names(artists) {
+        set_names(tag, [ItemKey::TrackArtist, ItemKey::TrackArtists], artists);
+    }
+}
+
+/// Writes one value per artist under both album artist keys. An unchanged list leaves the
+/// original credit untouched when editing another field.
+fn set_album_artists(tag: &mut Tag, artists: &[String]) {
+    if wire::album_artists(tag) != names(artists) {
+        set_names(tag, [ItemKey::AlbumArtist, ItemKey::AlbumArtists], artists);
+    }
+}
+
+/// Replaces every value under `keys` with one value per nonempty name, in order.
+fn set_names(tag: &mut Tag, keys: [ItemKey; 2], artists: &[String]) {
+    for key in keys {
+        tag.remove_key(key);
+    }
+    for name in names(artists) {
+        for key in keys {
+            tag.push(TagItem::new(key, ItemValue::Text(name.clone())));
+        }
+    }
+}
+
+/// The trimmed names, without the empty ones.
+fn names(artists: &[String]) -> Vec<String> {
+    artists
         .iter()
         .map(|name| name.trim().to_owned())
         .filter(|name| !name.is_empty())
-        .collect();
-    if wire::artists(tag) == artists {
-        return;
-    }
-    tag.remove_key(ItemKey::TrackArtists);
-    tag.remove_key(ItemKey::TrackArtist);
-    for name in artists {
-        tag.push(TagItem::new(
-            ItemKey::TrackArtist,
-            ItemValue::Text(name.clone()),
-        ));
-        tag.push(TagItem::new(ItemKey::TrackArtists, ItemValue::Text(name)));
-    }
+        .collect()
 }
 
 fn counted(tag: &mut Tag, key: ItemKey, value: &str) {

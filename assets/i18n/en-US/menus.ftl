@@ -1,6 +1,6 @@
 # track menu
 menu-new-playlist = New playlist
-menu-import-playlist = Import playlist…
+menu-import-playlist = Import playlist or folder…
 menu-no-playlists = No playlists
 menu-search-playlists = Search a playlist
 menu-save-library = Library

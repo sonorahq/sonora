@@ -5,9 +5,10 @@ use std::sync::Mutex;
 use std::time::UNIX_EPOCH;
 
 use music::progress;
-use music::{Album, ReleaseType, SavedArtist, ScanReport, Track};
+use music::{Album, ReleaseType, SavedArtist, ScanDepth, ScanReport, Track};
 
 use super::index::{Changes, Index, Remembered};
+use super::remote;
 use super::wire::{self, Tagged};
 
 const SEPARATORS: [char; 8] = ['-', '–', '—', '.', '_', '·', ':', ' '];
@@ -79,40 +80,49 @@ pub(super) struct Look {
 /// folder's time, so a folder that has not been touched is listed from memory and the files in
 /// it are never opened. A folder's time moves when an entry is added, removed or renamed, so an
 /// edit in place hides from it: Sonora's own tag editor drops the file it wrote from the index,
-/// and the Rescan button drops every folder, which is what makes it thorough.
+/// and a `Changed` scan trusts no folder, which is what makes it thorough.
 #[cfg(test)]
 pub fn scan(roots: &[PathBuf], cache_dir: &Path, index: &Index) -> Scanned {
     let _scan = index.scanning();
-    scan_running(roots, cache_dir, index, progress::start())
+    scan_running(roots, cache_dir, index, progress::start(), ScanDepth::Quick)
 }
 
 /// Runs only the worker reserved by the current folder request and serializes index commits.
+/// A `Refresh` settles into `Changed` or `Quick` here, by whether any root is on network storage.
 pub fn reserved(
     roots: &[PathBuf],
     cache_dir: &Path,
     index: &Index,
     ticket: progress::Ticket,
-    thorough: bool,
+    depth: ScanDepth,
 ) -> Option<Scanned> {
     let _scan = index.scanning();
     let progress = progress::begin(ticket)?;
-    if thorough {
-        index.distrust();
-    }
-    let scanned = scan_running(roots, cache_dir, index, progress);
+    let depth = match depth {
+        ScanDepth::Refresh if remote::any(roots) => ScanDepth::Quick,
+        ScanDepth::Refresh => ScanDepth::Changed,
+        depth => depth,
+    };
+    let scanned = scan_running(roots, cache_dir, index, progress, depth);
     ticket.live().then_some(scanned)
 }
 
 /// Walks and commits under the index's scan lock; cancellation never applies a partial catalogue.
+/// `depth` is already settled, so a `Refresh` here counts as `Quick`.
 fn scan_running(
     roots: &[PathBuf],
     cache_dir: &Path,
     index: &Index,
     progress: progress::Scan,
+    depth: ScanDepth,
 ) -> Scanned {
     let started = std::time::Instant::now();
     let mut scanned = Scanned::default();
-    let remembered = index.load();
+    let mut remembered = index.load();
+    if depth >= ScanDepth::Changed {
+        remembered.distrust();
+    }
+    let reread = depth == ScanDepth::Full;
 
     let mut files = Vec::new();
     let mut folders = Vec::new();
@@ -146,7 +156,15 @@ fn scan_running(
     }
 
     let issues = Mutex::new(Vec::new());
-    let mut readings = read_tags(&files, &remembered, roots, cache_dir, &progress, &issues);
+    let mut readings = read_tags(
+        &files,
+        &remembered,
+        roots,
+        cache_dir,
+        &progress,
+        &issues,
+        reread,
+    );
     for (path, known) in remembered.files.iter().filter(|(path, _)| failed(path)) {
         let mut tagged = known.tagged.clone();
         tagged.track.playable = false;
@@ -258,8 +276,9 @@ fn scan_running(
     scanned
 }
 
-/// Reads the tags of every file the index does not already hold. Each one is a file open and a
-/// tag parse, as much waiting on the disk as parsing, which is why it is spread over threads.
+/// Reads the tags of every file the index does not already hold, or of every file with `reread`.
+/// Each one is a file open and a tag parse, as much waiting on the disk as parsing, which is why
+/// it is spread over threads.
 fn read_tags(
     files: &[Found],
     remembered: &Remembered,
@@ -267,9 +286,10 @@ fn read_tags(
     cache_dir: &Path,
     progress: &progress::Scan,
     issues: &Mutex<Vec<(PathBuf, String)>>,
+    reread: bool,
 ) -> Vec<Reading> {
     spread(files, progress, |found| {
-        let mut reading = match found.known {
+        let mut reading = match found.known && !reread {
             true => remembered.files.get(&found.path).map(|known| Reading {
                 path: found.path.clone(),
                 mtime: found.mtime,
@@ -277,12 +297,21 @@ fn read_tags(
                 tagged: known.tagged.clone(),
                 fresh: false,
             }),
-            false => read_one(&found.path, roots, cache_dir).map(|tagged| Reading {
-                path: found.path.clone(),
-                mtime: found.mtime,
-                size: found.size,
-                tagged,
-                fresh: true,
+            false => read_one(&found.path, roots, cache_dir).map(|mut tagged| {
+                // The fingerprint hashes the whole file, so an unchanged file keeps the one it has.
+                if found.known {
+                    tagged.fingerprint = remembered
+                        .files
+                        .get(&found.path)
+                        .and_then(|known| known.tagged.fingerprint.clone());
+                }
+                Reading {
+                    path: found.path.clone(),
+                    mtime: found.mtime,
+                    size: found.size,
+                    tagged,
+                    fresh: true,
+                }
             }),
         };
         if reading.is_none() {
@@ -396,7 +425,7 @@ where
 /// Settles every folder's album art and, for a folder named after an artist, its portrait. A
 /// folder the index was trusted for answers from the index. The rest answer from the images the
 /// walk saw while listing them, so this touches no disk. A folder matching no artist is recorded
-/// without a portrait, so a folder that only becomes an artist's later needs a thorough Rescan.
+/// without a portrait, so a folder that only becomes an artist's later needs a `Changed` scan.
 fn look_at_folders(
     folders: &[Folder],
     remembered: &Remembered,
@@ -775,7 +804,7 @@ fn walk(
 /// Whether a listed entry is a folder, without a stat where the listing already said so. A
 /// share charges for every stat, and a big library has one entry per track; a symlink is the one
 /// case that still has to be followed to find out.
-fn is_folder(entry: &std::fs::DirEntry, path: &Path) -> bool {
+pub(super) fn is_folder(entry: &std::fs::DirEntry, path: &Path) -> bool {
     match entry.file_type() {
         Ok(kind) if !kind.is_symlink() => kind.is_dir(),
         _ => path.is_dir(),
@@ -863,7 +892,9 @@ fn folder_name(dir: &Path) -> String {
         .unwrap_or_else(|| dir.display().to_string())
 }
 
-fn is_audio_file(path: &Path) -> bool {
+/// Whether the walk takes this file as music. A macOS resource fork beside a real file carries
+/// the same extension and none of its audio, so it never counts.
+pub(super) fn is_audio_file(path: &Path) -> bool {
     if path
         .file_name()
         .is_some_and(|name| name.as_encoded_bytes().starts_with(b"._"))
