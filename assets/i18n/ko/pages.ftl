@@ -96,6 +96,7 @@ artist-appears-on = 참여 앨범
 album-also-like = 추천 앨범
 album-tab-artists = 아티스트
 album-label = ℗ { $label }
+album-disc = 디스크 { $number }
 
 # user profile page
 user-eyebrow = 프로필
@@ -123,6 +124,7 @@ home-collection-albums = 내 컬렉션의 앨범
 # powerbar (quick search)
 powerbar-title = 빠른 검색
 powerbar-open = 열기
+powerbar-queue = 재생 목록에 추가
 powerbar-song = 곡으로 이동
 
 # search page

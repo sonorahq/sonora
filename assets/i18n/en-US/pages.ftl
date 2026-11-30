@@ -194,6 +194,7 @@ tags-disc = Disc number
 tags-disc-total = Discs in release
 tags-album = Album
 tags-album-artist = Album artist
+tags-album-artists = Album artists
 tags-year = Year
 tags-genre = Genre
 tags-composer = Composer

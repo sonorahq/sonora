@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use gpui::{Context, Entity, SharedString, Task};
-use music::{MusicApi, Track, TrackTags};
+use music::{MusicApi, ScanDepth, Track, TrackTags};
 
 use crate::{Io, Library, Outcome, Session, Target, Toasts, join};
 
@@ -123,7 +123,9 @@ impl Tags {
                     Ok(()) => {
                         this.track = None;
                         if has_local_folder {
-                            library.update(cx, |library, cx| library.rescan_local(false, cx));
+                            library.update(cx, |library, cx| {
+                                library.rescan_local(ScanDepth::Quick, cx)
+                            });
                         }
                         Toasts::linked(Outcome::Done, "toast-tags-saved", name, target, cx);
                     }

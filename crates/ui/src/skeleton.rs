@@ -3,12 +3,14 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{
     Animation, AnimationExt as _, App, Div, Interactivity, Pixels, SharedString, StyleRefinement,
-    Window, div, ease_in_out,
+    Window, div, ease_in_out, svg,
 };
 
 use crate::theme::ActiveTheme as _;
 
 const PULSE: Duration = Duration::from_millis(1400);
+/// How large an icon stands inside its circle, as a share of the circle's side.
+const GLYPH: f32 = 0.42;
 
 #[derive(IntoElement)]
 pub struct Skeleton {
@@ -77,6 +79,7 @@ impl RenderOnce for Skeleton {
 pub struct Initials {
     base: Div,
     name: SharedString,
+    icon: Option<SharedString>,
     size: Pixels,
 }
 
@@ -86,8 +89,16 @@ impl Initials {
         Self {
             base: div(),
             name: name.into(),
+            icon: None,
             size,
         }
+    }
+
+    /// Draws `icon`, spelled `"icons/<name>.svg"`, in place of the letters, for a profile that
+    /// stands for something other than a person.
+    pub fn icon(mut self, icon: impl Into<SharedString>) -> Self {
+        self.icon = Some(icon.into());
+        self
     }
 }
 
@@ -108,6 +119,7 @@ impl RenderOnce for Initials {
         let Self {
             mut base,
             name,
+            icon,
             size,
         } = self;
         let letters = name
@@ -130,7 +142,15 @@ impl RenderOnce for Initials {
             .bg(theme.secondary)
             .text_size(size * 0.34)
             .text_color(theme.muted_foreground)
-            .child(letters);
+            .map(|this| match icon {
+                Some(icon) => this.child(
+                    svg()
+                        .path(icons::path(&icon))
+                        .size(size * GLYPH)
+                        .text_color(theme.muted_foreground),
+                ),
+                None => this.child(letters),
+            });
         initials.style().refine(&overrides);
         initials
     }

@@ -47,6 +47,9 @@ actions!(
 
 pub const TABLE_CONTEXT: &str = "Table";
 
+/// The hover group of a column head, which shows the sort arrow of an unsorted column.
+const HEAD_GROUP: &str = "table-head";
+const SORT_ARROW: Pixels = px(12.);
 const MIN_CELL: Pixels = px(24.);
 const GRIP: Pixels = px(9.);
 /// Rows kept ready past the visible ones: two below, and one above so a row emerging
@@ -270,6 +273,42 @@ fn frame(width: Pixels, align: TextAlign) -> Div {
         .text_align(align)
 }
 
+/// Keeps a sortable head's label clear of its arrow. The label still lines up with the cells
+/// below, and a centred label moves left by `shift` only when it is too wide for the arrow to fit
+/// beside it.
+fn reserve(frame: Div, align: TextAlign, sortable: bool, shift: Pixels) -> Div {
+    match (sortable, align) {
+        (false, _) => frame,
+        (true, TextAlign::Center) => frame.ml(-shift),
+        (true, TextAlign::Right) => frame.pl(SORT_ROOM),
+        (true, _) => frame.pr(SORT_ROOM),
+    }
+}
+
+/// How far a centred label `head` wide moves left so its arrow still fits inside the column.
+/// It never moves past the column's left edge.
+fn centred_shift(width: Pixels, inner: Pixels, head: Pixels) -> Pixels {
+    let gap = SORT_ROOM - SORT_ARROW;
+    let reach = PADDING + inner / 2. + head.min(inner) / 2. + gap + SORT_ARROW;
+    (reach - width).clamp(Pixels::ZERO, PADDING)
+}
+
+/// Where a head's sort arrow starts, from the column's left edge. It sits at the far end of a
+/// left-aligned label, before a right-aligned one and after a centred one, so it never moves
+/// the label.
+fn arrow_at(align: TextAlign, width: Pixels, inner: Pixels, room: Pixels, head: Pixels) -> Pixels {
+    let gap = SORT_ROOM - SORT_ARROW;
+    let end = PADDING + inner;
+    match align {
+        TextAlign::Right => end - head.min(inner - room) - gap - SORT_ARROW,
+        TextAlign::Center => {
+            let shift = centred_shift(width, inner, head);
+            (PADDING + inner / 2. - shift + head.min(inner) / 2. + gap).min(width - SORT_ARROW)
+        }
+        _ => end - SORT_ARROW,
+    }
+}
+
 /// A heading over the first displayed row of a section. It takes a row's height, so the
 /// table lays rows and headings out as one run of equal slots.
 struct Heading {
@@ -359,7 +398,10 @@ impl<S: TableSource> TableDelegate<S> {
             .source
             .columns()
             .iter()
-            .map(|spec| text_width(spec.label(), window))
+            .map(|spec| match spec.icon {
+                Some(_) => cx.theme().text(Text::Body),
+                None => text_width(spec.label(), window),
+            })
             .collect();
         if heads == self.heads {
             return;
@@ -1369,12 +1411,24 @@ impl<S: TableSource> TableState<S> {
                     true => SORT_ROOM,
                     false => Pixels::ZERO,
                 };
+                let inner = self.delegate.inner_width(ix);
+                let head = self
+                    .delegate
+                    .source
+                    .columns()
+                    .iter()
+                    .position(|spec| std::ptr::eq(spec, column.spec))
+                    .and_then(|at| self.delegate.heads.get(at).copied())
+                    .unwrap_or_default();
                 (
                     ix,
                     column.width,
-                    self.delegate.inner_width(ix) - room,
+                    inner,
+                    arrow_at(column.spec.align, column.width, inner, room, head),
+                    centred_shift(column.width, inner, head),
                     column.spec.align,
                     column.spec.label(),
+                    column.spec.icon,
                     sortable,
                     self.delegate.direction(column.spec.field),
                     !column.spec.anchored,
@@ -1440,10 +1494,23 @@ impl<S: TableSource> TableState<S> {
                 cx.listener(|this, _: &MouseUpEvent, _, cx| this.finish_column_drag(cx)),
             )
             .children(heads.into_iter().map(
-                |(ix, width, inner, align, header, sortable, direction, movable)| {
+                |(
+                    ix,
+                    width,
+                    inner,
+                    arrow,
+                    shift,
+                    align,
+                    header,
+                    icon,
+                    sortable,
+                    direction,
+                    movable,
+                )| {
                     let dragged = self.moving.is_some_and(|(from, _)| from == ix);
                     div()
                         .id(("head", ix))
+                        .group(HEAD_GROUP)
                         .role(gpui::accesskit::Role::ColumnHeader)
                         .aria_label(header.clone())
                         .when_some(direction, |this, direction| {
@@ -1456,7 +1523,6 @@ impl<S: TableSource> TableState<S> {
                         .flex()
                         .flex_none()
                         .items_center()
-                        .gap_1()
                         .w(width)
                         .h_full()
                         .px(PADDING)
@@ -1509,17 +1575,50 @@ impl<S: TableSource> TableState<S> {
                                 },
                             )
                         })
-                        .child(frame(inner, align).child(header))
+                        .child(match icon {
+                            Some(icon) => frame(inner, align)
+                                .map(|this| reserve(this, align, sortable, shift))
+                                .flex()
+                                .map(|this| match align {
+                                    TextAlign::Right => this.justify_end(),
+                                    TextAlign::Center => this.justify_center(),
+                                    _ => this,
+                                })
+                                .child(
+                                    svg()
+                                        .path(icons::path(icon))
+                                        .size(theme.text(Text::Body))
+                                        .flex_none()
+                                        .text_color(theme.table_head_foreground),
+                                ),
+                            None => frame(inner, align)
+                                .map(|this| reserve(this, align, sortable, shift))
+                                .child(header),
+                        })
                         .when(sortable, |this| {
                             this.child(
-                                svg()
-                                    .path(icons::path(sort_icon(direction)))
-                                    .size(px(12.))
-                                    .flex_none()
-                                    .text_color(match direction {
-                                        Some(_) => theme.foreground,
-                                        None => theme.table_head_foreground,
-                                    }),
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .bottom_0()
+                                    .left(arrow)
+                                    .flex()
+                                    .items_center()
+                                    .child(
+                                        svg()
+                                            .path(icons::path(sort_icon(direction)))
+                                            .size(SORT_ARROW)
+                                            .flex_none()
+                                            .text_color(match direction {
+                                                Some(_) => theme.foreground,
+                                                None => theme.table_head_foreground,
+                                            })
+                                            .when(direction.is_none(), |this| {
+                                                this.invisible().group_hover(HEAD_GROUP, |style| {
+                                                    style.visible()
+                                                })
+                                            }),
+                                    ),
                             )
                         })
                 },

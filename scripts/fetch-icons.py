@@ -32,6 +32,7 @@ MAP = {
     "circle-check": ("check-circle", "check-circle-linear", "checkbox-circle-line"),
     "circle-user-round": ("profile-circle", "user-circle-linear", "account-circle-line"),
     "clipboard-paste": ("paste-clipboard", "clipboard-linear", "clipboard-line"),
+    "clock": ("clock", "clock-circle-linear", "time-line"),
     "columns-3": ("view-columns-3", None, "layout-column-line"),
     "copy": ("copy", "copy-linear", "file-copy-line"),
     "disc-3": ("compact-disc", "vinyl-record-linear", "disc-line"),
