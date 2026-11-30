@@ -910,12 +910,10 @@ impl Root {
         }));
     }
 
-    /// The font the window is set in, built again only once a different font is chosen.
+    /// The font the window is set in, built again only once a different font is chosen or Persian
+    /// is turned on or off, since Persian swaps the bundled interface font.
     fn font(&mut self, cx: &App) -> Font {
         let chosen = Sonora::global(cx).settings.read(cx).font();
-        // The cache key also carries the language: Vazirmatn is the main font
-        // when Persian is active, so a language change must rebuild the font
-        // even though the chosen font name ("auto") did not change.
         let persian = i18n::language() == i18n::Language::Persian;
         let key = match persian {
             true => format!("{chosen}:fa"),
@@ -1142,9 +1140,8 @@ const UI_FONT: &str = "Inter";
 /// the interface font.
 pub(crate) const HANGUL_FONT: &str = "Sonora Hangul";
 
-/// Bundled in assets/fonts; the main font when Persian is the active language,
-/// so Persian text is measured with its own line height instead of falling back
-/// from Inter and sitting too low in buttons.
+/// The embedded font that takes over from Inter while Persian is active. Persian text that falls
+/// back from Inter keeps Inter's line metrics and sits too low in buttons.
 const VAZIRMATN: &str = "Vazirmatn";
 
 const SCRIPTS: [&str; 20] = [
@@ -1155,7 +1152,7 @@ const SCRIPTS: [&str; 20] = [
     "Noto Sans CJK TC",
     "Noto Sans CJK KR",
     "Noto Sans Arabic",
-    "Vazirmatn",
+    VAZIRMATN,
     "Noto Sans Hebrew",
     "Noto Sans Thai",
     "Noto Sans Devanagari",
