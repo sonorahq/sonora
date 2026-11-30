@@ -31,13 +31,13 @@ impl Sheet {
         match self {
             Sheet::Song => &[
                 Row::Fields(&[Field::Title]),
-                Row::Artists,
+                Row::Names(Credit::Track),
                 Row::Fields(&[Field::TrackNumber, Field::TrackTotal]),
                 Row::Fields(&[Field::DiscNumber, Field::DiscTotal]),
             ],
             Sheet::Album => &[
                 Row::Fields(&[Field::Album]),
-                Row::Fields(&[Field::AlbumArtist]),
+                Row::Names(Credit::Album),
                 Row::Fields(&[Field::Year, Field::Genre]),
             ],
             Sheet::Details => &[
@@ -50,11 +50,73 @@ impl Sheet {
     }
 }
 
-/// One line of a sheet: single-value fields side by side, or the list of the track's artists.
+/// One line of a sheet: single-value fields side by side, or a list of artist names.
 #[derive(Clone, Copy)]
 enum Row {
     Fields(&'static [Field]),
-    Artists,
+    Names(Credit),
+}
+
+/// Whose artists a list of names holds: the track's own or the album's.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Credit {
+    Track,
+    Album,
+}
+
+impl Credit {
+    const ALL: [Self; 2] = [Self::Track, Self::Album];
+
+    fn slot(self) -> usize {
+        match self {
+            Credit::Track => 0,
+            Credit::Album => 1,
+        }
+    }
+
+    /// The Fluent key of the label above the list.
+    fn label(self) -> &'static str {
+        match self {
+            Credit::Track => "tags-artists",
+            Credit::Album => "tags-album-artists",
+        }
+    }
+
+    /// The Fluent key each input of the list is named by.
+    fn input(self) -> &'static str {
+        match self {
+            Credit::Track => "tags-artist",
+            Credit::Album => "tags-album-artist",
+        }
+    }
+
+    fn add_id(self) -> &'static str {
+        match self {
+            Credit::Track => "tag-artist-add",
+            Credit::Album => "tag-album-artist-add",
+        }
+    }
+
+    fn remove_id(self) -> &'static str {
+        match self {
+            Credit::Track => "tag-artist-remove",
+            Credit::Album => "tag-album-artist-remove",
+        }
+    }
+
+    fn read(self, tags: &TrackTags) -> &[String] {
+        match self {
+            Credit::Track => &tags.artists,
+            Credit::Album => &tags.album_artists,
+        }
+    }
+
+    fn write(self, tags: &mut TrackTags, names: Vec<String>) {
+        match self {
+            Credit::Track => tags.artists = names,
+            Credit::Album => tags.album_artists = names,
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -65,7 +127,6 @@ enum Field {
     DiscNumber,
     DiscTotal,
     Album,
-    AlbumArtist,
     Year,
     Genre,
     Composer,
@@ -75,14 +136,13 @@ enum Field {
 }
 
 impl Field {
-    const ALL: [Self; 13] = [
+    const ALL: [Self; 12] = [
         Self::Title,
         Self::TrackNumber,
         Self::TrackTotal,
         Self::DiscNumber,
         Self::DiscTotal,
         Self::Album,
-        Self::AlbumArtist,
         Self::Year,
         Self::Genre,
         Self::Composer,
@@ -106,7 +166,6 @@ impl Field {
             Field::DiscNumber => "tags-disc",
             Field::DiscTotal => "tags-disc-total",
             Field::Album => "tags-album",
-            Field::AlbumArtist => "tags-album-artist",
             Field::Year => "tags-year",
             Field::Genre => "tags-genre",
             Field::Composer => "tags-composer",
@@ -124,7 +183,6 @@ impl Field {
             Field::DiscNumber => &tags.disc_number,
             Field::DiscTotal => &tags.disc_total,
             Field::Album => &tags.album,
-            Field::AlbumArtist => &tags.album_artist,
             Field::Year => &tags.year,
             Field::Genre => &tags.genre,
             Field::Composer => &tags.composer,
@@ -142,7 +200,6 @@ impl Field {
             Field::DiscNumber => &mut tags.disc_number,
             Field::DiscTotal => &mut tags.disc_total,
             Field::Album => &mut tags.album,
-            Field::AlbumArtist => &mut tags.album_artist,
             Field::Year => &mut tags.year,
             Field::Genre => &mut tags.genre,
             Field::Composer => &mut tags.composer,
@@ -155,12 +212,13 @@ impl Field {
 }
 
 /// The metadata editor for one local track. Single-value fields each keep one input, and the
-/// artists keep one input per name so a track can credit several.
+/// track and album artists keep one input per name so either can credit several.
 pub(crate) struct TagEditor {
     tags: Entity<Tags>,
     inputs: Vec<Entity<Input>>,
-    /// One input per artist, never empty, so a track with no artist still shows a field.
-    artists: Vec<Entity<Input>>,
+    /// One input per name for each credit, indexed by `Credit::slot`. A list is never empty, so a
+    /// track with no artist still shows a field.
+    names: [Vec<Entity<Input>>; 2],
     sheet: Sheet,
     filled: bool,
     focus: FocusHandle,
@@ -188,7 +246,7 @@ impl TagEditor {
                 Self {
                     tags,
                     inputs,
-                    artists: vec![artist_input(cx)],
+                    names: Credit::ALL.map(|credit| vec![name_input(credit, cx)]),
                     sheet: Sheet::Song,
                     filled: false,
                     focus: cx.focus_handle(),
@@ -227,18 +285,20 @@ impl TagEditor {
             let value = field.read(tags).to_owned();
             self.inputs[field.slot()].update(cx, |input, cx| input.set_text(value, cx));
         }
-        let names = match tags.artists.is_empty() {
-            true => vec![String::new()],
-            false => tags.artists.clone(),
-        };
-        self.artists = names
-            .into_iter()
-            .map(|name| {
-                let input = artist_input(cx);
-                input.update(cx, |input, cx| input.set_text(name, cx));
-                input
-            })
-            .collect();
+        for credit in Credit::ALL {
+            let names = match credit.read(tags) {
+                [] => vec![String::new()],
+                names => names.to_vec(),
+            };
+            self.names[credit.slot()] = names
+                .into_iter()
+                .map(|name| {
+                    let input = name_input(credit, cx);
+                    input.update(cx, |input, cx| input.set_text(name, cx));
+                    input
+                })
+                .collect();
+        }
         self.filled = true;
     }
 
@@ -251,28 +311,31 @@ impl TagEditor {
             let value = self.inputs[field.slot()].read(cx).text().trim().to_owned();
             field.write(&mut edited, value);
         }
-        edited.artists = self
-            .artists
-            .iter()
-            .map(|input| input.read(cx).text().trim().to_owned())
-            .filter(|name| !name.is_empty())
-            .collect();
+        for credit in Credit::ALL {
+            let names = self.names[credit.slot()]
+                .iter()
+                .map(|input| input.read(cx).text().trim().to_owned())
+                .filter(|name| !name.is_empty())
+                .collect();
+            credit.write(&mut edited, names);
+        }
         self.tags.update(cx, |tags, cx| tags.save(edited, cx));
         cx.notify();
     }
 
-    /// Adds an empty artist field below the others and puts the caret in it.
-    fn add_artist(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let input = artist_input(cx);
+    /// Adds an empty field below the others of `credit` and puts the caret in it.
+    fn add_name(&mut self, credit: Credit, window: &mut Window, cx: &mut Context<Self>) {
+        let input = name_input(credit, cx);
         input.update(cx, |input, cx| input.focus(window, cx));
-        self.artists.push(input);
+        self.names[credit.slot()].push(input);
         cx.notify();
     }
 
-    /// Drops the artist field at `slot`, keeping the last one so the list never goes empty.
-    fn remove_artist(&mut self, slot: usize, cx: &mut Context<Self>) {
-        if self.artists.len() > 1 && slot < self.artists.len() {
-            self.artists.remove(slot);
+    /// Drops the field at `slot` of `credit`, keeping the last one so the list never goes empty.
+    fn remove_name(&mut self, credit: Credit, slot: usize, cx: &mut Context<Self>) {
+        let names = &mut self.names[credit.slot()];
+        if names.len() > 1 && slot < names.len() {
+            names.remove(slot);
             cx.notify();
         }
     }
@@ -309,41 +372,42 @@ impl TagEditor {
                     ui::Field::new(&self.inputs[field.slot()], cx)
                         .label(i18n::lookup(field.key(), None))
                 })),
-                Row::Artists => form.fields(self.artist_fields(cx)),
+                Row::Names(credit) => form.fields(self.name_fields(*credit, cx)),
             })
     }
 
-    /// The artist fields, one per name, with a button to add another beside the label and one to
-    /// remove each field while there is more than one.
-    fn artist_fields(&self, cx: &Context<Self>) -> Vec<ui::Field> {
-        let removable = self.artists.len() > 1;
-        self.artists
+    /// The fields of `credit`, one per name, with a button to add another beside the label and
+    /// one to remove each field while there is more than one.
+    fn name_fields(&self, credit: Credit, cx: &Context<Self>) -> Vec<ui::Field> {
+        let names = &self.names[credit.slot()];
+        let removable = names.len() > 1;
+        names
             .iter()
             .enumerate()
             .map(|(slot, input)| {
                 ui::Field::new(input, cx)
                     .when(slot == 0, |field| {
-                        field.label(t!("tags-artists")).aside(
-                            Button::new("tag-artist-add")
+                        field.label(i18n::lookup(credit.label(), None)).aside(
+                            Button::new(credit.add_id())
                                 .icon("icons/plus.svg")
                                 .tooltip("tags-add-artist")
                                 .small()
                                 .ghost()
-                                .on_click(
-                                    cx.listener(|this, _, window, cx| this.add_artist(window, cx)),
-                                ),
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.add_name(credit, window, cx)
+                                })),
                         )
                     })
                     .when(removable, |field| {
                         field.end(
-                            Button::new(("tag-artist-remove", slot))
+                            Button::new((credit.remove_id(), slot))
                                 .icon("icons/x.svg")
                                 .tooltip("tags-remove-artist")
                                 .small()
                                 .ghost()
-                                .on_click(
-                                    cx.listener(move |this, _, _, cx| this.remove_artist(slot, cx)),
-                                ),
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.remove_name(credit, slot, cx)
+                                })),
                         )
                     })
             })
@@ -355,7 +419,7 @@ impl TagEditor {
     fn focus_first(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let first = match self.sheet.rows().first() {
             Some(Row::Fields(fields)) => fields.first().map(|field| &self.inputs[field.slot()]),
-            Some(Row::Artists) => self.artists.first(),
+            Some(Row::Names(credit)) => self.names[credit.slot()].first(),
             None => None,
         };
         if let Some(first) = first {
@@ -447,6 +511,6 @@ impl Render for TagEditor {
     }
 }
 
-fn artist_input(cx: &mut Context<TagEditor>) -> Entity<Input> {
-    cx.new(|cx| Input::new("tags-artist", cx))
+fn name_input(credit: Credit, cx: &mut Context<TagEditor>) -> Entity<Input> {
+    cx.new(|cx| Input::new(credit.input(), cx))
 }
