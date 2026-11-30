@@ -47,6 +47,8 @@ const BEACON_BUILD: &str = "AppleMusic/1.0 Linux/0.0 model/Linux x86_64 build/26
 /// The user-agent the web player reports in the beacon body, alongside the build string.
 const BEACON_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:156.0) Gecko/20100101 Firefox/156.0";
 
+/// Container type 1 is a station, the surface a play from a station is reported from.
+const CONTAINER_STATION: u8 = 1;
 /// Container type 2 is a playlist, the surface a play from a playlist is reported from.
 const CONTAINER_PLAYLIST: u8 = 2;
 /// Container type 3 is an album: the surface a catalog play is reported from.
@@ -509,13 +511,19 @@ impl AppleClient {
             .map(|_| ())
     }
 
-    /// The container ids a play from `playlist_id` is reported under. Apple lists a play in the
-    /// recently played only through a catalog playlist id, so a library playlist adds the catalog
-    /// copy it was shared as, and one that was never shared gives `None`.
-    async fn playlist_container(&self, playlist_id: Option<&str>) -> Option<Value> {
+    /// The container type and ids a play from `playlist_id` is reported under. A station is its
+    /// own kind of container, so Apple lists it once in the recently played rather than each
+    /// song. Apple lists a playlist's play only through a catalog playlist id, so a library
+    /// playlist adds the catalog copy it was shared as, and one that was never shared gives
+    /// `None`.
+    async fn playlist_container(&self, playlist_id: Option<&str>) -> Option<(u8, Value)> {
         let playlist_id = playlist_id?;
+        if Self::is_station(playlist_id) {
+            return Some((CONTAINER_STATION, self.station_container(playlist_id).await));
+        }
         if !Self::is_mine(playlist_id) {
-            return Some(serde_json::json!({ "global-playlist-id": playlist_id }));
+            let ids = serde_json::json!({ "global-playlist-id": playlist_id });
+            return Some((CONTAINER_PLAYLIST, ids));
         }
         let path = format!("/me/library/playlists/{}", escape::component(playlist_id));
         let body = self.get(&path, &[]).await.ok()?;
@@ -529,10 +537,32 @@ impl AppleClient {
             .as_ref()?
             .global_id
             .as_str()?;
-        Some(serde_json::json!({
+        let ids = serde_json::json!({
             "global-playlist-id": global,
             "universal-library-id": playlist_id,
-        }))
+        });
+        Some((CONTAINER_PLAYLIST, ids))
+    }
+
+    /// The ids a play from a station is reported under: its id, and the hash the catalog gives
+    /// it when it has one. A station the catalog does not describe is reported by its id alone.
+    async fn station_container(&self, station_id: &str) -> Value {
+        let mut ids = serde_json::json!({ "station-id": station_id });
+        let path = self.catalog(&format!("/stations/{}", escape::component(station_id)));
+        let Ok(body) = self.get(&path, &[]).await else {
+            return ids;
+        };
+        let answered: wire::Answer = wire::answer(&body);
+        let hash = answered
+            .data
+            .first()
+            .and_then(|station| station.attributes.as_ref())
+            .and_then(|attributes| attributes.play_params.as_ref())
+            .and_then(|params| params.station_hash.as_str());
+        if let Some(hash) = hash {
+            ids["station-hash"] = serde_json::json!(hash);
+        }
+        ids
     }
 
     /// Posts a play-activity beacon to Apple's activity service, once. This is a different host
@@ -1696,9 +1726,10 @@ impl MusicApi for AppleClient {
             "user-token": self.user_token.as_ref(),
             "utc-offset-in-seconds": 0,
         });
-        // The playlist a play came from wins over its album, which is reported only without one.
-        if let Some(ids) = self.playlist_container(playlist_id).await {
-            item["container-type"] = serde_json::json!(CONTAINER_PLAYLIST);
+        // The playlist or station a play came from wins over its album, which is reported only
+        // without one.
+        if let Some((kind, ids)) = self.playlist_container(playlist_id).await {
+            item["container-type"] = serde_json::json!(kind);
             item["container-ids"] = ids;
         } else if let Some(album) = album {
             item["container-type"] = serde_json::json!(CONTAINER_ALBUM);
