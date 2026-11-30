@@ -4,9 +4,10 @@ use gpui::{App, KeyBinding, actions};
 use ui::{
     Activate, Backspace, BackspaceToStart, BackspaceWord, Copy, Cut, Delete, DeleteToEnd,
     DeleteWord, Deselect, Dismiss, End, FORM_CONTEXT, Home, INPUT_CONTEXT, Left, MENU_CONTEXT,
-    MoveRowDown, MoveRowUp, NextField, Paste, PreviousField, Remove, Right, SelectAll, SelectEnd,
-    SelectHome, SelectLeft, SelectNext, SelectPrevious, SelectRight, SelectWordLeft,
-    SelectWordRight, ShowCharacterPalette, Space, Submit, TABLE_CONTEXT, WordLeft, WordRight,
+    MoveRowDown, MoveRowUp, NextField, PageDown, PageUp, Paste, PreviousField, Remove, Right,
+    SelectAll, SelectEnd, SelectHome, SelectLeft, SelectNext, SelectPrevious, SelectRight,
+    SelectWordLeft, SelectWordRight, ShowCharacterPalette, Space, Submit, TABLE_CONTEXT, WordLeft,
+    WordRight,
 };
 
 mod shortcuts;
@@ -107,6 +108,10 @@ fn shared() -> Vec<KeyBinding> {
         KeyBinding::new("up", SelectPrevious, table),
         KeyBinding::new("shift-down", SelectNext, table),
         KeyBinding::new("shift-up", SelectPrevious, table),
+        KeyBinding::new("pagedown", PageDown, table),
+        KeyBinding::new("pageup", PageUp, table),
+        KeyBinding::new("shift-pagedown", PageDown, table),
+        KeyBinding::new("shift-pageup", PageUp, table),
         KeyBinding::new("enter", Activate, table),
         KeyBinding::new("delete", Remove, table),
         KeyBinding::new("escape", Deselect, table),
@@ -116,6 +121,10 @@ fn shared() -> Vec<KeyBinding> {
         KeyBinding::new("up", SelectPrevious, Some(&browsing)),
         KeyBinding::new("shift-down", SelectNext, Some(&browsing)),
         KeyBinding::new("shift-up", SelectPrevious, Some(&browsing)),
+        KeyBinding::new("pagedown", PageDown, Some(&browsing)),
+        KeyBinding::new("pageup", PageUp, Some(&browsing)),
+        KeyBinding::new("shift-pagedown", PageDown, Some(&browsing)),
+        KeyBinding::new("shift-pageup", PageUp, Some(&browsing)),
         KeyBinding::new("enter", Activate, Some(&browsing)),
         KeyBinding::new("delete", Remove, Some(&browsing)),
         KeyBinding::new("escape", Deselect, Some(&browsing)),

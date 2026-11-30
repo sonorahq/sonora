@@ -10,8 +10,8 @@ use gpui::{Window, deferred, div, linear_color_stop, linear_gradient};
 use input::WORKSPACE_CONTEXT;
 use state::{AppSettings, Playback, Queue, SideTab, Sonora};
 use ui::{
-    Activate, ActiveTheme as _, Deselect, Entrance, Remove, SelectNext, SelectPrevious, Sprung,
-    VeilEdge, VeilRamp, entering, shown_listing, veil, veiled,
+    Activate, ActiveTheme as _, Deselect, Entrance, PageDown, PageUp, Remove, SelectNext,
+    SelectPrevious, Sprung, VeilEdge, VeilRamp, entering, shown_listing, veil, veiled,
 };
 
 use crate::chrome::{
@@ -457,6 +457,18 @@ impl Render for Workspace {
             .on_action(|_: &SelectPrevious, window, cx| {
                 if let Some(table) = shown_listing(cx) {
                     table.select_previous(window, cx);
+                    cx.stop_propagation();
+                }
+            })
+            .on_action(|_: &PageDown, window, cx| {
+                if let Some(table) = shown_listing(cx) {
+                    table.page_down(window, cx);
+                    cx.stop_propagation();
+                }
+            })
+            .on_action(|_: &PageUp, window, cx| {
+                if let Some(table) = shown_listing(cx) {
+                    table.page_up(window, cx);
                     cx.stop_propagation();
                 }
             })
