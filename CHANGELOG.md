@@ -14,6 +14,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Import playlist or folder turns a whole folder of your music, subfolders included, into a new local playlist, so a library sorted into folders can be played folder by folder.
 - Sort songs, albums, playlists and artists by the # column.
 - Credit a local album to more than one album artist in Edit tags.
+- Page Up and Page Down walk a list a screenful at a time, gliding to the row they land on, and hold Shift to take every row along the way.
+- Home and End walk a list to its first and last song, Cmd-Up and Cmd-Down on a Mac, and hold Shift to take every row in between.
+- Ctrl-A, or Cmd-A on a Mac, picks every song the list shows, from anywhere on the page.
+- While the page search is open, the arrow and page keys walk what it found and Enter plays the song they land on, with the query still there to be typed into.
 
 ### Changed
 
@@ -36,6 +40,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A warning with a long list of problems stops after a few lines instead of running off the top of the window, and the full list goes to the log.
 - MP3 files with large cover art embedded in their tags play again instead of failing to load.
 - Resizing a column changes only the two columns beside the edge you drag, and Length keeps its width when the window resizes.
+- The arrow keys walk on from the song that is playing, instead of jumping to the top or the bottom of the list.
+- On a page with a header above the list, such as an album or a playlist, the arrow keys no longer let the selected song walk off the bottom of the window.
 
 ## [0.51.0] - 2026-11-28
 

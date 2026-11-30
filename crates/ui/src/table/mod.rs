@@ -3,7 +3,7 @@ mod layout;
 use std::cell::Cell as StdCell;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
-use std::ops::Range;
+use std::ops::{Range, RangeInclusive};
 
 use gpui::prelude::*;
 use gpui::{
@@ -19,11 +19,13 @@ use crate::artwork::{PREFETCH_REACH, Prefetch};
 use crate::drag::{Edge, drop_gap, drop_marker};
 use crate::filters::FilterChange;
 use crate::glass::{bar_surface, blurring, popover_surface};
+use crate::input::SelectAll;
 use crate::menu::{Menu, MenuItem};
 use crate::metrics::{Metrics, Text, snapped, text_width};
 use crate::motion::Glowing as _;
 use crate::pin::{DraggedPin, Pin, Pinnable, Spot};
 use crate::popup::Popup;
+use crate::scrollbar::Scrollbar;
 use crate::skeleton::Skeleton;
 use crate::theme::ActiveTheme as _;
 use crate::tooltip::{Perch, Tipped as _};
@@ -37,6 +39,11 @@ actions!(
     [
         SelectNext,
         SelectPrevious,
+        PageDown,
+        PageUp,
+        SelectFirst,
+        SelectLast,
+        SelectAllRows,
         Deselect,
         Activate,
         Remove,
@@ -464,6 +471,24 @@ impl<S: TableSource> TableDelegate<S> {
         self.pick(row, false, false);
     }
 
+    /// Marks every row the table shows, leaving out what a search, filter or limit holds back.
+    /// The caret lands on the last of them and the anchor on the first, so a shift-walk carries
+    /// on from the end. Answers whether anything was marked, which a source that takes one row
+    /// at a time, or one with no rows, refuses.
+    pub fn pick_every(&mut self) -> bool {
+        if !self.source.picking() {
+            return false;
+        }
+        let (Some(&first), Some(&last)) = (self.order.first(), self.order.last()) else {
+            return false;
+        };
+
+        self.marked = self.order.iter().copied().collect();
+        self.anchor = Some(first);
+        self.selected = Some(last);
+        true
+    }
+
     pub fn clear_selection(&mut self) {
         self.selected = None;
         self.anchor = None;
@@ -836,6 +861,10 @@ pub struct Viewport {
     /// The band at the bottom of the viewport that chrome such as a see-through player bar
     /// covers. Rows under it are still drawn but a keyboard step scrolls them out from under it.
     pub covered: Pixels,
+    /// The band at the top of the viewport that the page above the table, such as an album
+    /// hero, still takes while the table has yet to reach the top edge. The rows are seen
+    /// through that much less of the viewport, so a keyboard step counts it out.
+    pub lead: Pixels,
 }
 
 impl Viewport {
@@ -847,6 +876,8 @@ impl Viewport {
                 false => window.viewport_size().height,
             },
             covered: Pixels::ZERO,
+            // A top above the table's own is how far the page above it still reaches down.
+            lead: (-top).max(Pixels::ZERO),
         }
     }
 
@@ -934,6 +965,8 @@ pub struct TableState<S: TableSource> {
     stuck: Corners<Pixels>,
     focus: FocusHandle,
     scroll: Option<ScrollHandle>,
+    /// The scrolling region the table sits in, which a page key glides instead of cutting to.
+    bar: Option<Entity<Scrollbar>>,
     context_menu: Option<OpenMenu>,
     moving: Option<(usize, usize)>,
     sizing: Option<Sizing>,
@@ -959,6 +992,7 @@ impl<S: TableSource> TableState<S> {
             stuck: Corners::default(),
             focus: cx.focus_handle(),
             scroll: None,
+            bar: None,
             context_menu: None,
             moving: None,
             sizing: None,
@@ -1034,8 +1068,11 @@ impl<S: TableSource> TableState<S> {
         }
     }
 
-    pub fn follow(mut self, scroll: ScrollHandle) -> Self {
-        self.scroll = Some(scroll);
+    /// Hands the table the scrolling region it sits in, so a keyboard walk brings the row it
+    /// reaches into view and a page key glides there.
+    pub fn follow(mut self, bar: &Entity<Scrollbar>, cx: &App) -> Self {
+        self.scroll = Some(bar.read(cx).scroll().clone());
+        self.bar = Some(bar.clone());
         self
     }
 
@@ -1049,6 +1086,37 @@ impl<S: TableSource> TableState<S> {
 
     fn select_previous(&mut self, _: &SelectPrevious, window: &mut Window, cx: &mut Context<Self>) {
         self.step(-1, window, cx);
+    }
+
+    fn page_down(&mut self, _: &PageDown, window: &mut Window, cx: &mut Context<Self>) {
+        self.page(1, window, cx);
+    }
+
+    fn page_up(&mut self, _: &PageUp, window: &mut Window, cx: &mut Context<Self>) {
+        self.page(-1, window, cx);
+    }
+
+    fn select_first(&mut self, _: &SelectFirst, window: &mut Window, cx: &mut Context<Self>) {
+        self.end(false, window, cx);
+    }
+
+    fn select_last(&mut self, _: &SelectLast, window: &mut Window, cx: &mut Context<Self>) {
+        self.end(true, window, cx);
+    }
+
+    fn select_all_rows(&mut self, _: &SelectAllRows, _: &mut Window, cx: &mut Context<Self>) {
+        if self.delegate.pick_every() {
+            cx.notify();
+        }
+    }
+
+    /// Answers the platform's own select-all, which the Edit menu sends to whatever holds the
+    /// focus. Only the table itself standing focused counts: a text field of its own answers
+    /// first and the action carries on up to here, where its rows are not what was meant.
+    fn select_all(&mut self, _: &SelectAll, window: &mut Window, cx: &mut Context<Self>) {
+        if self.focus.is_focused(window) && self.delegate.pick_every() {
+            cx.notify();
+        }
     }
 
     fn deselect(&mut self, _: &Deselect, _: &mut Window, cx: &mut Context<Self>) {
@@ -1101,7 +1169,7 @@ impl<S: TableSource> TableState<S> {
             return;
         };
         cx.emit(TableEvent::Moved { from, to });
-        self.reveal(to, window, cx);
+        self.reveal(to, false, window, cx);
     }
 
     fn fire_activate(&mut self, cx: &mut Context<Self>) {
@@ -1130,23 +1198,166 @@ impl<S: TableSource> TableState<S> {
             return;
         }
 
-        let display = match self
-            .delegate
-            .selected
-            .and_then(|row| self.delegate.display_of(row))
-        {
+        let display = match self.caret(Pixels::ZERO, window, cx) {
             Some(current) => current.saturating_add_signed(delta).min(count - 1),
             None if delta < 0 => count - 1,
             None => 0,
         };
 
+        self.walk(display, false, window, cx);
+    }
+
+    /// Walks the pick a screenful of rows at a time, for the page keys. The rows glide past
+    /// rather than being cut to, since the whole view changes at once.
+    fn page(&mut self, pages: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let count = self.delegate.row_count();
+        if count == 0 {
+            return;
+        }
+
+        let ahead = self.ahead(true, cx);
+        let reach = pages.saturating_mul(self.page_rows(ahead, window, cx) as isize);
+        // Nothing picked and nothing playing: the page starts at the edge of what the reader is
+        // looking at, so the first press walks a screen from there rather than landing on a
+        // row they can already see.
+        let from = self
+            .caret(ahead, window, cx)
+            .or_else(|| self.edge(pages, ahead, window, cx));
+        let display = match from {
+            Some(current) => current.saturating_add_signed(reach).min(count - 1),
+            None if pages < 0 => count - 1,
+            None => 0,
+        };
+
+        self.walk(display, true, window, cx);
+    }
+
+    /// Walks the pick to one end of the list, for the home and end keys. The trip glides, long
+    /// as it may be, so the rows the list holds are still read on the way past.
+    fn end(&mut self, last: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let count = self.delegate.row_count();
+        if count == 0 {
+            return;
+        }
+
+        let display = match last {
+            true => count - 1,
+            false => 0,
+        };
+
+        self.walk(display, true, window, cx);
+    }
+
+    /// The displayed row a keyboard walk starts from: the one picked, or, while nothing is
+    /// picked, the row that is playing, since that row already stands marked and a walk from
+    /// anywhere else reads as a jump. Only a playing row in view counts, both because a walk
+    /// from one the reader cannot see is a jump of its own, and because asking every row of a
+    /// long list what it plays costs as much as drawing one.
+    fn caret(&self, ahead: Pixels, window: &Window, cx: &App) -> Option<usize> {
+        if let Some(display) = self
+            .delegate
+            .selected
+            .and_then(|row| self.delegate.display_of(row))
+        {
+            return Some(display);
+        }
+
+        self.in_view(ahead, window, cx)?
+            .find_map(|slot| match self.delegate.at_slot(slot) {
+                Slot::Row(display) => self
+                    .delegate
+                    .source
+                    .playing(self.delegate.row(display), cx)
+                    .then_some(display),
+                Slot::Heading(_) => None,
+            })
+    }
+
+    /// How many rows a page key walks: the rows seen through the viewport, less one kept as the
+    /// landmark the reader carries over, and never fewer than one.
+    fn page_rows(&self, ahead: Pixels, window: &Window, cx: &App) -> usize {
+        let metrics = cx.theme().metrics;
+        let row = snapped(self.delegate.row_height(metrics), window);
+        let seen = self.seen(snapped(metrics.header, window), ahead);
+        let band = seen.end - seen.start;
+
+        ((band / row).floor() as usize).saturating_sub(1).max(1)
+    }
+
+    /// The displayed row at the near edge of what is on screen: the first row fully in view
+    /// walking down, the last one walking up, and none while no row is in view at all.
+    fn edge(&self, pages: isize, ahead: Pixels, window: &Window, cx: &App) -> Option<usize> {
+        let mut slots = self.in_view(ahead, window, cx)?;
+        let found = |slot| match self.delegate.at_slot(slot) {
+            Slot::Row(display) => Some(display),
+            Slot::Heading(_) => None,
+        };
+
+        match pages < 0 {
+            true => slots.rev().find_map(found),
+            false => slots.find_map(found),
+        }
+    }
+
+    /// The slots standing in view: the first row fully under the head through the last one fully
+    /// clear of the covered band, headings among them, and none while no row is in view at all.
+    fn in_view(&self, ahead: Pixels, window: &Window, cx: &App) -> Option<RangeInclusive<usize>> {
+        let metrics = cx.theme().metrics;
+        let row = snapped(self.delegate.row_height(metrics), window);
+        let head = snapped(metrics.header, window);
+        let seen = self.seen(head, ahead);
+        if seen.end <= seen.start {
+            return None;
+        }
+
+        let first = ((seen.start - head) / row).ceil().max(0.) as usize;
+        let last = (((seen.end - head) / row).floor() as usize)
+            .min(self.delegate.slots())
+            .checked_sub(1)?;
+
+        (first <= last).then_some(first..=last)
+    }
+
+    /// The stretch of the table's own content the rows are seen through: from under the head
+    /// down to the chrome the viewport's bottom is covered by. `ahead` carries the viewport
+    /// along by as far as a glide under way still has to travel, which the measurement it was
+    /// taken from has yet to follow.
+    fn seen(&self, head: Pixels, ahead: Pixels) -> Range<Pixels> {
+        // Only one of the two can stand: the table has either reached the top edge, leaving
+        // `top` of its rows above it, or the page above it still takes `lead` of the viewport.
+        let reach = self.viewport.top - self.viewport.lead + ahead;
+        let under_head = reach.max(Pixels::ZERO) + head;
+
+        under_head..(reach + self.viewport.height - self.viewport.covered)
+    }
+
+    /// How far a glide under way still has to travel. A walk that will glide counts from where
+    /// the scroll is headed rather than where it stands, so a page key pressed again mid-flight
+    /// carries on from the page it was already going to.
+    fn ahead(&self, glided: bool, cx: &App) -> Pixels {
+        let Some((bar, scroll)) = self
+            .bar
+            .as_ref()
+            .zip(self.scroll.as_ref())
+            .filter(|_| glided)
+        else {
+            return Pixels::ZERO;
+        };
+
+        scroll.offset().y - bar.read(cx).goal()
+    }
+
+    /// Picks displayed row `display` and brings it into view, as a keyboard walk does. `shift`
+    /// held extends the pick, the way a shift-click would.
+    fn walk(&mut self, display: usize, glided: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.delegate
             .pick(self.delegate.row(display), window.modifiers().shift, false);
-        self.reveal(display, window, cx);
+        self.reveal(display, glided, window, cx);
         cx.notify();
     }
 
-    fn reveal(&self, display: usize, window: &Window, cx: &App) {
+    /// Brings displayed row `display` into view, moving the region as little as that takes.
+    fn reveal(&self, display: usize, glided: bool, window: &mut Window, cx: &mut App) {
         let Some(scroll) = &self.scroll else {
             return;
         };
@@ -1155,19 +1366,24 @@ impl<S: TableSource> TableState<S> {
         let row = snapped(self.delegate.row_height(metrics), window);
         let head = snapped(metrics.header, window);
         let top = head + row * self.delegate.slot_of(display) as f32;
-        let above = self.viewport.top + head;
-        let below = self.viewport.top + self.viewport.height - self.viewport.covered;
+        let ahead = self.ahead(glided, cx);
+        let seen = self.seen(head, ahead);
 
-        let delta = if top < above {
-            top - above
-        } else if top + row > below {
-            top + row - below
+        let delta = if top < seen.start {
+            top - seen.start
+        } else if top + row > seen.end {
+            top + row - seen.end
         } else {
             return;
         };
 
         let offset = scroll.offset();
-        scroll.set_offset(point(offset.x, offset.y - delta));
+        // Where the scroll is headed, which is where it stands unless a glide is under way.
+        let at = offset.y - ahead;
+        match self.bar.as_ref().filter(|_| glided) {
+            Some(bar) => bar.update(cx, |bar, _| bar.aim(at - delta, window)),
+            None => scroll.set_offset(point(offset.x, at - delta)),
+        }
     }
 
     fn height(&self, head: Pixels, row: Pixels, count: usize) -> Pixels {
@@ -2101,6 +2317,12 @@ impl<S: TableSource> Render for TableState<S> {
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::select_next))
             .on_action(cx.listener(Self::select_previous))
+            .on_action(cx.listener(Self::page_down))
+            .on_action(cx.listener(Self::page_up))
+            .on_action(cx.listener(Self::select_first))
+            .on_action(cx.listener(Self::select_last))
+            .on_action(cx.listener(Self::select_all_rows))
+            .on_action(cx.listener(Self::select_all))
             .on_action(cx.listener(Self::deselect))
             .on_action(cx.listener(Self::activate))
             .on_action(cx.listener(Self::remove))
@@ -2264,8 +2486,17 @@ pub trait Listing {
     fn claim(&self, cx: &mut App) {
         show_listing(self.boxed(), cx);
     }
+    /// Hands the rows the keyboard focus, so they answer the keys themselves from here on. A
+    /// walk does not take it on its own: a filter field walks the list while the query is still
+    /// being typed, and the field has to keep it.
+    fn focus(&self, window: &mut Window, cx: &mut App);
     fn select_next(&self, window: &mut Window, cx: &mut App);
     fn select_previous(&self, window: &mut Window, cx: &mut App);
+    fn page_down(&self, window: &mut Window, cx: &mut App);
+    fn page_up(&self, window: &mut Window, cx: &mut App);
+    fn select_first(&self, window: &mut Window, cx: &mut App);
+    fn select_last(&self, window: &mut Window, cx: &mut App);
+    fn select_all(&self, window: &mut Window, cx: &mut App);
     fn deselect(&self, cx: &mut App);
     fn activate(&self, cx: &mut App);
     fn remove(&self, cx: &mut App);
@@ -2371,17 +2602,39 @@ impl<S: TableSource> Listing for Entity<TableState<S>> {
         Box::new(self.clone())
     }
 
+    fn focus(&self, window: &mut Window, cx: &mut App) {
+        self.update(cx, |table, cx| window.focus(&table.focus.clone(), cx));
+    }
+
     fn select_next(&self, window: &mut Window, cx: &mut App) {
-        self.update(cx, |table, cx| {
-            window.focus(&table.focus.clone(), cx);
-            table.step(1, window, cx);
-        });
+        self.update(cx, |table, cx| table.step(1, window, cx));
     }
 
     fn select_previous(&self, window: &mut Window, cx: &mut App) {
+        self.update(cx, |table, cx| table.step(-1, window, cx));
+    }
+
+    fn page_down(&self, window: &mut Window, cx: &mut App) {
+        self.update(cx, |table, cx| table.page(1, window, cx));
+    }
+
+    fn page_up(&self, window: &mut Window, cx: &mut App) {
+        self.update(cx, |table, cx| table.page(-1, window, cx));
+    }
+
+    fn select_first(&self, window: &mut Window, cx: &mut App) {
+        self.update(cx, |table, cx| table.end(false, window, cx));
+    }
+
+    fn select_last(&self, window: &mut Window, cx: &mut App) {
+        self.update(cx, |table, cx| table.end(true, window, cx));
+    }
+
+    fn select_all(&self, _: &mut Window, cx: &mut App) {
         self.update(cx, |table, cx| {
-            window.focus(&table.focus.clone(), cx);
-            table.step(-1, window, cx);
+            if table.delegate.pick_every() {
+                cx.notify();
+            }
         });
     }
 
