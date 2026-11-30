@@ -1549,7 +1549,8 @@ fn share_link(kind: MediaKind, id: Option<&str>, cx: &App) -> Result<String, &'s
 }
 
 /// The menu behind the playlists of the library page, which creates a playlist on `shelf`,
-/// a smart one where its provider takes them, or imports an M3U file into the local shelf.
+/// a smart one where its provider takes them, or imports a playlist file or a folder of music
+/// into the local shelf.
 pub(crate) fn new_playlist_menu(
     shelf: Shelf,
     on_create: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -1562,6 +1563,8 @@ pub(crate) fn new_playlist_menu(
             .read(cx)
             .capabilities_of(shelf)
             .smart_playlists;
+    // An import lands on the local shelf, which only exists once a music folder is configured.
+    let importable = !Sonora::global(cx).session.read(cx).local_paths().is_empty();
     Menu::new("playlist-background-menu")
         .item(
             MenuItem::new("create-playlist", t!("menu-new-playlist"))
@@ -1575,11 +1578,11 @@ pub(crate) fn new_playlist_menu(
                     SmartPlaylistEditor::open(SmartEdit::Create { shelf }, window, cx);
                 })
         }))
-        .item(
+        .items(importable.then(|| {
             MenuItem::new("import-playlist", t!("menu-import-playlist"))
                 .icon("icons/file-music.svg")
-                .on_click(|_, _, cx| local::import_playlist(cx)),
-        )
+                .on_click(|_, _, cx| local::import_playlist(cx))
+        }))
 }
 
 /// The whole album or playlist a download tile acts on.

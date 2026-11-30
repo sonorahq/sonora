@@ -804,7 +804,7 @@ fn walk(
 /// Whether a listed entry is a folder, without a stat where the listing already said so. A
 /// share charges for every stat, and a big library has one entry per track; a symlink is the one
 /// case that still has to be followed to find out.
-fn is_folder(entry: &std::fs::DirEntry, path: &Path) -> bool {
+pub(super) fn is_folder(entry: &std::fs::DirEntry, path: &Path) -> bool {
     match entry.file_type() {
         Ok(kind) if !kind.is_symlink() => kind.is_dir(),
         _ => path.is_dir(),
@@ -892,7 +892,9 @@ fn folder_name(dir: &Path) -> String {
         .unwrap_or_else(|| dir.display().to_string())
 }
 
-fn is_audio_file(path: &Path) -> bool {
+/// Whether the walk takes this file as music. A macOS resource fork beside a real file carries
+/// the same extension and none of its audio, so it never counts.
+pub(super) fn is_audio_file(path: &Path) -> bool {
     if path
         .file_name()
         .is_some_and(|name| name.as_encoded_bytes().starts_with(b"._"))

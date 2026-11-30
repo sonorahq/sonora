@@ -1,6 +1,6 @@
 # track menu
 menu-new-playlist = Новый плейлист
-menu-import-playlist = Импортировать плейлист…
+menu-import-playlist = Импортировать плейлист или папку…
 menu-no-playlists = Нет плейлистов
 menu-search-playlists = Поиск плейлиста
 menu-save-library = Медиатека

@@ -317,19 +317,21 @@ impl Render for PlaylistEditor {
             Edit::Delete(_) => t!("playlist-delete-title"),
             Edit::Again { .. } => t!("playlist-again-title"),
         };
-        // A blank new playlist can come from an M3U file instead, which the local shelf reads.
-        let import =
-            matches!(&edit, Edit::Create { addition, .. } if addition.is_empty()).then(|| {
-                Button::new("import-playlist")
-                    .ghost()
-                    .small()
-                    .icon("icons/file-music.svg")
-                    .label(t!("menu-import-playlist"))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.close(window, cx);
-                        crate::shared::local::import_playlist(cx);
-                    }))
-            });
+        // A blank new playlist can come from a playlist file or a folder of music instead, both
+        // of which the local shelf reads, so it is offered only once a music folder is there.
+        let blank = matches!(&edit, Edit::Create { addition, .. } if addition.is_empty());
+        let configured = !Sonora::global(cx).session.read(cx).local_paths().is_empty();
+        let import = (blank && configured).then(|| {
+            Button::new("import-playlist")
+                .ghost()
+                .small()
+                .icon("icons/file-music.svg")
+                .label(t!("menu-import-playlist"))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.close(window, cx);
+                    crate::shared::local::import_playlist(cx);
+                }))
+        });
         let shelves = self.shelves(&edit, cx);
         let detail = match &edit {
             Edit::Delete(playlist) => Some(t!("confirm-delete-named", name = &playlist.name)),

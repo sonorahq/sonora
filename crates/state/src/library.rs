@@ -14,6 +14,7 @@ use music::{
 };
 use tokio::sync::{Semaphore, oneshot};
 
+use crate::session::folder_name;
 use crate::snapshot::{Kind, Remembered, Snapshots};
 use crate::{
     Io, Network, Outcome, Session, SessionEvent, SessionState, Target, Toast, Toasts, join, mosaic,
@@ -2396,10 +2397,28 @@ impl Library {
         );
     }
 
-    /// Reads the M3U playlist at `path` into a new local playlist named after the file. The
-    /// toast says how many of its songs were left out for not being in the library, and nothing
-    /// is made when none of them is.
+    /// Reads the M3U playlist at `path`, or gathers the folder at `path`, into a new local
+    /// playlist named after what was picked. The toast says how many songs were left out for not
+    /// being in the library, and nothing is made when none of them is.
+    ///
+    /// A folder the library does not scan holds no songs it knows, so it is refused by name
+    /// rather than reported empty, and the toast offers to add it as a music folder.
     pub fn import_playlist(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if path.is_dir() && !self.session.read(cx).scans(&path) {
+            let session = self.session.clone();
+            let folder = path.clone();
+            Toasts::post(
+                Toast::new(Outcome::Failed, "toast-playlist-folder-unscanned")
+                    .name(folder_name(&path))
+                    .action("settings-add-folder", move |cx| {
+                        session.update(cx, |session, cx| {
+                            session.add_local_folder(folder.clone(), cx)
+                        });
+                    }),
+                cx,
+            );
+            return;
+        }
         self.mutate_playlist(
             PlaylistMutation {
                 action: "import playlist",

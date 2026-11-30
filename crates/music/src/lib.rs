@@ -387,9 +387,9 @@ pub trait MusicApi: Send + Sync {
         anyhow::bail!("this provider cannot reorder a playlist")
     }
 
-    /// Reads the M3U or M3U8 playlist at `path` into a new playlist named after the file, for a
-    /// provider whose tracks are files. Entries naming a file outside the library are left out
-    /// and counted.
+    /// Reads the M3U or M3U8 playlist at `path`, or gathers the folder at `path` with every
+    /// folder inside it, into a new playlist named after what was picked, for a provider whose
+    /// tracks are files. A file the library does not hold is left out and counted.
     async fn import_playlist(&self, _path: &Path) -> Result<ImportedPlaylist> {
         anyhow::bail!("this provider cannot import playlist files")
     }
