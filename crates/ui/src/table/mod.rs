@@ -359,7 +359,10 @@ impl<S: TableSource> TableDelegate<S> {
             .source
             .columns()
             .iter()
-            .map(|spec| text_width(spec.label(), window))
+            .map(|spec| match spec.icon {
+                Some(_) => cx.theme().text(Text::Body),
+                None => text_width(spec.label(), window),
+            })
             .collect();
         if heads == self.heads {
             return;
@@ -1375,6 +1378,7 @@ impl<S: TableSource> TableState<S> {
                     self.delegate.inner_width(ix) - room,
                     column.spec.align,
                     column.spec.label(),
+                    column.spec.icon,
                     sortable,
                     self.delegate.direction(column.spec.field),
                     !column.spec.anchored,
@@ -1440,7 +1444,7 @@ impl<S: TableSource> TableState<S> {
                 cx.listener(|this, _: &MouseUpEvent, _, cx| this.finish_column_drag(cx)),
             )
             .children(heads.into_iter().map(
-                |(ix, width, inner, align, header, sortable, direction, movable)| {
+                |(ix, width, inner, align, header, icon, sortable, direction, movable)| {
                     let dragged = self.moving.is_some_and(|(from, _)| from == ix);
                     div()
                         .id(("head", ix))
@@ -1509,7 +1513,23 @@ impl<S: TableSource> TableState<S> {
                                 },
                             )
                         })
-                        .child(frame(inner, align).child(header))
+                        .child(match icon {
+                            Some(icon) => frame(inner, align)
+                                .flex()
+                                .map(|this| match align {
+                                    TextAlign::Right => this.justify_end(),
+                                    TextAlign::Center => this.justify_center(),
+                                    _ => this,
+                                })
+                                .child(
+                                    svg()
+                                        .path(icons::path(icon))
+                                        .size(theme.text(Text::Body))
+                                        .flex_none()
+                                        .text_color(theme.table_head_foreground),
+                                ),
+                            None => frame(inner, align).child(header),
+                        })
                         .when(sortable, |this| {
                             this.child(
                                 svg()
