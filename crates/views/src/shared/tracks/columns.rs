@@ -123,6 +123,7 @@ const DURATION: ColumnSpec<TrackField> = ColumnSpec {
     field: TrackField::Duration,
     key: "duration",
     header: "column-length",
+    icon: Some("icons/clock.svg"),
     align: TextAlign::Right,
     width: Width::Fixed(LENGTH),
     rank: USEFUL,

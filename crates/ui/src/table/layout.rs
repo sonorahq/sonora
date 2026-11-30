@@ -74,6 +74,9 @@ pub struct ColumnSpec<F: 'static> {
     pub field: F,
     pub key: &'static str,
     pub header: &'static str,
+    /// An icon the head draws in place of the header text, which screen readers and the sort menu
+    /// still read.
+    pub icon: Option<&'static str>,
     pub align: TextAlign,
     pub width: Width,
     pub anchored: bool,
@@ -98,6 +101,7 @@ impl<F: Copy + 'static> ColumnSpec<F> {
             field,
             key: "",
             header: "",
+            icon: None,
             align: TextAlign::Left,
             width: Width::Fill(1.),
             anchored: false,
@@ -186,21 +190,7 @@ pub struct Layout {
     pub hidden: Vec<String>,
     /// The optional columns the listener turned on.
     pub shown: Vec<String>,
-    /// The widths the listener dragged filling columns to.
     pub widths: HashMap<String, f32>,
-    /// The widths the listener dragged fixed columns to. They live apart from `widths`, where
-    /// older builds saved fixed columns that a drag of another column had squeezed.
-    pub fixed: HashMap<String, f32>,
-    /// The room a drag left free at the end of the row.
-    pub gap: Option<Gap>,
-}
-
-/// Free room at the end of the row, left by narrowing a column. It belongs to the table width it
-/// was made at, and the filling columns take it back once the window or sidebar changes that width.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Gap {
-    pub room: f32,
-    pub width: f32,
 }
 
 impl Layout {
@@ -221,16 +211,9 @@ impl Layout {
             .unwrap_or(usize::MAX)
     }
 
-    /// The width the listener dragged `spec` to. Anchored columns and covers keep their own.
-    fn saved<F>(&self, spec: &ColumnSpec<F>) -> Option<Pixels> {
-        let widths = match spec.width {
-            _ if spec.anchored => return None,
-            Width::Fill(_) => &self.widths,
-            Width::Fixed(_) => &self.fixed,
-            Width::Thumb => return None,
-        };
-        widths
-            .get(spec.key)
+    fn width(&self, key: &str) -> Option<Pixels> {
+        self.widths
+            .get(key)
             .copied()
             .filter(|width| width.is_finite() && *width > 0.)
             .map(px)
@@ -286,7 +269,7 @@ pub fn resolve<F: 'static>(
     heads: &[Pixels],
     blank: &[bool],
 ) -> Vec<Resolved<F>> {
-    let available = span(room);
+    let available = (room - SLACK).max(MIN_TABLE);
     let head = |ix: usize| heads.get(ix).copied().unwrap_or_default();
     let mut visible = ordered(specs, layout)
         .into_iter()
@@ -305,14 +288,8 @@ pub fn resolve<F: 'static>(
     let folded = crowd(&mut visible, available, metrics, &head, turned_off);
     let host = folded.and_then(|_| host_of(&visible));
 
-    let filled = match layout.gap {
-        Some(gap) if (span(px(gap.room)) - available).abs() < px(0.5) => {
-            (available - px(gap.width)).max(MIN_TABLE)
-        }
-        _ => available,
-    };
-    let mut tracks = seed(visible, filled, metrics, layout, &head);
-    fit(&mut tracks, filled);
+    let mut tracks = seed(visible, available, metrics, layout, &head);
+    fit(&mut tracks, available);
 
     tracks
         .into_iter()
@@ -427,27 +404,30 @@ fn seed<F: 'static>(
 ) -> Vec<Track<F>> {
     let rigid = visible
         .iter()
-        .filter(|(_, spec)| !spec.width.fills() || layout.saved(spec).is_some())
-        .map(|(_, spec)| layout.saved(spec).unwrap_or_else(|| spec.natural(metrics)))
+        .filter(|(_, spec)| !spec.width.fills() || layout.width(spec.key).is_some())
+        .map(|(_, spec)| match layout.width(spec.key) {
+            Some(width) if !spec.anchored => width,
+            _ => spec.natural(metrics),
+        })
         .fold(Pixels::ZERO, |total, width| total + width);
 
     let free: f32 = visible
         .iter()
-        .filter(|(_, spec)| spec.width.fills() && layout.saved(spec).is_none())
+        .filter(|(_, spec)| spec.width.fills() && layout.width(spec.key).is_none())
         .map(|(_, spec)| spec.width.share())
         .sum();
     let spare = (available - rigid).max(Pixels::ZERO);
     let loose = visible
         .iter()
-        .filter(|(_, spec)| spec.width.fills() && layout.saved(spec).is_none())
+        .filter(|(_, spec)| spec.width.fills() && layout.width(spec.key).is_none())
         .count();
 
     visible
         .into_iter()
         .map(|(ix, spec)| {
-            let pinned = layout.saved(spec).is_some();
-            let width = match (layout.saved(spec), spec.width) {
-                (Some(width), _) => width,
+            let pinned = !spec.anchored && layout.width(spec.key).is_some();
+            let width = match (layout.width(spec.key), spec.width) {
+                (Some(width), _) if !spec.anchored => width,
                 (_, Width::Fill(share)) if free > 0. => spare * (share / free),
                 (_, Width::Fill(_)) if loose > 0 => spare / loose as f32,
                 _ => spec.natural(metrics),
@@ -554,11 +534,9 @@ fn spread_leftover<F: 'static>(tracks: &mut [Track<F>], available: Pixels) {
         return;
     }
 
-    let takes = |track: &Track<F>| track.elastic() && track.width + residual >= track.floor;
     let last = tracks
         .iter()
-        .rposition(|track| takes(track) && track.spec.width.fills())
-        .or_else(|| tracks.iter().rposition(takes));
+        .rposition(|track| track.elastic() && track.width + residual >= track.floor);
     if let Some(last) = last {
         tracks[last].width += residual;
     }
@@ -579,52 +557,64 @@ impl Stage {
     }
 }
 
-/// Resizes the column at `at` by `delta` and saves the widths of every column into `layout`, so
-/// no other column moves. A column narrows to its floor and widens only into the room free at the
-/// end of the row in a table `room` wide. Returns whether anything changed.
+/// Moves the edge after the column at `at` by `delta` and returns the widths to save. Only the two
+/// columns beside the edge change, so a drag never resizes a column further along.
 pub fn stretch<F: 'static>(
     columns: &[Resolved<F>],
     at: usize,
     delta: Pixels,
-    room: Pixels,
-    layout: &mut Layout,
-) -> bool {
-    let Some(column) = columns.get(at) else {
-        return false;
-    };
-    if column.spec.anchored || matches!(column.spec.width, Width::Thumb) {
-        return false;
+) -> Option<Vec<(String, f32)>> {
+    let mut widths: Vec<Pixels> = columns.iter().map(|column| column.width).collect();
+    let floors: Vec<Pixels> = columns.iter().map(|column| column.floor).collect();
+    let right: Vec<usize> = (at + 1..columns.len())
+        .filter(|ix| !columns[*ix].spec.anchored)
+        .filter(|ix| !matches!(columns[*ix].spec.width, Width::Thumb))
+        .take(1)
+        .collect();
+    if right.is_empty() || at >= columns.len() || columns[at].spec.anchored {
+        return None;
     }
 
-    let available = span(room);
-    let total = columns
+    let capacity = right
         .iter()
-        .map(|column| column.width)
-        .fold(Pixels::ZERO, |total, width| total + width);
-    let free = (available - total).max(Pixels::ZERO);
-    let delta = delta.clamp(column.floor - column.width, free);
+        .map(|ix| widths[*ix] - floors[*ix])
+        .fold(Pixels::ZERO, |total, slack| total + slack);
+    let delta = delta.clamp(floors[at] - widths[at], capacity);
     if delta.abs() < px(0.01) {
-        return false;
+        return None;
     }
 
-    for (ix, column) in columns.iter().enumerate() {
-        let width = match ix == at {
-            true => column.width + delta,
-            false => column.width,
-        };
-        let widths = match column.spec.width {
-            _ if column.spec.anchored => continue,
-            Width::Fill(_) => &mut layout.widths,
-            Width::Fixed(_) => &mut layout.fixed,
-            Width::Thumb => continue,
-        };
-        widths.insert(column.spec.key.to_owned(), width / px(1.));
+    widths[at] += delta;
+    match delta > Pixels::ZERO {
+        true => {
+            let slack = capacity.max(px(0.01));
+            for ix in &right {
+                let share = (widths[*ix] - floors[*ix]) / slack;
+                widths[*ix] = (widths[*ix] - delta * share).max(floors[*ix]);
+            }
+        }
+        false => {
+            let total = right
+                .iter()
+                .map(|ix| widths[*ix])
+                .fold(Pixels::ZERO, |total, width| total + width)
+                .max(px(0.01));
+            for ix in &right {
+                let share = widths[*ix] / total;
+                widths[*ix] -= delta * share;
+            }
+        }
     }
-    layout.gap = Some(Gap {
-        room: room / px(1.),
-        width: (free - delta) / px(1.),
-    });
-    true
+
+    Some(
+        columns
+            .iter()
+            .zip(widths)
+            .filter(|(column, _)| !column.spec.anchored)
+            .filter(|(column, _)| !matches!(column.spec.width, Width::Thumb))
+            .map(|(column, width)| (column.spec.key.to_owned(), width / px(1.)))
+            .collect(),
+    )
 }
 
 pub fn shifted<F: 'static>(columns: &[Resolved<F>], from: usize, delta: Pixels) -> usize {
@@ -675,11 +665,6 @@ pub fn reordered<F: 'static>(columns: &[Resolved<F>], from: usize, to: usize) ->
     keys
 }
 
-/// The width the columns share in a table `room` wide.
-fn span(room: Pixels) -> Pixels {
-    (room - SLACK).max(MIN_TABLE)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -700,6 +685,7 @@ mod tests {
             field: Field::Index,
             key: "index",
             header: "",
+            icon: None,
             align: TextAlign::Center,
             width: Width::Fixed(px(44.)),
             anchored: true,
@@ -713,6 +699,7 @@ mod tests {
             field: Field::Cover,
             key: "cover",
             header: "",
+            icon: None,
             align: TextAlign::Left,
             width: Width::Thumb,
             anchored: true,
@@ -726,6 +713,7 @@ mod tests {
             field: Field::Title,
             key: "title",
             header: "",
+            icon: None,
             align: TextAlign::Left,
             width: Width::Fill(0.5),
             anchored: false,
@@ -739,6 +727,7 @@ mod tests {
             field: Field::Artist,
             key: "artist",
             header: "",
+            icon: None,
             align: TextAlign::Left,
             width: Width::Fill(0.5),
             anchored: false,
@@ -752,6 +741,7 @@ mod tests {
             field: Field::Genre,
             key: "genre",
             header: "",
+            icon: None,
             align: TextAlign::Left,
             width: Width::Fixed(px(132.)),
             anchored: false,
@@ -765,6 +755,7 @@ mod tests {
             field: Field::Added,
             key: "added",
             header: "",
+            icon: None,
             align: TextAlign::Left,
             width: Width::Fixed(px(112.)),
             anchored: false,
@@ -778,6 +769,7 @@ mod tests {
             field: Field::Length,
             key: "length",
             header: "",
+            icon: None,
             align: TextAlign::Right,
             width: Width::Fixed(px(72.)),
             anchored: false,
@@ -951,15 +943,14 @@ mod tests {
     }
 
     #[test]
-    fn fixed_widths_saved_by_older_builds_are_ignored() {
+    fn saved_widths_are_honoured() {
         let layout = Layout {
-            widths: HashMap::from([("title".to_owned(), 400.), ("length".to_owned(), 140.)]),
+            widths: HashMap::from([("length".to_owned(), 140.)]),
             ..Layout::default()
         };
         let columns = laid(px(1000.), &layout);
 
-        assert!((width(&columns, "title") - px(400.)).abs() < px(0.5));
-        assert!((width(&columns, "length") - px(72.)).abs() < px(0.5));
+        assert!((width(&columns, "length") - px(140.)).abs() < px(0.5));
         assert!((total(&columns) - px(998.)).abs() < px(0.5));
     }
 
@@ -986,66 +977,47 @@ mod tests {
     }
 
     #[test]
-    fn narrowing_a_column_moves_no_other_and_leaves_a_gap() {
+    fn stretching_takes_room_from_the_right() {
         let columns = laid(px(1000.), &Layout::default());
-        let mut layout = Layout::default();
-        assert!(stretch(&columns, 2, px(-60.), px(1000.), &mut layout));
+        let before = width(&columns, "title");
+        let widths = stretch(&columns, 2, px(60.)).expect("resizable");
+        let layout = Layout {
+            widths: widths.into_iter().collect(),
+            ..Layout::default()
+        };
         let after = laid(px(1000.), &layout);
 
-        assert!((width(&after, "title") - (width(&columns, "title") - px(60.))).abs() < px(0.5));
-        for key in ["artist", "added", "length"] {
-            assert!((width(&after, key) - width(&columns, key)).abs() < px(0.5));
-        }
-        assert!((total(&after) - px(938.)).abs() < px(0.5));
-    }
-
-    #[test]
-    fn widening_stops_at_the_free_room() {
-        let columns = laid(px(1000.), &Layout::default());
-        let mut layout = Layout::default();
-        assert!(!stretch(&columns, 2, px(40.), px(1000.), &mut layout));
-
-        assert!(stretch(&columns, 4, px(-30.), px(1000.), &mut layout));
-        let narrowed = laid(px(1000.), &layout);
-        assert!(stretch(&narrowed, 2, px(5000.), px(1000.), &mut layout));
-        let after = laid(px(1000.), &layout);
-
-        assert!((width(&after, "title") - (width(&columns, "title") + px(30.))).abs() < px(0.5));
+        assert!((width(&after, "title") - (before + px(60.))).abs() < px(1.));
         assert!((total(&after) - px(998.)).abs() < px(0.5));
     }
 
     #[test]
-    fn the_last_column_resizes_too() {
+    fn stretching_stops_at_the_floors_on_the_right() {
         let columns = laid(px(1000.), &Layout::default());
-        let last = columns.len() - 1;
-        let mut layout = Layout::default();
-        assert!(stretch(&columns, last, px(-10.), px(1000.), &mut layout));
+        let widths = stretch(&columns, 2, px(5000.)).expect("resizable");
+        let layout = Layout {
+            widths: widths.into_iter().collect(),
+            ..Layout::default()
+        };
+        let after = laid(px(1000.), &layout);
 
-        assert!((layout.fixed["length"] - 62.).abs() < 0.5);
+        assert!(width(&after, "artist") >= MIN_FLEX - px(0.5));
+        assert!((total(&after) - px(998.)).abs() < px(0.5));
     }
 
     #[test]
-    fn a_new_table_width_fills_the_gap() {
+    fn the_last_column_has_no_room_to_take() {
         let columns = laid(px(1000.), &Layout::default());
-        let mut layout = Layout::default();
-        assert!(stretch(&columns, 2, px(-60.), px(1000.), &mut layout));
-        let after = laid(px(1200.), &layout);
+        let last = columns.len() - 1;
 
-        assert!((width(&after, "added") - width(&columns, "added")).abs() < px(0.5));
-        assert!((total(&after) - px(1198.)).abs() < px(0.5));
+        assert!(stretch(&columns, last, px(40.)).is_none());
     }
 
     #[test]
     fn anchored_columns_cannot_be_stretched() {
         let columns = laid(px(1000.), &Layout::default());
 
-        assert!(!stretch(
-            &columns,
-            0,
-            px(40.),
-            px(1000.),
-            &mut Layout::default()
-        ));
+        assert!(stretch(&columns, 0, px(40.)).is_none());
     }
 
     #[test]
