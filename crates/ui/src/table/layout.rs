@@ -554,6 +554,9 @@ impl Stage {
     }
 }
 
+/// Widens the column at `at` by `delta` and takes the room from the filling columns to its right,
+/// returning the widths to save. Fixed columns keep their width unless no filling column follows,
+/// so dragging one edge never resizes a date or length column further along.
 pub fn stretch<F: 'static>(
     columns: &[Resolved<F>],
     at: usize,
@@ -561,10 +564,19 @@ pub fn stretch<F: 'static>(
 ) -> Option<Vec<(String, f32)>> {
     let mut widths: Vec<Pixels> = columns.iter().map(|column| column.width).collect();
     let floors: Vec<Pixels> = columns.iter().map(|column| column.floor).collect();
-    let right: Vec<usize> = (at + 1..columns.len())
+    let after: Vec<usize> = (at + 1..columns.len())
         .filter(|ix| !columns[*ix].spec.anchored)
         .filter(|ix| !matches!(columns[*ix].spec.width, Width::Thumb))
         .collect();
+    let filling: Vec<usize> = after
+        .iter()
+        .copied()
+        .filter(|ix| columns[*ix].spec.width.fills())
+        .collect();
+    let right = match filling.is_empty() {
+        true => after,
+        false => filling,
+    };
     if right.is_empty() || at >= columns.len() || columns[at].spec.anchored {
         return None;
     }
@@ -604,9 +616,13 @@ pub fn stretch<F: 'static>(
         columns
             .iter()
             .zip(widths)
-            .filter(|(column, _)| !column.spec.anchored)
-            .filter(|(column, _)| !matches!(column.spec.width, Width::Thumb))
-            .map(|(column, width)| (column.spec.key.to_owned(), width / px(1.)))
+            .enumerate()
+            .filter(|(_, (column, _))| !column.spec.anchored)
+            .filter(|(_, (column, _))| !matches!(column.spec.width, Width::Thumb))
+            .filter(|(ix, (column, _))| {
+                column.spec.width.fills() || *ix == at || right.contains(ix)
+            })
+            .map(|(_, (column, width))| (column.spec.key.to_owned(), width / px(1.)))
             .collect(),
     )
 }
