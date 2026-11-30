@@ -208,9 +208,14 @@ impl Layout {
             .unwrap_or(usize::MAX)
     }
 
-    fn width(&self, key: &str) -> Option<Pixels> {
+    /// The width the listener dragged `spec` to. Only a movable filling column keeps one, so a fixed
+    /// column always lays out at its own width, even under a width an older build saved for it.
+    fn saved<F>(&self, spec: &ColumnSpec<F>) -> Option<Pixels> {
+        if spec.anchored || !spec.width.fills() {
+            return None;
+        }
         self.widths
-            .get(key)
+            .get(spec.key)
             .copied()
             .filter(|width| width.is_finite() && *width > 0.)
             .map(px)
@@ -401,30 +406,27 @@ fn seed<F: 'static>(
 ) -> Vec<Track<F>> {
     let rigid = visible
         .iter()
-        .filter(|(_, spec)| !spec.width.fills() || layout.width(spec.key).is_some())
-        .map(|(_, spec)| match layout.width(spec.key) {
-            Some(width) if !spec.anchored => width,
-            _ => spec.natural(metrics),
-        })
+        .filter(|(_, spec)| !spec.width.fills() || layout.saved(spec).is_some())
+        .map(|(_, spec)| layout.saved(spec).unwrap_or_else(|| spec.natural(metrics)))
         .fold(Pixels::ZERO, |total, width| total + width);
 
     let free: f32 = visible
         .iter()
-        .filter(|(_, spec)| spec.width.fills() && layout.width(spec.key).is_none())
+        .filter(|(_, spec)| spec.width.fills() && layout.saved(spec).is_none())
         .map(|(_, spec)| spec.width.share())
         .sum();
     let spare = (available - rigid).max(Pixels::ZERO);
     let loose = visible
         .iter()
-        .filter(|(_, spec)| spec.width.fills() && layout.width(spec.key).is_none())
+        .filter(|(_, spec)| spec.width.fills() && layout.saved(spec).is_none())
         .count();
 
     visible
         .into_iter()
         .map(|(ix, spec)| {
-            let pinned = !spec.anchored && layout.width(spec.key).is_some();
-            let width = match (layout.width(spec.key), spec.width) {
-                (Some(width), _) if !spec.anchored => width,
+            let pinned = layout.saved(spec).is_some();
+            let width = match (layout.saved(spec), spec.width) {
+                (Some(width), _) => width,
                 (_, Width::Fill(share)) if free > 0. => spare * (share / free),
                 (_, Width::Fill(_)) if loose > 0 => spare / loose as f32,
                 _ => spec.natural(metrics),
@@ -531,9 +533,11 @@ fn spread_leftover<F: 'static>(tracks: &mut [Track<F>], available: Pixels) {
         return;
     }
 
+    let takes = |track: &Track<F>| track.elastic() && track.width + residual >= track.floor;
     let last = tracks
         .iter()
-        .rposition(|track| track.elastic() && track.width + residual >= track.floor);
+        .rposition(|track| takes(track) && track.spec.width.fills())
+        .or_else(|| tracks.iter().rposition(takes));
     if let Some(last) = last {
         tracks[last].width += residual;
     }
@@ -554,43 +558,34 @@ impl Stage {
     }
 }
 
-/// Widens the column at `at` by `delta` and takes the room from the filling columns to its right,
-/// returning the widths to save. Fixed columns keep their width unless no filling column follows,
-/// so dragging one edge never resizes a date or length column further along.
+/// Whether the edge after the column at `at` can be dragged. It can only where a filling column
+/// sits on each side of it, since fixed columns never change width.
+pub fn resizable<F: 'static>(columns: &[Resolved<F>], at: usize) -> bool {
+    reach(columns, at).is_some()
+}
+
+/// Moves the edge after the column at `at` by `delta` and returns the widths to save. The nearest
+/// filling column at or before the edge follows the cursor and the filling columns after it give or
+/// take the room, so every fixed column keeps its width.
 pub fn stretch<F: 'static>(
     columns: &[Resolved<F>],
     at: usize,
     delta: Pixels,
 ) -> Option<Vec<(String, f32)>> {
+    let (lead, right) = reach(columns, at)?;
     let mut widths: Vec<Pixels> = columns.iter().map(|column| column.width).collect();
     let floors: Vec<Pixels> = columns.iter().map(|column| column.floor).collect();
-    let after: Vec<usize> = (at + 1..columns.len())
-        .filter(|ix| !columns[*ix].spec.anchored)
-        .filter(|ix| !matches!(columns[*ix].spec.width, Width::Thumb))
-        .collect();
-    let filling: Vec<usize> = after
-        .iter()
-        .copied()
-        .filter(|ix| columns[*ix].spec.width.fills())
-        .collect();
-    let right = match filling.is_empty() {
-        true => after,
-        false => filling,
-    };
-    if right.is_empty() || at >= columns.len() || columns[at].spec.anchored {
-        return None;
-    }
 
     let capacity = right
         .iter()
         .map(|ix| widths[*ix] - floors[*ix])
         .fold(Pixels::ZERO, |total, slack| total + slack);
-    let delta = delta.clamp(floors[at] - widths[at], capacity);
+    let delta = delta.clamp(floors[lead] - widths[lead], capacity);
     if delta.abs() < px(0.01) {
         return None;
     }
 
-    widths[at] += delta;
+    widths[lead] += delta;
     match delta > Pixels::ZERO {
         true => {
             let slack = capacity.max(px(0.01));
@@ -616,13 +611,8 @@ pub fn stretch<F: 'static>(
         columns
             .iter()
             .zip(widths)
-            .enumerate()
-            .filter(|(_, (column, _))| !column.spec.anchored)
-            .filter(|(_, (column, _))| !matches!(column.spec.width, Width::Thumb))
-            .filter(|(ix, (column, _))| {
-                column.spec.width.fills() || *ix == at || right.contains(ix)
-            })
-            .map(|(_, (column, width))| (column.spec.key.to_owned(), width / px(1.)))
+            .filter(|(column, _)| !column.spec.anchored && column.spec.width.fills())
+            .map(|(column, width)| (column.spec.key.to_owned(), width / px(1.)))
             .collect(),
     )
 }
@@ -673,6 +663,19 @@ pub fn reordered<F: 'static>(columns: &[Resolved<F>], from: usize, to: usize) ->
     let key = keys.remove(from);
     keys.insert(to, key);
     keys
+}
+
+/// The columns a drag of the edge after `at` resizes: the nearest filling column at or before the
+/// edge and the filling columns after it. `None` when either side has no filling column.
+fn reach<F: 'static>(columns: &[Resolved<F>], at: usize) -> Option<(usize, Vec<usize>)> {
+    if columns.get(at)?.spec.anchored {
+        return None;
+    }
+    let fills = |ix: &usize| !columns[*ix].spec.anchored && columns[*ix].spec.width.fills();
+    let lead = (0..=at).rev().find(fills)?;
+    let right: Vec<usize> = (at + 1..columns.len()).filter(fills).collect();
+
+    (!right.is_empty()).then_some((lead, right))
 }
 
 #[cfg(test)]
@@ -946,14 +949,15 @@ mod tests {
     }
 
     #[test]
-    fn saved_widths_are_honoured() {
+    fn saved_widths_are_honoured_for_filling_columns_only() {
         let layout = Layout {
-            widths: HashMap::from([("length".to_owned(), 140.)]),
+            widths: HashMap::from([("title".to_owned(), 400.), ("length".to_owned(), 140.)]),
             ..Layout::default()
         };
         let columns = laid(px(1000.), &layout);
 
-        assert!((width(&columns, "length") - px(140.)).abs() < px(0.5));
+        assert!((width(&columns, "title") - px(400.)).abs() < px(0.5));
+        assert!((width(&columns, "length") - px(72.)).abs() < px(0.5));
         assert!((total(&columns) - px(998.)).abs() < px(0.5));
     }
 

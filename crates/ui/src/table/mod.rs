@@ -30,7 +30,9 @@ use crate::tooltip::{Perch, Tipped as _};
 use crate::{Filter, SortAxis};
 
 pub use layout::{ColumnSpec, Layout, Sort, Sorting, Width, rank};
-use layout::{PADDING, Resolved, SORT_ROOM, TRAIL, reordered, resolve, shifted, stretch};
+use layout::{
+    PADDING, Resolved, SORT_ROOM, TRAIL, reordered, resizable, resolve, shifted, stretch,
+};
 
 actions!(
     table,
@@ -1394,7 +1396,7 @@ impl<S: TableSource> TableState<S> {
             .iter()
             .enumerate()
             .take(last)
-            .filter(|(_, column)| !column.spec.anchored)
+            .filter(|(ix, _)| resizable(&self.delegate.columns, *ix))
             .map(|(ix, _)| (ix, self.delegate.offset(ix + 1)))
             .collect();
 
