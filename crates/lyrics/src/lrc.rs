@@ -714,8 +714,52 @@ fn close(lines: &mut [LyricsLine]) {
     }
 }
 
+fn strip_voice_stamp(stamp: &str) -> Option<&str> {
+    let rest = stamp
+        .strip_prefix('v')
+        .or_else(|| stamp.strip_prefix('V'))?;
+    let (number, tail) = rest.split_once(':')?;
+    (!number.is_empty() && number.bytes().all(|letter| letter.is_ascii_digit())).then_some(tail)
+}
+
+fn voice_from_stamp(stamp: &str) -> Option<Voice> {
+    let rest = stamp
+        .strip_prefix('v')
+        .or_else(|| stamp.strip_prefix('V'))?;
+    let (number, _) = rest.split_once(':')?;
+    if number.is_empty() || !number.bytes().all(|letter| letter.is_ascii_digit()) {
+        return None;
+    }
+    Some(match number {
+        "1" => Voice::Lead,
+        _ => Voice::Counter,
+    })
+}
+
+fn voice_marker(text: &str) -> (&str, Option<Voice>) {
+    let trimmed = text.trim_start();
+    let Some(rest) = trimmed
+        .strip_prefix('v')
+        .or_else(|| trimmed.strip_prefix('V'))
+    else {
+        return (text, None);
+    };
+    let Some((number, tail)) = rest.split_once(':') else {
+        return (text, None);
+    };
+    if number.is_empty() || !number.bytes().all(|letter| letter.is_ascii_digit()) {
+        return (text, None);
+    }
+    let voice = match number {
+        "1" => Voice::Lead,
+        _ => Voice::Counter,
+    };
+    (tail.trim_start(), Some(voice))
+}
+
 pub fn stamp_of(stamp: &str) -> Option<Duration> {
     let stamp = stamp.trim();
+    let stamp = strip_voice_stamp(stamp).unwrap_or(stamp);
     let stamp = match stamp.contains(',') {
         true => Cow::Owned(stamp.replace(',', ".")),
         false => Cow::Borrowed(stamp),
@@ -761,17 +805,36 @@ struct Segment {
 fn read(line: &str) -> Vec<LyricsLine> {
     let mut rest = line.trim();
     let mut stamps = Vec::new();
+    let mut voice = Voice::Lead;
     while let Some(body) = rest.strip_prefix('[') {
         let Some((stamp, tail)) = body.split_once(']') else {
             break;
         };
-        let Some(at) = stamp_of(stamp) else { break };
-        stamps.push(at);
+        if let Some(marked) = strip_voice_stamp(stamp) {
+            voice = voice_from_stamp(stamp).unwrap_or(Voice::Lead);
+            let Some(at) = stamp_of(marked) else { break };
+            stamps.push(at);
+        } else {
+            let Some(at) = stamp_of(stamp) else { break };
+            stamps.push(at);
+        }
         rest = tail.trim_start();
     }
 
+    let (marked, marker) = voice_marker(rest);
+    rest = marked;
+    if let Some(marked) = marker {
+        voice = marked;
+    }
     let (rest, closed) = closed_at(rest);
     let (mut text, mut words) = spoken(rest);
+    if stamps.is_empty()
+        && let Some(first) = words
+            .as_ref()
+            .and_then(|words| words.first().map(|word| word.start))
+    {
+        stamps.push(first);
+    }
     let last = stamps.len().saturating_sub(1);
     stamps
         .into_iter()
@@ -789,7 +852,7 @@ fn read(line: &str) -> Vec<LyricsLine> {
                 romanized: None,
                 words: words.map(|words| shifted(words, start)),
                 secondary: Vec::new(),
-                voice: Voice::Lead,
+                voice,
             }
         })
         .collect()
