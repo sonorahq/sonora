@@ -19,6 +19,7 @@ use crate::artwork::{PREFETCH_REACH, Prefetch};
 use crate::drag::{Edge, drop_gap, drop_marker};
 use crate::filters::FilterChange;
 use crate::glass::{bar_surface, blurring, popover_surface};
+use crate::input::SelectAll;
 use crate::menu::{Menu, MenuItem};
 use crate::metrics::{Metrics, Text, snapped, text_width};
 use crate::motion::Glowing as _;
@@ -42,6 +43,7 @@ actions!(
         PageUp,
         SelectFirst,
         SelectLast,
+        SelectAllRows,
         Deselect,
         Activate,
         Remove,
@@ -467,6 +469,24 @@ impl<S: TableSource> TableDelegate<S> {
     /// Picks source row `row` alone, as a click on it would.
     pub fn select(&mut self, row: usize) {
         self.pick(row, false, false);
+    }
+
+    /// Marks every row the table shows, leaving out what a search, filter or limit holds back.
+    /// The caret lands on the last of them and the anchor on the first, so a shift-walk carries
+    /// on from the end. Answers whether anything was marked, which a source that takes one row
+    /// at a time, or one with no rows, refuses.
+    pub fn pick_every(&mut self) -> bool {
+        if !self.source.picking() {
+            return false;
+        }
+        let (Some(&first), Some(&last)) = (self.order.first(), self.order.last()) else {
+            return false;
+        };
+
+        self.marked = self.order.iter().copied().collect();
+        self.anchor = Some(first);
+        self.selected = Some(last);
+        true
     }
 
     pub fn clear_selection(&mut self) {
@@ -1088,6 +1108,21 @@ impl<S: TableSource> TableState<S> {
 
     fn select_last(&mut self, _: &SelectLast, window: &mut Window, cx: &mut Context<Self>) {
         self.end(true, window, cx);
+    }
+
+    fn select_all_rows(&mut self, _: &SelectAllRows, _: &mut Window, cx: &mut Context<Self>) {
+        if self.delegate.pick_every() {
+            cx.notify();
+        }
+    }
+
+    /// Answers the platform's own select-all, which the Edit menu sends to whatever holds the
+    /// focus. Only the table itself standing focused counts: a text field of its own answers
+    /// first and the action carries on up to here, where its rows are not what was meant.
+    fn select_all(&mut self, _: &SelectAll, window: &mut Window, cx: &mut Context<Self>) {
+        if self.focus.is_focused(window) && self.delegate.pick_every() {
+            cx.notify();
+        }
     }
 
     fn deselect(&mut self, _: &Deselect, _: &mut Window, cx: &mut Context<Self>) {
@@ -2270,6 +2305,8 @@ impl<S: TableSource> Render for TableState<S> {
             .on_action(cx.listener(Self::page_up))
             .on_action(cx.listener(Self::select_first))
             .on_action(cx.listener(Self::select_last))
+            .on_action(cx.listener(Self::select_all_rows))
+            .on_action(cx.listener(Self::select_all))
             .on_action(cx.listener(Self::deselect))
             .on_action(cx.listener(Self::activate))
             .on_action(cx.listener(Self::remove))
@@ -2439,6 +2476,7 @@ pub trait Listing {
     fn page_up(&self, window: &mut Window, cx: &mut App);
     fn select_first(&self, window: &mut Window, cx: &mut App);
     fn select_last(&self, window: &mut Window, cx: &mut App);
+    fn select_all(&self, window: &mut Window, cx: &mut App);
     fn deselect(&self, cx: &mut App);
     fn activate(&self, cx: &mut App);
     fn remove(&self, cx: &mut App);
@@ -2583,6 +2621,16 @@ impl<S: TableSource> Listing for Entity<TableState<S>> {
         self.update(cx, |table, cx| {
             window.focus(&table.focus.clone(), cx);
             table.end(true, window, cx);
+        });
+    }
+
+    fn select_all(&self, window: &mut Window, cx: &mut App) {
+        self.update(cx, |table, cx| {
+            if !table.delegate.pick_every() {
+                return;
+            }
+            window.focus(&table.focus.clone(), cx);
+            cx.notify();
         });
     }
 

@@ -5,9 +5,9 @@ use ui::{
     Activate, Backspace, BackspaceToStart, BackspaceWord, Copy, Cut, Delete, DeleteToEnd,
     DeleteWord, Deselect, Dismiss, End, FORM_CONTEXT, Home, INPUT_CONTEXT, Left, MENU_CONTEXT,
     MoveRowDown, MoveRowUp, NextField, PageDown, PageUp, Paste, PreviousField, Remove, Right,
-    SelectAll, SelectEnd, SelectFirst, SelectHome, SelectLast, SelectLeft, SelectNext,
-    SelectPrevious, SelectRight, SelectWordLeft, SelectWordRight, ShowCharacterPalette, Space,
-    Submit, TABLE_CONTEXT, WordLeft, WordRight,
+    SelectAll, SelectAllRows, SelectEnd, SelectFirst, SelectHome, SelectLast, SelectLeft,
+    SelectNext, SelectPrevious, SelectRight, SelectWordLeft, SelectWordRight, ShowCharacterPalette,
+    Space, Submit, TABLE_CONTEXT, WordLeft, WordRight,
 };
 
 mod shortcuts;
@@ -122,6 +122,8 @@ fn shared() -> Vec<KeyBinding> {
         KeyBinding::new("end", SelectLast, table),
         KeyBinding::new("shift-home", SelectFirst, table),
         KeyBinding::new("shift-end", SelectLast, table),
+        KeyBinding::new("cmd-a", SelectAllRows, table),
+        KeyBinding::new("ctrl-a", SelectAllRows, table),
         KeyBinding::new("enter", Activate, table),
         KeyBinding::new("delete", Remove, table),
         KeyBinding::new("escape", Deselect, table),
@@ -139,6 +141,8 @@ fn shared() -> Vec<KeyBinding> {
         KeyBinding::new("end", SelectLast, Some(&browsing)),
         KeyBinding::new("shift-home", SelectFirst, Some(&browsing)),
         KeyBinding::new("shift-end", SelectLast, Some(&browsing)),
+        KeyBinding::new("cmd-a", SelectAllRows, Some(&browsing)),
+        KeyBinding::new("ctrl-a", SelectAllRows, Some(&browsing)),
         KeyBinding::new("enter", Activate, Some(&browsing)),
         KeyBinding::new("delete", Remove, Some(&browsing)),
         KeyBinding::new("escape", Deselect, Some(&browsing)),
