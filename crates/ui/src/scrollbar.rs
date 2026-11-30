@@ -822,6 +822,15 @@ impl Render for Scrollbar {
                 }),
             )
             .when_some(self.marker, |this, position| {
+                let jump_to_marker =
+                    move |bar: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                        bar.stirred();
+                        bar.aim(
+                            -(position - viewport / 2.).clamp(Pixels::ZERO, hidden),
+                            window,
+                        );
+                        cx.notify();
+                    };
                 this.child(deferred(
                     div()
                         .id("scrollbar-current-row")
@@ -845,14 +854,16 @@ impl Render for Scrollbar {
                             cx.listener(move |this, _: &MouseDownEvent, window, cx| {
                                 window.prevent_default();
                                 cx.stop_propagation();
-                                this.stirred();
-                                this.aim(
-                                    -(position - viewport / 2.).clamp(Pixels::ZERO, hidden),
-                                    window,
-                                );
-                                cx.notify();
+                                jump_to_marker(this, window, cx);
                             }),
-                        ),
+                        )
+                        .on_a11y_action(gpui::accesskit::Action::Click, {
+                            let bar = bar.clone();
+                            move |_, window, cx| {
+                                bar.update(cx, |this, cx| jump_to_marker(this, window, cx))
+                                    .ok();
+                            }
+                        }),
                 ))
             })
             .child(
