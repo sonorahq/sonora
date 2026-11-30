@@ -26,6 +26,7 @@ toast-playlist-imported-partly = S'ha importat { $name } { $count ->
        *[other] sense { $count } cançons que no són a la teva biblioteca
     }
 toast-playlist-import-empty = Cap cançó de { $name } és a la teva biblioteca
+toast-playlist-folder-unscanned = { $name } no és cap de les teves carpetes de música
 toast-playlist-exported = S'ha exportat la llista de reproducció
 toast-file-dialog-failed = No s'ha pogut obrir el selector de fitxers
 toast-queued-track = S'ha afegit { $name } a la cua

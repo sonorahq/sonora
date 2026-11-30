@@ -192,6 +192,7 @@ tags-disc = Número de disc
 tags-disc-total = Nombre de discos de la publicació
 tags-album = Àlbum
 tags-album-artist = Artista de l'àlbum
+tags-album-artists = Artistes de l'àlbum
 tags-year = Any
 tags-genre = Gènere
 tags-composer = Compositor
