@@ -1,6 +1,6 @@
 # track menu
 menu-new-playlist = Llista de reproducció nova
-menu-import-playlist = Importa una llista de reproducció…
+menu-import-playlist = Importa una llista o una carpeta…
 menu-no-playlists = No hi ha cap llista de reproducció
 menu-search-playlists = Cerca una llista de reproducció
 menu-save-library = Biblioteca
