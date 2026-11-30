@@ -30,9 +30,7 @@ use crate::tooltip::{Perch, Tipped as _};
 use crate::{Filter, SortAxis};
 
 pub use layout::{ColumnSpec, Layout, Sort, Sorting, Width, rank};
-use layout::{
-    PADDING, Resolved, SORT_ROOM, TRAIL, reordered, resizable, resolve, shifted, stretch,
-};
+use layout::{PADDING, Resolved, SORT_ROOM, TRAIL, reordered, resolve, shifted, stretch};
 
 actions!(
     table,
@@ -1276,12 +1274,18 @@ impl<S: TableSource> TableState<S> {
                 carries: column.carries,
             })
             .collect();
-        let Some(widths) = stretch(&anchor, resize.column, to - resize.origin.get()) else {
-            return;
-        };
-
         let mut layout = self.delegate.layout.clone();
-        layout.widths.extend(widths);
+        let delta = to - resize.origin.get();
+        if !stretch(
+            &anchor,
+            resize.column,
+            delta,
+            self.delegate.width,
+            &mut layout,
+        ) {
+            return;
+        }
+
         self.delegate.set_layout(layout, cx);
         cx.emit(TableEvent::LayoutChanged);
         cx.notify();
@@ -1359,7 +1363,6 @@ impl<S: TableSource> TableState<S> {
     ) -> Div {
         let theme = *cx.theme();
         let table = cx.entity().downgrade();
-        let last = self.delegate.columns.len().saturating_sub(1);
         let heads: Vec<_> = self
             .delegate
             .columns
@@ -1395,8 +1398,7 @@ impl<S: TableSource> TableState<S> {
             .columns
             .iter()
             .enumerate()
-            .take(last)
-            .filter(|(ix, _)| resizable(&self.delegate.columns, *ix))
+            .filter(|(_, column)| !column.spec.anchored)
             .map(|(ix, _)| (ix, self.delegate.offset(ix + 1)))
             .collect();
 
