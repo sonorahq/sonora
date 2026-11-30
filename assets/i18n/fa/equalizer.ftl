@@ -40,12 +40,12 @@ equalizer-import-file = وارد کردن فایل…
 equalizer-export-file = صادر کردن فایل…
 equalizer-imported = { $name } وارد شد
 equalizer-imported-skipped = { $name } وارد شد، به‌جز { $count ->
-        [one] یک خط
+        [one] { $count } خط
        *[other] { $count } خط
     }
 equalizer-import-nothing = هیچ تنظیم اکولایزری برای وارد کردن پیدا نشد
 equalizer-import-too-many = وارد نشد: { $count ->
-        [one] یک فیلتر فعال است
+        [one] { $count } فیلتر فعال است
        *[other] { $count } فیلتر فعال است
     }، بیش از ظرفیت یک پروفایل است
 equalizer-import-too-large = وارد نشد: متن بیش از ۱ مگابایت است و برای یک پروفایل اکولایزر خیلی بزرگ است
@@ -58,7 +58,7 @@ equalizer-file-unwritable = فایل نوشته نشد
 equalizer-value-refused = مقدار قبلی حفظ شد
 equalizer-skipped-line = خط { $line }: { $reason }
 equalizer-skipped-more = و { $count ->
-        [one] یک مورد دیگر
+        [one] { $count } مورد دیگر
        *[other] { $count } مورد دیگر
     }
 equalizer-skip-unknown-type = نوع فیلتر ناشناختهٔ { $name }

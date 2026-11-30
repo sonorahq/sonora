@@ -22,7 +22,7 @@ toast-playlist-signed-out = برای تغییر لیست‌های پخش وار�
 toast-guest-refused = برای این کار وارد حساب { $name } خود شوید
 toast-playlist-imported = { $name } وارد شد
 toast-playlist-imported-partly = { $name } وارد شد، به‌جز { $count ->
-        [one] یک آهنگ
+        [one] { $count } آهنگ
        *[other] { $count } آهنگ
     } که در کتابخانه شما نیست
 toast-playlist-import-empty = هیچ‌کدام از آهنگ‌های { $name } در کتابخانه شما نیست
@@ -97,36 +97,36 @@ toast-library-remove-failed = { $name } از کتابخانه شما حذف نش
 toast-library-added = به کتابخانه شما اضافه شد
 toast-library-removed-one = { $name } از کتابخانه شما حذف شد
 toast-library-songs-removed = { $count ->
-        [one] یک آهنگ
+        [one] { $count } آهنگ
        *[other] { $count } آهنگ
     } از کتابخانه شما حذف شد
 toast-library-albums-removed = { $count ->
-        [one] یک آلبوم
+        [one] { $count } آلبوم
        *[other] { $count } آلبوم
     } از کتابخانه شما حذف شد
 toast-playlists-removed = { $count ->
-        [one] یک لیست پخش
+        [one] { $count } لیست پخش
        *[other] { $count } لیست پخش
     } از کتابخانه شما حذف شد
 toast-favorite-removed = { $name } از علاقه‌مندی‌های شما حذف شد
 toast-favorite-songs-removed = { $count ->
-        [one] یک آهنگ
+        [one] { $count } آهنگ
        *[other] { $count } آهنگ
     } از علاقه‌مندی‌های شما حذف شد
 toast-favorite-albums-removed = { $count ->
-        [one] یک آلبوم
+        [one] { $count } آلبوم
        *[other] { $count } آلبوم
     } از علاقه‌مندی‌های شما حذف شد
 toast-favorite-artists-removed = { $count ->
-        [one] یک هنرمند
+        [one] { $count } هنرمند
        *[other] { $count } هنرمند
     } از علاقه‌مندی‌های شما حذف شد
 toast-tracks-removed = { $count ->
-        [one] یک آهنگ
+        [one] { $count } آهنگ
        *[other] { $count } آهنگ
     } از { $name } حذف شد
 toast-tracks-removed-unnamed = { $count ->
-        [one] یک آهنگ
+        [one] { $count } آهنگ
        *[other] { $count } آهنگ
     } از لیست پخش حذف شد
 toast-unpinned = سنجاق { $name } برداشته شد
@@ -138,7 +138,7 @@ toast-output-direct-failed = نمی‌توان مستقیم روی دستگاه 
 toast-output-rate-failed = نمی‌توان نرخ نمونه‌برداری دستگاه را تغییر داد
 toast-library-pin-failed = سنجاق به‌روز نشد.
 toast-jam-unreadable = این پیوند به یک Jam نمی‌رسد که بتوان به آن پیوست.
-toast-jam-needs-connect = برای پیوستن به Jam، در تنظیمات «Show as a Spotify device» را روشن کنید
+toast-jam-needs-connect = برای پیوستن به Jam، در تنظیمات «نمایش به‌عنوان دستگاه Spotify» را روشن کنید
 toast-jam-failed = Jam شروع یا پیوستن به آن ممکن نشد.
 toast-jam-ended = Jam به پایان رسید
 toast-jam-left = شما Jam را ترک کردید
@@ -206,12 +206,12 @@ toast-widevine-install-failed = Widevine نصب نشد
 toast-widevine-remove-failed = Widevine حذف نشد
 toast-library-scanned =
     { $count ->
-        [one] کتابخانه بررسی شد، یک آهنگ پیدا شد
+        [one] کتابخانه بررسی شد، { $count } آهنگ پیدا شد
        *[other] کتابخانه بررسی شد، { $count } آهنگ پیدا شد
     }
 toast-scan-failed = پوشه‌های موسیقی شما بررسی نشدند
 toast-scan-issues = { $count ->
-    [one] یک فایل یا پوشهٔ موسیقی خوانده نشد
+    [one] { $count } فایل یا پوشهٔ موسیقی خوانده نشد
    *[other] { $count } فایل یا پوشهٔ موسیقی خوانده نشد
     }
 toast-folder-removed = { $name } حذف شد
