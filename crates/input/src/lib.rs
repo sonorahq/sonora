@@ -5,9 +5,9 @@ use ui::{
     Activate, Backspace, BackspaceToStart, BackspaceWord, Copy, Cut, Delete, DeleteToEnd,
     DeleteWord, Deselect, Dismiss, End, FORM_CONTEXT, Home, INPUT_CONTEXT, Left, MENU_CONTEXT,
     MoveRowDown, MoveRowUp, NextField, PageDown, PageUp, Paste, PreviousField, Remove, Right,
-    SelectAll, SelectEnd, SelectHome, SelectLeft, SelectNext, SelectPrevious, SelectRight,
-    SelectWordLeft, SelectWordRight, ShowCharacterPalette, Space, Submit, TABLE_CONTEXT, WordLeft,
-    WordRight,
+    SelectAll, SelectEnd, SelectFirst, SelectHome, SelectLast, SelectLeft, SelectNext,
+    SelectPrevious, SelectRight, SelectWordLeft, SelectWordRight, ShowCharacterPalette, Space,
+    Submit, TABLE_CONTEXT, WordLeft, WordRight,
 };
 
 mod shortcuts;
@@ -88,6 +88,14 @@ pub fn bindings(overrides: &BTreeMap<String, Vec<String>>, cx: &App) -> Vec<KeyB
     bindings
 }
 
+/// Where the keys walk the list a page shows: on the page itself, away from any text field,
+/// menu, form, table or search of its own, each of which answers them first.
+fn browsing() -> String {
+    format!(
+        "{WORKSPACE_CONTEXT} && !{INPUT_CONTEXT} && !{MENU_CONTEXT} && !{FORM_CONTEXT} && !{TABLE_CONTEXT} && !{SEARCH_CONTEXT}"
+    )
+}
+
 /// The fixed bindings every platform gets: quitting, equalizer undo, lists, menus, search, forms
 /// and text editing. Both `cmd-` and `ctrl-` are registered for each shortcut.
 fn shared() -> Vec<KeyBinding> {
@@ -97,9 +105,7 @@ fn shared() -> Vec<KeyBinding> {
     let form = Some(FORM_CONTEXT);
     let menu = Some(MENU_CONTEXT);
     let search = Some(SEARCH_CONTEXT);
-    let browsing = format!(
-        "{WORKSPACE_CONTEXT} && !{INPUT_CONTEXT} && !{MENU_CONTEXT} && !{FORM_CONTEXT} && !{TABLE_CONTEXT} && !{SEARCH_CONTEXT}"
-    );
+    let browsing = browsing();
     let results = format!("{SEARCH_CONTEXT} && !{INPUT_CONTEXT}");
     let typing = format!("{SEARCH_CONTEXT} > {INPUT_CONTEXT}");
 
@@ -112,6 +118,10 @@ fn shared() -> Vec<KeyBinding> {
         KeyBinding::new("pageup", PageUp, table),
         KeyBinding::new("shift-pagedown", PageDown, table),
         KeyBinding::new("shift-pageup", PageUp, table),
+        KeyBinding::new("home", SelectFirst, table),
+        KeyBinding::new("end", SelectLast, table),
+        KeyBinding::new("shift-home", SelectFirst, table),
+        KeyBinding::new("shift-end", SelectLast, table),
         KeyBinding::new("enter", Activate, table),
         KeyBinding::new("delete", Remove, table),
         KeyBinding::new("escape", Deselect, table),
@@ -125,6 +135,10 @@ fn shared() -> Vec<KeyBinding> {
         KeyBinding::new("pageup", PageUp, Some(&browsing)),
         KeyBinding::new("shift-pagedown", PageDown, Some(&browsing)),
         KeyBinding::new("shift-pageup", PageUp, Some(&browsing)),
+        KeyBinding::new("home", SelectFirst, Some(&browsing)),
+        KeyBinding::new("end", SelectLast, Some(&browsing)),
+        KeyBinding::new("shift-home", SelectFirst, Some(&browsing)),
+        KeyBinding::new("shift-end", SelectLast, Some(&browsing)),
         KeyBinding::new("enter", Activate, Some(&browsing)),
         KeyBinding::new("delete", Remove, Some(&browsing)),
         KeyBinding::new("escape", Deselect, Some(&browsing)),
@@ -205,6 +219,8 @@ fn shared() -> Vec<KeyBinding> {
 /// Emacs control keys.
 fn macos() -> Vec<KeyBinding> {
     let editing = Some(INPUT_CONTEXT);
+    let table = Some(TABLE_CONTEXT);
+    let browsing = browsing();
 
     vec![
         KeyBinding::new("cmd-w", CloseWindow, None),
@@ -223,6 +239,14 @@ fn macos() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-down", End, editing),
         KeyBinding::new("shift-cmd-up", SelectHome, editing),
         KeyBinding::new("shift-cmd-down", SelectEnd, editing),
+        KeyBinding::new("cmd-up", SelectFirst, table),
+        KeyBinding::new("cmd-down", SelectLast, table),
+        KeyBinding::new("shift-cmd-up", SelectFirst, table),
+        KeyBinding::new("shift-cmd-down", SelectLast, table),
+        KeyBinding::new("cmd-up", SelectFirst, Some(&browsing)),
+        KeyBinding::new("cmd-down", SelectLast, Some(&browsing)),
+        KeyBinding::new("shift-cmd-up", SelectFirst, Some(&browsing)),
+        KeyBinding::new("shift-cmd-down", SelectLast, Some(&browsing)),
         KeyBinding::new("ctrl-a", Home, editing),
         KeyBinding::new("ctrl-e", End, editing),
         KeyBinding::new("ctrl-b", Left, editing),

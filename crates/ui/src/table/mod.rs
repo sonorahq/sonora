@@ -40,6 +40,8 @@ actions!(
         SelectPrevious,
         PageDown,
         PageUp,
+        SelectFirst,
+        SelectLast,
         Deselect,
         Activate,
         Remove,
@@ -1080,6 +1082,14 @@ impl<S: TableSource> TableState<S> {
         self.page(-1, window, cx);
     }
 
+    fn select_first(&mut self, _: &SelectFirst, window: &mut Window, cx: &mut Context<Self>) {
+        self.end(false, window, cx);
+    }
+
+    fn select_last(&mut self, _: &SelectLast, window: &mut Window, cx: &mut Context<Self>) {
+        self.end(true, window, cx);
+    }
+
     fn deselect(&mut self, _: &Deselect, _: &mut Window, cx: &mut Context<Self>) {
         if self.context_menu.take().is_some() {
             cx.stop_propagation();
@@ -1188,6 +1198,22 @@ impl<S: TableSource> TableState<S> {
             Some(current) => current.saturating_add_signed(reach).min(count - 1),
             None if pages < 0 => count - 1,
             None => 0,
+        };
+
+        self.walk(display, true, window, cx);
+    }
+
+    /// Walks the pick to one end of the list, for the home and end keys. The trip glides, long
+    /// as it may be, so the rows the list holds are still read on the way past.
+    fn end(&mut self, last: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let count = self.delegate.row_count();
+        if count == 0 {
+            return;
+        }
+
+        let display = match last {
+            true => count - 1,
+            false => 0,
         };
 
         self.walk(display, true, window, cx);
@@ -2242,6 +2268,8 @@ impl<S: TableSource> Render for TableState<S> {
             .on_action(cx.listener(Self::select_previous))
             .on_action(cx.listener(Self::page_down))
             .on_action(cx.listener(Self::page_up))
+            .on_action(cx.listener(Self::select_first))
+            .on_action(cx.listener(Self::select_last))
             .on_action(cx.listener(Self::deselect))
             .on_action(cx.listener(Self::activate))
             .on_action(cx.listener(Self::remove))
@@ -2409,6 +2437,8 @@ pub trait Listing {
     fn select_previous(&self, window: &mut Window, cx: &mut App);
     fn page_down(&self, window: &mut Window, cx: &mut App);
     fn page_up(&self, window: &mut Window, cx: &mut App);
+    fn select_first(&self, window: &mut Window, cx: &mut App);
+    fn select_last(&self, window: &mut Window, cx: &mut App);
     fn deselect(&self, cx: &mut App);
     fn activate(&self, cx: &mut App);
     fn remove(&self, cx: &mut App);
@@ -2539,6 +2569,20 @@ impl<S: TableSource> Listing for Entity<TableState<S>> {
         self.update(cx, |table, cx| {
             window.focus(&table.focus.clone(), cx);
             table.page(-1, window, cx);
+        });
+    }
+
+    fn select_first(&self, window: &mut Window, cx: &mut App) {
+        self.update(cx, |table, cx| {
+            window.focus(&table.focus.clone(), cx);
+            table.end(false, window, cx);
+        });
+    }
+
+    fn select_last(&self, window: &mut Window, cx: &mut App) {
+        self.update(cx, |table, cx| {
+            window.focus(&table.focus.clone(), cx);
+            table.end(true, window, cx);
         });
     }
 

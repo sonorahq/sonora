@@ -15,6 +15,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Sort songs, albums, playlists and artists by the # column.
 - Credit a local album to more than one album artist in Edit tags.
 - Page Up and Page Down walk a list a screenful at a time, gliding to the row they land on, and hold Shift to take every row along the way.
+- Home and End walk a list to its first and last song, Cmd-Up and Cmd-Down on a Mac, and hold Shift to take every row in between.
 
 ### Changed
 
