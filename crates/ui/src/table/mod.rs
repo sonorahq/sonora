@@ -47,6 +47,8 @@ actions!(
 
 pub const TABLE_CONTEXT: &str = "Table";
 
+/// The hover group of a column head, which shows the sort arrow of an unsorted column.
+const HEAD_GROUP: &str = "table-head";
 const MIN_CELL: Pixels = px(24.);
 const GRIP: Pixels = px(9.);
 /// Rows kept ready past the visible ones: two below, and one above so a row emerging
@@ -1448,6 +1450,7 @@ impl<S: TableSource> TableState<S> {
                     let dragged = self.moving.is_some_and(|(from, _)| from == ix);
                     div()
                         .id(("head", ix))
+                        .group(HEAD_GROUP)
                         .role(gpui::accesskit::Role::ColumnHeader)
                         .aria_label(header.clone())
                         .when_some(direction, |this, direction| {
@@ -1539,6 +1542,10 @@ impl<S: TableSource> TableState<S> {
                                     .text_color(match direction {
                                         Some(_) => theme.foreground,
                                         None => theme.table_head_foreground,
+                                    })
+                                    .when(direction.is_none(), |this| {
+                                        this.invisible()
+                                            .group_hover(HEAD_GROUP, |style| style.visible())
                                     }),
                             )
                         })
