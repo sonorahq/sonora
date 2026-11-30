@@ -532,6 +532,12 @@ impl<S: TableSource> TableDelegate<S> {
         self.order.iter().position(|&candidate| candidate == row)
     }
 
+    /// The displayed row the playing track stands on, which the arrow keys walk on from while
+    /// no row is picked.
+    fn playing_display(&self, cx: &App) -> Option<usize> {
+        (0..self.row_count()).find(|display| self.source.playing(self.row(*display), cx))
+    }
+
     pub fn group(&self, display: usize, cx: &App) -> Option<SharedString> {
         let (field, _) = self.sort?;
         self.source.group(field, self.row(display), cx)
@@ -1130,11 +1136,15 @@ impl<S: TableSource> TableState<S> {
             return;
         }
 
-        let display = match self
+        // With nothing picked, the walk starts from the row that is playing, since that row
+        // already stands marked and a step from anywhere else reads as a jump.
+        let caret = self
             .delegate
             .selected
             .and_then(|row| self.delegate.display_of(row))
-        {
+            .or_else(|| self.delegate.playing_display(cx));
+
+        let display = match caret {
             Some(current) => current.saturating_add_signed(delta).min(count - 1),
             None if delta < 0 => count - 1,
             None => 0,
