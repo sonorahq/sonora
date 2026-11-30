@@ -87,6 +87,12 @@ Or:
 yay -S sonora
 ```
 
+With [Chaotic AUR](https://aur.chaotic.cx) set up, install its prebuilt package with pacman:
+
+```sh
+sudo pacman -S sonora
+```
+
 #### Flatpak
 
 ```sh
