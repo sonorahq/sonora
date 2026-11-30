@@ -13,7 +13,7 @@ use gpui::{
     WindowOptions, point, px, size,
 };
 use state::{MiniPlayerPrefs, Sonora};
-use views::{MiniPlayerView, mini_player_dimensions};
+use views::{MiniPlayerEvent, MiniPlayerView, mini_player_dimensions};
 
 const TOGGLE_DEBOUNCE: Duration = Duration::from_millis(350);
 const SCREEN_MARGIN: f32 = 24.;
@@ -101,8 +101,11 @@ pub fn open(cx: &mut App) {
     let options = window_options(bounds, display_id, prefs);
 
     cx.defer(move |cx| {
+        let mut view_entity = None;
         let result = cx.open_window(options, |window, cx| {
-            cx.new(|cx| MiniPlayerView::new(window, cx))
+            let view = cx.new(|cx| MiniPlayerView::new(window, cx));
+            view_entity = Some(view.clone());
+            view
         });
         cx.global_mut::<MiniPlayerState>().opening = false;
 
@@ -122,12 +125,22 @@ pub fn open(cx: &mut App) {
             state.minimized_main = minimized_target;
         }
 
+        if let Some(view) = view_entity {
+            cx.subscribe(&view, move |_, event, cx| {
+                let MiniPlayerEvent::Resize(dims) = *event;
+                resize_window(handle, dims.width, dims.height, cx);
+            })
+            .detach();
+        }
+
         let _ = handle.update(cx, |_, window, _| {
             platform::apply_frame(window);
-            window.on_next_frame(|window, _| {
+            let always_on_top = prefs.always_on_top;
+            window.on_next_frame(move |window, _| {
                 platform::reapply_frame(window);
+                platform::set_always_on_top(window, always_on_top);
             });
-            platform::set_always_on_top(window, prefs.always_on_top);
+            platform::set_always_on_top(window, always_on_top);
         });
 
         if let Some(target) = minimized_target {
@@ -240,6 +253,32 @@ fn minimize_window(main: AnyWindowHandle, cx: &mut App) {
     });
 }
 
+fn resize_window(handle: WindowHandle<MiniPlayerView>, width: f32, height: f32, cx: &mut App) {
+    let mut async_cx = cx.to_async();
+    cx.foreground_executor()
+        .spawn(async move {
+            let mut pending_resize = None;
+            let _ = handle.update(&mut async_cx, |_, window, _| {
+                pending_resize = platform::begin_resize(window, width, height);
+            });
+
+            if let Some(resize) = pending_resize {
+                platform::finish_resize(resize);
+                let _ = handle.update(&mut async_cx, |_, window, cx| {
+                    let always_on_top = Sonora::global(cx)
+                        .settings
+                        .read(cx)
+                        .mini_player()
+                        .always_on_top;
+                    platform::set_always_on_top(window, always_on_top);
+                    cx.notify();
+                    window.refresh();
+                });
+            }
+        })
+        .detach();
+}
+
 fn apply_prefs(prefs: MiniPlayerPrefs, cx: &mut App) {
     let (handle, previous) = {
         let state = cx.global_mut::<MiniPlayerState>();
@@ -259,20 +298,27 @@ fn apply_prefs(prefs: MiniPlayerPrefs, cx: &mut App) {
     let topmost_changed = previous.always_on_top != prefs.always_on_top;
     let size_changed = previous.size != prefs.size
         || previous.lyrics_mode != prefs.lyrics_mode
-        || previous.orientation != prefs.orientation;
+        || previous.orientation != prefs.orientation
+        || previous.expanded_orientation != prefs.expanded_orientation
+        || previous.shuffle_button != prefs.shuffle_button
+        || previous.repeat_button != prefs.repeat_button
+        || previous.volume_button != prefs.volume_button
+        || previous.pin_button != prefs.pin_button
+        || previous.lyrics_button != prefs.lyrics_button
+        || previous.queue_button != prefs.queue_button;
 
     let mut async_cx = cx.to_async();
     cx.foreground_executor()
         .spawn(async move {
             let mut pending_resize = None;
-            let _ = handle.update(&mut async_cx, |_, window, cx| {
+            let _ = handle.update(&mut async_cx, |view, window, cx| {
                 cx.notify();
                 window.refresh();
                 if topmost_changed {
                     platform::set_always_on_top(window, prefs.always_on_top);
                 }
                 if size_changed {
-                    let dims = mini_player_dimensions(prefs);
+                    let dims = view.dimensions(prefs);
                     pending_resize = platform::begin_resize(window, dims.width, dims.height);
                 }
             });
@@ -280,6 +326,7 @@ fn apply_prefs(prefs: MiniPlayerPrefs, cx: &mut App) {
             if let Some(resize) = pending_resize {
                 platform::finish_resize(resize);
                 let _ = handle.update(&mut async_cx, |_, window, cx| {
+                    platform::set_always_on_top(window, prefs.always_on_top);
                     cx.notify();
                     window.refresh();
                 });

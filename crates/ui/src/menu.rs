@@ -23,7 +23,6 @@ use crate::scroller::middle_scroll;
 use crate::separator::Separator;
 use crate::shield::Shield;
 use crate::table::{SelectNext, SelectPrevious};
-use crate::theme::ActiveTheme as _;
 use crate::tooltip::{Perch, Tipped as _};
 
 pub const MENU_CONTEXT: &str = "Menu";
@@ -855,7 +854,7 @@ impl RenderOnce for Menu {
             });
         }
 
-        let theme = *cx.theme();
+        let theme = crate::themed::window_theme(window, cx);
         let overrides = std::mem::take(base.style());
         let panel = Trigger::default();
         let nested = hover_guard.is_some();

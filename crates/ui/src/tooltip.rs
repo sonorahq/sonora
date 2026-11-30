@@ -11,7 +11,6 @@ use gpui::{
 };
 
 use crate::metrics::Text;
-use crate::theme::ActiveTheme as _;
 
 const MARGIN: Pixels = px(8.);
 const OFFSET: Pixels = px(6.);
@@ -88,7 +87,7 @@ impl Render for Tooltip {
         if self.hidden {
             return div().into_any_element();
         }
-        let theme = *cx.theme();
+        let theme = crate::themed::window_theme(window, cx);
         let follow = self.perch == Perch::Follow;
         let bubble = div()
             .max_w(MAX_WIDTH)

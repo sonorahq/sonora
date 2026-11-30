@@ -317,6 +317,15 @@ struct ContextMenuState {
     position: Point<Pixels>,
 }
 
+/// Overrides for embedding `Aside` inside the floating mini player.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct MiniAside {
+    pub scale: f32,
+    pub karaoke: bool,
+    pub blur: bool,
+    pub keep_awake: bool,
+}
+
 pub(crate) struct Aside {
     queue: Entity<Queue>,
     playback: Entity<Playback>,
@@ -357,6 +366,7 @@ pub(crate) struct Aside {
     /// The last pin while it has not landed yet, cleared once it does.
     queue_pin: Option<Pinned>,
     titled: bool,
+    mini: Option<MiniAside>,
     /// How far above the panel's bottom its scrollbars end, clear of the fullscreen corner.
     bar_clearance: Pixels,
     aiming: bool,
@@ -489,6 +499,7 @@ impl Aside {
             anchor: true,
             queue_pin: None,
             titled: true,
+            mini: None,
             bar_clearance: Pixels::ZERO,
             aiming: false,
             rested: None,
@@ -533,6 +544,15 @@ impl Aside {
 
     pub(crate) fn strip(&mut self) {
         self.titled = false;
+    }
+
+    /// Configures `Aside` for embedding inside the floating mini player.
+    pub(crate) fn set_mini(&mut self, mini: Option<MiniAside>, cx: &mut Context<Self>) {
+        if self.mini != mini {
+            self.mini = mini;
+            self.titled = mini.is_none();
+            cx.notify();
+        }
     }
 
     /// Ends the panel's scrollbars `clearance` above its bottom, so they stop short of a control
@@ -660,7 +680,8 @@ impl Aside {
         if self.sweeping.is_some() {
             return;
         }
-        let saved = match window.is_window_active() {
+        let saved = match window.is_window_active() || self.mini.is_some_and(|mini| mini.keep_awake)
+        {
             true => None,
             false => self.settings.read(cx).saver().interval(),
         };
@@ -1094,17 +1115,22 @@ impl Aside {
     ) -> impl IntoElement {
         let theme = *cx.theme();
 
+        let header_height = match self.mini.is_some() {
+            true => theme.metrics.control + px(8.),
+            false => snapped(theme.metrics.header, window),
+        };
+
         div()
             .flex()
             .flex_none()
             .items_center()
             .justify_between()
             .gap_2()
-            .h(snapped(theme.metrics.header, window))
+            .h(header_height)
             // The title starts where the section labels under it do.
             .pl_4()
             .pr_2()
-            .when(self.titled, |this| {
+            .when(self.titled || self.mini.is_some(), |this| {
                 this.child(eyebrow(
                     match self.tab {
                         SideTab::Queue => t!("queue-title"),
@@ -1114,7 +1140,7 @@ impl Aside {
                     cx,
                 ))
             })
-            .when(!self.titled, |this| {
+            .when(!self.titled && self.mini.is_none(), |this| {
                 this.justify_end().pr(theme.metrics.control + px(8.))
             })
             .when(self.tab == SideTab::Queue && !remote, |this| {
@@ -1225,9 +1251,10 @@ impl Aside {
     /// Places floating controls the way every sidebar does in the workspace, or above the
     /// fullscreen transport.
     fn raised(&self, perch: Div, cx: &App) -> Div {
-        match self.titled {
-            true => Chrome::sidebar_perch(perch, cx),
-            false => perch.bottom_16(),
+        match (self.titled, self.mini.is_some()) {
+            (true, _) => Chrome::sidebar_perch(perch, cx),
+            (false, true) => perch.bottom_2(),
+            (false, false) => perch.bottom_16(),
         }
     }
 
@@ -1281,22 +1308,24 @@ impl Aside {
         let (karaoke_lyrics, romanization_scripts) = {
             let settings = self.settings.read(cx);
             (
-                settings.karaoke_lyrics(),
+                self.mini
+                    .map_or_else(|| settings.karaoke_lyrics(), |mini| mini.karaoke),
                 settings
                     .romanized_lyrics()
                     .then(|| settings.romanization_scripts()),
             )
         };
         let karaoke_effects = karaoke_lyrics && effects();
-        let frame_scale = match self.titled {
+        let frame_scale = match self.titled || self.mini.is_some() {
             true => 1.,
             false => lyrics_frame_scale(window.viewport_size()),
         };
-        let scale = match self.titled {
-            true => self.settings.read(cx).panel_lyrics_scale(),
-            false => self.settings.read(cx).fullscreen_lyrics_scale(),
+        let scale = match (self.titled, self.mini) {
+            (_, Some(mini)) => mini.scale,
+            (true, None) => self.settings.read(cx).panel_lyrics_scale(),
+            (false, None) => self.settings.read(cx).fullscreen_lyrics_scale(),
         } * frame_scale;
-        let (verse, lane_size) = verse_sizes(self.titled, scale, &theme);
+        let (verse, lane_size) = verse_sizes(self.titled || self.mini.is_some(), scale, &theme);
         let pace = match &lines {
             Some(lines) => self.song_pace(lines),
             None => f32::INFINITY,
@@ -1454,7 +1483,10 @@ impl Aside {
                     self.departing_line = None;
                 }
                 let instrumental_line = active_instrumental(lines, position);
-                let hazing = effects() && self.settings.read(cx).blur_lyrics() && self.pinned;
+                let blur_lyrics = self
+                    .mini
+                    .map_or_else(|| self.settings.read(cx).blur_lyrics(), |mini| mini.blur);
+                let hazing = effects() && blur_lyrics && self.pinned;
                 let blur = verse * BLUR;
                 let sharpen = self.sharpen_progress(window);
                 // with motion turned down a press is simply on or off
@@ -2580,7 +2612,7 @@ impl Render for Aside {
                             ),
                         )
                     })
-                    .when(self.titled, |this| {
+                    .when(self.titled || self.mini.is_some(), |this| {
                         this.children(self.follow(cx))
                             .children(self.recall(&sections, window, cx))
                     }),

@@ -14,7 +14,6 @@ use crate::glass::{GLASS_BLUR, blurring, frost};
 use crate::metrics::{Text, text_width};
 use crate::motion::{Glow, PRESS_SCALE, Springs, Sprung, glow_fill, pressing, solid_fill};
 use crate::panel::Side;
-use crate::theme::ActiveTheme as _;
 use crate::tooltip::{Perch, Tipped as _};
 
 const FADED: f32 = 0.55;
@@ -557,7 +556,7 @@ impl RenderOnce for Button {
             && aside.is_none()
             && sized_by_content(base.style());
 
-        let theme = cx.theme();
+        let theme = crate::themed::window_theme(window, cx);
         // A plain ghost floats over flat paint, so it hovers with the themed
         // secondary fill that stays visible on both dark and light surfaces. A
         // frosted ghost floats over real content under blur, so it hovers with

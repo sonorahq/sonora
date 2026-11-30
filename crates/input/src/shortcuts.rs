@@ -9,9 +9,9 @@ use ui::{FORM_CONTEXT, INPUT_CONTEXT, MENU_CONTEXT, TABLE_CONTEXT};
 
 use crate::{
     CycleRepeat, DecreaseFontSize, IncreaseFontSize, MINI_PLAYER_CONTEXT, NavigateBack,
-    NavigateForward, OpenFilter, OpenSearch, OpenSettings, POWERBAR_CONTEXT, Refresh, ResetFontSize,
-    SEARCH_CONTEXT, SeekBack, SeekForward, SongNext, SongPrevious, ToggleFullscreen, ToggleLyrics,
-    ToggleMiniPlayer, TogglePlayback, TogglePowerbar, ToggleQueue, ToggleShuffle,
+    NavigateForward, OpenFilter, OpenSearch, OpenSettings, POWERBAR_CONTEXT, Refresh,
+    ResetFontSize, SEARCH_CONTEXT, SeekBack, SeekForward, SongNext, SongPrevious, ToggleFullscreen,
+    ToggleLyrics, ToggleMiniPlayer, TogglePlayback, TogglePowerbar, ToggleQueue, ToggleShuffle,
     ToggleWindowFullscreen, VolumeDown, VolumeUp, WORKSPACE_CONTEXT,
 };
 

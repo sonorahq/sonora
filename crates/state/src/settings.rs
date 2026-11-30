@@ -845,6 +845,9 @@ pub struct MiniPlayerPrefs {
     pub ambient: bool,
     pub always_on_top: bool,
     pub minimize_main: bool,
+    pub pin_button: bool,
+    pub lyrics_button: bool,
+    pub queue_button: bool,
     pub shuffle_button: bool,
     pub repeat_button: bool,
     pub volume_button: bool,
@@ -853,6 +856,7 @@ pub struct MiniPlayerPrefs {
     pub lyrics_karaoke: bool,
     pub lyrics_size: MiniPlayerLyricsSize,
     pub orientation: MiniPlayerOrientation,
+    pub expanded_orientation: MiniPlayerOrientation,
     pub size: MiniPlayerSize,
     pub rounding: Rounding,
 }
@@ -863,6 +867,9 @@ impl Default for MiniPlayerPrefs {
             ambient: true,
             always_on_top: true,
             minimize_main: false,
+            pin_button: true,
+            lyrics_button: true,
+            queue_button: true,
             shuffle_button: false,
             repeat_button: false,
             volume_button: true,
@@ -871,6 +878,7 @@ impl Default for MiniPlayerPrefs {
             lyrics_karaoke: true,
             lyrics_size: MiniPlayerLyricsSize::Medium,
             orientation: MiniPlayerOrientation::Landscape,
+            expanded_orientation: MiniPlayerOrientation::Portrait,
             size: MiniPlayerSize::Standard,
             rounding: Rounding::Round,
         }
@@ -904,6 +912,9 @@ struct Appearance {
     mini_player_ambient: bool,
     mini_player_always_on_top: bool,
     mini_player_minimize_main: bool,
+    mini_player_pin_button: bool,
+    mini_player_lyrics_button: bool,
+    mini_player_queue_button: bool,
     mini_player_shuffle: bool,
     mini_player_repeat: bool,
     mini_player_volume: bool,
@@ -912,6 +923,7 @@ struct Appearance {
     mini_player_lyrics_karaoke: bool,
     mini_player_lyrics_size: String,
     mini_player_orientation: String,
+    mini_player_expanded_orientation: String,
     mini_player_size: String,
     mini_player_rounding: String,
     icons: String,
@@ -1261,6 +1273,9 @@ impl Default for Appearance {
             mini_player_ambient: true,
             mini_player_always_on_top: true,
             mini_player_minimize_main: false,
+            mini_player_pin_button: true,
+            mini_player_lyrics_button: true,
+            mini_player_queue_button: true,
             mini_player_shuffle: false,
             mini_player_repeat: false,
             mini_player_volume: true,
@@ -1269,6 +1284,7 @@ impl Default for Appearance {
             mini_player_lyrics_karaoke: true,
             mini_player_lyrics_size: MiniPlayerLyricsSize::default().id().to_owned(),
             mini_player_orientation: MiniPlayerOrientation::default().id().to_owned(),
+            mini_player_expanded_orientation: MiniPlayerOrientation::Portrait.id().to_owned(),
             mini_player_size: MiniPlayerSize::default().id().to_owned(),
             mini_player_rounding: Rounding::Round.id().to_owned(),
             icons: icons::BASE.to_owned(),
@@ -1876,6 +1892,9 @@ impl AppSettings {
             ambient: appearance.mini_player_ambient,
             always_on_top: appearance.mini_player_always_on_top,
             minimize_main: appearance.mini_player_minimize_main,
+            pin_button: appearance.mini_player_pin_button,
+            lyrics_button: appearance.mini_player_lyrics_button,
+            queue_button: appearance.mini_player_queue_button,
             shuffle_button: appearance.mini_player_shuffle,
             repeat_button: appearance.mini_player_repeat,
             volume_button: appearance.mini_player_volume,
@@ -1887,6 +1906,9 @@ impl AppSettings {
             lyrics_karaoke: appearance.mini_player_lyrics_karaoke,
             lyrics_size: MiniPlayerLyricsSize::from_id(&appearance.mini_player_lyrics_size),
             orientation: MiniPlayerOrientation::from_id(&appearance.mini_player_orientation),
+            expanded_orientation: MiniPlayerOrientation::from_id(
+                &appearance.mini_player_expanded_orientation,
+            ),
             size: MiniPlayerSize::from_id(&appearance.mini_player_size),
             rounding: Rounding::from_id(&appearance.mini_player_rounding),
         }
@@ -2915,6 +2937,24 @@ impl AppSettings {
         self.schedule_save(cx);
     }
 
+    /// Toggles the always-on-top pin button in the mini player header.
+    pub fn set_mini_player_pin_button(&mut self, shown: bool, cx: &mut Context<Self>) {
+        self.values.appearance.mini_player_pin_button = shown;
+        self.schedule_save(cx);
+    }
+
+    /// Toggles the lyrics button in the mini player.
+    pub fn set_mini_player_lyrics_button(&mut self, shown: bool, cx: &mut Context<Self>) {
+        self.values.appearance.mini_player_lyrics_button = shown;
+        self.schedule_save(cx);
+    }
+
+    /// Toggles the queue button in the mini player.
+    pub fn set_mini_player_queue_button(&mut self, shown: bool, cx: &mut Context<Self>) {
+        self.values.appearance.mini_player_queue_button = shown;
+        self.schedule_save(cx);
+    }
+
     /// Toggles the shuffle button in the mini player transport row.
     pub fn set_mini_player_shuffle(&mut self, shown: bool, cx: &mut Context<Self>) {
         self.values.appearance.mini_player_shuffle = shown;
@@ -2940,6 +2980,16 @@ impl AppSettings {
         cx: &mut Context<Self>,
     ) {
         self.values.appearance.mini_player_orientation = orientation.id().to_owned();
+        self.schedule_save(cx);
+    }
+
+    /// Sets the orientation preset used when lyrics or queue are expanded in the mini player.
+    pub fn set_mini_player_expanded_orientation(
+        &mut self,
+        orientation: MiniPlayerOrientation,
+        cx: &mut Context<Self>,
+    ) {
+        self.values.appearance.mini_player_expanded_orientation = orientation.id().to_owned();
         self.schedule_save(cx);
     }
 

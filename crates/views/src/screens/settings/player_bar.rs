@@ -5,18 +5,64 @@ use gpui::{
 };
 use i18n::t;
 use state::{
-    AppSettings, MiniPlayerLyricsMode, MiniPlayerLyricsSize, MiniPlayerOrientation, MiniPlayerSize,
-    PlayerBarIsland, PlayerBarLayout,
+    AppSettings, MiniPlayerLyricsMode, MiniPlayerLyricsSize, MiniPlayerOrientation,
+    MiniPlayerPrefs, MiniPlayerSize, PlayerBarIsland, PlayerBarLayout,
 };
-use ui::{ActiveTheme as _, OptionCard, Rounding, Switch};
+use ui::{ActiveTheme as _, MenuItem, OptionCard, Picker, Rounding, Switch};
 
 use super::appearance::corner;
-use super::rows::{Announced as _, grid, segmented};
+use super::rows::{Announced as _, chip, chips, grid, segmented};
 use super::{Group, Row, SettingsView, Slot};
 
 /// How much of the page a transparent bar's miniature lets through. The real bar is far more
 /// solid, but at a thumbnail's size only a thin fill shows that the page runs on under it.
 const SEE_THROUGH: f32 = 0.55;
+
+type ControlToggle = (
+    &'static str,
+    &'static str,
+    fn(&MiniPlayerPrefs) -> bool,
+    fn(&mut AppSettings, bool, &mut Context<AppSettings>),
+);
+
+const MINI_PLAYER_CONTROLS: [ControlToggle; 6] = [
+    (
+        "mini-player-control-pin",
+        "settings-mini-player-control-pin",
+        |prefs| prefs.pin_button,
+        AppSettings::set_mini_player_pin_button,
+    ),
+    (
+        "mini-player-control-lyrics",
+        "lyrics-title",
+        |prefs| prefs.lyrics_button,
+        AppSettings::set_mini_player_lyrics_button,
+    ),
+    (
+        "mini-player-control-queue",
+        "queue-title",
+        |prefs| prefs.queue_button,
+        AppSettings::set_mini_player_queue_button,
+    ),
+    (
+        "mini-player-control-shuffle",
+        "keybind-toggle-shuffle",
+        |prefs| prefs.shuffle_button,
+        AppSettings::set_mini_player_shuffle,
+    ),
+    (
+        "mini-player-control-repeat",
+        "keybind-toggle-repeat",
+        |prefs| prefs.repeat_button,
+        AppSettings::set_mini_player_repeat,
+    ),
+    (
+        "mini-player-control-volume",
+        "settings-mini-player-control-volume",
+        |prefs| prefs.volume_button,
+        AppSettings::set_mini_player_volume,
+    ),
+];
 
 impl SettingsView {
     /// The Player bar page: the layout cards under the page's own title, then when the bar
@@ -24,22 +70,21 @@ impl SettingsView {
     /// mini player options.
     pub(super) fn player_bar_groups(&self, cx: &App) -> Vec<Group> {
         let prefs = self.settings.read(cx).mini_player();
+        let can_expand =
+            prefs.lyrics_mode == MiniPlayerLyricsMode::Fullscreen || prefs.lyrics_button;
         let mut mini_rows = vec![
             Slot::MiniPlayerAmbient,
-            Slot::MiniPlayerAlwaysOnTop,
-            Slot::MiniPlayerMinimizeMain,
-            Slot::MiniPlayerShuffle,
-            Slot::MiniPlayerRepeat,
-            Slot::MiniPlayerVolume,
+            Slot::MiniPlayerWindow,
+            Slot::MiniPlayerControls,
             Slot::MiniPlayerOrientation,
+            Slot::MiniPlayerExpandedOrientation,
             Slot::MiniPlayerLyricsMode,
         ];
-        if prefs.lyrics_mode != MiniPlayerLyricsMode::Off {
+        if prefs.lyrics_mode != MiniPlayerLyricsMode::Off || prefs.lyrics_button {
             mini_rows.push(Slot::MiniPlayerLyricsSize);
         }
-        if prefs.lyrics_mode == MiniPlayerLyricsMode::Fullscreen {
-            mini_rows.push(Slot::MiniPlayerLyricsKaraoke);
-            mini_rows.push(Slot::MiniPlayerLyricsBlur);
+        if can_expand {
+            mini_rows.push(Slot::MiniPlayerLyricsEffects);
         }
         mini_rows.push(Slot::MiniPlayerSize);
 
@@ -222,64 +267,70 @@ impl SettingsView {
         )
     }
 
-    pub(super) fn mini_player_always_on_top_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let on = self.settings.read(cx).mini_player().always_on_top;
-        self.mini_player_switch_row(
+    pub(super) fn mini_player_window_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let prefs = self.settings.read(cx).mini_player();
+        let on_top = prefs.always_on_top;
+        let minimize = prefs.minimize_main;
+
+        let pin = chip(
             "mini-player-always-on-top",
-            "settings-mini-player-always-on-top",
-            "settings-mini-player-always-on-top-detail",
-            on,
-            AppSettings::set_mini_player_always_on_top,
+            "icons/pin.svg",
+            t!("settings-mini-player-always-on-top-short"),
+            t!("settings-mini-player-always-on-top"),
+            on_top,
             cx,
         )
-    }
-
-    pub(super) fn mini_player_minimize_main_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let on = self.settings.read(cx).mini_player().minimize_main;
-        self.mini_player_switch_row(
+        .tooltip("settings-mini-player-always-on-top-detail")
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.settings.update(cx, |settings, cx| {
+                settings.set_mini_player_always_on_top(!on_top, cx)
+            });
+        }));
+        let hide_main = chip(
             "mini-player-minimize-main",
-            "settings-mini-player-minimize-main",
-            "settings-mini-player-minimize-main-detail",
-            on,
-            AppSettings::set_mini_player_minimize_main,
+            "icons/minimize.svg",
+            t!("settings-mini-player-minimize-main-short"),
+            t!("settings-mini-player-minimize-main"),
+            minimize,
             cx,
+        )
+        .tooltip("settings-mini-player-minimize-main-detail")
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.settings.update(cx, |settings, cx| {
+                settings.set_mini_player_minimize_main(!minimize, cx)
+            });
+        }));
+
+        self.row(
+            t!("settings-mini-player-window"),
+            chips([pin, hide_main]).into_any_element(),
         )
     }
 
-    pub(super) fn mini_player_shuffle_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let on = self.settings.read(cx).mini_player().shuffle_button;
-        self.mini_player_switch_row(
-            "mini-player-shuffle",
-            "settings-mini-player-shuffle",
-            "settings-mini-player-shuffle-detail",
-            on,
-            AppSettings::set_mini_player_shuffle,
-            cx,
+    pub(super) fn mini_player_controls_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let prefs = self.settings.read(cx).mini_player();
+        let picker = Picker::new(
+            "mini-player-controls",
+            &self.popovers,
+            t!("settings-mini-player-controls-pick"),
         )
-    }
+        .width(Picker::NARROW)
+        .sticky()
+        .items(MINI_PLAYER_CONTROLS.map(|(id, label_key, read, write)| {
+            let shown = read(&prefs);
+            MenuItem::new(id, i18n::lookup(label_key, None))
+                .selected(shown)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.settings
+                        .update(cx, |settings, cx| write(settings, !shown, cx));
+                    cx.notify();
+                }))
+        }));
 
-    pub(super) fn mini_player_repeat_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let on = self.settings.read(cx).mini_player().repeat_button;
-        self.mini_player_switch_row(
-            "mini-player-repeat",
-            "settings-mini-player-repeat",
-            "settings-mini-player-repeat-detail",
-            on,
-            AppSettings::set_mini_player_repeat,
-            cx,
-        )
-    }
-
-    pub(super) fn mini_player_volume_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let on = self.settings.read(cx).mini_player().volume_button;
-        self.mini_player_switch_row(
-            "mini-player-volume",
-            "settings-mini-player-volume",
-            "settings-mini-player-volume-detail",
-            on,
-            AppSettings::set_mini_player_volume,
-            cx,
-        )
+        let title = t!("settings-mini-player-controls");
+        Row::new(title.clone(), picker.name(title).into_any_element())
+            .detail(t!("settings-mini-player-controls-detail"))
+            .into_any_element()
     }
 
     pub(super) fn mini_player_orientation_row(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -293,6 +344,24 @@ impl SettingsView {
             MiniPlayerOrientation::ALL.map(|orientation| (orientation, orientation.key())),
             chosen,
             AppSettings::set_mini_player_orientation,
+            cx,
+        )
+    }
+
+    pub(super) fn mini_player_expanded_orientation_row(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let chosen = self.settings.read(cx).mini_player().expanded_orientation;
+        self.mini_player_segmented_row(
+            "mini-player-expanded-orientation",
+            (
+                "settings-mini-player-expanded-orientation",
+                "settings-mini-player-expanded-orientation-detail",
+            ),
+            MiniPlayerOrientation::ALL.map(|orientation| (orientation, orientation.key())),
+            chosen,
+            AppSettings::set_mini_player_expanded_orientation,
             cx,
         )
     }
@@ -356,27 +425,43 @@ impl SettingsView {
         )
     }
 
-    pub(super) fn mini_player_lyrics_karaoke_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let on = self.settings.read(cx).mini_player().lyrics_karaoke;
-        self.mini_player_switch_row(
+    pub(super) fn mini_player_lyrics_effects_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let prefs = self.settings.read(cx).mini_player();
+        let karaoke_on = prefs.lyrics_karaoke;
+        let blur_on = prefs.lyrics_blur;
+
+        let karaoke = chip(
             "mini-player-lyrics-karaoke",
-            "settings-mini-player-lyrics-karaoke",
-            "settings-mini-player-lyrics-karaoke-detail",
-            on,
-            AppSettings::set_mini_player_lyrics_karaoke,
+            "icons/sparkles.svg",
+            t!("settings-mini-player-lyrics-karaoke-short"),
+            t!("settings-mini-player-lyrics-karaoke"),
+            karaoke_on,
             cx,
         )
-    }
-
-    pub(super) fn mini_player_lyrics_blur_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let on = self.settings.read(cx).mini_player().lyrics_blur;
-        self.mini_player_switch_row(
+        .tooltip("settings-mini-player-lyrics-karaoke-detail")
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.settings.update(cx, |settings, cx| {
+                settings.set_mini_player_lyrics_karaoke(!karaoke_on, cx)
+            });
+        }));
+        let blur = chip(
             "mini-player-lyrics-blur",
-            "settings-mini-player-lyrics-blur",
-            "settings-mini-player-lyrics-blur-detail",
-            on,
-            AppSettings::set_mini_player_lyrics_blur,
+            "icons/blend.svg",
+            t!("settings-mini-player-lyrics-blur-short"),
+            t!("settings-mini-player-lyrics-blur"),
+            blur_on,
             cx,
+        )
+        .tooltip("settings-mini-player-lyrics-blur-detail")
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.settings.update(cx, |settings, cx| {
+                settings.set_mini_player_lyrics_blur(!blur_on, cx)
+            });
+        }));
+
+        self.row(
+            t!("settings-mini-player-lyrics-effects"),
+            chips([karaoke, blur]).into_any_element(),
         )
     }
 

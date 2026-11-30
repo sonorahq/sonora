@@ -11,7 +11,6 @@ use gpui::{
 
 use crate::glide::Glide;
 use crate::motion::{Glowing as _, Sprung, paced, spring};
-use crate::theme::ActiveTheme as _;
 
 const BAR: Pixels = px(6.);
 const REACH: Pixels = px(2.);
@@ -674,7 +673,7 @@ impl Render for Scrollbar {
             return div().into_any_element();
         }
 
-        let theme = *cx.theme();
+        let theme = crate::themed::window_theme(window, cx);
         let content = viewport + hidden;
         let progress = (offset / hidden).clamp(0., 1.);
         let track = (viewport - self.track_inset * 2. - self.track_top - self.track_bottom)

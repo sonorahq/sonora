@@ -9,10 +9,7 @@ use state::{
     Addition, Collection, Detail, History, Library, Origin, Outcome, Playback, Progress,
     QueuePlacement, Shelf, Sonora, Toasts,
 };
-use ui::{
-    ActiveTheme as _, ArrowRing, Button, Menu, MenuItem, MenuSearch, Pin, PinKind, Scrollbar,
-    SubmenuState,
-};
+use ui::{ArrowRing, Button, Menu, MenuItem, MenuSearch, Pin, PinKind, Scrollbar, SubmenuState};
 
 use crate::shared::confirm::Confirm;
 use crate::shared::local;
@@ -653,7 +650,7 @@ struct Tiles(Vec<Tile>);
 
 impl RenderOnce for Tiles {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = *cx.theme();
+        let theme = ui::window_theme(window, cx);
         let tucked = ui::tucked(theme.radius, window);
         div()
             .flex()

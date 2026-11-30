@@ -261,12 +261,12 @@ impl Styled for Scrubber {
 }
 
 impl RenderOnce for Scrubber {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let pad = cx.theme().metrics.pad;
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = crate::themed::window_theme(window, cx);
+        let pad = theme.metrics.pad;
         let pin = thumb(pad);
         let reach = hit(pad);
         let bubble_width = px((pad / px(1.) * BUBBLE).round());
-        let theme = cx.theme();
         let default_popover = (theme.popover, theme.border, theme.popover_foreground);
         let text_size = theme.text(Text::Tiny);
 
@@ -382,7 +382,7 @@ impl RenderOnce for Scrubber {
                     (
                         start,
                         end.min(fraction),
-                        filled.blend(cx.theme().background.opacity(0.45)),
+                        filled.blend(theme.background.opacity(0.45)),
                     ),
                     (start.max(fraction), end, color),
                 ]

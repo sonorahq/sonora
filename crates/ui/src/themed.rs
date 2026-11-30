@@ -1,12 +1,52 @@
+use std::collections::HashMap;
 use std::mem;
+use std::sync::{Mutex, OnceLock};
 
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId,
-    Pixels, Window,
+    Pixels, Window, WindowId,
 };
 
 use crate::Theme;
+use crate::theme::ActiveTheme as _;
+
+static WINDOW_THEMES: OnceLock<Mutex<HashMap<WindowId, Theme>>> = OnceLock::new();
+
+/// Registers or clears an explicit theme override for a secondary window (`window_id`), ensuring
+/// tooltips and deferred overlays inside that window match its visual theme.
+pub fn set_window_theme(window: WindowId, theme: Option<Theme>) {
+    let map = WINDOW_THEMES.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = map.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    match theme {
+        Some(theme) => {
+            guard.insert(window, theme);
+        }
+        None => {
+            guard.remove(&window);
+        }
+    }
+}
+
+/// Clears any explicit theme override registered for `window`.
+pub fn clear_window_theme(window: WindowId) {
+    set_window_theme(window, None);
+}
+
+/// Returns the active theme for `window`, honoring per-window overrides before falling back to the
+/// contextual theme (`*cx.theme()`).
+pub fn window_theme(window: &Window, cx: &App) -> Theme {
+    let id = window.window_handle().window_id();
+    WINDOW_THEMES
+        .get()
+        .and_then(|map| {
+            map.lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .get(&id)
+                .copied()
+        })
+        .unwrap_or_else(|| *cx.theme())
+}
 
 /// Draws its child in another theme than the window's, for a subtree that keeps its own colours
 /// while the rest of the window already wears different ones. Whatever reads `cx.theme()` while

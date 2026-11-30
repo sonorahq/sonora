@@ -1,10 +1,10 @@
 use gpui::{App, Context, Menu, MenuItem, OsAction};
 use i18n::t;
 use input::{
-    CloseMiniPlayer, CloseWindow, CycleRepeat, DecreaseFontSize, ExpandMiniPlayer, Hide, HideOthers,
-    IncreaseFontSize, MinimizeWindow, OpenSettings, Quit, Redo, Refresh, ResetFontSize, SeekBack,
-    SeekForward, ShowAll, SignOut, SongNext, SongPrevious, ToggleMiniPlayer, TogglePlayback,
-    ToggleRepeat, ToggleShuffle, Undo, VolumeDown, VolumeUp, ZoomWindow,
+    CloseMiniPlayer, CloseWindow, CycleRepeat, DecreaseFontSize, ExpandMiniPlayer, Hide,
+    HideOthers, IncreaseFontSize, MinimizeWindow, OpenSettings, Quit, Redo, Refresh, ResetFontSize,
+    SeekBack, SeekForward, ShowAll, SignOut, SongNext, SongPrevious, ToggleMiniPlayer,
+    TogglePlayback, ToggleRepeat, ToggleShuffle, Undo, VolumeDown, VolumeUp, ZoomWindow,
 };
 use router::Destination;
 use state::{AppSettings, Equalizer, Shelf, Sonora};

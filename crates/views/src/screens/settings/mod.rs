@@ -106,16 +106,13 @@ enum Slot {
     PlayerBarTransparent,
     PlayerBarTimeLeft,
     MiniPlayerAmbient,
-    MiniPlayerAlwaysOnTop,
-    MiniPlayerMinimizeMain,
-    MiniPlayerShuffle,
-    MiniPlayerRepeat,
-    MiniPlayerVolume,
+    MiniPlayerWindow,
+    MiniPlayerControls,
     MiniPlayerOrientation,
+    MiniPlayerExpandedOrientation,
     MiniPlayerLyricsMode,
     MiniPlayerLyricsSize,
-    MiniPlayerLyricsKaraoke,
-    MiniPlayerLyricsBlur,
+    MiniPlayerLyricsEffects,
     MiniPlayerSize,
     MiniPlayerRounding,
     FullscreenControlsAutohide,
@@ -1071,29 +1068,38 @@ impl SettingsView {
                 t!("settings-mini-player-ambient"),
                 t!("settings-mini-player-ambient-detail"),
             ),
-            Slot::MiniPlayerAlwaysOnTop => (
-                t!("settings-mini-player-always-on-top"),
-                t!("settings-mini-player-always-on-top-detail"),
+            Slot::MiniPlayerWindow => (
+                t!("settings-mini-player-window"),
+                format!(
+                    "{} {} {} {}",
+                    t!("settings-mini-player-always-on-top"),
+                    t!("settings-mini-player-always-on-top-detail"),
+                    t!("settings-mini-player-minimize-main"),
+                    t!("settings-mini-player-minimize-main-detail")
+                )
+                .into(),
             ),
-            Slot::MiniPlayerMinimizeMain => (
-                t!("settings-mini-player-minimize-main"),
-                t!("settings-mini-player-minimize-main-detail"),
-            ),
-            Slot::MiniPlayerShuffle => (
-                t!("settings-mini-player-shuffle"),
-                t!("settings-mini-player-shuffle-detail"),
-            ),
-            Slot::MiniPlayerRepeat => (
-                t!("settings-mini-player-repeat"),
-                t!("settings-mini-player-repeat-detail"),
-            ),
-            Slot::MiniPlayerVolume => (
-                t!("settings-mini-player-volume"),
-                t!("settings-mini-player-volume-detail"),
+            Slot::MiniPlayerControls => (
+                t!("settings-mini-player-controls"),
+                format!(
+                    "{} {} {} {} {} {} {}",
+                    t!("settings-mini-player-controls-detail"),
+                    t!("settings-mini-player-control-pin"),
+                    t!("lyrics-title"),
+                    t!("queue-title"),
+                    t!("keybind-toggle-shuffle"),
+                    t!("keybind-toggle-repeat"),
+                    t!("settings-mini-player-control-volume"),
+                )
+                .into(),
             ),
             Slot::MiniPlayerOrientation => (
                 t!("settings-mini-player-orientation"),
                 t!("settings-mini-player-orientation-detail"),
+            ),
+            Slot::MiniPlayerExpandedOrientation => (
+                t!("settings-mini-player-expanded-orientation"),
+                t!("settings-mini-player-expanded-orientation-detail"),
             ),
             Slot::MiniPlayerLyricsMode => (
                 t!("settings-mini-player-lyrics-mode"),
@@ -1103,13 +1109,16 @@ impl SettingsView {
                 t!("settings-mini-player-lyrics-size"),
                 t!("settings-mini-player-lyrics-size-detail"),
             ),
-            Slot::MiniPlayerLyricsKaraoke => (
-                t!("settings-mini-player-lyrics-karaoke"),
-                t!("settings-mini-player-lyrics-karaoke-detail"),
-            ),
-            Slot::MiniPlayerLyricsBlur => (
-                t!("settings-mini-player-lyrics-blur"),
-                t!("settings-mini-player-lyrics-blur-detail"),
+            Slot::MiniPlayerLyricsEffects => (
+                t!("settings-mini-player-lyrics-effects"),
+                format!(
+                    "{} {} {} {}",
+                    t!("settings-mini-player-lyrics-karaoke"),
+                    t!("settings-mini-player-lyrics-karaoke-detail"),
+                    t!("settings-mini-player-lyrics-blur"),
+                    t!("settings-mini-player-lyrics-blur-detail")
+                )
+                .into(),
             ),
             Slot::MiniPlayerSize => (
                 t!("settings-mini-player-size"),
@@ -1398,16 +1407,13 @@ impl SettingsView {
             Slot::PlayerBarTransparent => self.player_bar_transparent_row(cx),
             Slot::PlayerBarTimeLeft => self.player_bar_time_left_row(cx),
             Slot::MiniPlayerAmbient => self.mini_player_ambient_row(cx),
-            Slot::MiniPlayerAlwaysOnTop => self.mini_player_always_on_top_row(cx),
-            Slot::MiniPlayerMinimizeMain => self.mini_player_minimize_main_row(cx),
-            Slot::MiniPlayerShuffle => self.mini_player_shuffle_row(cx),
-            Slot::MiniPlayerRepeat => self.mini_player_repeat_row(cx),
-            Slot::MiniPlayerVolume => self.mini_player_volume_row(cx),
+            Slot::MiniPlayerWindow => self.mini_player_window_row(cx),
+            Slot::MiniPlayerControls => self.mini_player_controls_row(cx),
             Slot::MiniPlayerOrientation => self.mini_player_orientation_row(cx),
+            Slot::MiniPlayerExpandedOrientation => self.mini_player_expanded_orientation_row(cx),
             Slot::MiniPlayerLyricsMode => self.mini_player_lyrics_mode_row(cx),
             Slot::MiniPlayerLyricsSize => self.mini_player_lyrics_size_row(cx),
-            Slot::MiniPlayerLyricsKaraoke => self.mini_player_lyrics_karaoke_row(cx),
-            Slot::MiniPlayerLyricsBlur => self.mini_player_lyrics_blur_row(cx),
+            Slot::MiniPlayerLyricsEffects => self.mini_player_lyrics_effects_row(cx),
             Slot::MiniPlayerSize => self.mini_player_size_row(cx),
             Slot::MiniPlayerRounding => div().into_any_element(),
             Slot::VisualizerScreens => self.visualizer_screens_row(cx),

@@ -8,22 +8,21 @@
 
 use std::time::Duration;
 
-use gpui::accesskit::Role;
+use gpui::accesskit::{Role, Toggled};
 use gpui::prelude::*;
 use gpui::{
-    App, Context, Entity, FocusHandle, FontWeight, MouseButton, MouseUpEvent, Pixels, Render,
-    SharedString, Subscription, Task, Window, WindowControlArea, div, px,
+    App, Context, Entity, EventEmitter, FocusHandle, FontWeight, MouseButton, MouseUpEvent, Pixels,
+    Render, SharedString, Subscription, Task, Window, WindowControlArea, WindowId, div, px,
 };
 use i18n::t;
 use input::{CloseMiniPlayer, ExpandMiniPlayer, MINI_PLAYER_CONTEXT};
 use state::{
     AppSettings, Lyrics, LyricsState, MiniPlayerLyricsMode, MiniPlayerLyricsSize,
-    MiniPlayerOrientation, MiniPlayerPrefs, MiniPlayerSize, Playback, Repeat, RomanizationScripts,
-    Sonora,
+    MiniPlayerOrientation, MiniPlayerPrefs, MiniPlayerSize, Playback, Repeat, SideTab, Sonora,
 };
 use ui::{ActiveTheme as _, Artwork, Button, Scrubber, ScrubberState, Theme, clock, tabular};
 
-use crate::chrome::{VerseLook, verse};
+use crate::chrome::{Aside, MiniAside};
 use crate::shared::ambient::Ambient;
 use crate::shared::transport::{self, end_clock, fraction, steered};
 use crate::shared::volume::{RisingVolume, VolumeHost, rising_volume_in};
@@ -36,9 +35,36 @@ const CLOCK_LONG_EMS: f32 = 5.0;
 const CLOCK_SIGN_EMS: f32 = 0.6;
 const ARTWORK_RADIUS_RATIO: f32 = 0.6;
 const PROGRESS_REFRESH: Duration = Duration::from_millis(250);
-const KARAOKE_REFRESH: Duration = Duration::from_millis(40);
-const FULLSCREEN_VISIBLE_VERSES: usize = 6;
-const FULLSCREEN_PAST_VERSES: usize = 2;
+const SMALL_BUTTON_SPAN: f32 = 34.;
+const CONTROL_GAP: f32 = 4.;
+
+fn button_strip_width(small_count: usize, extra_width: f32) -> f32 {
+    let items = small_count + usize::from(extra_width > 0.);
+    let gaps = items.saturating_sub(1) as f32 * CONTROL_GAP;
+    small_count as f32 * SMALL_BUTTON_SPAN + extra_width + gaps
+}
+
+fn transport_row_width(prefs: MiniPlayerPrefs, play_button: f32, include_panels: bool) -> f32 {
+    let optional = usize::from(prefs.shuffle_button)
+        + usize::from(prefs.repeat_button)
+        + usize::from(prefs.volume_button)
+        + if include_panels {
+            usize::from(prefs.lyrics_button) + usize::from(prefs.queue_button)
+        } else {
+            0
+        };
+    button_strip_width(2 + optional, play_button)
+}
+
+fn window_controls_width(prefs: MiniPlayerPrefs) -> f32 {
+    button_strip_width(2 + usize::from(prefs.pin_button), 0.)
+}
+
+/// Events emitted by [`MiniPlayerView`] when its internal panel toggle changes window size.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum MiniPlayerEvent {
+    Resize(MiniPlayerDimensions),
+}
 
 /// Logical geometry for the mini player at a chosen orientation, preset, and lyrics mode.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -54,66 +80,35 @@ pub struct MiniPlayerDimensions {
     pub volume_rise: f32,
 }
 
-/// Computes the window and internal layout dimensions for `prefs`.
-pub fn mini_player_dimensions(prefs: MiniPlayerPrefs) -> MiniPlayerDimensions {
-    match (prefs.orientation, prefs.lyrics_mode) {
-        (
-            MiniPlayerOrientation::Landscape,
-            MiniPlayerLyricsMode::Off | MiniPlayerLyricsMode::Bar,
-        ) => {
-            let (width, base_height, padding, gap, play_button, lyrics_height, volume_rise) =
+/// Computes the window and internal layout dimensions for `prefs` and whether a lyrics or queue
+/// panel is expanded.
+pub fn mini_player_dimensions_for(prefs: MiniPlayerPrefs, expanded: bool) -> MiniPlayerDimensions {
+    let orientation = match expanded {
+        true => prefs.expanded_orientation,
+        false => prefs.orientation,
+    };
+    match (orientation, expanded) {
+        (MiniPlayerOrientation::Landscape, true) => {
+            let (base_width, height, padding, gap, artwork, play_button, base_left_col) =
                 match prefs.size {
-                    MiniPlayerSize::Compact => (320., 112., 10., 10., 30., 28., 44.),
-                    MiniPlayerSize::Standard => (364., 124., 12., 12., 34., 32., 56.),
-                    MiniPlayerSize::Large => (428., 144., 14., 14., 38., 36., 74.),
+                    MiniPlayerSize::Compact => (512., 284., 14., 14., 124., 30., 224.),
+                    MiniPlayerSize::Standard => (588., 332., 16., 18., 156., 34., 256.),
+                    MiniPlayerSize::Large => (696., 392., 20., 22., 196., 38., 296.),
                 };
-            let has_bar = prefs.lyrics_mode == MiniPlayerLyricsMode::Bar;
-            let top_bottom_pad = match has_bar {
-                true => padding * 1.5,
-                false => padding * 2.,
-            };
-            MiniPlayerDimensions {
-                width,
-                height: base_height + if has_bar { lyrics_height } else { 0. },
-                padding,
-                gap,
-                artwork: base_height - top_bottom_pad,
-                play_button,
-                lyrics_height,
-                left_column_width: 0.,
-                volume_rise,
-            }
-        }
-        (
-            MiniPlayerOrientation::Portrait,
-            MiniPlayerLyricsMode::Off | MiniPlayerLyricsMode::Bar,
-        ) => {
-            let (width, base_height, padding, gap, artwork, play_button, lyrics_height) =
-                match prefs.size {
-                    MiniPlayerSize::Compact => (232., 306., 12., 8., 136., 32., 28.),
-                    MiniPlayerSize::Standard => (268., 346., 14., 10., 164., 36., 32.),
-                    MiniPlayerSize::Large => (312., 400., 16., 12., 200., 40., 36.),
-                };
-            let has_bar = prefs.lyrics_mode == MiniPlayerLyricsMode::Bar;
-            MiniPlayerDimensions {
-                width,
-                height: base_height + if has_bar { lyrics_height } else { 0. },
-                padding,
-                gap,
-                artwork,
-                play_button,
-                lyrics_height,
-                left_column_width: 0.,
-                volume_rise: 108.,
-            }
-        }
-        (MiniPlayerOrientation::Landscape, MiniPlayerLyricsMode::Fullscreen) => {
-            let (width, height, padding, gap, artwork, play_button, left_column_width) =
-                match prefs.size {
-                    MiniPlayerSize::Compact => (480., 270., 14., 14., 124., 30., 208.),
-                    MiniPlayerSize::Standard => (560., 320., 16., 18., 156., 34., 242.),
-                    MiniPlayerSize::Large => (680., 380., 20., 22., 196., 38., 290.),
-                };
+            let left_column_width = f32::max(
+                base_left_col,
+                transport_row_width(prefs, play_button, false) + 8.,
+            );
+            let right_controls = button_strip_width(
+                2 + usize::from(prefs.pin_button)
+                    + usize::from(prefs.lyrics_button)
+                    + usize::from(prefs.queue_button),
+                0.,
+            );
+            let width = f32::max(
+                base_width,
+                padding * 2. + left_column_width + gap + right_controls + 48.,
+            );
             MiniPlayerDimensions {
                 width,
                 height,
@@ -126,12 +121,15 @@ pub fn mini_player_dimensions(prefs: MiniPlayerPrefs) -> MiniPlayerDimensions {
                 volume_rise: 108.,
             }
         }
-        (MiniPlayerOrientation::Portrait, MiniPlayerLyricsMode::Fullscreen) => {
-            let (width, height, padding, gap, artwork, play_button) = match prefs.size {
-                MiniPlayerSize::Compact => (272., 424., 12., 8., 96., 30.),
-                MiniPlayerSize::Standard => (316., 486., 14., 10., 120., 34.),
-                MiniPlayerSize::Large => (372., 556., 16., 12., 148., 38.),
+        (MiniPlayerOrientation::Portrait, true) => {
+            let (base_width, height, padding, gap, artwork, play_button) = match prefs.size {
+                MiniPlayerSize::Compact => (320., 476., 12., 8., 42., 32.),
+                MiniPlayerSize::Standard => (356., 540., 14., 10., 48., 36.),
+                MiniPlayerSize::Large => (404., 616., 16., 12., 56., 40.),
             };
+            let needed_footer = transport_row_width(prefs, play_button, true) + 8.;
+            let needed_header = artwork + gap + 96. + window_controls_width(prefs);
+            let width = f32::max(base_width, padding * 2. + needed_footer.max(needed_header));
             MiniPlayerDimensions {
                 width,
                 height,
@@ -144,7 +142,70 @@ pub fn mini_player_dimensions(prefs: MiniPlayerPrefs) -> MiniPlayerDimensions {
                 volume_rise: 108.,
             }
         }
+        (MiniPlayerOrientation::Landscape, false) => {
+            let (base_width, base_height, padding, gap, play_button, lyrics_height, volume_rise) =
+                match prefs.size {
+                    MiniPlayerSize::Compact => (336., 112., 10., 10., 30., 28., 44.),
+                    MiniPlayerSize::Standard => (376., 124., 12., 12., 34., 32., 56.),
+                    MiniPlayerSize::Large => (436., 144., 14., 14., 38., 36., 74.),
+                };
+            let has_bar = prefs.lyrics_mode == MiniPlayerLyricsMode::Bar;
+            let top_bottom_pad = match has_bar {
+                true => padding * 1.5,
+                false => padding * 2.,
+            };
+            let artwork = base_height - top_bottom_pad;
+            let needed_right = (transport_row_width(prefs, play_button, true) + 8.)
+                .max(window_controls_width(prefs) + 88.);
+            let width = f32::max(base_width, padding * 2. + artwork + gap + needed_right);
+            MiniPlayerDimensions {
+                width,
+                height: base_height + if has_bar { lyrics_height } else { 0. },
+                padding,
+                gap,
+                artwork,
+                play_button,
+                lyrics_height,
+                left_column_width: 0.,
+                volume_rise,
+            }
+        }
+        (MiniPlayerOrientation::Portrait, false) => {
+            let (base_width, base_height, padding, gap, artwork, play_button, lyrics_height) =
+                match prefs.size {
+                    MiniPlayerSize::Compact => (236., 306., 12., 8., 136., 32., 28.),
+                    MiniPlayerSize::Standard => (268., 346., 14., 10., 164., 36., 32.),
+                    MiniPlayerSize::Large => (312., 400., 16., 12., 200., 40., 36.),
+                };
+            let has_bar = prefs.lyrics_mode == MiniPlayerLyricsMode::Bar;
+            let needed_header = button_strip_width(
+                usize::from(prefs.lyrics_button) + usize::from(prefs.queue_button),
+                0.,
+            ) + 16.
+                + window_controls_width(prefs);
+            let needed_transport = transport_row_width(prefs, play_button, false) + 8.;
+            let width = f32::max(
+                base_width,
+                padding * 2. + needed_header.max(needed_transport),
+            );
+            MiniPlayerDimensions {
+                width,
+                height: base_height + if has_bar { lyrics_height } else { 0. },
+                padding,
+                gap,
+                artwork,
+                play_button,
+                lyrics_height,
+                left_column_width: 0.,
+                volume_rise: 108.,
+            }
+        }
     }
+}
+
+/// Computes the window and internal layout dimensions for `prefs`.
+pub fn mini_player_dimensions(prefs: MiniPlayerPrefs) -> MiniPlayerDimensions {
+    mini_player_dimensions_for(prefs, prefs.lyrics_mode == MiniPlayerLyricsMode::Fullscreen)
 }
 
 /// Maps a [`ui::Rounding`] preset to the mini player card's corner radius.
@@ -165,17 +226,13 @@ fn lyrics_scale(size: MiniPlayerLyricsSize) -> f32 {
     }
 }
 
-fn fullscreen_verse_sizes(prefs: MiniPlayerPrefs) -> (Pixels, Pixels) {
-    let base = match (prefs.orientation, prefs.size) {
-        (MiniPlayerOrientation::Portrait, MiniPlayerSize::Compact) => 13.,
-        (MiniPlayerOrientation::Portrait, MiniPlayerSize::Standard) => 15.,
-        (MiniPlayerOrientation::Portrait, MiniPlayerSize::Large) => 17.,
-        (MiniPlayerOrientation::Landscape, MiniPlayerSize::Compact) => 14.,
-        (MiniPlayerOrientation::Landscape, MiniPlayerSize::Standard) => 16.,
-        (MiniPlayerOrientation::Landscape, MiniPlayerSize::Large) => 19.,
-    };
-    let verse_size = px(base * lyrics_scale(prefs.lyrics_size));
-    (verse_size, verse_size * 0.72)
+fn mini_aside_config(prefs: MiniPlayerPrefs) -> MiniAside {
+    MiniAside {
+        scale: lyrics_scale(prefs.lyrics_size),
+        karaoke: prefs.lyrics_karaoke,
+        blur: prefs.lyrics_blur,
+        keep_awake: prefs.always_on_top,
+    }
 }
 
 /// Snapshot of what the widget displays, taken once per frame.
@@ -319,10 +376,14 @@ fn current_seek_identity(playback: &Playback, cx: &App) -> SeekTargetIdentity {
 
 /// Floating compact playback widget rendered in its own window.
 pub struct MiniPlayerView {
+    window_id: WindowId,
     playback: Entity<Playback>,
     lyrics: Entity<Lyrics>,
     settings: Entity<AppSettings>,
     ambient: Entity<Ambient>,
+    aside: Entity<Aside>,
+    panel: Option<SideTab>,
+    last_lyrics_mode: MiniPlayerLyricsMode,
     focus_handle: FocusHandle,
     ticker: Option<(Duration, Task<()>)>,
     scrubber: ScrubberState,
@@ -330,6 +391,8 @@ pub struct MiniPlayerView {
     pending_seek: Option<PendingSeek>,
     _subscriptions: Vec<Subscription>,
 }
+
+impl EventEmitter<MiniPlayerEvent> for MiniPlayerView {}
 
 impl VolumeHost for MiniPlayerView {
     fn volume(&mut self) -> &mut RisingVolume {
@@ -348,6 +411,7 @@ impl MiniPlayerView {
         let playback = sonora.playback.clone();
         let devices = sonora.devices.clone();
         let lyrics = sonora.lyrics.clone();
+        let queue = sonora.queue.clone();
         let settings = sonora.settings.clone();
         let ticks = playback.read(cx).ticks().clone();
 
@@ -355,9 +419,18 @@ impl MiniPlayerView {
         let cover = playback.read(cx).shown_track(cx).and_then(|t| t.cover);
         ambient.update(cx, |ambient, cx| ambient.follow(cover, cx));
 
-        let initial_radius = corner_radius(settings.read(cx).mini_player().rounding);
+        let prefs = settings.read(cx).mini_player();
+        let initial_radius = corner_radius(prefs.rounding);
         ambient.update(cx, |ambient, cx| {
             ambient.set_corner_radius(Some(initial_radius), cx)
+        });
+
+        let panel =
+            (prefs.lyrics_mode == MiniPlayerLyricsMode::Fullscreen).then_some(SideTab::Lyrics);
+        let aside = cx.new(|cx| {
+            let mut aside = Aside::new(queue, playback.clone(), SideTab::Lyrics, cx);
+            aside.set_mini(Some(mini_aside_config(prefs)), cx);
+            aside
         });
 
         let subscriptions = vec![
@@ -382,6 +455,7 @@ impl MiniPlayerView {
             cx.observe(&ticks, |_, _, cx| cx.notify()),
             cx.observe(&settings, |this, _, cx| {
                 this.sync_ambient_radius(cx);
+                this.sync_aside(cx);
                 this.sync_ticker(cx);
                 cx.notify();
             }),
@@ -396,17 +470,23 @@ impl MiniPlayerView {
             }),
             cx.on_release(|this: &mut Self, cx| {
                 this.finish_volume_drag(cx);
+                ui::clear_window_theme(this.window_id);
             }),
         ];
 
+        let window_id = window.window_handle().window_id();
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
 
         let mut this = Self {
+            window_id,
             playback,
             lyrics,
             settings,
             ambient,
+            aside,
+            panel,
+            last_lyrics_mode: prefs.lyrics_mode,
             focus_handle,
             ticker: None,
             scrubber: ScrubberState::new("mini-player-scrubber"),
@@ -416,6 +496,11 @@ impl MiniPlayerView {
         };
         this.sync_ticker(cx);
         this
+    }
+
+    /// Returns the target dimensions for `prefs` accounting for any expanded in-window panel.
+    pub fn dimensions(&self, prefs: MiniPlayerPrefs) -> MiniPlayerDimensions {
+        mini_player_dimensions_for(prefs, self.panel.is_some())
     }
 
     /// Finalizes an in-flight local volume slider drag so closing mid-drag still persists gain.
@@ -444,7 +529,44 @@ impl MiniPlayerView {
         });
     }
 
-    /// Repaints at karaoke pace in immersive lyrics mode, 250ms while playing, idle on pause.
+    fn sync_aside(&mut self, cx: &mut Context<Self>) {
+        let prefs = self.settings.read(cx).mini_player();
+        if prefs.lyrics_mode != self.last_lyrics_mode {
+            self.last_lyrics_mode = prefs.lyrics_mode;
+            self.panel = match prefs.lyrics_mode {
+                MiniPlayerLyricsMode::Fullscreen => Some(SideTab::Lyrics),
+                MiniPlayerLyricsMode::Off | MiniPlayerLyricsMode::Bar => None,
+            };
+            if let Some(tab) = self.panel {
+                self.aside.update(cx, |aside, cx| aside.show(tab, cx));
+            }
+        }
+        self.aside.update(cx, |aside, cx| {
+            aside.set_mini(Some(mini_aside_config(prefs)), cx);
+        });
+    }
+
+    fn toggle_panel(&mut self, tab: SideTab, cx: &mut Context<Self>) {
+        let prefs = self.settings.read(cx).mini_player();
+        let was_expanded = self.panel.is_some();
+        let next = match (self.panel, tab) {
+            (Some(current), target) if current == target => None,
+            (_, target) => Some(target),
+        };
+        self.panel = next;
+        if let Some(tab) = next {
+            self.aside.update(cx, |aside, cx| aside.show(tab, cx));
+        }
+        if was_expanded != next.is_some() {
+            cx.emit(MiniPlayerEvent::Resize(mini_player_dimensions_for(
+                prefs,
+                next.is_some(),
+            )));
+        }
+        cx.notify();
+    }
+
+    /// Repaints at 250ms while playing to advance the scrubber/clock; idle on pause.
     fn sync_ticker(&mut self, cx: &mut Context<Self>) {
         let playing = steered(cx).as_ref().map_or_else(
             || self.playback.read(cx).wants_playing(),
@@ -454,37 +576,60 @@ impl MiniPlayerView {
             self.ticker = None;
             return;
         }
-        let prefs = self.settings.read(cx).mini_player();
-        let interval =
-            match prefs.lyrics_mode == MiniPlayerLyricsMode::Fullscreen && prefs.lyrics_karaoke {
-                true => KARAOKE_REFRESH,
-                false => PROGRESS_REFRESH,
-            };
-        if self
-            .ticker
-            .as_ref()
-            .is_some_and(|(step, _)| *step == interval)
-        {
+        if self.ticker.is_some() {
             return;
         }
         let task = cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor().timer(interval).await;
+                cx.background_executor().timer(PROGRESS_REFRESH).await;
                 if this.update(cx, |_, cx| cx.notify()).is_err() {
                     break;
                 }
             }
         });
-        self.ticker = Some((interval, task));
+        self.ticker = Some((PROGRESS_REFRESH, task));
     }
 
-    fn window_controls(&self, frosted: bool, theme: &Theme) -> impl IntoElement {
+    fn window_controls(
+        &self,
+        prefs: MiniPlayerPrefs,
+        frosted: bool,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let icon_color = theme.foreground.opacity(0.85);
+        let pinned = prefs.always_on_top;
+        let pin_tooltip = match pinned {
+            true => "mini-player-unpin",
+            false => "mini-player-pin",
+        };
+
         div()
             .flex_none()
             .flex()
             .items_center()
-            .gap_0p5()
+            .gap_1()
+            .when(prefs.pin_button, |row| {
+                row.child(no_drag(
+                    Button::new("mini-pin")
+                        .ghost()
+                        .when(frosted, Button::frosted)
+                        .small()
+                        .icon("icons/pin.svg")
+                        .indicator(pinned)
+                        .aria_toggled(Toggled::from(pinned))
+                        .tint(match pinned {
+                            true => theme.primary,
+                            false => icon_color,
+                        })
+                        .tooltip(pin_tooltip)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.settings.update(cx, |settings, cx| {
+                                settings.set_mini_player_always_on_top(!pinned, cx);
+                            });
+                        })),
+                ))
+            })
             .child(no_drag(
                 Button::new("mini-restore")
                     .ghost()
@@ -511,7 +656,66 @@ impl MiniPlayerView {
             ))
     }
 
-    fn render_header(&self, now: &NowPlaying, frosted: bool, theme: &Theme) -> impl IntoElement {
+    fn lyrics_button(
+        &self,
+        frosted: bool,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let active = self.panel == Some(SideTab::Lyrics);
+        no_drag(
+            Button::new("mini-lyrics")
+                .ghost()
+                .when(frosted, Button::frosted)
+                .small()
+                .icon("icons/mic-vocal.svg")
+                .indicator(active)
+                .aria_toggled(Toggled::from(active))
+                .tint(match active {
+                    true => theme.primary,
+                    false => theme.muted_foreground,
+                })
+                .tooltip_above("lyrics-title")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.toggle_panel(SideTab::Lyrics, cx);
+                })),
+        )
+    }
+
+    fn queue_button(
+        &self,
+        frosted: bool,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let active = self.panel == Some(SideTab::Queue);
+        no_drag(
+            Button::new("mini-queue")
+                .ghost()
+                .when(frosted, Button::frosted)
+                .small()
+                .icon("icons/list-music.svg")
+                .indicator(active)
+                .aria_toggled(Toggled::from(active))
+                .tint(match active {
+                    true => theme.primary,
+                    false => theme.muted_foreground,
+                })
+                .tooltip_above("mini-player-queue")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.toggle_panel(SideTab::Queue, cx);
+                })),
+        )
+    }
+
+    fn render_header(
+        &self,
+        now: &NowPlaying,
+        prefs: MiniPlayerPrefs,
+        frosted: bool,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let title: SharedString = match now.has_track {
             true => now.title.clone(),
             false => t!("mini-player-nothing-playing"),
@@ -542,7 +746,7 @@ impl MiniPlayerView {
                         )
                     }),
             ))
-            .child(self.window_controls(frosted, theme))
+            .child(self.window_controls(prefs, frosted, theme, cx))
     }
 
     fn render_progress(
@@ -621,15 +825,78 @@ impl MiniPlayerView {
             )
     }
 
-    fn render_transport(
+    fn render_lyrics_bar(
         &self,
         now: &NowPlaying,
         prefs: MiniPlayerPrefs,
         dims: MiniPlayerDimensions,
-        frosted: bool,
         theme: &Theme,
+        cx: &App,
+    ) -> impl IntoElement {
+        let (line, active) = current_lyric_line(self.lyrics.read(cx), now.has_track, cx);
+        let color = match active {
+            true => theme.foreground,
+            false => theme.foreground.opacity(0.55),
+        };
+        let weight = match active {
+            true => FontWeight::MEDIUM,
+            false => FontWeight::NORMAL,
+        };
+        let text_size = theme.text(ui::Text::Small) * lyrics_scale(prefs.lyrics_size);
+
+        drag_zone(
+            div()
+                .id("mini-player-lyrics")
+                .role(Role::Group)
+                .aria_label(t!("mini-player-lyrics"))
+                .flex_none()
+                .w_full()
+                .h(px(dims.lyrics_height))
+                .px(px(dims.padding))
+                .pb(px(dims.padding * 0.45))
+                .border_t_1()
+                .border_color(theme.border.opacity(0.45))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    ui::spoken("mini-player-lyric-line", line)
+                        .max_w_full()
+                        .text_size(text_size)
+                        .font_weight(weight)
+                        .text_color(color)
+                        .truncate(),
+                ),
+        )
+    }
+}
+
+struct RenderLook {
+    prefs: MiniPlayerPrefs,
+    dims: MiniPlayerDimensions,
+    radius: Pixels,
+    frosted: bool,
+    time_left: bool,
+    show_lyrics: bool,
+    theme: Theme,
+}
+
+impl MiniPlayerView {
+    fn render_transport(
+        &self,
+        now: &NowPlaying,
+        look: &RenderLook,
+        show_panels: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let RenderLook {
+            prefs,
+            dims,
+            frosted,
+            show_lyrics,
+            ref theme,
+            ..
+        } = *look;
         let playback = self.playback.clone();
         let held = self.playback.read(cx);
         let shuffle_on = held.shown_shuffle(cx);
@@ -644,7 +911,7 @@ impl MiniPlayerView {
             .flex()
             .items_center()
             .justify_center()
-            .gap_1p5()
+            .gap_1()
             .when(prefs.shuffle_button, |row| {
                 row.child(no_drag(
                     transport::shuffle(&self.playback, frosted, cx).tint(match shuffle_on {
@@ -692,216 +959,13 @@ impl MiniPlayerView {
                     cx,
                 )))
             })
+            .when(show_panels && show_lyrics, |row| {
+                row.child(self.lyrics_button(frosted, theme, cx))
+            })
+            .when(show_panels && prefs.queue_button, |row| {
+                row.child(self.queue_button(frosted, theme, cx))
+            })
     }
-
-    fn render_lyrics_bar(
-        &self,
-        now: &NowPlaying,
-        prefs: MiniPlayerPrefs,
-        dims: MiniPlayerDimensions,
-        theme: &Theme,
-        cx: &App,
-    ) -> impl IntoElement {
-        let (line, active) = current_lyric_line(self.lyrics.read(cx), now.has_track, cx);
-        let color = match active {
-            true => theme.foreground,
-            false => theme.foreground.opacity(0.55),
-        };
-        let weight = match active {
-            true => FontWeight::MEDIUM,
-            false => FontWeight::NORMAL,
-        };
-        let text_size = theme.text(ui::Text::Small) * lyrics_scale(prefs.lyrics_size);
-
-        drag_zone(
-            div()
-                .id("mini-player-lyrics")
-                .role(Role::Group)
-                .aria_label(t!("mini-player-lyrics"))
-                .flex_none()
-                .w_full()
-                .h(px(dims.lyrics_height))
-                .px(px(dims.padding))
-                .pb(px(dims.padding * 0.45))
-                .border_t_1()
-                .border_color(theme.border.opacity(0.45))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    ui::spoken("mini-player-lyric-line", line)
-                        .max_w_full()
-                        .text_size(text_size)
-                        .font_weight(weight)
-                        .text_color(color)
-                        .truncate(),
-                ),
-        )
-    }
-
-    fn render_fullscreen_lyrics(
-        &self,
-        now: &NowPlaying,
-        prefs: MiniPlayerPrefs,
-        dims: MiniPlayerDimensions,
-        scripts: Option<RomanizationScripts>,
-        theme: &Theme,
-        cx: &App,
-    ) -> impl IntoElement {
-        let (verse_size, lane_size) = fullscreen_verse_sizes(prefs);
-
-        if !now.has_track {
-            return drag_zone(
-                div()
-                    .id("mini-player-lyrics-empty")
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        ui::spoken("mini-player-lyric-status", t!("lyrics-idle"))
-                            .text_size(verse_size)
-                            .text_color(theme.foreground.opacity(0.55)),
-                    ),
-            )
-            .into_any_element();
-        }
-
-        let lyrics = self.lyrics.read(cx);
-
-        if let Some(hit) = lyrics.current() {
-            match &hit.lyrics {
-                music::Lyrics::Synced { lines } if !lines.is_empty() => {
-                    let active = lyrics.active_line(cx);
-                    let focus = active.unwrap_or(0);
-                    let visible = match prefs.orientation {
-                        MiniPlayerOrientation::Landscape => FULLSCREEN_VISIBLE_VERSES,
-                        MiniPlayerOrientation::Portrait => 4,
-                    };
-                    let past = match prefs.orientation {
-                        MiniPlayerOrientation::Landscape => FULLSCREEN_PAST_VERSES,
-                        MiniPlayerOrientation::Portrait => 1,
-                    };
-                    let max_start = lines.len().saturating_sub(visible);
-                    let start = focus.saturating_sub(past).min(max_start);
-                    let end = (start + visible).min(lines.len());
-                    let playback = self.playback.clone();
-
-                    return div()
-                        .id("mini-player-lyrics-sheet")
-                        .role(Role::Group)
-                        .aria_label(t!("mini-player-lyrics"))
-                        .flex_1()
-                        .min_h_0()
-                        .w_full()
-                        .overflow_hidden()
-                        .flex()
-                        .flex_col()
-                        .justify_center()
-                        .gap(px(dims.padding * 0.2))
-                        .children((start..end).filter_map(|index| {
-                            let line = lines.get(index)?;
-                            let is_active = active == Some(index);
-                            if line.text.trim().is_empty() && !is_active {
-                                return None;
-                            }
-                            let distance = index.abs_diff(focus) as f32;
-                            let haze = match (is_active, prefs.lyrics_blur) {
-                                (true, _) => 0.,
-                                (false, true) => (distance * 0.36).min(1.0),
-                                (false, false) => 0.,
-                            };
-                            let look = VerseLook {
-                                active: is_active,
-                                size: verse_size,
-                                lane: lane_size,
-                                karaoke: prefs.lyrics_karaoke,
-                                scripts,
-                                haze,
-                            };
-                            let start_at = line.start;
-                            let playback = playback.clone();
-                            let rendered = match line.text.trim().is_empty() {
-                                true => div()
-                                    .w_full()
-                                    .px(verse_size * 0.45)
-                                    .py(verse_size * 0.15)
-                                    .text_size(verse_size)
-                                    .text_color(theme.foreground.opacity(0.65))
-                                    .child("♪"),
-                                false => verse(line, look, now.position, theme),
-                            };
-                            Some(
-                                no_drag(div().id(("mini-verse", index)))
-                                    .w_full()
-                                    .cursor_pointer()
-                                    .on_click(move |_, _, cx| {
-                                        playback.update(cx, |playback, cx| {
-                                            playback.seek(start_at, cx);
-                                        });
-                                    })
-                                    .child(rendered),
-                            )
-                        }))
-                        .into_any_element();
-                }
-                music::Lyrics::Plain { text, .. } if !text.trim().is_empty() => {
-                    return div()
-                        .id("mini-player-lyrics-plain")
-                        .role(Role::Group)
-                        .aria_label(t!("mini-player-lyrics"))
-                        .flex_1()
-                        .min_h_0()
-                        .w_full()
-                        .overflow_y_scroll()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .children(text.lines().map(|line| {
-                            div()
-                                .text_size(verse_size * 0.85)
-                                .text_color(theme.foreground.opacity(0.85))
-                                .child(SharedString::from(line.to_owned()))
-                        }))
-                        .into_any_element();
-                }
-                _ => {}
-            }
-        }
-
-        drag_zone(
-            div()
-                .id("mini-player-lyrics-status")
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    ui::spoken(
-                        "mini-player-lyric-status",
-                        lyrics_status_label(lyrics.state()),
-                    )
-                    .text_size(verse_size * 0.9)
-                    .text_color(theme.foreground.opacity(0.55)),
-                ),
-        )
-        .into_any_element()
-    }
-}
-
-struct RenderLook {
-    prefs: MiniPlayerPrefs,
-    dims: MiniPlayerDimensions,
-    radius: Pixels,
-    frosted: bool,
-    time_left: bool,
-    scripts: Option<RomanizationScripts>,
-    theme: Theme,
-}
-
-impl MiniPlayerView {
     fn render_centered_meta(&self, now: &NowPlaying, theme: &Theme) -> impl IntoElement {
         let title: SharedString = match now.has_track {
             true => now.title.clone(),
@@ -933,17 +997,33 @@ impl MiniPlayerView {
             })
     }
 
-    fn render_portrait_header(&self, frosted: bool, theme: &Theme) -> impl IntoElement {
+    fn render_portrait_header(
+        &self,
+        prefs: MiniPlayerPrefs,
+        frosted: bool,
+        show_lyrics: bool,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         div()
             .flex_none()
             .w_full()
             .flex()
             .items_center()
+            .gap_1()
+            .when(show_lyrics, |row| {
+                row.child(self.lyrics_button(frosted, theme, cx))
+            })
+            .when(prefs.queue_button, |row| {
+                row.child(self.queue_button(frosted, theme, cx))
+            })
             .child(drag_zone(div().flex_1().h(px(22.))))
-            .child(self.window_controls(frosted, theme))
+            .child(self.window_controls(prefs, frosted, theme, cx))
     }
 
-    fn render_fullscreen_body(
+    /// Side-by-side landscape layout with artwork & playback on the left and smooth-scrolling
+    /// Lyrics or Queue (`Aside`) on the right.
+    fn render_expanded_landscape_body(
         &self,
         now: &NowPlaying,
         look: &RenderLook,
@@ -955,48 +1035,9 @@ impl MiniPlayerView {
             radius,
             frosted,
             time_left,
-            scripts,
+            show_lyrics,
             ref theme,
         } = *look;
-
-        if prefs.orientation == MiniPlayerOrientation::Portrait {
-            return div()
-                .relative()
-                .size_full()
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(px(dims.gap))
-                .p(px(dims.padding))
-                .child(self.render_portrait_header(frosted, theme))
-                .child(drag_zone(
-                    div()
-                        .flex_none()
-                        .w_full()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .gap(px(dims.padding * 0.45))
-                        .child(
-                            Artwork::new(now.artwork.clone())
-                                .size(px(dims.artwork))
-                                .corner_radius(radius * ARTWORK_RADIUS_RATIO),
-                        )
-                        .child(self.render_centered_meta(now, theme)),
-                ))
-                .child(self.render_fullscreen_lyrics(now, prefs, dims, scripts, theme, cx))
-                .child(
-                    div()
-                        .flex_none()
-                        .w_full()
-                        .flex()
-                        .flex_col()
-                        .gap(px(dims.padding * 0.35))
-                        .child(self.render_progress(now, time_left, theme, cx))
-                        .child(self.render_transport(now, prefs, dims, frosted, theme, cx)),
-                )
-                .into_any_element();
-        }
 
         let left_column = div()
             .flex_none()
@@ -1030,8 +1071,23 @@ impl MiniPlayerView {
                     .flex_col()
                     .gap(px(dims.padding * 0.35))
                     .child(self.render_progress(now, time_left, theme, cx))
-                    .child(self.render_transport(now, prefs, dims, frosted, theme, cx)),
+                    .child(self.render_transport(now, look, false, cx)),
             );
+
+        let right_top = div()
+            .flex_none()
+            .w_full()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(drag_zone(div().flex_1().h(px(22.))))
+            .when(show_lyrics, |row| {
+                row.child(self.lyrics_button(frosted, theme, cx))
+            })
+            .when(prefs.queue_button, |row| {
+                row.child(self.queue_button(frosted, theme, cx))
+            })
+            .child(self.window_controls(prefs, frosted, theme, cx));
 
         let right_column = div()
             .flex_1()
@@ -1039,17 +1095,20 @@ impl MiniPlayerView {
             .h_full()
             .flex()
             .flex_col()
-            .gap(px(dims.padding * 0.3))
+            .gap(px(dims.padding * 0.35))
+            .child(right_top)
             .child(
-                div()
-                    .flex_none()
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .child(drag_zone(div().flex_1().h(px(20.))))
-                    .child(self.window_controls(frosted, theme)),
-            )
-            .child(self.render_fullscreen_lyrics(now, prefs, dims, scripts, theme, cx));
+                no_drag(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .overflow_hidden()
+                        .border_t_1()
+                        .border_color(theme.border.opacity(0.35)),
+                )
+                .child(self.aside.clone()),
+            );
 
         div()
             .relative()
@@ -1061,7 +1120,107 @@ impl MiniPlayerView {
             .p(px(dims.padding))
             .child(left_column)
             .child(right_column)
-            .into_any_element()
+    }
+
+    /// Apple Music–style vertical card: compact track header on top, tall smooth-scrolling Lyrics
+    /// or Queue (`Aside`) in the middle, and scrubber + transport + panel toggles at the foot.
+    fn render_expanded_portrait_body(
+        &self,
+        now: &NowPlaying,
+        look: &RenderLook,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let RenderLook {
+            prefs,
+            dims,
+            radius,
+            frosted,
+            time_left,
+            ref theme,
+            ..
+        } = *look;
+        let title: SharedString = match now.has_track {
+            true => now.title.clone(),
+            false => t!("mini-player-nothing-playing"),
+        };
+
+        let top_bar = div()
+            .flex_none()
+            .w_full()
+            .px(px(dims.padding))
+            .pt(px(dims.padding))
+            .pb(px(dims.padding * 0.75))
+            .flex()
+            .items_center()
+            .gap(px(dims.gap))
+            .child(drag_zone(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(dims.gap))
+                    .child(
+                        Artwork::new(now.artwork.clone())
+                            .size(px(dims.artwork))
+                            .corner_radius(radius * ARTWORK_RADIUS_RATIO),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                ui::spoken("mini-player-track", title)
+                                    .text_size(theme.text(ui::Text::Body))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .truncate(),
+                            )
+                            .when(!now.artist.is_empty(), |this| {
+                                this.child(
+                                    ui::spoken("mini-player-artist", now.artist.clone())
+                                        .text_size(theme.text(ui::Text::Small))
+                                        .text_color(theme.foreground.opacity(0.65))
+                                        .truncate(),
+                                )
+                            }),
+                    ),
+            ))
+            .child(self.window_controls(prefs, frosted, theme, cx));
+
+        let panel = no_drag(
+            div()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .overflow_hidden()
+                .border_t_1()
+                .border_b_1()
+                .border_color(theme.border.opacity(0.35)),
+        )
+        .child(self.aside.clone());
+
+        let footer = div()
+            .flex_none()
+            .w_full()
+            .px(px(dims.padding))
+            .pt(px(dims.padding * 0.65))
+            .pb(px(dims.padding * 0.85))
+            .flex()
+            .flex_col()
+            .gap(px(dims.padding * 0.45))
+            .child(self.render_progress(now, time_left, theme, cx))
+            .child(self.render_transport(now, look, true, cx));
+
+        div()
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(top_bar)
+            .child(panel)
+            .child(footer)
     }
 
     fn render_portrait_body(
@@ -1076,8 +1235,8 @@ impl MiniPlayerView {
             radius,
             frosted,
             time_left,
+            show_lyrics,
             ref theme,
-            ..
         } = *look;
         let has_bar = prefs.lyrics_mode == MiniPlayerLyricsMode::Bar;
 
@@ -1095,7 +1254,7 @@ impl MiniPlayerView {
                 true => dims.padding * 0.75,
                 false => dims.padding,
             }))
-            .child(self.render_portrait_header(frosted, theme))
+            .child(self.render_portrait_header(prefs, frosted, show_lyrics, theme, cx))
             .child(drag_zone(
                 div()
                     .w_full()
@@ -1121,7 +1280,7 @@ impl MiniPlayerView {
                     .flex_col()
                     .gap(px(dims.gap * 0.75))
                     .child(self.render_progress(now, time_left, theme, cx))
-                    .child(self.render_transport(now, prefs, dims, frosted, theme, cx)),
+                    .child(self.render_transport(now, look, false, cx)),
             );
 
         div()
@@ -1182,9 +1341,9 @@ impl MiniPlayerView {
                     .flex()
                     .flex_col()
                     .justify_between()
-                    .child(self.render_header(now, frosted, theme))
+                    .child(self.render_header(now, prefs, frosted, theme, cx))
                     .child(self.render_progress(now, time_left, theme, cx))
-                    .child(self.render_transport(now, prefs, dims, frosted, theme, cx)),
+                    .child(self.render_transport(now, look, true, cx)),
             );
 
         div()
@@ -1205,24 +1364,19 @@ impl Render for MiniPlayerView {
         let settings = self.settings.read(cx);
         let prefs = settings.mini_player();
         let time_left = settings.player_bar_time_left();
-        let scripts = settings
-            .romanized_lyrics()
-            .then(|| settings.romanization_scripts());
-        let dims = mini_player_dimensions(prefs);
+        let show_lyrics = settings.lyrics_enabled() && prefs.lyrics_button;
+        let expanded = self.panel.is_some();
+        let dims = mini_player_dimensions_for(prefs, expanded);
         let now = NowPlaying::read(self.playback.read(cx), cx);
         let radius = corner_radius(prefs.rounding);
-        self.sync_ambient_radius(cx);
 
-        let track_theme = self.ambient.read(cx).theme(cx);
         let field = prefs.ambient.then(|| self.ambient.clone());
         let frosted = field.is_some();
         let theme = match &field {
-            Some(_) => track_theme,
-            None => match (track_theme.tint, base_theme.tint == track_theme.tint) {
-                (Some(tint), false) if now.has_track => base_theme.tinted(tint),
-                _ => base_theme,
-            },
+            Some(_) => self.ambient.read(cx).theme(cx),
+            None => base_theme,
         };
+        ui::set_window_theme(self.window_id, field.is_some().then_some(theme));
 
         let look = RenderLook {
             prefs,
@@ -1230,24 +1384,27 @@ impl Render for MiniPlayerView {
             radius,
             frosted,
             time_left,
-            scripts,
+            show_lyrics,
             theme,
         };
 
-        let body = match (prefs.lyrics_mode, prefs.orientation) {
-            (MiniPlayerLyricsMode::Fullscreen, _) => self
-                .render_fullscreen_body(&now, &look, cx)
+        let orientation = match expanded {
+            true => prefs.expanded_orientation,
+            false => prefs.orientation,
+        };
+        let body = match (expanded, orientation) {
+            (true, MiniPlayerOrientation::Landscape) => self
+                .render_expanded_landscape_body(&now, &look, cx)
                 .into_any_element(),
-            (
-                MiniPlayerLyricsMode::Off | MiniPlayerLyricsMode::Bar,
-                MiniPlayerOrientation::Portrait,
-            ) => self
+            (true, MiniPlayerOrientation::Portrait) => self
+                .render_expanded_portrait_body(&now, &look, cx)
+                .into_any_element(),
+            (false, MiniPlayerOrientation::Portrait) => self
                 .render_portrait_body(&now, &look, cx)
                 .into_any_element(),
-            (
-                MiniPlayerLyricsMode::Off | MiniPlayerLyricsMode::Bar,
-                MiniPlayerOrientation::Landscape,
-            ) => self.render_compact_body(&now, &look, cx).into_any_element(),
+            (false, MiniPlayerOrientation::Landscape) => {
+                self.render_compact_body(&now, &look, cx).into_any_element()
+            }
         };
 
         let card = div()
@@ -1273,7 +1430,7 @@ impl Render for MiniPlayerView {
             .track_focus(&self.focus_handle)
             .size_full()
             .relative()
-            .child(card)
+            .child(ui::Themed::new(theme, card))
     }
 }
 
@@ -1320,8 +1477,25 @@ mod tests {
             lyrics_mode: MiniPlayerLyricsMode::Bar,
             ..base
         });
-        let fullscreen = mini_player_dimensions(MiniPlayerPrefs {
+        let fullscreen_landscape = mini_player_dimensions(MiniPlayerPrefs {
+            orientation: MiniPlayerOrientation::Portrait,
+            expanded_orientation: MiniPlayerOrientation::Landscape,
             lyrics_mode: MiniPlayerLyricsMode::Fullscreen,
+            ..base
+        });
+        let fullscreen_portrait = mini_player_dimensions(MiniPlayerPrefs {
+            orientation: MiniPlayerOrientation::Landscape,
+            expanded_orientation: MiniPlayerOrientation::Portrait,
+            lyrics_mode: MiniPlayerLyricsMode::Fullscreen,
+            ..base
+        });
+        let all_buttons = mini_player_dimensions(MiniPlayerPrefs {
+            shuffle_button: true,
+            repeat_button: true,
+            volume_button: true,
+            pin_button: true,
+            lyrics_button: true,
+            queue_button: true,
             ..base
         });
 
@@ -1329,7 +1503,12 @@ mod tests {
         assert!(compact.height < standard.height && standard.height < large.height);
         assert!(portrait.height > portrait.width);
         assert_eq!(bar.height, standard.height + bar.lyrics_height);
-        assert!(fullscreen.width > standard.width);
-        assert!(fullscreen.height > bar.height);
+        assert!(fullscreen_landscape.width > standard.width);
+        assert!(fullscreen_landscape.width > fullscreen_landscape.height);
+        assert!(fullscreen_landscape.height > bar.height);
+        assert!(fullscreen_landscape.left_column_width > 0.);
+        assert!(fullscreen_portrait.height > fullscreen_portrait.width);
+        assert!(fullscreen_portrait.height > portrait.height);
+        assert!(all_buttons.width > standard.width);
     }
 }
