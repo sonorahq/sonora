@@ -182,6 +182,7 @@ const SLICE_BLEED: f32 = 0.5;
 // what a lane row actually takes, plus the gaps between lanes
 const LANE_GAP_REM: f32 = 0.25;
 const LANE_SLACK: f32 = 0.25;
+const MIN_LANE_VISIBILITY: f32 = 0.95;
 
 /// A place in the sheet the pointer can be over: a verse, or the melody break
 /// above it. They share a line index, so they need telling apart.
@@ -1743,10 +1744,12 @@ impl Aside {
                                         Animation::new(Motion::Base.span())
                                             .with_easing(ease_in_out),
                                         move |this, t| {
-                                            let shown = match arriving {
+                                            let progress = match arriving {
                                                 true => t,
                                                 false => 1. - t,
                                             };
+                                            let shown = MIN_LANE_VISIBILITY
+                                                + (1. - MIN_LANE_VISIBILITY) * progress;
                                             this.opacity(shown).max_h(room * shown)
                                         },
                                     )
