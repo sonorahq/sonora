@@ -40,7 +40,7 @@ const POLL: Duration = Duration::from_secs(6 * 60 * 60);
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(20);
 /// Held while an update is prepared or cleared away.
 static STAGING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-const AGENT: &str = concat!(
+pub(crate) const AGENT: &str = concat!(
     "sonora/",
     env!("CARGO_PKG_VERSION"),
     " (https://github.com/sonorahq/sonora)"

@@ -1,5 +1,6 @@
 mod artist;
 mod catalog;
+mod contributors;
 mod control;
 mod cover;
 mod detail;
@@ -47,6 +48,7 @@ mod wake;
 mod window_shape;
 
 pub use artist::{ArtistDetail, ArtistDetailEvent};
+pub use contributors::{Contributor, Contributors};
 pub use control::Control;
 pub use cover::Cover;
 pub use detail::{Collection, Detail, DetailEvent, Header, Reorder};

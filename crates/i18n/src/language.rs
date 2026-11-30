@@ -12,6 +12,7 @@ pub enum Language {
     English,
     German,
     Spanish,
+    Catalan,
     French,
     Italian,
     Indonesian,
@@ -30,10 +31,11 @@ pub enum Language {
 }
 
 impl Language {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::English,
         Self::German,
         Self::Spanish,
+        Self::Catalan,
         Self::French,
         Self::Italian,
         Self::Indonesian,
@@ -56,6 +58,7 @@ impl Language {
             Self::English => "en-US",
             Self::German => "de",
             Self::Spanish => "es",
+            Self::Catalan => "ca",
             Self::French => "fr",
             Self::Italian => "it",
             Self::Indonesian => "id",
@@ -79,6 +82,7 @@ impl Language {
             Self::English => "English",
             Self::German => "Deutsch",
             Self::Spanish => "Español",
+            Self::Catalan => "Català",
             Self::French => "Français",
             Self::Italian => "Italiano",
             Self::Indonesian => "Bahasa Indonesia",
@@ -127,6 +131,7 @@ impl Language {
             Self::English => langid!("en-US"),
             Self::German => langid!("de"),
             Self::Spanish => langid!("es"),
+            Self::Catalan => langid!("ca"),
             Self::French => langid!("fr"),
             Self::Italian => langid!("it"),
             Self::Indonesian => langid!("id"),
