@@ -116,7 +116,6 @@ impl<F: Copy + 'static> ColumnSpec<F> {
             align: TextAlign::Center,
             width: Width::Fixed(width),
             anchored: true,
-            sortable: false,
             ..Self::filling(field)
         }
     }
