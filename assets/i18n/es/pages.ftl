@@ -96,6 +96,7 @@ artist-appears-on = Aparece en
 album-also-like = También te puede gustar
 album-tab-artists = Artistas
 album-label = ℗ { $label }
+album-disc = Disco { $number }
 
 # user profile page
 user-eyebrow = Perfil
@@ -123,6 +124,7 @@ home-collection-albums = Álbumes de tu colección
 # powerbar (quick search)
 powerbar-title = Búsqueda rápida
 powerbar-open = Abrir
+powerbar-queue = Añadir a la cola
 powerbar-song = Ir a la canción
 
 # search page
@@ -192,6 +194,7 @@ tags-disc = Número de disco
 tags-disc-total = Discos del lanzamiento
 tags-album = Álbum
 tags-album-artist = Artista del álbum
+tags-album-artists = Artistas del álbum
 tags-year = Año
 tags-genre = Género
 tags-composer = Compositor
