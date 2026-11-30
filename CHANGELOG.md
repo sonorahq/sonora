@@ -17,6 +17,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Page Up and Page Down walk a list a screenful at a time, gliding to the row they land on, and hold Shift to take every row along the way.
 - Home and End walk a list to its first and last song, Cmd-Up and Cmd-Down on a Mac, and hold Shift to take every row in between.
 - Ctrl-A, or Cmd-A on a Mac, picks every song the list shows, from anywhere on the page.
+- While the page search is open, the arrow and page keys walk what it found and Enter plays the song they land on, with the query still there to be typed into.
 
 ### Changed
 

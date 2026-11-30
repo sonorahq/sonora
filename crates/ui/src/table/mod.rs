@@ -3,7 +3,7 @@ mod layout;
 use std::cell::Cell as StdCell;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
-use std::ops::Range;
+use std::ops::{Range, RangeInclusive};
 
 use gpui::prelude::*;
 use gpui::{
@@ -555,12 +555,6 @@ impl<S: TableSource> TableDelegate<S> {
 
     fn display_of(&self, row: usize) -> Option<usize> {
         self.order.iter().position(|&candidate| candidate == row)
-    }
-
-    /// The displayed row the playing track stands on, which the arrow keys walk on from while
-    /// no row is picked.
-    fn playing_display(&self, cx: &App) -> Option<usize> {
-        (0..self.row_count()).find(|display| self.source.playing(self.row(*display), cx))
     }
 
     pub fn group(&self, display: usize, cx: &App) -> Option<SharedString> {
@@ -1204,7 +1198,7 @@ impl<S: TableSource> TableState<S> {
             return;
         }
 
-        let display = match self.caret(cx) {
+        let display = match self.caret(Pixels::ZERO, window, cx) {
             Some(current) => current.saturating_add_signed(delta).min(count - 1),
             None if delta < 0 => count - 1,
             None => 0,
@@ -1227,7 +1221,7 @@ impl<S: TableSource> TableState<S> {
         // looking at, so the first press walks a screen from there rather than landing on a
         // row they can already see.
         let from = self
-            .caret(cx)
+            .caret(ahead, window, cx)
             .or_else(|| self.edge(pages, ahead, window, cx));
         let display = match from {
             Some(current) => current.saturating_add_signed(reach).min(count - 1),
@@ -1256,12 +1250,27 @@ impl<S: TableSource> TableState<S> {
 
     /// The displayed row a keyboard walk starts from: the one picked, or, while nothing is
     /// picked, the row that is playing, since that row already stands marked and a walk from
-    /// anywhere else reads as a jump.
-    fn caret(&self, cx: &App) -> Option<usize> {
-        self.delegate
+    /// anywhere else reads as a jump. Only a playing row in view counts, both because a walk
+    /// from one the reader cannot see is a jump of its own, and because asking every row of a
+    /// long list what it plays costs as much as drawing one.
+    fn caret(&self, ahead: Pixels, window: &Window, cx: &App) -> Option<usize> {
+        if let Some(display) = self
+            .delegate
             .selected
             .and_then(|row| self.delegate.display_of(row))
-            .or_else(|| self.delegate.playing_display(cx))
+        {
+            return Some(display);
+        }
+
+        self.in_view(ahead, window, cx)?
+            .find_map(|slot| match self.delegate.at_slot(slot) {
+                Slot::Row(display) => self
+                    .delegate
+                    .source
+                    .playing(self.delegate.row(display), cx)
+                    .then_some(display),
+                Slot::Heading(_) => None,
+            })
     }
 
     /// How many rows a page key walks: the rows seen through the viewport, less one kept as the
@@ -1278,6 +1287,21 @@ impl<S: TableSource> TableState<S> {
     /// The displayed row at the near edge of what is on screen: the first row fully in view
     /// walking down, the last one walking up, and none while no row is in view at all.
     fn edge(&self, pages: isize, ahead: Pixels, window: &Window, cx: &App) -> Option<usize> {
+        let mut slots = self.in_view(ahead, window, cx)?;
+        let found = |slot| match self.delegate.at_slot(slot) {
+            Slot::Row(display) => Some(display),
+            Slot::Heading(_) => None,
+        };
+
+        match pages < 0 {
+            true => slots.rev().find_map(found),
+            false => slots.find_map(found),
+        }
+    }
+
+    /// The slots standing in view: the first row fully under the head through the last one fully
+    /// clear of the covered band, headings among them, and none while no row is in view at all.
+    fn in_view(&self, ahead: Pixels, window: &Window, cx: &App) -> Option<RangeInclusive<usize>> {
         let metrics = cx.theme().metrics;
         let row = snapped(self.delegate.row_height(metrics), window);
         let head = snapped(metrics.header, window);
@@ -1286,20 +1310,12 @@ impl<S: TableSource> TableState<S> {
             return None;
         }
 
-        let slots = self.delegate.slots();
         let first = ((seen.start - head) / row).ceil().max(0.) as usize;
         let last = (((seen.end - head) / row).floor() as usize)
-            .min(slots)
+            .min(self.delegate.slots())
             .checked_sub(1)?;
-        let found = |slot| match self.delegate.at_slot(slot) {
-            Slot::Row(display) => Some(display),
-            Slot::Heading(_) => None,
-        };
 
-        match pages < 0 {
-            true => (first..=last).rev().find_map(found),
-            false => (first..=last).find_map(found),
-        }
+        (first <= last).then_some(first..=last)
     }
 
     /// The stretch of the table's own content the rows are seen through: from under the head
@@ -2470,6 +2486,10 @@ pub trait Listing {
     fn claim(&self, cx: &mut App) {
         show_listing(self.boxed(), cx);
     }
+    /// Hands the rows the keyboard focus, so they answer the keys themselves from here on. A
+    /// walk does not take it on its own: a filter field walks the list while the query is still
+    /// being typed, and the field has to keep it.
+    fn focus(&self, window: &mut Window, cx: &mut App);
     fn select_next(&self, window: &mut Window, cx: &mut App);
     fn select_previous(&self, window: &mut Window, cx: &mut App);
     fn page_down(&self, window: &mut Window, cx: &mut App);
@@ -2582,55 +2602,39 @@ impl<S: TableSource> Listing for Entity<TableState<S>> {
         Box::new(self.clone())
     }
 
+    fn focus(&self, window: &mut Window, cx: &mut App) {
+        self.update(cx, |table, cx| window.focus(&table.focus.clone(), cx));
+    }
+
     fn select_next(&self, window: &mut Window, cx: &mut App) {
-        self.update(cx, |table, cx| {
-            window.focus(&table.focus.clone(), cx);
-            table.step(1, window, cx);
-        });
+        self.update(cx, |table, cx| table.step(1, window, cx));
     }
 
     fn select_previous(&self, window: &mut Window, cx: &mut App) {
-        self.update(cx, |table, cx| {
-            window.focus(&table.focus.clone(), cx);
-            table.step(-1, window, cx);
-        });
+        self.update(cx, |table, cx| table.step(-1, window, cx));
     }
 
     fn page_down(&self, window: &mut Window, cx: &mut App) {
-        self.update(cx, |table, cx| {
-            window.focus(&table.focus.clone(), cx);
-            table.page(1, window, cx);
-        });
+        self.update(cx, |table, cx| table.page(1, window, cx));
     }
 
     fn page_up(&self, window: &mut Window, cx: &mut App) {
-        self.update(cx, |table, cx| {
-            window.focus(&table.focus.clone(), cx);
-            table.page(-1, window, cx);
-        });
+        self.update(cx, |table, cx| table.page(-1, window, cx));
     }
 
     fn select_first(&self, window: &mut Window, cx: &mut App) {
-        self.update(cx, |table, cx| {
-            window.focus(&table.focus.clone(), cx);
-            table.end(false, window, cx);
-        });
+        self.update(cx, |table, cx| table.end(false, window, cx));
     }
 
     fn select_last(&self, window: &mut Window, cx: &mut App) {
-        self.update(cx, |table, cx| {
-            window.focus(&table.focus.clone(), cx);
-            table.end(true, window, cx);
-        });
+        self.update(cx, |table, cx| table.end(true, window, cx));
     }
 
-    fn select_all(&self, window: &mut Window, cx: &mut App) {
+    fn select_all(&self, _: &mut Window, cx: &mut App) {
         self.update(cx, |table, cx| {
-            if !table.delegate.pick_every() {
-                return;
+            if table.delegate.pick_every() {
+                cx.notify();
             }
-            window.focus(&table.focus.clone(), cx);
-            cx.notify();
         });
     }
 

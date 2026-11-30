@@ -451,42 +451,49 @@ impl Render for Workspace {
             .track_focus(&self.focus)
             .on_action(|_: &SelectNext, window, cx| {
                 if let Some(table) = shown_listing(cx) {
+                    table.focus(window, cx);
                     table.select_next(window, cx);
                     cx.stop_propagation();
                 }
             })
             .on_action(|_: &SelectPrevious, window, cx| {
                 if let Some(table) = shown_listing(cx) {
+                    table.focus(window, cx);
                     table.select_previous(window, cx);
                     cx.stop_propagation();
                 }
             })
             .on_action(|_: &PageDown, window, cx| {
                 if let Some(table) = shown_listing(cx) {
+                    table.focus(window, cx);
                     table.page_down(window, cx);
                     cx.stop_propagation();
                 }
             })
             .on_action(|_: &PageUp, window, cx| {
                 if let Some(table) = shown_listing(cx) {
+                    table.focus(window, cx);
                     table.page_up(window, cx);
                     cx.stop_propagation();
                 }
             })
             .on_action(|_: &SelectFirst, window, cx| {
                 if let Some(table) = shown_listing(cx) {
+                    table.focus(window, cx);
                     table.select_first(window, cx);
                     cx.stop_propagation();
                 }
             })
             .on_action(|_: &SelectLast, window, cx| {
                 if let Some(table) = shown_listing(cx) {
+                    table.focus(window, cx);
                     table.select_last(window, cx);
                     cx.stop_propagation();
                 }
             })
             .on_action(|_: &SelectAllRows, window, cx| {
                 if let Some(table) = shown_listing(cx) {
+                    table.focus(window, cx);
                     table.select_all(window, cx);
                     cx.stop_propagation();
                 }
