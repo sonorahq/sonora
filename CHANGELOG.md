@@ -22,6 +22,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Background-vocal lyrics stay visible with their line and no longer show format markers.
 - Long group names in Settings wrap onto a second line instead of running into the setting beside them.
 - Seeking into the last seconds of a song no longer leaves the next one stuck silent.
 - Sorting a long playlist or album by a column no longer holds the app up for most of a second.

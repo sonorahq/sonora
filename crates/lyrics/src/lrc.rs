@@ -130,7 +130,7 @@ fn apply_shift(lines: &mut [LyricsLine], ms: i64) {
 pub fn normalize(lines: &mut Vec<LyricsLine>) {
     lines.sort_by_key(|line| line.start);
     close(lines);
-    lines.retain(|line| !structural(&line.text));
+    lines.retain(|line| !line.secondary.is_empty() || !structural(&line.text));
     if lines.iter().any(LyricsLine::worded) {
         for line in lines.iter_mut() {
             separate_background(line);
@@ -826,12 +826,14 @@ fn read(line: &str) -> Vec<LyricsLine> {
     if let Some(marked) = marker {
         voice = marked;
     }
-    let (rest, closed) = closed_at(rest);
+    let (background_free, secondary) = backgrounds(rest);
+    let (rest, closed) = closed_at(&background_free);
     let (mut text, mut words) = spoken(rest);
     if stamps.is_empty()
         && let Some(first) = words
             .as_ref()
             .and_then(|words| words.first().map(|word| word.start))
+            .or_else(|| secondary.first().map(|lane| lane.start))
     {
         stamps.push(first);
     }
@@ -851,11 +853,42 @@ fn read(line: &str) -> Vec<LyricsLine> {
                 text,
                 romanized: None,
                 words: words.map(|words| shifted(words, start)),
-                secondary: Vec::new(),
+                secondary: secondary.clone(),
                 voice,
             }
         })
         .collect()
+}
+
+/// Extracts timed background-vocal annotations so their brackets do not become lyric text.
+fn backgrounds(body: &str) -> (String, Vec<LyricsLane>) {
+    let mut primary = String::new();
+    let mut lanes = Vec::new();
+    let mut rest = body;
+
+    while let Some(open) = rest.find("[bg:") {
+        let content = &rest[open + 4..];
+        let Some(close) = content.find(']') else {
+            primary.push_str(rest);
+            return (primary, lanes);
+        };
+        primary.push_str(&rest[..open]);
+        let (text, words) = spoken(&content[..close]);
+        if !text.trim().is_empty() {
+            let words = words.unwrap_or_default();
+            lanes.push(LyricsLane {
+                start: words.first().map(|word| word.start).unwrap_or_default(),
+                end: words.last().map(|word| word.end),
+                text,
+                romanized: None,
+                words: (!words.is_empty()).then_some(words),
+            });
+        }
+        rest = &content[close + 1..];
+    }
+
+    primary.push_str(rest);
+    (primary, lanes)
 }
 
 fn shifted(words: Vec<LyricsWord>, start: Duration) -> Vec<LyricsWord> {
