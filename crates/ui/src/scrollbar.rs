@@ -12,8 +12,10 @@ use gpui::{
 use crate::glide::Glide;
 use crate::motion::{Glowing as _, Sprung, paced, spring};
 use crate::theme::ActiveTheme as _;
+use crate::tooltip::{Perch, Tipped as _};
 
 const BAR: Pixels = px(6.);
+const CONTENT_MARKER: Pixels = px(12.);
 const REACH: Pixels = px(2.);
 const THUMB_INSET: Pixels = px(4.);
 const MIN_THUMB: Pixels = px(24.);
@@ -24,6 +26,7 @@ const LINGER: Duration = Duration::from_secs(2);
 const FADE: Duration = Duration::from_millis(250);
 /// How close the fade may come to shown or hidden and still count as landed.
 const FADE_REST: f32 = 0.005;
+const IDLE: f32 = 0.15;
 const RESTING: f32 = 0.35;
 const ACTIVE: f32 = 0.55;
 const MIDDLE_SCROLL_DEADZONE: Pixels = px(8.);
@@ -142,6 +145,7 @@ pub struct Scrollbar {
     always_visible: bool,
     /// Whether the bar only shows where the region is while it scrolls and takes no pointer.
     passive: bool,
+    marker: Option<Pixels>,
     track_inset: Pixels,
     /// How far the thumb stands in from the region's side edge.
     edge_inset: Pixels,
@@ -177,6 +181,7 @@ impl Scrollbar {
             on_thumb: false,
             always_visible: false,
             passive: false,
+            marker: None,
             track_inset: Pixels::ZERO,
             edge_inset: THUMB_INSET,
             track_top: Pixels::ZERO,
@@ -205,6 +210,24 @@ impl Scrollbar {
         let mut scrollbar = Self::new(ScrollHandle::new());
         scrollbar.list = Some(list);
         scrollbar
+    }
+
+    /// Highlights a table row at its unscrolled content position.
+    pub fn set_table_marker(&mut self, position: Option<Pixels>, cx: &mut Context<Self>) {
+        if self.marker == position {
+            return;
+        }
+        self.marker = position;
+        cx.notify();
+    }
+
+    /// Clears the marker when a shared region stops displaying a table.
+    pub fn clear_table_marker(&mut self, cx: &mut Context<Self>) {
+        if self.marker.is_none() {
+            return;
+        }
+        self.marker = None;
+        cx.notify();
     }
 
     pub fn always_visible(mut self) -> Self {
@@ -715,7 +738,7 @@ impl Render for Scrollbar {
                 self.fade.follow(target, config, FADE_REST, window, cx)
             }
         };
-        let resting = RESTING * shown;
+        let resting = IDLE + (RESTING - IDLE) * shown;
 
         let jump = target.clone();
         let drag = target.clone();
@@ -795,6 +818,40 @@ impl Render for Scrollbar {
                     this.moved(offset, cx);
                 }),
             )
+            .when_some(self.marker, |this, position| {
+                this.child(deferred(
+                    div()
+                        .id("scrollbar-current-row")
+                        .absolute()
+                        .top(
+                            (track * (position / content).clamp(0., 1.) - CONTENT_MARKER / 2.)
+                                .clamp(Pixels::ZERO, (track - CONTENT_MARKER).max(Pixels::ZERO)),
+                        )
+                        .right(self.edge_inset + REACH)
+                        .w(BAR)
+                        .h(CONTENT_MARKER)
+                        .rounded(theme.radius.min(CONTENT_MARKER / 3.))
+                        .bg(theme.primary)
+                        .cursor_pointer()
+                        .role(gpui::accesskit::Role::Button)
+                        .aria_label(i18n::lookup("queue-now-playing", None))
+                        .tip("queue-now-playing", Perch::Below)
+                        .hover(move |style| style.bg(theme.primary_hover))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                                window.prevent_default();
+                                cx.stop_propagation();
+                                this.stirred();
+                                this.aim(
+                                    -(position - viewport / 2.).clamp(Pixels::ZERO, hidden),
+                                    window,
+                                );
+                                cx.notify();
+                            }),
+                        ),
+                ))
+            })
             .child(
                 div()
                     .id(("scrollbar-thumb", cx.entity_id()))
@@ -805,7 +862,7 @@ impl Render for Scrollbar {
                     .h(thumb)
                     .rounded_full()
                     .bg(theme.muted_foreground.opacity(resting))
-                    .when(shown > 0., |thumb| thumb.cursor_pointer())
+                    .cursor_pointer()
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _: &MouseDownEvent, _, cx| {
@@ -853,7 +910,7 @@ impl Render for Scrollbar {
                             this.moved(clamped, cx);
                         }),
                     )
-                    .glowed(theme.muted_foreground.opacity(ACTIVE * shown))
+                    .glowed(theme.muted_foreground.opacity(ACTIVE))
                     .on_hover(move |hovered, _, cx| {
                         bar.update(cx, |this, cx| {
                             this.on_thumb = *hovered;
