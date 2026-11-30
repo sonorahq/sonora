@@ -274,13 +274,23 @@ fn frame(width: Pixels, align: TextAlign) -> Div {
 }
 
 /// Keeps a sortable head's label clear of its arrow. The label still lines up with the cells
-/// below, and a centred label keeps its room since the arrow sits in the column's padding.
-fn reserve(frame: Div, align: TextAlign, sortable: bool) -> Div {
+/// below, and a centred label moves left by `shift` only when it is too wide for the arrow to fit
+/// beside it.
+fn reserve(frame: Div, align: TextAlign, sortable: bool, shift: Pixels) -> Div {
     match (sortable, align) {
-        (false, _) | (true, TextAlign::Center) => frame,
+        (false, _) => frame,
+        (true, TextAlign::Center) => frame.ml(-shift),
         (true, TextAlign::Right) => frame.pl(SORT_ROOM),
         (true, _) => frame.pr(SORT_ROOM),
     }
+}
+
+/// How far a centred label `head` wide moves left so its arrow still fits inside the column.
+/// It never moves past the column's left edge.
+fn centred_shift(width: Pixels, inner: Pixels, head: Pixels) -> Pixels {
+    let gap = SORT_ROOM - SORT_ARROW;
+    let reach = PADDING + inner / 2. + head.min(inner) / 2. + gap + SORT_ARROW;
+    (reach - width).clamp(Pixels::ZERO, PADDING)
 }
 
 /// Where a head's sort arrow starts, from the column's left edge. It sits at the far end of a
@@ -292,7 +302,8 @@ fn arrow_at(align: TextAlign, width: Pixels, inner: Pixels, room: Pixels, head: 
     match align {
         TextAlign::Right => end - head.min(inner - room) - gap - SORT_ARROW,
         TextAlign::Center => {
-            (PADDING + inner / 2. + head.min(inner) / 2. + gap).min(width - SORT_ARROW)
+            let shift = centred_shift(width, inner, head);
+            (PADDING + inner / 2. - shift + head.min(inner) / 2. + gap).min(width - SORT_ARROW)
         }
         _ => end - SORT_ARROW,
     }
@@ -1414,6 +1425,7 @@ impl<S: TableSource> TableState<S> {
                     column.width,
                     inner,
                     arrow_at(column.spec.align, column.width, inner, room, head),
+                    centred_shift(column.width, inner, head),
                     column.spec.align,
                     column.spec.label(),
                     column.spec.icon,
@@ -1482,7 +1494,19 @@ impl<S: TableSource> TableState<S> {
                 cx.listener(|this, _: &MouseUpEvent, _, cx| this.finish_column_drag(cx)),
             )
             .children(heads.into_iter().map(
-                |(ix, width, inner, arrow, align, header, icon, sortable, direction, movable)| {
+                |(
+                    ix,
+                    width,
+                    inner,
+                    arrow,
+                    shift,
+                    align,
+                    header,
+                    icon,
+                    sortable,
+                    direction,
+                    movable,
+                )| {
                     let dragged = self.moving.is_some_and(|(from, _)| from == ix);
                     div()
                         .id(("head", ix))
@@ -1499,7 +1523,6 @@ impl<S: TableSource> TableState<S> {
                         .flex()
                         .flex_none()
                         .items_center()
-                        .gap_1()
                         .w(width)
                         .h_full()
                         .px(PADDING)
@@ -1554,7 +1577,7 @@ impl<S: TableSource> TableState<S> {
                         })
                         .child(match icon {
                             Some(icon) => frame(inner, align)
-                                .map(|this| reserve(this, align, sortable))
+                                .map(|this| reserve(this, align, sortable, shift))
                                 .flex()
                                 .map(|this| match align {
                                     TextAlign::Right => this.justify_end(),
@@ -1569,7 +1592,7 @@ impl<S: TableSource> TableState<S> {
                                         .text_color(theme.table_head_foreground),
                                 ),
                             None => frame(inner, align)
-                                .map(|this| reserve(this, align, sortable))
+                                .map(|this| reserve(this, align, sortable, shift))
                                 .child(header),
                         })
                         .when(sortable, |this| {
