@@ -672,6 +672,28 @@ impl<O: Clone + PartialEq> Order<O> {
         self.current.as_ref()?.origin.as_ref()
     }
 
+    /// The collections the queue itself came from, the current track's first and then each one
+    /// still ahead, once each. Tracks queued by hand and recommendations do not count, so this
+    /// finds the collection again while a track added on its own plays.
+    pub fn context_origins(&self) -> impl Iterator<Item = &O>
+    where
+        O: PartialEq,
+    {
+        let mut seen: Vec<&O> = Vec::new();
+        self.current
+            .iter()
+            .chain(self.upcoming.iter())
+            .filter(|entry| entry.kind.is_context())
+            .filter_map(|entry| entry.origin.as_ref())
+            .filter(move |origin| {
+                let fresh = !seen.contains(origin);
+                if fresh {
+                    seen.push(origin);
+                }
+                fresh
+            })
+    }
+
     /// The occurrence identity of the song playing, independent of its queue position.
     pub fn current_uid(&self) -> Option<&str> {
         self.current.as_ref().map(|entry| entry.uid.as_str())

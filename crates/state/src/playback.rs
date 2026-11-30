@@ -2826,10 +2826,11 @@ impl Playback {
         };
         // The saved queue keeps no continuation, but a station needs none to go on: it
         // continues from its own id, so it is found again from the origin it was saved with.
-        self.station = self
-            .origin(cx)
-            .cloned()
-            .and_then(|origin| self.endless_station(&origin, cx));
+        // The tracks ahead are read too, since the current one may have been added by hand.
+        let origins: Vec<Origin> = self.queue.read(cx).context_origins().cloned().collect();
+        self.station = origins
+            .iter()
+            .find_map(|origin| self.endless_station(origin, cx));
         self.track = Some(track);
         self.state = PlaybackState::Paused;
         self.position = at;
