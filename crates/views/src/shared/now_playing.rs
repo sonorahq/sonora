@@ -13,13 +13,13 @@ use ui::{
 };
 
 use crate::shared::pins::Pinned as _;
-use crate::shared::transport::like;
+use crate::shared::transport::{dislike, like};
 
 /// Opens the track menu of the view that draws the details at the pointer's window position.
 type OpenMenu<V> = fn(&mut V, Point<Pixels>, &mut Window, &mut Context<V>);
 
-/// The playing track's title and artist links with its explicit badge and heart, the way the
-/// player bar draws them beside its cover. A sparkle leads the title when smart shuffle
+/// The playing track's title and artist links with its explicit badge, dislike and heart, the
+/// way the player bar draws them beside its cover. A sparkle leads the title when smart shuffle
 /// recommended the song. The fullscreen player draws the same block where the
 /// bar has it, so the two read as one. Its two lines are spaced like a track row's stacked title
 /// and artists. `centered` keeps the title centred without moving the
@@ -35,6 +35,9 @@ pub(crate) fn track_details<V: 'static>(
     let muted = theme.muted_foreground;
     let artists = theme.text(ui::Text::Small);
     let explicit = track.is_some_and(|track| track.explicit);
+    let dislike = dislike(track, playback, cx);
+    // The controls that sit beside the title, which a centred title keeps clear of.
+    let beside = 1 + usize::from(explicit) + usize::from(dislike.is_some());
     let recommended = track.is_some()
         && playback
             .read(cx)
@@ -85,17 +88,13 @@ pub(crate) fn track_details<V: 'static>(
         .when(explicit, |this| {
             this.child(div().flex_none().child(Badge::explicit()))
         })
+        .children(dislike)
         .child(like(track, playback, cx));
     let headline = match centered {
         true => {
             // Equal clearance on both sides keeps the title itself centered. Actions sit
             // outside its measured width and remain reachable even for a truncated title.
-            let clearance = theme.metrics.control_small
-                * match explicit {
-                    true => 2.,
-                    false => 1.,
-                }
-                + theme.metrics.pad;
+            let clearance = theme.metrics.control_small * beside as f32 + theme.metrics.pad;
             div().w_full().flex().justify_center().px(clearance).child(
                 div()
                     .relative()

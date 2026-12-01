@@ -4,7 +4,7 @@ use gpui::accesskit::Toggled;
 use gpui::prelude::*;
 use gpui::{App, Entity, Global, SharedString, div};
 use i18n::t;
-use state::{Elsewhere, Playback, Repeat, Sonora};
+use state::{Elsewhere, Playback, Repeat, Shelf, Sonora};
 use ui::{ActiveTheme as _, Button, Side, clock};
 
 use crate::shared::ambient;
@@ -159,6 +159,58 @@ pub(crate) fn like(track: Option<&music::Track>, playback: &Entity<Playback>, cx
                 library.update(cx, |library, cx| library.toggle(track, cx));
             }
         })
+}
+
+/// Whether `track` can be disliked, which only a provider with `Capabilities::dislikes`
+/// offers and never a local file.
+pub(crate) fn dislikes(track: Option<&music::Track>, cx: &App) -> bool {
+    let Some(id) = track.and_then(|track| track.id.as_deref()) else {
+        return false;
+    };
+    let session = Sonora::global(cx).session.read(cx);
+    !music::is_local_id(id) && !session.guest() && session.capabilities_of(Shelf::of(id)).dislikes
+}
+
+/// Dislikes `track` and, when it is the one playing, skips on to the next, as YouTube Music
+/// does.
+pub(crate) fn dislike_track(track: music::Track, cx: &mut App) {
+    let sonora = Sonora::global(cx);
+    let (library, playback) = (sonora.library.clone(), sonora.playback.clone());
+    let playing = playback
+        .read(cx)
+        .shown_track(cx)
+        .is_some_and(|shown| shown.id.is_some() && shown.id == track.id);
+    library.update(cx, |library, cx| library.dislike(track, cx));
+    if playing {
+        playback.update(cx, |playback, cx| playback.next(cx));
+    }
+}
+
+/// The thumb that dislikes the shown track and skips past it, or nothing for a track whose
+/// provider takes no dislikes.
+pub(crate) fn dislike(
+    track: Option<&music::Track>,
+    playback: &Entity<Playback>,
+    cx: &App,
+) -> Option<Button> {
+    if !dislikes(track, cx) {
+        return None;
+    }
+    let playback = playback.clone();
+    Some(
+        Button::new("dislike-track")
+            .ghost()
+            .backgroundless()
+            .small()
+            .icon("icons/thumbs-down.svg")
+            .tooltip_above("menu-dislike")
+            .tint(cx.theme().muted_foreground)
+            .on_click(move |_, _, cx| {
+                if let Some(track) = playback.read(cx).shown_track(cx) {
+                    dislike_track(track, cx);
+                }
+            }),
+    )
 }
 
 /// `big` is only true in fullscreen, where these buttons float over the ambient

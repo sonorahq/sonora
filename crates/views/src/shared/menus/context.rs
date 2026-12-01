@@ -20,6 +20,7 @@ use crate::shared::pins::Pinned as _;
 use crate::shared::playlist_editor::{Edit, PlaylistEditor};
 use crate::shared::smart_playlist::{SmartEdit, SmartPlaylistEditor};
 use crate::shared::tag_editor::TagEditor;
+use crate::shared::transport::{dislike_track, dislikes};
 
 /// The narrowest the menu of one song, album, artist or playlist gets, which is wide enough for
 /// English. A locale with longer labels widens the menu to fit them.
@@ -406,6 +407,12 @@ impl ItemMenu {
                     .disabled(),
             ),
         };
+        let dislike = (!many && dislikes(Some(track), cx)).then(|| {
+            let track = track.clone();
+            MenuItem::new("dislike-track", t!("menu-dislike"))
+                .icon("icons/thumbs-down.svg")
+                .on_click(move |_, _, cx| dislike_track(track.clone(), cx))
+        });
         let album = match (many, columns.album, track.album_id.clone()) {
             (true, _, _) | (false, true, _) => None,
             (false, false, Some(id)) if Some(id.as_str()) == current_album => None,
@@ -516,7 +523,11 @@ impl ItemMenu {
                 .relative()
                 .when(many, |menu| menu.min_w(SELECTION_MENU_WIDTH)),
             vec![
-                add_to_playlist.into_iter().chain(library_action).collect(),
+                add_to_playlist
+                    .into_iter()
+                    .chain(library_action)
+                    .chain(dislike)
+                    .collect(),
                 vec![next, queue, last],
                 album.into_iter().chain(artist).chain(radio).collect(),
                 details

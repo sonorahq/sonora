@@ -111,6 +111,7 @@ impl LocalProvider {
                 playcounts: false,
                 pins: false,
                 transcode: false,
+                dislikes: false,
                 playlist_covers: true,
                 smart_playlists: false,
                 playlist_order: true,

@@ -6,6 +6,7 @@ menu-search-playlists = Search a playlist
 menu-save-library = Library
 menu-add-to-library = Add to Favorites
 menu-remove-from-library = Remove from Favorites
+menu-dislike = Dislike
 menu-remove-tracks-from-playlist = { $count ->
     [one] Remove { $count } track from playlist
    *[other] Remove { $count } tracks from playlist

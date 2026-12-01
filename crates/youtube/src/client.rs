@@ -249,6 +249,23 @@ impl MusicApi for YouTubeClient {
         Ok(())
     }
 
+    /// YouTube Music keeps one rating per song, so a dislike also takes back a like.
+    async fn set_track_disliked(&self, track_id: &str, disliked: bool) -> Result<()> {
+        let endpoint = match disliked {
+            true => "like/dislike",
+            false => "like/removelike",
+        };
+        self.api
+            .execute(
+                endpoint,
+                ytmusic::Client::Music,
+                serde_json::json!({ "target": { "videoId": track_id } }),
+            )
+            .await
+            .context("cannot rate the track")?;
+        Ok(())
+    }
+
     async fn track(&self, track_id: &str) -> Result<Track> {
         let response = self
             .api

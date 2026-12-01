@@ -186,6 +186,7 @@ impl YouTubeProvider {
             capabilities: Capabilities {
                 playcounts: false,
                 playlist_covers: true,
+                dislikes: true,
                 collection_radio: RADIO_SEEDS,
                 qualities: playback::QUALITIES,
                 song_arrival: Some(Arrival::NewestFirst),

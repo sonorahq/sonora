@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Dislike a YouTube Music song from the player bar or its menu to teach your recommendations, skipping it if it is playing.
+
 ## [0.51.1] - 2026-12-01
 
 ### Added

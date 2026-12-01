@@ -218,6 +218,12 @@ pub trait MusicApi: Send + Sync {
 
     async fn set_track_saved(&self, track_id: &str, saved: bool) -> Result<()>;
 
+    /// Rates a track down on the provider's own side, so its recommendations learn from it, or
+    /// takes that rating back. Only a provider with `Capabilities::dislikes` answers.
+    async fn set_track_disliked(&self, _track_id: &str, _disliked: bool) -> Result<()> {
+        anyhow::bail!("this provider cannot dislike tracks")
+    }
+
     /// Reads what the file itself says, for a provider whose tracks are files.
     async fn track_tags(&self, _track_id: &str) -> Result<TrackTags> {
         anyhow::bail!("this provider cannot edit tags")
@@ -1076,6 +1082,9 @@ pub struct Capabilities {
     pub pins: bool,
     /// The server converts tracks on request, as [`Transcode`] asks.
     pub transcode: bool,
+    /// A track can be disliked through `MusicApi::set_track_disliked`, which the provider's
+    /// own recommendations learn from.
+    pub dislikes: bool,
     /// The listener can give an owned playlist a cover of their own through
     /// `set_playlist_cover`, and take it off again.
     pub playlist_covers: bool,
@@ -1116,8 +1125,8 @@ pub struct Capabilities {
 impl Capabilities {
     /// What a full streaming service offers. Pins of the provider's own are not among them,
     /// since only Spotify and Apple Music keep any. Converting on request is not either, since
-    /// only Subsonic does it. Playlist covers, order and smart playlists are left for each
-    /// provider to turn on.
+    /// only Subsonic does it. Dislikes, playlist covers, order and smart playlists are left for
+    /// each provider to turn on.
     pub const ALL: Self = Self {
         follow_artists: true,
         radio: true,
@@ -1125,6 +1134,7 @@ impl Capabilities {
         playcounts: true,
         pins: false,
         transcode: false,
+        dislikes: false,
         playlist_covers: false,
         smart_playlists: false,
         playlist_order: false,
@@ -1146,6 +1156,7 @@ impl Capabilities {
         playcounts: false,
         pins: false,
         transcode: false,
+        dislikes: false,
         playlist_covers: false,
         smart_playlists: false,
         playlist_order: false,

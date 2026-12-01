@@ -1902,6 +1902,102 @@ impl Library {
         self.toggle_saved(track, false, None, cx);
     }
 
+    /// Rates `track` down on the provider, which takes its favorite with it, and reports it
+    /// in a toast with an Undo. Only a provider with `Capabilities::dislikes` is asked.
+    pub fn dislike(&mut self, track: Track, cx: &mut Context<Self>) {
+        self.rate_down(track, true, cx);
+    }
+
+    /// Sends a dislike, or takes one back for an Undo, through the same queue as the heart so
+    /// the two never race. A dislike drops the favorite at once and a refusal puts it back.
+    fn rate_down(&mut self, track: Track, disliked: bool, cx: &mut Context<Self>) {
+        let Some(id) = track.id.clone() else {
+            return;
+        };
+        let shelf = Shelf::of(&id);
+        if self.pending.contains_key(&id) || self.refuse_guest(shelf, cx) {
+            return;
+        }
+        let session = self.session.read(cx);
+        if !session.capabilities_of(shelf).dislikes {
+            return;
+        }
+        let Some(client) = session.client_of(shelf) else {
+            return;
+        };
+
+        let previous = disliked.then(|| Track::saved_now(self, &id)).flatten();
+        if previous.is_some() {
+            self.set_saved(track.clone(), false);
+        }
+        let asked = id.clone();
+        let answered = id.clone();
+        let io = self.io.clone();
+        let epoch = self.epochs[shelf.slot()];
+        let task = cx.spawn(async move |this, cx| {
+            let result =
+                join(io.spawn(async move { client.set_track_disliked(&asked, disliked).await }))
+                    .await;
+            this.update(cx, |this, cx| {
+                this.pending.remove(&answered);
+                match result {
+                    Ok(()) if disliked => this.raise_dislike(track, previous, epoch, cx),
+                    Ok(()) => {}
+                    Err(error) => {
+                        if let Some(previous) = previous {
+                            this.set_saved(previous, true);
+                        }
+                        log::warn!("library: cannot rate the track: {error:#}");
+                        let key = match disliked {
+                            true => "toast-dislike-failed",
+                            false => "toast-undislike-failed",
+                        };
+                        let target = Track::target(&answered);
+                        Toasts::linked(Outcome::Failed, key, track.name, target, cx);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        });
+        self.pending.insert(id, task);
+        cx.notify();
+    }
+
+    /// Reports a dislike the provider took. Its Undo takes the rating back and, for a track
+    /// that was a favorite, favorites it again, which YouTube Music answers with a like.
+    fn raise_dislike(
+        &mut self,
+        track: Track,
+        previous: Option<Track>,
+        epoch: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(id) = track.id.clone() else {
+            return;
+        };
+        let library = cx.weak_entity();
+        let target = Track::target(&id);
+        let toast = Toast::new(Outcome::Done, "toast-disliked")
+            .name(track.name.clone())
+            .target(target)
+            .undo(move |cx| {
+                let (track, previous) = (track.clone(), previous.clone());
+                library
+                    .update(cx, |this, cx| {
+                        if this.epochs[Shelf::of(&id).slot()] != epoch {
+                            return;
+                        }
+                        match previous {
+                            Some(previous) => this.resave(previous, cx),
+                            None => this.rate_down(track, false, cx),
+                        }
+                    })
+                    .ok();
+            });
+        Toasts::post(toast, cx);
+    }
+
     /// Sets one track's favorite state and reports whether the provider accepted the change.
     pub fn save_track(
         &mut self,
