@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use lyric_sources::{lrcred, musixmatch};
+use lyric_sources::lrcred;
 use music::{Lyrics, LyricsProvider, LyricsQuery, Voice};
 
 #[tokio::main(flavor = "multi_thread")]
@@ -37,10 +37,7 @@ async fn main() {
         ("Zxqvortle Plimbath", "Nobody Realish", "", 123),
     ];
     let http = reqwest::Client::new();
-    let providers: Vec<Arc<dyn LyricsProvider>> = vec![
-        Arc::new(lrcred::LrcRed::new(http.clone())),
-        Arc::new(musixmatch::Musixmatch::new(http)),
-    ];
+    let providers: Vec<Arc<dyn LyricsProvider>> = vec![Arc::new(lrcred::LrcRed::new(http))];
 
     for (title, artist, album, seconds) in wanted {
         let query = LyricsQuery {

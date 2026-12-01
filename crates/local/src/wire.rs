@@ -755,6 +755,12 @@ pub(super) fn artists(tag: &Tag) -> Vec<String> {
     one_or_many(Some(tag), Field::TrackArtist)
 }
 
+/// The individual album artists, preferring ALBUMARTISTS over ALBUMARTIST without splitting any
+/// value.
+pub(super) fn album_artists(tag: &Tag) -> Vec<String> {
+    one_or_many(Some(tag), Field::AlbumArtist)
+}
+
 /// The folder an untagged track's album is keyed by. A disc folder such as `CD1` or `Disc 2`
 /// stands for the album folder above it, so a multi-disc rip still makes one album.
 pub(super) fn album_folder(path: &Path) -> &Path {

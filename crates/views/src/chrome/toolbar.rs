@@ -4,8 +4,9 @@ use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable as _, Pixels, Render, SharedString,
     Window, div, px,
 };
+use input::FILTER_CONTEXT;
 use ui::Button;
-use ui::{Dismiss, Input};
+use ui::{Activate, Dismiss, Input, Listing, PageDown, PageUp, SelectNext, SelectPrevious};
 
 const WIDEST: Pixels = px(280.);
 
@@ -173,6 +174,28 @@ impl Render for Toolbar {
             .justify_end()
             .gap_1()
             .on_action(cx.listener(|this, _: &Dismiss, window, cx| this.close(window, cx)))
+            // The field answers the keys it has no use for by walking the page's list, and
+            // keeps them from reaching the page, which would take the focus off the query.
+            .when(self.open, |this| {
+                this.key_context(FILTER_CONTEXT)
+                    .on_action(|_: &SelectNext, window, cx| {
+                        walk(window, cx, |list, window, cx| list.select_next(window, cx));
+                    })
+                    .on_action(|_: &SelectPrevious, window, cx| {
+                        walk(window, cx, |list, window, cx| {
+                            list.select_previous(window, cx)
+                        });
+                    })
+                    .on_action(|_: &PageDown, window, cx| {
+                        walk(window, cx, |list, window, cx| list.page_down(window, cx));
+                    })
+                    .on_action(|_: &PageUp, window, cx| {
+                        walk(window, cx, |list, window, cx| list.page_up(window, cx));
+                    })
+                    .on_action(|_: &Activate, window, cx| {
+                        walk(window, cx, |list, _, cx| list.activate(cx));
+                    })
+            })
             .children(tools)
             .when(self.apply.is_some(), |this| {
                 this.when(self.open, |this| {
@@ -195,4 +218,15 @@ impl Render for Toolbar {
                 )
             })
     }
+}
+
+/// Hands a key the filter field has no use for to the list the page shows, and stops it there,
+/// since the page would answer the same key by taking the focus for its rows.
+fn walk(window: &mut Window, cx: &mut App, step: impl FnOnce(&dyn Listing, &mut Window, &mut App)) {
+    let Some(list) = ui::shown_listing(cx) else {
+        return;
+    };
+
+    step(list.as_ref(), window, cx);
+    cx.stop_propagation();
 }

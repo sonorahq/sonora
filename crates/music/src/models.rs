@@ -431,7 +431,8 @@ pub struct TrackTags {
     /// The track's artists, one name each, in the order the file credits them.
     pub artists: Vec<String>,
     pub album: String,
-    pub album_artist: String,
+    /// The album's artists, one name each, in the order the file credits them.
+    pub album_artists: Vec<String>,
     pub track_number: String,
     pub track_total: String,
     pub disc_number: String,

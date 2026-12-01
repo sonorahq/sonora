@@ -444,7 +444,6 @@ settings-lyrics-provider-plex = Plex
 settings-lyrics-provider-spotify = Spotify
 settings-lyrics-provider-youtube = YouTube Music
 settings-lyrics-provider-apple-music = Apple Music
-settings-lyrics-provider-musixmatch = Musixmatch
 settings-lyrics-provider-lrclib = LRCLIB
 settings-lyrics-provider-kugou = Kugou
 settings-lyrics-provider-netease = NetEase
@@ -521,10 +520,15 @@ settings-license = License
 settings-license-detail = GNU General Public License version 3 or later
 settings-source = Source code
 settings-source-detail = The corresponding source for this build
-settings-team = Team
+settings-team = Built with ❤️ by
 settings-role-lead-maintainer = Lead Maintainer
 settings-role-maintainer = Maintainer
 settings-role-contributor = Contributor
+# Under the team, beside the faces of a few of them.
+settings-team-others = { $count ->
+    [one] and { $count } other contributor
+   *[other] and { $count } other contributors
+}
 settings-notice = Copyright © 2026 Sonora Contributors. Sonora comes with absolutely no warranty. It is free software, and you are welcome to redistribute it under the terms of the GNU General Public License version 3 or later. Sonora is unofficial and is not affiliated with Spotify AB.
 
 # themes

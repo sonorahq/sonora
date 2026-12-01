@@ -4,7 +4,7 @@ members = ["crates/*"]
 exclude = ["vendor"]
 
 [workspace.package]
-version = "0.51.0"
+version = "0.51.1"
 edition = "2024"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/sonorahq/sonora"
@@ -123,17 +123,17 @@ ksni = { version = "0.3", default-features = false, features = [
     "async-io",
     "blocking",
 ] }
-zbus = { version = "6", default-features = false, features = [
-    "proxy",
-    "tokio",
-] }
+# zbus 6 dropped its workarounds for xdg-dbus-proxy older than 0.1.6, which Ubuntu 24.04 and Linux
+# Mint 22 still ship, so every Flatpak bus connection fails its handshake there. Stay on zbus 5
+# until those releases carry a newer proxy.
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
 libc = "0.2"
 lofty = "0.25"
 log = "0.4"
 md-5 = "0.11"
 mdns-sd = "0.22"
 moka = { version = "0.12", features = ["future", "sync"] }
-mpris-server = "0.11"
+mpris-server = "0.10"
 notify = "9.0"
 open = "5.4"
 block2 = "0.6"
@@ -174,7 +174,7 @@ objc2-io-kit = { version = "0.3", default-features = false, features = [
     "std",
     "pwr_mgt",
 ] }
-ashpd = { version = "0.14", default-features = false, features = [
+ashpd = { version = "0.13", default-features = false, features = [
     "async-io",
     "inhibit",
     "settings",
