@@ -1731,11 +1731,21 @@ async fn list_whole(catalog: &CatalogSource, id: &str) -> Result<PlaylistDetail>
 
 /// Whether two copies of a set would be kept the same, which spares a sync that found
 /// nothing new the write.
+/// Whether a fresh listing holds what the kept set already stores. A playlist's revision is never
+/// stored, so it is left out of the comparison.
 fn same(kept: &Set, fresh: &Set) -> bool {
-    match (serde_json::to_string(kept), serde_json::to_string(fresh)) {
-        (Ok(kept), Ok(fresh)) => kept == fresh,
+    let head = match (&kept.head, &fresh.head) {
+        (Head::Album(kept), Head::Album(fresh)) => kept == fresh,
+        (Head::Playlist(kept), Head::Playlist(fresh)) => {
+            let kept = Playlist {
+                revision: fresh.revision.clone(),
+                ..kept.clone()
+            };
+            kept == *fresh
+        }
         _ => false,
-    }
+    };
+    head && kept.tracks == fresh.tracks
 }
 
 fn album_set(detail: AlbumDetail) -> (String, Set) {

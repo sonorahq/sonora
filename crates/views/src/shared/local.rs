@@ -60,12 +60,23 @@ fn prompt_folder(offline: Option<fn(&mut App)>, cx: &mut App) {
     .detach();
 }
 
-/// Asks for an M3U or M3U8 file, or for a folder of music, and reads it into a new local
-/// playlist. One dialog takes either, since the library reads both the same way.
+/// Asks for an M3U or M3U8 file and reads it into a new local playlist.
 pub(crate) fn import_playlist(cx: &mut App) {
+    import_from(false, cx);
+}
+
+/// Asks for a folder of music and turns it, subfolders included, into a new local playlist.
+pub(crate) fn playlist_from_folder(cx: &mut App) {
+    import_from(true, cx);
+}
+
+/// Asks for one file, or one folder when `folder` is set, and hands it to the library's import.
+/// The two take separate dialogs, since Windows and the XDG portal pick only folders once
+/// folders are allowed at all.
+fn import_from(folder: bool, cx: &mut App) {
     let receiver = cx.prompt_for_paths(PathPromptOptions {
-        files: true,
-        directories: true,
+        files: !folder,
+        directories: folder,
         multiple: false,
         prompt: None,
     });

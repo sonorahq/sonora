@@ -26,7 +26,7 @@ crates/
   scrobble/   scrobbling to Last.fm, Libre.fm, ListenBrainz, Maloja and teal.fm
   lyrics/     LRC and TTML parsing, romanisation and the ranking of what every source found
   lyric-sources/
-              the standalone lyrics sources: LRCLIB, Musixmatch, NetEase, Kugou and lrc.red
+              the standalone lyrics sources: LRCLIB, NetEase, Kugou and lrc.red
   artwork/    public cover lookup and upload for a track whose own art cannot be shared
   probe/      ignored live tests against real accounts, and the lyrics probing examples
   storage/    the state.sqlite and cache.sqlite paths, schema and connection setup
@@ -139,7 +139,7 @@ cargo test --workspace
 cargo clippy --workspace --all-targets
 ```
 
-The devShell has no `cargo` or `cargo-clippy`; those come from the system profile. The flake's
+The devShell brings cargo, clippy and rustfmt of the pinned `rust-toolchain.toml`. The flake's
 default package compiles the working tree. CI caches the `stable` branch, the `nightly` branch and
 main on sonora.cachix.org.
 `.cargo/config.toml` links with mold on `x86_64-unknown-linux-gnu`, so mold must be on PATH, or

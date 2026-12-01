@@ -283,7 +283,7 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
 name = "apple"
-version = "0.51.0"
+version = "0.51.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -360,7 +360,7 @@ checksum = "d3fb67a6e08acf24fdeccbac2cb6ac4305825bd1f117462e0e6f2f193345ad56"
 
 [[package]]
 name = "artwork"
-version = "0.51.0"
+version = "0.51.1"
 dependencies = [
  "anyhow",
  "fastrand",
@@ -779,7 +779,7 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 [[package]]
 name = "bench_metrics"
 version = "0.1.0"
-source = "git+https://github.com/sonorahq/gpui?rev=d5f5fe3f3a3248dee85f57a60449abe9d645fe40#d5f5fe3f3a3248dee85f57a60449abe9d645fe40"
+source = "git+https://github.com/sonorahq/gpui?rev=2de2ee0abc8221e1f8fe83a6a1d64abb80c644fb#2de2ee0abc8221e1f8fe83a6a1d64abb80c644fb"
 dependencies = [
  "anyhow",
  "criterion",
@@ -1203,7 +1203,7 @@ checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
 name = "cli"
-version = "0.51.0"
+version = "0.51.1"
 dependencies = [
  "clap",
  "clap_complete",
@@ -1234,7 +1234,7 @@ dependencies = [
 [[package]]
 name = "collections"
 version = "0.1.0"
-source = "git+https://github.com/sonorahq/gpui?rev=d5f5fe3f3a3248dee85f57a60449abe9d645fe40#d5f5fe3f3a3248dee85f57a60449abe9d645fe40"
+source = "git+https://github.com/sonorahq/gpui?rev=2de2ee0abc8221e1f8fe83a6a1d64abb80c644fb#2de2ee0abc8221e1f8fe83a6a1d64abb80c644fb"
 dependencies = [
  "gpui_util",
  "indexmap",
@@ -1730,7 +1730,7 @@ dependencies = [
 
 [[package]]
 name = "deezer"
-version = "0.51.0"
+version = "0.51.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1782,7 +1782,7 @@ dependencies = [
 [[package]]
 name = "derive_refineable"
 version = "0.1.0"
-source = "git+https://github.com/sonorahq/gpui?rev=d5f5fe3f3a3248dee85f57a60449abe9d645fe40#d5f5fe3f3a3248dee85f57a60449abe9d645fe40"
+source = "git+https://github.com/sonorahq/gpui?rev=2de2ee0abc8221e1f8fe83a6a1d64abb80c644fb#2de2ee0abc8221e1f8fe83a6a1d64abb80c644fb"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2003,7 +2003,7 @@ checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
 name = "embed"
-version = "0.51.0"
+version = "0.51.1"
 
 [[package]]
 name = "embed-resource"
@@ -2050,7 +2050,7 @@ checksum = "66b7e2430c6dff6a955451e2cfc438f09cea1965a9d6f87f7e3b90decc014099"
 
 [[package]]
 name = "engine"
-version = "0.51.0"
+version = "0.51.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2235,6 +2235,20 @@ name = "fallible-streaming-iterator"
 version = "0.1.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7360491ce676a36bf9bb3c56c1aa791658183a54d2744120f27285738d90465a"
+
+[[package]]
+name = "fast_image_resize"
+version = "6.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f056f6b866ac980e0ebf973c6579170fa03285cb79d448435bd4d8fa2a74b511"
+dependencies = [
+ "bytemuck",
+ "cfg-if",
+ "document-features",
+ "image",
+ "num-traits",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "fastrand"
@@ -2712,7 +2726,7 @@ dependencies = [
 [[package]]
 name = "gpui"
 version = "0.2.2"
-source = "git+https://github.com/sonorahq/gpui?rev=d5f5fe3f3a3248dee85f57a60449abe9d645fe40#d5f5fe3f3a3248dee85f57a60449abe9d645fe40"
+source = "git+https://github.com/sonorahq/gpui?rev=2de2ee0abc8221e1f8fe83a6a1d64abb80c644fb#2de2ee0abc8221e1f8fe83a6a1d64abb80c644fb"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -2790,7 +2804,7 @@ dependencies = [
 [[package]]
 name = "gpui_apple"
 version = "0.1.0"
-source = "git+https://github.com/sonorahq/gpui?rev=d5f5fe3f3a3248dee85f57a60449abe9d645fe40#d5f5fe3f3a3248dee85f57a60449abe9d645fe40"
+source = "git+https://github.com/sonorahq/gpui?rev=2de2ee0abc8221e1f8fe83a6a1d64abb80c644fb#2de2ee0abc8221e1f8fe83a6a1d64abb80c644fb"
 dependencies = [
  "anyhow",
  "async-task",
@@ -2830,7 +2844,7 @@ dependencies = [
 [[package]]
 name = "gpui_linux"
 version = "0.1.0"
-source = "git+https://github.com/sonorahq/gpui?rev=d5f5fe3f3a3248dee85f57a60449abe9d645fe40#d5f5fe3f3a3248dee85f57a60449abe9d645fe40"
+source = "git+https://github.com/sonorahq/gpui?rev=2de2ee0abc8221e1f8fe83a6a1d64abb80c644fb#2de2ee0abc8221e1f8fe83a6a1d64abb80c644fb"
 dependencies = [
  "accesskit",
  "accesskit_unix",
@@ -2874,7 +2888,7 @@ dependencies = [
 [[package]]
 name = "gpui_macos"
 version = "0.1.0"
-source = "git+https://github.com/sonorahq/gpui?rev=d5f5fe3f3a3248dee85f57a60449abe9d645fe40#d5f5fe3f3a3248dee85f57a60449abe9d645fe40"
+source = "git+https://github.com/sonorahq/gpui?rev=2de2ee0abc8221e1f8fe83a6a1d64abb80c644fb#2de2ee0abc8221e1f8fe83a6a1d64abb80c644fb"
 dependencies = [
  "accesskit",
  "accesskit_macos",
@@ -2915,7 +2929,7 @@ dependencies = [
 [[package]]
 name = "gpui_macros"
 version = "0.1.0"
-source = "git+https://github.com/sonorahq/gpui?rev=d5f5fe3f3a3248dee85f57a60449abe9d645fe40#d5f5fe3f3a3248dee85f57a60449abe9d645fe40"
+source = "git+https://github.com/sonorahq/gpui?rev=2de2ee0abc8221e1f8fe83a6a1d64abb80c644fb#2de2ee0abc8221e1f8fe83a6a1d64abb80c644fb"
 dependencies = [
  "heck 0.5.0",
  "proc-macro2",
@@ -2926,7 +2940,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform"
 version = "0.1.0"
-source = "git+https://github.com/sonorahq/gpui?rev=d5f5fe3f3a3248dee85f57a60449abe9d645fe40#d5f5fe3f3a3248dee85f57a60449abe9d645fe40"
+source = "git+https://github.com/sonorahq/gpui?rev=2de2ee0abc8221e1f8fe83a6a1d64abb80c644fb#2de2ee0abc8221e1f8fe83a6a1d64abb80c644fb"
 dependencies = [
  "anyhow",
  "gpui",
@@ -2938,7 +2952,7 @@ dependencies = [
 [[package]]
 name = "gpui_shared_string"
 version = "0.1.0"
-source = "git+https://github.com/sonorahq/gpui?rev=d5f5fe3f3a3248dee85f57a60449abe9d645fe40#d5f5fe3f3a3248dee85f57a60449abe9d645fe40"
+source = "git+https://github.com/sonorahq/gpui?rev=2de2ee0abc8221e1f8fe83a6a1d64abb80c644fb#2de2ee0abc8221e1f8fe83a6a1d64abb80c644fb"
 dependencies = [
  "schemars",
  "serde",
@@ -2948,7 +2962,7 @@ dependencies = [
 [[package]]
 name = "gpui_util"
 version = "0.1.0"
-source = "git+https://github.com/sonorahq/gpui?rev=d5f5fe3f3a3248dee85f57a60449abe9d645fe40#d5f5fe3f3a3248dee85f57a60449abe9d645fe40"
+source = "git+https://github.com/sonorahq/gpui?rev=2de2ee0abc8221e1f8fe83a6a1d64abb80c644fb#2de2ee0abc8221e1f8fe83a6a1d64abb80c644fb"
 dependencies = [
  "anyhow",
  "log",
@@ -2958,7 +2972,7 @@ dependencies = [
 [[package]]
 name = "gpui_wgpu"
 version = "0.1.0"
-source = "git+https://github.com/sonorahq/gpui?rev=d5f5fe3f3a3248dee85f57a60449abe9d645fe40#d5f5fe3f3a3248dee85f57a60449abe9d645fe40"
+source = "git+https://github.com/sonorahq/gpui?rev=2de2ee0abc8221e1f8fe83a6a1d64abb80c644fb#2de2ee0abc8221e1f8fe83a6a1d64abb80c644fb"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -2986,7 +3000,7 @@ dependencies = [
 [[package]]
 name = "gpui_windows"
 version = "0.1.0"
-source = "git+https://github.com/sonorahq/gpui?rev=d5f5fe3f3a3248dee85f57a60449abe9d645fe40#d5f5fe3f3a3248dee85f57a60449abe9d645fe40"
+source = "git+https://github.com/sonorahq/gpui?rev=2de2ee0abc8221e1f8fe83a6a1d64abb80c644fb#2de2ee0abc8221e1f8fe83a6a1d64abb80c644fb"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -3223,7 +3237,7 @@ dependencies = [
 [[package]]
 name = "http_client"
 version = "0.1.0"
-source = "git+https://github.com/sonorahq/gpui?rev=d5f5fe3f3a3248dee85f57a60449abe9d645fe40#d5f5fe3f3a3248dee85f57a60449abe9d645fe40"
+source = "git+https://github.com/sonorahq/gpui?rev=2de2ee0abc8221e1f8fe83a6a1d64abb80c644fb#2de2ee0abc8221e1f8fe83a6a1d64abb80c644fb"
 dependencies = [
  "anyhow",
  "bytes",
@@ -3316,7 +3330,7 @@ dependencies = [
 
 [[package]]
 name = "i18n"
-version = "0.51.0"
+version = "0.51.1"
 dependencies = [
  "embed",
  "fluent-bundle",
@@ -3352,7 +3366,7 @@ dependencies = [
 
 [[package]]
 name = "icons"
-version = "0.51.0"
+version = "0.51.1"
 dependencies = [
  "anyhow",
  "embed",
@@ -3619,7 +3633,7 @@ dependencies = [
 
 [[package]]
 name = "input"
-version = "0.51.0"
+version = "0.51.1"
 dependencies = [
  "gpui",
  "ui",
@@ -3743,7 +3757,7 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "jellyfin"
-version = "0.51.0"
+version = "0.51.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -4115,7 +4129,7 @@ checksum = "02b614978e47ce529faee66579f2b2fe19c94aa96d910a6a9a8043b2b02d8175"
 
 [[package]]
 name = "local"
-version = "0.51.0"
+version = "0.51.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -4187,7 +4201,7 @@ dependencies = [
 
 [[package]]
 name = "logic"
-version = "0.51.0"
+version = "0.51.1"
 dependencies = [
  "anyhow",
  "fastrand",
@@ -4244,12 +4258,11 @@ dependencies = [
 
 [[package]]
 name = "lyric-sources"
-version = "0.51.0"
+version = "0.51.1"
 dependencies = [
  "anyhow",
  "async-trait",
  "base64 0.23.1",
- "dirs 7.0.0",
  "flate2",
  "log",
  "lyrics",
@@ -4264,7 +4277,7 @@ dependencies = [
 
 [[package]]
 name = "lyrics"
-version = "0.51.0"
+version = "0.51.1"
 dependencies = [
  "anyhow",
  "deunicode",
@@ -4528,7 +4541,7 @@ checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 
 [[package]]
 name = "music"
-version = "0.51.0"
+version = "0.51.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -4541,6 +4554,8 @@ dependencies = [
  "percent-encoding",
  "reqwest 0.13.5",
  "ring",
+ "rustls",
+ "rustls-platform-verifier",
  "serde",
  "serde_json",
  "sound",
@@ -5591,7 +5606,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "plex"
-version = "0.51.0"
+version = "0.51.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5758,7 +5773,7 @@ dependencies = [
 
 [[package]]
 name = "probe"
-version = "0.51.0"
+version = "0.51.1"
 dependencies = [
  "anyhow",
  "apple",
@@ -6313,7 +6328,7 @@ dependencies = [
 [[package]]
 name = "refineable"
 version = "0.1.0"
-source = "git+https://github.com/sonorahq/gpui?rev=d5f5fe3f3a3248dee85f57a60449abe9d645fe40#d5f5fe3f3a3248dee85f57a60449abe9d645fe40"
+source = "git+https://github.com/sonorahq/gpui?rev=2de2ee0abc8221e1f8fe83a6a1d64abb80c644fb#2de2ee0abc8221e1f8fe83a6a1d64abb80c644fb"
 dependencies = [
  "derive_refineable",
 ]
@@ -6534,7 +6549,7 @@ dependencies = [
 
 [[package]]
 name = "router"
-version = "0.51.0"
+version = "0.51.1"
 dependencies = [
  "gpui",
  "ui",
@@ -6807,7 +6822,7 @@ dependencies = [
 [[package]]
 name = "scheduler"
 version = "0.1.0"
-source = "git+https://github.com/sonorahq/gpui?rev=d5f5fe3f3a3248dee85f57a60449abe9d645fe40#d5f5fe3f3a3248dee85f57a60449abe9d645fe40"
+source = "git+https://github.com/sonorahq/gpui?rev=2de2ee0abc8221e1f8fe83a6a1d64abb80c644fb#2de2ee0abc8221e1f8fe83a6a1d64abb80c644fb"
 dependencies = [
  "async-task",
  "backtrace",
@@ -6859,7 +6874,7 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
 name = "scrobble"
-version = "0.51.0"
+version = "0.51.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -7250,7 +7265,7 @@ dependencies = [
 
 [[package]]
 name = "soloist"
-version = "0.51.0"
+version = "0.51.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -7270,7 +7285,7 @@ dependencies = [
 
 [[package]]
 name = "sonora"
-version = "0.51.0"
+version = "0.51.1"
 dependencies = [
  "anyhow",
  "apple",
@@ -7327,7 +7342,7 @@ dependencies = [
 
 [[package]]
 name = "sound"
-version = "0.51.0"
+version = "0.51.1"
 dependencies = [
  "alsa",
  "anyhow",
@@ -7400,7 +7415,7 @@ dependencies = [
 
 [[package]]
 name = "spotify"
-version = "0.51.0"
+version = "0.51.1"
 dependencies = [
  "aes 0.9.4",
  "anyhow",
@@ -7434,7 +7449,7 @@ dependencies = [
 
 [[package]]
 name = "spotifyapis"
-version = "0.51.0"
+version = "0.51.1"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -7478,7 +7493,7 @@ checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 
 [[package]]
 name = "state"
-version = "0.51.0"
+version = "0.51.1"
 dependencies = [
  "anyhow",
  "artwork",
@@ -7531,10 +7546,11 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
 name = "storage"
-version = "0.51.0"
+version = "0.51.1"
 dependencies = [
  "anyhow",
  "dirs 7.0.0",
+ "log",
  "rusqlite",
 ]
 
@@ -7604,7 +7620,7 @@ dependencies = [
 
 [[package]]
 name = "subsonic"
-version = "0.51.0"
+version = "0.51.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -7634,7 +7650,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 [[package]]
 name = "sum_tree"
 version = "0.1.0"
-source = "git+https://github.com/sonorahq/gpui?rev=d5f5fe3f3a3248dee85f57a60449abe9d645fe40#d5f5fe3f3a3248dee85f57a60449abe9d645fe40"
+source = "git+https://github.com/sonorahq/gpui?rev=2de2ee0abc8221e1f8fe83a6a1d64abb80c644fb#2de2ee0abc8221e1f8fe83a6a1d64abb80c644fb"
 dependencies = [
  "heapless",
  "rayon",
@@ -8012,7 +8028,7 @@ dependencies = [
 
 [[package]]
 name = "tidal"
-version = "0.51.0"
+version = "0.51.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -8497,9 +8513,10 @@ dependencies = [
 
 [[package]]
 name = "ui"
-version = "0.51.0"
+version = "0.51.1"
 dependencies = [
  "ashpd",
+ "fast_image_resize",
  "futures",
  "gpui",
  "gpui_platform",
@@ -8760,7 +8777,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "views"
-version = "0.51.0"
+version = "0.51.1"
 dependencies = [
  "dirs 7.0.0",
  "gpui",
@@ -9068,7 +9085,7 @@ dependencies = [
 
 [[package]]
 name = "webview"
-version = "0.51.0"
+version = "0.51.1"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -9333,7 +9350,7 @@ checksum = "72069c3113ab32ab29e5584db3c6ec55d416895e60715417b5b883a357c3e471"
 
 [[package]]
 name = "widevine"
-version = "0.51.0"
+version = "0.51.1"
 dependencies = [
  "anyhow",
  "cc",
@@ -9985,7 +10002,7 @@ dependencies = [
 
 [[package]]
 name = "youtube"
-version = "0.51.0"
+version = "0.51.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -10307,7 +10324,7 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 [[package]]
 name = "ztracing"
 version = "0.1.0"
-source = "git+https://github.com/sonorahq/gpui?rev=d5f5fe3f3a3248dee85f57a60449abe9d645fe40#d5f5fe3f3a3248dee85f57a60449abe9d645fe40"
+source = "git+https://github.com/sonorahq/gpui?rev=2de2ee0abc8221e1f8fe83a6a1d64abb80c644fb#2de2ee0abc8221e1f8fe83a6a1d64abb80c644fb"
 dependencies = [
  "tracing",
  "ztracing_macro",
@@ -10316,7 +10333,7 @@ dependencies = [
 [[package]]
 name = "ztracing_macro"
 version = "0.1.0"
-source = "git+https://github.com/sonorahq/gpui?rev=d5f5fe3f3a3248dee85f57a60449abe9d645fe40#d5f5fe3f3a3248dee85f57a60449abe9d645fe40"
+source = "git+https://github.com/sonorahq/gpui?rev=2de2ee0abc8221e1f8fe83a6a1d64abb80c644fb#2de2ee0abc8221e1f8fe83a6a1d64abb80c644fb"
 
 [[package]]
 name = "zune-core"

@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use ui::ActiveTheme as _;
 
 use gpui::accesskit::Role;
@@ -21,6 +23,10 @@ const CLOCK_LIFT: f32 = 2.25;
 /// The seek bar's track and thumb in pads, as `ui::Scrubber` draws them.
 const TRACK: f32 = 0.5;
 const THUMB: f32 = 1.5;
+/// How many pixels the seek bar may move in a second of playback for it to step only when the
+/// clocks turn over. A slower bar moves at most this far a second late, which reads the same and
+/// halves the frames a playing track draws. A faster one keeps stepping on every position report.
+const STEP_WITH_CLOCKS: f32 = 3.;
 
 /// The window y of the middle of the seek line as the player bar last painted it.
 #[derive(Default)]
@@ -30,9 +36,9 @@ impl Global for SeekLine {}
 
 /// The player bar's elapsed clock, seek bar and remaining or total clock. Along the slim line of
 /// the island and the minimal row the clocks stand above the line instead and show only while
-/// it is open. It follows the
-/// position on its own and redraws only when a clock reads differently or the bar would move by
-/// a device pixel, so the rest of the player bar does not draw on every position report.
+/// it is open. It follows the position on its own and redraws only when a clock reads
+/// differently or the bar would move by a device pixel. Each redraw renders the player bar and
+/// its ancestors too, so position reports that change nothing draw no frame.
 pub(crate) struct Timeline {
     playback: Entity<Playback>,
     settings: Entity<AppSettings>,
@@ -60,7 +66,9 @@ pub(crate) struct Released(pub Point<Pixels>);
 impl EventEmitter<Released> for Timeline {}
 
 /// What a position report can change on the timeline: the seconds both clocks read, and how
-/// far along the bar is in device pixels.
+/// far along the bar is in device pixels. The time left counts only while the right clock shows
+/// it. A slow bar counts only whole seconds of the position, so its fill changes on the same
+/// report as the elapsed clock rather than between them.
 #[derive(Clone, Copy, PartialEq)]
 struct Drawn {
     elapsed: u64,
@@ -155,14 +163,23 @@ impl Timeline {
         let playback = self.playback.read(cx);
         let (elapsed, total) = playback.shown_time(cx);
         let travel = f32::from(self.seek.travel(cx.theme().metrics.pad));
-        let at = self.pending.unwrap_or_else(|| fraction(elapsed, total));
+        let slow = travel <= STEP_WITH_CLOCKS * total.as_secs_f32();
+        let paced = match slow {
+            true => Duration::from_secs(elapsed.as_secs()),
+            false => elapsed,
+        };
+        let at = self.pending.unwrap_or_else(|| fraction(paced, total));
+        let time_left = self.settings.read(cx).player_bar_time_left();
         Drawn {
             elapsed: elapsed.as_secs(),
-            left: total.saturating_sub(elapsed).as_secs(),
+            left: match time_left {
+                true => total.saturating_sub(elapsed).as_secs(),
+                false => 0,
+            },
             total: total.as_secs(),
             fill: (at * travel * self.scale).round() as i64,
-            seekable: playback.shown_track(cx).is_some(),
-            time_left: self.settings.read(cx).player_bar_time_left(),
+            seekable: playback.has_shown_track(cx),
+            time_left,
         }
     }
 
@@ -202,7 +219,7 @@ impl Render for Timeline {
         };
 
         let playback = self.playback.read(cx);
-        let seekable = playback.shown_track(cx).is_some();
+        let seekable = playback.has_shown_track(cx);
         let (elapsed, total) = playback.shown_time(cx);
         let progress = self.pending.unwrap_or_else(|| fraction(elapsed, total));
         let time_left = self.settings.read(cx).player_bar_time_left();

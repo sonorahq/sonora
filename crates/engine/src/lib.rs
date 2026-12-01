@@ -1167,11 +1167,21 @@ fn audio_loop<F: Fetch>(
                 Err(TryRecvError::Empty) => None,
                 Err(TryRecvError::Disconnected) => return,
             },
-            (None, true) => match jobs.recv_timeout(Paced::poll()) {
-                Ok(job) => Some(job),
-                Err(RecvTimeoutError::Timeout) => None,
-                Err(RecvTimeoutError::Disconnected) => return,
-            },
+            (None, true) => {
+                let rate = current
+                    .as_ref()
+                    .map_or_else(|| paced.rate(), |held| held.rate);
+                let report_in = interval.saturating_sub(reported_at.elapsed());
+                let waited = match idle_wait(playing, joining.is_some(), rate, report_in) {
+                    Some(timeout) => jobs.recv_timeout(timeout),
+                    None => jobs.recv().map_err(|_| RecvTimeoutError::Disconnected),
+                };
+                match waited {
+                    Ok(job) => Some(job),
+                    Err(RecvTimeoutError::Timeout) => None,
+                    Err(RecvTimeoutError::Disconnected) => return,
+                }
+            }
         };
         let job = job.map(|job| match job {
             Job::Seek(position) => Job::Seek(latest_seek(&jobs, position, &mut stashed)),
@@ -1456,6 +1466,19 @@ fn audio_loop<F: Fetch>(
             Ok(queued) => written += queued as u64,
             Err(_) => return,
         }
+    }
+}
+
+/// How long an idle audio thread waits for a job, or `None` to wait however long the next one
+/// takes. A pending join keeps the short poll even paused, as the output can take a few samples
+/// after a pause and the join's events land on the sample, and a full queue while playing frees a
+/// place once per chunk at `rate` Hz with the next position report due in `report_in`.
+fn idle_wait(playing: bool, joining: bool, rate: u32, report_in: Duration) -> Option<Duration> {
+    let chunk = Duration::from_secs_f64(CHUNK as f64 / f64::from(rate.max(1)));
+    match (playing, joining) {
+        (_, true) => Some(Paced::poll()),
+        (false, false) => None,
+        (true, false) => Some(report_in.min(chunk).max(Paced::poll())),
     }
 }
 

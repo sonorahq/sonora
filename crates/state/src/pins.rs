@@ -259,9 +259,9 @@ impl Pins {
     /// arrived in, which for the pins is the one the user dragged.
     fn lay_out(&self, pins: &mut [Pin], cx: &App) {
         match self.sort(cx) {
-            Some(PinSort::Alphabetical) => pins.sort_by_key(|pin| pin.title.to_lowercase()),
+            Some(PinSort::Alphabetical) => pins.sort_by_cached_key(|pin| pin.title.to_lowercase()),
             Some(PinSort::Kind) => {
-                pins.sort_by_key(|pin| (rank(pin.kind), pin.title.to_lowercase()))
+                pins.sort_by_cached_key(|pin| (rank(pin.kind), pin.title.to_lowercase()))
             }
             None => return,
         }

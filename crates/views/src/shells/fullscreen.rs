@@ -18,15 +18,15 @@ use input::{
 use router::{Destination, navigate};
 use state::{AppSettings, Cover, FullscreenControlsAutohide, Playback, Queue, SideTab, Sonora};
 use ui::{
-    ActiveTheme as _, Artwork, Badge, Button, Flight, InlineLink, InlineLinks, Motion,
-    Motioned as _, Popup, Room, Scrollbar, Scrubber, ScrubberState, Springs, Sprung, TabBar, Text,
-    Visualizer, Zoom, clock, entering, snapped,
+    ActiveTheme as _, Artwork, Badge, Button, Flight, Motion, Motioned as _, Popup, Room,
+    Scrollbar, Scrubber, ScrubberState, Springs, Sprung, TabBar, Text, Visualizer, Zoom, clock,
+    entering, snapped,
 };
 
 use crate::chrome::{
     Aside, BarParts, COVER_GAP, PlayerBar, SessionsButton, TitleBarOptions, Volume, jam, members,
 };
-use crate::shared::menus::ItemMenu;
+use crate::shared::menus::{CardMenu, ItemMenu};
 use crate::shared::now_playing::track_details;
 use crate::shared::transport::{
     Backdrops, COVER_FLIGHT, CoverFade, CoverRoom, ShellSwap, clock_ems, end_clock, fraction, like,
@@ -455,9 +455,9 @@ impl FullscreenView {
 
     /// Whether anything under the pointer should hold the chrome awake. A hover flag only counts
     /// while the pointer is over the window: one set when it left stays set, and a stale flag
-    /// would keep the controls up for good. A Jam invite, a panel's track menu or the Sessions
-    /// menu drawn over the view holds it too, since the pointer over any of them never reaches
-    /// the view and the cursor would hide under it.
+    /// would keep the controls up for good. A Jam invite, a panel's track menu, an artist's menu
+    /// or the Sessions menu drawn over the view holds it too, since the pointer over any of them
+    /// never reaches the view and the cursor would hide under it.
     fn busy(&self, cx: &App) -> bool {
         let parked = self.volume.parked()
             || self.over_pill
@@ -471,6 +471,7 @@ impl FullscreenView {
             || self.volume.held
             || self.pending.is_some()
             || self.context_menu.is_some()
+            || CardMenu::open(cx)
             || self.sessions.read(cx).open()
             || (self.panel.is_some() && self.aside.read(cx).menu_open())
             || Sonora::global(cx).devices.read(cx).invite().is_some()
@@ -887,21 +888,15 @@ impl FullscreenView {
             .when_some(track, |this, track| {
                 this.child(
                     div().flex().w_full().min_w_0().justify_center().child(
-                        InlineLinks::new(
+                        shared::cells::artist_links(
                             "fullscreen-artists",
-                            track.artist_refs.iter().map(|artist| {
-                                InlineLink::new(
-                                    artist.name.clone(),
-                                    artist.id.clone().map(Into::into),
-                                )
-                            }),
+                            track.artist_refs.clone(),
                             track.artists.clone(),
                             shared::quiet(&theme),
                         )
                         .text_size(theme.text(Text::Body))
                         .truncate()
-                        .when(shadowed, |this| this.text_shadow(shadow))
-                        .on_click(|id, cx| navigate(Destination::Artist(id), cx)),
+                        .when(shadowed, |this| this.text_shadow(shadow)),
                     ),
                 )
             })
@@ -1105,7 +1100,7 @@ impl FullscreenView {
         let empty = muted.opacity(0.3);
         let text = theme.text(Text::Tiny);
         let playback = self.playback.read(cx);
-        let seekable = playback.shown_track(cx).is_some();
+        let seekable = playback.has_shown_track(cx);
         let (elapsed, total) = playback.shown_time(cx);
         let progress = self.pending.unwrap_or_else(|| fraction(elapsed, total));
         let time_left = self.settings.read(cx).player_bar_time_left();

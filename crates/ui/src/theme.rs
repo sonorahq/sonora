@@ -19,7 +19,10 @@ pub const MIN_LYRICS_SCALE: f32 = 0.6;
 pub const MAX_LYRICS_SCALE: f32 = 2.;
 
 const FADE: Duration = Duration::from_millis(320);
-const FRAME: Duration = Duration::from_millis(8);
+/// How often a theme fade steps, at most 60 times a second. Every step redraws each window
+/// without its view caches, since views read the theme in render, so stepping faster than a
+/// common display only costs frames on a fast one.
+const FRAME: Duration = Duration::from_micros(16_667);
 
 const SURFACE_TINT: f32 = 0.5;
 const BORDER_TINT: f32 = 0.4;

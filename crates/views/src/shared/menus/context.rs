@@ -432,8 +432,12 @@ impl ItemMenu {
             QueuePlacement::Last,
         );
         // A provider that lists no station tracks gets no station item at all, rather than one
-        // that plays the seed and stops.
-        let stations = Sonora::global(cx).session.read(cx).capabilities().radio;
+        // that plays the seed and stops. The provider asked is the one holding the track.
+        let stations = Sonora::global(cx)
+            .session
+            .read(cx)
+            .capabilities_of(shelf)
+            .radio;
         let radio = match (many || !stations, track.id.is_some() && track.playable) {
             (true, _) => None,
             (false, true) => {
@@ -1132,14 +1136,14 @@ pub(crate) fn album_menu(
     )
 }
 
-/// The tiles of an artist menu: the follow heart where the provider can follow artists, and the
-/// pin.
+/// The tiles of an artist menu: the follow heart where the provider holding the artist can follow
+/// artists, and the pin.
 fn artist_tiles(artist: &SavedArtist, cx: &App) -> Vec<Tile> {
     let sonora = Sonora::global(cx);
     let follow = sonora
         .session
         .read(cx)
-        .capabilities()
+        .capabilities_of(Shelf::of(&artist.id))
         .follow_artists
         .then(|| {
             let state = sonora.library.read(cx);
@@ -1772,6 +1776,11 @@ pub(crate) fn new_playlist_menu(
             MenuItem::new("import-playlist", t!("menu-import-playlist"))
                 .icon("icons/file-music.svg")
                 .on_click(|_, _, cx| local::import_playlist(cx))
+        }))
+        .items(importable.then(|| {
+            MenuItem::new("playlist-from-folder", t!("menu-playlist-from-folder"))
+                .icon("icons/folder-open.svg")
+                .on_click(|_, _, cx| local::playlist_from_folder(cx))
         }))
 }
 

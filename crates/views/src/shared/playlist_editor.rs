@@ -341,6 +341,48 @@ impl PlaylistEditor {
         Some(div().flex().child(bar))
     }
 
+    /// The other ways to start a blank new playlist, from a playlist file or from a folder of
+    /// music. Both land on the local shelf, so they show only once a music folder is there. They
+    /// take a row of their own that wraps, so a long translation never squeezes the title.
+    fn imports(&self, edit: &Edit, cx: &mut Context<Self>) -> Option<Div> {
+        let Edit::Create { addition, .. } = edit else {
+            return None;
+        };
+        let configured = !Sonora::global(cx).session.read(cx).local_paths().is_empty();
+        if !addition.is_empty() || !configured {
+            return None;
+        }
+        let import = |id: &'static str, icon: &'static str, label, run: fn(&mut App)| {
+            Button::new(id)
+                .outline()
+                .small()
+                .icon(icon)
+                .label(label)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.close(window, cx);
+                    run(cx);
+                }))
+        };
+        Some(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_2()
+                .child(import(
+                    "import-playlist",
+                    "icons/file-music.svg",
+                    t!("menu-import-playlist"),
+                    crate::shared::local::import_playlist,
+                ))
+                .child(import(
+                    "playlist-from-folder",
+                    "icons/folder-open.svg",
+                    t!("menu-playlist-from-folder"),
+                    crate::shared::local::playlist_from_folder,
+                )),
+        )
+    }
+
     fn details(&self, playlist: &Playlist, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *cx.theme();
         let covers = matches!(self.edit.as_ref(), Some(Edit::MixedDetails(_)))
@@ -434,6 +476,7 @@ impl Render for PlaylistEditor {
                 }))
         });
         let shelves = self.shelves(&edit, cx);
+        let imports = self.imports(&edit, cx);
         let detail = match &edit {
             Edit::Delete(playlist) => Some(t!("confirm-delete-named", name = &playlist.name)),
             Edit::MixedDelete(playlist) => Some(t!("confirm-delete-named", name = &playlist.name)),
@@ -460,13 +503,13 @@ impl Render for PlaylistEditor {
                 Modal::new("playlist-editor", title)
                     .w(theme.metrics.cover * 2.8)
                     .when_some(detail, Modal::detail)
-                    .when_some(import, Modal::trailing)
                     .when_some(shelves, Modal::child)
                     .map(|modal| match &edit {
                         Edit::Details(playlist) | Edit::MixedDetails(playlist) => modal.child(self.details(playlist, cx)),
                         _ if asking => modal,
                         _ => modal.child(self.name_form(cx)),
                     })
+                    .when_some(imports, Modal::child)
                     .action(
                         Button::new("cancel-playlist-edit")
                             .ghost()

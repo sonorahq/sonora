@@ -130,18 +130,33 @@ impl Database {
         }
     }
 
+    /// Opens `state.sqlite` in write-ahead mode with `synchronous=NORMAL`, so a commit appends to
+    /// the log without an fsync and readers never wait on a writer. A commit survives the app
+    /// crashing, and only a power loss can drop the last few. A file that could not switch to
+    /// write-ahead mode keeps full syncs, since its rollback journal is unsafe without them.
     pub fn open(&self) -> Result<Connection> {
-        connect(&self.path, SCHEMA, &self.ready, "app state")
+        let connection = connect(&self.path, SCHEMA, &self.ready, "app state", true)?;
+        let mode: String = connection
+            .pragma_query_value(None, "journal_mode", |row| row.get(0))
+            .context("cannot read the app state journal mode")?;
+        if mode.eq_ignore_ascii_case("wal") {
+            connection
+                .pragma_update(None, "synchronous", "NORMAL")
+                .context("cannot configure app state")?;
+        }
+        Ok(connection)
     }
 }
 
-/// Opens `path`, applying `schema` the first time this process opens it. `what` names the
-/// database in the errors a caller sees.
+/// Opens `path`, applying `schema` the first time this process opens it, and switching the file
+/// to write-ahead logging then when `wal` is set. `what` names the database in the errors a
+/// caller sees.
 pub(crate) fn connect(
     path: &Path,
     schema: &str,
     ready: &Mutex<bool>,
     what: &str,
+    wal: bool,
 ) -> Result<Connection> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
@@ -154,6 +169,17 @@ pub(crate) fn connect(
     let mut ready = ready
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !*ready && wal {
+        // The journal mode is stored in the file, so switching once per process is enough. A
+        // switch that fails leaves the rollback journal in place.
+        match connection
+            .pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get::<_, String>(0))
+        {
+            Ok(mode) if mode.eq_ignore_ascii_case("wal") => {}
+            Ok(mode) => log::warn!("storage: {what} stays in {mode} journal mode"),
+            Err(error) => log::warn!("storage: cannot switch {what} to WAL: {error}"),
+        }
+    }
     if !*ready {
         connection
             .execute_batch(schema)

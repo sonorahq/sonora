@@ -146,9 +146,20 @@ impl Cache {
             .context("cannot trim cached lyrics")?;
         transaction.commit().context("cannot save cached lyrics")
     }
+
+    /// Deletes every sheet stored by a format other than `version`, which a reader would skip
+    /// anyway.
+    pub fn drop_lyrics_except(&self, version: u32) -> Result<()> {
+        let connection = self.open()?;
+        connection
+            .execute("DELETE FROM lyrics WHERE version <> ?", params![version])
+            .context("cannot drop outdated cached lyrics")?;
+        Ok(())
+    }
+
     /// A connection with every cache table in place. The local scan index reaches for this
     /// directly, the way local playlists do with [`crate::Database`].
     pub fn open(&self) -> Result<rusqlite::Connection> {
-        crate::connect(&self.path, SCHEMA, &self.ready, "the cache")
+        crate::connect(&self.path, SCHEMA, &self.ready, "the cache", false)
     }
 }

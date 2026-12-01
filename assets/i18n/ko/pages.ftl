@@ -194,6 +194,7 @@ tags-disc = 디스크 번호
 tags-disc-total = 총 디스크 수
 tags-album = 앨범
 tags-album-artist = 앨범 아티스트
+tags-album-artists = 앨범 아티스트 목록
 tags-year = 연도
 tags-genre = 장르
 tags-composer = 작곡가

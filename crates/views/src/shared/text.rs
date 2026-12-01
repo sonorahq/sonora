@@ -46,6 +46,12 @@ pub(crate) fn holds(haystack: &str, needle: &str) -> bool {
         .any(|(at, _)| starts(&haystack[at..], needle))
 }
 
+/// The text lowercased the way `folded` compares it, so two folds order as `folded` orders
+/// their texts.
+pub(crate) fn fold(text: &str) -> String {
+    text.chars().flat_map(char::to_lowercase).collect()
+}
+
 pub(crate) fn folded(left: &str, right: &str) -> Ordering {
     let mut left = left.chars().flat_map(char::to_lowercase);
     let mut right = right.chars().flat_map(char::to_lowercase);

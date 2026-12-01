@@ -149,7 +149,7 @@ fn main() -> ExitCode {
             database.clone(),
             storage::Cache::standard(),
         ));
-        let lyrics_http = reqwest::Client::new();
+        let lyrics_http = music::tls::client();
         let lyrics: Vec<Arc<dyn LyricsProvider>> = vec![
             Arc::new(local::LocalLyrics),
             Arc::new(subsonic::SubsonicLyrics::new()),
@@ -158,9 +158,6 @@ fn main() -> ExitCode {
             Arc::new(spotify.lyrics()),
             Arc::new(youtube::YouTubeLyrics::new()),
             Arc::new(lyric_sources::lrcred::LrcRed::new(lyrics_http.clone())),
-            Arc::new(lyric_sources::musixmatch::Musixmatch::new(
-                lyrics_http.clone(),
-            )),
             Arc::new(lyric_sources::lrclib::LrcLib::new(lyrics_http.clone())),
             Arc::new(lyric_sources::kugou::Kugou::new(lyrics_http.clone())),
             Arc::new(lyric_sources::netease::NetEase::new(lyrics_http)),

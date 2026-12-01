@@ -1,5 +1,6 @@
 use std::ffi::c_void;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -305,8 +306,9 @@ fn is_remote(cover: &str) -> bool {
     cover.starts_with("http://") || cover.starts_with("https://")
 }
 
-/// The cached file for a cover url, downloaded on first sight. The bytes have to decode as an
-/// image before they are kept, so the widget never opens something it cannot draw.
+/// The cached file for a cover url, downloaded on first sight. The bytes have to open as an image
+/// of a format the widget draws before they are kept. Only the header is read for that, since
+/// nothing here needs the pixels.
 async fn artwork(url: &str) -> Result<PathBuf> {
     let dir = dirs::cache_dir()
         .unwrap_or_else(std::env::temp_dir)
@@ -331,11 +333,9 @@ async fn artwork(url: &str) -> Result<PathBuf> {
         }
     }
 
-    let bytes = reqwest::Client::builder()
-        .timeout(COVER_TIMEOUT)
-        .build()
-        .context("cannot build the cover client")?
+    let bytes = music::tls::client()
         .get(url)
+        .timeout(COVER_TIMEOUT)
         .send()
         .await
         .context("cannot request the cover")?
@@ -345,7 +345,9 @@ async fn artwork(url: &str) -> Result<PathBuf> {
         .await
         .context("cannot read the cover")?;
     let format = image::guess_format(&bytes).context("cannot tell the cover format")?;
-    image::load_from_memory_with_format(&bytes, format).context("cannot decode the cover")?;
+    image::ImageReader::with_format(Cursor::new(&bytes), format)
+        .into_dimensions()
+        .context("cannot decode the cover")?;
 
     std::fs::create_dir_all(&dir).context("cannot create the artwork cache")?;
     let path = dir.join(&key).with_extension(extension(format));
