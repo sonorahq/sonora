@@ -40,6 +40,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Settings → Music folders has Update metadata, which reads again only the songs whose Date Modified changed, beside a full Rescan.
 - Sonora is fully translated into every language it ships, with outdated strings brought up to date and long labels shortened to fit.
 - Plex downloads are now ordinary audio files named after the artist and title, which any other player opens. Downloads you already have are converted the next time you sign in, and Open downloads under Settings → Storage shows the folder.
+- Covers appear sooner and cost far less CPU while you scroll albums, songs and Home, most of all with large cover art in a local library.
 
 ### Fixed
 
