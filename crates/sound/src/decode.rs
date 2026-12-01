@@ -97,6 +97,14 @@ impl Decoded {
         }
     }
 
+    /// Duration reported by the decoder, accounting for any trim applied to the source.
+    pub fn total_duration(&self) -> Option<Duration> {
+        match &self.0 {
+            Inner::Whole(decoder) => decoder.total_duration(),
+            Inner::Trimmed(trimmed) => trimmed.total_duration(),
+        }
+    }
+
     pub fn sample_rate(&self) -> u32 {
         match &self.0 {
             Inner::Whole(decoder) => decoder.sample_rate().get(),

@@ -11,7 +11,6 @@ async-trait.workspace = true
 bytes.workspace = true
 cpal.workspace = true
 dirs.workspace = true
-futures.workspace = true
 jiff.workspace = true
 log.workspace = true
 reqwest.workspace = true
