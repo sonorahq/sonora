@@ -199,3 +199,21 @@ tags-composer = Compositor
 tags-publisher = Editor
 tags-isrc = ISRC
 tags-comment = Comentari
+
+# Noves publicacions
+releases-eyebrow = Dels artistes que segueixes
+releases-checking = S'estan consultant { $done } de { $total } artistes
+releases-filters = Tipus de publicació
+releases-filter-albums = Àlbums
+releases-filter-singles = Senzills i EP
+releases-filter-compilations = Recopilacions
+releases-filter-appears-on = Col·laboracions
+releases-empty = No hi ha cap publicació dels artistes que segueixes en aquest període.
+releases-no-artists = Segueix artistes per veure aquí les seves noves publicacions.
+releases-filtered = No hi ha cap publicació dels tipus seleccionats.
+releases-not-loaded = No s'han pogut carregar les noves publicacions.
+releases-load-more = Carrega'n més
+releases-unsupported = Aquest servei encara no admet les noves publicacions.
+releases-guest = Les noves publicacions no estan disponibles en mode de convidat. Com que no has iniciat sessió, Sonora no pot saber quins artistes segueixes.
+releases-offline = Torna a connectar-te per acabar de carregar les noves publicacions.
+releases-incomplete = No s'han pogut carregar les publicacions d'alguns artistes.
