@@ -7,6 +7,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- With Offline as the provider, an artist's menu and page have the favorite heart again.
+- A local song's menu no longer offers Start radio, which only played that one song.
+
 ## [0.51.1] - 2026-12-01
 
 ### Added
