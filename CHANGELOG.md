@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.51.1] - 2026-12-01
+
 ### Added
 
 - Lyrics files exported from Apple Music with `v1:` and `v2:` singer tags and `[bg: …]` lines show their duets and background vocals.
@@ -21,9 +23,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Home and End walk a list to its first and last song, Cmd-Up and Cmd-Down on a Mac, and hold Shift to take every row in between.
 - Ctrl-A, or Cmd-A on a Mac, picks every song the list shows, from anywhere on the page.
 - While the page search is open, the arrow and page keys walk what it found and Enter plays the song they land on, with the query still there to be typed into.
+- Shift-Enter in search or the command palette adds the picked song to the queue instead of playing it.
+- Settings → About credits everyone who contributed to Sonora, with the faces of the latest contributors and a link to the full list on GitHub.
 
 ### Changed
 
+- Lyrics saved before this update are cleared and looked up again when a song plays.
 - Refresh on a local library page picks up tags edited in other apps, unless a music folder is on network storage.
 - Settings → Music folders has Update metadata, which reads again only the songs whose Date Modified changed, beside a full Rescan.
 - Sonora is fully translated into every language it ships, with outdated strings brought up to date and long labels shortened to fit.
@@ -31,9 +36,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Apple Music artist pages open without waiting for your whole album library to be read.
+- The stable and nightly Nix packages stay in sonora.cachix.org and download ready-built instead of compiling once the cache fills up.
 - Long group names in Settings wrap onto a second line instead of running into the setting beside them.
 - Seeking into the last seconds of a song no longer leaves the next one stuck silent.
 - Sorting a long playlist or album by a column no longer holds the app up for most of a second.
+- Apple Music playlists show how many songs they have instead of 0.
 - While Spotify plays through Soloist, skipping, picking a song, seeking and dragging the volume take effect on screen at once, and the Sessions menu no longer lists Soloist as a device.
 - The built-in themes are easier to read, and toast icons no longer wash out on Catppuccin Latte, Gruvbox Light, Rosé Pine Dawn and Solarized Light.
 - Deezer albums with more than 25 songs show every song instead of only the first 25.
@@ -45,6 +53,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Resizing a column changes only the two columns beside the edge you drag, and Length keeps its width when the window resizes.
 - The arrow keys walk on from the song that is playing, instead of jumping to the top or the bottom of the list.
 - On a page with a header above the list, such as an album or a playlist, the arrow keys no longer let the selected song walk off the bottom of the window.
+- Next skips past the last song of a playlist when Repeat All is on.
+- Resetting the queue keeps a song you queued by hand playing and picks the collection up after the last of its songs that already played.
+- Local songs titled only with symbols or emoji, such as `☆♥`, load their lyrics again.
+- The repeat shortcut cycles through off, Repeat All and Repeat One, like the player bar button.
 
 ## [0.51.0] - 2026-11-28
 
@@ -1396,8 +1408,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   above it as its artist.
 - Saving the tag editor no longer erases a release date it could not read, like `99` or
   `平成11年`, when the year was left alone.
-- Lyrics from Apple Music, Musixmatch, LrcLib and NetEase no longer go missing when the provider
-  sends a timestamp or song length out of range.
+- Lyrics from Apple Music, LrcLib and NetEase no longer go missing when the provider sends
+  a timestamp or song length out of range.
 - The local library no longer fails to load when a file's date tag is written like `平成11年` or
   `２００４`.
 
@@ -2292,9 +2304,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A duet now reads as one. Lines sung by the second voice sit against the right edge of the panel,
   the way Apple Music lays them out, and their background vocals follow to that side. "Shallow",
   "Under Pressure", "Summer Nights" and "Ain't No Mountain High Enough" all split this way.
-- Musixmatch is asked second and covers songs Apple has no sheet for, such as YOASOBI's 夜に駆ける.
-  When Musixmatch decides the network is asking too often it stops answering, so Sonora leaves it
-  alone for ten minutes and the other sources carry on.
 
 ### Changed
 
@@ -3017,7 +3026,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Initial release: a native Spotify client with playback, an interactive queue, the saved library,
 search, album, playlist, artist and song pages, context menus and adaptive theming.
 
-[unreleased]: https://github.com/sonorahq/sonora/compare/v0.51.0...HEAD
+[unreleased]: https://github.com/sonorahq/sonora/compare/v0.51.1...HEAD
+[0.51.1]: https://github.com/sonorahq/sonora/compare/v0.51.0...v0.51.1
 [0.51.0]: https://github.com/sonorahq/sonora/compare/v0.50.3...v0.51.0
 [0.50.3]: https://github.com/sonorahq/sonora/compare/v0.50.2...v0.50.3
 [0.50.2]: https://github.com/sonorahq/sonora/compare/v0.50.1...v0.50.2

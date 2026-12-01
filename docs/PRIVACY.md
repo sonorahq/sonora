@@ -32,7 +32,6 @@ Lyrics are on by default. While they are on, Sonora looks up lyrics for every tr
 The sources on by default are:
 
 - lrc.red, listed as "Apple Music" in the settings, which receives title, artist, album and length
-- Musixmatch, which receives title, artist, album and length, or the Spotify track ID for a Spotify track. Sonora obtains a Musixmatch user token, keeps it on the device and sends it with every request, so Musixmatch can tell requests from the same installation apart.
 - LRCLIB, which receives title and artist
 - YouTube Music, searched as a guest with title and artist, even without a YouTube account
 - Spotify, searched with title and artist through the signed-in account, only when a Spotify account is signed in
