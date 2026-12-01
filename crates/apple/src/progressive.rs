@@ -406,7 +406,7 @@ impl Cenc {
             License::Pending => return Ok(Plan::Wait),
             License::Released => return Ok(Plan::Finished(None)),
         };
-        let rest = idle() || keys.since.elapsed().unwrap_or_default() >= LICENSE_AGE;
+        let rest = idle() || keys.since.elapsed().map_or(true, |age| age >= LICENSE_AGE);
         let reading = self.reading.min(self.samples.len());
         match rest {
             true => self.gather(spool, (reading..self.samples.len()).chain(0..reading), run)?,
