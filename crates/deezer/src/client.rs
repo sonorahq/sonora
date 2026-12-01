@@ -1117,6 +1117,7 @@ impl MusicApi for DeezerClient {
             channel: false,
         };
         Ok(Artist {
+            upcoming_release: None,
             name: own.name.clone(),
             cover_large: detail
                 .get("picture_xl")
@@ -1493,7 +1494,11 @@ impl MusicApi for DeezerClient {
                 track.genres.clone_from(&genres);
             }
         }
-        Ok(AlbumDetail { album, tracks })
+        Ok(AlbumDetail {
+            album,
+            tracks,
+            release_at: None,
+        })
     }
 
     async fn album_tracks(&self, album_id: &str) -> Result<Vec<Track>> {

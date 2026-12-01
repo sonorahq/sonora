@@ -605,6 +605,7 @@ impl Downloads {
         Some(AlbumDetail {
             album: album.clone(),
             tracks: set.tracks.clone(),
+            release_at: None,
         })
     }
 

@@ -1915,7 +1915,11 @@ impl MusicApi for AppleClient {
         };
         let album = album.context("cannot read the apple album")?;
         album.date_tracks(&mut tracks);
-        Ok(AlbumDetail { album, tracks })
+        Ok(AlbumDetail {
+            album,
+            tracks,
+            release_at: None,
+        })
     }
 
     async fn album_tracks(&self, album_id: &str) -> Result<Vec<Track>> {

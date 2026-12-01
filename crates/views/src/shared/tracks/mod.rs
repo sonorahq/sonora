@@ -881,13 +881,17 @@ impl TableSource for TrackSource {
     /// The track's title and artists, which is what a screen reader announces for its row.
     fn name(&self, row: usize, cx: &App) -> Option<SharedString> {
         let track = self.provider.tracks(cx).get(row)?;
-        Some(match track.artists.is_empty() {
+        let name = match track.artists.is_empty() {
             true => SharedString::from(track.name.clone()),
             false => t!(
                 "track-row-name",
                 title = track.name.as_str(),
                 artists = track.artists.as_str()
             ),
+        };
+        Some(match track.playable {
+            true => name,
+            false => t!("common-unavailable", name = &name),
         })
     }
 

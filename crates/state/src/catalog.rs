@@ -277,6 +277,7 @@ impl CatalogSource {
             Some(album) => Ok(Arc::new(AlbumDetail {
                 album,
                 tracks: Vec::new(),
+                release_at: None,
             })),
             None => self.album(id).await,
         }
@@ -548,6 +549,7 @@ mod tests {
                     ..Default::default()
                 },
                 tracks: Vec::new(),
+                release_at: None,
             }
         }
 

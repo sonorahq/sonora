@@ -4,13 +4,14 @@ use crate::session::Session;
 use anyhow::{Context as _, Result};
 use futures::{StreamExt as _, stream};
 use spotifyapis::proto::extended_metadata::{
-    AlbumGroup, AlbumType, Artist as ArtistMessage, Image, RelatedCreators, RelatedEntities,
-    Reputation, VisualIdentity,
+    Album as AlbumMessage, AlbumGroup, AlbumType, Artist as ArtistMessage, ArtistHeadline, Image,
+    RelatedCreators, RelatedEntities, Reputation, VisualIdentity,
 };
 
 use crate::{albums, collection, collection::take, wire};
 use music::{
     Album, AlbumCatalogue, Artist, ArtistCatalogue, ArtistProfile, SUGGESTIONS, SavedArtist, Track,
+    UpcomingRelease,
 };
 use spotifyapis::proto::extended_metadata::{ExtensionKind, MetadataKey, MetadataPayload};
 
@@ -22,6 +23,7 @@ const ARTIST_OVERVIEW: &[ExtensionKind] = &[
     ExtensionKind::ArtistV4,
     ExtensionKind::VisualIdentity,
     ExtensionKind::OnPlatformReputation,
+    ExtensionKind::ArtistHeadline,
 ];
 
 /// Reads the profile and official ranking before hydrating tracks and releases together.
@@ -48,8 +50,17 @@ pub async fn artist(session: &Session, artist_id: &str) -> Result<Artist> {
         .into_iter()
         .take(OVERVIEW_RELEASES)
         .collect::<Vec<_>>();
+    let promoted = take::<ArtistHeadline>(&mut data, ExtensionKind::ArtistHeadline, &uri)
+        .and_then(|headline| headline.release)
+        .map(|release| release.uri)
+        .filter(|uri| {
+            uri.strip_prefix(ALBUM_PREFIX)
+                .and_then(spotifyapis::id::raw_id)
+                .is_some()
+        });
     let ranked = ranked_tracks(session, &artist).await;
-    let (top_tracks, albums) = overview_cards(session, &ranked, &releases).await?;
+    let (top_tracks, albums, upcoming_release) =
+        overview_cards(session, &ranked, &releases, promoted.as_deref()).await?;
     Ok(Artist {
         name: profile.name,
         cover_large: profile.cover_large,
@@ -62,6 +73,7 @@ pub async fn artist(session: &Session, artist_id: &str) -> Result<Artist> {
             .and_then(|stats| audience_count(stats.total_established_user_relationships)),
         top_tracks,
         albums,
+        upcoming_release,
     })
 }
 
@@ -217,19 +229,22 @@ async fn ranked_tracks(session: &Session, artist: &ArtistMessage) -> Vec<String>
     fallback
 }
 
-/// Hydrates tracks, play counts, and album cards in one request per batch.
+/// Hydrates tracks, play counts, and release cards in one request per batch.
 async fn overview_cards(
     session: &Session,
     ranked: &[String],
     releases: &[String],
-) -> Result<(Vec<Track>, Vec<Album>)> {
+    promoted: Option<&str>,
+) -> Result<(Vec<Track>, Vec<Album>, Option<UpcomingRelease>)> {
     let requests = ranked
         .iter()
         .map(|uri| (uri.as_str(), collection::TRACK_DETAILS))
         .chain(
             releases
                 .iter()
-                .map(|uri| (uri.as_str(), &[ExtensionKind::AlbumV4][..])),
+                .map(String::as_str)
+                .chain(promoted)
+                .map(|uri| (uri, &[ExtensionKind::AlbumV4][..])),
         )
         .collect::<Vec<_>>();
     let mut data = collection::extended_batch(session, &requests).await?;
@@ -237,8 +252,18 @@ async fn overview_cards(
         .iter()
         .filter_map(|uri| collection::take_track(&mut data, uri))
         .collect();
+    let upcoming = promoted.and_then(|uri| {
+        let album: AlbumMessage = data
+            .get(&(ExtensionKind::AlbumV4, uri.to_owned()))?
+            .decode()
+            .ok()?;
+        Some(UpcomingRelease {
+            album: albums::album_from(uri, &album),
+            release_at: albums::prerelease_end(&album)?,
+        })
+    });
     let albums = newest_first(release_cards(releases, &mut data));
-    Ok((ranked, albums))
+    Ok((ranked, albums, upcoming))
 }
 
 fn release_cards<'a>(

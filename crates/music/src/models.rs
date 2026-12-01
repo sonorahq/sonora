@@ -298,6 +298,8 @@ fn is_no_label(label: &str) -> bool {
 pub struct AlbumDetail {
     pub album: Album,
     pub tracks: Vec<Track>,
+    /// The provider's countdown target, in Unix seconds, when it publishes one.
+    pub release_at: Option<i64>,
 }
 
 /// What an album page fills in once its tracks are already on screen: the releases the
@@ -502,6 +504,15 @@ pub struct Artist {
     pub followers: Option<u64>,
     pub top_tracks: Vec<Track>,
     pub albums: Vec<Album>,
+    pub upcoming_release: Option<UpcomingRelease>,
+}
+
+/// A release the artist highlights before it appears in the discography.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UpcomingRelease {
+    pub album: Album,
+    /// The provider's countdown target in Unix seconds.
+    pub release_at: i64,
 }
 
 /// What an artist page fills in once its overview is already on screen. Every list

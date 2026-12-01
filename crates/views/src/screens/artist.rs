@@ -5,8 +5,8 @@ use gpui::accesskit::{Role, Toggled};
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, ClickEvent, Context, Entity, FontWeight, Pixels, Point, Render, ScrollEvent,
-    ScrollHandle, SharedString, WeakEntity, Window, div, linear_color_stop, linear_gradient, point,
-    px, relative,
+    ScrollHandle, SharedString, Task, WeakEntity, Window, div, linear_color_stop, linear_gradient,
+    point, px, relative,
 };
 
 use crate::chrome::Chrome;
@@ -28,6 +28,7 @@ use crate::chrome::{Toolbar, Tooled};
 use crate::shared::about::{AboutArtist, about_modal};
 use crate::shared::album_grid::CardGrid;
 use crate::shared::cards::{self, ReleaseFilter};
+use crate::shared::countdown;
 use crate::shared::cover_viewer::CoverViewer;
 use crate::shared::hero::{HeroMetaStrip, HeroPlayButton, PageHero};
 use crate::shared::menus::{ItemMenu, artist_menu};
@@ -156,6 +157,7 @@ pub(crate) struct ArtistView {
     /// The recommendation rails under the releases, in page order: appears-on.
     rails: Vec<Rail>,
     cover_viewer: Entity<CoverViewer>,
+    countdown_tick: Option<Task<()>>,
 }
 
 impl ArtistView {
@@ -317,6 +319,7 @@ impl ArtistView {
             release_tile: Pixels::ZERO,
             rails: Vec::new(),
             cover_viewer,
+            countdown_tick: None,
         }
     }
 
@@ -743,6 +746,46 @@ impl ArtistView {
 
         let at = (-scroll.offset().y + moved).max(Pixels::ZERO);
         scroll.set_offset(point(Pixels::ZERO, -at));
+    }
+
+    /// Links to the album Spotify highlights while its countdown is active.
+    fn upcoming_release(&mut self, cx: &Context<Self>) -> Option<AnyElement> {
+        let release = self
+            .detail
+            .read(cx)
+            .artist()
+            .and_then(|artist| artist.upcoming_release.as_ref());
+        let remaining = countdown::label(
+            release.map(|release| release.release_at),
+            &mut self.countdown_tick,
+            cx,
+        )?;
+        let album = &release?.album;
+        let opened = SharedString::from(album.id.clone());
+        let id = (gpui::ElementId::from("upcoming-release"), opened.clone());
+        Some(
+            div()
+                .pt_6()
+                .child(
+                    ui::spoken_heading(
+                        "artist-countdown-heading",
+                        t!("release-countdown-heading"),
+                        2,
+                        cx,
+                    )
+                    .pb_2(),
+                )
+                .child(
+                    Card::new(id, album.name.clone())
+                        .cover(album.cover.clone().or_else(|| album.cover_large.clone()))
+                        .description(remaining.clone())
+                        .meta(remaining)
+                        .press(move |_, _, cx| {
+                            router::navigate(router::Destination::Album(opened.clone()), cx)
+                        }),
+                )
+                .into_any_element(),
+        )
     }
 
     /// The Releases grid. The rows go into a `Deck`, so an artist with a long discography
@@ -1368,6 +1411,7 @@ impl Render for ArtistView {
             Mode::List => self.listed(cx),
         };
         let favorites = self.favorites_link(cx);
+        let upcoming = self.upcoming_release(cx);
         let grid = self.releases(window, cx);
         let about = self.about(cx);
         while self.rails.is_empty() {
@@ -1415,6 +1459,7 @@ impl Render for ArtistView {
                 div()
                     .px(margin)
                     .child(tracks)
+                    .children(upcoming)
                     .children(grid)
                     .children(rails)
                     .children(about),

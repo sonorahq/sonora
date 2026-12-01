@@ -89,6 +89,21 @@ artist-favorite-songs-count = { $count ->
    *[other] { $count } songs in your Favorites
 }
 artist-releases = Releases
+release-countdown-heading = Release countdown
+release-countdown-left =
+    Out in { $days ->
+        [one] { $days } day
+       *[other] { $days } days
+    }, { $hours ->
+        [one] { $hours } hour
+       *[other] { $hours } hours
+    }, { $minutes ->
+        [one] { $minutes } minute
+       *[other] { $minutes } minutes
+    } and { $seconds ->
+        [one] { $seconds } second
+       *[other] { $seconds } seconds
+    }
 artist-filter-all = All
 artist-filter-singles = Singles
 artist-filter-eps = EPs

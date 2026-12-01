@@ -71,6 +71,8 @@ pub struct Header {
     pub artist_refs: Vec<ArtistRef>,
     pub owner: Option<Contributor>,
     pub release_date: Option<music::ReleaseDate>,
+    /// The instant the album's countdown ends, in Unix seconds.
+    pub release_at: Option<i64>,
     /// The owner's name when the provider gives no id to link it to.
     pub owner_name: Option<String>,
     /// Zero when the provider does not report a count.
@@ -740,6 +742,7 @@ impl Detail {
         match loaded {
             Loaded::Album(detail) => {
                 let mut header = album_header(&detail.album);
+                header.release_at = detail.release_at;
                 if let Some(previous) = self.header.as_ref().and_then(|header| header.cover.clone())
                 {
                     if header.cover.is_none() {
@@ -884,6 +887,7 @@ fn album_header(album: &Album) -> Header {
         release_date: album
             .release_date
             .or_else(|| music::ReleaseDate::from_parts(album.year, 0, 0)),
+        release_at: None,
         owner_name: None,
         track_count: album.track_count,
         cover: album.cover_large.clone().or_else(|| album.cover.clone()),
@@ -918,6 +922,7 @@ fn playlist_header(playlist: &Playlist) -> Header {
         artist_refs: Vec::new(),
         owner,
         release_date: None,
+        release_at: None,
         owner_name,
         track_count: playlist.track_count,
         cover: playlist.cover.clone(),

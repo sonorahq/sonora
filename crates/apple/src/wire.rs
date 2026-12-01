@@ -1119,6 +1119,7 @@ pub fn artist(value: &Resource, root: &str) -> Option<Artist> {
     Some(Artist {
         name: text(&attributes.name)?,
         cover_large: artwork(attributes, HERO),
+        upcoming_release: None,
         banner: banner(attributes),
         biography: text(&notes.text)
             .or_else(|| text(&notes.standard))
@@ -1168,6 +1169,7 @@ pub fn library_artist_page(value: &Resource, root: &str) -> Option<Artist> {
     Some(Artist {
         name: text(&attributes.name)?,
         cover_large,
+        upcoming_release: None,
         banner: banner(attributes),
         biography: None,
         monthly_listeners: None,

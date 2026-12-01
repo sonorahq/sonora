@@ -7,8 +7,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- See Spotify release countdowns on artist and album pages.
+
 ### Fixed
 
+- Unreleased Spotify tracks stay visible without interrupting playback or entering the queue or favorites.
 - With Offline as the provider, an artist's menu and page have the favorite heart again.
 - A local song's menu no longer offers Start radio, which only played that one song.
 - Import playlist… opens M3U and M3U8 files again on Windows and Linux, and Playlist from folder… turns a folder of music into a playlist.

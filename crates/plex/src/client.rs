@@ -819,6 +819,7 @@ impl MusicApi for PlexClient {
         );
         let item = item.context("cannot load the artist")?;
         Ok(Artist {
+            upcoming_release: None,
             cover_large: self.image(item.thumb.as_deref(), 600),
             banner: None,
             followers: None,
@@ -1151,7 +1152,11 @@ impl MusicApi for PlexClient {
         if album.track_count == 0 {
             album.track_count = tracks.len() as u32;
         }
-        Ok(AlbumDetail { album, tracks })
+        Ok(AlbumDetail {
+            album,
+            tracks,
+            release_at: None,
+        })
     }
 
     async fn album_tracks(&self, album_id: &str) -> Result<Vec<Track>> {
