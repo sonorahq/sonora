@@ -115,12 +115,18 @@ impl Database {
 
     /// Opens `state.sqlite` in write-ahead mode with `synchronous=NORMAL`, so a commit appends to
     /// the log without an fsync and readers never wait on a writer. A commit survives the app
-    /// crashing, and only a power loss can drop the last few.
+    /// crashing, and only a power loss can drop the last few. A file that could not switch to
+    /// write-ahead mode keeps full syncs, since its rollback journal is unsafe without them.
     pub fn open(&self) -> Result<Connection> {
         let connection = connect(&self.path, SCHEMA, &self.ready, "app state", true)?;
-        connection
-            .pragma_update(None, "synchronous", "NORMAL")
-            .context("cannot configure app state")?;
+        let mode: String = connection
+            .pragma_query_value(None, "journal_mode", |row| row.get(0))
+            .context("cannot read the app state journal mode")?;
+        if mode.eq_ignore_ascii_case("wal") {
+            connection
+                .pragma_update(None, "synchronous", "NORMAL")
+                .context("cannot configure app state")?;
+        }
         Ok(connection)
     }
 }
