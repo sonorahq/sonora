@@ -2,6 +2,7 @@ use crate::metrics::snapped;
 use crate::palette::{CoverPalette, of_image};
 use crate::skeleton::Skeleton;
 use crate::theme::{ActiveTheme as _, legible};
+use fast_image_resize::{FilterType, ResizeAlg, ResizeOptions, Resizer};
 use futures::AsyncReadExt as _;
 use futures::channel::oneshot;
 use gpui::prelude::*;
@@ -305,14 +306,25 @@ fn animated_frames<'a>(
 /// BGRA. The scaling happens in the decoder's own pixel format, so an RGB JPEG only grows
 /// a fourth channel at the size it is drawn. An image no bigger than `edge`, or any image
 /// when `edge` is zero, keeps its size. An edge flagged `WIDE` keeps the whole image and
-/// scales its width down to the rest of the edge.
+/// scales its width down to the rest of the edge. A cover shrunk by more than half takes the
+/// Hamming filter, which comes closest to averaging every source pixel under each one drawn.
 fn artwork_frame(image: DynamicImage, edge: u32) -> RgbaImage {
     let (width, height) = (image.width(), image.height());
     if edge & WIDE != 0 {
         let wide = edge & !WIDE;
         let image = match width <= wide {
             true => image,
-            false => image.resize(wide, u32::MAX, imageops::FilterType::Triangle),
+            false => {
+                let tall = (f64::from(height) * f64::from(wide) / f64::from(width)).round();
+                let whole = [0, 0, width, height];
+                scaled(
+                    image,
+                    whole,
+                    wide,
+                    (tall as u32).max(1),
+                    FilterType::Bilinear,
+                )
+            }
         };
         let mut image = image.into_rgba8();
         bgra(&mut image);
@@ -322,19 +334,51 @@ fn artwork_frame(image: DynamicImage, edge: u32) -> RgbaImage {
     let image = match edge == 0 || side <= edge {
         true => image,
         false => {
-            let square = match width == height {
-                true => image,
-                false => image.crop_imm((width - side) / 2, (height - side) / 2, side, side),
+            let square = [(width - side) / 2, (height - side) / 2, side, side];
+            let filter = match side > edge.saturating_mul(2) {
+                true => FilterType::Hamming,
+                false => FilterType::Bilinear,
             };
-            match side > edge.saturating_mul(2) {
-                true => square.thumbnail_exact(edge, edge),
-                false => square.resize_exact(edge, edge, imageops::FilterType::Triangle),
-            }
+            scaled(image, square, edge, edge, filter)
         }
     };
     let mut image = image.into_rgba8();
     bgra(&mut image);
     image
+}
+
+/// Scales the `crop` of `image`, given as left, top, width and height, to `width` by `height`
+/// in the image's own pixel format with the SIMD resizer. Alpha is filtered straight, as
+/// `imageops` does, so a translucent cover keeps the colours it had.
+fn scaled(
+    image: DynamicImage,
+    crop: [u32; 4],
+    width: u32,
+    height: u32,
+    filter: FilterType,
+) -> DynamicImage {
+    let [left, top, across, down] = crop;
+    let options = ResizeOptions::new()
+        .crop(
+            f64::from(left),
+            f64::from(top),
+            f64::from(across),
+            f64::from(down),
+        )
+        .resize_alg(ResizeAlg::Convolution(filter))
+        .use_alpha(false);
+    let mut target = DynamicImage::new(width, height, image.color());
+    match Resizer::new().resize(&image, &mut target, &options) {
+        Ok(()) => target,
+        Err(error) => {
+            log::warn!("artwork: cannot resize a cover: {error}");
+            image.crop_imm(left, top, across, down).resize_exact(
+                width,
+                height,
+                imageops::FilterType::Triangle,
+            )
+        }
+    }
 }
 
 fn bgra(image: &mut RgbaImage) {
