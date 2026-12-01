@@ -525,6 +525,11 @@ settings-team = 팀
 settings-role-lead-maintainer = 수석 관리자
 settings-role-maintainer = 관리자
 settings-role-contributor = 기여자
+# Under the team, beside the faces of a few of them.
+settings-team-others = { $count ->
+    [one] 외 기여자 { $count }명
+   *[other] 외 기여자 { $count }명
+}
 settings-notice = Copyright © 2026 Sonora Contributors. Sonora는 어떠한 보증도 제공하지 않습니다. 본 프로그램은 자유 소프트웨어이며 GNU 일반 공중 사용 허가서(GPL) 버전 3 이상의 조건에 따라 재배포할 수 있습니다. Sonora는 비공식 앱이며 Spotify AB와 제휴 관계가 없습니다.
 
 # themes
