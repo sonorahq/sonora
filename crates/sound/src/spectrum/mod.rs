@@ -172,6 +172,9 @@ impl Spectrum {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner);
                 analyzers.retain(|analyzer| !analyzer.is_finished());
+                if self.listeners.load(Ordering::Relaxed) > 0 {
+                    analyzer.thread().unpark();
+                }
                 analyzers.push(analyzer);
             }
             Err(error) => log::error!("spectrum: cannot spawn analyzer thread: {error}"),
