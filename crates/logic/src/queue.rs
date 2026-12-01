@@ -1175,6 +1175,67 @@ impl<O: Clone + PartialEq> Order<O> {
         self.changed();
     }
 
+    /// Synchronizes a live collection with its latest contents without replacing the
+    /// current song, playback history, or hand-queued entries.
+    pub fn sync_context(&mut self, tracks: Vec<Track>, origin: O) {
+        let mut available: Vec<Entry<O>> = self.source.iter()
+            .filter(|entry| entry.origin.as_ref() == Some(&origin))
+            .cloned()
+            .collect();
+        let mut entries = Vec::with_capacity(tracks.len());
+        for track in tracks {
+            let found = available.iter().position(|entry| {
+                entry.track.id == track.id && entry.track.id.is_some()
+                    || entry.track.as_ref() == &track
+            });
+            let mut entry = found.map(|at| available.remove(at))
+                .unwrap_or_else(|| Entry::new(track.clone(), Some(origin.clone()), QueueKind::Context));
+            entry.track = Arc::new(track);
+            entry.kind = QueueKind::Context;
+            entry.origin = Some(origin.clone());
+            entries.push(entry);
+        }
+
+        self.source.retain(|entry| entry.origin.as_ref() != Some(&origin));
+        self.source.extend(entries.iter().cloned());
+
+        let played: HashSet<&str> = self.past.iter()
+            .chain(self.current.as_ref())
+            .map(|entry| entry.uid.as_str())
+            .collect();
+        let mut remaining: VecDeque<Entry<O>> = entries.into_iter()
+            .filter(|entry| !played.contains(entry.uid.as_str()))
+            .collect();
+        // Keep the existing randomized order when shuffle is enabled. New occurrences
+        // are appended without reshuffling songs already lined up.
+        if self.shuffle {
+            let shuffled: Vec<String> = self.upcoming.iter()
+                .filter(|entry| entry.kind == QueueKind::Context && entry.origin.as_ref() == Some(&origin))
+                .map(|entry| entry.uid.clone())
+                .collect();
+            remaining.make_contiguous().sort_by_key(|entry| {
+                shuffled.iter().position(|uid| uid == &entry.uid).unwrap_or(usize::MAX)
+            });
+        }
+
+        let mut upcoming = VecDeque::with_capacity(self.upcoming.len() + remaining.len());
+        for entry in self.upcoming.drain(..) {
+            if entry.kind == QueueKind::Context && entry.origin.as_ref() == Some(&origin) {
+                if let Some(next) = remaining.pop_front() {
+                    upcoming.push_back(next);
+                }
+            } else {
+                upcoming.push_back(entry);
+            }
+        }
+        self.upcoming = upcoming;
+        if !remaining.is_empty() {
+            let at = self.context_end();
+            self.insert_entries(at, remaining);
+        }
+        self.changed();
+    }
+
     /// Inserts `entries` at `at`, keeping their order.
     fn insert_entries(&mut self, at: usize, entries: impl IntoIterator<Item = Entry<O>>) {
         for (offset, entry) in entries.into_iter().enumerate() {

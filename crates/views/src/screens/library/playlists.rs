@@ -1,4 +1,6 @@
 use std::cmp::Ordering;
+use std::cell::{Cell as StdCell, RefCell};
+use std::rc::Rc;
 use ui::{ActiveTheme as _, Filter, FilterChange, FlagAxis, RangeAxis, Unit};
 
 use gpui::{AnyElement, App, Entity, TextAlign};
@@ -6,12 +8,12 @@ use i18n::t;
 use music::Playlist;
 use router::Destination;
 use state::{
-    Collection, Library, LibraryPart, LibraryState, Network, Origin, Playback, Shelf, Sonora,
+    Collection, Library, LibraryPart, LibraryState, Network, Origin, Playback, Shelf, SessionState, Sonora,
 };
 use ui::rank::{ESSENTIAL, HANDY, NICE, SPARE};
 use ui::{Cell, ColumnSpec, Menu, Pin, TableSource, Width};
 
-use crate::shared::blend::{self, Joined, Reach};
+use crate::shared::blend::{self, Reach};
 use crate::shared::cells::{self, DATE, NUMBER, TRAILING};
 use crate::shared::menus::playlist_menu;
 use crate::shared::pins::Pinned as _;
@@ -85,10 +87,12 @@ pub(super) struct PlaylistSource {
     downloaded: bool,
     /// The shelf the Local only or Streaming only filter keeps the playlists to.
     reach: Reach,
+    cache: Rc<RefCell<Option<Rc<Vec<Playlist>>>>>,
+    local_mark: Rc<StdCell<Option<bool>>>,
 }
 
 impl PlaylistSource {
-    pub(super) fn shelved(library: Entity<Library>, playback: Entity<Playback>) -> Self {
+    pub(super) fn shelved(library: Entity<Library>, playback: Entity<Playback>, cache: Rc<RefCell<Option<Rc<Vec<Playlist>>>>>, local_mark: Rc<StdCell<Option<bool>>>) -> Self {
         Self {
             library,
             playback,
@@ -96,21 +100,40 @@ impl PlaylistSource {
             tracks_span: None,
             downloaded: false,
             reach: Reach::default(),
+            cache,
+            local_mark,
         }
     }
 
     /// Whether the page badges its local playlists, see `Reach::marks_local`.
     pub(super) fn marks_local(&self, cx: &App) -> bool {
-        self.reach.marks_local(self.playlists(cx).mixed())
+        if let Some(value) = self.local_mark.get() { return value; }
+        let value = self.reach.marks_local(blend::joined(self.library.read(cx), LibraryState::playlists).mixed());
+        self.local_mark.set(Some(value));
+        value
     }
 
     fn index_cell(&self, cell: &Cell<PlaylistField>, playlist: &Playlist, cx: &App) -> AnyElement {
+        if Self::is_mixed(playlist) {
+            let id = playlist.id.clone();
+            let origin = Origin::playlist(id.clone()).named(playlist.name.clone());
+            let playing = self.playback.read(cx).playing_from(&origin, cx);
+            let library = self.library.clone();
+            let held_origin = origin.clone();
+            let press = cells::toggle(&self.playback, playing, move |playback, cx| {
+                let tracks = library.read(cx).mixed_playlist_entries(&id)
+                    .unwrap_or_default().into_iter().map(|entry| entry.track).collect::<Vec<_>>();
+                if !tracks.is_empty() {
+                    playback.start_any(tracks, Some(held_origin.clone()), cx);
+                }
+            });
+            return cells::index(cell, playing, true, None, None, press, cx);
+        }
         let origin = Origin::playlist(playlist.id.clone()).named(playlist.name.clone());
         let playing = self.playback.read(cx).playing_from(&origin, cx);
         let press = cells::toggle(&self.playback, playing, move |playback, cx| {
             playback.play_origin(origin.clone(), cx)
         });
-
         cells::index(cell, playing, true, None, None, press, cx)
     }
 
@@ -119,8 +142,38 @@ impl PlaylistSource {
     }
 
     /// The playlists of both shelves, the streaming ones first.
-    fn playlists<'a>(&self, cx: &'a App) -> Joined<'a, Playlist> {
-        blend::joined(self.library.read(cx), LibraryState::playlists)
+    fn playlists(&self, cx: &App) -> Rc<Vec<Playlist>> {
+        if let Some(cached) = self.cache.borrow().as_ref() {
+            return cached.clone();
+        }
+        let library = self.library.read(cx);
+        let mut playlists = blend::joined(library, LibraryState::playlists).to_vec();
+        let counts = library.mixed_playlist_track_counts().unwrap_or_default();
+        for mixed in library.mixed_playlists().unwrap_or_default() {
+            playlists.push(Playlist {
+                id: mixed.id.clone(),
+                name: mixed.name,
+                owner: match Sonora::global(cx).session.read(cx).state() { SessionState::SignedIn(profile) => profile.display_name.clone(), _ => "Mixed playlist".to_owned() },
+                owner_id: match Sonora::global(cx).session.read(cx).state() { SessionState::SignedIn(profile) => profile.id.clone(), _ => String::new() },
+                owned: true,
+                collaborative: false,
+                blend: false,
+                public: false,
+                cover: mixed.cover,
+                track_count: counts.get(&mixed.id).copied().unwrap_or_default() as u32,
+                modified_at: Some(mixed.modified_at),
+                read_only: false,
+                revision: None,
+            });
+        }
+        let playlists = Rc::new(playlists);
+        *self.cache.borrow_mut() = Some(playlists.clone());
+        playlists
+    }
+
+
+    fn is_mixed(playlist: &Playlist) -> bool {
+        playlist.id.starts_with("sonora-mixed-")
     }
 
     /// Every track count the playlists have, in order and without repeats. A playlist that
@@ -160,13 +213,13 @@ impl TableSource for PlaylistSource {
     fn matches(&self, row: usize, query: &str, cx: &App) -> bool {
         self.playlists(cx).get(row).is_some_and(|playlist| {
             (!self.owned || playlist.owned)
-                && self.reach.keeps(&playlist.id)
+                && (Self::is_mixed(playlist) || self.reach.keeps(&playlist.id))
                 && self.tracks_span.is_none_or(|(low, high)| {
                     let count = playlist.track_count as f32;
                     playlist.track_count > 0 && count >= low - 0.5 && count <= high + 0.5
                 })
-                && (!(self.downloaded || Network::downloads_only(Shelf::of(&playlist.id), cx))
-                    || downloaded(&playlist.id, cx))
+                && (Self::is_mixed(playlist) || (!(self.downloaded || Network::downloads_only(Shelf::of(&playlist.id), cx))
+                    || downloaded(&playlist.id, cx)))
                 && (holds(&playlist.name, query) || holds(&playlist.owner, query))
         })
     }
@@ -203,12 +256,13 @@ impl TableSource for PlaylistSource {
                 on: self.downloaded,
             }));
         }
-        axes.extend(self.reach.axes(self.playlists(cx).mixed()));
+        axes.extend(self.reach.axes(blend::joined(self.library.read(cx), LibraryState::playlists).mixed()));
         axes
     }
 
     fn filter(&mut self, change: FilterChange, _cx: &App) -> bool {
         if self.reach.filter(&change) {
+            self.local_mark.set(None);
             return true;
         }
         match change {
@@ -229,6 +283,7 @@ impl TableSource for PlaylistSource {
                 self.tracks_span = None;
                 self.downloaded = false;
                 self.reach = Reach::default();
+                self.local_mark.set(None);
                 true
             }
             _ => false,
@@ -259,18 +314,16 @@ impl TableSource for PlaylistSource {
     }
 
     fn context_menu(&self, rows: &[usize], _visible: &[PlaylistField], cx: &App) -> Option<Menu> {
-        Some(playlist_menu(
-            self.at(*rows.first()?, cx)?,
-            self.playback.clone(),
-            cx,
-        ))
+        let playlist = self.at(*rows.first()?, cx)?;
+        Some(playlist_menu(playlist, self.playback.clone(), cx))
     }
 
     fn cell(&self, cell: Cell<PlaylistField>, cx: &mut App) -> AnyElement {
         let theme = *cx.theme();
         let muted = theme.muted_foreground;
 
-        let Some(playlist) = self.playlists(cx).get(cell.row) else {
+        let playlists = self.playlists(cx);
+        let Some(playlist) = playlists.get(cell.row) else {
             return cells::blank(&cell);
         };
 

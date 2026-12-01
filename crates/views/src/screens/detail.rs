@@ -101,7 +101,10 @@ impl Tracks for DetailTracks {
     /// in its curator's order, and an album's never by when they were added.
     fn arrival(&self, cx: &App) -> Option<Arrival> {
         let detail = self.0.read(cx);
-        if detail.kind() != Some(Collection::Playlist) || !detail.playlist()?.owned {
+        if detail.kind() != Some(Collection::Playlist)
+            || detail.is_mixed_playlist()
+            || !detail.playlist()?.owned
+        {
             return None;
         }
         let shelf = Shelf::of(detail.id()?);
@@ -678,7 +681,7 @@ impl DetailView {
         let downloads = sonora.downloads.clone();
         let detail = self.detail.read(cx);
         let id = detail.id()?.to_owned();
-        if music::is_local_id(&id) {
+        if detail.is_mixed_playlist() || music::is_local_id(&id) {
             return None;
         }
         let kind = detail.header()?.kind;

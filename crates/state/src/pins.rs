@@ -87,15 +87,38 @@ impl Pins {
     ) -> Self {
         cx.subscribe(&library, |this, _, event, cx| match event {
             LibraryEvent::PlaylistGone(id) => {
-                let pin = Pin::new(PinKind::Playlist, id, "");
-                if let Some(slug) = this.session.read(cx).slug_for(id) {
-                    if let Some(parted) = this.part(slug, &pin, cx) {
-                        this.parted.insert(id.clone(), parted);
-                    }
-                    this.settings
-                        .update(cx, |settings, cx| settings.unpin(slug, &pin, cx));
+                let normalized = id.rsplit(':').next().unwrap_or(id);
+                let before = this.dragged(cx);
+                let matching = before.iter().find(|held| {
+                    held.kind == PinKind::Playlist
+                        && (held.id == *id
+                            || held.id.rsplit(':').next().unwrap_or(&held.id) == normalized)
+                }).cloned();
+                let parted = matching.as_ref().and_then(|pin| {
+                    this.session.read(cx).slug_for(&pin.id)
+                        .and_then(|slug| this.part(slug, pin, cx))
+                });
+                // Removing a playlist from Sonora's library can leave the provider's
+                // own pinned-list entry behind. Remove that remote pin too, so a fresh
+                // provider pin snapshot after restart cannot re-import it into the sidebar.
+                if let Some(pin) = matching.as_ref()
+                    && let Some(uri) = this.remote(pin, cx)
+                {
+                    this.library.update(cx, |library, cx| {
+                        library.set_pinned(uri, false, |_, _| {}, cx);
+                    });
                 }
-                this.mirrored.retain(|_, held| !held.same(&pin));
+                this.settings.update(cx, |settings, cx| {
+                    settings.unpin_playlist_everywhere(id, cx)
+                });
+                if let Some(parted) = parted {
+                    this.parted.insert(id.clone(), parted);
+                }
+                this.mirrored.retain(|_, held| {
+                    held.kind != PinKind::Playlist
+                        || (held.id != *id
+                            && held.id.rsplit(':').next().unwrap_or(&held.id) != normalized)
+                });
                 this.changed(cx);
             }
             LibraryEvent::PlaylistBack(id) => {

@@ -5,19 +5,23 @@ use gpui::{
 };
 use i18n::t;
 use music::Playlist;
-use state::{Addition, CoverEdit, Leaving, Outcome, Shelf, Sonora, Toasts, cover_problem};
+use state::{Addition, CoverEdit, Leaving, LibraryEvent, MixedPlaylist, Outcome, Shelf, Sonora, Toasts, cover_problem};
 use ui::{ActiveTheme as _, Artwork, Button, Modal, PinKind, TabBar};
 use ui::{Dismiss, FORM_CONTEXT, Field, Form, Input, Submit};
 
 #[derive(Clone)]
 pub(crate) enum Edit {
+    /// A Sonora-owned playlist that may contain streaming and local tracks.
+    MixedCreate,
     Create {
         addition: Addition,
         shelf: Shelf,
     },
     /// The name and the cover of an owned playlist.
     Details(Playlist),
+    MixedDetails(Playlist),
     Delete(Playlist),
+    MixedDelete(MixedPlaylist),
     Again {
         playlist: Playlist,
         track: String,
@@ -62,7 +66,7 @@ impl PlaylistEditor {
 
     fn show(&mut self, edit: Edit, window: &mut Window, cx: &mut Context<Self>) {
         let name = match &edit {
-            Edit::Details(playlist) => playlist.name.clone(),
+            Edit::Details(playlist) | Edit::MixedDetails(playlist) => playlist.name.clone(),
             _ => String::new(),
         };
         self.restore = window.focused(cx);
@@ -121,10 +125,22 @@ impl PlaylistEditor {
     }
 
     fn choose_shelf(&mut self, chosen: Shelf, cx: &mut Context<Self>) {
-        if let Some(Edit::Create { shelf, .. }) = &mut self.edit {
-            *shelf = chosen;
-            cx.notify();
+        match &mut self.edit {
+            Some(Edit::Create { shelf, .. }) => *shelf = chosen,
+            Some(Edit::MixedCreate) => {
+                self.edit = Some(Edit::Create {
+                    addition: Addition::Tracks(Vec::new()),
+                    shelf: chosen,
+                });
+            }
+            _ => {}
         }
+        cx.notify();
+    }
+
+    fn choose_mixed(&mut self, cx: &mut Context<Self>) {
+        self.edit = Some(Edit::MixedCreate);
+        cx.notify();
     }
 
     fn remove_cover(&mut self, cx: &mut Context<Self>) {
@@ -160,6 +176,24 @@ impl PlaylistEditor {
         let library = Sonora::global(cx).library.clone();
 
         match edit {
+            Edit::MixedCreate if !name.is_empty() => {
+                let result = library.update(cx, |library, cx| {
+                    match library.create_mixed_playlist(&name) {
+                        Ok(_playlist_id) => {
+                            cx.notify();
+                            true
+                        }
+                        Err(error) => {
+                            eprintln!("Failed to create Sonora mixed playlist: {error:#}");
+                            Toasts::show(Outcome::Failed, "toast-playlist-failed", cx);
+                            false
+                        }
+                    }
+                });
+                if !result {
+                    self.edit = Some(Edit::MixedCreate);
+                }
+            },
             Edit::Create { addition, shelf } if !name.is_empty() => {
                 library.update(cx, |library, cx| {
                     library.create_playlist(name, addition, shelf, cx);
@@ -172,9 +206,49 @@ impl PlaylistEditor {
                     library.edit_playlist(playlist.id, renamed, cover, cx);
                 })
             }
+            Edit::MixedDetails(playlist) => {
+                let renamed = (!name.is_empty() && name != playlist.name).then_some(name);
+                let cover = std::mem::replace(&mut self.cover, CoverEdit::Keep);
+                let retry_cover = cover.clone();
+                let result = library.update(cx, |library, cx| {
+                    let success = match library.edit_mixed_playlist(&playlist.id, renamed, cover) {
+                        Ok(()) => true,
+                        Err(error) => {
+                            eprintln!("Failed to edit mixed playlist: {error:#}");
+                            Toasts::show(Outcome::Failed, "toast-playlist-failed", cx);
+                            false
+                        }
+                    };
+                    cx.notify();
+                    success
+                });
+                if !result {
+                    self.cover = retry_cover;
+                    self.edit = Some(Edit::MixedDetails(playlist));
+                }
+            }
             Edit::Delete(playlist) => library.update(cx, |library, cx| {
                 library.delete_playlist(playlist.id, cx);
             }),
+            Edit::MixedDelete(playlist) => {
+                let result = library.update(cx, |library, cx| {
+                    match library.delete_mixed_playlist(&playlist.id) {
+                        Ok(()) => {
+                            cx.emit(LibraryEvent::PlaylistGone(playlist.id.clone()));
+                            cx.notify();
+                            true
+                        }
+                        Err(error) => {
+                            eprintln!("Failed to delete mixed playlist: {error:#}");
+                            Toasts::show(Outcome::Failed, "toast-playlist-failed", cx);
+                            false
+                        }
+                    }
+                });
+                if !result {
+                    self.edit = Some(Edit::MixedDelete(playlist));
+                }
+            },
             Edit::Again {
                 playlist,
                 track,
@@ -190,7 +264,7 @@ impl PlaylistEditor {
 }
 
 fn plain(edit: &Edit) -> bool {
-    matches!(edit, Edit::Delete(_) | Edit::Again { .. })
+    matches!(edit, Edit::Delete(_) | Edit::MixedDelete(_) | Edit::Again { .. })
 }
 
 impl PlaylistEditor {
@@ -204,39 +278,64 @@ impl PlaylistEditor {
     /// Where a blank new playlist goes, the streaming account or the local files. It shows only
     /// while both are there to take one, since songs already picked decide it for themselves.
     fn shelves(&self, edit: &Edit, cx: &mut Context<Self>) -> Option<Div> {
-        let Edit::Create { addition, shelf } = edit else {
-            return None;
+        let blank = match edit {
+            Edit::Create { addition, .. } => addition.is_empty(),
+            Edit::MixedCreate => true,
+            _ => false,
         };
+        if !blank {
+            return None;
+        }
         let session = Sonora::global(cx).session.read(cx);
         let provider = session
             .provider_name()
-            .filter(|_| session.authenticated())?;
-        if !addition.is_empty() || session.local_paths().is_empty() {
-            return None;
-        }
-        let chosen = *shelf;
-        let options = [
-            (
+            .filter(|_| session.authenticated());
+        let local_available = !session.local_paths().is_empty();
+        let chosen_shelf = match edit {
+            Edit::Create { shelf, .. } => Some(*shelf),
+            Edit::MixedCreate => None,
+            _ => None,
+        };
+        let is_mixed = matches!(edit, Edit::MixedCreate);
+        let mut options = Vec::new();
+        if let Some(provider) = provider {
+            options.push((
                 "playlist-shelf-streaming",
                 SharedString::from(provider),
-                Shelf::Streaming,
-            ),
-            (
+                Some(Shelf::Streaming),
+                false,
+            ));
+        }
+        if local_available {
+            options.push((
                 "playlist-shelf-local",
                 t!("common-local-files"),
-                Shelf::Local,
-            ),
-        ];
+                Some(Shelf::Local),
+                false,
+            ));
+        }
+        options.push((
+            "playlist-shelf-mixed",
+            SharedString::from("Mixed"),
+            None,
+            true,
+        ));
         let bar = TabBar::new("playlist-shelf")
             .name(t!("playlist-create-shelf"))
             .flex_none()
-            .items(options.map(|(id, label, option)| {
+            .items(options.into_iter().map(|(id, label, shelf, mixed)| {
                 Button::new(id)
                     .label(label)
                     .small()
                     .ghost()
-                    .selected(option == chosen)
-                    .on_click(cx.listener(move |this, _, _, cx| this.choose_shelf(option, cx)))
+                    .selected(if mixed { is_mixed } else { !is_mixed && shelf == chosen_shelf })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if mixed {
+                            this.choose_mixed(cx);
+                        } else if let Some(shelf) = shelf {
+                            this.choose_shelf(shelf, cx);
+                        }
+                    }))
             }));
         // The modal sets each child in a block that would stretch the bar to its full width.
         Some(div().flex().child(bar))
@@ -244,11 +343,12 @@ impl PlaylistEditor {
 
     fn details(&self, playlist: &Playlist, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *cx.theme();
-        let covers = Sonora::global(cx)
-            .session
-            .read(cx)
-            .capabilities_of(Shelf::of(&playlist.id))
-            .playlist_covers;
+        let covers = matches!(self.edit.as_ref(), Some(Edit::MixedDetails(_)))
+            || Sonora::global(cx)
+                .session
+                .read(cx)
+                .capabilities_of(Shelf::of(&playlist.id))
+                .playlist_covers;
         let removable = self.cover != CoverEdit::Remove;
         div()
             .flex()
@@ -309,17 +409,18 @@ impl Render for PlaylistEditor {
             return div().into_any_element();
         };
         let theme = *cx.theme();
-        let deleting = matches!(edit, Edit::Delete(_));
+        let deleting = matches!(edit, Edit::Delete(_) | Edit::MixedDelete(_));
         let asking = plain(&edit);
         let title = match &edit {
-            Edit::Create { .. } => t!("playlist-create-title"),
-            Edit::Details(_) => t!("playlist-edit-title"),
-            Edit::Delete(_) => t!("playlist-delete-title"),
+            Edit::Create { .. } | Edit::MixedCreate => t!("playlist-create-title"),
+            Edit::Details(_) | Edit::MixedDetails(_) => t!("playlist-edit-title"),
+            Edit::Delete(_) | Edit::MixedDelete(_) => t!("playlist-delete-title"),
             Edit::Again { .. } => t!("playlist-again-title"),
         };
         // A blank new playlist can come from a playlist file or a folder of music instead, both
         // of which the local shelf reads, so it is offered only once a music folder is there.
-        let blank = matches!(&edit, Edit::Create { addition, .. } if addition.is_empty());
+        let blank = matches!(&edit, Edit::Create { addition, .. } if addition.is_empty())
+            || matches!(&edit, Edit::MixedCreate);
         let configured = !Sonora::global(cx).session.read(cx).local_paths().is_empty();
         let import = (blank && configured).then(|| {
             Button::new("import-playlist")
@@ -335,6 +436,7 @@ impl Render for PlaylistEditor {
         let shelves = self.shelves(&edit, cx);
         let detail = match &edit {
             Edit::Delete(playlist) => Some(t!("confirm-delete-named", name = &playlist.name)),
+            Edit::MixedDelete(playlist) => Some(t!("confirm-delete-named", name = &playlist.name)),
             Edit::Again { playlist, .. } => {
                 Some(t!("playlist-again-confirm", name = &playlist.name))
             }
@@ -361,7 +463,7 @@ impl Render for PlaylistEditor {
                     .when_some(import, Modal::trailing)
                     .when_some(shelves, Modal::child)
                     .map(|modal| match &edit {
-                        Edit::Details(playlist) => modal.child(self.details(playlist, cx)),
+                        Edit::Details(playlist) | Edit::MixedDetails(playlist) => modal.child(self.details(playlist, cx)),
                         _ if asking => modal,
                         _ => modal.child(self.name_form(cx)),
                     })
@@ -379,7 +481,7 @@ impl Render for PlaylistEditor {
                                 |button| button.primary(),
                             )
                             .label(match &edit {
-                                Edit::Delete(_) => t!("common-delete"),
+                                Edit::Delete(_) | Edit::MixedDelete(_) => t!("common-delete"),
                                 Edit::Again { .. } => t!("playlist-again-add"),
                                 _ => t!("common-save"),
                             })
