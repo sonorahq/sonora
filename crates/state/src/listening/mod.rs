@@ -184,7 +184,7 @@ impl Listening {
             code_shown: false,
             join_shown: false,
             settings,
-            http: reqwest::Client::new(),
+            http: music::tls::client(),
             saving: None,
             rejected: false,
             own: HashMap::new(),

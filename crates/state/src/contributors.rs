@@ -55,7 +55,7 @@ impl Contributors {
         if self.load.is_some() || Network::lost(cx) {
             return;
         }
-        let http = reqwest::Client::new();
+        let http = music::tls::client();
         self.load = Some(Io::global(cx).load(
             async move { fetch(&http).await },
             |this: &mut Self, loaded, cx| match loaded {

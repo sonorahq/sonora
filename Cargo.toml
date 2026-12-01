@@ -74,8 +74,8 @@ fastrand = "2.5"
 futures = "0.3"
 gethostname = "1.1"
 fluent-bundle = "0.16"
-gpui = { git = "https://github.com/sonorahq/gpui", rev = "7068a40514841b92ddf70bf1b96cb26db1b4dc5c" }
-gpui_platform = { git = "https://github.com/sonorahq/gpui", rev = "7068a40514841b92ddf70bf1b96cb26db1b4dc5c", features = [
+gpui = { git = "https://github.com/sonorahq/gpui", rev = "2de2ee0abc8221e1f8fe83a6a1d64abb80c644fb" }
+gpui_platform = { git = "https://github.com/sonorahq/gpui", rev = "2de2ee0abc8221e1f8fe83a6a1d64abb80c644fb", features = [
     "font-kit",
     "wayland",
     "x11",
@@ -207,6 +207,7 @@ rustls = { version = "0.23", default-features = false, features = [
     "ring",
     "std",
 ] }
+rustls-platform-verifier = "0.7"
 serde = { version = "1.0", features = ["derive", "rc"] }
 serde_json = { version = "1.0", features = ["raw_value"] }
 serde-saphyr = { version = "2.2", default-features = false, features = [

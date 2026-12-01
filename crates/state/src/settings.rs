@@ -2326,7 +2326,8 @@ impl AppSettings {
         self.state.resume.as_ref()
     }
 
-    /// Records where playback picks up on the next launch. See `carry` for what survives.
+    /// Records where playback picks up on the next launch. See `carry` for what survives. Saves
+    /// quietly, since only startup reads it and every queue edit and track change calls this.
     pub fn set_resume(&mut self, resume: Option<Resume>, cx: &mut Context<Self>) {
         let mut resume = resume;
         if let Some(next) = resume.as_mut() {
@@ -2336,7 +2337,7 @@ impl AppSettings {
             return;
         }
         self.state.resume = resume;
-        self.schedule_state_save(cx);
+        self.save_state_quietly(cx);
     }
 
     /// Saves quietly, since playback calls this on every position tick.

@@ -1,21 +1,22 @@
 mod layout;
 
-use std::cell::Cell as StdCell;
+use std::cell::{Cell as StdCell, RefCell};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::ops::{Range, RangeInclusive};
+use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
     AbsoluteLength, AnyElement, App, Context, Corners, Div, DragMoveEvent, Empty, Entity,
     EventEmitter, FocusHandle, Focusable, FontWeight, Global, Interactivity, MouseButton,
     MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollHandle, SharedString, Stateful,
-    StyleRefinement, TextAlign, Window, actions, div, point, px, rems, svg,
+    StyleRefinement, TextAlign, WeakEntity, Window, actions, div, point, px, rems, svg,
 };
 
 use i18n::t;
 
-use crate::artwork::{PREFETCH_REACH, Prefetch};
+use crate::artwork::{PREFETCH_REACH, Prefetch, artwork_epoch};
 use crate::drag::{Edge, drop_gap, drop_marker};
 use crate::filters::FilterChange;
 use crate::glass::{bar_surface, blurring, popover_surface};
@@ -978,6 +979,72 @@ pub struct TableState<S: TableSource> {
     column_menu: Option<Point<Pixels>>,
     /// The gap a dragged row would land in, counted in displayed rows.
     drop_gap: Option<usize>,
+    /// The row views drawn since the last sweep, by source row, with the turn each was drawn on.
+    drawn_rows: HashMap<usize, (Entity<TableRow<S>>, u64)>,
+    /// Counts the renders, so a row view knows whether the table drew it since the last one.
+    turn: u64,
+    /// Counts the table's notifies. Whatever its cells show and its rows cannot see notifies
+    /// the table, so a row drawn under another generation is built again.
+    generation: u64,
+    /// The rows past the edge whose covers were all ready when last prefetched, so a render
+    /// that would prefetch the same rows under the same cache leaves them out.
+    prefetched: Rc<RefCell<Option<Upcoming>>>,
+}
+
+/// What the thumbnails prefetched past the drawn rows depend on. Two renders with the same one
+/// lay out the same covers.
+#[derive(Clone, PartialEq)]
+struct Upcoming {
+    drawn: Range<usize>,
+    reach: usize,
+    count: usize,
+    row_height: Pixels,
+    widths: Vec<Pixels>,
+    revision: u64,
+    generation: u64,
+    epoch: u64,
+}
+
+/// One row of a table drawn as a cached view of its own, so a scroll moves the rows it drew
+/// before instead of building them again. It builds its row from its table, which draws it
+/// without its cache whenever what the row shows changed.
+pub struct TableRow<S: TableSource> {
+    table: WeakEntity<TableState<S>>,
+    look: RowLook,
+}
+
+/// Everything a row shows that can change while its data stays, compared by its table each
+/// frame to tell a row that only moved from one that has to be built again.
+#[derive(Clone, PartialEq)]
+struct RowLook {
+    slot: usize,
+    display: usize,
+    row: usize,
+    head: Pixels,
+    row_height: Pixels,
+    count: usize,
+    selected: bool,
+    caret: bool,
+    playing: bool,
+    tail: bool,
+    /// The table's bottom corners, which round the last row.
+    corners: (Pixels, Pixels),
+    ruled: bool,
+    marker: Option<Edge>,
+    moves: RowMoves,
+    revision: u64,
+    generation: u64,
+    widths: Vec<Pixels>,
+}
+
+impl<S: TableSource> Render for TableRow<S> {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(table) = self.table.upgrade() else {
+            return Empty.into_any_element();
+        };
+        let look = self.look.clone();
+        table.update(cx, |table, cx| table.row(&look, window, cx))
+    }
 }
 
 impl<S: TableSource> EventEmitter<TableEvent> for TableState<S> {}
@@ -990,6 +1057,7 @@ impl<S: TableSource> Focusable for TableState<S> {
 
 impl<S: TableSource> TableState<S> {
     pub fn new(delegate: TableDelegate<S>, cx: &mut Context<Self>) -> Self {
+        cx.observe_self(|this, _| this.generation += 1).detach();
         Self {
             delegate,
             viewport: Viewport::default(),
@@ -1003,6 +1071,10 @@ impl<S: TableSource> TableState<S> {
             sizing: None,
             column_menu: None,
             drop_gap: None,
+            drawn_rows: HashMap::new(),
+            turn: 0,
+            generation: 0,
+            prefetched: Rc::default(),
         }
     }
 
@@ -1862,20 +1934,18 @@ impl<S: TableSource> TableState<S> {
             })
     }
 
+    /// The rows and headings on screen, each row through a [`TableRow`] that replays moved
+    /// while its look holds and renders when it changed.
     fn rows(
-        &self,
+        &mut self,
         head: Pixels,
         row_height: Pixels,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let theme = *cx.theme();
         let count = self.delegate.order.len();
         let first = self.viewport.first(head, row_height);
         let last = (first + self.viewport.rows(row_height)).min(self.delegate.slots());
-        let sectioned = !self.delegate.headings.is_empty();
         let bottom = self.corners.bottom_left.max(self.corners.bottom_right);
-        let marked = &self.delegate.marked;
         // Focus stays on the table while the arrow keys walk its rows, so the row they reached
         // claims the focus a screen reader reports.
         let caret = self.delegate.selected;
@@ -1883,6 +1953,14 @@ impl<S: TableSource> TableState<S> {
         let gap = self
             .drop_gap
             .filter(|_| moves == RowMoves::On && cx.has_active_drag());
+        let revision = self.delegate.revision();
+        let generation = self.generation;
+        let widths: Vec<Pixels> = (0..self.delegate.columns.len())
+            .map(|ix| self.delegate.inner_width(ix))
+            .collect();
+        let turn = self.turn;
+        let table = cx.entity().downgrade();
+        let plain = crate::prefetching();
 
         let mut rows: Vec<AnyElement> = (first..last)
             .map(|slot| {
@@ -1892,145 +1970,209 @@ impl<S: TableSource> TableState<S> {
                 };
                 let row = self.delegate.row(display);
                 let tail = display + 1 == count;
-                let ruled = !tail || bottom == Pixels::ZERO;
-                // A ruled row keeps its last pixel for the rule, so its cells centre their text
-                // on what is left above it.
-                let inner = match ruled {
-                    true => row_height - ROW_RULE,
-                    false => row_height,
+                let look = RowLook {
+                    slot,
+                    display,
+                    row,
+                    head,
+                    row_height,
+                    count,
+                    selected: self.delegate.marked.contains(&row),
+                    caret: caret == Some(row),
+                    playing: self.delegate.source.playing(row, cx),
+                    tail,
+                    corners: (self.corners.bottom_left, self.corners.bottom_right),
+                    ruled: !tail || bottom == Pixels::ZERO,
+                    marker: match gap {
+                        Some(gap) if gap == display => Some(Edge::Above),
+                        Some(gap) if gap == display + 1 && tail => Some(Edge::Below),
+                        _ => None,
+                    },
+                    moves,
+                    revision,
+                    generation,
+                    widths: widths.clone(),
                 };
-                let selected = marked.contains(&row);
-                let playing = self.delegate.source.playing(row, cx);
-                let stacked = self.delegate.stacked();
-                let cells: Vec<AnyElement> = (0..self.delegate.columns.len())
-                    .map(|ix| {
-                        let column = &self.delegate.columns[ix];
-                        let cell = Cell {
-                            field: column.spec.field,
-                            width: self.delegate.inner_width(ix),
-                            height: inner,
-                            align: column.spec.align,
-                            display,
-                            row,
-                            carries: column.carries.map(|spec| spec.field),
-                            stacked,
-                            sectioned,
-                        };
-                        self.delegate.source.cell(cell, cx)
-                    })
-                    .collect();
-
-                div()
-                    .id(("row", row))
-                    .role(gpui::accesskit::Role::Row)
-                    .when_some(self.delegate.source.name(row, cx), |this, name| {
-                        this.aria_label(name)
-                    })
-                    .when(caret == Some(row), |this| this.aria_active_descendant())
-                    .aria_selected(selected)
-                    .aria_row_index(display)
-                    .aria_position_in_set(display + 1)
-                    .aria_size_of_set(count)
-                    .group(ROW_GROUP)
+                let place = StyleRefinement::default()
                     .absolute()
                     .top(head + row_height * slot as f32)
                     .left_0()
                     .w_full()
-                    .flex()
-                    .items_center()
-                    .h(row_height)
-                    .when(tail, |this| {
-                        this.rounded_bl(self.corners.bottom_left)
-                            .rounded_br(self.corners.bottom_right)
-                    })
-                    .when(ruled, |this| {
-                        this.border_b_1().border_color(theme.table_row_border)
-                    })
-                    .when(playing, |this| this.bg(theme.muted))
-                    .when(selected, |this| this.bg(theme.table_active))
-                    .when(!selected, |this| this.glow(theme.table_hover, window, cx))
-                    .when_some(self.delegate.source.pin(row, cx), |this, pin| match moves {
-                        RowMoves::Off => this.pin(pin),
-                        // Rows only move in the source's order, where a displayed row is its
-                        // source row.
-                        RowMoves::Refused | RowMoves::On => this
-                            .pin_from(pin, Spot::new(ROWS, row))
-                            .on_drag_move(cx.listener(
-                                move |this, event: &DragMoveEvent<DraggedPin>, _, cx| {
-                                    this.hover_gap(event, display, cx)
-                                },
-                            ))
-                            .on_drop(cx.listener(move |this, dragged: &DraggedPin, _, cx| {
-                                this.land(dragged, display, cx)
-                            })),
-                    })
-                    .when_some(self.delegate.source.tip(row, cx), |this, text| {
-                        this.tip_label(text, Perch::Follow)
-                    })
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                            window.focus(&this.focus.clone(), cx);
-                            this.delegate.pick(
-                                row,
-                                event.modifiers.shift,
-                                event.modifiers.secondary(cx) && !event.modifiers.shift,
-                            );
-                            if event.click_count >= 2 {
-                                cx.emit(TableEvent::DoubleClicked(display));
-                            }
-                            cx.notify();
-                        }),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                            if !this.delegate.holds(row) {
-                                this.delegate.pick(row, false, false);
-                            }
-                            let rows = this.delegate.picked();
-                            let visible = this.delegate.visible();
-                            if this
-                                .delegate
-                                .source
-                                .context_menu(&rows, &visible, cx)
-                                .is_some()
-                            {
-                                this.delegate.source.context_menu_will_open(&rows, cx);
-                                window.focus(&this.focus.clone(), cx);
-                                window.prevent_default();
-                                cx.stop_propagation();
-                                this.column_menu = None;
-                                this.context_menu = Some(OpenMenu::new(
-                                    rows,
-                                    event.position,
-                                    &this.delegate.source,
-                                    cx,
-                                ));
-                                cx.notify();
-                            }
-                        }),
-                    )
-                    .children(cells)
-                    .map(|this| match gap {
-                        Some(gap) if gap == display => this.child(drop_marker(Edge::Above, cx)),
-                        Some(gap) if gap == display + 1 && tail => {
-                            this.child(drop_marker(Edge::Below, cx))
-                        }
-                        _ => this,
-                    })
-                    .into_any_element()
+                    .h(row_height);
+                let (view, changed) = match self.drawn_rows.get_mut(&row) {
+                    Some((view, drawn)) if *drawn != turn => {
+                        *drawn = turn;
+                        let changed = view.update(cx, |view, _| {
+                            let changed = view.look != look;
+                            view.look = look;
+                            changed
+                        });
+                        (view.clone(), changed)
+                    }
+                    _ => {
+                        let view = cx.new(|_| TableRow {
+                            table: table.clone(),
+                            look,
+                        });
+                        self.drawn_rows.insert(row, (view.clone(), turn));
+                        (view, false)
+                    }
+                };
+                match plain || changed {
+                    true => {
+                        let mut wrapper = div();
+                        *wrapper.style() = place;
+                        wrapper.child(view).into_any_element()
+                    }
+                    false => view.cached(place).movable().into_any_element(),
+                }
             })
             .collect();
-        rows.push(
+        rows.extend(
             self.upcoming(
                 self.delegate.display_at(first)..self.delegate.display_at(last),
                 row_height,
                 cx,
             )
-            .into_any_element(),
+            .map(IntoElement::into_any_element),
         );
+        self.drawn_rows.retain(|_, (_, drawn)| *drawn == turn);
+        self.turn += 1;
         rows
+    }
+
+    /// The row `look` describes, filling the row view that draws it.
+    fn row(&self, look: &RowLook, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let theme = *cx.theme();
+        let RowLook {
+            display,
+            row,
+            row_height,
+            count,
+            selected,
+            caret,
+            playing,
+            tail,
+            ruled,
+            marker,
+            moves,
+            ..
+        } = look.clone();
+        let sectioned = !self.delegate.headings.is_empty();
+        // A ruled row keeps its last pixel for the rule, so its cells centre their text on
+        // what is left above it.
+        let inner = match ruled {
+            true => row_height - ROW_RULE,
+            false => row_height,
+        };
+        let stacked = self.delegate.stacked();
+        let cells: Vec<AnyElement> = (0..self.delegate.columns.len())
+            .map(|ix| {
+                let column = &self.delegate.columns[ix];
+                let cell = Cell {
+                    field: column.spec.field,
+                    width: self.delegate.inner_width(ix),
+                    height: inner,
+                    align: column.spec.align,
+                    display,
+                    row,
+                    carries: column.carries.map(|spec| spec.field),
+                    stacked,
+                    sectioned,
+                };
+                self.delegate.source.cell(cell, cx)
+            })
+            .collect();
+
+        div()
+            .id(("row", row))
+            .role(gpui::accesskit::Role::Row)
+            .when_some(self.delegate.source.name(row, cx), |this, name| {
+                this.aria_label(name)
+            })
+            .when(caret, |this| this.aria_active_descendant())
+            .aria_selected(selected)
+            .aria_row_index(display)
+            .aria_position_in_set(display + 1)
+            .aria_size_of_set(count)
+            .group(ROW_GROUP)
+            .size_full()
+            .flex()
+            .items_center()
+            .when(tail, |this| {
+                this.rounded_bl(look.corners.0).rounded_br(look.corners.1)
+            })
+            .when(ruled, |this| {
+                this.border_b_1().border_color(theme.table_row_border)
+            })
+            .when(playing, |this| this.bg(theme.muted))
+            .when(selected, |this| this.bg(theme.table_active))
+            .when(!selected, |this| this.glow(theme.table_hover, window, cx))
+            .when_some(self.delegate.source.pin(row, cx), |this, pin| match moves {
+                RowMoves::Off => this.pin(pin),
+                // Rows only move in the source's order, where a displayed row is its source
+                // row.
+                RowMoves::Refused | RowMoves::On => this
+                    .pin_from(pin, Spot::new(ROWS, row))
+                    .on_drag_move(cx.listener(
+                        move |this, event: &DragMoveEvent<DraggedPin>, _, cx| {
+                            this.hover_gap(event, display, cx)
+                        },
+                    ))
+                    .on_drop(cx.listener(move |this, dragged: &DraggedPin, _, cx| {
+                        this.land(dragged, display, cx)
+                    })),
+            })
+            .when_some(self.delegate.source.tip(row, cx), |this, text| {
+                this.tip_label(text, Perch::Follow)
+            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    window.focus(&this.focus.clone(), cx);
+                    this.delegate.pick(
+                        row,
+                        event.modifiers.shift,
+                        event.modifiers.secondary(cx) && !event.modifiers.shift,
+                    );
+                    if event.click_count >= 2 {
+                        cx.emit(TableEvent::DoubleClicked(display));
+                    }
+                    cx.notify();
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    if !this.delegate.holds(row) {
+                        this.delegate.pick(row, false, false);
+                    }
+                    let rows = this.delegate.picked();
+                    let visible = this.delegate.visible();
+                    if this
+                        .delegate
+                        .source
+                        .context_menu(&rows, &visible, cx)
+                        .is_some()
+                    {
+                        this.delegate.source.context_menu_will_open(&rows, cx);
+                        window.focus(&this.focus.clone(), cx);
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        this.column_menu = None;
+                        this.context_menu = Some(OpenMenu::new(
+                            rows,
+                            event.position,
+                            &this.delegate.source,
+                            cx,
+                        ));
+                        cx.notify();
+                    }
+                }),
+            )
+            .children(cells)
+            .children(marker.map(|edge| drop_marker(edge, cx)))
+            .into_any_element()
     }
 
     /// The heading at index `ix` of the delegate's headings, laid in `slot` like a row and
@@ -2109,14 +2251,30 @@ impl<S: TableSource> TableState<S> {
     }
 
     /// The thumbnail cells of the rows within `PREFETCH_REACH` of the drawn ones, laid out
-    /// unseen so their covers are loading before they scroll in.
-    fn upcoming(&self, drawn: Range<usize>, row_height: Pixels, cx: &mut App) -> Prefetch {
+    /// unseen so their covers are loading before they scroll in. None when the last of them
+    /// found every cover ready and neither the rows nor the cover cache changed since.
+    fn upcoming(&self, drawn: Range<usize>, row_height: Pixels, cx: &mut App) -> Option<Prefetch> {
         let count = self.delegate.order.len();
         let reach = (self.viewport.height * PREFETCH_REACH / row_height)
             .ceil()
             .max(0.) as usize;
         let before = drawn.start.saturating_sub(reach)..drawn.start;
         let after = drawn.end..(drawn.end + reach).min(count);
+        let key = Upcoming {
+            drawn,
+            reach,
+            count,
+            row_height,
+            widths: (0..self.delegate.columns.len())
+                .map(|ix| self.delegate.inner_width(ix))
+                .collect(),
+            revision: self.delegate.revision(),
+            generation: self.generation,
+            epoch: artwork_epoch(),
+        };
+        if self.prefetched.borrow().as_ref() == Some(&key) {
+            return None;
+        }
 
         let mut cells = Vec::new();
         for display in before.chain(after) {
@@ -2139,7 +2297,10 @@ impl<S: TableSource> TableState<S> {
                 cells.push(self.delegate.source.cell(cell, cx));
             }
         }
-        Prefetch::new(cells)
+        let prefetched = self.prefetched.clone();
+        Some(Prefetch::new(cells).on_settled(move |ready| {
+            *prefetched.borrow_mut() = ready.then_some(key);
+        }))
     }
 }
 
@@ -2378,7 +2539,7 @@ impl<S: TableSource> Render for TableState<S> {
                             .right_0()
                             .h(height)
                             .children(match placeholders {
-                                0 => self.rows(head, row, window, cx),
+                                0 => self.rows(head, row, cx),
                                 count => self.skeletons(head, row, count, cx),
                             }),
                     ),

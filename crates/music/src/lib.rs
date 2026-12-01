@@ -16,6 +16,7 @@ pub mod potoken;
 pub mod progress;
 mod redact;
 pub mod smart;
+pub mod tls;
 pub mod trouble;
 pub mod vault;
 
