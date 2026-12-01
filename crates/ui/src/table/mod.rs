@@ -230,6 +230,16 @@ pub trait TableSource: 'static {
         a.cmp(&b)
     }
 
+    /// Puts `rows` in `direction` order by `field`, keeping rows that tie in the order given.
+    /// The default compares pairs through `compare`. A source whose comparison reads entities
+    /// overrides this to read what it needs once per sort.
+    fn sort(&self, field: Self::Field, direction: Sort, rows: &mut [usize], cx: &App) {
+        match direction {
+            Sort::Ascending => rows.sort_by(|&a, &b| self.compare(field, a, b, cx)),
+            Sort::Descending => rows.sort_by(|&a, &b| self.compare(field, b, a, cx)),
+        }
+    }
+
     fn matches(&self, _row: usize, _query: &str, _cx: &App) -> bool {
         true
     }
@@ -765,18 +775,13 @@ impl<S: TableSource> TableDelegate<S> {
     }
 
     fn reorder(&mut self, cx: &App) {
+        let every = self.query.is_empty() && !self.source.filtered(cx);
         let mut order: Vec<usize> = (0..self.source.rows(cx))
-            .filter(|row| {
-                (self.query.is_empty() && !self.source.filtered(cx))
-                    || self.source.matches(*row, &self.query, cx)
-            })
+            .filter(|row| every || self.source.matches(*row, &self.query, cx))
             .collect();
 
         if let Some((field, direction)) = self.sort {
-            match direction {
-                Sort::Ascending => order.sort_by(|&a, &b| self.source.compare(field, a, b, cx)),
-                Sort::Descending => order.sort_by(|&a, &b| self.source.compare(field, b, a, cx)),
-            }
+            self.source.sort(field, direction, &mut order, cx);
         }
         if let Some(limit) = self.limit {
             order.truncate(limit);

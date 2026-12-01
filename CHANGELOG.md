@@ -11,6 +11,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - See new releases from artists you follow on Spotify and Apple Music, with release type filters and six months of history at a time.
 
+### Fixed
+
+- With Offline as the provider, an artist's menu and page have the favorite heart again.
+- A local song's menu no longer offers Start radio, which only played that one song.
+- Import playlist… opens M3U and M3U8 files again on Windows and Linux, and Playlist from folder… turns a folder of music into a playlist.
+- Clicks no longer go missing after resizing the window on Hyprland, or while any key is held down.
+
 ## [0.51.1] - 2026-12-01
 
 ### Added
@@ -37,10 +44,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Settings → Music folders has Update metadata, which reads again only the songs whose Date Modified changed, beside a full Rescan.
 - Sonora is fully translated into every language it ships, with outdated strings brought up to date and long labels shortened to fit.
 - Plex downloads are now ordinary audio files named after the artist and title, which any other player opens. Downloads you already have are converted the next time you sign in, and Open downloads under Settings → Storage shows the folder.
+- Covers appear sooner and cost far less CPU while you scroll albums, songs and Home, most of all with large cover art in a local library.
 
 ### Fixed
 
 - Apple Music artist pages open without waiting for your whole album library to be read.
+- Liking, pinning or downloading songs on a large library no longer makes the app stutter.
 - The stable and nightly Nix packages stay in sonora.cachix.org and download ready-built instead of compiling once the cache fills up.
 - Long group names in Settings wrap onto a second line instead of running into the setting beside them.
 - Seeking into the last seconds of a song no longer leaves the next one stuck silent.

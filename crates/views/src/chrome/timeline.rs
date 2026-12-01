@@ -161,7 +161,7 @@ impl Timeline {
             left: total.saturating_sub(elapsed).as_secs(),
             total: total.as_secs(),
             fill: (at * travel * self.scale).round() as i64,
-            seekable: playback.shown_track(cx).is_some(),
+            seekable: playback.has_shown_track(cx),
             time_left: self.settings.read(cx).player_bar_time_left(),
         }
     }
@@ -202,7 +202,7 @@ impl Render for Timeline {
         };
 
         let playback = self.playback.read(cx);
-        let seekable = playback.shown_track(cx).is_some();
+        let seekable = playback.has_shown_track(cx);
         let (elapsed, total) = playback.shown_time(cx);
         let progress = self.pending.unwrap_or_else(|| fraction(elapsed, total));
         let time_left = self.settings.read(cx).player_bar_time_left();

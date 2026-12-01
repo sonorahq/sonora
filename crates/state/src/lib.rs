@@ -287,6 +287,7 @@ pub fn init(
         let mut settings = AppSettings::load(database.clone());
         settings.watch_files(cx);
         settings.report_broken(cx);
+        settings.save_state_on_quit(cx);
         settings
     });
     let session =

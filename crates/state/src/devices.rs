@@ -453,6 +453,12 @@ impl Devices {
         Some(track)
     }
 
+    /// Whether [`Self::queue_tracks`] has a song at `position`, without copying it.
+    pub(crate) fn has_queue_track(&self, position: QueuePosition) -> bool {
+        self.queue_row(position)
+            .is_some_and(|listed| self.listed.contains_key(&listed.id))
+    }
+
     /// Whether the provider mixed the remote queue's song at `position` in as a recommendation.
     pub(crate) fn queue_recommended(&self, position: QueuePosition) -> bool {
         self.queue_row(position)

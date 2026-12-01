@@ -241,8 +241,8 @@ pub struct SettingsView {
     session: Entity<Session>,
     playback: Entity<Playback>,
     /// Measures the cache and the downloads again every so often while the storage section's
-    /// tab is on screen, since tracks are kept and evicted as they play.
-    _storage: Task<()>,
+    /// tab is on screen, since tracks are kept and evicted as they play. None on every other page.
+    storage: Option<Task<()>>,
     drm: Entity<Drm>,
     soloist: Entity<Soloist>,
     equalizer: Entity<Equalizer>,
@@ -407,21 +407,9 @@ impl SettingsView {
         .detach();
         cx.observe(&playback, |_, _, cx| cx.notify()).detach();
         playback.update(cx, |playback, cx| playback.measure_storage(cx));
-        let storage = cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(STORAGE_POLL).await;
-                let measured = this.update(cx, |this, cx| {
-                    let shown = router::trail(cx).read(cx).current();
-                    if matches!(shown, Destination::Settings(page) if page.tab() == SettingsTab::Playback) {
-                        this.playback
-                            .update(cx, |playback, cx| playback.measure_storage(cx));
-                    }
-                });
-                if measured.is_err() {
-                    return;
-                }
-            }
-        });
+        let trail = router::trail(cx);
+        cx.observe(&trail, |this, _, cx| this.poll_storage(cx))
+            .detach();
         cx.observe(&Scan::global(cx), |this, _, cx| this.remeasure(cx))
             .detach();
         let chrome = Chrome::entity(cx);
@@ -501,12 +489,12 @@ impl SettingsView {
         let previews = preview::Previews::new(cx);
 
         let selected_libraries = session.read(cx).chosen_libraries();
-        Self {
+        let mut this = Self {
             session,
             updates,
             contributors,
             update_spin: RefCell::default(),
-            _storage: storage,
+            storage: None,
             playback,
             drm,
             soloist,
@@ -569,7 +557,36 @@ impl SettingsView {
             parts: Vec::new(),
             recording: None,
             recorder: None,
+        };
+        this.poll_storage(cx);
+        this
+    }
+
+    /// Starts measuring storage every [`STORAGE_POLL`] when the Playback tab comes on screen and
+    /// stops when it leaves, so no other page wakes the app for it.
+    fn poll_storage(&mut self, cx: &mut Context<Self>) {
+        let shown = router::trail(cx).read(cx).current();
+        let playback =
+            matches!(shown, Destination::Settings(page) if page.tab() == SettingsTab::Playback);
+        if !playback {
+            self.storage = None;
+            return;
         }
+        if self.storage.is_some() {
+            return;
+        }
+        self.storage = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(STORAGE_POLL).await;
+                let measured = this.update(cx, |this, cx| {
+                    this.playback
+                        .update(cx, |playback, cx| playback.measure_storage(cx));
+                });
+                if measured.is_err() {
+                    return;
+                }
+            }
+        }));
     }
 
     /// Shows the tab a page belongs to and ends any search, so a route always lands on a plain

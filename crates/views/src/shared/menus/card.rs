@@ -6,7 +6,7 @@ use ui::{Popup, Scrollbar};
 use crate::shared::menus::{Item, ItemMenu};
 
 /// The one context menu every album, playlist, artist and track card opens, drawn once at the
-/// root of the workspace. A card factory attaches it, so no screen has to keep menu state of
+/// root of the window over whichever shell shows. A card factory attaches it, so no screen has to keep menu state of
 /// its own for a card to have one.
 pub(crate) struct CardMenu {
     menus: ItemMenu,
@@ -45,6 +45,12 @@ impl CardMenu {
             cx.set_global(Installed(menu));
         }
         cx.global::<Installed>().0.clone()
+    }
+
+    /// Whether a menu is showing, without installing the menu when nothing opened one yet.
+    pub fn open(cx: &App) -> bool {
+        cx.try_global::<Installed>()
+            .is_some_and(|installed| installed.0.read(cx).open.is_some())
     }
 
     /// The right-click handler a card takes, which opens the menu of `item` where the pointer is.
