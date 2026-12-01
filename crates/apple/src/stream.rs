@@ -203,7 +203,7 @@ pub async fn prepare(
     log::info!("apple: license accepted");
 
     media.license(cdm, key.id.clone())?;
-    media.release_when_downloaded();
+    media.decrypt_ahead();
     media.prime().await?;
     Ok(Loaded {
         media,
