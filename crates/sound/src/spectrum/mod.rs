@@ -2,8 +2,9 @@
 //! what reaches the device. `analyzer` reads the music on its way into the equalizer, finely
 //! enough to draw behind its response. `feed` carries a stage's samples to either.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use rustfft::FftPlanner;
@@ -35,6 +36,10 @@ const IDLE_POLL: Duration = Duration::from_millis(4);
 /// in a row, since paused the tap stays silent for hours. The ring holds far more audio.
 const QUIET_POLL: Duration = Duration::from_millis(50);
 const QUIET_AFTER: u32 = 250;
+/// How long an analyzer with nobody listening and every band at rest sleeps before it looks
+/// again. `listen` wakes it at once, so this only bounds how long a thread whose tap is gone
+/// lingers.
+const PARKED: Duration = Duration::from_secs(5);
 /// How long the ring stays empty before the bands start to fall. It is longer than a device's
 /// buffer, so the gaps between its pulls never count. A ring that empties after `HUSHED_FRAMES`
 /// of silence falls at once instead.
@@ -87,6 +92,8 @@ pub struct Spectrum {
     absolute: Arc<AtomicBool>,
     /// How many `Listening` guards are held. The taps send nothing while there are none.
     listeners: Arc<AtomicUsize>,
+    /// The analyzer threads, which park while nobody listens and are woken by `listen`.
+    analyzers: Arc<Mutex<Vec<JoinHandle<()>>>>,
 }
 
 /// Keeps the taps feeding the analyzer while held. Dropping the last one stops them.
@@ -105,12 +112,22 @@ impl Spectrum {
             right: Lane::new(),
             absolute: Arc::new(AtomicBool::new(false)),
             listeners: Arc::new(AtomicUsize::new(0)),
+            analyzers: Arc::default(),
         }
     }
 
-    /// Has the taps feed the analyzer for as long as the returned guard is held.
+    /// Has the taps feed the analyzer for as long as the returned guard is held. The first
+    /// listener wakes the analyzer threads, which rest while there is none.
     pub fn listen(&self) -> Listening {
-        self.listeners.fetch_add(1, Ordering::Relaxed);
+        if self.listeners.fetch_add(1, Ordering::Relaxed) == 0 {
+            let analyzers = self
+                .analyzers
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            for analyzer in analyzers.iter() {
+                analyzer.thread().unpark();
+            }
+        }
         Listening(self.listeners.clone())
     }
 
@@ -148,8 +165,16 @@ impl Spectrum {
         let spawned = std::thread::Builder::new()
             .name("spectrum".to_owned())
             .spawn(move || analyze(listener, target));
-        if let Err(error) = spawned {
-            log::error!("spectrum: cannot spawn analyzer thread: {error}");
+        match spawned {
+            Ok(analyzer) => {
+                let mut analyzers = self
+                    .analyzers
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                analyzers.retain(|analyzer| !analyzer.is_finished());
+                analyzers.push(analyzer);
+            }
+            Err(error) => log::error!("spectrum: cannot spawn analyzer thread: {error}"),
         }
         Tap {
             feed,
@@ -215,6 +240,11 @@ impl Side {
         }
     }
 
+    /// Whether every band has fallen to zero.
+    fn at_rest(&self) -> bool {
+        self.smoothed.iter().all(|level| *level == 0.)
+    }
+
     /// Lowers every band one `DECAY` step towards zero, for a stretch with no samples.
     fn fall(&mut self) {
         for (band, level) in self.smoothed.iter_mut().enumerate() {
@@ -257,7 +287,13 @@ fn analyze(mut listener: Listener, spectrum: Spectrum) {
     let mut edges = Vec::new();
     // One accumulator per side: a source with more than two channels folds its odd lanes left
     // and its even ones right, which is close enough for a visualizer.
-    let mut sides = [Side::new(spectrum.left), Side::new(spectrum.right)];
+    let Spectrum {
+        left,
+        right,
+        listeners,
+        ..
+    } = spectrum;
+    let mut sides = [Side::new(left), Side::new(right)];
     let mut filled = 0usize;
     let mut buffer = vec![Complex32::default(); FFT_SIZE];
     // Held for the life of the analyzer, since `process` allocates a fresh one on every call.
@@ -286,6 +322,12 @@ fn analyze(mut listener: Listener, spectrum: Spectrum) {
             while fallen < due {
                 fallen += 1;
                 sides.iter_mut().for_each(Side::fall);
+            }
+            // Nothing arrives until someone listens, and `listen` wakes the thread for that.
+            if listeners.load(Ordering::Relaxed) == 0 && sides.iter().all(Side::at_rest) {
+                std::thread::park_timeout(PARKED);
+                empty = empty.max(QUIET_AFTER);
+                continue;
             }
             std::thread::sleep(match empty > QUIET_AFTER {
                 true => QUIET_POLL,
