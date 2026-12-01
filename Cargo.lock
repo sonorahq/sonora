@@ -7336,7 +7336,6 @@ dependencies = [
  "bytes",
  "cpal",
  "dirs 7.0.0",
- "futures",
  "jiff",
  "log",
  "objc2-core-audio",
@@ -8763,6 +8762,7 @@ name = "views"
 version = "0.51.0"
 dependencies = [
  "dirs 7.0.0",
+ "fastrand",
  "gpui",
  "gpui_platform",
  "i18n",

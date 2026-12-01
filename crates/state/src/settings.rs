@@ -34,7 +34,7 @@ use scrobble::Account;
 use serde::{Deserialize, Serialize};
 use storage::Database;
 use ui::{
-    Layout, Look, Mode, Pace, Pin, Rounding, RowSize, Saver, Sorting, Stillness, ThemeKind,
+    Layout, Look, Mode, Pace, Pin, PinKind, Rounding, RowSize, Saver, Sorting, Stillness, ThemeKind,
     ThemeOverrides,
 };
 
@@ -394,6 +394,7 @@ struct Values {
     provider: Option<String>,
     normalisation: bool,
     gapless: bool,
+    crossfade_seconds: u8,
     sponsorblock: bool,
     /// Whether played tracks are kept, sealed, so playing one again downloads nothing.
     keep_tracks: bool,
@@ -799,6 +800,7 @@ impl Default for Values {
             provider: None,
             normalisation: false,
             gapless: true,
+            crossfade_seconds: 0,
             sponsorblock: false,
             keep_tracks: true,
             offline_mode: false,
@@ -1219,6 +1221,10 @@ impl AppSettings {
 
     pub fn gapless(&self) -> bool {
         self.values.gapless
+    }
+
+    pub fn crossfade_seconds(&self) -> u8 {
+        self.values.crossfade_seconds.min(12)
     }
 
     pub fn sponsorblock(&self) -> bool {
@@ -1914,6 +1920,11 @@ impl AppSettings {
         self.schedule_save(cx);
     }
 
+    pub fn set_crossfade_seconds(&mut self, seconds: u8, cx: &mut Context<Self>) {
+        self.values.crossfade_seconds = seconds.min(12);
+        self.schedule_save(cx);
+    }
+
     pub fn set_sponsorblock(&mut self, enabled: bool, cx: &mut Context<Self>) {
         self.values.sponsorblock = enabled;
         self.schedule_save(cx);
@@ -2343,6 +2354,30 @@ impl AppSettings {
             return;
         }
         self.schedule_state_save(cx);
+    }
+
+    /// Removes a deleted playlist pin regardless of which provider slug it was stored under.
+    /// Playlist IDs may be bare IDs or provider URIs, so compare their final URI component too.
+    pub fn unpin_playlist_everywhere(
+        &mut self,
+        id: &str,
+        cx: &mut Context<Self>,
+    ) -> Vec<(String, Pin)> {
+        let normalized = id.rsplit(':').next().unwrap_or(id);
+        let mut removed = Vec::new();
+        self.state.pinned.retain(|held| {
+            let matches = held.pin.kind == PinKind::Playlist
+                && (held.pin.id == id
+                    || held.pin.id.rsplit(':').next().unwrap_or(&held.pin.id) == normalized);
+            if matches {
+                removed.push((held.slug.clone(), held.pin.clone()));
+            }
+            !matches
+        });
+        if !removed.is_empty() {
+            self.schedule_state_save(cx);
+        }
+        removed
     }
 
     pub fn set_sidebar(&mut self, width: f32, open: bool, rail: bool, cx: &mut Context<Self>) {

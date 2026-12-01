@@ -254,6 +254,7 @@ settings-fullscreen-controls-autohide-always-shown = Always shown
 settings-normalisation = Normalize loudness
 settings-normalisation-detail = Keeps tracks at a consistent volume
 settings-gapless = Gapless playback
+settings-crossfade = Crossfade
 settings-sponsorblock = SponsorBlock
 settings-sponsorblock-detail = Uses SponsorBlock to skip community-marked sponsors, self-promotion and non-music sections on YouTube Music
 settings-gapless-detail = Runs one track into the next without a pause, the way an album was sequenced

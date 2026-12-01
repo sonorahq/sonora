@@ -246,6 +246,7 @@ tokio = { version = "1.54", features = [
     "io-util",
     "macros",
     "process",
+    "fs",
     "sync",
     "time",
 ] }

@@ -623,6 +623,7 @@ pub trait LyricsProvider: Send + Sync {
 pub struct PlaybackConfig {
     pub normalisation: bool,
     pub gapless: bool,
+    pub crossfade_seconds: u8,
     pub position_interval: Duration,
     pub gain: f32,
     pub equalizer: Equalizer,
@@ -814,6 +815,12 @@ pub enum PlaybackEvent {
         id: Option<String>,
         at: Duration,
     },
+    /// The engine has started mixing the queued track with the outgoing track. State can
+    /// switch the displayed track at the audible start of the overlap, not after it ends.
+    CrossfadeStarted {
+        from: String,
+        to: String,
+    },
     Paused {
         id: Option<String>,
         at: Duration,
@@ -890,6 +897,7 @@ impl PlaybackEvent {
             | Self::SteppedBack { id }
             | Self::Unavailable { id, .. }
             | Self::Throttled { id } => id.as_deref(),
+            Self::CrossfadeStarted { to, .. } => Some(to),
             Self::Signal { id, .. } => Some(id),
             _ => None,
         }
@@ -925,6 +933,9 @@ pub trait Player: Send + Sync {
     /// `Seeked` event follows once audio from there reaches the output.
     fn seek(&self, position: Duration);
     fn set_gain(&self, gain: f32);
+
+    /// Changes the configured crossfade duration without restarting the engine.
+    fn set_crossfade_seconds(&self, _seconds: u8) {}
 
     fn spectrum(&self) -> Option<Spectrum> {
         None

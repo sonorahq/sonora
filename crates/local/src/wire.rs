@@ -103,8 +103,8 @@ pub fn id3v2_end(path: &Path) -> u64 {
     let footer = header[5] & 0x10 != 0;
 
     let skip = u64::from(size) + 10 + if footer { 10 } else { 0 };
-    log::warn!(
-        "[local_music] file {} id3v2 bytes skiped: {}",
+    log::debug!(
+        "[local_music] file {} ID3v2 tag skipped: {}",
         path.display(),
         skip
     );
