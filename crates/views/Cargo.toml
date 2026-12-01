@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 gpui.workspace = true
+fastrand.workspace = true
 i18n.workspace = true
 icons.workspace = true
 jiff.workspace = true

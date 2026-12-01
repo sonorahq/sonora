@@ -33,7 +33,7 @@ const SLEEP_LAST: usize = (SLEEP_MAX_MINUTES - SLEEP_MIN_MINUTES + 1) as usize
 impl SettingsView {
     pub(super) fn playback_groups(&self, cx: &App) -> Vec<Group> {
         let capabilities = self.session.read(cx).capabilities();
-        let mut playing = vec![Slot::Normalisation, Slot::Gapless];
+        let mut playing = vec![Slot::Normalisation, Slot::Gapless, Slot::Crossfade];
         if self.session.read(cx).provider_slug() == Some("youtube") {
             playing.push(Slot::SponsorBlock);
         }
@@ -96,6 +96,64 @@ impl SettingsView {
                 }))
                 .into_any_element(),
         )
+    }
+
+    /// Crossfade duration, displayed as a small native slider directly after gapless playback.
+    pub(super) fn crossfade_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = *cx.theme();
+        let current = self
+            .pending_crossfade
+            .unwrap_or_else(|| self.playback.read(cx).crossfade_seconds());
+        let value = SharedString::from(format!("{current}s"));
+
+        let control = div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(
+                ui::spoken("settings-crossfade-value", value.clone())
+                    .flex_none()
+                    .w(theme.metrics.cover * SLEEP_LABEL)
+                    .whitespace_nowrap()
+                    .text_right()
+                    .text_color(if current == 0 {
+                        theme.muted_foreground
+                    } else {
+                        theme.foreground
+                    }),
+            )
+            .child(
+                div()
+                    .id("settings-crossfade-slider")
+                    .role(Role::Group)
+                    .aria_label(t!("settings-crossfade"))
+                    .w(theme.metrics.cover * SLEEP_WIDTH)
+                    .child(
+                        Scrubber::new(&self.crossfade, current as f32 / 12.0)
+                            .name(t!("settings-crossfade"))
+                            .value(value)
+                            .colors(
+                                theme.progress_bar,
+                                theme.muted_foreground.opacity(0.3),
+                                theme.foreground,
+                            )
+                            .on_move(cx.listener(|this, fraction: &f32, _, cx| {
+                                this.pending_crossfade =
+                                    Some((fraction.clamp(0., 1.) * 12.).round() as u8);
+                                cx.notify();
+                            }))
+                            .on_release(cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                                let Some(seconds) = this.pending_crossfade.take() else {
+                                    return;
+                                };
+                                this.playback.update(cx, |playback, cx| {
+                                    playback.set_crossfade_seconds(seconds, cx)
+                                });
+                            })),
+                    ),
+            );
+
+        self.row(t!("settings-crossfade"), control.into_any_element())
     }
 
     pub(super) fn sponsorblock_row(&self, cx: &mut Context<Self>) -> AnyElement {

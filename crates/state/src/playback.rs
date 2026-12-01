@@ -159,6 +159,17 @@ struct Preloaded {
     segue: bool,
 }
 
+/// A cross-provider handoff. The incoming engine is opened paused at zero gain first, so a
+/// failed fetch never interrupts the outgoing track.
+struct Crossfade {
+    incoming_id: String,
+    incoming_local: bool,
+    outgoing_local: bool,
+    duration: Duration,
+    committed: bool,
+    started: Option<Instant>,
+}
+
 /// The position shown between the engine's reports. It runs on wall time from `reset` and is
 /// nudged toward each report by `correct`, spread over a moment so the progress bar and the
 /// lyrics glide instead of stepping. Parked, it holds `base`.
@@ -617,6 +628,12 @@ pub struct Playback {
     sliding: Option<Slide>,
     normalisation: bool,
     gapless: bool,
+    crossfade_seconds: u8,
+    /// Independent master-volume multipliers while two providers overlap.
+    stream_gain: f32,
+    local_gain: f32,
+    crossfade: Option<Crossfade>,
+    crossfade_task: Option<Task<()>>,
     transcode: Transcode,
     quality: Quality,
     /// Whether tracks that played are cached in `vault`, so playing one again downloads nothing.
@@ -743,6 +760,7 @@ impl Playback {
         // stops it, and the app waits for that before it is gone.
         cx.on_app_quit(|this, _| {
             this.task = None;
+            this.crossfade_task = None;
             this.engine = None;
             soloist::stopped()
         })
@@ -799,14 +817,31 @@ impl Playback {
         })
         .detach();
         cx.observe(&queue, |this, _, cx| {
+            this.validate_crossfade_queue(cx);
             this.continue_station(cx);
             this.suggest_similar(false, cx);
+        })
+        .detach();
+        cx.subscribe(&settings, |this, settings, _, cx| {
+            let seconds = settings.read(cx).crossfade_seconds();
+            if seconds != this.crossfade_seconds {
+                this.cancel_crossfade();
+            }
+            this.crossfade_seconds = seconds;
+            if let Some(engine) = this.engine.as_deref() {
+                engine.set_crossfade_seconds(seconds);
+            }
+            if let Some(engine) = this.local_engine.as_deref() {
+                engine.set_crossfade_seconds(seconds);
+            }
+            cx.notify();
         })
         .detach();
 
         let level = settings.read(cx).volume();
         let normalisation = settings.read(cx).normalisation();
         let gapless = settings.read(cx).gapless();
+        let crossfade_seconds = settings.read(cx).crossfade_seconds();
         let transcode = settings.read(cx).transcode();
         let quality = settings.read(cx).quality();
         let keep_tracks = settings.read(cx).keep_tracks();
@@ -834,6 +869,11 @@ impl Playback {
             sliding: None,
             normalisation,
             gapless,
+            crossfade_seconds,
+            stream_gain: 1.,
+            local_gain: 1.,
+            crossfade: None,
+            crossfade_task: None,
             transcode,
             quality,
             keep_tracks,
@@ -1285,6 +1325,7 @@ impl Playback {
     /// Loading from here until the engine reports audio; a refusal or an unplayable track fails
     /// without reaching the engine.
     fn load_from(&mut self, track: &Track, at: Duration, start: Start, cx: &mut Context<Self>) {
+        self.cancel_crossfade();
         let Some(id) = track.id.clone() else {
             return self.failed(format!("{} has no track id", track.name), cx);
         };
@@ -2185,15 +2226,208 @@ impl Playback {
         }
     }
 
+    /// Begins a cross-provider transition while the outgoing engine still owns playback.
+    /// The next track is loaded paused in the other engine; queue ownership changes only after
+    /// that engine confirms it is ready.
+    fn maybe_start_crossfade(&mut self, position: Duration, cx: &mut Context<Self>) {
+        if self.crossfade_seconds == 0
+            || self.crossfade.is_some()
+            || self.state != PlaybackState::Playing
+            || self.sleep == Some(Sleep::EndOfTrack)
+        {
+            return;
+        }
+        let Some(current) = self.track.as_ref() else { return };
+        if current.duration.is_zero()
+            || current.duration.saturating_sub(position) > Duration::from_secs(u64::from(self.crossfade_seconds))
+        {
+            return;
+        }
+        let Some(current_id) = current.id.as_deref() else { return };
+        let outgoing_local = music::is_local_id(current_id);
+        let Some(next) = self.queue.read(cx).upcoming().next().cloned() else { return };
+        let Some(incoming_id) = next.id.clone().filter(|_| next.playable) else { return };
+        let incoming_local = music::is_local_id(&incoming_id);
+        if incoming_local == outgoing_local {
+            return;
+        }
+        if incoming_local {
+            self.local_gain = 0.;
+        } else {
+            self.stream_gain = 0.;
+        }
+        self.apply_gain();
+        self.crossfade = Some(Crossfade {
+            incoming_id: incoming_id.clone(),
+            incoming_local,
+            outgoing_local,
+            duration: Duration::from_secs(u64::from(self.crossfade_seconds)),
+            committed: false,
+            started: None,
+        });
+        let loaded = self.engine_for(&incoming_id).map(|engine| {
+            engine.within(None);
+            engine.load_paused_at(&incoming_id, Duration::ZERO)
+        });
+        if let Some(Err(error)) = loaded {
+            log::warn!("playback: cannot prepare cross-provider crossfade: {error:#}");
+            self.cancel_crossfade();
+        }
+    }
+
+    /// A user edit that changes the staged next item cancels its paused load rather than
+    /// allowing a stale handoff.
+    fn validate_crossfade_queue(&mut self, cx: &mut Context<Self>) {
+        let Some(fade) = self.crossfade.as_ref().filter(|fade| !fade.committed) else {
+            return;
+        };
+        let expected = fade.incoming_id.as_str();
+        let still_next = self.queue.read(cx).upcoming().next()
+            .and_then(|track| track.id.as_deref()) == Some(expected);
+        if !still_next {
+            self.cancel_crossfade();
+        }
+    }
+
+    /// Commits the staged track after its engine reports Paused, which means the decoder is
+    /// ready. The outgoing engine is left running until the gain ramp completes.
+    fn commit_crossfade(&mut self, cx: &mut Context<Self>) {
+        let Some(expected) = self.crossfade.as_ref()
+            .filter(|fade| !fade.committed)
+            .map(|fade| fade.incoming_id.clone())
+        else { return };
+        let still_next = self.queue.read(cx).upcoming().next()
+            .and_then(|track| track.id.as_deref()) == Some(expected.as_str());
+        if !still_next {
+            self.cancel_crossfade();
+            return;
+        }
+        if let Some(fade) = self.crossfade.as_mut() {
+            fade.committed = true;
+        }
+        let suggested = self.queue.read(cx).next_is_suggested();
+        let Some(track) = self.queue.update(cx, |queue, cx| queue.next(cx)) else {
+            if let Some(fade) = self.crossfade.as_mut() { fade.committed = false; }
+            self.cancel_crossfade();
+            return;
+        };
+        if track.id.as_deref() != Some(expected.as_str()) {
+            if let Some(fade) = self.crossfade.as_mut() { fade.committed = false; }
+            self.cancel_crossfade();
+            return;
+        }
+        if suggested {
+            self.leave_station();
+        }
+        cx.emit(PlaybackEvent::EndedPlayback);
+        self.track = Some(track);
+        self.state = PlaybackState::Loading;
+        self.position = Duration::ZERO;
+        self.clock.reset(Duration::ZERO, false);
+        self.preloaded = None;
+        self.resume_at = None;
+        self.seek_in_flight = None;
+        self.seek_next = None;
+        self.seek_target = None;
+        self.intent = Intent::Play;
+        self.resume_ready = false;
+        cx.notify();
+        let collection = self.collection_for(&expected, cx);
+        if let Some(engine) = self.engine_for(&expected) {
+            engine.within(collection.as_ref());
+            engine.play();
+        }
+    }
+
+    /// Starts the equal-power gain ramp once the incoming engine confirms that audio is
+    /// reaching the shared output.
+    fn start_crossfade_fade(&mut self, cx: &mut Context<Self>) {
+        let Some(fade) = self.crossfade.as_mut() else { return };
+        if !fade.committed || fade.started.is_some() {
+            return;
+        }
+        fade.started = Some(Instant::now());
+        self.crossfade_task = Some(cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_millis(25)).await;
+            let done = this.update(cx, |this, _cx| this.advance_crossfade()).unwrap_or(true);
+            if done {
+                break;
+            }
+        }));
+    }
+
+    /// Applies one point of the equal-power ramp. Returns true when the old engine can be
+    /// stopped and the transition task can finish.
+    fn advance_crossfade(&mut self) -> bool {
+        let Some(fade) = self.crossfade.as_ref() else { return true };
+        let Some(started) = fade.started else { return true };
+        let progress = (started.elapsed().as_secs_f32() / fade.duration.as_secs_f32()).clamp(0., 1.);
+        let angle = progress * std::f32::consts::FRAC_PI_2;
+        let outgoing = angle.cos().max(0.);
+        let incoming = angle.sin().max(0.);
+        if fade.outgoing_local {
+            self.local_gain = outgoing;
+            self.stream_gain = incoming;
+        } else {
+            self.stream_gain = outgoing;
+            self.local_gain = incoming;
+        }
+        self.apply_gain();
+        if progress >= 1. {
+            self.finish_crossfade();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Stops the outgoing provider after a completed crossfade and restores normal gain factors.
+    fn finish_crossfade(&mut self) {
+        if let Some(fade) = self.crossfade.take() {
+            if fade.outgoing_local {
+                if let Some(engine) = self.local_engine.as_deref() { engine.pause(); }
+            } else if let Some(engine) = self.engine.as_deref() {
+                engine.pause();
+            }
+        }
+        self.stream_gain = 1.;
+        self.local_gain = 1.;
+        self.apply_gain();
+    }
+
+    /// Cancels a staged or active handoff. Before commit the incoming engine is paused; after
+    /// commit the outgoing engine is paused, leaving the displayed track as the sole owner.
+    fn cancel_crossfade(&mut self) {
+        if let Some(fade) = self.crossfade.take() {
+            let stop_local = if fade.committed { fade.outgoing_local } else { fade.incoming_local };
+            if stop_local {
+                if let Some(engine) = self.local_engine.as_deref() { engine.pause(); }
+            } else if let Some(engine) = self.engine.as_deref() {
+                engine.pause();
+            }
+        }
+        self.crossfade_task = None;
+        self.stream_gain = 1.;
+        self.local_gain = 1.;
+        self.apply_gain();
+    }
+
     /// Lines the next track up behind the current one once it is near its end, so a gapless
     /// engine can join them. An engine that fetched it already only queues it here.
     fn preload_next(&mut self, position: Duration, cx: &Context<Self>) {
         let Some(duration) = self.track.as_ref().map(|track| track.duration) else {
             return;
         };
+        // A crossfade must have its next decoder ready before the fade boundary.
+        // Previously the next track was not even fetched until 10 seconds before
+        // the end, which is later than a 12-second fade's start. Fetch latency
+        // then pushed the decoder past the boundary and shortened the overlap.
+        let preload_window = PRELOAD_BEFORE_END.max(
+            Duration::from_secs(u64::from(self.crossfade_seconds.min(12)) + 5),
+        );
         if duration.is_zero()
             || self.state != PlaybackState::Playing
-            || duration.saturating_sub(position) > PRELOAD_BEFORE_END
+            || duration.saturating_sub(position) > preload_window
         {
             return;
         }
@@ -2818,6 +3052,7 @@ impl Playback {
         if self.steer_playing(false, cx) || self.control_soloist(Command::Pause, cx) {
             return;
         }
+        self.cancel_crossfade();
         self.intent = Intent::Pause;
         self.pressed = Some(Instant::now());
         if let Some(engine) = self.active_engine() {
@@ -2997,6 +3232,7 @@ impl Playback {
         if self.active_engine().is_none() {
             return;
         }
+        self.cancel_crossfade();
         // The clock parks at the target; the engine's Seeked starts it again once audio from
         // there is playing. A loading or paused engine takes the seek at once and reports the
         // position with its Playing, so only a playing one needs the seek tracked. A loading
@@ -3263,10 +3499,10 @@ impl Playback {
     fn apply_gain(&self) {
         let level = gain(self.level);
         if let Some(engine) = self.engine.as_ref() {
-            engine.set_gain(level);
+            engine.set_gain(level * self.stream_gain);
         }
         if let Some(engine) = self.local_engine.as_ref() {
-            engine.set_gain(level);
+            engine.set_gain(level * self.local_gain);
         }
     }
 
@@ -3276,6 +3512,10 @@ impl Playback {
 
     pub fn gapless(&self) -> bool {
         self.gapless
+    }
+
+    pub fn crossfade_seconds(&self) -> u8 {
+        self.crossfade_seconds
     }
 
     pub fn transcode(&self) -> Transcode {
@@ -3427,6 +3667,24 @@ impl Playback {
         self.settings
             .update(cx, |settings, cx| settings.set_gapless(on, cx));
         self.restart_engine(cx);
+    }
+
+    pub fn set_crossfade_seconds(&mut self, seconds: u8, cx: &mut Context<Self>) {
+        let seconds = seconds.min(12);
+        if self.crossfade_seconds == seconds {
+            return;
+        }
+        self.cancel_crossfade();
+        self.crossfade_seconds = seconds;
+        if let Some(engine) = self.engine.as_deref() {
+            engine.set_crossfade_seconds(seconds);
+        }
+        if let Some(engine) = self.local_engine.as_deref() {
+            engine.set_crossfade_seconds(seconds);
+        }
+        self.settings
+            .update(cx, |settings, cx| settings.set_crossfade_seconds(seconds, cx));
+        cx.notify();
     }
 
     /// Changes how a converting server is asked to send tracks. The streaming engine restarts,
@@ -3609,9 +3867,11 @@ impl Playback {
 
     /// Builds the streaming engine and starts pumping its events.
     fn start_engine(&mut self, playback: Arc<dyn PlaybackFactory>, cx: &mut Context<Self>) {
+        self.cancel_crossfade();
         let config = PlaybackConfig {
             normalisation: self.normalisation,
             gapless: self.gapless,
+            crossfade_seconds: self.crossfade_seconds,
             position_interval: POSITION_INTERVAL,
             gain: gain(self.level),
             transcode: self.transcode,
@@ -3636,9 +3896,11 @@ impl Playback {
     }
 
     fn start_local_engine(&mut self, playback: Arc<dyn PlaybackFactory>, cx: &mut Context<Self>) {
+        self.cancel_crossfade();
         let config = PlaybackConfig {
             normalisation: self.normalisation,
             gapless: self.gapless,
+            crossfade_seconds: self.crossfade_seconds,
             position_interval: POSITION_INTERVAL,
             gain: gain(self.level),
             transcode: self.transcode,
@@ -3750,12 +4012,82 @@ impl Playback {
         // an engine whose output has to reopen is rebuilt whether it plays the current track
         // or sits idle, since a dead engine would take the next track and play nothing
         if let BackendEvent::OutputChanged { heard } = event {
+            self.cancel_crossfade();
             self.restart_output(local, heard, cx);
+            return;
+        }
+        // A same-engine crossfade starts audibly before the old decoder finishes. Advance the
+        // queue and switch the visible track at that boundary, while the engine keeps mixing.
+        if let BackendEvent::CrossfadeStarted { from, to } = &event {
+            if local == self.local_active()
+                && self.track.as_ref().and_then(|track| track.id.as_deref()) == Some(from.as_str())
+            {
+                let next_matches = self.queue.read(cx).upcoming().next()
+                    .and_then(|track| track.id.as_deref()) == Some(to.as_str());
+                if next_matches {
+                    let suggested = self.queue.read(cx).next_is_suggested();
+                    if let Some(track) = self.queue.update(cx, |queue, cx| queue.next(cx))
+                        && track.id.as_deref() == Some(to.as_str())
+                    {
+                        if suggested {
+                            self.leave_station();
+                        }
+                        self.track = Some(track);
+                        self.preloaded = None;
+                        self.position = Duration::ZERO;
+                        self.clock.reset(Duration::ZERO, true);
+                        self.state = PlaybackState::Playing;
+                        self.intent = Intent::Play;
+                        self.paused_at = None;
+                        self.failures = 0;
+                        self.throttles = 0;
+                        self.seek_in_flight = None;
+                        self.seek_next = None;
+                        self.seek_target = None;
+                        self.resume_ready = false;
+                        cx.emit(PlaybackEvent::EndedPlayback);
+                        cx.emit(PlaybackEvent::StartedPlayback);
+                        self.tick(cx);
+                        cx.notify();
+                    }
+                }
+            }
             return;
         }
         // kept for whichever track it names, since a queued track reports before it plays
         if let BackendEvent::Signal { id, track } = event {
             self.learn_signal(id, track, cx);
+            return;
+        }
+        // The staged engine is intentionally inactive until it reports that its paused load
+        // is ready. Handle those events before the usual active-engine filter.
+        if self.crossfade.as_ref().is_some_and(|fade| {
+            !fade.committed && fade.incoming_local == local
+                && event.id() == Some(fade.incoming_id.as_str())
+        }) {
+            match event {
+                BackendEvent::Paused { .. } => {
+                    self.commit_crossfade(cx);
+                    return;
+                }
+                BackendEvent::Loading { .. } | BackendEvent::Position { .. } => return,
+                BackendEvent::Unavailable { .. }
+                | BackendEvent::Throttled { .. }
+                | BackendEvent::Refused
+                | BackendEvent::Gated
+                | BackendEvent::Blocked => {
+                    log::warn!("playback: incoming crossfade track failed to prepare");
+                    self.cancel_crossfade();
+                    return;
+                }
+                _ => return,
+            }
+        }
+        if self.crossfade.as_ref().is_some_and(|fade| {
+            !fade.committed && fade.incoming_local == local
+                && matches!(&event, BackendEvent::Unavailable { .. } | BackendEvent::Throttled { .. } | BackendEvent::Refused | BackendEvent::Gated | BackendEvent::Blocked)
+        }) {
+            self.cancel_crossfade();
             return;
         }
         if local != self.local_active() {
@@ -3786,7 +4118,9 @@ impl Playback {
         }
         match event {
             // rebuilt or kept before the filters above
-            BackendEvent::OutputChanged { .. } | BackendEvent::Signal { .. } => {}
+            BackendEvent::OutputChanged { .. }
+            | BackendEvent::Signal { .. }
+            | BackendEvent::CrossfadeStarted { .. } => {}
             BackendEvent::Unavailable { .. }
             | BackendEvent::Throttled { .. }
             | BackendEvent::Refused
@@ -3809,6 +4143,9 @@ impl Playback {
                 self.clock.reset(at, false);
             }
             BackendEvent::Playing { at, .. } => {
+                if self.crossfade.as_ref().is_some_and(|fade| fade.committed && fade.started.is_none()) {
+                    self.start_crossfade_fade(cx);
+                }
                 let at = self.landed(at);
                 let started = self.state != PlaybackState::Playing;
                 self.intent = Intent::Play;
@@ -3862,6 +4199,7 @@ impl Playback {
                 }
                 self.remember(false, cx);
                 self.preload_next(at, cx);
+                self.maybe_start_crossfade(at, cx);
                 self.tick(cx);
                 // a report that only moves the clock reaches the observers of `ticks` alone
                 if !failed {
@@ -3879,6 +4217,11 @@ impl Playback {
                 }
             }
             BackendEvent::Ended { .. } => {
+                if self.crossfade.as_ref().is_some_and(|fade| !fade.committed) {
+                    self.cancel_crossfade();
+                } else if self.crossfade.is_some() {
+                    self.finish_crossfade();
+                }
                 let ended = self.track.take();
                 self.ends += 1;
                 self.state = PlaybackState::Idle;
@@ -3985,6 +4328,7 @@ impl Playback {
     /// Drops the streaming engine and everything derived from its session on sign-out. A local
     /// track keeps playing.
     fn teardown(&mut self, cx: &mut Context<Self>) {
+        self.cancel_crossfade();
         self.task = None;
         self.engine = None;
         self.signals.retain(|(id, _)| music::is_local_id(id));
