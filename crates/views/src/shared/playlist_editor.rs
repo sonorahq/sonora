@@ -510,6 +510,7 @@ impl Render for PlaylistEditor {
                         _ => modal.child(self.name_form(cx)),
                     })
                     .when_some(imports, Modal::child)
+					.when_some(import, Modal::action)
                     .action(
                         Button::new("cancel-playlist-edit")
                             .ghost()
