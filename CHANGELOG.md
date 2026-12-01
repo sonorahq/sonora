@@ -10,6 +10,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - Import playlist… opens M3U and M3U8 files again on Windows and Linux, and Playlist from folder… turns a folder of music into a playlist.
+- Clicks no longer go missing after resizing the window on Hyprland, or while any key is held down.
 
 ## [0.51.1] - 2026-12-01
 
