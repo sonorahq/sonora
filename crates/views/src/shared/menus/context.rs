@@ -1419,7 +1419,8 @@ fn saved_track(id: &str, cx: &App) -> Option<Track> {
 }
 
 /// The Copy link item. The link is made while the menu is built, so an item with no link shows
-/// up disabled and says why on hover.
+/// up disabled and says why on hover. A provider whose server makes public links on request,
+/// such as Navidrome, makes one on click instead.
 fn copy_link_item(id: &'static str, kind: MediaKind, target: Option<&str>, cx: &App) -> MenuItem {
     let item = MenuItem::new(id, t!("menu-copy-link")).icon("icons/link.svg");
     match share_link(kind, target, cx) {
@@ -1427,8 +1428,25 @@ fn copy_link_item(id: &'static str, kind: MediaKind, target: Option<&str>, cx: &
             cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
             Toasts::show(Outcome::Done, "toast-link-copied", cx);
         }),
+        Err(_) if let Some(target) = target.filter(|id| creates_share(id, cx)) => {
+            let target = target.to_owned();
+            item.on_click(move |_, _, cx| {
+                let links = Sonora::global(cx).links.clone();
+                links.update(cx, |links, cx| links.share(kind, target.clone(), cx));
+            })
+        }
         Err(reason) => item.disabled().tooltip(reason),
     }
+}
+
+/// Whether the signed-in provider's server makes a public link to `id` on request.
+fn creates_share(id: &str, cx: &App) -> bool {
+    !music::is_local_id(id)
+        && Sonora::global(cx)
+            .session
+            .read(cx)
+            .client()
+            .is_some_and(|client| client.creates_shares())
 }
 
 /// The link that shares `id`, or the Fluent key of the reason there is none.

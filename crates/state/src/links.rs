@@ -1,11 +1,12 @@
 //! Links handed to the app from outside, by the system or on the command line, opened on the
 //! provider they belong to. Sonora's own `sonora:` links offer a theme to install instead.
 
-use gpui::{App, Context, Entity, EventEmitter, Task};
+use gpui::{App, ClipboardItem, Context, Entity, EventEmitter, Task};
+use music::MediaKind;
 use music::link::{self, Linked};
 
 use crate::settings::{is_own_link, read_theme_link};
-use crate::{AppSettings, Devices, Io, Outcome, Session, SessionState, ThemeOffer, Toasts};
+use crate::{AppSettings, Devices, Io, Outcome, Session, SessionState, ThemeOffer, Toasts, join};
 
 /// A page a link asked for, for the app to navigate to. It never carries a Jam or a short link.
 pub struct Opened(pub Linked);
@@ -29,6 +30,8 @@ pub struct Links {
     settings: Entity<AppSettings>,
     waiting: Option<Waiting>,
     following: Option<Task<()>>,
+    /// The public link the provider's server is making, which is copied once it arrives.
+    sharing: Option<Task<()>>,
     theme: Option<ThemeOffer>,
 }
 
@@ -49,6 +52,7 @@ impl Links {
             settings,
             waiting: None,
             following: None,
+            sharing: None,
             theme: None,
         }
     }
@@ -98,6 +102,33 @@ impl Links {
             linked => self.arrive(slug, linked, cx),
         }
         true
+    }
+
+    /// Asks the signed-in provider's server for a new public link to `id` and copies it. A
+    /// newer request replaces one still running, and a failure shows as a toast.
+    pub fn share(&mut self, kind: MediaKind, id: String, cx: &mut Context<Self>) {
+        let Some(client) = self.session.read(cx).client() else {
+            return Toasts::show(Outcome::Failed, "toast-share-failed", cx);
+        };
+        let made = Io::global(cx).spawn(async move { client.create_share(kind, &id).await });
+        self.sharing = Some(cx.spawn(async move |this, cx| {
+            let made = join(made).await;
+            this.update(cx, |this, cx| {
+                this.sharing = None;
+                match made {
+                    Ok(url) => {
+                        cx.write_to_clipboard(ClipboardItem::new_string(url));
+                        Toasts::show(Outcome::Done, "toast-link-copied", cx);
+                    }
+                    Err(error) => {
+                        log::warn!("links: cannot make a share link: {error:#}");
+                        Toasts::show(Outcome::Failed, "toast-share-failed", cx);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
     }
 
     /// Fetches a short link and opens what its address or its page leads to on `slug`.

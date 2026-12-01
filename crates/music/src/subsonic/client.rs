@@ -362,6 +362,25 @@ impl MusicApi for SubsonicClient {
         None
     }
 
+    fn creates_shares(&self) -> bool {
+        true
+    }
+
+    async fn create_share(&self, _kind: MediaKind, id: &str) -> Result<String> {
+        let shares = self
+            .client
+            .create_share(&[id], None, None)
+            .await
+            .map_err(bare)
+            .with_context(|| format!("cannot share {id}"))?;
+        shares
+            .into_iter()
+            .next()
+            .map(|share| share.url)
+            .filter(|url| !url.is_empty())
+            .with_context(|| format!("the server made no share for {id}"))
+    }
+
     async fn profile(&self) -> Result<UserProfile> {
         self.client
             .ping()

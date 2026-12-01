@@ -129,6 +129,18 @@ pub trait MusicApi: Send + Sync {
     }
 
     fn share_url(&self, kind: MediaKind, id: &str) -> Option<String>;
+
+    /// Whether the provider's server can make a public link on request, for an item that has
+    /// no `share_url`. A caller offers to share through `create_share` only when this is true.
+    fn creates_shares(&self) -> bool {
+        false
+    }
+
+    /// Asks the provider's server for a new public link to `id` and returns its url. It fails
+    /// when the server does not allow sharing.
+    async fn create_share(&self, _kind: MediaKind, _id: &str) -> Result<String> {
+        anyhow::bail!("this provider cannot make share links")
+    }
     async fn profile(&self) -> Result<UserProfile>;
 
     async fn user(&self, _user_id: &str) -> Result<UserDetail> {
