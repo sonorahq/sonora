@@ -102,6 +102,9 @@ pub struct Releases {
     months: i32,
     has_older: bool,
     failed: HashMap<String, SavedArtist>,
+    /// Whether the last listing of followed artists failed, so a retry lists them again before
+    /// it trusts `failed`.
+    listing_failed: bool,
     /// Confirmed changes the provider's listing has yet to reflect.
     follow_changes: HashMap<String, Option<SavedArtist>>,
     /// How many followed artists have answered, and how many there are.
@@ -183,6 +186,7 @@ impl Releases {
             months: MONTHS_PER_LOAD,
             has_older: false,
             failed: HashMap::new(),
+            listing_failed: false,
             follow_changes: HashMap::new(),
             progress: (0, 0),
             error: None,
@@ -244,6 +248,8 @@ impl Releases {
         }
         if self.failed.is_empty() {
             self.reload(cx);
+        } else if self.listing_failed {
+            self.fetch(true, None, cx);
         } else {
             self.fetch(true, Some(self.failed.values().cloned().collect()), cx);
         }
@@ -324,6 +330,7 @@ impl Releases {
                         Ok(Err(reason)) => {
                             this.update(cx, |this, cx| {
                                 this.state = ReleasesState::Failed;
+                                this.listing_failed = true;
                                 this.error = Some(reason);
                                 cx.notify();
                             })
@@ -337,6 +344,7 @@ impl Releases {
 
             let kept = this.update(cx, |this, cx| {
                 if full_listing {
+                    this.listing_failed = false;
                     reconcile_follows(&mut artists, &mut this.follow_changes);
                     let followed: HashSet<_> =
                         artists.iter().map(|artist| artist.id.as_str()).collect();
@@ -440,6 +448,7 @@ impl Releases {
         self.months = MONTHS_PER_LOAD;
         self.has_older = false;
         self.failed.clear();
+        self.listing_failed = false;
         self.progress = (0, 0);
         self.error = None;
     }
