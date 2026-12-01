@@ -350,6 +350,8 @@ const DEFAULT_SIDEBAR_RIGHT_WIDTH: f32 = 254.;
 const DEFAULT_FONT_SIZE: f32 = 14.;
 const DEFAULT_LYRICS_SCALE: f32 = 1.;
 const DEFAULT_STARTUP: &str = "home";
+/// The longest crossfade between two tracks.
+pub const CROSSFADE_MAX_MILLISECONDS: u64 = 12_000;
 /// "Whatever the platform uses".
 pub const SYSTEM_FONT: &str = "auto";
 /// Every lyrics source Sonora knows by the name its provider reports, in the order a fresh
@@ -393,6 +395,8 @@ struct Values {
     provider: Option<String>,
     normalisation: bool,
     gapless: bool,
+    /// How long one track overlaps the next. Zero turns crossfade off.
+    crossfade_milliseconds: u64,
     sponsorblock: bool,
     /// Whether played tracks are kept, sealed, so playing one again downloads nothing.
     keep_tracks: bool,
@@ -798,6 +802,7 @@ impl Default for Values {
             provider: None,
             normalisation: false,
             gapless: true,
+            crossfade_milliseconds: 0,
             sponsorblock: false,
             keep_tracks: true,
             offline_mode: false,
@@ -1218,6 +1223,12 @@ impl AppSettings {
 
     pub fn gapless(&self) -> bool {
         self.values.gapless
+    }
+
+    pub fn crossfade_milliseconds(&self) -> u64 {
+        self.values
+            .crossfade_milliseconds
+            .min(CROSSFADE_MAX_MILLISECONDS)
     }
 
     pub fn sponsorblock(&self) -> bool {
@@ -1910,6 +1921,11 @@ impl AppSettings {
 
     pub fn set_gapless(&mut self, gapless: bool, cx: &mut Context<Self>) {
         self.values.gapless = gapless;
+        self.schedule_save(cx);
+    }
+
+    pub fn set_crossfade_milliseconds(&mut self, milliseconds: u64, cx: &mut Context<Self>) {
+        self.values.crossfade_milliseconds = milliseconds.min(CROSSFADE_MAX_MILLISECONDS);
         self.schedule_save(cx);
     }
 
