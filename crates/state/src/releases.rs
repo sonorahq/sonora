@@ -273,7 +273,8 @@ impl Releases {
         }
         let slug = session.provider_slug().unwrap_or("streaming");
 
-        if artists.is_none() {
+        let full_listing = artists.is_none();
+        if full_listing {
             self.today = today();
         }
         let since = *history(self.today, self.months).start();
@@ -312,6 +313,17 @@ impl Releases {
 
             let total = artists.len();
             let kept = this.update(cx, |this, cx| {
+                if full_listing {
+                    let followed: HashSet<_> =
+                        artists.iter().map(|artist| artist.id.as_str()).collect();
+                    let before = this.gathered.len();
+                    this.gathered.retain(|id, _| followed.contains(id.as_str()));
+                    this.older.retain(|id, _| followed.contains(id.as_str()));
+                    this.failed.retain(|id, _| followed.contains(id.as_str()));
+                    if this.gathered.len() != before {
+                        this.update_feed();
+                    }
+                }
                 this.progress = (0, total);
                 cx.notify();
             });
@@ -319,7 +331,6 @@ impl Releases {
                 return;
             }
 
-            let mut previewed = false;
             let mut answers = futures::stream::iter(artists)
                 .map(|artist| {
                     let task = io.spawn(gather(
@@ -343,10 +354,12 @@ impl Releases {
 
             while let Some(batch) = answers.next().await {
                 let kept = this.update(cx, |this, cx| {
+                    let mut received_releases = false;
                     for (artist, answer) in batch {
                         this.progress.0 += 1;
                         match answer {
                             Ok((catalogue, has_older)) => {
+                                received_releases = true;
                                 this.failed.remove(&artist.id);
                                 if has_older {
                                     this.older.insert(artist.id.clone(), artist.clone());
@@ -365,8 +378,7 @@ impl Releases {
                             }
                         }
                     }
-                    if !previewed && !this.gathered.is_empty() {
-                        previewed = true;
+                    if received_releases {
                         this.update_feed();
                     }
                     cx.notify();
@@ -627,7 +639,7 @@ mod tests {
 
     #[test]
     fn the_feed_runs_newest_first_and_by_name_within_a_day() {
-        let gathered = vec![
+        let gathered = [
             (
                 artist("a"),
                 ArtistCatalogue {
@@ -670,7 +682,7 @@ mod tests {
 
     #[test]
     fn a_release_without_a_full_date_is_left_out() {
-        let gathered = vec![(
+        let gathered = [(
             artist("a"),
             ArtistCatalogue {
                 albums: vec![
@@ -688,7 +700,7 @@ mod tests {
     #[test]
     fn a_shared_release_is_listed_once_and_as_its_own_artists() {
         let shared = album("duet", "Duet", "2024-01-01", ReleaseType::Single);
-        let gathered = vec![
+        let gathered = [
             (
                 artist("guest"),
                 ArtistCatalogue {
@@ -722,7 +734,7 @@ mod tests {
 
     #[test]
     fn days_group_neighbours_and_skip_filtered_kinds() {
-        let gathered = vec![(
+        let gathered = [(
             artist("a"),
             ArtistCatalogue {
                 albums: vec![
