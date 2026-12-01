@@ -3796,15 +3796,21 @@ fn plain_lyrics_fragments(line: &str) -> Vec<String> {
     let mut fragments = Vec::new();
     let mut start = 0;
     let mut spacing = false;
+    let mut before = None;
     let mut previous = None;
     for (index, letter) in line.char_indices() {
         if letter.is_whitespace() {
             spacing = true;
-        } else if spacing || previous.is_some_and(|previous| parts(previous, letter)) {
+        } else if spacing
+            || previous.is_some_and(|previous| {
+                parts(previous, letter) || hyphen_break(before, previous, letter)
+            })
+        {
             fragments.push(line[start..index].to_owned());
             start = index;
             spacing = false;
         }
+        before = previous;
         previous = Some(letter);
     }
     if start < line.len() {
@@ -3901,7 +3907,10 @@ fn lyrics_wrap_rows(
         .iter()
         .enumerate()
         .map(|(index, fragment)| match index.checked_sub(1) {
-            Some(previous) => separable(&fragments[previous], fragment),
+            Some(previous) => {
+                separable(&fragments[previous], fragment)
+                    || hyphen_joins(&fragments[previous], fragment)
+            }
             None => true,
         })
         .collect::<Vec<_>>();
@@ -4003,6 +4012,24 @@ fn separable(left: &str, right: &str) -> bool {
         (Some(left), Some(right)) => parts(left, right),
         _ => false,
     }
+}
+
+/// Whether a row may end between two fragments because `left` ends in a hyphen joining it to
+/// `right`. Letter rise keeps such syllables together, so only wrapping asks this.
+fn hyphen_joins(left: &str, right: &str) -> bool {
+    let mut ending = left.chars().rev();
+    match (ending.next(), right.chars().next()) {
+        (Some(hyphen), Some(after)) => hyphen_break(ending.next(), hyphen, after),
+        _ => false,
+    }
+}
+
+/// Whether a row may end after `hyphen` when it joins two words, as in `La-la-la` or
+/// `twenty-one`. A leading dash or one before a digit stays with what follows.
+fn hyphen_break(before: Option<char>, hyphen: char, after: char) -> bool {
+    matches!(hyphen, '-' | '\u{2010}')
+        && before.is_some_and(char::is_alphanumeric)
+        && after.is_alphabetic()
 }
 
 fn wide(letter: char) -> bool {
