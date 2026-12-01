@@ -9,6 +9,7 @@ use music::{
 use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
 
+use crate::catalog::album_release_ended;
 use crate::{
     Io, Library, LibraryEvent, Network, Outcome, Session, SessionEvent, SessionState, Shelf,
     Sonora, Toasts, join, mosaic,
@@ -512,6 +513,17 @@ impl Detail {
         self.load(kind, id, true, cx);
     }
 
+    /// Refreshes the shown prerelease once its tracks can be read from the released album.
+    pub fn refresh_released_album(&mut self, cx: &mut Context<Self>) {
+        if self
+            .header
+            .as_ref()
+            .is_some_and(|header| album_release_ended(header.release_at))
+        {
+            self.refresh(cx);
+        }
+    }
+
     pub fn open_album(&mut self, id: &str, cx: &mut Context<Self>) {
         let library = self.library.read(cx);
         let known = library.album(id).cloned();
@@ -549,6 +561,7 @@ impl Detail {
         cx: &mut Context<Self>,
     ) -> bool {
         if self.shows(kind, id) {
+            self.refresh_released_album(cx);
             return false;
         }
 

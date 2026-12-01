@@ -974,6 +974,10 @@ impl Render for DetailView {
             .header()
             .and_then(|header| header.release_at);
         let countdown = countdown::label(release_at, &mut self.countdown_tick, cx);
+        if release_at.is_some() && countdown.is_none() {
+            let detail = self.detail.clone();
+            cx.defer(move |cx| detail.update(cx, |detail, cx| detail.refresh_released_album(cx)));
+        }
         let title_size = cx.theme().text(Text::Title);
 
         div()
