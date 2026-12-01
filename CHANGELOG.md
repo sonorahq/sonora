@@ -41,6 +41,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - Apple Music artist pages open without waiting for your whole album library to be read.
+- Liking, pinning or downloading songs on a large library no longer makes the app stutter.
 - The stable and nightly Nix packages stay in sonora.cachix.org and download ready-built instead of compiling once the cache fills up.
 - Long group names in Settings wrap onto a second line instead of running into the setting beside them.
 - Seeking into the last seconds of a song no longer leaves the next one stuck silent.
