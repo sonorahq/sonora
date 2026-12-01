@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.51.1] - 2026-12-01
+
 ### Added
 
 - Lyrics files exported from Apple Music with `v1:` and `v2:` singer tags and `[bg: …]` lines show their duets and background vocals.
@@ -21,6 +23,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Home and End walk a list to its first and last song, Cmd-Up and Cmd-Down on a Mac, and hold Shift to take every row in between.
 - Ctrl-A, or Cmd-A on a Mac, picks every song the list shows, from anywhere on the page.
 - While the page search is open, the arrow and page keys walk what it found and Enter plays the song they land on, with the query still there to be typed into.
+- Shift-Enter in search or the command palette adds the picked song to the queue instead of playing it.
+- Settings → About credits everyone who contributed to Sonora, with the faces of the latest contributors and a link to the full list on GitHub.
 
 ### Changed
 
@@ -49,6 +53,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Resizing a column changes only the two columns beside the edge you drag, and Length keeps its width when the window resizes.
 - The arrow keys walk on from the song that is playing, instead of jumping to the top or the bottom of the list.
 - On a page with a header above the list, such as an album or a playlist, the arrow keys no longer let the selected song walk off the bottom of the window.
+- Next skips past the last song of a playlist when Repeat All is on.
+- Resetting the queue keeps a song you queued by hand playing and picks the collection up after the last of its songs that already played.
+- Local songs titled only with symbols or emoji, such as `☆♥`, load their lyrics again.
+- The repeat shortcut cycles through off, Repeat All and Repeat One, like the player bar button.
 
 ## [0.51.0] - 2026-11-28
 
@@ -3018,7 +3026,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Initial release: a native Spotify client with playback, an interactive queue, the saved library,
 search, album, playlist, artist and song pages, context menus and adaptive theming.
 
-[unreleased]: https://github.com/sonorahq/sonora/compare/v0.51.0...HEAD
+[unreleased]: https://github.com/sonorahq/sonora/compare/v0.51.1...HEAD
+[0.51.1]: https://github.com/sonorahq/sonora/compare/v0.51.0...v0.51.1
 [0.51.0]: https://github.com/sonorahq/sonora/compare/v0.50.3...v0.51.0
 [0.50.3]: https://github.com/sonorahq/sonora/compare/v0.50.2...v0.50.3
 [0.50.2]: https://github.com/sonorahq/sonora/compare/v0.50.1...v0.50.2
