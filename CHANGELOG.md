@@ -7,6 +7,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Rate songs with stars from the player, the right-click menu and every song list once you turn on Star ratings in Settings.
+- Hide the favorite heart in Settings.
+
 ## [0.51.1] - 2026-12-01
 
 ### Added
