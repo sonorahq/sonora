@@ -1368,6 +1368,19 @@ lyrics-source = Lyrics from { $source }
 lyrics-source-local = Lyrics from the local file
 lyrics-writers = Written by { $writers }
 lyrics-instrumental-break = Instrumental break
+lyrics-match-open = Search for lyrics by hand
+lyrics-match-title = Find lyrics
+lyrics-match-song = Song title
+lyrics-match-artist = Artist
+lyrics-match-searching = Searching for lyrics…
+lyrics-match-none = Nothing found. Try the original title or another spelling.
+lyrics-match-results = Lyrics found
+lyrics-match-kind = { $kind ->
+        [worded] Word-synced
+        [synced] Synced
+       *[plain] Unsynced
+    } · { $source }
+lyrics-match-reset = Use automatic lyrics
 
 update-available = Sonora { $version } is out
 update-detail = You are on { $running }. Read what changed, or update now.

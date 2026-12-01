@@ -81,6 +81,32 @@ pub fn rank_with_priority(
         .collect()
 }
 
+/// Ranks the hits of a search the user typed in, best first, with duplicates and unusable sheets
+/// removed. Unlike `rank`, a hit naming another title or artist stays, since the user judges the
+/// match and a source may spell the names they typed another way, in another script.
+pub fn browse(query: &LyricsQuery, hits: Vec<LyricsHit>) -> Vec<LyricsHit> {
+    let mut scored: Vec<(u8, i64, LyricsHit)> = hits
+        .into_iter()
+        .filter(|hit| !hit.lyrics.is_empty() && !low_quality(&hit.lyrics))
+        .map(|hit| (grade(query, &hit.lyrics, true), score(query, &hit), hit))
+        .collect();
+    scored.sort_by(
+        |(left_grade, left_score, left), (right_grade, right_score, right)| {
+            right_grade
+                .cmp(left_grade)
+                .then_with(|| right_score.cmp(left_score))
+                .then_with(|| left.source.cmp(right.source))
+                .then_with(|| left.title.cmp(&right.title))
+        },
+    );
+    let mut seen = HashSet::new();
+    scored
+        .into_iter()
+        .map(|(_, _, hit)| hit)
+        .filter(|hit| seen.insert(fingerprint(&hit.lyrics)))
+        .collect()
+}
+
 pub fn reshape(hits: &mut [LyricsHit]) {
     let Some(guide) = hits
         .iter()

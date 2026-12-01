@@ -73,6 +73,10 @@ const SCHEMA: &str = "
         added_at INTEGER NOT NULL,
         PRIMARY KEY (provider, track_id)
     );
+    CREATE TABLE IF NOT EXISTS lyrics_matches (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS downloaded_sets (
         provider TEXT NOT NULL,
         kind TEXT NOT NULL,

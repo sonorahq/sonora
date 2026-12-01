@@ -16,6 +16,7 @@ use crate::chrome::{
     SidebarRight, SwipeCue, TitleBarOptions, ToastStack,
 };
 use crate::shared::confirm::Confirm;
+use crate::shared::lyrics_match::LyricsMatcher;
 use crate::shared::menus::CardMenu;
 use crate::shared::playlist_editor::PlaylistEditor;
 use crate::shared::soloist::SoloistSetup;
@@ -34,6 +35,7 @@ pub(crate) struct Workspace {
     sidebar_right: Entity<SidebarRight>,
     playlist_editor: Entity<PlaylistEditor>,
     tag_editor: Entity<TagEditor>,
+    lyrics_matcher: Entity<LyricsMatcher>,
     confirm: Entity<Confirm>,
     card_menu: Entity<CardMenu>,
     widevine: Entity<WidevinePrompt>,
@@ -77,6 +79,7 @@ impl Workspace {
             sidebar_right,
             playlist_editor: PlaylistEditor::entity(cx),
             tag_editor: TagEditor::entity(cx),
+            lyrics_matcher: LyricsMatcher::entity(cx),
             confirm: Confirm::entity(cx),
             card_menu: CardMenu::entity(cx),
             widevine: cx.new(WidevinePrompt::new),
@@ -392,6 +395,7 @@ impl Render for Workspace {
             .child(self.card_menu.clone())
             .child(self.playlist_editor.clone())
             .child(self.tag_editor.clone())
+            .child(self.lyrics_matcher.clone())
             .child(self.confirm.clone())
             .child(self.widevine.clone())
             .child(self.soloist.clone())

@@ -65,7 +65,7 @@ pub use library::{
 pub use links::{Links, Opened};
 pub use listening::{CODE_LENGTH as SESSION_CODE_LENGTH, Listening, Member as RoomMember, Room};
 pub use logging::log_file;
-pub use lyrics::{Lyrics, LyricsState};
+pub use lyrics::{Lyrics, LyricsSearch, LyricsState};
 pub use music::connect::{Elsewhere, Repeat};
 pub use network::{Network, Reconnected};
 pub use outputs::Outputs;

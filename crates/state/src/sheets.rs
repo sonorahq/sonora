@@ -1,12 +1,16 @@
 //! The lyrics the services answered with, kept in the cache database one track at a time, so
 //! only the sheets something asks for are ever read into memory.
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use anyhow::{Context as _, Result};
 use music::{Lyrics as Sheet, LyricsHit};
+use rusqlite::params;
 use serde::{Deserialize, Serialize};
+use storage::Database;
 
 const VERSION: u32 = 5;
 const PASSING: bool = cfg!(debug_assertions);
@@ -55,6 +59,14 @@ pub(crate) struct Unsaved {
 #[derive(Clone)]
 pub(crate) struct Sheets {
     cache: storage::Cache,
+}
+
+/// The lyrics the user picked by hand, one per track, kept in the state database so they last
+/// as long as the library does rather than until the cache drops them. Every method blocks on
+/// sqlite, so a caller runs it off the main thread.
+#[derive(Clone)]
+pub(crate) struct Matches {
+    database: Database,
 }
 
 impl Sheets {
@@ -137,6 +149,62 @@ impl Sheets {
             Some((key, i64::try_from(kept.stored).unwrap_or(i64::MAX), value))
         });
         self.cache.keep_lyrics(VERSION, rows, CAPACITY)
+    }
+}
+
+impl Matches {
+    pub(crate) fn new(database: Database) -> Self {
+        Self { database }
+    }
+
+    /// Every picked sheet by track key, limited to the sources in `known`.
+    pub(crate) fn all(&self, known: &[&'static str]) -> Result<HashMap<String, LyricsHit>> {
+        let connection = self.database.open()?;
+        let mut query = connection
+            .prepare("SELECT key, value FROM lyrics_matches")
+            .context("cannot prepare a lyrics match read")?;
+        let rows = query
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .context("cannot read lyrics matches")?;
+        let mut matches = HashMap::new();
+        for row in rows {
+            let (key, value) = row.context("cannot decode a lyrics match")?;
+            let Some(hit) = serde_json::from_str::<Held>(&value)
+                .inspect_err(|error| log::warn!("lyrics: cannot read a picked sheet: {error}"))
+                .ok()
+                .and_then(|held| held.hit(known))
+            else {
+                continue;
+            };
+            matches.insert(key, hit);
+        }
+        Ok(matches)
+    }
+
+    /// Keeps `hit` as the sheet picked for `key`, or forgets the pick when there is none.
+    pub(crate) fn put(&self, key: &str, hit: Option<&LyricsHit>) -> Result<()> {
+        let connection = self.database.open()?;
+        match hit {
+            Some(hit) => {
+                let value = serde_json::to_string(&Held::of(hit))
+                    .context("cannot encode a lyrics match")?;
+                connection
+                    .execute(
+                        "INSERT INTO lyrics_matches (key, value) VALUES (?, ?)
+                         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                        params![key, value],
+                    )
+                    .context("cannot save a lyrics match")?;
+            }
+            None => {
+                connection
+                    .execute("DELETE FROM lyrics_matches WHERE key = ?", params![key])
+                    .context("cannot forget a lyrics match")?;
+            }
+        }
+        Ok(())
     }
 }
 

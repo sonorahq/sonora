@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -7,7 +7,7 @@ use music::lyrics::LOCAL;
 use music::{LyricsHit, LyricsProvider, LyricsQuery, Track, TrackKey};
 use tokio::task::JoinSet;
 
-use crate::sheets::{Sheets, Unsaved};
+use crate::sheets::{Matches, Sheets, Unsaved};
 use crate::{AppSettings, Io, Playback, Queue, QueuePosition, Session, join};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -17,6 +17,16 @@ pub enum LyricsState {
     Ready,
     Instrumental,
     Missing,
+    Failed(String),
+}
+
+/// Where a lyrics search the user typed in stands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LyricsSearch {
+    Idle,
+    Searching,
+    /// The search came back, with whatever `Lyrics::found` now holds, which may be nothing.
+    Done,
     Failed(String),
 }
 
@@ -58,6 +68,17 @@ pub struct Lyrics {
     save: Option<Task<()>>,
     /// Moves the old lyrics.json into the cache database, once.
     _migration: Task<()>,
+    /// The sheets the user picked by hand, by track key. A pick is shown in place of a lookup.
+    matches: HashMap<String, LyricsHit>,
+    picks: Matches,
+    /// Reads the picks back from the state database, once.
+    _matches: Task<()>,
+    /// Whether the sheet on show is one the user picked by hand.
+    matched: bool,
+    search: LyricsSearch,
+    /// What the search the user typed in found for the track on show, best first.
+    found: Vec<LyricsHit>,
+    searching: Option<Task<()>>,
 }
 
 impl Lyrics {
@@ -109,6 +130,34 @@ impl Lyrics {
         let migration = cx
             .background_executor()
             .spawn(async move { moving.migrate() });
+        let picks = Matches::new(storage::Database::standard());
+        let reading = picks.clone();
+        let known: Vec<&'static str> = providers.iter().map(|provider| provider.name()).collect();
+        let matches = cx.spawn(async move |this, cx| {
+            let read = cx
+                .background_executor()
+                .spawn(async move { reading.all(&known) })
+                .await;
+            let read = match read {
+                Ok(read) => read,
+                Err(error) => {
+                    log::warn!("lyrics: cannot read the picked sheets: {error:#}");
+                    return;
+                }
+            };
+            this.update(cx, |this, cx| {
+                // A pick made while they were read is newer than the stored one.
+                let picked = std::mem::replace(&mut this.matches, read);
+                this.matches.extend(picked);
+                // The track on show may have started before its pick was read.
+                if let Some(id) = this.following.clone()
+                    && let Some(hit) = this.matches.get(&this.key(&id, cx)).cloned()
+                {
+                    this.show_match(hit, cx);
+                }
+            })
+            .ok();
+        });
         Self {
             state: LyricsState::Idle,
             hits: Vec::new(),
@@ -134,6 +183,13 @@ impl Lyrics {
             ahead_of: None,
             save: None,
             _migration: migration,
+            matches: HashMap::new(),
+            picks,
+            _matches: matches,
+            matched: false,
+            search: LyricsSearch::Idle,
+            found: Vec::new(),
+            searching: None,
         }
     }
 
@@ -155,6 +211,149 @@ impl Lyrics {
 
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// Whether the sheet on show is one the user picked by hand.
+    pub fn matched(&self) -> bool {
+        self.matched
+    }
+
+    pub fn search_state(&self) -> &LyricsSearch {
+        &self.search
+    }
+
+    /// What the search the user typed in found for the track on show, best first.
+    pub fn found(&self) -> &[LyricsHit] {
+        &self.found
+    }
+
+    /// Searches every enabled online source for `title` by `artist`, for a track whose own
+    /// names do not find its lyrics, such as a song listed under a translated title.
+    pub fn search(&mut self, title: &str, artist: &str, cx: &mut Context<Self>) {
+        let (title, artist) = (title.trim().to_owned(), artist.trim().to_owned());
+        let Some(id) = self.following.clone() else {
+            return;
+        };
+        if title.is_empty() {
+            return;
+        }
+        let duration = self
+            .playback
+            .read(cx)
+            .shown_track(cx)
+            .filter(|track| track.id.as_deref() == Some(id.as_str()))
+            .map(|track| track.duration)
+            .unwrap_or_default();
+        // No track key, so a source that looks a track up by its id cannot answer for the
+        // original listing instead.
+        let query = LyricsQuery {
+            title,
+            artist,
+            album: None,
+            duration,
+            track: None,
+        };
+        let settings = self.settings.read(cx);
+        let providers: Vec<Arc<dyn LyricsProvider>> = match crate::Network::offline(cx) {
+            true => Vec::new(),
+            false => self
+                .providers
+                .iter()
+                .filter(|provider| provider.name() != LOCAL)
+                .filter(|provider| settings.lyrics_provider_enabled(provider.name()))
+                .cloned()
+                .collect(),
+        };
+        self.search = LyricsSearch::Searching;
+        self.found.clear();
+        cx.notify();
+
+        let io = self.io.clone();
+        self.searching = Some(cx.spawn(async move |this, cx| {
+            let (sender, mut incoming) = tokio::sync::mpsc::unbounded_channel();
+            let ranking = query.clone();
+            let worker = io.spawn(async move { gather(providers, query, false, sender).await });
+            let mut hits = Vec::new();
+            while let Some((_, mut found)) = incoming.recv().await {
+                hits.append(&mut found);
+            }
+            let answered = join(worker).await;
+            this.update(cx, |this, cx| {
+                if this.following.as_deref() != Some(id.as_str()) {
+                    return;
+                }
+                this.searching = None;
+                match answered {
+                    Ok(_) => {
+                        this.found = music::lyrics::browse(&ranking, hits);
+                        this.search = LyricsSearch::Done;
+                    }
+                    Err(error) => {
+                        log::warn!("lyrics: cannot search for {}: {error:#}", ranking.title);
+                        this.search = LyricsSearch::Failed(crate::blamed(&error, cx));
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    /// Shows the search result at `index` for the track on show and keeps it as that track's
+    /// lyrics from now on, in place of looking them up.
+    pub fn adopt(&mut self, index: usize, cx: &mut Context<Self>) {
+        let (Some(id), Some(hit)) = (self.following.clone(), self.found.get(index).cloned()) else {
+            return;
+        };
+        let key = self.key(&id, cx);
+        self.matches.insert(key.clone(), hit.clone());
+        self.store_pick(key, Some(hit.clone()), cx);
+        self.show_match(hit, cx);
+    }
+
+    /// Forgets the lyrics picked for the track on show and looks them up again.
+    pub fn unmatch(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.following.clone() else {
+            return;
+        };
+        let key = self.key(&id, cx);
+        if self.matches.remove(&key).is_none() {
+            return;
+        }
+        self.store_pick(key, None, cx);
+        self.following = None;
+        self.matched = false;
+        self.follow(cx);
+    }
+
+    /// Writes a pick, or forgets one, off the main thread.
+    fn store_pick(&self, key: String, hit: Option<LyricsHit>, cx: &Context<Self>) {
+        let picks = self.picks.clone();
+        cx.background_executor()
+            .spawn(async move {
+                if let Err(error) = picks.put(&key, hit.as_ref()) {
+                    log::warn!("lyrics: cannot save the picked sheet: {error:#}");
+                }
+            })
+            .detach();
+    }
+
+    /// Puts a sheet the user picked on screen as the settled answer, ending any lookup for it.
+    fn show_match(&mut self, hit: LyricsHit, cx: &mut Context<Self>) {
+        self.task = None;
+        if self.ahead_of.is_some() && self.ahead_of == self.following {
+            self.ahead = None;
+            self.ahead_of = None;
+        }
+        self.hits = vec![hit];
+        self.chosen = 0;
+        self.picked = true;
+        self.settled = true;
+        self.matched = true;
+        self.revision = self.revision.wrapping_add(1);
+        self.state = LyricsState::Ready;
+        cx.notify();
+        self.prefetch(cx);
     }
 
     pub fn choose(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -195,7 +394,13 @@ impl Lyrics {
         self.chosen = 0;
         self.picked = false;
         self.settled = false;
+        self.matched = false;
         self.revision = self.revision.wrapping_add(1);
+        self.end_search();
+
+        if let Some(hit) = self.matches.get(&self.key(&id, cx)).cloned() {
+            return self.show_match(hit, cx);
+        }
 
         let query = self.query(&track, &id, cx);
         // A file's own lyrics are never cached, so an edit to its tags shows on the next play.
@@ -336,9 +541,18 @@ impl Lyrics {
         self.chosen = 0;
         self.picked = false;
         self.settled = false;
+        self.matched = false;
         self.revision = self.revision.wrapping_add(1);
         self.state = LyricsState::Idle;
+        self.end_search();
         cx.notify();
+    }
+
+    /// Drops the search the user typed in and what it found, for a track no longer on show.
+    fn end_search(&mut self) {
+        self.searching = None;
+        self.search = LyricsSearch::Idle;
+        self.found.clear();
     }
 
     fn load(&mut self, id: String, track: Track, cx: &mut Context<Self>) {
@@ -445,7 +659,7 @@ impl Lyrics {
             let mut pending: Vec<&'static str> =
                 providers.iter().map(|provider| provider.name()).collect();
             let ranking = query.clone();
-            let worker = io.spawn(async move { gather(providers, query, sender).await });
+            let worker = io.spawn(async move { gather(providers, query, true, sender).await });
             let mut hits = Vec::new();
             let mut displayed: Option<LyricsHit> = None;
             let mut synced = false;
@@ -748,10 +962,12 @@ fn query_for(track: &Track, key: Option<TrackKey>) -> LyricsQuery {
 
 /// Asks every provider at once and sends each one's name and hits for the queried track as
 /// they arrive. A provider that fails sends its name with no hits, so the receiver knows it is
-/// done. Returns the providers that replied, leaving out any that failed.
+/// done. Returns the providers that replied, leaving out any that failed. With `strict`, hits
+/// for another track are dropped; a search the user typed in keeps them for the user to judge.
 async fn gather(
     providers: Vec<Arc<dyn LyricsProvider>>,
     query: LyricsQuery,
+    strict: bool,
     sender: tokio::sync::mpsc::UnboundedSender<Reply>,
 ) -> anyhow::Result<Vec<&'static str>> {
     let mut tasks = JoinSet::new();
@@ -767,7 +983,7 @@ async fn gather(
                 .map(|mut found| {
                     // Hits for another track are dropped here, before the lookup holds and
                     // copies them.
-                    found.retain(|hit| music::lyrics::matched(&query, hit));
+                    found.retain(|hit| !strict || music::lyrics::matched(&query, hit));
                     log::debug!(
                         "lyrics: {name} returned {} matching answer(s) for {}",
                         found.len(),

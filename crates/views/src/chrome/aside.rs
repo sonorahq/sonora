@@ -29,6 +29,7 @@ use ui::{
 use unicode_bidi::{BidiClass, Direction};
 
 use crate::chrome::{Chrome, section_label};
+use crate::shared::lyrics_match::LyricsMatcher;
 use crate::shared::menus::ItemMenu;
 use crate::shared::pins::Pinned as _;
 use crate::shared::{effects, quiet};
@@ -874,6 +875,28 @@ impl Aside {
             .when(!self.titled, |this| {
                 this.justify_end().pr(theme.metrics.control + px(8.))
             })
+            // The dialog it opens lives in the workspace, so only the titled panel offers it.
+            .when(
+                self.titled
+                    && self.tab == SideTab::Lyrics
+                    && self.lyrics.read(cx).following().is_some(),
+                |this| {
+                    this.child(
+                        Button::new("search-lyrics")
+                            .ghost()
+                            .small()
+                            .icon("icons/search.svg")
+                            .tooltip("lyrics-match-open")
+                            .tint(match self.lyrics.read(cx).matched() {
+                                true => theme.primary,
+                                false => theme.muted_foreground,
+                            })
+                            .on_click(cx.listener(|_, _, window, cx| {
+                                LyricsMatcher::open(window, cx);
+                            })),
+                    )
+                },
+            )
             .when(self.tab == SideTab::Queue && !remote, |this| {
                 this.child(
                     div()
