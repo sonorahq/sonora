@@ -28,10 +28,11 @@ pub enum Language {
     Turkish,
     Albanian,
     Vietnamese,
+    Persian,
 }
 
 impl Language {
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 20] = [
         Self::English,
         Self::German,
         Self::Spanish,
@@ -51,6 +52,7 @@ impl Language {
         Self::Turkish,
         Self::Albanian,
         Self::Vietnamese,
+        Self::Persian,
     ];
 
     pub fn id(self) -> &'static str {
@@ -74,6 +76,7 @@ impl Language {
             Self::Turkish => "tr",
             Self::Albanian => "sq",
             Self::Vietnamese => "vi",
+            Self::Persian => "fa",
         }
     }
 
@@ -98,6 +101,7 @@ impl Language {
             Self::Turkish => "Türkçe",
             Self::Albanian => "Shqip",
             Self::Vietnamese => "Tiếng Việt",
+            Self::Persian => "فارسی",
         }
     }
 
@@ -147,6 +151,7 @@ impl Language {
             Self::Turkish => langid!("tr"),
             Self::Albanian => langid!("sq"),
             Self::Vietnamese => langid!("vi"),
+            Self::Persian => langid!("fa"),
         }
     }
 

@@ -26,6 +26,7 @@ toast-playlist-imported-partly = Se importó { $name } sin { $count ->
        *[other] { $count } canciones que no están
     } en tu biblioteca
 toast-playlist-import-empty = Ninguna canción de { $name } está en tu biblioteca
+toast-playlist-folder-unscanned = { $name } no es una de tus carpetas de música
 toast-playlist-exported = Lista exportada
 toast-file-dialog-failed = No se pudo abrir el diálogo de archivos
 toast-queued-track = { $name } se añadió a la cola

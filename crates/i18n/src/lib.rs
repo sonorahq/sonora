@@ -218,6 +218,7 @@ mod tests {
             (Language::Ukrainian, ["1 трек", "2 треки", "5 треків"]),
             (Language::Polish, ["1 utwór", "2 utwory", "5 utworów"]),
             (Language::Czech, ["1 skladba", "2 skladby", "5 skladeb"]),
+            (Language::Persian, ["1 آهنگ", "2 آهنگ", "5 آهنگ"]),
         ];
 
         for (language, expected) in cases {
