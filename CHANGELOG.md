@@ -24,6 +24,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Lyrics saved before this update are cleared and looked up again when a song plays.
 - Refresh on a local library page picks up tags edited in other apps, unless a music folder is on network storage.
 - Settings → Music folders has Update metadata, which reads again only the songs whose Date Modified changed, beside a full Rescan.
 - Sonora is fully translated into every language it ships, with outdated strings brought up to date and long labels shortened to fit.
@@ -1399,8 +1400,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   above it as its artist.
 - Saving the tag editor no longer erases a release date it could not read, like `99` or
   `平成11年`, when the year was left alone.
-- Lyrics from Apple Music, Musixmatch, LrcLib and NetEase no longer go missing when the provider
-  sends a timestamp or song length out of range.
+- Lyrics from Apple Music, LrcLib and NetEase no longer go missing when the provider sends
+  a timestamp or song length out of range.
 - The local library no longer fails to load when a file's date tag is written like `平成11年` or
   `２００４`.
 
@@ -2295,9 +2296,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A duet now reads as one. Lines sung by the second voice sit against the right edge of the panel,
   the way Apple Music lays them out, and their background vocals follow to that side. "Shallow",
   "Under Pressure", "Summer Nights" and "Ain't No Mountain High Enough" all split this way.
-- Musixmatch is asked second and covers songs Apple has no sheet for, such as YOASOBI's 夜に駆ける.
-  When Musixmatch decides the network is asking too often it stops answering, so Sonora leaves it
-  alone for ten minutes and the other sources carry on.
 
 ### Changed
 
