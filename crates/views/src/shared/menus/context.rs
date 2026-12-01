@@ -1587,6 +1587,11 @@ pub(crate) fn new_playlist_menu(
                 .icon("icons/file-music.svg")
                 .on_click(|_, _, cx| local::import_playlist(cx))
         }))
+        .items(importable.then(|| {
+            MenuItem::new("playlist-from-folder", t!("menu-playlist-from-folder"))
+                .icon("icons/folder-open.svg")
+                .on_click(|_, _, cx| local::playlist_from_folder(cx))
+        }))
 }
 
 /// The whole album or playlist a download tile acts on.
