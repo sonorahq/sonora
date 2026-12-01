@@ -2,7 +2,8 @@ use crate::metrics::snapped;
 use crate::palette::{CoverPalette, of_image};
 use crate::skeleton::Skeleton;
 use crate::theme::{ActiveTheme as _, legible};
-use fast_image_resize::{FilterType, ResizeAlg, ResizeOptions, Resizer};
+use fast_image_resize::images::CroppedImage;
+use fast_image_resize::{FilterType, ResizeAlg, ResizeError, ResizeOptions, Resizer};
 use futures::AsyncReadExt as _;
 use futures::channel::oneshot;
 use gpui::prelude::*;
@@ -349,7 +350,8 @@ fn artwork_frame(image: DynamicImage, edge: u32) -> RgbaImage {
 
 /// Scales the `crop` of `image`, given as left, top, width and height, to `width` by `height`
 /// in the image's own pixel format with the SIMD resizer. Alpha is filtered straight, as
-/// `imageops` does, so a translucent cover keeps the colours it had.
+/// `imageops` does, so a translucent cover keeps the colours it had. The filter reads only pixels
+/// inside the crop, so the margins cut off a non-square cover never bleed into its edges.
 fn scaled(
     image: DynamicImage,
     crop: [u32; 4],
@@ -359,16 +361,13 @@ fn scaled(
 ) -> DynamicImage {
     let [left, top, across, down] = crop;
     let options = ResizeOptions::new()
-        .crop(
-            f64::from(left),
-            f64::from(top),
-            f64::from(across),
-            f64::from(down),
-        )
         .resize_alg(ResizeAlg::Convolution(filter))
         .use_alpha(false);
     let mut target = DynamicImage::new(width, height, image.color());
-    match Resizer::new().resize(&image, &mut target, &options) {
+    let resized = CroppedImage::new(&image, left, top, across, down)
+        .map_err(ResizeError::from)
+        .and_then(|view| Resizer::new().resize(&view, &mut target, &options));
+    match resized {
         Ok(()) => target,
         Err(error) => {
             log::warn!("artwork: cannot resize a cover: {error}");
