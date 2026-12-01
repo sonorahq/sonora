@@ -626,28 +626,55 @@ impl Downloads {
 
     /// Downloads tracks the listener picked one by one.
     pub fn download_tracks(&mut self, tracks: Vec<Track>, cx: &mut Context<Self>) {
+        self.download_tracks_with_about(tracks, None, cx);
+    }
+
+    /// Downloads the streaming tracks of a mixed playlist while reporting the playlist itself
+    /// in the start toast, with a link to its native detail page.
+    pub fn download_mixed_playlist_tracks(
+        &mut self,
+        tracks: Vec<Track>,
+        playlist: &Playlist,
+        cx: &mut Context<Self>,
+    ) {
+        let about = About::Set {
+            name: playlist.name.clone().into(),
+            target: Target::Playlist(playlist.id.clone().into()),
+        };
+        self.download_tracks_with_about(tracks, Some(about), cx);
+    }
+
+    fn download_tracks_with_about(
+        &mut self,
+        tracks: Vec<Track>,
+        about_override: Option<About>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(provider) = self.provider else {
             return;
         };
         let tracks: Vec<Track> = tracks.into_iter().filter(downloadable).collect();
+        let has_downloads = !tracks.is_empty();
         for track in &tracks {
             self.enlist(track, true);
             if let Some(id) = track.id.clone() {
                 self.songs.insert(id, track.clone());
             }
         }
-        let about = match tracks.as_slice() {
+        let about = about_override.or_else(|| match tracks.as_slice() {
             [track] => track.id.as_ref().map(|id| About::Song {
                 name: track.name.clone().into(),
                 target: Target::Song(id.clone().into()),
             }),
             [] => None,
             tracks => Some(About::Songs(tracks.len())),
-        };
+        });
         self.persist(provider, None, tracks);
         self.pump(cx);
-        if let Some(about) = about {
-            Toasts::post(about.started(), cx);
+        if has_downloads {
+            if let Some(about) = about {
+                Toasts::post(about.started(), cx);
+            }
         }
         cx.emit(DownloadsChanged);
         cx.notify();

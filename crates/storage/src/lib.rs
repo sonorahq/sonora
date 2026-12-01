@@ -53,6 +53,23 @@ const SCHEMA: &str = "
         playlist_id TEXT PRIMARY KEY,
         path TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS sonora_mixed_playlists (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        modified_at INTEGER NOT NULL,
+        cover TEXT
+    );
+    CREATE TABLE IF NOT EXISTS sonora_mixed_playlist_entries (
+        entry_id TEXT PRIMARY KEY,
+        playlist_id TEXT NOT NULL,
+        track_id TEXT NOT NULL,
+        source TEXT NOT NULL,
+        position INTEGER NOT NULL,
+        track_json TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS sonora_mixed_playlist_entries_order
+        ON sonora_mixed_playlist_entries (playlist_id, position);
     CREATE TABLE IF NOT EXISTS favorites (
         track_id TEXT PRIMARY KEY,
         added_at INTEGER NOT NULL

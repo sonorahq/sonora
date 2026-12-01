@@ -1469,6 +1469,19 @@ impl Playback {
         ));
     }
 
+    /// Synchronizes edits to a Mixed playlist currently playing without restarting playback.
+    pub(crate) fn sync_mixed_playlist(
+        &mut self,
+        tracks: Vec<Track>,
+        origin: Origin,
+        cx: &mut Context<Self>,
+    ) {
+        if self.playing_from(&origin, cx).is_none() {
+            return;
+        }
+        self.queue.update(cx, |queue, cx| queue.sync_context(tracks, origin, cx));
+    }
+
     /// Appends a track, or starts playing it when nothing is queued.
     pub fn enqueue(&mut self, track: Track, cx: &mut Context<Self>) {
         self.enqueue_tracks(vec![track], None, QueuePlacement::End, cx);

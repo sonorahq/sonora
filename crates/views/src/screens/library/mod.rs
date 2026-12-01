@@ -18,7 +18,7 @@ use gpui::{
     ScrollHandle, SharedString, WeakEntity, Window, div, point, px, relative,
 };
 use i18n::t;
-use music::{Arrival, Shape, Track};
+use music::{Arrival, Playlist, Shape, Track};
 use router::{Destination, LibraryTab, navigate};
 use state::{
     Addition, AppSettings, DownloadsChanged, Library, LibraryPart, LibraryState, Network, Origin,
@@ -117,7 +117,7 @@ impl Section {
     }
 
     fn listing(self) -> bool {
-        self == Section::Songs
+        matches!(self, Section::Songs)
     }
 
     fn vacancy(self, shelf: Shelf, shape: Shape) -> &'static str {
@@ -245,6 +245,8 @@ pub struct LibraryView {
     songs: Entity<TableState<TrackSource>>,
     albums: Entity<TableState<AlbumSource>>,
     playlists: Entity<TableState<PlaylistSource>>,
+    playlist_cache: Rc<RefCell<Option<Rc<Vec<Playlist>>>>>,
+    playlist_local_mark: Rc<Cell<Option<bool>>>,
     artists: Entity<TableState<ArtistSource>>,
     context_menu: Option<(LibraryMenu, Point<Pixels>)>,
     toolbar: Entity<Toolbar>,
@@ -319,8 +321,10 @@ impl LibraryView {
             }
             TableState::new(delegate, cx).follow(&scrollbar, cx)
         });
+        let playlist_cache: Rc<RefCell<Option<Rc<Vec<Playlist>>>>> = Rc::new(RefCell::new(None));
+        let playlist_local_mark = Rc::new(Cell::new(None));
         let playlists = cx.new(|cx| {
-            let source = PlaylistSource::shelved(library.clone(), playback.clone());
+            let source = PlaylistSource::shelved(library.clone(), playback.clone(), playlist_cache.clone(), playlist_local_mark.clone());
             let mut delegate = TableDelegate::new(source, width, cx)
                 .with_column_menu(&PINNED)
                 .with_sort(PlaylistField::Modified, RECENT, cx);
@@ -345,6 +349,8 @@ impl LibraryView {
         });
 
         cx.observe(&library, |this, _, cx| {
+            this.playlist_cache.borrow_mut().take();
+            this.playlist_local_mark.set(None);
             this.rebuild(cx);
             cx.notify();
         })
@@ -467,6 +473,8 @@ impl LibraryView {
             songs,
             albums,
             playlists,
+            playlist_cache,
+            playlist_local_mark,
             artists,
             context_menu: None,
             toolbar,
@@ -704,12 +712,11 @@ impl LibraryView {
     /// The shown section's table, framed like the artist page's when `framed` is true.
     fn listed(&self, framed: bool, cx: &App) -> AnyElement {
         match self.section {
-            Section::Songs => page::bleed(table(&self.songs), framed, cx),
-            Section::Albums => page::bleed(table(&self.albums), framed, cx),
-            Section::Playlists => page::bleed(table(&self.playlists), framed, cx),
-            Section::Artists => page::bleed(table(&self.artists), framed, cx),
+            Section::Songs => page::bleed(table(&self.songs), framed, cx).into_any_element(),
+            Section::Albums => page::bleed(table(&self.albums), framed, cx).into_any_element(),
+            Section::Playlists => page::bleed(table(&self.playlists), framed, cx).into_any_element(),
+            Section::Artists => page::bleed(table(&self.artists), framed, cx).into_any_element(),
         }
-        .into_any_element()
     }
 
     fn header(&self, cx: &Context<Self>) -> AnyElement {

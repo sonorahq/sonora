@@ -38,6 +38,25 @@ const REORDER_RETRY: Duration = Duration::from_millis(300);
 /// and unchecked reads would spend the provider's request budget before the liked songs load.
 static READS: Semaphore = Semaphore::const_new(4);
 
+/// A Sonora-owned playlist containing tracks from multiple sources.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MixedPlaylist {
+    pub id: String,
+    pub name: String,
+    pub created_at: i64,
+    pub modified_at: i64,
+    pub cover: Option<String>,
+}
+
+/// A track occurrence in a mixed playlist. Entry IDs allow the same track to appear more than once.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MixedPlaylistEntry {
+    pub entry_id: String,
+    pub track: Track,
+    pub source: String,
+    pub position: usize,
+}
+
 /// Which provider a library page, an id or a playlist belongs to. The streaming shelf follows
 /// the signed-in provider; the local shelf follows the imported folder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1290,12 +1309,42 @@ struct Membership {
     revision: Option<Vec<u8>>,
 }
 
+fn mixed_playlist_timestamp() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64
+}
+
+fn compact_mixed_playlist_order(
+    transaction: &rusqlite::Transaction<'_>,
+    playlist_id: &str,
+) -> anyhow::Result<()> {
+    let entry_ids: Vec<String> = {
+        let mut statement = transaction.prepare(
+            "SELECT entry_id FROM sonora_mixed_playlist_entries
+             WHERE playlist_id = ?1 ORDER BY position, entry_id",
+        )?;
+        let rows = statement.query_map([playlist_id], |row| row.get(0))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    for (position, entry_id) in entry_ids.iter().enumerate() {
+        transaction.execute(
+            "UPDATE sonora_mixed_playlist_entries SET position = ?1
+             WHERE playlist_id = ?2 AND entry_id = ?3",
+            rusqlite::params![position as i64, playlist_id, entry_id],
+        )?;
+    }
+    Ok(())
+}
+
 impl gpui::EventEmitter<LibraryEvent> for Library {}
 
 pub struct Library {
     shelves: [Held; 2],
     session: Entity<Session>,
     io: Io,
+    database: storage::Database,
     playlist_task: Option<Task<()>>,
     /// Reads the streaming playlists again after one changed elsewhere, without the rest of
     /// the shelf.
@@ -1305,6 +1354,8 @@ pub struct Library {
     pin_targets_task: Option<Task<()>>,
     pin_task: Option<Task<()>>,
     pin_targets: Option<Vec<music::PinTarget>>,
+    /// Deleted playlists whose stale provider pin snapshots must not resurrect sidebar pins.
+    deleted_playlist_pin_ids: HashSet<String>,
     pending: HashMap<String, Task<()>>,
     pending_albums: HashMap<String, Task<()>>,
     pending_artists: HashMap<String, Task<()>>,
@@ -1342,10 +1393,206 @@ pub struct Library {
 }
 
 impl Library {
+    /// Loads Sonora-created mixed playlists from the durable state database.
+    pub fn mixed_playlists(&self) -> anyhow::Result<Vec<MixedPlaylist>> {
+        let connection = self.database.open()?;
+        let mut statement = connection.prepare(
+            "SELECT id, name, created_at, modified_at, cover
+             FROM sonora_mixed_playlists ORDER BY modified_at DESC, name COLLATE NOCASE",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok(MixedPlaylist {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                created_at: row.get(2)?,
+                modified_at: row.get(3)?,
+                cover: row.get(4)?,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
+    }
+
+    /// Returns entry counts for all mixed playlists without deserializing every stored track.
+    pub fn mixed_playlist_track_counts(&self) -> anyhow::Result<std::collections::HashMap<String, usize>> {
+        let connection = self.database.open()?;
+        let mut statement = connection.prepare(
+            "SELECT playlist_id, COUNT(*) FROM sonora_mixed_playlist_entries GROUP BY playlist_id",
+        )?;
+        let rows = statement.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)? as usize)))?;
+        rows.collect::<rusqlite::Result<std::collections::HashMap<_, _>>>().map_err(Into::into)
+    }
+
+    /// Reads a mixed playlist and its entries in their saved order.
+    pub fn mixed_playlist_entries(&self, playlist_id: &str) -> anyhow::Result<Vec<MixedPlaylistEntry>> {
+        let connection = self.database.open()?;
+        let mut statement = connection.prepare(
+            "SELECT entry_id, source, position, track_json
+             FROM sonora_mixed_playlist_entries WHERE playlist_id = ?1
+             ORDER BY position, entry_id",
+        )?;
+        let rows = statement.query_map([playlist_id], |row| {
+            let json: String = row.get(3)?;
+            let track = serde_json::from_str(&json).map_err(|error| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    3, rusqlite::types::Type::Text, Box::new(error),
+                )
+            })?;
+            Ok(MixedPlaylistEntry {
+                entry_id: row.get(0)?,
+                source: row.get(1)?,
+                position: row.get::<_, i64>(2)?.max(0) as usize,
+                track,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
+    }
+
+    /// Creates an empty mixed playlist and returns its stable ID.
+    pub fn create_mixed_playlist(&self, name: &str) -> anyhow::Result<String> {
+        let name = name.trim();
+        anyhow::ensure!(!name.is_empty(), "playlist name cannot be empty");
+        let id = format!("sonora-mixed-{:016x}", fastrand::u64(..));
+        let now = mixed_playlist_timestamp();
+        let connection = self.database.open()?;
+        connection.execute(
+            "INSERT INTO sonora_mixed_playlists (id, name, created_at, modified_at, cover)
+             VALUES (?1, ?2, ?3, ?3, NULL)",
+            rusqlite::params![id, name, now],
+        )?;
+        Ok(id)
+    }
+
+    /// Updates the name and cover of a Sonora-owned mixed playlist without contacting a provider.
+    pub fn edit_mixed_playlist(
+        &self,
+        playlist_id: &str,
+        name: Option<String>,
+        cover: CoverEdit,
+    ) -> anyhow::Result<()> {
+        let name = name.map(|name| name.trim().to_owned()).filter(|name| !name.is_empty());
+        let now = mixed_playlist_timestamp();
+        let connection = self.database.open()?;
+        let changed = match cover {
+            CoverEdit::Keep => connection.execute(
+                "UPDATE sonora_mixed_playlists SET name = COALESCE(?1, name), modified_at = ?2 WHERE id = ?3",
+                rusqlite::params![name, now, playlist_id],
+            )?,
+            CoverEdit::Remove => connection.execute(
+                "UPDATE sonora_mixed_playlists SET name = COALESCE(?1, name), cover = NULL, modified_at = ?2 WHERE id = ?3",
+                rusqlite::params![name, now, playlist_id],
+            )?,
+            CoverEdit::Replace(path) => {
+                let cover = format!("file://{}", path.display());
+                connection.execute(
+                    "UPDATE sonora_mixed_playlists SET name = COALESCE(?1, name), cover = ?2, modified_at = ?3 WHERE id = ?4",
+                    rusqlite::params![name, cover, now, playlist_id],
+                )?
+            }
+        };
+        anyhow::ensure!(changed > 0, "mixed playlist not found");
+        Ok(())
+    }
+
+    /// Adds tracks at the end, retaining metadata and permitting duplicate track entries.
+    pub fn add_mixed_playlist_tracks(&self, playlist_id: &str, tracks: &[Track]) -> anyhow::Result<()> {
+        if tracks.is_empty() { return Ok(()); }
+        let mut connection = self.database.open()?;
+        let transaction = connection.transaction()?;
+        let exists: bool = transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sonora_mixed_playlists WHERE id = ?1)",
+            [playlist_id], |row| row.get(0),
+        )?;
+        anyhow::ensure!(exists, "mixed playlist not found");
+        let next: i64 = transaction.query_row(
+            "SELECT COALESCE(MAX(position) + 1, 0) FROM sonora_mixed_playlist_entries WHERE playlist_id = ?1",
+            [playlist_id], |row| row.get(0),
+        )?;
+        let added_at = mixed_playlist_timestamp();
+        for (offset, original) in tracks.iter().enumerate() {
+            let track_id = original.id.as_deref().ok_or_else(|| anyhow::anyhow!("track has no ID"))?;
+            let source = if music::is_local_id(track_id) { "local" } else { "streaming" };
+            let entry_id = format!("entry-{:016x}", fastrand::u64(..));
+            let mut track = original.clone();
+            // The mixed playlist owns membership dates for both sources. A local track's
+            // library Date added is unrelated to when it was placed in this playlist.
+            track.added_at = Some(added_at);
+            let track_json = serde_json::to_string(&track)?;
+            transaction.execute(
+                "INSERT INTO sonora_mixed_playlist_entries (entry_id, playlist_id, track_id, source, position, track_json)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                rusqlite::params![entry_id, playlist_id, track_id, source, next + offset as i64, track_json],
+            )?;
+        }
+        transaction.execute(
+            "UPDATE sonora_mixed_playlists SET modified_at = ?1 WHERE id = ?2",
+            rusqlite::params![mixed_playlist_timestamp(), playlist_id],
+        )?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Removes one occurrence of a track by its entry ID, then compacts the order.
+    pub fn remove_mixed_playlist_entry(&self, playlist_id: &str, entry_id: &str) -> anyhow::Result<()> {
+        let mut connection = self.database.open()?;
+        let transaction = connection.transaction()?;
+        transaction.execute(
+            "DELETE FROM sonora_mixed_playlist_entries WHERE playlist_id = ?1 AND entry_id = ?2",
+            rusqlite::params![playlist_id, entry_id],
+        )?;
+        compact_mixed_playlist_order(&transaction, playlist_id)?;
+        transaction.execute(
+            "UPDATE sonora_mixed_playlists SET modified_at = ?1 WHERE id = ?2",
+            rusqlite::params![mixed_playlist_timestamp(), playlist_id],
+        )?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Saves a complete entry ordering (the IDs must cover the playlist exactly once).
+    pub fn reorder_mixed_playlist(&self, playlist_id: &str, entry_ids: &[String]) -> anyhow::Result<()> {
+        let mut connection = self.database.open()?;
+        let transaction = connection.transaction()?;
+        let existing: Vec<String> = {
+            let mut statement = transaction.prepare(
+                "SELECT entry_id FROM sonora_mixed_playlist_entries WHERE playlist_id = ?1 ORDER BY position, entry_id",
+            )?;
+            let rows = statement.query_map([playlist_id], |row| row.get(0))?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        let mut submitted = entry_ids.to_vec();
+        submitted.sort();
+        let mut expected = existing.clone();
+        expected.sort();
+        anyhow::ensure!(submitted == expected, "reorder must include every playlist entry exactly once");
+        for (position, entry_id) in entry_ids.iter().enumerate() {
+            transaction.execute(
+                "UPDATE sonora_mixed_playlist_entries SET position = ?1 WHERE playlist_id = ?2 AND entry_id = ?3",
+                rusqlite::params![position as i64, playlist_id, entry_id],
+            )?;
+        }
+        transaction.execute(
+            "UPDATE sonora_mixed_playlists SET modified_at = ?1 WHERE id = ?2",
+            rusqlite::params![mixed_playlist_timestamp(), playlist_id],
+        )?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Deletes a mixed playlist and its entries.
+    pub fn delete_mixed_playlist(&self, playlist_id: &str) -> anyhow::Result<()> {
+        let mut connection = self.database.open()?;
+        let transaction = connection.transaction()?;
+        transaction.execute("DELETE FROM sonora_mixed_playlist_entries WHERE playlist_id = ?1", [playlist_id])?;
+        transaction.execute("DELETE FROM sonora_mixed_playlists WHERE id = ?1", [playlist_id])?;
+        transaction.commit()?;
+        Ok(())
+    }
+
     pub fn new(
         session: Entity<Session>,
         io: Io,
         cache: storage::Cache,
+        database: storage::Database,
         cx: &mut Context<Self>,
     ) -> Self {
         cx.subscribe(&session, |this, session, event, cx| match event {
@@ -1377,6 +1624,7 @@ impl Library {
                 this.sweeps.retain(|_, sweep| !favorite(&sweep.family));
                 this.gathering.retain(|family, _| !favorite(family));
                 this.pin_targets = None;
+                this.deleted_playlist_pin_ids.clear();
                 this.sync_pin_targets(cx);
                 this.prime(Shelf::Streaming, cx);
                 this.load(Shelf::Streaming, cx);
@@ -1393,6 +1641,7 @@ impl Library {
                 this.pin_task = None;
                 this.pin_targets_task = None;
                 this.pin_targets = None;
+                this.deleted_playlist_pin_ids.clear();
                 this.contents.clear();
                 this.reading.clear();
                 this.mosaics.clear();
@@ -1441,12 +1690,14 @@ impl Library {
             ],
             session,
             io,
+            database,
             playlist_task: None,
             relisting: None,
             pending_relist: None,
             pin_targets_task: None,
             pin_task: None,
             pin_targets: None,
+            deleted_playlist_pin_ids: HashSet::new(),
             pending: HashMap::new(),
             pending_albums: HashMap::new(),
             pending_artists: HashMap::new(),
@@ -1660,7 +1911,7 @@ impl Library {
                 this.pin_task = None;
                 match result {
                     Ok((music::PinOutcome::Updated, items)) => {
-                        this.pin_targets = items;
+                        this.pin_targets = this.filter_deleted_playlist_pins(items);
                         done(true, cx);
                     }
                     Ok((music::PinOutcome::Accepted, _)) => done(true, cx),
@@ -1691,6 +1942,22 @@ impl Library {
 
     /// Reads the provider's pins. A provider that does not say when they change elsewhere is
     /// asked again every `PIN_POLL` for as long as the task lives.
+    /// Filters stale provider pin snapshots for playlists deleted during this account session.
+    fn filter_deleted_playlist_pins(
+        &self,
+        items: Option<Vec<music::PinTarget>>,
+    ) -> Option<Vec<music::PinTarget>> {
+        items.map(|mut items| {
+            items.retain(|target| {
+                target.kind != music::PinTargetKind::Playlist
+                    || !self.deleted_playlist_pin_ids.contains(
+                        target.uri.rsplit(':').next().unwrap_or(&target.uri),
+                    )
+            });
+            items
+        })
+    }
+
     fn sync_pin_targets(&mut self, cx: &mut Context<Self>) {
         if self.pin_pending() {
             return;
@@ -1707,11 +1974,13 @@ impl Library {
                 let loaded = join(io.spawn(async move { client.pin_targets().await })).await;
                 if this
                     .update(cx, |this, cx| match loaded {
-                        Ok(items) if items != this.pin_targets => {
-                            this.pin_targets = items;
-                            cx.notify();
+                        Ok(items) => {
+                            let items = this.filter_deleted_playlist_pins(items);
+                            if items != this.pin_targets {
+                                this.pin_targets = items;
+                                cx.notify();
+                            }
                         }
-                        Ok(_) => {}
                         Err(error) => {
                             log::warn!("library: cannot read the provider's pins: {error:#}");
                             crate::noted(&error, cx);
@@ -3648,6 +3917,10 @@ impl Library {
     }
 
     fn insert_playlist(&mut self, playlist: Playlist, cx: &mut Context<Self>) {
+        // An explicit restore/add supersedes the stale deletion marker so a later provider
+        // pin snapshot is allowed to restore this playlist's pin.
+        let normalized = playlist.id.rsplit(':').next().unwrap_or(&playlist.id);
+        self.deleted_playlist_pin_ids.remove(normalized);
         let Some(playlists) = self.playlists_mut(&playlist.id) else {
             return;
         };
@@ -3658,10 +3931,15 @@ impl Library {
 
     /// Forgets a playlist on the shelf and in the pin snapshot, notifying listeners of its removal.
     fn forget_playlist(&mut self, id: &str, cx: &mut Context<Self>) {
+        // The caller may pass either a bare playlist ID or its provider URI.
+        // Compare normalized IDs on both sides so a deleted pinned playlist is
+        // also removed from the provider-pin snapshot before Pins::absorb runs.
+        let normalized = id.rsplit(':').next().unwrap_or(id);
+        self.deleted_playlist_pin_ids.insert(normalized.to_owned());
         if let Some(targets) = self.pin_targets.as_mut() {
             targets.retain(|target| {
                 target.kind != music::PinTargetKind::Playlist
-                    || target.uri.rsplit_once(':').map(|(_, id)| id) != Some(id)
+                    || target.uri.rsplit(':').next().unwrap_or(&target.uri) != normalized
             });
         }
         cx.emit(LibraryEvent::PlaylistGone(id.to_owned()));

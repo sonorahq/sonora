@@ -207,6 +207,7 @@ impl ItemMenu {
         addition: Addition,
         shelf: Shelf,
         lead: Vec<MenuItem>,
+        mixed_tracks: Vec<Track>,
         cx: &App,
     ) -> Menu {
         let library = Sonora::global(cx).library.clone();
@@ -218,10 +219,14 @@ impl ItemMenu {
             .filter(|playlist| playlist.takes_tracks())
             .cloned()
             .collect();
+        let mixed_playlists = library.read(cx).mixed_playlists().unwrap_or_default();
         let ids = match &addition {
             Addition::Tracks(ids) => ids.clone(),
             Addition::Album(_) => Vec::new(),
         };
+        // Mixed playlists can hold the full local+streaming selection, unlike a provider
+        // playlist which only accepts IDs from its own shelf.
+        let mixed_ids: Vec<String> = mixed_tracks.iter().filter_map(|track| track.id.clone()).collect();
         let album = matches!(addition, Addition::Album(_));
         let created = addition.clone();
         let new_playlist = MenuItem::new("new-playlist", t!("menu-new-playlist"))
@@ -236,97 +241,139 @@ impl ItemMenu {
                     cx,
                 );
             });
-        if playlists.is_empty() {
-            Menu::new("playlist-submenu")
-                .w(gpui::px(220.))
-                .items(lead)
-                .item(new_playlist)
-                .item(MenuItem::separator("playlist-separator"))
-                .item(MenuItem::new("no-playlists", t!("menu-no-playlists")).disabled())
-        } else {
-            let query = self.playlist_search.query(cx);
-            let searching = !query.is_empty();
-            let found: Vec<Playlist> = playlists
-                .into_iter()
-                .filter(|playlist| playlist.name.to_lowercase().contains(&query))
-                .collect();
-            let unmatched = found.is_empty();
-            Menu::new("playlist-submenu")
-                .w(gpui::px(220.))
-                .max_h(gpui::px(360.))
-                .scrollbar(self.playlist_scrollbar.clone())
-                .search(self.playlist_search.clone())
-                .when(!searching, |menu| {
-                    menu.items(lead)
-                        .item(new_playlist)
-                        .item(MenuItem::separator("playlist-separator"))
-                })
-                .when(unmatched, |menu| {
-                    menu.item(
-                        MenuItem::new("no-matching-playlists", t!("search-no-matches")).disabled(),
-                    )
-                })
-                .items(found.into_iter().map(|playlist| {
-                    let held = !ids.is_empty()
-                        && ids
-                            .iter()
-                            .all(|id| library.read(cx).holds(&playlist.id, id).unwrap_or(false));
-                    let item =
-                        MenuItem::new(format!("playlist-{}", playlist.id), playlist.name.clone())
-                            .artwork(playlist.cover.clone())
-                            .checked(held)
-                            .when(!album, MenuItem::stays_open);
-                    if album {
-                        let library = library.clone();
-                        let addition = addition.clone();
-                        return item.on_click(move |_, _, cx| {
-                            library.update(cx, |library, cx| {
-                                library.add_tracks_to_playlist(
-                                    playlist.id.clone(),
-                                    addition.clone(),
-                                    cx,
-                                )
-                            });
+        let query = self.playlist_search.query(cx);
+        let searching = !query.is_empty();
+        let provider_found: Vec<Playlist> = playlists
+            .into_iter()
+            .filter(|playlist| playlist.name.to_lowercase().contains(&query))
+            .collect();
+        let mixed_found: Vec<_> = mixed_playlists
+            .into_iter()
+            .filter(|playlist| playlist.name.to_lowercase().contains(&query))
+            .collect();
+        let unmatched = provider_found.is_empty() && mixed_found.is_empty();
+        Menu::new("playlist-submenu")
+            .w(gpui::px(220.))
+            .max_h(gpui::px(360.))
+            .scrollbar(self.playlist_scrollbar.clone())
+            .search(self.playlist_search.clone())
+            .when(!searching, |menu| {
+                menu.items(lead)
+                    .item(new_playlist)
+                    .item(MenuItem::separator("playlist-separator"))
+            })
+            .when(searching && unmatched, |menu| {
+                menu.item(
+                    MenuItem::new("no-matching-playlists", t!("search-no-matches")).disabled(),
+                )
+            })
+            .items(provider_found.into_iter().map(|playlist| {
+                let held = !ids.is_empty()
+                    && ids
+                        .iter()
+                        .all(|id| library.read(cx).holds(&playlist.id, id).unwrap_or(false));
+                let item =
+                    MenuItem::new(format!("playlist-{}", playlist.id), playlist.name.clone())
+                        .artwork(playlist.cover.clone())
+                        .checked(held)
+                        .when(!album, MenuItem::stays_open);
+                if album {
+                    let library = library.clone();
+                    let addition = addition.clone();
+                    return item.on_click(move |_, _, cx| {
+                        library.update(cx, |library, cx| {
+                            library.add_tracks_to_playlist(
+                                playlist.id.clone(),
+                                addition.clone(),
+                                cx,
+                            )
                         });
-                    }
-                    match ids.is_empty() {
-                        true => item.disabled(),
-                        false => {
-                            let library = library.clone();
-                            let track_ids = ids.clone();
-                            item.on_click(move |_, _, cx| {
-                                if held {
-                                    library.update(cx, |library, cx| {
-                                        library.remove_tracks_from_playlist(
-                                            playlist.id.clone(),
-                                            track_ids.clone(),
-                                            cx,
-                                        )
-                                    });
-                                    return;
-                                }
-                                let missing: Vec<String> = track_ids
-                                    .iter()
-                                    .filter(|id| {
-                                        !library.read(cx).holds(&playlist.id, id).unwrap_or(false)
-                                    })
-                                    .cloned()
-                                    .collect();
-                                if missing.is_empty() {
-                                    return;
-                                }
+                    });
+                }
+                match ids.is_empty() {
+                    true => item.disabled(),
+                    false => {
+                        let library = library.clone();
+                        let track_ids = ids.clone();
+                        item.on_click(move |_, _, cx| {
+                            if held {
                                 library.update(cx, |library, cx| {
-                                    library.add_tracks_to_playlist(
+                                    library.remove_tracks_from_playlist(
                                         playlist.id.clone(),
-                                        Addition::Tracks(missing),
+                                        track_ids.clone(),
                                         cx,
                                     )
                                 });
-                            })
-                        }
+                                return;
+                            }
+                            let missing: Vec<String> = track_ids
+                                .iter()
+                                .filter(|id| {
+                                    !library.read(cx).holds(&playlist.id, id).unwrap_or(false)
+                                })
+                                .cloned()
+                                .collect();
+                            if missing.is_empty() {
+                                return;
+                            }
+                            library.update(cx, |library, cx| {
+                                library.add_tracks_to_playlist(
+                                    playlist.id.clone(),
+                                    Addition::Tracks(missing),
+                                    cx,
+                                )
+                            });
+                        })
                     }
-                }))
-        }
+                }
+            }))
+            .items(mixed_found.into_iter().map(|playlist| {
+                let selected_tracks = mixed_tracks.clone();
+                let track_ids = mixed_ids.clone();
+                let entries = library.read(cx).mixed_playlist_entries(&playlist.id).unwrap_or_default();
+                let held = !mixed_ids.is_empty() && mixed_ids.iter().all(|id| {
+                    entries.iter().any(|entry| entry.track.id.as_deref() == Some(id.as_str()))
+                });
+                let item = MenuItem::new(
+                    format!("mixed-playlist-{}", playlist.id),
+                    playlist.name.clone(),
+                )
+                .artwork(playlist.cover.clone())
+                .checked(held);
+                if selected_tracks.is_empty() {
+                    item.disabled()
+                } else {
+                    let library = library.clone();
+                    item.on_click(move |_, _, cx| {
+                        if held {
+                            let removals: Vec<String> = entries.iter()
+                                .filter(|entry| track_ids.iter().any(|id| entry.track.id.as_deref() == Some(id.as_str())))
+                                .map(|entry| entry.entry_id.clone())
+                                .collect();
+                            library.update(cx, |library, cx| {
+                                for entry_id in &removals {
+                                    let _ = library.remove_mixed_playlist_entry(&playlist.id, entry_id);
+                                }
+                                cx.notify();
+                            });
+                        } else {
+                            let existing: Vec<String> = entries.iter()
+                                .filter_map(|entry| entry.track.id.clone())
+                                .collect();
+                            let missing: Vec<Track> = selected_tracks.iter().cloned()
+                                .filter(|track| track.id.as_deref().is_some_and(|id| !existing.iter().any(|held| held == id)))
+                                .collect();
+                            if !missing.is_empty() {
+                                library.update(cx, |library, cx| {
+                                    let _ = library.add_mixed_playlist_tracks(&playlist.id, &missing);
+                                    cx.notify();
+                                });
+                            }
+                        }
+                    })
+                }
+            }))
+
     }
 
     fn build(
@@ -508,7 +555,7 @@ impl ItemMenu {
                 )
                 .icon("icons/square-plus.svg")
                 .submenu(
-                    self.playlist_rows(Addition::Tracks(ids.clone()), shelf, Vec::new(), cx),
+                    self.playlist_rows(Addition::Tracks(ids.clone()), shelf, vec![], tracks.to_vec(), cx),
                     self.playlist_submenu.clone(),
                 ),
             ),
@@ -708,7 +755,7 @@ impl RenderOnce for Tiles {
 /// app cannot name again after a restart.
 fn pin_tile(pin: Pin, cx: &App) -> Tile {
     let pins = Sonora::global(cx).pins.clone();
-    let known = Sonora::global(cx)
+    let known = pin.id.starts_with("sonora-mixed-") || Sonora::global(cx)
         .session
         .read(cx)
         .slug_for(&pin.id)
@@ -910,6 +957,56 @@ fn track_download_tile(tracks: &[Track], ids: &[String], cx: &App) -> Option<Til
     ))
 }
 
+/// The download tile for a mixed playlist. Only streaming tracks are included, but the
+/// start toast names and links to the mixed playlist rather than counting individual songs.
+fn mixed_playlist_download_tile(
+    tracks: &[Track],
+    ids: &[String],
+    playlist: &Playlist,
+    cx: &App,
+) -> Option<Tile> {
+    if ids.is_empty() {
+        return None;
+    }
+    let sonora = Sonora::global(cx);
+    let downloads = sonora.downloads.clone();
+    let state = downloads.read(cx);
+    let states: Vec<Option<Progress>> = ids.iter().map(|id| state.track(id)).collect();
+    let progress = match () {
+        () if !ids.is_empty() && states.iter().all(|state| *state == Some(Progress::Done)) => Some(Progress::Done),
+        () if states.contains(&Some(Progress::Running)) => Some(Progress::Running),
+        () if states.contains(&Some(Progress::Waiting)) => Some(Progress::Waiting),
+        () if states.contains(&Some(Progress::Failed)) => Some(Progress::Failed),
+        () => None,
+    };
+    if progress.is_none() && !sonora.session.read(cx).capabilities().downloads {
+        return None;
+    }
+    let done = if ids.is_empty() {
+        None
+    } else {
+        let arrived: f32 = ids.iter().map(|id| match state.has(id) {
+            true => 1.,
+            false => state.fraction(id).unwrap_or(0.),
+        }).sum();
+        Some(arrived / ids.len() as f32)
+    };
+    let tracks = tracks.to_vec();
+    let ids = ids.to_vec();
+    let playlist = playlist.clone();
+    let removing = downloads.clone();
+    Some(download_tile(
+        progress,
+        done,
+        move |cx| {
+            downloads.update(cx, |downloads, cx| {
+                downloads.download_mixed_playlist_tracks(tracks.clone(), &playlist, cx)
+            })
+        },
+        move |cx| removing.update(cx, |downloads, cx| downloads.remove_tracks(&ids, cx)),
+    ))
+}
+
 /// The download tile of a whole album or playlist.
 fn set_download_tile(saved: Saved, cx: &App) -> Option<Tile> {
     let (kind, id) = match &saved {
@@ -1003,6 +1100,7 @@ pub(crate) fn album_menu(
         menus.playlist_rows(
             Addition::Album(album_id.clone()),
             Shelf::of(&album_id),
+            Vec::new(),
             Vec::new(),
             cx,
         ),
@@ -1156,7 +1254,50 @@ fn playlist_tiles(playlist: &Playlist, cx: &App) -> Vec<Tile> {
 
 /// A playlist's menu: the tiles on top, then the playlist's page unless it is open already, the
 /// queue, the owner's edits and the link.
+fn mixed_playlist_menu(playlist: Playlist, playback: Entity<Playback>, cx: &App) -> Menu {
+    let library = Sonora::global(cx).library.clone();
+    let playlist_id = playlist.id.clone();
+    let origin = Origin::playlist(playlist_id.clone()).named(playlist.name.clone());
+    let tracks = library.read(cx).mixed_playlist_entries(&playlist_id)
+        .unwrap_or_default().into_iter().map(|entry| entry.track).collect::<Vec<_>>();
+    let streaming_tracks: Vec<Track> = tracks.iter()
+        .filter(|track| track.id.as_deref().is_some_and(|id| !music::is_local_id(id)))
+        .cloned()
+        .collect();
+    let streaming_ids: Vec<String> = streaming_tracks.iter()
+        .filter_map(|track| track.id.clone())
+        .collect();
+    let download = mixed_playlist_download_tile(&streaming_tracks, &streaming_ids, &playlist, cx);
+    let mixed_record = library.read(cx).mixed_playlists().unwrap_or_default()
+        .into_iter().find(|item| item.id == playlist_id);
+    let edit = MenuItem::new("edit-mixed-playlist", t!("playlist-edit-title"))
+        .icon("icons/pencil.svg")
+        .on_click({
+            let playlist = playlist.clone();
+            move |_, window, cx| PlaylistEditor::open(Edit::MixedDetails(playlist.clone()), window, cx)
+        });
+    let delete = mixed_record.map(|record| {
+        MenuItem::new("delete-mixed-playlist", t!("playlist-delete-title"))
+            .icon("icons/trash-2.svg")
+            .on_click(move |_, window, cx| {
+                PlaylistEditor::open(Edit::MixedDelete(record.clone()), window, cx);
+            })
+    });
+    let tiles = download.into_iter().chain(playlist.pin().map(|pin| pin_tile(pin, cx))).collect();
+    sections(
+        item_shell("playlist-context-menu", tiles),
+        vec![
+            open_item(Destination::Playlist(playlist_id.into()), "menu-go-to-playlist", cx),
+            mixed_collection_queue_items(tracks.clone(), origin, playback),
+            std::iter::once(edit).chain(delete).collect(),
+        ],
+    )
+}
+
 pub(crate) fn playlist_menu(playlist: Playlist, playback: Entity<Playback>, cx: &App) -> Menu {
+    if playlist.id.starts_with("sonora-mixed-") {
+        return mixed_playlist_menu(playlist, playback, cx);
+    }
     let from = Origin::playlist(playlist.id.clone()).named(playlist.name.clone());
     let radio = radio_item(
         RadioSeed::Playlist,
@@ -1304,11 +1445,29 @@ pub(crate) fn item_menu(
             tracks,
             cx,
         )),
-        PinKind::Playlist => library
-            .read(cx)
-            .playlist(&pin.id)
-            .cloned()
-            .map(|playlist| playlist_menu(playlist, playback.clone(), cx)),
+        PinKind::Playlist => {
+            if pin.id.starts_with("sonora-mixed-") {
+                let record = library.read(cx).mixed_playlists().ok()
+                    .and_then(|playlists| playlists.into_iter().find(|playlist| playlist.id == pin.id));
+                record.map(|mixed| {
+                    let count = library.read(cx).mixed_playlist_entries(&pin.id)
+                        .map(|entries| entries.len()).unwrap_or_default();
+                    let playlist = Playlist {
+                        id: mixed.id,
+                        name: mixed.name,
+                        owned: true,
+                        cover: mixed.cover,
+                        track_count: count as u32,
+                        modified_at: Some(mixed.modified_at),
+                        ..Default::default()
+                    };
+                    playlist_menu(playlist, playback.clone(), cx)
+                })
+            } else {
+                library.read(cx).playlist(&pin.id).cloned()
+                    .map(|playlist| playlist_menu(playlist, playback.clone(), cx))
+            }
+        },
         PinKind::Artist => Some(artist_menu(
             library
                 .read(cx)
@@ -1375,6 +1534,37 @@ fn open_key(kind: PinKind) -> &'static str {
         PinKind::Song => "menu-view-details",
         PinKind::Liked => "menu-go-to-playlist",
     }
+}
+
+/// Queue actions for a mixed playlist use its already-loaded mixed track list, including
+/// local tracks, rather than asking a streaming provider to resolve the Sonora-owned ID.
+fn mixed_collection_queue_items(tracks: Vec<Track>, origin: Origin, playback: Entity<Playback>) -> Vec<MenuItem> {
+    [
+        ("play-collection-next", "menu-play-next", "icons/list-start.svg", QueuePlacement::Next),
+        ("enqueue-collection", "menu-add-to-queue", "icons/list-plus.svg", QueuePlacement::End),
+        ("play-collection-last", "menu-play-last", "icons/list-end.svg", QueuePlacement::Last),
+    ]
+    .into_iter()
+    .map(|(id, _label, icon, placement)| {
+        let tracks: Vec<Track> = tracks.iter().filter(|track| track.playable).cloned().collect();
+        let origin = origin.clone();
+        let playback = playback.clone();
+        let label = match placement {
+            QueuePlacement::Next => "Play tracks next",
+            QueuePlacement::End => "Add tracks to queue",
+            QueuePlacement::Last => "Play tracks last",
+            QueuePlacement::Gap(_) => "Add tracks to queue",
+        };
+        MenuItem::new(id, label)
+            .icon(icon)
+            .when(tracks.is_empty(), |item| item.disabled())
+            .on_click(move |_, _, cx| {
+                playback.update(cx, |playback, cx| {
+                    playback.enqueue_tracks(tracks.clone(), Some(origin.clone()), placement, cx)
+                });
+            })
+    })
+    .collect()
 }
 
 /// The three queue placements share both their labels and their loading path.
@@ -1482,7 +1672,7 @@ fn radio_item(
 pub(crate) fn pin_action(pin: &Pin, cx: &App) -> MenuItem {
     let pins = Sonora::global(cx).pins.clone();
     let session = Sonora::global(cx).session.clone();
-    let known = session.read(cx).slug_for(&pin.id).is_some();
+    let known = pin.id.starts_with("sonora-mixed-") || session.read(cx).slug_for(&pin.id).is_some();
     let pinned = pins.read(cx).holds(pin, cx);
     let held = pin.clone();
 

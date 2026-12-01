@@ -240,6 +240,16 @@ impl Queue {
         self.edit(cx, |order| order.extend_context(tracks, origin));
     }
 
+    /// Reconciles the active collection order while preserving the current and hand-queued songs.
+    pub(crate) fn sync_context(
+        &mut self,
+        tracks: Vec<Track>,
+        origin: Origin,
+        cx: &mut Context<Self>,
+    ) {
+        self.edit(cx, |order| order.sync_context(tracks, origin));
+    }
+
     /// Moves a song to `gap`. Landing inside or right after the hand-queued run joins it and
     /// leaving that run leaves it, and a suggestion dragged ahead of the queue's end becomes part
     /// of the queue, so the next radio refill keeps it.
