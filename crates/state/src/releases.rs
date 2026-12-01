@@ -13,7 +13,7 @@ use music::{Album, ArtistCatalogue, ArtistRef, MusicApi, ReleaseDate, ReleaseTyp
 use serde::{Deserialize, Serialize};
 use tokio::task::AbortHandle;
 
-use crate::{Io, Session, SessionEvent, SessionState, join};
+use crate::{Io, Library, LibraryEvent, Session, SessionEvent, SessionState, Shelf, join};
 
 /// How many artists have their releases asked for at once. Spotify paces its own requests, and
 /// the other providers rate-limit a burst, so a handful keeps the feed filling without tripping
@@ -102,6 +102,8 @@ pub struct Releases {
     months: i32,
     has_older: bool,
     failed: HashMap<String, SavedArtist>,
+    /// Confirmed changes the provider's listing has yet to reflect.
+    follow_changes: HashMap<String, Option<SavedArtist>>,
     /// How many followed artists have answered, and how many there are.
     progress: (usize, usize),
     error: Option<String>,
@@ -119,13 +121,20 @@ struct Stored {
 }
 
 impl Releases {
-    pub fn new(session: Entity<Session>, io: Io, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        session: Entity<Session>,
+        library: &Entity<Library>,
+        io: Io,
+        cx: &mut Context<Self>,
+    ) -> Self {
         cx.subscribe(&session, |this, _, event, cx| match event {
             SessionEvent::SignedIn if this.wanted => {
+                this.follow_changes.clear();
                 this.clear();
                 this.fetch(false, None, cx);
             }
             SessionEvent::SignedOut => {
+                this.follow_changes.clear();
                 this.clear();
                 cx.notify();
             }
@@ -146,6 +155,20 @@ impl Releases {
             | SessionEvent::LocalChanged => {}
         })
         .detach();
+        cx.subscribe(library, |this, _, event, cx| {
+            let LibraryEvent::ArtistFollowed(artist, saved) = event else {
+                return;
+            };
+            if Shelf::of(&artist.id) != Shelf::Streaming {
+                return;
+            }
+            this.follow_changes
+                .insert(artist.id.clone(), saved.then(|| artist.clone()));
+            if this.wanted {
+                this.fetch(false, None, cx);
+            }
+        })
+        .detach();
 
         Self {
             session,
@@ -160,6 +183,7 @@ impl Releases {
             months: MONTHS_PER_LOAD,
             has_older: false,
             failed: HashMap::new(),
+            follow_changes: HashMap::new(),
             progress: (0, 0),
             error: None,
             task: None,
@@ -221,7 +245,7 @@ impl Releases {
         if self.failed.is_empty() {
             self.reload(cx);
         } else {
-            self.fetch(false, Some(self.failed.values().cloned().collect()), cx);
+            self.fetch(true, Some(self.failed.values().cloned().collect()), cx);
         }
     }
 
@@ -286,34 +310,34 @@ impl Releases {
         let io = self.io.clone();
         let cache = self.cache.clone();
         self.task = Some(cx.spawn(async move |this, cx| {
-            let listed = match artists {
-                Some(artists) => Ok(artists),
+            let mut artists = match artists {
+                Some(artists) => artists,
                 None => {
                     let lister = client.clone();
                     let request = io.spawn(async move { lister.saved_artists().await });
                     let _abort = DropGuard::new(request.abort_handle(), |handle: AbortHandle| {
                         handle.abort()
                     });
-                    join(request).await
+                    let listed = join(request).await;
+                    match this.update(cx, |_, cx| crate::settled(listed, cx)) {
+                        Ok(Ok(artists)) => artists,
+                        Ok(Err(reason)) => {
+                            this.update(cx, |this, cx| {
+                                this.state = ReleasesState::Failed;
+                                this.error = Some(reason);
+                                cx.notify();
+                            })
+                            .ok();
+                            return;
+                        }
+                        Err(_) => return,
+                    }
                 }
-            };
-            let artists = match this.update(cx, |_, cx| crate::settled(listed, cx)) {
-                Ok(Ok(artists)) => artists,
-                Ok(Err(reason)) => {
-                    this.update(cx, |this, cx| {
-                        this.state = ReleasesState::Failed;
-                        this.error = Some(reason);
-                        cx.notify();
-                    })
-                    .ok();
-                    return;
-                }
-                Err(_) => return,
             };
 
-            let total = artists.len();
             let kept = this.update(cx, |this, cx| {
                 if full_listing {
+                    reconcile_follows(&mut artists, &mut this.follow_changes);
                     let followed: HashSet<_> =
                         artists.iter().map(|artist| artist.id.as_str()).collect();
                     let before = this.gathered.len();
@@ -324,7 +348,7 @@ impl Releases {
                         this.update_feed();
                     }
                 }
-                this.progress = (0, total);
+                this.progress = (0, artists.len());
                 cx.notify();
             });
             if kept.is_err() {
@@ -369,6 +393,7 @@ impl Releases {
                                 this.gathered.insert(artist.id.clone(), (artist, catalogue));
                             }
                             Err(error) => {
+                                crate::noted(&error, cx);
                                 log::warn!(
                                     "releases: cannot list the releases of {}: {error:#}",
                                     artist.id
@@ -418,6 +443,20 @@ impl Releases {
         self.progress = (0, 0);
         self.error = None;
     }
+}
+
+/// Keeps confirmed edits visible until the provider's followed list catches up.
+fn reconcile_follows(
+    artists: &mut Vec<SavedArtist>,
+    changes: &mut HashMap<String, Option<SavedArtist>>,
+) {
+    if changes.is_empty() {
+        return;
+    }
+    let listed: HashSet<_> = artists.iter().map(|artist| artist.id.as_str()).collect();
+    changes.retain(|id, change| listed.contains(id.as_str()) != change.is_some());
+    artists.retain(|artist| !matches!(changes.get(&artist.id), Some(None)));
+    artists.extend(changes.values().flatten().cloned());
 }
 
 fn today() -> Date {
@@ -614,6 +653,23 @@ mod tests {
             name: id.to_uppercase(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn confirmed_follows_override_a_stale_provider_listing() {
+        let mut changes = HashMap::from([
+            ("added".to_owned(), Some(artist("added"))),
+            ("removed".to_owned(), None),
+        ]);
+        let mut listed = vec![artist("removed")];
+        reconcile_follows(&mut listed, &mut changes);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, "added");
+        assert_eq!(changes.len(), 2);
+
+        reconcile_follows(&mut listed, &mut changes);
+        assert_eq!(listed.len(), 1);
+        assert!(changes.is_empty());
     }
 
     fn ids(releases: &[NewRelease]) -> Vec<&str> {

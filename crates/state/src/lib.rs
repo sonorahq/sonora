@@ -357,7 +357,7 @@ pub fn init(
             cx,
         )
     });
-    let releases = cx.new(|cx| Releases::new(session.clone(), io.clone(), cx));
+    let releases = cx.new(|cx| Releases::new(session.clone(), &library, io.clone(), cx));
     let scan = cx.new(|cx| Scan::new(session.clone(), cx));
     let scrobbling = cx.new(|cx| {
         Scrobbling::new(
