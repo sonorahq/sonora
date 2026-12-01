@@ -4554,6 +4554,8 @@ dependencies = [
  "percent-encoding",
  "reqwest 0.13.5",
  "ring",
+ "rustls",
+ "rustls-platform-verifier",
  "serde",
  "serde_json",
  "sound",
