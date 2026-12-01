@@ -34,13 +34,18 @@ const PINS: &str = "sidebar-pins";
 /// open one page of the merged streaming and local library. Settings lives in the account menu of
 /// the title bar and shows here only when added. It opens on the settings page last visited
 /// rather than on the one named here.
-pub(crate) const NAV: [(NavEntry, &str, Destination); 8] = [
+pub(crate) const NAV: [(NavEntry, &str, Destination); 9] = [
     (NavEntry::Home, "icons/house.svg", Destination::Home),
     (NavEntry::Search, "icons/search.svg", Destination::Search),
     (
         NavEntry::History,
         "icons/rotate-ccw-clock.svg",
         Destination::History,
+    ),
+    (
+        NavEntry::Releases,
+        "icons/disc-3.svg",
+        Destination::Releases,
     ),
     (
         NavEntry::Settings,

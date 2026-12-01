@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- See the new releases of the artists you follow, day by day, under New Releases in the sidebar, and filter them by albums, singles, compilations and appearances.
+
 ## [0.51.1] - 2026-12-01
 
 ### Added

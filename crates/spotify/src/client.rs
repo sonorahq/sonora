@@ -69,6 +69,10 @@ impl MusicApi for SpotifyClient {
         artists::catalogue(&self.session, artist_id, known.to_vec(), None).await
     }
 
+    async fn artist_releases(&self, artist_id: &str) -> Result<ArtistCatalogue> {
+        artists::catalogue(&self.session, artist_id, Vec::new(), None).await
+    }
+
     async fn artist_catalogue_with_preview(
         &self,
         id: &str,

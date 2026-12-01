@@ -55,6 +55,7 @@ runtime-hours = { $hours }h { $minutes }m
 
 # navigation
 nav-history = Recents
+nav-releases = New Releases
 nav-home = Home
 nav-search = Search
 nav-library = Your Library
@@ -210,6 +211,11 @@ count-songs =
     { $count ->
         [one] { $count } song
        *[other] { $count } songs
+    }
+count-releases =
+    { $count ->
+        [one] { $count } release
+       *[other] { $count } releases
     }
 count-tracks =
     { $count ->
