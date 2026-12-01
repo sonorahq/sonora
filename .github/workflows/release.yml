@@ -1040,6 +1040,8 @@ jobs:
     with:
       ref: ${{ github.ref_name }}
       branch: stable
+      pin: stable
+      keep: 2
     secrets:
       CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
 
@@ -1054,6 +1056,7 @@ jobs:
     uses: ./.github/workflows/nix.yml
     with:
       ref: nightly
+      pin: nightly
     secrets:
       CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
 
