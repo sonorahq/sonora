@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use music::{Lyrics as Sheet, LyricsHit};
 use serde::{Deserialize, Serialize};
 
-const VERSION: u32 = 5;
+const VERSION: u32 = 6;
 const PASSING: bool = cfg!(debug_assertions);
 const CAPACITY: usize = 500;
 
@@ -115,17 +115,22 @@ impl Sheets {
         }
     }
 
-    /// Deletes the old `lyrics.json`. Its sheets were filed by which services were enabled, so
-    /// none of them can be read as one track's answer.
+    /// Deletes the old `lyrics.json`, the token file of a lyrics source Sonora no longer asks and
+    /// every sheet stored by an older format. Sheets from before version 6 can hold lyrics from
+    /// that source, so they go too.
     pub(crate) fn migrate(&self) {
         if PASSING {
             return;
         }
-        let path = legacy_path();
-        match fs::remove_file(&path) {
-            Ok(()) => log::info!("lyrics: removed the old cached sheets"),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => log::warn!("lyrics: cannot remove {}: {error}", path.display()),
+        for path in [legacy_path(), dropped_token_path()] {
+            match fs::remove_file(&path) {
+                Ok(()) => log::info!("lyrics: removed {}", path.display()),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => log::warn!("lyrics: cannot remove {}: {error}", path.display()),
+            }
+        }
+        if let Err(error) = self.cache.drop_lyrics_except(VERSION) {
+            log::warn!("lyrics: cannot drop outdated cached sheets: {error:#}");
         }
     }
 
@@ -176,6 +181,14 @@ fn legacy_path() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
         .join("sonora")
         .join("lyrics.json")
+}
+
+/// The user token the removed Musixmatch source kept next to the cache.
+fn dropped_token_path() -> PathBuf {
+    dirs::cache_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("sonora")
+        .join("musixmatch.json")
 }
 
 fn now() -> u64 {
