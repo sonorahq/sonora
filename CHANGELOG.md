@@ -13,6 +13,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A local song's menu no longer offers Start radio, which only played that one song.
 - Import playlist… opens M3U and M3U8 files again on Windows and Linux, and Playlist from folder… turns a folder of music into a playlist.
 - Clicks no longer go missing after resizing the window on Hyprland, or while any key is held down.
+- A long held word in karaoke lyrics now grows smoothly instead of its letters jumping a pixel at a time.
 
 ## [0.51.1] - 2026-12-01
 

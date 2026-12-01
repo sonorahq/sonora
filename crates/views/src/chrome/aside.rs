@@ -3143,8 +3143,11 @@ fn risen_row(
         // a glowing letter lets some of its glow through
         let lit = tint.opacity(1. - GLOW_SEE * (mark.glow / GLOW_MOST).min(1.));
         let width = mark.end - mark.start;
-        // the box reaches `bleed` past the letter on every side, so nothing it paints is cut
-        let near = mark.anchor + (mark.start - bleed - mark.anchor) * drawn;
+        // the letter moves away from its anchor by its exact growth rather than by the stepped
+        // size it is drawn at, since one size step moves a letter far from its anchor by a
+        // whole pixel or more, and the box reaches `bleed` past the letter on every side, so
+        // nothing it paints is cut
+        let near = mark.anchor + (mark.start - mark.anchor) * (1. + mark.grown) - bleed * drawn;
         let span = (width + bleed * 2.) * drawn;
         let glyph = || {
             place(div().absolute().top(bleed), bleed * drawn)
