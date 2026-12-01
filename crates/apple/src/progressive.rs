@@ -24,13 +24,14 @@
 //! encrypted, once no Apple Music track has been read for [`IDLE`], or once the license is
 //! [`LICENSE_AGE`] old. The CDM lives in a host process that exits when no track holds a
 //! license, so a track that is paused, queued or left behind by another provider does not keep
-//! it running, and the key, which lasts about fifteen minutes, is never needed past its life.
+//! it running. A track that plays on gives its license back well before the next one is
+//! preloaded, so the host still exits between tracks and its session never piles up keys.
 
 use std::io;
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Result, bail};
 use sound::stream::{Body, Reader, Source, Spool, Stream, WeakStream};
@@ -58,9 +59,11 @@ const TICK: Duration = Duration::from_secs(1);
 /// track and gives the licenses back. While one plays, the host is up for it anyway.
 const IDLE: Duration = Duration::from_secs(15);
 
-/// How old a license may grow before the pass decrypts the rest of its track. The key lasts
-/// about fifteen minutes, and this leaves the pass time to finish well inside that.
-const LICENSE_AGE: Duration = Duration::from_secs(8 * 60);
+/// How old a license may grow before the pass decrypts the rest of its track. A skip mostly
+/// comes sooner, and a key held no longer than this lets the CDM host exit between tracks. It
+/// is counted on the wall clock, since the key expires by it and a machine can sleep with a
+/// track half decrypted.
+const LICENSE_AGE: Duration = Duration::from_secs(45);
 
 /// The most samples one round trip to the CDM host carries. At about one and a half
 /// milliseconds a sample this holds the host for about fifty.
@@ -88,8 +91,8 @@ static EPOCH: LazyLock<Instant> = LazyLock::new(Instant::now);
 struct Keys {
     cdm: Cdm,
     key_id: Vec<u8>,
-    /// When the license landed, which is what its life is counted from.
-    since: Instant,
+    /// When the license landed, by the wall clock, which is what its life is counted from.
+    since: SystemTime,
 }
 
 /// What one sample in the spool holds.
@@ -403,7 +406,7 @@ impl Cenc {
             License::Pending => return Ok(Plan::Wait),
             License::Released => return Ok(Plan::Finished(None)),
         };
-        let rest = idle() || keys.since.elapsed() >= LICENSE_AGE;
+        let rest = idle() || keys.since.elapsed().unwrap_or_default() >= LICENSE_AGE;
         let reading = self.reading.min(self.samples.len());
         match rest {
             true => self.gather(spool, (reading..self.samples.len()).chain(0..reading), run)?,
@@ -594,7 +597,7 @@ impl Media {
             cenc.license = License::Held(Arc::new(Keys {
                 cdm,
                 key_id,
-                since: Instant::now(),
+                since: SystemTime::now(),
             }));
         });
         match installed {
