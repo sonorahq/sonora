@@ -145,6 +145,15 @@ pub trait Fetch: Send + Sync + 'static {
     /// this one. The default answers at once, which suits a track that is already on disk.
     async fn downloaded(&self, _loaded: &Self::Loaded) {}
 
+    /// What a live stream says it plays now, as it changes, for a track that names it. Every
+    /// track but a radio station answers `None`.
+    fn titles(
+        &self,
+        _loaded: &Self::Loaded,
+    ) -> Option<tokio::sync::watch::Receiver<Option<String>>> {
+        None
+    }
+
     /// How much of the track has arrived, from 0 to 1, when the fetch can tell. A download shows
     /// it as it goes.
     fn progress(&self, _loaded: &Self::Loaded) -> Option<f32> {
@@ -221,6 +230,8 @@ enum Command {
     Unline,
     Play,
     Pause,
+    /// Drop the track and its fetch, so nothing more of it downloads.
+    Stop,
     Seek(Duration),
     Gain(f32),
     /// Fetch a whole track into the downloads without playing it, and say how that went.
@@ -316,6 +327,10 @@ impl Player for Handle {
 
     fn pause(&self) {
         self.commands.send(Command::Pause).ok();
+    }
+
+    fn stop(&self) {
+        self.commands.send(Command::Stop).ok();
     }
 
     fn seek(&self, position: Duration) {
@@ -583,7 +598,7 @@ async fn engine_loop<F: Fetch>(
                             // already decoding, either still or through a gapless join
                             if joined {
                                 current = segued.take();
-                                watch_ahead(&fetch, &current, &ahead, &downloads, &mut watching);
+                                watch_ahead(&fetch, &current, &ahead, &downloads, &events, &mut watching);
                             }
                             jobs.send(Job::Resume).ok();
                             continue;
@@ -620,7 +635,7 @@ async fn engine_loop<F: Fetch>(
                             // Fetched already, so this starts on the next read.
                             Some(loaded) => {
                                 announce_length(&events, &id, fetch.length(&loaded));
-                                watching = Some(watch(&fetch, &id, &loaded, &downloads));
+                                watching = Some(watch(&fetch, &id, &loaded, &downloads, &events));
                                 jobs.send(Job::Play {
                                     id,
                                     loaded,
@@ -684,6 +699,19 @@ async fn engine_loop<F: Fetch>(
                         wanted = false;
                         announcing = announcing.map(paused_now);
                         jobs.send(Job::Pause).ok();
+                    }
+                    Command::Stop => {
+                        segued = None;
+                        waiting = None;
+                        epoch += 1;
+                        preloading = None;
+                        inflight = None;
+                        cue.clear();
+                        wanted = false;
+                        announcing = announcing.map(paused_now);
+                        jobs.send(Job::Stop).ok();
+                        watching = None;
+                        current = None;
                     }
                     Command::Seek(position) => {
                         let Some(id) = current.clone() else { continue };
@@ -762,7 +790,7 @@ async fn engine_loop<F: Fetch>(
                 };
                 if current_load {
                     announce_length(&events, &id, fetch.length(&loaded));
-                    watching = Some(watch(&fetch, &id, &loaded, &downloads));
+                    watching = Some(watch(&fetch, &id, &loaded, &downloads, &events));
                     jobs.send(Job::Play {
                         id,
                         loaded,
@@ -819,7 +847,7 @@ async fn engine_loop<F: Fetch>(
                     settle(&mut current, join);
                 }
                 if current != before {
-                    watch_ahead(&fetch, &current, &ahead, &downloads, &mut watching);
+                    watch_ahead(&fetch, &current, &ahead, &downloads, &events, &mut watching);
                 }
             }
             done = downloaded.recv() => {
@@ -892,23 +920,48 @@ fn announce_length(events: &UnboundedSender<PlaybackEvent>, id: &str, duration: 
     }
 }
 
-/// Waits on the download of `id` and reports it on `downloads` once all of it is in. The handle
-/// is aborted when the track stops being current, so a skipped track is not held open.
+/// Waits on the download of `id` and reports it on `downloads` once all of it is in, and passes
+/// on what a live stream says it plays as that changes. The handle is aborted when the track
+/// stops being current, so a skipped track is not held open.
 fn watch<F: Fetch>(
     fetch: &Arc<F>,
     id: &str,
     loaded: &F::Loaded,
     downloads: &UnboundedSender<String>,
+    events: &UnboundedSender<PlaybackEvent>,
 ) -> AbortOnDrop {
-    let (fetch, id, loaded, downloads) = (
+    let titles = fetch.titles(loaded);
+    let (fetch, id, loaded, downloads, events) = (
         fetch.clone(),
         id.to_owned(),
         loaded.clone(),
         downloads.clone(),
+        events.clone(),
     );
     let task = tokio::spawn(async move {
-        fetch.downloaded(&loaded).await;
-        downloads.send(id).ok();
+        let named = id.clone();
+        let arrived = async move {
+            fetch.downloaded(&loaded).await;
+            downloads.send(id).ok();
+        };
+        let heard = async move {
+            let Some(mut titles) = titles else {
+                return;
+            };
+            loop {
+                let title = titles.borrow_and_update().clone();
+                events
+                    .send(PlaybackEvent::Titled {
+                        id: Some(named.clone()),
+                        title,
+                    })
+                    .ok();
+                if titles.changed().await.is_err() {
+                    return;
+                }
+            }
+        };
+        tokio::join!(arrived, heard);
     });
     abort_on_drop(task.abort_handle())
 }
@@ -921,13 +974,14 @@ fn watch_ahead<F: Fetch>(
     current: &Option<String>,
     ahead: &Option<(String, F::Loaded)>,
     downloads: &UnboundedSender<String>,
+    events: &UnboundedSender<PlaybackEvent>,
     watching: &mut Option<AbortOnDrop>,
 ) {
     drop(watching.take());
     *watching = ahead
         .as_ref()
         .filter(|(id, _)| Some(id) == current.as_ref())
-        .map(|(id, loaded)| watch(fetch, id, loaded, downloads));
+        .map(|(id, loaded)| watch(fetch, id, loaded, downloads, events));
 }
 
 /// Hands the audio thread a join that was waiting for the track it follows to start.

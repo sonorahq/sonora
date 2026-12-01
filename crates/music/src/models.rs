@@ -147,6 +147,46 @@ impl Track {
     }
 }
 
+/// An internet radio station: a name and the address of a stream that never ends. Sonora keeps
+/// stations of its own, and a server such as Navidrome can list more.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RadioStation {
+    /// Sonora's own id for a station it keeps, or the server's id for one the server lists.
+    pub id: String,
+    pub name: String,
+    /// Where the stream plays from. It may name a `.pls` or `.m3u` file that points at the
+    /// stream rather than the stream itself.
+    pub address: String,
+    /// The station's own website.
+    pub homepage: Option<String>,
+    /// A picture of the station's logo, as a web address or a `file://` path.
+    pub cover: Option<String>,
+}
+
+impl RadioStation {
+    /// The station as a playable track. It has no artist and no length, so nothing scrobbles
+    /// or seeks it.
+    pub fn track(&self) -> Track {
+        Track {
+            id: Some(format!("{}{}", crate::STATION_PREFIX, self.address)),
+            name: self.name.clone(),
+            cover: self.cover.clone(),
+            playable: true,
+            ..Track::default()
+        }
+    }
+}
+
+/// What the listener typed for a station they add or change.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StationDraft {
+    pub name: String,
+    pub address: String,
+    pub homepage: Option<String>,
+    pub cover: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Playlist {

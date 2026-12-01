@@ -19,6 +19,7 @@ mod logging;
 mod lyrics;
 mod mosaic;
 mod network;
+mod on_air;
 mod outputs;
 mod overload;
 mod pins;
@@ -26,6 +27,7 @@ mod playback;
 mod potoken;
 mod profile;
 mod queue;
+mod radio_stations;
 mod remote;
 mod requirements;
 mod scan;
@@ -73,7 +75,7 @@ pub use music::connect::{Elsewhere, Repeat};
 pub use network::{Network, Reconnected};
 pub use outputs::Outputs;
 pub use overload::OutputLevel;
-pub use pins::{PinSort, Pins};
+pub use pins::{PinSort, Pins, station_pin};
 pub use playback::{
     Origin, Playback, PlaybackState, PositionTick, Sleep, Unreachable, VOLUME_STEP, Whence,
 };
@@ -82,6 +84,7 @@ pub use queue::{
     Queue, QueueKind, QueuePlacement, QueuePosition, QueueSections, QueueSlot, QueueView,
     RemoteQueuePick, Resume, Stub,
 };
+pub use radio_stations::{Keeper, Listed, RadioStations};
 pub use remote::{Remote, attach as attach_remote};
 pub use requirements::{Requirement, Requirements};
 pub use scan::Scan;
@@ -250,6 +253,8 @@ pub struct Sonora {
     /// that it keeps ticking.
     pub potoken: Entity<potoken::PoToken>,
     pub queue: Entity<Queue>,
+    /// The internet radio stations of the Radio page.
+    pub radio_stations: Entity<RadioStations>,
     pub requirements: Entity<Requirements>,
     pub scan: Entity<Scan>,
     pub scrobbling: Entity<Scrobbling>,
@@ -387,6 +392,8 @@ pub fn init(
             cx,
         )
     });
+    let radio_stations =
+        cx.new(|cx| RadioStations::new(session.clone(), database.clone(), io.clone(), cx));
     let usage = cx.new(|cx| Usage::new(session.clone(), database, io.clone(), cx));
     let pins = cx.new(|cx| Pins::new(settings.clone(), library.clone(), session.clone(), cx));
     let potoken = potoken::attach(cx);
@@ -463,6 +470,7 @@ pub fn init(
         playback,
         potoken,
         queue,
+        radio_stations,
         requirements,
         scan,
         scrobbling,

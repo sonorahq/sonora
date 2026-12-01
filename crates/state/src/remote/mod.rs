@@ -94,6 +94,9 @@ pub struct Remote {
     /// the stream loads can be republished without dropping the cover already on show.
     art: Option<String>,
     length: Option<Duration>,
+    /// The title, artists and album last handed to the widget. A radio station renames its track
+    /// with every song it plays, under the same id.
+    named: Option<(String, String, String)>,
     reported: Option<PlaybackState>,
     at: Duration,
     /// When `at` was published, so the next position can be checked against steady playback.
@@ -141,6 +144,7 @@ impl Remote {
             source: None,
             art: None,
             length: None,
+            named: None,
             reported: None,
             at: Duration::ZERO,
             stamp: Instant::now(),
@@ -228,7 +232,16 @@ impl Remote {
                 self.artwork = Some(self.fetch_artwork(track, url, cx));
             }
         }
-        if track.map(|track| track.duration) != self.length {
+        let named = track.map(|track| {
+            (
+                track.name.clone(),
+                track.artists.clone(),
+                track.album.clone(),
+            )
+        });
+        let renamed = !moved && named != self.named;
+        self.named = named;
+        if renamed || track.map(|track| track.duration) != self.length {
             let art = self.art.take();
             self.describe(track, art.as_deref(), cx);
         }

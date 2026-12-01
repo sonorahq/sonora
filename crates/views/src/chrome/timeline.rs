@@ -12,7 +12,7 @@ use i18n::t;
 use state::{AppSettings, Playback, Sonora};
 use ui::{Scrubber, ScrubberState, clock, tabular};
 
-use crate::shared::transport::{clock_ems, end_clock, fraction, moved};
+use crate::shared::transport::{self, clock_ems, end_clock, fraction, moved};
 
 /// How thick the slim seek line draws at rest and wide open, as multiples of the usual track.
 const ISLAND_THIN: f32 = 0.6;
@@ -144,7 +144,16 @@ impl Timeline {
     /// seek bar. The bar hands every move on, so leaving the seek bar for the rest of the bar
     /// hides it.
     pub fn hover(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
-        let over = self.seek.hovered(position, cx.theme().metrics.pad);
+        // a station has no time to point at, so its line answers no pointer
+        let live = self
+            .playback
+            .read(cx)
+            .shown_track(cx)
+            .is_some_and(|track| transport::live(&track));
+        let over = match live {
+            true => None,
+            false => self.seek.hovered(position, cx.theme().metrics.pad),
+        };
         if moved(self.over, over) {
             self.over = over;
             cx.notify();
@@ -178,7 +187,7 @@ impl Timeline {
             },
             total: total.as_secs(),
             fill: (at * travel * self.scale).round() as i64,
-            seekable: playback.has_shown_track(cx),
+            seekable: playback.has_shown_track(cx) && !playback.shown_live(cx),
             time_left,
         }
     }
@@ -219,9 +228,19 @@ impl Render for Timeline {
         };
 
         let playback = self.playback.read(cx);
-        let seekable = playback.has_shown_track(cx);
+        let streaming = playback.shown_live(cx);
+        let seekable = playback.has_shown_track(cx) && !streaming;
         let (elapsed, total) = playback.shown_time(cx);
-        let progress = self.pending.unwrap_or_else(|| fraction(elapsed, total));
+        // A station has no length for the line to fill, and how long it has played says nothing,
+        // so the line stays empty and the elapsed clock blank while it keeps its width
+        let progress = match streaming {
+            true => 0.,
+            false => self.pending.unwrap_or_else(|| fraction(elapsed, total)),
+        };
+        let elapsed_text = match streaming {
+            true => SharedString::default(),
+            false => clock(elapsed),
+        };
         let time_left = self.settings.read(cx).player_bar_time_left();
         let clock_width = clock_text * clock_ems(total, time_left);
 
@@ -230,6 +249,7 @@ impl Render for Timeline {
         let bubble = self
             .pending
             .or(self.over)
+            .filter(|_| !streaming)
             .map(|at| (at, clock(total.mul_f32(at))));
 
         let clock_label = |id: &'static str, text: SharedString, align_end: bool| {
@@ -243,8 +263,10 @@ impl Render for Timeline {
                 .when_else(align_end, |this| this.text_right(), |this| this.text_left())
         };
 
-        // The remaining or total clock, whichever the settings ask for.
+        // The remaining or total clock, whichever the settings ask for. A radio station has
+        // neither, so it stays blank.
         let closing = |align_end: bool| match time_left {
+            _ if streaming => clock_label("player-duration", SharedString::default(), align_end),
             true => {
                 let end = end_clock(elapsed, total, time_left);
                 clock_label("player-time-left", end.text, align_end)
@@ -299,12 +321,15 @@ impl Render for Timeline {
                         .bottom(theme.metrics.pad * CLOCK_LIFT)
                         .flex()
                         .justify_between()
-                        .child(clock_label("player-elapsed", clock(elapsed), false).opacity(spread))
+                        .child(
+                            clock_label("player-elapsed", elapsed_text.clone(), false)
+                                .opacity(spread),
+                        )
                         .child(closing(true).opacity(spread)),
                 )
             })
             .when(self.spread.is_none(), |this| {
-                this.child(clock_label("player-elapsed", clock(elapsed), true))
+                this.child(clock_label("player-elapsed", elapsed_text.clone(), true))
             })
             .child(
                 div().flex_1().min_w_0().child(

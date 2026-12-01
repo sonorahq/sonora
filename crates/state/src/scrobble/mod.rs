@@ -645,9 +645,13 @@ impl Scrobbling {
     }
 
     /// The client that serves the current track, and the track's id on it. Local files go to
-    /// the local client, which keeps no record and ignores the report.
+    /// the local client, which keeps no record and ignores the report. A radio station belongs
+    /// to no provider, so none hears of it.
     fn provider(&self, cx: &App) -> Option<(Arc<dyn MusicApi>, String)> {
-        let id = self.current.clone()?;
+        let id = self
+            .current
+            .clone()
+            .filter(|id| !music::is_station_id(id))?;
         let session = self.session.read(cx);
         let client = match music::is_local_id(&id) {
             true => session.local_client(),

@@ -926,6 +926,7 @@ impl Aside {
             QueuePosition::Current => theme.primary,
             QueuePosition::Upcoming(_) => theme.foreground,
         };
+        let station = track.id.as_deref().is_some_and(music::is_station_id);
         let pin = track.pin();
         let menu_track = track.clone();
         // A queue entry keeps its uid while it moves, so its nodes stay put for screen readers.
@@ -958,27 +959,31 @@ impl Aside {
         )
         .aria_description(about)
         .cover(track.cover.clone())
-        .bare_meta(
-            div()
-                .flex()
-                .items_center()
-                .gap_1()
-                .min_w_0()
-                .child(
-                    crate::shared::cells::artist_links(
-                        SharedString::from(format!("queue-track-artist-{key}")),
-                        track.artist_refs.clone(),
-                        track.artists.clone(),
-                        theme.muted_foreground,
+        // A row with nothing under its title, as a radio station's is, keeps it centred
+        .when(!track.artists.is_empty() || added.is_some(), |card| {
+            card.bare_meta(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .min_w_0()
+                    .child(
+                        crate::shared::cells::artist_links(
+                            SharedString::from(format!("queue-track-artist-{key}")),
+                            track.artist_refs.clone(),
+                            track.artists.clone(),
+                            theme.muted_foreground,
+                        )
+                        .text_size(theme.text(Text::Small))
+                        .truncate(),
                     )
-                    .text_size(theme.text(Text::Small))
-                    .truncate(),
-                )
-                .when_some(added, |this, added| this.child(adder(added, &theme))),
-        )
+                    .when_some(added, |this, added| this.child(adder(added, &theme))),
+            )
+        })
         .tint(title)
         .when(track.explicit, Card::explicit)
         .when(recommended, Card::recommended)
+        .when(station, |card| card.fallback("icons/radio.svg").stops())
         .when(!remote || current || can_pick_remote, |card| {
             card.play(
                 playing,
@@ -1123,9 +1128,11 @@ impl Aside {
                         .flex()
                         .items_center()
                         .gap_1()
-                        // Only where a station exists to keep the queue going.
+                        // Only where a station exists to keep the queue going, and never under
+                        // an internet radio station, which has no end for it to follow.
                         .when(
-                            Sonora::global(cx).session.read(cx).capabilities().radio,
+                            Sonora::global(cx).session.read(cx).capabilities().radio
+                                && !self.playback.read(cx).live(),
                             |this| {
                                 this.child(
                                     Button::new("toggle-radio")

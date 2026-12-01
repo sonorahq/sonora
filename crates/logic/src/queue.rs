@@ -916,7 +916,13 @@ impl<O: Clone + PartialEq> Order<O> {
         self.upcoming = past.split_off(index + 1).into();
         self.suggested += 1;
         self.current = past.pop();
-        if self.shuffle {
+        // stations keep the order they are listed in, like the dial of a radio
+        let stations = self
+            .current
+            .as_ref()
+            .and_then(|entry| entry.track.id.as_deref())
+            .is_some_and(music::is_station_id);
+        if self.shuffle && !stations {
             self.reorder();
             past.clear();
         }

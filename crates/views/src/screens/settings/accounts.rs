@@ -109,7 +109,11 @@ fn offered(options: &[SignIn], guest: bool) -> Vec<SignIn> {
 
 impl SettingsView {
     pub(super) fn accounts_groups(&self) -> Vec<Group> {
-        vec![Group::new("settings-group-library").rows([Slot::AccountsLink, Slot::LocalFolder])]
+        vec![Group::new("settings-group-library").rows([
+            Slot::AccountsLink,
+            Slot::LocalFolder,
+            Slot::RadioLink,
+        ])]
     }
 
     /// The streaming services page: a card per provider and guest mode, then the library
