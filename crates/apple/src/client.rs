@@ -106,6 +106,9 @@ const CONNECT: Duration = Duration::from_secs(8);
 /// the typed form reaches albums inside a view or under a library row.
 pub(crate) const ALBUM_ARTISTS: (&str, &str) = ("include[albums]", "artists");
 
+/// Asks for a playlist's `trackCount`, which Apple leaves out of a playlist unless extended.
+const TRACK_COUNT: (&str, &str) = ("extend", "trackCount");
+
 /// The listener's pins with everything a sidebar row shows, as the web player asks for them.
 /// The resources come back as one map rather than inline, and a library artist's artwork only
 /// exists on the catalog artist behind it.
@@ -561,7 +564,10 @@ impl AppleClient {
     /// recent plays came from, read the way the web player's own shelf reads them.
     async fn recent_items(&self) -> Result<Vec<GenreItem>> {
         let body = self
-            .get("/me/recent/played", &[("limit", "10"), ALBUM_ARTISTS])
+            .get(
+                "/me/recent/played",
+                &[("limit", "10"), ALBUM_ARTISTS, TRACK_COUNT],
+            )
             .await?;
         let answered: wire::Answer = wire::answer(&body);
         Ok(answered
@@ -584,7 +590,12 @@ impl AppleClient {
         let body = self
             .get(
                 "/me/library/recently-added",
-                &[("limit", "10"), ("include", "catalog"), ALBUM_ARTISTS],
+                &[
+                    ("limit", "10"),
+                    ("include", "catalog"),
+                    ALBUM_ARTISTS,
+                    TRACK_COUNT,
+                ],
             )
             .await?;
         let answered: wire::Answer = wire::answer(&body);
@@ -1223,6 +1234,7 @@ impl AppleClient {
             ("limit", limit),
             ("include[songs]", "artists,albums"),
             ALBUM_ARTISTS,
+            TRACK_COUNT,
         ];
         if let Some(genre) = genre {
             query.push(("genre", genre));
@@ -1455,7 +1467,12 @@ impl MusicApi for AppleClient {
         let body = self
             .get(
                 &self.catalog("/search"),
-                &[("term", query), ("types", "playlists"), ("limit", &limit)],
+                &[
+                    ("term", query),
+                    ("types", "playlists"),
+                    ("limit", &limit),
+                    TRACK_COUNT,
+                ],
             )
             .await?;
         let answered: wire::Answer<wire::Search> = wire::answer(&body);
@@ -1481,6 +1498,7 @@ impl MusicApi for AppleClient {
                     ("limit", &limit),
                     ("include[songs]", "artists,albums"),
                     ALBUM_ARTISTS,
+                    TRACK_COUNT,
                 ],
             )
             .await;
@@ -1726,7 +1744,7 @@ impl MusicApi for AppleClient {
     }
 
     async fn playlists(&self) -> Result<Vec<Playlist>> {
-        self.walk("/me/library/playlists", PAGE, &[], |row| {
+        self.walk("/me/library/playlists", PAGE, &[TRACK_COUNT], |row| {
             wire::library_playlist(row, OWNER)
         })
         .await
@@ -1984,7 +2002,7 @@ impl MusicApi for AppleClient {
             false => self.catalog(&format!("/playlists/{}", escape::component(playlist_id))),
         };
         let playlist = {
-            let body = self.get(&path, &[]).await?;
+            let body = self.get(&path, &[TRACK_COUNT]).await?;
             let answered: wire::Answer = wire::answer(&body);
             let found = answered
                 .data
@@ -2001,7 +2019,7 @@ impl MusicApi for AppleClient {
         // way, so the count does not climb a page at a time.
         Ok(PlaylistDetail {
             playlist: Playlist {
-                track_count: total.unwrap_or(tracks.len() as u32),
+                track_count: total.unwrap_or_else(|| playlist.track_count.max(tracks.len() as u32)),
                 ..playlist
             },
             tracks,
@@ -2230,7 +2248,10 @@ impl MusicApi for AppleClient {
     async fn home(&self) -> Result<HomeFeed> {
         let (mut sections, recents) = {
             let body = self
-                .get("/me/recommendations", &[("limit", "12"), ALBUM_ARTISTS])
+                .get(
+                    "/me/recommendations",
+                    &[("limit", "12"), ALBUM_ARTISTS, TRACK_COUNT],
+                )
                 .await?;
             let answered: wire::Answer = wire::answer(&body);
             let mut sections = Vec::new();
