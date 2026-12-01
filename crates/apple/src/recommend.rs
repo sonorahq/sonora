@@ -43,9 +43,10 @@ pub(crate) async fn artist_catalogue(
         false => client.catalog_artist(artist_id).await?,
     };
     let path = client.catalog(&format!("/artists/{}", escape::component(&catalog_id)));
-    let (answered, albums) = tokio::join!(
+    let (answered, albums, uploaded) = tokio::join!(
         client.get(&path, &[("views", "appears-on-albums"), ALBUM_ARTISTS]),
         every_album(client, &catalog_id),
+        client.uploaded_albums(),
     );
     let body = answered?;
     let answered: wire::Answer = wire::answer(&body);
@@ -65,8 +66,17 @@ pub(crate) async fn artist_catalogue(
             Vec::new()
         }
     };
-    let library_albums = client.artist_library_albums(&catalog_id, artist_name).await;
-    let albums = wire::merge_albums(albums, library_albums);
+    let uploaded = uploaded
+        .into_iter()
+        .filter(|album| {
+            album
+                .artist_refs
+                .iter()
+                .any(|artist| artist.id.as_deref() == Some(catalog_id.as_str()))
+                || album.artists.eq_ignore_ascii_case(artist_name)
+        })
+        .collect();
+    let albums = wire::merge_albums(albums, uploaded);
     Ok(ArtistCatalogue {
         albums,
         appears_on: wire::view(found, "appears-on-albums")
