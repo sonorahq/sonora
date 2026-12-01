@@ -947,6 +947,16 @@ impl Playback {
         }
     }
 
+    /// Whether [`Self::shown_track`] has a track, without copying it.
+    pub fn has_shown_track(&self, cx: &App) -> bool {
+        match self.steering(cx) {
+            Some((devices, _)) => devices
+                .read(cx)
+                .has_queue_track(crate::QueuePosition::Current),
+            None => self.track.is_some(),
+        }
+    }
+
     /// Who queued the shown track by hand, when the queue knows them by name. A track that plays
     /// on from an album or a playlist names nobody, even where the playlist credits whoever added
     /// it, so in a Jam this always answers who picked the song.

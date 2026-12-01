@@ -12,6 +12,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
+use std::task::{Poll, Waker};
 use std::time::{Duration, Instant};
 
 /// How long a minted token is handed out before the client asks for another. Google's integrity
@@ -38,6 +39,8 @@ struct Shared {
     failed_at: Option<Instant>,
     /// Whether the minter has an attested page open and answers an ask in about a second.
     warm: bool,
+    /// The minter waiting in [`asked`], woken when `wanted` is filed.
+    waiter: Option<Waker>,
 }
 
 struct Minted {
@@ -58,8 +61,14 @@ pub fn token(binding: &str) -> Option<String> {
     if let Some(token) = shared.fresh(binding) {
         return Some(token);
     }
-    if !shared.held() {
-        shared.wanted = Some(binding.to_string());
+    if shared.held() {
+        return None;
+    }
+    shared.wanted = Some(binding.to_string());
+    let waiter = shared.waiter.take();
+    drop(shared);
+    if let Some(waiter) = waiter {
+        waiter.wake();
     }
     None
 }
@@ -74,6 +83,21 @@ pub fn minted(binding: &str) -> Option<String> {
 /// attempt, and a failed attempt is held off by [`failed`] rather than by asking again at once.
 pub fn wanted() -> Option<String> {
     shared().lock().ok()?.wanted.take()
+}
+
+/// Resolves once a client has made an ask that [`wanted`] has not taken yet, so the minter can
+/// sleep while nothing is asked. Only the latest caller is woken.
+pub fn asked() -> impl Future<Output = ()> {
+    std::future::poll_fn(|cx| {
+        let Ok(mut shared) = shared().lock() else {
+            return Poll::Pending;
+        };
+        if shared.wanted.is_some() {
+            return Poll::Ready(());
+        }
+        shared.waiter = Some(cx.waker().clone());
+        Poll::Pending
+    })
 }
 
 /// Whether the minter can answer an ask within about a second, because its page is already
