@@ -235,6 +235,9 @@ pub struct LibraryView {
     card_heading: Pixels,
     card_rows: Rc<[DeckRow]>,
     cards_dirty: bool,
+    /// The tables, by section slot, whose rows changed since they were last read. Only the
+    /// shown section reads its rows again, and the others wait until they are shown.
+    stale: [bool; 4],
     /// The album cards drawn as views of their own, shared with the deck that draws them.
     album_tiles: Rc<RefCell<AlbumTiles>>,
     card_scrollbar: Entity<Scrollbar>,
@@ -343,7 +346,6 @@ impl LibraryView {
 
         cx.observe(&library, |this, _, cx| {
             this.rebuild(cx);
-            this.restore(cx);
             cx.notify();
         })
         .detach();
@@ -352,12 +354,8 @@ impl LibraryView {
         let downloads = Sonora::global(cx).downloads.clone();
         cx.subscribe(&downloads, |this, _, _: &DownloadsChanged, cx| {
             let kept = Network::offline(cx);
-            for table in this.tables() {
-                if kept || table.narrowed(cx) {
-                    table.rebuild(cx);
-                }
-            }
-            this.cards_dirty = true;
+            let stale = Section::ALL.map(|section| kept || this.table(section).narrowed(cx));
+            this.invalidate(stale, cx);
             cx.notify();
         })
         .detach();
@@ -462,6 +460,7 @@ impl LibraryView {
             card_heading: Pixels::ZERO,
             card_rows: Rc::from([]),
             cards_dirty: true,
+            stale: [false; 4],
             album_tiles: Rc::new(RefCell::new(AlbumTiles::new("library-album"))),
             card_scrollbar,
             scrollbar,
@@ -538,9 +537,10 @@ impl LibraryView {
         page::store(&self.settings.clone(), self.table(section), key, key, cx);
     }
 
-    /// Fills filter axes the storage names but the tables have not narrowed yet. This runs at
-    /// construction and whenever the library reloads, so a range saved before its rows arrived
-    /// still lands once the bounds are known.
+    /// Fills filter axes the storage names but the tables have not narrowed yet, for every
+    /// section at construction. `freshen` does it again for a section whenever it reads that
+    /// section's rows, so a range saved before its rows arrived still lands once the bounds are
+    /// known.
     fn restore(&mut self, cx: &mut Context<Self>) {
         for section in Section::ALL {
             let key = section.key();
@@ -678,6 +678,7 @@ impl LibraryView {
             self.cards_dirty = true;
         }
         self.section = section;
+        self.freshen(cx);
         if self.mode() == Mode::List {
             self.table(section).set_width(self.width, cx);
         }
@@ -923,11 +924,42 @@ impl LibraryView {
         }
     }
 
+    /// Marks every table's rows as out of date after the library changed. See `invalidate`.
     fn rebuild(&mut self, cx: &mut Context<Self>) {
+        self.invalidate([true; 4], cx);
+    }
+
+    /// Marks the tables `stale` picks, by section slot, as out of date. The shown section reads
+    /// its rows again at once while the library page is on screen, and every other table waits
+    /// for `freshen` to meet it, so a like does not sort four lists nobody is looking at.
+    fn invalidate(&mut self, stale: [bool; 4], cx: &mut Context<Self>) {
         self.cards_dirty = true;
-        for table in self.tables() {
-            table.rebuild(cx);
+        for section in Section::ALL {
+            self.stale[section.slot()] |= stale[section.slot()];
         }
+        if matches!(
+            router::trail(cx).read(cx).current(),
+            Destination::Library(_)
+        ) {
+            self.freshen(cx);
+        }
+    }
+
+    /// Reads the shown section's rows again if they changed since it last did, then fills the
+    /// filters its storage names, whose bounds may only now be known.
+    fn freshen(&mut self, cx: &mut Context<Self>) {
+        let section = self.section;
+        if !std::mem::take(&mut self.stale[section.slot()]) {
+            return;
+        }
+        self.cards_dirty = true;
+        self.table(section).rebuild(cx);
+        page::restore(
+            &self.settings.clone(),
+            self.table(section),
+            section.key(),
+            cx,
+        );
     }
 
     /// Whether the shown section is still loading its first rows, the one time the page draws
@@ -1260,6 +1292,7 @@ impl LibraryView {
 
 impl Render for LibraryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.freshen(cx);
         self.resize(window, cx);
         self.album_tiles.borrow_mut().sweep();
 

@@ -4,7 +4,6 @@ mod sort;
 
 use i18n::t;
 use std::cell::RefCell;
-use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 use ui::{ActiveTheme as _, Filter, FilterChange, FlagAxis, RangeAxis, Unit};
@@ -24,7 +23,7 @@ use state::{
     Reorder, Shelf, Sonora,
 };
 use ui::{
-    ArrowRing, Button, Cell, ColumnSpec, Menu, Pending, Pin, ROW_GROUP, RowMoves, Scrollbar,
+    ArrowRing, Button, Cell, ColumnSpec, Menu, Pending, Pin, ROW_GROUP, RowMoves, Scrollbar, Sort,
     TableSource, TableState, Text,
 };
 
@@ -1009,23 +1008,21 @@ impl TableSource for TrackSource {
         self.menu.reset(cx);
     }
 
-    fn compare(&self, field: TrackField, a: usize, b: usize, cx: &App) -> Ordering {
+    /// Reads the track list and its order of arrival once, and each row's key once, rather
+    /// than through the library on every comparison.
+    fn sort(&self, field: TrackField, direction: Sort, rows: &mut [usize], cx: &App) {
         let tracks = self.provider.tracks(cx);
         match (field, self.provider.arrival(cx)) {
-            (TrackField::AddedAt, Some(arrival)) => sort::by_arrival(arrival, a, b),
-            (TrackField::AddedAt, None) => {
-                let at = |row| {
-                    tracks
-                        .get(row)
-                        .and_then(|track| self.provider.added_at(track, cx))
-                };
-                at(a).cmp(&at(b))
-            }
-            (TrackField::LikedAt, _) => {
-                let at = |row| tracks.get(row).and_then(|track| self.liked_at(track, cx));
-                at(a).cmp(&at(b))
-            }
-            _ => sort::compare(tracks, field, a, b),
+            (TrackField::AddedAt, Some(arrival)) => sort::by_arrival(arrival, direction, rows),
+            (TrackField::AddedAt, None) => sort::ranked(rows, direction, |row| {
+                tracks
+                    .get(row)
+                    .and_then(|track| self.provider.added_at(track, cx))
+            }),
+            (TrackField::LikedAt, _) => sort::ranked(rows, direction, |row| {
+                tracks.get(row).and_then(|track| self.liked_at(track, cx))
+            }),
+            _ => sort::by_field(tracks, field, direction, rows),
         }
     }
 
