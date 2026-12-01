@@ -43,6 +43,7 @@ nav-sidebar-right = Show or hide lyrics and queue
 nav-pinned = Pinned
 nav-unpin = Unpin
 nav-pin-hint = Drop here to pin
+nav-provider = Provider
 library-liked-songs = Favorites
 library-no-songs = No favorites yet
 library-no-albums = No saved albums yet

@@ -19,7 +19,8 @@ use router::{
     open_settings,
 };
 use state::{
-    AppSettings, Leaving, Library, Origin, PinSort, Pins, Playback, Session, Shelf, Sonora,
+    AppSettings, Leaving, Library, Origin, PinSort, Pins, Playback, ProviderInfo, Session, Shelf,
+    Sonora,
 };
 
 use crate::shared::menus::{ItemMenu, item_menu};
@@ -386,7 +387,7 @@ impl SidebarLeft {
         // since a snapshot fills it while the provider is still answering.
         let stocked = self.session.read(cx).authenticated()
             || self.library.read(cx).stocked(Shelf::Streaming);
-        let mut rows = Vec::new();
+        let mut rows: Vec<AnyElement> = self.provider_chooser(window, cx).into_iter().collect();
         for (index, (entry, _, destination)) in NAV.iter().enumerate() {
             if entry.is_some_and(|entry| !self.settings.read(cx).nav_shown(entry.id())) {
                 continue;
@@ -798,6 +799,68 @@ impl SidebarLeft {
             .into_any_element()
     }
 
+    /// The provider in use, above the navigation, as a menu of every provider with an account.
+    /// Picking one goes through `Session::switch`, as the Providers page does, so the rest of
+    /// the app follows the same way. Hidden while there is only one to choose.
+    fn provider_chooser(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let session = self.session.read(cx);
+        let connected: Vec<ProviderInfo> = session.connected().collect();
+        if connected.len() < 2 {
+            return None;
+        }
+        let pending = session.is_pending();
+        let current = connected.iter().find(|info| info.active)?;
+        let theme = *cx.theme();
+        let accent = theme.sidebar_accent;
+        let name = i18n::lookup("nav-provider", None);
+        let rail = self.folded();
+        let button = match rail {
+            true => nav_icon(
+                "sidebar-provider",
+                "nav-provider",
+                provider_icon(current),
+                theme.foreground,
+                accent,
+            ),
+            false => nav_row("sidebar-provider", "nav-provider", theme.foreground, accent)
+                .label(provider_name(current))
+                .name(name.clone())
+                .icon(provider_icon(current))
+                .trailing("icons/chevrons-up-down.svg"),
+        };
+        let items = connected.iter().map(|info| {
+            let slug = info.slug;
+            let session = self.session.clone();
+
+            MenuItem::new(
+                SharedString::from(format!("sidebar-provider-{slug}")),
+                provider_name(info),
+            )
+            .icon(provider_icon(info))
+            .selected(info.active)
+            .on_click(move |_, _, cx| {
+                session.update(cx, |session, cx| session.switch(slug, cx));
+            })
+        });
+        let gap = window.rem_size() * RAIL_INSET + BORDER + FLYOUT_GAP;
+        let menu = Menu::new("sidebar-provider-menu")
+            .name(name.clone())
+            .w(Picker::NARROW)
+            .when(rail, |menu| menu.beside(gap))
+            .header(ui::eyebrow(name, cx).px_3().pt_1())
+            .items(items);
+
+        Some(
+            Popover::new("sidebar-provider", self.popovers.clone())
+                .button(button.disabled(pending))
+                .menu(menu)
+                .commands()
+                .w_full()
+                .mb(theme.metrics.pad)
+                .into_any_element(),
+        )
+    }
+
     /// The tabs under an expanded group, which only the full sidebar draws. They carry no
     /// glyphs, since the names beside them already say everything.
     fn tabs(&self, group: Group, cx: &mut Context<Self>) -> AnyElement {
@@ -1101,6 +1164,23 @@ fn vacancy() -> AnyElement {
         .h(VACANCY_HEIGHT)
         .px_2()
         .into_any_element()
+}
+
+/// What the provider chooser calls `info`: guest mode by that name, as the Providers page does,
+/// and any account by its provider.
+fn provider_name(info: &ProviderInfo) -> SharedString {
+    match info.guest {
+        true => i18n::lookup("login-guest-title", None),
+        false => info.name.into(),
+    }
+}
+
+/// The mark the provider chooser draws for `info`, guest mode taking the Providers page's.
+fn provider_icon(info: &ProviderInfo) -> &'static str {
+    match info.guest {
+        true => "icons/hat-glasses.svg",
+        false => crate::shared::provider_logo(info.slug),
+    }
 }
 
 /// Which groups the route opens: Your Library and Local Music, in that order.
