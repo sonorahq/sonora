@@ -11,6 +11,7 @@ widevine = ["widevine/cdm"]
 
 [dependencies]
 anyhow.workspace = true
+beat.workspace = true
 async-trait.workspace = true
 bytes.workspace = true
 dirs.workspace = true

@@ -21,6 +21,7 @@ player-shuffle = Aleatorio
 player-repeat = Repetir
 player-repeat-all = Repetir todo
 player-repeat-one = Repetir una
+player-crossfade = Crossfade
 player-mute = Silenciar
 player-unmute = Activar el sonido
 player-previous = Pista anterior

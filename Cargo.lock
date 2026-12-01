@@ -778,6 +778,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
+name = "beat"
+version = "0.51.1"
+dependencies = [
+ "rustfft",
+ "serde",
+]
+
+[[package]]
 name = "bench_metrics"
 version = "0.1.0"
 source = "git+https://github.com/sonorahq/gpui?rev=04e7b4677738fcc2591f9b81ada8a8f3c8bf23fe#04e7b4677738fcc2591f9b81ada8a8f3c8bf23fe"
@@ -2055,6 +2063,7 @@ version = "0.51.1"
 dependencies = [
  "anyhow",
  "async-trait",
+ "beat",
  "futures",
  "log",
  "music",
@@ -4134,6 +4143,7 @@ version = "0.51.1"
 dependencies = [
  "anyhow",
  "async-trait",
+ "beat",
  "dirs 7.0.0",
  "engine",
  "fastrand",
@@ -4547,6 +4557,7 @@ version = "0.51.1"
 dependencies = [
  "anyhow",
  "async-trait",
+ "beat",
  "bytes",
  "dirs 7.0.0",
  "futures",
@@ -7359,7 +7370,6 @@ dependencies = [
  "bytes",
  "cpal",
  "dirs 7.0.0",
- "futures",
  "jiff",
  "log",
  "objc2-core-audio",

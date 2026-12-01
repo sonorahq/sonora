@@ -30,6 +30,7 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::Result;
 use async_trait::async_trait;
+pub use beat::Analysis as BeatAnalysis;
 use jiff::{civil::Date, fmt::temporal::DateTimeParser};
 
 pub use calendar::ReleaseDate;
@@ -681,6 +682,10 @@ pub trait LyricsProvider: Send + Sync {
 #[derive(Clone, Debug)]
 pub struct PlaybackConfig {
     pub tuning: Tuning,
+    /// How long the end of one track fades into the next. Zero joins them without a fade, the
+    /// way a gapless engine always has. A crossfade also stretches the incoming track's tempo to
+    /// match the outgoing one's, so the beats line up instead of drifting.
+    pub crossfade: Duration,
     pub position_interval: Duration,
     pub gain: f32,
     pub equalizer: Equalizer,
@@ -953,6 +958,15 @@ pub enum PlaybackEvent {
         id: TrackId,
         track: TrackSignal,
     },
+    /// The beat grid of track `id`, from a provider that measures it while the track is
+    /// already out. A provider that measures as it loads has the grid at the load and sends
+    /// this at once; one that measures in the background sends it when the measurement lands.
+    /// The state keeps it with the track it plays, so a transition can be timed where that
+    /// track's music ends rather than where its file does. Nothing measured sends nothing.
+    Grid {
+        id: TrackId,
+        analysis: Arc<BeatAnalysis>,
+    },
 }
 
 impl PlaybackEvent {
@@ -970,7 +984,7 @@ impl PlaybackEvent {
             | Self::SteppedBack { id }
             | Self::Unavailable { id, .. }
             | Self::Throttled { id } => id.as_ref(),
-            Self::Signal { id, .. } => Some(id),
+            Self::Signal { id, .. } | Self::Grid { id, .. } => Some(id),
             _ => None,
         }
     }

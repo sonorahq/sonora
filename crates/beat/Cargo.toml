@@ -1,0 +1,12 @@
+[package]
+name = "beat"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rustfft.workspace = true
+serde = { workspace = true, features = ["derive"] }
+
+[lints]
+workspace = true

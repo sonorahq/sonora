@@ -11,7 +11,7 @@ use logic::station::{self, unheard};
 use music::connect::{self, Command, Repeat};
 use music::vault::Vault;
 use music::{
-    Analyzer, Ask, Capabilities, Contributor, Meter, MusicApi, PlaybackConfig,
+    Analyzer, Ask, BeatAnalysis, Capabilities, Contributor, Meter, MusicApi, PlaybackConfig,
     PlaybackEvent as BackendEvent, PlaybackEvents, PlaybackFactory, Player, Quality, RadioSeed,
     Spectrum, Track, TrackId, TrackSignal, Transcode, Tuning,
 };
@@ -66,7 +66,8 @@ use serde::{Deserialize, Serialize};
 use crate::devices::collection_of;
 use crate::{
     AppSettings, Devices, Elsewhere, Equalizer, Io, Network, Outcome, QueueKind, QueuePosition,
-    Session, SessionEvent, SessionState, Shelf, Sonora, Target, Toast, Toasts,
+    Reloaded, Session, SessionEvent, SessionState, Shelf, Sonora, Target, Toast, Toasts,
+    settings::nearest_crossfade,
 };
 
 const POSITION_INTERVAL: Duration = Duration::from_millis(500);
@@ -624,6 +625,12 @@ pub struct Playback {
     /// Notified on each position report, which notifies nothing else.
     ticks: Entity<PositionTick>,
     track: Option<Track>,
+    /// The beat grid of the track it was measured for, kept with that track's id so a track
+    /// that has taken over from another, by a join or a fade, never reads the one before it.
+    /// A provider that measures as it loads has it before the load; one that measures in the
+    /// background sends it during playback, and until then a transition counts from the
+    /// track's own length.
+    grid: Option<(TrackId, Arc<BeatAnalysis>)>,
     /// What a radio station says it plays, laid over `track` while that station plays.
     on_air: OnAir,
     engine: Option<Box<dyn Player>>,
@@ -637,6 +644,8 @@ pub struct Playback {
     sliding: Option<Slide>,
     normalisation: bool,
     gapless: bool,
+    /// How long one track fades into the next, zero for a plain gapless join.
+    crossfade: Duration,
     transcode: Transcode,
     quality: Quality,
     /// Whether tracks that played are cached in `vault`, so playing one again downloads nothing.
@@ -823,10 +832,25 @@ impl Playback {
             this.suggest_similar(false, cx);
         })
         .detach();
+        // A settings file edited while the app runs brings its crossfade with it: the engines
+        // keep the length they were built with until they are told otherwise, so a reloaded
+        // length has to reach them here rather than at the next start. A length the file held
+        // already changes nothing, so the reload this comes from costs no restart of its own.
+        cx.subscribe(&settings, |this, settings, _: &Reloaded, cx| {
+            let seconds = nearest_crossfade(settings.read(cx).crossfade());
+            let crossfade = Duration::from_secs(seconds.into());
+            if this.crossfade != crossfade {
+                this.crossfade = crossfade;
+                this.restart_outputs(cx);
+                cx.notify();
+            }
+        })
+        .detach();
 
         let level = settings.read(cx).volume();
         let normalisation = settings.read(cx).normalisation();
         let gapless = settings.read(cx).gapless();
+        let crossfade = settings.read(cx).crossfade();
         let transcode = settings.read(cx).transcode();
         let quality = settings.read(cx).quality();
         let keep_tracks = settings.read(cx).keep_tracks();
@@ -844,6 +868,7 @@ impl Playback {
             clock: LiveClock::new(),
             ticks: cx.new(|_| PositionTick),
             track: None,
+            grid: None,
             engine: None,
             local_engine: None,
             session,
@@ -854,6 +879,7 @@ impl Playback {
             sliding: None,
             normalisation,
             gapless,
+            crossfade: Duration::from_secs(crossfade.into()),
             transcode,
             quality,
             keep_tracks,
@@ -2266,14 +2292,30 @@ impl Playback {
     }
 
     /// Lines the next track up behind the current one once it is near its end, so a gapless
-    /// engine can join them. An engine that fetched it already only queues it here.
+    /// engine can join them. An engine that fetched it already only queues it here. The end it
+    /// counts down from is where the music stops when a measurement says so, since that is
+    /// where the crossfade belongs: a track closing in silence has to have its successor
+    /// queued a fade before its music ends, not before the silence the file runs on into. A
+    /// track nothing measured only has its own length to be counted from.
     fn preload_next(&mut self, position: Duration, cx: &Context<Self>) {
-        let Some(duration) = self.track.as_ref().map(|track| track.duration) else {
+        let Some(track) = self.track.as_ref() else {
             return;
         };
-        if duration.is_zero()
+        // Only the grid measured for this very track counts: one kept for the track it took
+        // over from would put the end of the wrong song in front of the queue.
+        let grid = self
+            .grid
+            .as_ref()
+            .filter(|(id, _)| track.id.as_ref() == Some(id))
+            .map(|(_, analysis)| analysis)
+            .filter(|analysis| analysis.music_end > 0.);
+        let end = match grid {
+            Some(grid) => Duration::from_secs_f32(grid.music_end).min(track.duration),
+            None => track.duration,
+        };
+        if end.is_zero()
             || self.state != PlaybackState::Playing
-            || duration.saturating_sub(position) > PRELOAD_BEFORE_END
+            || end.saturating_sub(position) > PRELOAD_BEFORE_END + self.crossfade
         {
             return;
         }
@@ -2294,6 +2336,7 @@ impl Playback {
                 .chain(queue.current())
                 .find(|track| track.playable)
                 .cloned(),
+            // only the first of them ever plays next, so only it is worth a copy
             _ => queue.upcoming().next().cloned(),
         };
         let Some(next) = next else {
@@ -3487,6 +3530,11 @@ impl Playback {
         self.gapless
     }
 
+    /// How long one track fades into the next, zero for a plain gapless join.
+    pub fn crossfade(&self) -> Duration {
+        self.crossfade
+    }
+
     pub fn transcode(&self) -> Transcode {
         self.transcode
     }
@@ -3638,6 +3686,36 @@ impl Playback {
         self.settings
             .update(cx, |settings, cx| settings.set_gapless(on, cx));
         self.retune(false, cx);
+    }
+
+    /// Sets how long one track fades into the next, in seconds. The length is held to one of
+    /// the choices first, so the engines are configured with exactly what settings saves and
+    /// the same preference does not play differently after a restart. Both engines restart,
+    /// so the current track reloads and the new length applies from there, local files
+    /// included.
+    pub fn set_crossfade(&mut self, seconds: u32, cx: &mut Context<Self>) {
+        let seconds = nearest_crossfade(seconds);
+        let crossfade = Duration::from_secs(seconds.into());
+        if self.crossfade == crossfade {
+            return;
+        }
+        self.crossfade = crossfade;
+        self.settings
+            .update(cx, |settings, cx| settings.set_crossfade(seconds, cx));
+        self.restart_outputs(cx);
+        cx.notify();
+    }
+
+    /// Switches the crossfade off, or back on at the length it was last left at, the way the
+    /// button on the player bar does without a trip through settings.
+    pub fn toggle_crossfade(&mut self, cx: &mut Context<Self>) {
+        match self.crossfade.is_zero() {
+            true => {
+                let seconds = self.settings.read(cx).crossfade_last();
+                self.set_crossfade(seconds, cx);
+            }
+            false => self.set_crossfade(0, cx),
+        }
     }
 
     /// Changes how a converting server is asked to send tracks. The current track reloads in the
@@ -3869,6 +3947,7 @@ impl Playback {
     fn config(&self) -> PlaybackConfig {
         PlaybackConfig {
             tuning: self.tuning(),
+            crossfade: self.crossfade,
             position_interval: POSITION_INTERVAL,
             gain: gain(self.level),
             equalizer: self.equalizer.clone(),
@@ -4021,6 +4100,7 @@ impl Playback {
             | BackendEvent::Length { .. }
             | BackendEvent::Downloaded { .. }
             | BackendEvent::Titled { .. }
+            | BackendEvent::Grid { .. }
             | BackendEvent::Loading { .. } => {}
             BackendEvent::Playing { .. }
             | BackendEvent::Paused { .. }
@@ -4119,6 +4199,9 @@ impl Playback {
             }
             BackendEvent::Downloaded { .. } => self.preload_upcoming(false, cx),
             BackendEvent::Titled { title, .. } => self.hear(title, cx),
+            // The engine only sends this for the track it plays, and only once it has the
+            // grid, so the track it lands on is the one it is kept for.
+            BackendEvent::Grid { id, analysis } => self.grid = Some((id, analysis)),
             BackendEvent::Length { duration, .. } => {
                 if let Some(track) = self.track.as_mut()
                     && !duration.is_zero()

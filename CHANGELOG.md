@@ -45,6 +45,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Use Sonora in Catalan by choosing Català under Settings → General → Language.
 - Use Sonora in Persian by choosing فارسی under Settings → General → Language.
 - Hold any menu button, drag onto an item and release to pick it in one gesture. Held, the account button lists every connected service and server to switch to.
+- A crossfade setting fades one song into the next, swapping the bass during the fade so the two kick drums never fight and, when both songs have a measured beat grid, stretching the incoming song's tempo to match the outgoing one's so their beats line up.
+- Songs stored on this computer have their tempo and beat grid measured once and cached, so a crossfade starts on a beat and the next song comes in on its downbeat.
+- A crossfade joins a song where its music starts when its opening is silence, and hands over where its music stops when its close is silence.
+- A Crossfade button on the player bar switches the fade on and off without opening Settings, coming back on at the length you last chose.
 - Albums that span more than one disc show a heading over each disc, and each disc counts its songs from 1.
 - Import playlist or folder turns a whole folder of your music, subfolders included, into a new local playlist, so a library sorted into folders can be played folder by folder.
 - Sort songs, albums, playlists and artists by the # column.
@@ -76,6 +80,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The stable and nightly Nix packages stay in sonora.cachix.org and download ready-built instead of compiling once the cache fills up.
 - Long group names in Settings wrap onto a second line instead of running into the setting beside them.
 - Seeking into the last seconds of a song no longer leaves the next one stuck silent.
+- Jumping to the middle of a song eases the sound in over a fraction of a second instead of cutting straight in.
 - Sorting a long playlist or album by a column no longer holds the app up for most of a second.
 - Apple Music playlists show how many songs they have instead of 0.
 - While Spotify plays through Soloist, skipping, picking a song, seeking and dragging the volume take effect on screen at once, and the Sessions menu no longer lists Soloist as a device.

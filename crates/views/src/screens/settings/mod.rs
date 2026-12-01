@@ -125,6 +125,7 @@ enum Slot {
     LyricsForLocal,
     Normalisation,
     Gapless,
+    Crossfade,
     SponsorBlock,
     KeepTracks,
     CacheSize,
@@ -1176,6 +1177,7 @@ impl SettingsView {
                 t!("settings-normalisation-detail"),
             ),
             Slot::Gapless => (t!("settings-gapless"), t!("settings-gapless-detail")),
+            Slot::Crossfade => (t!("settings-crossfade"), t!("settings-crossfade-detail")),
             Slot::SponsorBlock => (
                 t!("settings-sponsorblock"),
                 t!("settings-sponsorblock-detail"),
@@ -1393,6 +1395,7 @@ impl SettingsView {
             Slot::AdaptiveMenu => self.adaptive_menu_row(cx),
             Slot::Normalisation => self.playback_row(cx),
             Slot::Gapless => self.gapless_row(cx),
+            Slot::Crossfade => self.crossfade_row(cx),
             Slot::SponsorBlock => self.sponsorblock_row(cx),
             Slot::KeepTracks => self.keep_tracks_row(cx),
             Slot::CacheSize => self.cache_size_row(cx),

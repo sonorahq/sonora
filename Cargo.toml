@@ -17,6 +17,7 @@ aes = "0.9"
 ctr = "0.10"
 apple = { path = "crates/apple" }
 artwork = { path = "crates/artwork" }
+beat = { path = "crates/beat" }
 cli = { path = "crates/cli" }
 deezer = { path = "crates/deezer" }
 embed = { path = "crates/embed" }
@@ -244,6 +245,7 @@ pulseaudio = "0.3.2"
 # proposes, and several music folders per request (sonorahq/opensubsonic-rs, branch sonora).
 opensubsonic = { version = "0.7", default-features = false, features = ["rustls-no-provider"] }
 tokio = { version = "1.54", features = [
+    "fs",
     "rt-multi-thread",
     "net",
     "io-util",
