@@ -12,11 +12,11 @@ pub use self::equalizer::equalizer_profile_label;
 pub use self::themes::{ThemeFamily, ThemeOffer, ThemeVariant};
 pub(crate) use self::themes::{is_own_link, read_link as read_theme_link};
 
-use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result};
@@ -976,24 +976,30 @@ impl Default for StateValues {
 
 /// The `runtime` row of the `app_state` table: one JSON blob, replaced whole on every save.
 /// Every call goes through one kept connection, because playback saves every few seconds and
-/// opening the database again parses its whole schema each time.
+/// opening the database again parses its whole schema each time. A save is staged on the UI
+/// thread and written by [`StateStore::write_staged`] from any thread, and only the newest staged
+/// value is ever written.
 struct StateStore {
     database: Database,
-    connection: RefCell<Option<rusqlite::Connection>>,
+    /// Held for the whole of a write, so two writers never interleave.
+    connection: Mutex<Option<rusqlite::Connection>>,
+    /// The newest encoded state that no writer has taken yet.
+    staged: Mutex<Option<String>>,
 }
 
 impl StateStore {
     fn new(database: Database) -> Self {
         Self {
             database,
-            connection: RefCell::new(None),
+            connection: Mutex::new(None),
+            staged: Mutex::new(None),
         }
     }
 
     /// Runs `work` on the kept connection, opening one when there is none. A failure drops the
     /// connection, so the next call starts from a fresh one.
     fn with<T>(&self, work: impl FnOnce(&rusqlite::Connection) -> Result<T>) -> Result<T> {
-        let mut kept = self.connection.borrow_mut();
+        let mut kept = lock(&self.connection);
         let connection = match kept.take() {
             Some(connection) => connection,
             None => self.database.open()?,
@@ -1021,18 +1027,39 @@ impl StateStore {
             .transpose()
     }
 
-    fn save(&self, state: &StateValues) -> Result<()> {
+    /// Encodes `state` as the next value to write, replacing one no writer has taken yet.
+    fn stage(&self, state: &StateValues) -> Result<()> {
         let encoded = serde_json::to_string(state).context("cannot encode app state")?;
-        self.with(|connection| {
-            connection
-                .execute(
-                    "INSERT INTO app_state (key, value) VALUES ('runtime', ?)
-                     ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                    params![encoded],
-                )
-                .context("cannot save app state")
-        })?;
+        *lock(&self.staged) = Some(encoded);
         Ok(())
+    }
+
+    /// Writes the staged value, if any is left. It blocks on disk, and on a write already under
+    /// way, so the UI thread calls it only on quit. The value is taken while the connection is
+    /// held, so an older value can never land after a newer one. A failed write keeps its value
+    /// staged unless a newer one arrived meanwhile.
+    fn write_staged(&self) -> Result<()> {
+        self.with(|connection| {
+            let Some(encoded) = lock(&self.staged).take() else {
+                return Ok(());
+            };
+            let written = connection.execute(
+                "INSERT INTO app_state (key, value) VALUES ('runtime', ?)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![encoded],
+            );
+            if written.is_err() {
+                lock(&self.staged).get_or_insert(encoded);
+            }
+            written.context("cannot save app state")?;
+            Ok(())
+        })
+    }
+
+    #[cfg(test)]
+    fn save(&self, state: &StateValues) -> Result<()> {
+        self.stage(state)?;
+        self.write_staged()
     }
 }
 
@@ -1095,9 +1122,11 @@ pub struct AppSettings {
     themes: Vec<ThemeVariant>,
     /// The bundled themes and `themes`, grouped the way the Appearance page lists them.
     families: Vec<ThemeFamily>,
-    store: StateStore,
+    store: Arc<StateStore>,
     save: Option<Task<()>>,
     save_state: Option<Task<()>>,
+    /// Set from a runtime state change until the debounce stages it for writing.
+    state_changed: bool,
     watch: Option<Subscription>,
     writable: bool,
     /// What `settings.json` held when it was last read or written, so the watcher can tell our
@@ -1182,9 +1211,10 @@ impl AppSettings {
             path,
             themes,
             families,
-            store,
+            store: Arc::new(store),
             save: None,
             save_state: None,
+            state_changed: false,
             watch: None,
             writable,
             disk,
@@ -2822,7 +2852,8 @@ impl AppSettings {
             return;
         }
         self.state.window = Some(frame);
-        self.schedule_state_save(cx);
+        // Nothing draws the stored frame, so a move or resize wakes no observer.
+        self.save_state_quietly(cx);
     }
 
     /// Wakes observers and debounces a `settings.json` write.
@@ -2857,18 +2888,50 @@ impl AppSettings {
         self.save_state_quietly(cx);
     }
 
-    /// Debounces a `state.sqlite` write without waking settings observers.
+    /// Debounces a `state.sqlite` write without waking settings observers. The state is encoded
+    /// on the UI thread and written on a background one.
     fn save_state_quietly(&mut self, cx: &mut Context<Self>) {
+        self.state_changed = true;
         self.save_state = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SAVE_DELAY).await;
-            this.update(cx, |this, _| this.save_state_now()).ok();
+            let Ok(store) = this.update(cx, |this, _| this.stage_state()) else {
+                return;
+            };
+            // Should a newer save drop this task before the write runs, the value stays staged
+            // and that save writes it.
+            let written = cx
+                .background_executor()
+                .spawn(async move { store.write_staged() })
+                .await;
+            if let Err(error) = written {
+                log::error!("settings: cannot save app state: {error:#}");
+            }
         }));
     }
 
-    fn save_state_now(&self) {
-        if let Err(error) = self.store.save(&self.state) {
+    /// Stages the current runtime state for the next write and hands back the store to write it.
+    fn stage_state(&mut self) -> Arc<StateStore> {
+        self.state_changed = false;
+        if let Err(error) = self.store.stage(&self.state) {
             log::error!("settings: cannot save app state: {error:#}");
         }
+        self.store.clone()
+    }
+
+    /// Writes any runtime state not yet on disk before the app exits, waiting for a write
+    /// already under way.
+    pub fn save_state_on_quit(&mut self, cx: &mut Context<Self>) {
+        cx.on_app_quit(|this, _| {
+            this.save_state = None;
+            if this.state_changed {
+                this.stage_state();
+            }
+            if let Err(error) = this.store.write_staged() {
+                log::error!("settings: cannot save app state on quit: {error:#}");
+            }
+            std::future::ready(())
+        })
+        .detach();
     }
 
     /// Tells the user that `settings.json` could not be written, once per run of failed saves.
@@ -3417,6 +3480,12 @@ fn write_settings(path: &Path, bytes: &[u8]) -> Result<()> {
         log::debug!("settings: cannot sync {}: {error}", parent.display());
     }
     Ok(())
+}
+
+/// Locks `mutex` even after a panic elsewhere poisoned it, since neither the kept connection nor
+/// the staged text is ever left half changed.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn settings_path() -> PathBuf {

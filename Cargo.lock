@@ -7534,6 +7534,7 @@ version = "0.51.1"
 dependencies = [
  "anyhow",
  "dirs 7.0.0",
+ "log",
  "rusqlite",
 ]
 
