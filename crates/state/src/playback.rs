@@ -64,7 +64,8 @@ use serde::{Deserialize, Serialize};
 use crate::devices::collection_of;
 use crate::{
     AppSettings, CROSSFADE_MAX_MILLISECONDS, Devices, Elsewhere, Equalizer, Io, Network, Outcome,
-    QueueKind, QueuePosition, Session, SessionEvent, SessionState, Sonora, Target, Toast, Toasts,
+    QueueKind, QueuePosition, Reloaded, Session, SessionEvent, SessionState, Sonora, Target, Toast,
+    Toasts,
 };
 
 const POSITION_INTERVAL: Duration = Duration::from_millis(500);
@@ -802,6 +803,13 @@ impl Playback {
         cx.observe(&queue, |this, _, cx| {
             this.continue_station(cx);
             this.suggest_similar(false, cx);
+        })
+        .detach();
+        cx.subscribe(&settings, |this, settings, _: &Reloaded, cx| {
+            let milliseconds = settings.read(cx).crossfade_milliseconds();
+            if this.crossfade_milliseconds != milliseconds {
+                this.apply_crossfade(milliseconds, cx);
+            }
         })
         .detach();
 
@@ -1564,6 +1572,8 @@ impl Playback {
             return;
         }
         self.queue.update(cx, |queue, cx| queue.clear_upcoming(cx));
+        // a crossfade lines the next track up early, so the engine may hold a removed one
+        self.unline();
     }
 
     /// Puts tracks into the queue at `placement` without a word, or starts playing them when
@@ -2212,7 +2222,10 @@ impl Playback {
             _ => queue.upcoming().next().cloned(),
         };
         let Some(next) = next else {
-            self.preloaded = None;
+            // the engine may still hold a track that has since left the queue
+            if self.preloaded.is_some() {
+                self.unline();
+            }
             return;
         };
 
@@ -3283,10 +3296,15 @@ impl Playback {
         if self.crossfade_milliseconds == milliseconds {
             return;
         }
-        self.crossfade_milliseconds = milliseconds;
         self.settings.update(cx, |settings, cx| {
             settings.set_crossfade_milliseconds(milliseconds, cx)
         });
+        self.apply_crossfade(milliseconds, cx);
+    }
+
+    /// Hands a crossfade length to both engines without writing it to settings.
+    fn apply_crossfade(&mut self, milliseconds: u64, cx: &mut Context<Self>) {
+        self.crossfade_milliseconds = milliseconds;
         for engine in [&self.engine, &self.local_engine].into_iter().flatten() {
             engine.set_crossfade(Duration::from_millis(milliseconds));
         }

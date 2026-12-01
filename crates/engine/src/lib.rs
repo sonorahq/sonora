@@ -1460,7 +1460,11 @@ fn audio_loop<F: Fetch>(
                     cue.arm();
                 }
                 Job::Gain(level) => paced.set_volume(level),
-                Job::Crossfade(duration) => crossfade = duration,
+                Job::Crossfade(duration) => {
+                    crossfade = duration;
+                    // a track too short for the old length may fit the new one
+                    unmixable = None;
+                }
             }
             continue;
         }
