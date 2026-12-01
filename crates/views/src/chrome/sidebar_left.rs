@@ -653,6 +653,9 @@ impl SidebarLeft {
         let origin = Origin::from(&pin);
         let playing = self.playback.read(cx).engaged(&origin, cx);
         let warmed = origin.clone();
+        let mixed_id = pin.id.clone();
+        let mixed_playlist = pin.id.starts_with("sonora-mixed-");
+        let mixed_library = Sonora::global(cx).library.clone();
 
         let key = format!("{}-{}", pin.kind.key(), pin.id);
         let card = Card::new(SharedString::from(format!("pinned-{key}")), pin.label())
@@ -665,8 +668,26 @@ impl SidebarLeft {
             .play(
                 playing,
                 cx.listener(move |this, _, _, cx| {
-                    this.playback
-                        .update(cx, |playback, cx| playback.toggle_origin(&origin, cx));
+                    this.playback.update(cx, |playback, cx| {
+                    if mixed_playlist {
+                        if playing {
+                            playback.toggle_play(cx);
+                        } else {
+                            let tracks = mixed_library.read(cx)
+                                .mixed_playlist_entries(&mixed_id)
+                                .unwrap_or_default()
+                                .into_iter()
+                                .map(|entry| entry.track)
+                                .filter(|track| track.playable)
+                                .collect::<Vec<_>>();
+                            if !tracks.is_empty() {
+                                playback.start_any(tracks, Some(origin.clone()), cx);
+                            }
+                        }
+                    } else {
+                        playback.toggle_origin(&origin, cx);
+                    }
+                });
                 }),
             )
             .warm({

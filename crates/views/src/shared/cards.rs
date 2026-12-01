@@ -85,6 +85,35 @@ pub(crate) fn playlist_card(
     playback: &Entity<Playback>,
     cx: &App,
 ) -> Card {
+    if playlist.id.starts_with("sonora-mixed-") {
+        let pin = playlist.pin();
+        let opened = SharedString::from(playlist.id.clone());
+        let library = Sonora::global(cx).library.clone();
+        let mixed_id = playlist.id.clone();
+        let origin = Origin::playlist(mixed_id.clone()).named(playlist.name.clone());
+        let playing = playback.read(cx).engaged(&origin, cx);
+        let play = playback.clone();
+        return Card::new(id, SharedString::from(playlist.name.clone()))
+            .aria_description(SharedString::from(playlist.owner.clone()))
+            .cover(playlist.cover.clone())
+            .weight(FontWeight::SEMIBOLD)
+            .underline()
+            .meta(t!("count-songs", count = playlist.track_count))
+            .play(playing, move |_, _, cx| {
+                if play.read(cx).playing_from(&origin, cx).is_some() {
+                    play.update(cx, |playback, cx| playback.toggle_play(cx));
+                } else {
+                    let tracks = library.read(cx).mixed_playlist_entries(&mixed_id)
+                        .unwrap_or_default().into_iter().map(|entry| entry.track).collect::<Vec<_>>();
+                    if !tracks.is_empty() {
+                        play.update(cx, |playback, cx| playback.start_any(tracks, Some(origin.clone()), cx));
+                    }
+                }
+            })
+            .press(move |_, _, cx| navigate(Destination::Playlist(opened.clone()), cx))
+            .menu(CardMenu::opener(Item::Playlist(playlist.clone()), playback.clone()))
+            .when_some(pin, Pinnable::pin);
+    }
     let origin = Origin::playlist(playlist.id.clone()).named(playlist.name.clone());
     let playing = playback.read(cx).engaged(&origin, cx);
     let pin = playlist.pin();

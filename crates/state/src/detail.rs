@@ -10,8 +10,8 @@ use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
 
 use crate::{
-    Io, Library, LibraryEvent, Network, Outcome, Session, SessionEvent, SessionState, Shelf,
-    Sonora, Toasts, join, mosaic,
+    Io, Library, LibraryEvent, Network, Origin, Outcome, Session, SessionEvent, SessionState, Shelf,
+    MixedPlaylistEntry, Sonora, Toasts, join, mosaic,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -92,6 +92,8 @@ pub struct Detail {
     kind: Option<Collection>,
     album: Option<Album>,
     playlist: Option<Playlist>,
+    /// Local entries for Sonora-owned mixed playlists, preserving duplicate tracks by entry ID.
+    mixed_entries: Option<Vec<MixedPlaylistEntry>>,
     tracks: Vec<Track>,
     continuation: Option<String>,
     playlist_revision: Option<Vec<u8>>,
@@ -232,6 +234,52 @@ impl Detail {
             let Some(id) = this.id.clone() else {
                 return;
             };
+            if this.is_mixed_playlist() {
+                let mixed = library.read(cx).mixed_playlists().unwrap_or_default()
+                    .into_iter().find(|mixed| mixed.id == id);
+                let Some(mixed) = mixed else {
+                    return;
+                };
+                let entries = match library.read(cx).mixed_playlist_entries(&id) {
+                    Ok(entries) => entries,
+                    Err(error) => {
+                        log::warn!("detail: cannot read mixed playlist entries for {id}: {error:#}");
+                        return;
+                    }
+                };
+                let entries_changed = this.mixed_entries.as_ref() != Some(&entries);
+                // Reconcile additions, removals, and reordering in the active queue.
+                // Do not sync the initial load: the queue was already initialized by playback.
+                if entries_changed && this.mixed_entries.is_some() {
+                    let tracks = entries.iter().map(|entry| entry.track.clone()).collect();
+                    let origin = Origin::playlist(id.clone());
+                    let playback = Sonora::global(cx).playback.clone();
+                    playback.update(cx, |playback, cx| playback.sync_mixed_playlist(tracks, origin, cx));
+                }
+                let metadata_changed = this.playlist.as_ref().is_some_and(|playlist| {
+                    playlist.name != mixed.name
+                        || playlist.cover != mixed.cover
+                        || playlist.modified_at != Some(mixed.modified_at)
+                        || playlist.track_count != entries.len() as u32
+                });
+                if entries_changed || metadata_changed {
+                    if entries_changed {
+                        this.tracks = entries.iter()
+                            .filter(|entry| !entry.track.id.as_deref().is_some_and(|id| library.read(cx).local_track_hidden(id)))
+                            .map(|entry| entry.track.clone()).collect();
+                        this.mixed_entries = Some(entries.clone());
+                    }
+                    if let Some(playlist) = this.playlist.as_mut() {
+                        playlist.name = mixed.name;
+                        playlist.track_count = entries.len() as u32;
+                        playlist.modified_at = Some(mixed.modified_at);
+                        playlist.cover = mixed.cover;
+                        this.header = Some(playlist_header(playlist));
+                    }
+                    cx.notify();
+                }
+                return;
+            }
             let Some(mut playlist) = library.read(cx).playlist(&id).cloned() else {
                 return;
             };
@@ -253,6 +301,7 @@ impl Detail {
             kind: None,
             album: None,
             playlist: None,
+            mixed_entries: None,
             tracks: Vec::new(),
             continuation: None,
             playlist_revision: None,
@@ -297,6 +346,10 @@ impl Detail {
         self.playlist.as_ref()
     }
 
+    pub fn is_mixed_playlist(&self) -> bool {
+        self.mixed_entries.is_some()
+    }
+
     pub fn tracks(&self) -> &[Track] {
         &self.tracks
     }
@@ -332,7 +385,7 @@ impl Detail {
     /// Whether all playlist rows are available for edits that rely on the full list.
     pub fn playlist_tracks_complete(&self) -> bool {
         self.kind == Some(Collection::Playlist)
-            && self.loaded
+            && (self.is_mixed_playlist() || self.loaded)
             && !self.loading
             && !self.loading_more
             && self.continuation.is_none()
@@ -394,6 +447,9 @@ impl Detail {
 
     /// Whether the page's rows can be moved into a new order.
     pub fn reorder(&self, cx: &App) -> Reorder {
+        if self.is_mixed_playlist() {
+            return if self.playlist_tracks_complete() { Reorder::On } else { Reorder::Off };
+        }
         let Some(id) = self.id.as_deref() else {
             return Reorder::Off;
         };
@@ -419,6 +475,56 @@ impl Detail {
         let Some(playlist_id) = self.id.clone() else {
             return false;
         };
+        if let Some(entries) = self.mixed_entries.as_mut() {
+            // Hidden tracks stay in the stored playlist, but drag indices refer only to
+            // visible rows. Reorder the visible entry occurrences and put them back into
+            // their visible slots, preserving hidden rows and duplicate entry identities.
+            let mut entry_ids: Vec<String> = entries.iter().map(|entry| entry.entry_id.clone()).collect();
+            let hidden = self.library.read(cx);
+            let visible_ids: Vec<String> = entries.iter()
+                .filter(|entry| !entry.track.id.as_deref().is_some_and(|id| hidden.local_track_hidden(id)))
+                .map(|entry| entry.entry_id.clone())
+                .collect();
+            if from >= visible_ids.len() || to >= visible_ids.len() || from == to {
+                return false;
+            }
+            let visible_set: HashSet<String> = visible_ids.iter().cloned().collect();
+            let mut moved_visible = visible_ids;
+            music::order::move_item(&mut moved_visible, from, to);
+            let mut moved_iter = moved_visible.into_iter();
+            for entry_id in &mut entry_ids {
+                if visible_set.contains(entry_id) {
+                    *entry_id = moved_iter.next().expect("visible entry count preserved");
+                }
+            }
+            // The hidden-track lookup borrow ends here before we write the reordered entries.
+            let reordered: Vec<MixedPlaylistEntry> = entry_ids.iter().filter_map(|id| {
+                entries.iter().find(|entry| &entry.entry_id == id).cloned()
+            }).collect();
+            if reordered.len() != entries.len() {
+                return false;
+            }
+            let write = self.library.update(cx, |library, cx| {
+                let result = library.reorder_mixed_playlist(&playlist_id, &entry_ids);
+                cx.notify();
+                result
+            });
+            match write {
+                Ok(()) => {}
+                Err(error) => {
+                    self.error = Some(format!("Unable to reorder mixed playlist: {error:#}"));
+                    log::warn!("detail: mixed playlist reorder failed for {playlist_id}: {error:#}");
+                    cx.notify();
+                    return false;
+                }
+            }
+            *entries = reordered;
+            self.tracks = entries.iter()
+                .filter(|entry| !entry.track.id.as_deref().is_some_and(|id| self.library.read(cx).local_track_hidden(id)))
+                .map(|entry| entry.track.clone()).collect();
+            cx.notify();
+            return true;
+        }
         let Some(seen) = self
             .tracks
             .iter()
@@ -448,6 +554,51 @@ impl Detail {
             log::warn!("detail: cannot remove a track without a playlist");
             return;
         };
+        if let Some(entries) = self.mixed_entries.as_mut() {
+            let ids: HashSet<String> = track_ids.into_iter().collect();
+            let remove: Vec<String> = entries.iter()
+                .filter(|entry| entry.track.id.as_ref().is_some_and(|id| ids.contains(id)))
+                .map(|entry| entry.entry_id.clone())
+                .collect();
+            let removal = self.library.update(cx, |library, cx| {
+                let mut failed = Vec::new();
+                for entry_id in &remove {
+                    if let Err(error) = library.remove_mixed_playlist_entry(&playlist_id, entry_id) {
+                        log::warn!("detail: failed to remove mixed playlist entry {entry_id}: {error:#}");
+                        failed.push((entry_id.clone(), error.to_string()));
+                    }
+                }
+                cx.notify();
+                failed
+            });
+            let failed = removal;
+            let failed_ids: HashSet<String> = failed.iter().map(|(entry_id, _)| entry_id.clone()).collect();
+            let succeeded: HashSet<String> = remove.iter().filter(|entry_id| !failed_ids.contains(*entry_id)).cloned().collect();
+            let removed_track_ids: Vec<String> = entries.iter()
+                .filter(|entry| succeeded.contains(&entry.entry_id))
+                .filter_map(|entry| entry.track.id.clone())
+                .collect();
+            let origin = Origin::playlist(playlist_id.clone());
+            let playback = Sonora::global(cx).playback.clone();
+            if !removed_track_ids.is_empty()
+                && playback.read(cx).playing_from(&origin, cx).is_some()
+            {
+                playback.update(cx, |playback, cx| playback.remove_from_queue(&removed_track_ids, cx));
+            }
+            entries.retain(|entry| !succeeded.contains(&entry.entry_id));
+            if !failed.is_empty() {
+                self.error = Some(format!("Could not remove {} mixed playlist entr{}: {}", failed.len(), if failed.len() == 1 { "y" } else { "ies" }, failed[0].1));
+            }
+            self.tracks = entries.iter()
+                .filter(|entry| !entry.track.id.as_deref().is_some_and(|id| self.library.read(cx).local_track_hidden(id)))
+                .map(|entry| entry.track.clone()).collect();
+            if let Some(playlist) = self.playlist.as_mut() {
+                playlist.track_count = self.tracks.len() as u32;
+                self.header = Some(playlist_header(playlist));
+            }
+            cx.notify();
+            return;
+        }
         if self
             .playlist
             .as_ref()
@@ -488,6 +639,10 @@ impl Detail {
         let (Some(kind), Some(id)) = (self.kind, self.id.clone()) else {
             return;
         };
+        if self.is_mixed_playlist() {
+            self.refresh(cx);
+            return;
+        }
         if kind == Collection::Playlist && self.loaded && self.error.is_some() {
             self.load(kind, id, true, cx);
             return;
@@ -504,6 +659,14 @@ impl Detail {
         let (Some(kind), Some(id)) = (self.kind, self.id.clone()) else {
             return;
         };
+        if self.is_mixed_playlist() {
+            // Mixed playlists are local snapshots. Re-read the saved definition and entries
+            // directly so the detail observer rebuilds the header, duration, and track rows.
+            self.clear();
+            self.open_playlist(&id, cx);
+            cx.notify();
+            return;
+        }
         self.clear();
         self.id = Some(id.clone());
         self.kind = Some(kind);
@@ -520,6 +683,66 @@ impl Detail {
     }
 
     pub fn open_playlist(&mut self, id: &str, cx: &mut Context<Self>) {
+        if id.starts_with("sonora-mixed-") {
+            if self.shows(Collection::Playlist, id) {
+                return;
+            }
+            self.clear();
+            self.id = Some(id.to_owned());
+            self.kind = Some(Collection::Playlist);
+            let mixed = match self.library.read(cx).mixed_playlists() {
+                Ok(playlists) => playlists,
+                Err(error) => {
+                    self.error = Some(format!("Unable to read mixed playlists: {error:#}"));
+                    cx.notify();
+                    return;
+                }
+            };
+            let Some(mixed) = mixed.into_iter().find(|playlist| playlist.id == id) else {
+                self.error = Some("Mixed playlist not found".to_owned());
+                cx.notify();
+                return;
+            };
+            let entries = match self.library.read(cx).mixed_playlist_entries(id) {
+                Ok(entries) => entries,
+                Err(error) => {
+                    self.error = Some(format!("Unable to read mixed playlist entries: {error:#}"));
+                    cx.notify();
+                    return;
+                }
+            };
+            let profile = match self.session.read(cx).state() {
+                SessionState::SignedIn(profile) => Some(profile),
+                _ => None,
+            };
+            let playlist = Playlist {
+                id: mixed.id.clone(),
+                name: mixed.name,
+                owner: profile.as_ref().map(|profile| profile.display_name.clone()).unwrap_or_default(),
+                owner_id: profile.as_ref().map(|profile| profile.id.clone()).unwrap_or_default(),
+                owned: true,
+                collaborative: false,
+                blend: false,
+                public: false,
+                cover: mixed.cover,
+                track_count: entries.len() as u32,
+                modified_at: Some(mixed.modified_at),
+                read_only: false,
+                revision: None,
+            };
+            self.header = Some(playlist_header(&playlist));
+            self.playlist = Some(playlist);
+            self.tracks = entries.iter()
+                .filter(|entry| !entry.track.id.as_deref().is_some_and(|id| self.library.read(cx).local_track_hidden(id)))
+                .map(|entry| entry.track.clone()).collect();
+            self.mixed_entries = Some(entries);
+            self.loaded = true;
+            self.loading = false;
+            self.loading_more = false;
+            self.continuation = None;
+            cx.notify();
+            return;
+        }
         let mut known = self.library.read(cx).playlist(id).cloned();
         let header = known.as_ref().map(playlist_header);
         if !self.open(Collection::Playlist, id, header, cx) {
@@ -537,6 +760,7 @@ impl Detail {
             self.header = Some(playlist_header(known));
         }
         self.playlist = known.or_else(|| self.playlist.take());
+        self.mixed_entries = None;
     }
 
     fn open(
@@ -798,6 +1022,7 @@ impl Detail {
         self.kind = None;
         self.album = None;
         self.playlist = None;
+        self.mixed_entries = None;
         self.tracks.clear();
         self.continuation = None;
         self.playlist_revision = None;
