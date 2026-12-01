@@ -327,6 +327,7 @@ fn open_window(cx: &mut App) {
         playback,
         potoken: _,
         queue,
+        releases: _,
         requirements: _,
         scan: _,
         scrobbling: _,

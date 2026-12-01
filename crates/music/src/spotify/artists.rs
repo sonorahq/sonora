@@ -4,7 +4,7 @@ use anyhow::{Context as _, Result};
 use librespot_core::{Session, SpotifyUri};
 use librespot_protocol::extended_metadata::{BatchedEntityRequest, EntityRequest, ExtensionQuery};
 use librespot_protocol::extension_kind::ExtensionKind;
-use librespot_protocol::metadata::{Artist as ArtistMessage, Image};
+use librespot_protocol::metadata::{AlbumGroup, Artist as ArtistMessage, Image};
 use protobuf::{EnumOrUnknown, Message as _};
 
 use crate::spotify::collection2::SavedItem;
@@ -207,13 +207,30 @@ pub(crate) async fn discography(session: &Session, artist_id: &str) -> Result<Ve
     releases(session, &message).await
 }
 
+/// Every release of an artist and what they appear on, without the popular tracks an artist
+/// page mines from them, for the new-releases feed.
+pub(crate) async fn releases_of(session: &Session, artist_id: &str) -> Result<ArtistCatalogue> {
+    let message = metadata(session, artist_id).await?;
+    let albums = releases(session, &message).await?;
+    let appears_on = listed(session, &group_uris(message.appears_on_group.iter())).await?;
+    Ok(ArtistCatalogue {
+        albums,
+        top_tracks: Vec::new(),
+        appears_on,
+    })
+}
+
 async fn releases(session: &Session, artist: &ArtistMessage) -> Result<Vec<Album>> {
-    let uris = release_uris(artist);
+    listed(session, &release_uris(artist)).await
+}
+
+/// The albums behind `uris`, newest first.
+async fn listed(session: &Session, uris: &[String]) -> Result<Vec<Album>> {
     if uris.is_empty() {
         return Ok(Vec::new());
     }
 
-    let known = albums::metadata(session, &uris).await?;
+    let known = albums::metadata(session, uris).await?;
     Ok(newest_first(
         uris.iter().filter_map(|uri| known.get(uri).cloned()),
     ))
@@ -425,13 +442,20 @@ fn top_track_uris(artist: &ArtistMessage, country: &str) -> Vec<String> {
 }
 
 fn release_uris(artist: &ArtistMessage) -> Vec<String> {
+    group_uris(
+        artist
+            .album_group
+            .iter()
+            .chain(artist.single_group.iter())
+            .chain(artist.compilation_group.iter()),
+    )
+}
+
+/// The album uris of `groups`, each once, in the order the groups list them.
+fn group_uris<'a>(groups: impl Iterator<Item = &'a AlbumGroup>) -> Vec<String> {
     let mut seen = HashSet::new();
 
-    artist
-        .album_group
-        .iter()
-        .chain(artist.single_group.iter())
-        .chain(artist.compilation_group.iter())
+    groups
         .flat_map(|group| group.album.iter())
         .filter_map(|album| collection::base62(album.gid()))
         .filter(|id| seen.insert(id.clone()))

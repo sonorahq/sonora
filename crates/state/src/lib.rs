@@ -25,6 +25,7 @@ mod playback;
 mod potoken;
 mod profile;
 mod queue;
+mod releases;
 mod remote;
 mod requirements;
 mod scan;
@@ -76,6 +77,9 @@ pub use profile::Profile;
 pub use queue::{
     Queue, QueueKind, QueuePlacement, QueuePosition, QueueSections, QueueSlot, QueueView, Resume,
     Stub,
+};
+pub use releases::{
+    NewRelease, ReleaseDay, ReleaseKind, Releases, ReleasesState, days as release_days,
 };
 pub use remote::{Remote, attach as attach_remote};
 pub use requirements::{Requirement, Requirements};
@@ -240,6 +244,8 @@ pub struct Sonora {
     /// that it keeps ticking.
     pub potoken: Entity<potoken::PoToken>,
     pub queue: Entity<Queue>,
+    /// The new releases of the followed artists.
+    pub releases: Entity<Releases>,
     pub requirements: Entity<Requirements>,
     pub scan: Entity<Scan>,
     pub scrobbling: Entity<Scrobbling>,
@@ -336,6 +342,7 @@ pub fn init(
             cx,
         )
     });
+    let releases = cx.new(|cx| Releases::new(session.clone(), io.clone(), cx));
     let scan = cx.new(|cx| Scan::new(session.clone(), cx));
     let scrobbling = cx.new(|cx| {
         Scrobbling::new(
@@ -439,6 +446,7 @@ pub fn init(
         playback,
         potoken,
         queue,
+        releases,
         requirements,
         scan,
         scrobbling,

@@ -32,16 +32,18 @@ pub enum NavEntry {
     Search,
     Library,
     History,
+    Releases,
     Local,
     Pins,
 }
 
 impl NavEntry {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Home,
         Self::Search,
         Self::Library,
         Self::History,
+        Self::Releases,
         Self::Local,
         Self::Pins,
     ];
@@ -52,6 +54,7 @@ impl NavEntry {
             Self::Search => "search",
             Self::Library => "library",
             Self::History => "history",
+            Self::Releases => "releases",
             Self::Local => "local",
             Self::Pins => "sidebar-pins",
         }
@@ -63,6 +66,7 @@ impl NavEntry {
             Self::Search => "nav-search",
             Self::Library => "nav-library",
             Self::History => "nav-history",
+            Self::Releases => "nav-releases",
             Self::Local => "nav-local",
             Self::Pins => "nav-pinned",
         }
@@ -354,6 +358,8 @@ impl SettingsTab {
 pub enum Destination {
     Home,
     History,
+    /// The new releases of the followed artists, day by day.
+    Releases,
     Library(LibraryTab),
     Local(LibraryTab),
     Album(SharedString),

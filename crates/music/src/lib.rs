@@ -150,6 +150,23 @@ pub trait MusicApi: Send + Sync {
         Ok(ArtistCatalogue::default())
     }
 
+    /// Every release of an artist for the new-releases feed: their own albums, singles and
+    /// compilations in `albums`, and what they guest on in `appears_on`. `top_tracks` stays
+    /// empty. The default reads the artist page's catalogue, falling back to the overview's
+    /// albums, so a provider overrides it only when that page costs more than the releases.
+    async fn artist_releases(&self, artist_id: &str) -> Result<ArtistCatalogue> {
+        let catalogue = self.artist_catalogue(artist_id, &[]).await?;
+        let albums = match catalogue.albums.is_empty() {
+            true => self.artist(artist_id).await?.albums,
+            false => catalogue.albums,
+        };
+        Ok(ArtistCatalogue {
+            albums,
+            top_tracks: Vec::new(),
+            appears_on: catalogue.appears_on,
+        })
+    }
+
     /// The artist's songs for playback, with popular tracks first when available.
     /// Providers extend the overview's tracks with their ranked catalogue or release order.
     async fn artist_tracks(&self, artist_id: &str) -> Result<Vec<Track>> {
