@@ -26,7 +26,7 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::Result;
 use async_trait::async_trait;
-use jiff::fmt::temporal::DateTimeParser;
+use jiff::{civil::Date, fmt::temporal::DateTimeParser};
 
 pub use calendar::ReleaseDate;
 pub use models::SearchPart;
@@ -183,21 +183,14 @@ pub trait MusicApi: Send + Sync {
         self.artist_catalogue(id, known).await
     }
 
-    /// Every release of an artist for the new-releases feed: their own albums, singles and
-    /// compilations in `albums`, and what they guest on in `appears_on`. `top_tracks` stays
-    /// empty. The default reads the artist page's catalogue, falling back to the overview's
-    /// albums, so a provider overrides it only when that page costs more than the releases.
-    async fn artist_releases(&self, artist_id: &str) -> Result<ArtistCatalogue> {
-        let catalogue = self.artist_catalogue(artist_id, &[]).await?;
-        let albums = match catalogue.albums.is_empty() {
-            true => self.artist(artist_id).await?.albums,
-            false => catalogue.albums,
-        };
-        Ok(ArtistCatalogue {
-            albums,
-            top_tracks: Vec::new(),
-            appears_on: catalogue.appears_on,
-        })
+    /// Releases from `since` onwards for the feed, with a flag when older releases were left
+    /// unread. A provider with an unbounded catalogue may return the whole thing for reuse.
+    async fn artist_releases(
+        &self,
+        _artist_id: &str,
+        _since: Date,
+    ) -> Result<(ArtistCatalogue, bool)> {
+        anyhow::bail!("new releases are not supported")
     }
 
     /// The artist's songs for playback, with popular tracks first when available.
@@ -1080,6 +1073,8 @@ pub enum Catalog {
 pub struct Capabilities {
     /// The listener can follow and unfollow an artist.
     pub follow_artists: bool,
+    /// The provider can list new releases from the listener's followed artists.
+    pub new_releases: bool,
     /// A track can seed a station, which is what fills the queue behind it.
     pub radio: bool,
     /// The collections the provider builds a radio from itself, through
@@ -1137,6 +1132,7 @@ impl Capabilities {
     /// provider to turn on.
     pub const ALL: Self = Self {
         follow_artists: true,
+        new_releases: false,
         radio: true,
         collection_radio: &[],
         playcounts: true,
@@ -1158,6 +1154,7 @@ impl Capabilities {
     /// Nothing beyond listing and playing.
     pub const NONE: Self = Self {
         follow_artists: false,
+        new_releases: false,
         radio: false,
         collection_radio: &[],
         playcounts: false,

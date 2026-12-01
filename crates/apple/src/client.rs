@@ -837,14 +837,16 @@ impl AppleClient {
     /// Keeps the library resources of one kind the listener has favorited, out of `items`
     /// paired with their library ids.
     ///
-    /// Apple keeps a favorite as a personal rating of 1 on the library resource and never
-    /// inlines it into a listing, so it is a second request over the listing's ids, asked
-    /// `batch` at a time: `/me/library?ids[library-albums]=…&fields[library-albums]=personalRating`,
-    /// which is how the web player draws its stars. Only the rated resources come back. At most
-    /// [`FAN`] batches are in flight at once, so a huge library does not fire them all together.
+    /// Ask for favorite status over the listing's ids, `batch` at a time. Apple can report
+    /// `inFavorites` for artists and reports a personal rating of 1 on older responses. At
+    /// most [`FAN`] batches are in flight at once.
     async fn rated<T>(&self, kind: &str, batch: usize, items: Vec<(String, T)>) -> Result<Vec<T>> {
         let key = format!("ids[library-{kind}]");
         let field = format!("fields[library-{kind}]");
+        let fields = match kind {
+            "artists" => "inFavorites,personalRating",
+            _ => "personalRating",
+        };
         let batches: Vec<String> = items
             .chunks(batch)
             .map(|batch| {
@@ -858,7 +860,7 @@ impl AppleClient {
         let (key, field) = (key.as_str(), field.as_str());
         let answers: Vec<String> = stream::iter(batches)
             .map(|ids| async move {
-                let query = [(key, ids.as_str()), (field, "personalRating")];
+                let query = [(key, ids.as_str()), (field, fields)];
                 self.get("/me/library", &query).await
             })
             .buffer_unordered(FAN)
@@ -872,10 +874,12 @@ impl AppleClient {
                     .data
                     .iter()
                     .filter(|row| {
-                        row.attributes
-                            .as_ref()
-                            .and_then(|attributes| attributes.personal_rating.as_i64())
-                            == Some(1)
+                        row.attributes.as_ref().is_some_and(|attributes| {
+                            attributes
+                                .in_favorites
+                                .as_bool()
+                                .unwrap_or_else(|| attributes.personal_rating.as_i64() == Some(1))
+                        })
                     })
                     .filter_map(library_id),
             );
@@ -1939,6 +1943,14 @@ impl MusicApi for AppleClient {
 
     async fn artist_catalogue(&self, artist_id: &str, _known: &[Track]) -> Result<ArtistCatalogue> {
         recommend::artist_catalogue(self, artist_id).await
+    }
+
+    async fn artist_releases(
+        &self,
+        artist_id: &str,
+        since: jiff::civil::Date,
+    ) -> Result<(ArtistCatalogue, bool)> {
+        recommend::artist_releases(self, artist_id, since).await
     }
 
     async fn artist_tracks(&self, artist_id: &str) -> Result<Vec<Track>> {

@@ -186,6 +186,7 @@ pub struct Attributes<'a> {
     /// Only whether it is there matters: every real genre has a parent.
     pub parent_id: Leaf<'a>,
     pub personal_rating: Leaf<'a>,
+    pub in_favorites: Leaf<'a>,
     /// What a recommendation group is, such as `recently-played`.
     pub kind: Leaf<'a>,
     #[serde(deserialize_with = "loose")]
@@ -1088,11 +1089,13 @@ pub fn library_playlist(value: &Resource, owner: &str) -> Option<Playlist> {
 pub fn saved_artist(value: &Resource) -> Option<SavedArtist> {
     match catalog(value) {
         Some(found) => {
-            let attributes = found.attributes.as_ref()?;
+            let attributes = found.attributes.as_ref();
             Some(SavedArtist {
                 id: found.id.as_str()?.to_owned(),
-                name: text(&attributes.name).or_else(|| text(&value.attributes.as_ref()?.name))?,
-                cover: artwork(attributes, ART),
+                name: attributes
+                    .and_then(|attributes| text(&attributes.name))
+                    .or_else(|| text(&value.attributes.as_ref()?.name))?,
+                cover: attributes.and_then(|attributes| artwork(attributes, ART)),
                 added_at: value
                     .attributes
                     .as_ref()
@@ -1634,6 +1637,21 @@ mod tests {
             artist.cover_large.as_deref(),
             Some("https://is1.mzstatic.com/a/1200x1200bb.jpg")
         );
+
+        let favorite = serde_json::json!({
+            "id": "r.abc",
+            "type": "library-artists",
+            "attributes": { "name": "Daft Punk", "inFavorites": true },
+            "relationships": { "catalog": { "data": [{ "id": "5468295", "type": "artists" }] } }
+        });
+        let favorite = read(&favorite);
+        assert_eq!(
+            favorite.attributes.as_ref().unwrap().in_favorites.as_bool(),
+            Some(true)
+        );
+        let artist = saved_artist(&favorite).unwrap();
+        assert_eq!(artist.id, "5468295");
+        assert_eq!(artist.name, "Daft Punk");
     }
 
     #[test]

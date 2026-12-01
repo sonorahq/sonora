@@ -67,6 +67,19 @@ impl ReleaseDate {
         self.parts().0
     }
 
+    /// Returns the calendar day when the provider supplied a complete date.
+    pub fn full_day(self) -> Option<jiff::civil::Date> {
+        let Self::YearMonthDay { year, month, day } = self else {
+            return None;
+        };
+        jiff::civil::Date::new(
+            year.try_into().ok()?,
+            month.try_into().ok()?,
+            day.try_into().ok()?,
+        )
+        .ok()
+    }
+
     /// Checks whether a more precise date agrees with all the known components.
     pub(crate) fn is_prefix_of(self, other: Self) -> bool {
         let (year, month, day) = self.parts();

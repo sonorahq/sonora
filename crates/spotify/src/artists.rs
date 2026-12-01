@@ -3,14 +3,16 @@ use std::collections::{HashMap, HashSet};
 use crate::session::Session;
 use anyhow::{Context as _, Result};
 use futures::{StreamExt as _, stream};
+use jiff::civil::Date;
 use spotifyapis::proto::extended_metadata::{
-    AlbumGroup, AlbumType, Artist as ArtistMessage, Image, RelatedCreators, RelatedEntities,
-    Reputation, VisualIdentity,
+    Album as AlbumMessage, AlbumGroup, AlbumType, Artist as ArtistMessage, Image, RelatedCreators,
+    RelatedEntities, Reputation, VisualIdentity,
 };
 
 use crate::{albums, collection, collection::take, wire};
 use music::{
-    Album, AlbumCatalogue, Artist, ArtistCatalogue, ArtistProfile, SUGGESTIONS, SavedArtist, Track,
+    Album, AlbumCatalogue, Artist, ArtistCatalogue, ArtistProfile, ReleaseDate, SUGGESTIONS,
+    SavedArtist, Track,
 };
 use spotifyapis::proto::extended_metadata::{ExtensionKind, MetadataKey, MetadataPayload};
 
@@ -75,7 +77,7 @@ pub async fn catalogue(
     let artist = metadata(session, artist_id).await?;
     let releases = release_uris(&artist);
     let own: HashSet<_> = releases.iter().map(String::as_str).collect();
-    let appearances = group_uris(&artist.appears_on_group)
+    let appearances = group_uris(&artist.appears_on_group, |_| true)
         .filter(|uri| !own.contains(uri.as_str()))
         .collect::<Vec<_>>();
     let uris = releases
@@ -101,17 +103,48 @@ pub async fn catalogue(
     Ok(catalogue_from(&releases, &appearances, &known, top_tracks))
 }
 
+/// Reads releases and appearances without hydrating entries already known to be older.
+pub(crate) async fn releases_of(
+    session: &Session,
+    artist_id: &str,
+    since: Date,
+) -> Result<(ArtistCatalogue, bool)> {
+    let artist = metadata(session, artist_id).await?;
+    let mut older = false;
+    let mut in_range = |album: &AlbumMessage| {
+        let skip = albums::release_date(album)
+            .and_then(ReleaseDate::full_day)
+            .is_some_and(|day| day < since);
+        older |= skip;
+        !skip
+    };
+    let releases: Vec<_> = group_uris(release_groups(&artist), &mut in_range).collect();
+    let own: HashSet<_> = releases.iter().map(String::as_str).collect();
+    let appearances: Vec<_> = group_uris(&artist.appears_on_group, in_range)
+        .filter(|uri| !own.contains(uri.as_str()))
+        .collect();
+    let uris: Vec<_> = releases.iter().chain(&appearances).cloned().collect();
+    let known = albums::metadata(session, &uris).await?;
+    Ok((
+        catalogue_from(&releases, &appearances, &known, Vec::new()),
+        older,
+    ))
+}
+
 fn catalogue_from(
     releases: &[String],
     appearances: &[String],
     known: &HashMap<String, Album>,
     top_tracks: Vec<Track>,
 ) -> ArtistCatalogue {
-    let sorted =
-        |uris: &[String]| newest_first(uris.iter().filter_map(|uri| known.get(uri).cloned()));
+    let mut appears_on: Vec<_> = appearances
+        .iter()
+        .filter_map(|uri| known.get(uri).cloned())
+        .collect();
+    appears_on.sort_by_key(|album| std::cmp::Reverse(album.release_date));
     ArtistCatalogue {
-        albums: sorted(releases),
-        appears_on: sorted(appearances),
+        albums: newest_first(releases.iter().filter_map(|uri| known.get(uri).cloned())),
+        appears_on,
         top_tracks,
     }
 }
@@ -452,24 +485,27 @@ fn plain_text(mut html: &str) -> String {
 }
 
 fn release_uris(artist: &ArtistMessage) -> Vec<String> {
-    group_uris(
-        artist
-            .album_group
-            .iter()
-            .chain(&artist.single_group)
-            .chain(&artist.compilation_group),
-    )
-    .collect()
+    group_uris(release_groups(artist), |_| true).collect()
+}
+
+fn release_groups(artist: &ArtistMessage) -> impl Iterator<Item = &AlbumGroup> {
+    artist
+        .album_group
+        .iter()
+        .chain(&artist.single_group)
+        .chain(&artist.compilation_group)
 }
 
 /// Lists each release ID once, retaining the service's edition order.
 fn group_uris<'a>(
     groups: impl IntoIterator<Item = &'a AlbumGroup> + 'a,
+    mut include: impl FnMut(&AlbumMessage) -> bool + 'a,
 ) -> impl Iterator<Item = String> + 'a {
     let mut seen = HashSet::new();
     groups
         .into_iter()
         .flat_map(|group| group.album.iter())
+        .filter(move |album| include(album))
         .filter_map(|album| spotifyapis::id::base62(album.gid()))
         .filter(move |id| seen.insert(id.clone()))
         .map(|id| format!("{ALBUM_PREFIX}{id}"))
@@ -511,5 +547,24 @@ mod tests {
             [2022, 2021, 2020]
         );
         assert_eq!(plain_text("A &amp; B<br>Live"), "A & B Live");
+
+        let album = |id: &str, date| Album {
+            id: id.into(),
+            name: "Home".into(),
+            release_type: ReleaseType::Single,
+            release_date: ReleaseDate::parse(date),
+            ..Album::default()
+        };
+        let known = HashMap::from([
+            ("a".into(), album("a", "2022-01-01")),
+            ("b".into(), album("b", "2024-01-01")),
+        ]);
+        let catalogue = catalogue_from(&[], &["a".into(), "b".into()], &known, Vec::new());
+        let appearances: Vec<_> = catalogue
+            .appears_on
+            .iter()
+            .map(|album| album.id.as_str())
+            .collect();
+        assert_eq!(appearances, ["b", "a"]);
     }
 }

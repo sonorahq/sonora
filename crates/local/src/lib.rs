@@ -106,6 +106,7 @@ impl LocalProvider {
             // it went into a playlist, but a playlist only ever grows at its end.
             capabilities: Capabilities {
                 follow_artists: true,
+                new_releases: false,
                 radio: false,
                 collection_radio: &[],
                 playcounts: false,

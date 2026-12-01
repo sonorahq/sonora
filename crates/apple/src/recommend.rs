@@ -6,8 +6,9 @@
 use std::collections::HashSet;
 
 use anyhow::{Context as _, Result};
+use jiff::civil::Date;
 use music::escape;
-use music::{Album, AlbumCatalogue, ArtistCatalogue, SUGGESTIONS, SavedArtist, Track};
+use music::{Album, AlbumCatalogue, ArtistCatalogue, ReleaseDate, SUGGESTIONS, SavedArtist, Track};
 
 use crate::client::{ALBUM_ARTISTS, AppleClient, Missing};
 use crate::wire;
@@ -43,9 +44,10 @@ pub(crate) async fn artist_catalogue(
         false => client.catalog_artist(artist_id).await?,
     };
     let path = client.catalog(&format!("/artists/{}", escape::component(&catalog_id)));
+    let releases = format!("{path}/albums");
     let (answered, albums, uploaded) = tokio::join!(
         client.get(&path, &[("views", "appears-on-albums"), ALBUM_ARTISTS]),
-        every_album(client, &catalog_id),
+        album_pages(client, &releases, None),
         client.uploaded_albums(),
     );
     let body = answered?;
@@ -60,7 +62,7 @@ pub(crate) async fn artist_catalogue(
         .and_then(|attributes| attributes.name.as_str())
         .unwrap_or_default();
     let albums = match albums {
-        Ok(albums) => albums,
+        Ok((albums, _)) => albums,
         Err(error) => {
             log::warn!("apple: cannot read the discography of {catalog_id}: {error:#}");
             Vec::new()
@@ -86,6 +88,30 @@ pub(crate) async fn artist_catalogue(
             .collect(),
         ..Default::default()
     })
+}
+
+/// Reads the artist's releases and appearances for the feed, without the artist page's rails.
+pub(crate) async fn artist_releases(
+    client: &AppleClient,
+    artist_id: &str,
+    since: Date,
+) -> Result<(ArtistCatalogue, bool)> {
+    let artist_id = client.catalog_artist(artist_id).await?;
+    let path = client.catalog(&format!("/artists/{}", escape::component(&artist_id)));
+    let releases = format!("{path}/albums");
+    let appearances = format!("{path}/view/appears-on-albums");
+    let ((albums, older_albums), (appears_on, older_appearances)) = tokio::try_join!(
+        album_pages(client, &releases, Some(since)),
+        album_pages(client, &appearances, Some(since)),
+    )?;
+    Ok((
+        ArtistCatalogue {
+            albums,
+            appears_on,
+            ..Default::default()
+        },
+        older_albums || older_appearances,
+    ))
 }
 
 /// Reads Apple's ranked songs beyond the artist overview, resolving library artist ids first.
@@ -329,32 +355,59 @@ pub(crate) async fn album_catalogue(
     })
 }
 
-/// Every album credited to the artist with every edition of it, read `ALBUM_PAGE` at a time until
-/// Apple names no next page. The artist views keep one edition of each album, this list keeps
-/// them all. Apple answers 404 for an artist with no albums, which reads as none.
-async fn every_album(client: &AppleClient, artist_id: &str) -> Result<Vec<Album>> {
-    let path = client.catalog(&format!("/artists/{}/albums", escape::component(artist_id)));
-    let limit = ALBUM_PAGE.to_string();
+/// A feed read asks for descending dates so it can stop after the page crossing the cutoff.
+/// The artist page retains its normal discography limit.
+async fn album_pages(
+    client: &AppleClient,
+    path: &str,
+    since: Option<Date>,
+) -> Result<(Vec<Album>, bool)> {
+    let page_size = if since.is_some() { 25 } else { ALBUM_PAGE };
+    let limit = page_size.to_string();
     let mut albums = Vec::new();
-    for page in 0..ALBUM_PAGES {
-        let offset = (page * ALBUM_PAGE).to_string();
-        let answered = client
-            .get(
-                &path,
-                &[("limit", &limit), ("offset", &offset), ALBUM_ARTISTS],
-            )
-            .await;
+    for page in 0.. {
+        if since.is_none() && page == ALBUM_PAGES {
+            break;
+        }
+        let offset = (page * page_size).to_string();
+        let mut query = vec![
+            ("limit", limit.as_str()),
+            ("offset", &offset),
+            ALBUM_ARTISTS,
+        ];
+        if since.is_some() {
+            query.push(("sort", "-releaseDate"));
+        }
+        let answered = client.get(path, &query).await;
         let body = match answered {
             Err(error) if error.is::<Missing>() => break,
-            answered => {
-                answered.with_context(|| format!("cannot read the albums of artist {artist_id}"))?
-            }
+            answered => answered.with_context(|| format!("cannot read apple albums at {path}"))?,
         };
         let outline = wire::outline(&body);
-        albums.extend(outline.read(&wire::album));
-        if !outline.next.is_present() {
+        let mut page = outline.read(&wire::album);
+        let has_next = outline.next.is_present() && !outline.data.is_empty();
+        if let Some(since) = since
+            && has_next
+            && page.iter().any(|album| {
+                album
+                    .release_date
+                    .and_then(ReleaseDate::full_day)
+                    .is_some_and(|day| day < since)
+            })
+        {
+            page.retain(|album| {
+                album
+                    .release_date
+                    .and_then(ReleaseDate::full_day)
+                    .is_some_and(|day| day >= since)
+            });
+            albums.extend(page);
+            return Ok((albums, true));
+        }
+        albums.extend(page);
+        if !has_next {
             break;
         }
     }
-    Ok(albums)
+    Ok((albums, false))
 }

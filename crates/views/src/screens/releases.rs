@@ -8,7 +8,9 @@ use gpui::{
     Window, div, px,
 };
 use i18n::t;
-use state::{NewRelease, Playback, ReleaseDay, ReleaseKind, Releases, ReleasesState, release_days};
+use state::{
+    NewRelease, Playback, ReleaseDay, ReleaseKind, Releases, ReleasesState, Sonora, release_days,
+};
 use ui::{ActiveTheme as _, Button, Card, Deck, Scrollbar, Scroller, Text, Vacancy, snapped};
 
 use crate::chrome::Chrome;
@@ -95,8 +97,9 @@ impl ReleasesView {
         PageHero::new("releases-hero", t!("nav-releases"))
             .fallback("icons/disc-3.svg")
             .accent()
-            .eyebrow(t!("releases-eyebrow"))
-            .meta(strip)
+            .when(releases.state() != ReleasesState::Unsupported, |hero| {
+                hero.eyebrow(t!("releases-eyebrow")).meta(strip)
+            })
             .into_any_element()
     }
 
@@ -124,11 +127,28 @@ impl ReleasesView {
     /// What the page says instead of the feed, when it has nothing to show.
     fn note(&self, shown: usize, cx: &App) -> Option<AnyElement> {
         let releases = self.releases.read(cx);
-        if shown > 0 {
-            return None;
+        if releases.is_incomplete() {
+            let feed = self.releases.clone();
+            return Some(
+                Vacancy::new(t!("releases-incomplete"))
+                    .spoken("releases-incomplete")
+                    .icon("icons/circle-alert.svg")
+                    .action(
+                        Button::new("releases-retry")
+                            .label(t!("trouble-retry"))
+                            .outline()
+                            .on_click(move |_, _, cx| feed.update(cx, |feed, cx| feed.retry(cx))),
+                    )
+                    .into_any_element(),
+            );
         }
         let label = match releases.state() {
             ReleasesState::Idle | ReleasesState::Loading => return None,
+            ReleasesState::Unsupported if Sonora::global(cx).session.read(cx).guest() => {
+                t!("releases-guest")
+            }
+            ReleasesState::Unsupported => t!("releases-unsupported"),
+            ReleasesState::Offline => t!("releases-offline"),
             ReleasesState::Failed => {
                 let reason = releases.error().map(str::to_owned);
                 let feed = self.releases.clone();
@@ -137,12 +157,13 @@ impl ReleasesView {
                         "releases-lost",
                         t!("releases-not-loaded"),
                         reason.as_deref(),
-                        move |_, _, cx| feed.update(cx, |feed, cx| feed.reload(cx)),
+                        move |_, _, cx| feed.update(cx, |feed, cx| feed.retry(cx)),
                         cx,
                     )
                     .into_any_element(),
                 );
             }
+            ReleasesState::Ready if shown > 0 => return None,
             ReleasesState::Ready if releases.progress().1 == 0 => t!("releases-no-artists"),
             ReleasesState::Ready if releases.releases().is_empty() => t!("releases-empty"),
             ReleasesState::Ready => t!("releases-filtered"),
@@ -159,14 +180,14 @@ impl ReleasesView {
     }
 
     /// Placeholder cards for a feed that has nothing to show yet.
-    fn pending(&self) -> AnyElement {
-        let grid = CardGrid::layout(self.width);
+    fn pending(&self, window: &Window) -> AnyElement {
+        let grid = CardGrid::layout(self.width, window);
         div()
             .flex()
             .flex_col()
             .gap_6()
             .children((0..PENDING_ROWS).map(|row| {
-                CardGrid::new(self.width).children((0..grid.columns).map(move |column| {
+                CardGrid::new(grid).children((0..grid.columns).map(move |column| {
                     let index = row * grid.columns + column;
                     Card::skeleton(("releases-skeleton", index))
                         .tile(grid.card)
@@ -185,7 +206,7 @@ impl ReleasesView {
         window: &Window,
         cx: &App,
     ) -> AnyElement {
-        let grid = CardGrid::layout(self.width);
+        let grid = CardGrid::layout(self.width, window);
         let columns = grid.columns.max(1);
         let card = grid.card;
         let tile = Card::tile_height(card, window, cx);
@@ -208,7 +229,6 @@ impl ReleasesView {
                 Row::Cards { .. } => tile,
             })
             .collect();
-        let width = self.width;
         let playback = self.playback.clone();
 
         Deck::new("releases-deck")
@@ -219,7 +239,7 @@ impl ReleasesView {
                     return div().into_any_element();
                 };
                 match row {
-                    Row::Day(day) => day_heading(&days[day].day, cx),
+                    Row::Day(day) => day_heading(days[day].day, cx),
                     Row::Cards { day, start } => {
                         let seats = &days[day].releases;
                         let total = seats.len();
@@ -239,7 +259,7 @@ impl ReleasesView {
                                     .into_any_element(),
                             )
                         });
-                        CardGrid::new(width).children(cards).into_any_element()
+                        CardGrid::new(grid).children(cards).into_any_element()
                     }
                 }
             })
@@ -258,10 +278,12 @@ impl Render for ReleasesView {
         let feed = self.releases.read(cx);
         let releases = feed.releases();
         let loading = feed.is_loading();
+        let load_more = feed.can_load_more();
+        let supported = feed.state() != ReleasesState::Unsupported;
         let days = Rc::new(release_days(&releases, &self.kinds));
         let shown = days.len();
         let body = match (shown, loading) {
-            (0, true) => Some(self.pending()),
+            (0, true) => Some(self.pending(window)),
             (0, false) => None,
             _ => Some(self.feed(releases, days, window, cx)),
         };
@@ -276,19 +298,29 @@ impl Render for ReleasesView {
                     .flex_col()
                     .gap_6()
                     .child(self.header(cx))
-                    .child(self.filters(cx))
+                    .when(supported, |content| content.child(self.filters(cx)))
+                    .children(note)
                     .children(body)
-                    .children(note),
+                    .when(load_more, |content| {
+                        content.child(
+                            div().flex().justify_center().child(
+                                Button::new("releases-load-more")
+                                    .outline()
+                                    .label(t!("releases-load-more"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.releases.update(cx, |feed, cx| feed.load_more(cx));
+                                    })),
+                            ),
+                        )
+                    }),
             )
     }
 }
 
 /// The heading over one day's releases, its date spelled out.
-fn day_heading(day: &str, cx: &App) -> AnyElement {
+fn day_heading(day: music::ReleaseDate, cx: &App) -> AnyElement {
     let theme = cx.theme();
-    let label = music::ReleaseDate::parse(day)
-        .map(release_date_label)
-        .unwrap_or_else(|| SharedString::from(day.to_owned()));
+    let label = release_date_label(day);
     div()
         .id(SharedString::from(format!("releases-day-{day}")))
         .role(Role::Heading)
