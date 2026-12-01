@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result, bail, ensure};
 
@@ -32,6 +32,11 @@ const LIFE: Duration = Duration::from_secs(90 * 24 * 60 * 60);
 
 /// Refresh builds two weeks before expiration.
 const KEEP: Duration = Duration::from_secs(76 * 24 * 60 * 60);
+
+/// How long a program that just ran may stay locked before it is copied into place instead.
+const SETTLE_PATIENCE: Duration = Duration::from_secs(15);
+const SETTLE_FIRST: Duration = Duration::from_millis(100);
+const SETTLE_LAST: Duration = Duration::from_secs(1);
 
 /// Serializes installation and removal.
 static STORE: Mutex<()> = Mutex::new(());
@@ -206,10 +211,45 @@ fn install(bytes: &[u8], name: &str, removals: u64) -> Result<Build> {
     std::fs::write(&part, program).with_context(|| format!("cannot write {}", part.display()))?;
     runnable(&part)?;
     let build = probe(&part)?;
-    let path = path();
-    std::fs::rename(&part, &path)
-        .with_context(|| format!("cannot move the program into {}", path.display()))?;
+    settle(&part, &path())?;
     Ok(build)
+}
+
+/// Moves the probed program into place. Antivirus on Windows holds a program that just ran
+/// open while it scans it, so a locked file is retried for a while and then copied instead.
+fn settle(part: &Path, path: &Path) -> Result<()> {
+    let started = Instant::now();
+    let mut wait = SETTLE_FIRST;
+    let error = loop {
+        match std::fs::rename(part, path) {
+            Ok(()) => return Ok(()),
+            Err(error) if locked(&error) && started.elapsed() < SETTLE_PATIENCE => {
+                std::thread::sleep(wait);
+                wait = (wait * 2).min(SETTLE_LAST);
+            }
+            Err(error) => break error,
+        }
+    };
+    if !locked(&error) {
+        return Err(error)
+            .with_context(|| format!("cannot move the program into {}", path.display()));
+    }
+    log::warn!("soloist: the new program stayed locked, copying it instead: {error}");
+    std::fs::copy(part, path)
+        .map(drop)
+        .with_context(|| format!("cannot copy the program into {}", path.display()))
+}
+
+/// Whether Windows refused a file because another process has it open.
+fn locked(error: &std::io::Error) -> bool {
+    const ACCESS_DENIED: i32 = 5;
+    const SHARING_VIOLATION: i32 = 32;
+    const LOCK_VIOLATION: i32 = 33;
+    cfg!(windows)
+        && matches!(
+            error.raw_os_error(),
+            Some(ACCESS_DENIED | SHARING_VIOLATION | LOCK_VIOLATION)
+        )
 }
 
 #[cfg(unix)]
