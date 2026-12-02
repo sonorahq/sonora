@@ -10,7 +10,7 @@ use std::time::Instant;
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    App, Context, DispatchPhase, FocusHandle, MouseButton, MouseDownEvent, MouseMoveEvent,
+    App, Context, DispatchPhase, FocusHandle, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, Pixels, Point, Rems, Render, ScrollEvent, SharedString, Size, WeakEntity, Window,
     anchored, canvas, deferred, div, point, px, rems, size,
 };
@@ -28,6 +28,11 @@ use crate::shared::hero::{COVER_FLIGHT, PageHero};
 
 /// How dark the window goes behind the artwork.
 const BACKDROP: f32 = 0.85;
+/// How far the backdrop softens the page under it once fully shown, kept light so the page
+/// stays recognisable through the dim.
+const BACKDROP_BLUR: Pixels = px(6.);
+/// The blur below which the backdrop skips the effect while it fades.
+const BLUR_LEAST: f32 = 0.25;
 /// The widest zoom as a multiple of the fit, enough to read a sticker or a signature on a
 /// high-resolution scan.
 const MAX_ZOOM: f32 = 4.;
@@ -641,24 +646,22 @@ impl Render for CoverViewer {
             .w(viewport.width)
             .h(viewport.height)
             .child(match closing {
-                false => Shield::new("cover-viewer-backdrop")
-                    .absolute()
-                    .inset_0()
-                    .bg(theme.background.opacity(BACKDROP * shown))
-                    .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.close(window, cx);
-                        }),
-                    )
-                    .into_any_element(),
-                true => div()
-                    .absolute()
-                    .inset_0()
-                    .bg(theme.background.opacity(BACKDROP * shown))
-                    .into_any_element(),
+                false => veil(
+                    Shield::new("cover-viewer-backdrop"),
+                    theme.background,
+                    shown,
+                    cx,
+                )
+                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.close(window, cx);
+                    }),
+                )
+                .into_any_element(),
+                true => veil(div(), theme.background, shown, cx).into_any_element(),
             })
             .child(
                 div()
@@ -702,6 +705,19 @@ impl Render for CoverViewer {
             .child(deferred(anchored().position(Point::default()).child(frame)))
             .into_any_element()
     }
+}
+
+/// Dims and lightly blurs the window under the viewer, both scaled by how far it has faded in
+/// as `shown`. The blur stays off when the blur setting is.
+fn veil<E: Styled + FluentBuilder>(element: E, background: Hsla, shown: f32, cx: &App) -> E {
+    let blur = f32::from(BACKDROP_BLUR) * shown;
+    element
+        .absolute()
+        .inset_0()
+        .bg(background.opacity(BACKDROP * shown))
+        .when(blur > BLUR_LEAST && ui::blurring(cx), |this| {
+            this.backdrop_blur(px(blur))
+        })
 }
 
 /// How far a sharper copy of the cover has faded in: nothing until `ready` first holds, then
