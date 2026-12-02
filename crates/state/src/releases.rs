@@ -98,8 +98,9 @@ pub struct Releases {
     older: HashMap<String, SavedArtist>,
     releases: Rc<Vec<NewRelease>>,
     today: Date,
-    /// When the oldest answer in the feed came from the provider, in Unix seconds, so a later
-    /// visit reads the feed again once it is older than `KEEP`.
+    /// When the last listing of followed artists or the oldest answer since then came from the
+    /// provider, in Unix seconds, so a later visit reads the feed again once it is older than
+    /// `KEEP`.
     oldest: Option<u64>,
     months: i32,
     has_older: bool,
@@ -338,7 +339,6 @@ impl Releases {
         let full_listing = artists.is_none();
         if full_listing {
             self.today = today();
-            self.oldest = None;
         }
         let since = *history(self.today, self.months).start();
         let started = Timestamp::now().as_microsecond();
@@ -379,6 +379,7 @@ impl Releases {
             let kept = this.update(cx, |this, cx| {
                 if full_listing {
                     this.listing_failed = false;
+                    this.oldest = Some(now());
                     reconcile_follows(&mut artists, &mut this.follow_changes);
                     let followed: HashSet<_> =
                         artists.iter().map(|artist| artist.id.as_str()).collect();
