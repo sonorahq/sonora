@@ -669,6 +669,25 @@ impl LibraryView {
         });
     }
 
+    /// Deals the Random sort of songs, albums and artists a new order, so a refresh of the page
+    /// reshuffles them.
+    pub fn reshuffle(&mut self, cx: &mut Context<Self>) {
+        self.songs.update(cx, |table, cx| {
+            table.delegate_mut().source_mut().reshuffle();
+            table.rebuild(cx);
+        });
+        self.albums.update(cx, |table, cx| {
+            table.delegate_mut().source_mut().reshuffle();
+            table.rebuild(cx);
+        });
+        self.artists.update(cx, |table, cx| {
+            table.delegate_mut().source_mut().reshuffle();
+            table.rebuild(cx);
+        });
+        self.cards_dirty = true;
+        cx.notify();
+    }
+
     pub fn select(&mut self, section: Section, cx: &mut Context<Self>) {
         if self.section != section {
             self.scrollbar

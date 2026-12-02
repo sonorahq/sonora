@@ -137,6 +137,7 @@ column-album = Albumi
 column-genre = Zhanri
 column-date-added = Data e shtimit
 column-date-liked = Data e pëlqimit
+column-random = Rastësisht
 column-added-by = Shtuar nga
 column-modified = Ndryshuar
 column-length = Kohëzgjatja

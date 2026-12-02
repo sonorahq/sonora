@@ -47,10 +47,13 @@ pub(crate) fn sorts(
         .items(axes.into_iter().map(move |axis| {
             let key = axis.key;
             let rank = rank.clone();
-            let arrow = axis.order.map(|order| match order {
-                Sort::Ascending => "icons/chevron-up.svg",
-                Sort::Descending => "icons/chevron-down.svg",
-            });
+            let arrow = axis
+                .order
+                .filter(|_| axis.directed)
+                .map(|order| match order {
+                    Sort::Ascending => "icons/chevron-up.svg",
+                    Sort::Descending => "icons/chevron-down.svg",
+                });
 
             MenuItem::new(key, axis.label)
                 .selected(axis.order.is_some())
