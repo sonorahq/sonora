@@ -144,6 +144,10 @@ impl Pins {
             .get_or_init(|| {
                 let slugs = self.slugs(cx);
                 let mut pinned = self.settings.read(cx).pinned(&slugs);
+                let shelved = self.shelved(cx);
+                for pin in &mut pinned {
+                    refresh(pin, &shelved);
+                }
                 self.lay_out(&mut pinned, cx);
                 Rc::new(pinned)
             })
@@ -196,28 +200,35 @@ impl Pins {
 
     fn gather_library(&self, cx: &App) -> Vec<Pin> {
         let pinned = self.dragged(cx);
+        let mut rest = self.shelved(cx);
+        rest.retain(|pin| !pinned.iter().any(|held| held.same(pin)));
+        self.lay_out(&mut rest, cx);
+        rest
+    }
+
+    /// Every album, artist and playlist the shelves in use list, named and pictured as the
+    /// library has them now, in shelf order.
+    fn shelved(&self, cx: &App) -> Vec<Pin> {
         let library = self.library.read(cx);
-        let mut rest = Vec::new();
+        let mut shelved = Vec::new();
         for shelf in [Shelf::Streaming, Shelf::Local] {
             if !self.session.read(cx).shelf_in_use(shelf) {
                 continue;
             }
             let held = library.state(shelf);
-            rest.extend(held.playlists().iter().map(|playlist| {
+            shelved.extend(held.playlists().iter().map(|playlist| {
                 Pin::new(PinKind::Playlist, &playlist.id, &playlist.name)
                     .cover(playlist.cover.clone())
             }));
-            rest.extend(held.albums().iter().map(|album| {
+            shelved.extend(held.albums().iter().map(|album| {
                 Pin::new(PinKind::Album, &album.id, &album.name)
                     .cover(album.cover_large.clone().or_else(|| album.cover.clone()))
             }));
-            rest.extend(held.artists().iter().map(|artist| {
+            shelved.extend(held.artists().iter().map(|artist| {
                 Pin::new(PinKind::Artist, &artist.id, &artist.name).cover(artist.cover.clone())
             }));
         }
-        rest.retain(|pin| !pinned.iter().any(|held| held.same(pin)));
-        self.lay_out(&mut rest, cx);
-        rest
+        shelved
     }
 
     /// The pins in the order they are stored in, whatever the current sort shows.
@@ -556,6 +567,21 @@ fn listed_station(pin: Pin, cx: &App) -> Pin {
 pub fn station_pin(track: &Track) -> Option<Pin> {
     let id = track.id.as_ref().filter(|id| id.is_station())?.to_string();
     Some(Pin::new(PinKind::Station, id, track.name.clone()).cover(track.cover.clone()))
+}
+
+/// Brings a stored pin's title and cover up to date with the library row it stands for, so a
+/// cover changed since it was pinned shows. A pin the library does not list, such as a station
+/// or a row not loaded yet, and a row with no title or cover of its own, keep what was stored.
+fn refresh(pin: &mut Pin, shelved: &[Pin]) {
+    let Some(live) = shelved.iter().find(|live| live.same(pin)) else {
+        return;
+    };
+    if !live.title.is_empty() {
+        pin.title.clone_from(&live.title);
+    }
+    if live.cover.is_some() {
+        pin.cover.clone_from(&live.cover);
+    }
 }
 
 /// The page a pin's toast links its name to.
