@@ -68,29 +68,56 @@ pub const SUGGESTIONS: usize = 10;
 /// The duration tolerance for recognizing the same recording across releases.
 const SAME_SONG: Duration = Duration::from_secs(5);
 
+/// What an id names, read from it once: something the signed-in provider keeps, something of
+/// the music folder, or an internet radio station with the address its stream plays from. A
+/// provider's id is opaque, so only the ids Sonora makes itself carry a prefix to tell them apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IdKind<'a> {
+    Provider(&'a str),
+    Local(&'a str),
+    Station { address: &'a str },
+}
+
+impl<'a> IdKind<'a> {
+    pub fn of(id: &'a str) -> Self {
+        if let Some(address) = id.strip_prefix(STATION_PREFIX) {
+            return Self::Station { address };
+        }
+        let local = [
+            LOCAL_TRACK_PREFIX,
+            LOCAL_ALBUM_PREFIX,
+            LOCAL_ARTIST_PREFIX,
+            LOCAL_PLAYLIST_PREFIX,
+            LOCAL_GENRE_PREFIX,
+        ]
+        .iter()
+        .any(|prefix| id.starts_with(prefix));
+        match local {
+            true => Self::Local(id),
+            false => Self::Provider(id),
+        }
+    }
+
+    /// Whether it plays through the engine of local files rather than the provider's: a file on
+    /// disk or a station. Neither can be handed to another device.
+    pub fn plays_locally(self) -> bool {
+        !matches!(self, Self::Provider(_))
+    }
+}
+
 pub fn is_local_id(id: &str) -> bool {
-    id.starts_with(LOCAL_TRACK_PREFIX)
-        || id.starts_with(LOCAL_ALBUM_PREFIX)
-        || id.starts_with(LOCAL_ARTIST_PREFIX)
-        || id.starts_with(LOCAL_PLAYLIST_PREFIX)
-        || id.starts_with(LOCAL_GENRE_PREFIX)
+    matches!(IdKind::of(id), IdKind::Local(_))
 }
 
 /// Whether `id` is an internet radio station rather than a song. A station has no length, no
 /// artist and no lyrics, and it plays through the engine of local files whatever the provider.
 pub fn is_station_id(id: &str) -> bool {
-    id.starts_with(STATION_PREFIX)
+    matches!(IdKind::of(id), IdKind::Station { .. })
 }
 
-/// Whether `id` plays through the engine of local files rather than the provider's: a file on
-/// disk or an internet radio station. Neither can be handed to another device.
+/// Whether `id` plays through the engine of local files rather than the provider's.
 pub fn plays_locally(id: &str) -> bool {
-    is_local_id(id) || is_station_id(id)
-}
-
-/// The address a station's stream plays from, when `id` names a station.
-pub fn station_address(id: &str) -> Option<&str> {
-    id.strip_prefix(STATION_PREFIX)
+    IdKind::of(id).plays_locally()
 }
 
 pub fn distinct_covers<'a>(

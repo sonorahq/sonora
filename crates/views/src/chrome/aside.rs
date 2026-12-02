@@ -16,9 +16,9 @@ use i18n::t;
 use music::{Contributor, RadioSeed, Shape, Track, Voice};
 use router::{Destination, LibraryTab, Link as _};
 use state::{
-    AppSettings, Lyrics, LyricsState, Network, Playback, PlaybackState, Queue, QueuePosition,
-    QueueSections as Sections, QueueSlot as Slot, QueueView, RomanizationScripts, Shelf, SideTab,
-    Sonora, Whence,
+    AppSettings, ListenMode, Lyrics, LyricsState, Network, Playback, PlaybackState, Queue,
+    QueuePosition, QueueSections as Sections, QueueSlot as Slot, QueueView, RomanizationScripts,
+    Shelf, SideTab, Sonora, Whence,
 };
 use ui::{
     ActiveTheme as _, Avatar, Button, Card, DraggedPin, Edge, Glowing as _, Initials, Motion,
@@ -926,7 +926,7 @@ impl Aside {
             QueuePosition::Current => theme.primary,
             QueuePosition::Upcoming(_) => theme.foreground,
         };
-        let station = track.id.as_deref().is_some_and(music::is_station_id);
+        let station = ListenMode::of(Some(&track)).live();
         let pin = track.pin();
         let menu_track = track.clone();
         // A queue entry keeps its uid while it moves, so its nodes stay put for screen readers.
@@ -1132,7 +1132,7 @@ impl Aside {
                         // an internet radio station, which has no end for it to follow.
                         .when(
                             Sonora::global(cx).session.read(cx).capabilities().radio
-                                && !self.playback.read(cx).live(),
+                                && !self.playback.read(cx).listen_mode().live(),
                             |this| {
                                 this.child(
                                     Button::new("toggle-radio")

@@ -1100,7 +1100,7 @@ impl FullscreenView {
         let empty = muted.opacity(0.3);
         let text = theme.text(Text::Tiny);
         let playback = self.playback.read(cx);
-        let streaming = playback.shown_live(cx);
+        let streaming = playback.shown_listen_mode(cx).live();
         let seekable = playback.has_shown_track(cx) && !streaming;
         let (elapsed, total) = playback.shown_time(cx);
         // A station has no length to fill and no elapsed time worth reading, as in the player bar

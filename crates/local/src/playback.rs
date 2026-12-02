@@ -55,7 +55,7 @@ impl Fetch for Local {
     /// Opens the file off the engine's runtime to check it decodes, and reads its length, its
     /// ReplayGain and its encoding while it is there. A station is tuned in to instead.
     async fn load(&self, id: &str) -> Result<Loaded> {
-        if let Some(address) = music::station_address(id) {
+        if let music::IdKind::Station { address } = music::IdKind::of(id) {
             let tuned = radio::tune(address).await?;
             log::debug!("playback: tuned in to a radio station");
             return Ok(Loaded {

@@ -1413,7 +1413,7 @@ fn open_key(kind: PinKind) -> &'static str {
 /// The three queue placements share both their labels and their loading path. They are greyed
 /// out under an internet radio station, which never ends for a song to follow it.
 fn collection_queue_items(origin: Origin, playback: Entity<Playback>, cx: &App) -> Vec<MenuItem> {
-    let live = playback.read(cx).live();
+    let live = playback.read(cx).listen_mode().live();
     [
         (
             "play-collection-next",

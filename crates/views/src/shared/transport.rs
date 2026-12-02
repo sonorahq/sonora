@@ -4,7 +4,7 @@ use gpui::accesskit::Toggled;
 use gpui::prelude::*;
 use gpui::{App, Entity, Global, SharedString, div};
 use i18n::t;
-use state::{Elsewhere, Playback, Repeat, Sonora};
+use state::{Elsewhere, ListenMode, Playback, Repeat, Sonora};
 use ui::{ActiveTheme as _, Button, Side, clock};
 
 use crate::shared::ambient;
@@ -98,11 +98,6 @@ pub(crate) struct EndClock {
 
 /// The right-hand clock for a track at `elapsed` of `total`. Call it in `render`, since it
 /// resolves Fluent strings.
-/// Whether `track` is an internet radio station, which plays live and cannot be sought.
-pub(crate) fn live(track: &music::Track) -> bool {
-    track.id.as_deref().is_some_and(music::is_station_id)
-}
-
 pub(crate) fn end_clock(elapsed: Duration, total: Duration, time_left: bool) -> EndClock {
     match time_left {
         true => {
@@ -141,7 +136,7 @@ pub(crate) fn like(track: Option<&music::Track>, playback: &Entity<Playback>, cx
     let saved = id.is_some_and(|id| library.read(cx).saved(id));
     // a radio station is kept on the Radio page, never in a library, but the heart keeps its
     // room so the controls beside it stay where they are
-    let station = id.is_some_and(music::is_station_id);
+    let station = ListenMode::of(track).live();
 
     Button::new("toggle-liked-track")
         .ghost()
@@ -195,7 +190,7 @@ pub(crate) fn toggle(playback: &Entity<Playback>, big: bool, frosted: bool, cx: 
         .map_or_else(|| held.wants_playing(), |remote| remote.state.playing);
     let idle = held.track().is_none() && steered.is_none() && !held.can_restart_queue(cx);
     // A station stops rather than pauses, since there is nothing to come back to
-    let live = steered.is_none() && held.live();
+    let live = held.shown_listen_mode(cx).live();
     let playback = playback.clone();
 
     let (icon, tooltip) = match (playing, live) {
@@ -220,7 +215,7 @@ pub(crate) fn toggle(playback: &Entity<Playback>, big: bool, frosted: bool, cx: 
 fn shuffle(playback: &Entity<Playback>, frosted: bool, cx: &App) -> Button {
     let theme = *cx.theme();
     let on = playback.read(cx).shown_shuffle(cx);
-    let live = steered(cx).is_none() && playback.read(cx).live();
+    let live = playback.read(cx).shown_listen_mode(cx).live();
     let playback = playback.clone();
 
     Button::new("shuffle")
@@ -244,7 +239,7 @@ fn shuffle(playback: &Entity<Playback>, frosted: bool, cx: &App) -> Button {
 fn repeat(playback: &Entity<Playback>, frosted: bool, cx: &App) -> Button {
     let theme = *cx.theme();
     let repeat = playback.read(cx).shown_repeat(cx);
-    let live = steered(cx).is_none() && playback.read(cx).live();
+    let live = playback.read(cx).shown_listen_mode(cx).live();
     let playback = playback.clone();
 
     Button::new("repeat")
@@ -276,7 +271,7 @@ fn previous(playback: &Entity<Playback>, frosted: bool, cx: &App) -> Button {
     let queue = playback.read(cx).shown_queue(cx);
     let sections = &queue.sections;
     // a lone station has nowhere to go back to, since going back never restarts one
-    let live = steered(cx).is_none() && playback.read(cx).live();
+    let live = playback.read(cx).shown_listen_mode(cx).live();
     let enabled = match live {
         true => sections.past > 0 || sections.upcoming > 0,
         false => !queue.editable() || sections.current || sections.past > 0,
@@ -301,7 +296,7 @@ fn previous(playback: &Entity<Playback>, frosted: bool, cx: &App) -> Button {
 
 fn next(playback: &Entity<Playback>, frosted: bool, cx: &App) -> Button {
     let enabled = playback.read(cx).can_next(cx);
-    let live = steered(cx).is_none() && playback.read(cx).live();
+    let live = playback.read(cx).shown_listen_mode(cx).live();
     let playback = playback.clone();
 
     Button::new("next")

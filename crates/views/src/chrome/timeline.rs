@@ -12,7 +12,7 @@ use i18n::t;
 use state::{AppSettings, Playback, Sonora};
 use ui::{Scrubber, ScrubberState, clock, tabular};
 
-use crate::shared::transport::{self, clock_ems, end_clock, fraction, moved};
+use crate::shared::transport::{clock_ems, end_clock, fraction, moved};
 
 /// How thick the slim seek line draws at rest and wide open, as multiples of the usual track.
 const ISLAND_THIN: f32 = 0.6;
@@ -145,11 +145,7 @@ impl Timeline {
     /// hides it.
     pub fn hover(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
         // a station has no time to point at, so its line answers no pointer
-        let live = self
-            .playback
-            .read(cx)
-            .shown_track(cx)
-            .is_some_and(|track| transport::live(&track));
+        let live = self.playback.read(cx).shown_listen_mode(cx).live();
         let over = match live {
             true => None,
             false => self.seek.hovered(position, cx.theme().metrics.pad),
@@ -187,7 +183,7 @@ impl Timeline {
             },
             total: total.as_secs(),
             fill: (at * travel * self.scale).round() as i64,
-            seekable: playback.has_shown_track(cx) && !playback.shown_live(cx),
+            seekable: playback.has_shown_track(cx) && !playback.shown_listen_mode(cx).live(),
             time_left,
         }
     }
@@ -228,7 +224,7 @@ impl Render for Timeline {
         };
 
         let playback = self.playback.read(cx);
-        let streaming = playback.shown_live(cx);
+        let streaming = playback.shown_listen_mode(cx).live();
         let seekable = playback.has_shown_track(cx) && !streaming;
         let (elapsed, total) = playback.shown_time(cx);
         // A station has no length for the line to fill, and how long it has played says nothing,
