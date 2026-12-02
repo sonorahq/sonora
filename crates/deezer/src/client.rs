@@ -14,8 +14,8 @@ use engine::Loudness;
 use music::cover::{self, CoverLimits};
 use music::{
     AccountChoice, Album, AlbumCatalogue, AlbumDetail, Artist, ArtistProfile, ArtistRef, Encoding,
-    Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, MediaKind, MusicApi, Offer, Playlist,
-    PlaylistDetail, Quality, RadioSeed, SUGGESTIONS, SavedArtist, Track, UserProfile,
+    Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, MediaKind, MusicApi, Offer, Page, Pages,
+    Playlist, PlaylistDetail, Quality, RadioSeed, SUGGESTIONS, SavedArtist, Track, UserProfile,
     distinct_covers, escape,
 };
 use serde_json::{Value, json};
@@ -758,6 +758,24 @@ impl DeezerClient {
             .unwrap_or_default())
     }
 
+    /// One page of the user's favorite songs from `start`, newest first, and how many rows the
+    /// gateway listed on it, which is where the next page starts even when a row was unreadable.
+    async fn favorite_songs(&self, user_id: &str, start: usize) -> Result<(Page<Track>, usize)> {
+        let results = self
+            .gw(
+                "favorite_song.getList",
+                json!({ "user_id": user_id, "start": start, "nb": LIBRARY_PAGE }),
+            )
+            .await
+            .context("cannot load the favorite tracks")?;
+        let listed = results["data"].as_array().map_or(0, Vec::len);
+        let page = Page {
+            total: wire::number(&results, &["total"]).map(|total| total as usize),
+            items: wire::track_list(&results),
+        };
+        Ok((page, listed))
+    }
+
     async fn favorite(&self, method: &str, key: &str, id: &str) -> Result<()> {
         self.gw(method, json!({ key: id }))
             .await
@@ -1293,15 +1311,36 @@ impl MusicApi for DeezerClient {
     }
 
     async fn saved_tracks(&self) -> Result<Vec<Track>> {
-        let user_id = self.user_id().await;
-        let results = self
-            .gw(
-                "favorite_song.getList",
-                json!({ "user_id": user_id, "start": 0, "nb": LIBRARY_PAGE }),
-            )
-            .await
-            .context("cannot load the favorite tracks")?;
-        Ok(wire::track_list(&results))
+        let mut pages = self.saved_tracks_paged().await?;
+        let mut tracks = Vec::new();
+        while let Some(page) = pages.recv().await {
+            tracks.extend(page?.items);
+        }
+        Ok(tracks)
+    }
+
+    async fn saved_tracks_paged(&self) -> Result<Pages<Track>> {
+        let (sink, pages) = tokio::sync::mpsc::channel(1);
+        let client = self.clone();
+        tokio::spawn(async move {
+            let user_id = client.user_id().await;
+            let mut start = 0;
+            loop {
+                let (page, listed) = match client.favorite_songs(&user_id, start).await {
+                    Ok(answer) => answer,
+                    Err(error) => {
+                        sink.send(Err(error)).await.ok();
+                        return;
+                    }
+                };
+                start += listed;
+                let last = listed == 0 || page.total.is_none_or(|total| start >= total);
+                if sink.send(Ok(page)).await.is_err() || last {
+                    return;
+                }
+            }
+        });
+        Ok(pages)
     }
 
     async fn set_track_saved(&self, track_id: &str, saved: bool) -> Result<()> {
