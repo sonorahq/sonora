@@ -63,7 +63,6 @@ sidebar-library = Library
 nav-settings = Settings
 account-manage = Manage accounts
 account-label-numbered = { $label } ({ $number })
-account-service-server = { $service } · { $server }
 nav-songs = Songs
 nav-albums = Albums
 nav-playlists = Playlists

@@ -63,7 +63,6 @@ sidebar-library = Biblioteca
 nav-settings = Configuració
 account-manage = Gestiona els comptes
 account-label-numbered = { $label } ({ $number })
-account-service-server = { $service } · { $server }
 nav-songs = Cançons
 nav-albums = Àlbums
 nav-playlists = Llistes

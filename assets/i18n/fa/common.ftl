@@ -62,7 +62,6 @@ sidebar-library = کتابخانه
 nav-settings = تنظیمات
 account-manage = مدیریت حساب‌ها
 account-label-numbered = { $label } ({ $number })
-account-service-server = { $service } · { $server }
 nav-songs = آهنگ‌ها
 nav-albums = آلبوم‌ها
 nav-playlists = لیست‌های پخش

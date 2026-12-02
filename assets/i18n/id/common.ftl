@@ -244,7 +244,6 @@ nav-return-top = Kembali ke atas
 # power
 wake-reason = Musik sedang diputar
 
-account-service-server = { $service } · { $server }
 nav-radio = Radio
 filter-stations = Filter stasiun radio
 stations-empty = Tambahkan stasiun melalui alamat streaming, atau impor playlist stasiun.
