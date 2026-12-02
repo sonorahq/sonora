@@ -6,6 +6,7 @@
 //! play counts and now-playing list. A listen waits in a backlog until its service takes it, so
 //! one made offline is sent once the service can be reached.
 
+use std::collections::VecDeque;
 use std::time::{Duration, Instant, SystemTime};
 
 use futures::future::join_all;
@@ -730,20 +731,24 @@ fn played(track: &Track, at: SystemTime) -> Option<Play> {
     })
 }
 
-/// Starts the task that sends state reports in the order they were queued. A progress report
-/// that a newer one already overtook is dropped, so a slow server never holds a pause or a stop
-/// behind positions that are out of date. It ends when the entity drops its sender.
+/// Starts the task that sends state reports in the order they were queued. Before each one goes
+/// out, a progress report that a newer one already overtook is dropped, so a slow server never
+/// holds a pause or a stop behind positions that are out of date. It ends when the entity drops
+/// its sender.
 fn send_reports(io: &Io) -> mpsc::UnboundedSender<Reported> {
     let (sender, mut queued) = mpsc::unbounded_channel::<Reported>();
     io.spawn(async move {
-        let mut batch = Vec::new();
+        let mut pending = VecDeque::new();
         while let Some(first) = queued.recv().await {
-            batch.push(first);
-            while let Ok(next) = queued.try_recv() {
-                batch.push(next);
-            }
-            drop_overtaken(&mut batch, |(_, _, report, _)| *report);
-            for (client, id, report, position) in batch.drain(..) {
+            pending.push_back(first);
+            loop {
+                while let Ok(next) = queued.try_recv() {
+                    pending.push_back(next);
+                }
+                drop_overtaken(&mut pending, |(_, _, report, _)| *report);
+                let Some((client, id, report, position)) = pending.pop_front() else {
+                    break;
+                };
                 if let Err(error) = client.report(&id, report, position).await {
                     log::warn!("scrobble: cannot report the track to its provider: {error:#}");
                 }
@@ -755,7 +760,7 @@ fn send_reports(io: &Io) -> mpsc::UnboundedSender<Reported> {
 
 /// Drops every progress report that is not the last in `batch`, since a later report carries a
 /// newer position. Starts, pauses and stops stay, in their order.
-fn drop_overtaken<T>(batch: &mut Vec<T>, report: impl Fn(&T) -> Report) {
+fn drop_overtaken<T>(batch: &mut VecDeque<T>, report: impl Fn(&T) -> Report) {
     let last = batch.len().saturating_sub(1);
     let mut index = 0;
     batch.retain(|item| {
@@ -820,15 +825,15 @@ mod tests {
     #[test]
     fn overtaken_progress_is_dropped() {
         use Report::*;
-        let mut batch = vec![Playing, Progress, Progress, Paused, Playing, Progress];
+        let mut batch = VecDeque::from([Playing, Progress, Progress, Paused, Playing, Progress]);
         drop_overtaken(&mut batch, |report| *report);
         assert_eq!(batch, [Playing, Paused, Playing, Progress]);
 
-        let mut batch = vec![Progress, Progress, Stopped];
+        let mut batch = VecDeque::from([Progress, Progress, Stopped]);
         drop_overtaken(&mut batch, |report| *report);
         assert_eq!(batch, [Stopped]);
 
-        let mut batch = vec![Progress];
+        let mut batch = VecDeque::from([Progress]);
         drop_overtaken(&mut batch, |report| *report);
         assert_eq!(batch, [Progress]);
     }
