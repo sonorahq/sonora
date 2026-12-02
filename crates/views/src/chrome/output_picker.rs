@@ -154,6 +154,11 @@ impl OutputMenu {
         self.at = Some(at);
         cx.notify();
     }
+
+    /// Whether the menu is open.
+    pub(crate) fn is_open(&self) -> bool {
+        self.at.is_some()
+    }
 }
 
 impl Render for OutputMenu {

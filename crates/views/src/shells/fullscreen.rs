@@ -464,7 +464,7 @@ impl FullscreenView {
     /// Whether anything under the pointer should hold the chrome awake. A hover flag only counts
     /// while the pointer is over the window: one set when it left stays set, and a stale flag
     /// would keep the controls up for good. A Jam invite, a panel's track menu, an artist's menu
-    /// or the Sessions menu drawn over the view holds it too, since the pointer over any of them
+    /// the Sessions menu or the output menu drawn over the view holds it too, since the pointer over any of them
     /// never reaches the view and the cursor would hide under it.
     fn busy(&self, cx: &App) -> bool {
         let parked = self.volume.parked()
@@ -481,6 +481,7 @@ impl FullscreenView {
             || self.context_menu.is_some()
             || CardMenu::open(cx)
             || self.sessions.read(cx).open()
+            || self.outputs.read(cx).is_open()
             || (self.panel.is_some() && self.aside.read(cx).menu_open())
             || Sonora::global(cx).devices.read(cx).invite().is_some()
     }
