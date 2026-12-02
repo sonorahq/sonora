@@ -121,8 +121,9 @@ pub(crate) struct TileLook {
 }
 
 /// An album card drawn as a view of its own through `cached`, so its hover fade, its press and
-/// its cover landing redraw it alone while the cards around it replay. It renders from the
-/// look its grid gave it and reads no other entity, `Playback` least of all.
+/// its cover landing redraw it alone while the cards around it replay, and a scroll moves the
+/// cards it drew before instead of drawing them again. It renders from the look its grid gave
+/// it and reads no other entity, `Playback` least of all.
 pub(crate) struct AlbumTile {
     /// What the card's element id starts with, the album id following it.
     prefix: &'static str,
@@ -246,7 +247,8 @@ impl AlbumTiles {
     }
 }
 
-/// One row of album tiles, each drawn through its view's cache unless it just changed.
+/// One row of album tiles, each drawn through its view's cache unless it just changed. A tile
+/// that only moved, as a scroll moves them, replays moved.
 #[derive(IntoElement)]
 pub(crate) struct AlbumGrid {
     layout: CardLayout,
@@ -284,6 +286,7 @@ impl RenderOnce for AlbumGrid {
                             .w(layout.card)
                             .h(height),
                     )
+                    .movable()
                     .into_any_element(),
             });
 

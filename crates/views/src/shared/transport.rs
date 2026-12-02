@@ -4,7 +4,7 @@ use gpui::accesskit::Toggled;
 use gpui::prelude::*;
 use gpui::{App, Entity, Global, SharedString, div};
 use i18n::t;
-use state::{Elsewhere, Playback, Repeat, Sonora};
+use state::{Elsewhere, ListenMode, Playback, Repeat, Sonora};
 use ui::{ActiveTheme as _, Button, Side, clock};
 
 use crate::shared::ambient;
@@ -134,6 +134,9 @@ pub(crate) fn like(track: Option<&music::Track>, playback: &Entity<Playback>, cx
     let playback = playback.clone();
     let id = track.and_then(|track| track.id.as_deref());
     let saved = id.is_some_and(|id| library.read(cx).saved(id));
+    // a radio station is kept on the Radio page, never in a library, but the heart keeps its
+    // room so the controls beside it stay where they are
+    let station = ListenMode::of(track).live();
 
     Button::new("toggle-liked-track")
         .ghost()
@@ -151,7 +154,8 @@ pub(crate) fn like(track: Option<&music::Track>, playback: &Entity<Playback>, cx
             true => theme.primary,
             false => theme.muted_foreground,
         })
-        .disabled(id.is_none())
+        .disabled(id.is_none() || station)
+        .when(station, |button| button.invisible())
         .on_click(move |_, _, cx| {
             // `track` always returns the local track, which is not the currently played track
             // if remote playback has taken over. Use `shown_track` instead.
@@ -185,11 +189,14 @@ pub(crate) fn toggle(playback: &Entity<Playback>, big: bool, frosted: bool, cx: 
         .as_ref()
         .map_or_else(|| held.wants_playing(), |remote| remote.state.playing);
     let idle = held.track().is_none() && steered.is_none() && !held.can_restart_queue(cx);
+    // A station stops rather than pauses, since there is nothing to come back to
+    let live = held.shown_listen_mode(cx).live();
     let playback = playback.clone();
 
-    let (icon, tooltip) = match playing {
-        true => ("icons/pause.svg", "play-pause"),
-        false => ("icons/play.svg", "play-resume"),
+    let (icon, tooltip) = match (playing, live) {
+        (true, true) => ("icons/stop.svg", "play-stop"),
+        (true, false) => ("icons/pause.svg", "play-pause"),
+        (false, _) => ("icons/play.svg", "play-resume"),
     };
 
     // One id for both states, so the button keeps its press and swaps one icon for the other.
@@ -208,6 +215,7 @@ pub(crate) fn toggle(playback: &Entity<Playback>, big: bool, frosted: bool, cx: 
 fn shuffle(playback: &Entity<Playback>, frosted: bool, cx: &App) -> Button {
     let theme = *cx.theme();
     let on = playback.read(cx).shown_shuffle(cx);
+    let live = playback.read(cx).shown_listen_mode(cx).live();
     let playback = playback.clone();
 
     Button::new("shuffle")
@@ -222,6 +230,7 @@ fn shuffle(playback: &Entity<Playback>, frosted: bool, cx: &App) -> Button {
             true => theme.primary,
             false => theme.muted_foreground,
         })
+        .disabled(live)
         .on_click(move |_, _, cx| {
             playback.update(cx, |playback, cx| playback.toggle_shuffle(cx));
         })
@@ -230,6 +239,7 @@ fn shuffle(playback: &Entity<Playback>, frosted: bool, cx: &App) -> Button {
 fn repeat(playback: &Entity<Playback>, frosted: bool, cx: &App) -> Button {
     let theme = *cx.theme();
     let repeat = playback.read(cx).shown_repeat(cx);
+    let live = playback.read(cx).shown_listen_mode(cx).live();
     let playback = playback.clone();
 
     Button::new("repeat")
@@ -251,6 +261,7 @@ fn repeat(playback: &Entity<Playback>, frosted: bool, cx: &App) -> Button {
             Repeat::Off => theme.muted_foreground,
             _ => theme.primary,
         })
+        .disabled(live)
         .on_click(move |_, _, cx| {
             playback.update(cx, |playback, cx| playback.cycle_repeat(cx));
         })
@@ -258,7 +269,13 @@ fn repeat(playback: &Entity<Playback>, frosted: bool, cx: &App) -> Button {
 
 fn previous(playback: &Entity<Playback>, frosted: bool, cx: &App) -> Button {
     let queue = playback.read(cx).shown_queue(cx);
-    let enabled = !queue.editable() || queue.sections.current || queue.sections.past > 0;
+    let sections = &queue.sections;
+    // a lone station has nowhere to go back to, since going back never restarts one
+    let live = playback.read(cx).shown_listen_mode(cx).live();
+    let enabled = match live {
+        true => sections.past > 0 || sections.upcoming > 0,
+        false => !queue.editable() || sections.current || sections.past > 0,
+    };
     let playback = playback.clone();
 
     Button::new("previous")
@@ -267,7 +284,10 @@ fn previous(playback: &Entity<Playback>, frosted: bool, cx: &App) -> Button {
         .small()
         .icon("icons/skip-back.svg")
         .belt(Side::Left)
-        .tooltip_above("player-previous")
+        .tooltip_above(match live {
+            true => "player-previous-station",
+            false => "player-previous",
+        })
         .disabled(!enabled)
         .on_click(move |_, _, cx| {
             playback.update(cx, |playback, cx| playback.previous(cx));
@@ -276,6 +296,7 @@ fn previous(playback: &Entity<Playback>, frosted: bool, cx: &App) -> Button {
 
 fn next(playback: &Entity<Playback>, frosted: bool, cx: &App) -> Button {
     let enabled = playback.read(cx).can_next(cx);
+    let live = playback.read(cx).shown_listen_mode(cx).live();
     let playback = playback.clone();
 
     Button::new("next")
@@ -284,7 +305,10 @@ fn next(playback: &Entity<Playback>, frosted: bool, cx: &App) -> Button {
         .small()
         .icon("icons/skip-forward.svg")
         .belt(Side::Right)
-        .tooltip_above("player-next")
+        .tooltip_above(match live {
+            true => "player-next-station",
+            false => "player-next",
+        })
         .disabled(!enabled)
         .on_click(move |_, _, cx| {
             playback.update(cx, |playback, cx| playback.next(cx));

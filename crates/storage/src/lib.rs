@@ -87,7 +87,23 @@ const SCHEMA: &str = "
         play TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS scrobble_backlog_service
-        ON scrobble_backlog (service, id);";
+        ON scrobble_backlog (service, id);
+    CREATE TABLE IF NOT EXISTS radio_stations (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        address TEXT NOT NULL,
+        homepage TEXT,
+        cover TEXT,
+        added_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS radio_station_covers (
+        station TEXT PRIMARY KEY,
+        cover TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS radio_station_order (
+        station TEXT PRIMARY KEY,
+        position INTEGER NOT NULL
+    );";
 
 #[derive(Clone)]
 pub struct Database {

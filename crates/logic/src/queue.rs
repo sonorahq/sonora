@@ -294,8 +294,9 @@ fn record<'a, O: Clone + PartialEq + 'a>(
     }
 }
 
+/// Whether `track` plays without the account: a file on this disk or a radio station.
 fn local(track: &Track) -> bool {
-    track.id.as_deref().is_some_and(music::is_local_id)
+    track.id.as_deref().is_some_and(music::plays_locally)
 }
 
 fn sift<T>(
@@ -613,7 +614,8 @@ impl<O: Clone + PartialEq> Order<O> {
         before != self.upcoming.len()
     }
 
-    /// Drops everything but the listener's own files, as when the account signs out.
+    /// Drops everything but the listener's own files and radio stations, as when the account
+    /// signs out.
     pub fn purge(&mut self) {
         let suggested = self.drop_suggested();
         self.suggested += 1;
@@ -925,7 +927,9 @@ impl<O: Clone + PartialEq> Order<O> {
         self.upcoming = past.split_off(index + 1).into();
         self.suggested += 1;
         self.current = past.pop();
-        if self.shuffle {
+        let listening =
+            crate::live::ListenMode::of(self.current.as_ref().map(|entry| entry.track.as_ref()));
+        if self.shuffle && listening.reorders() {
             self.reorder();
             past.clear();
         }
@@ -1415,9 +1419,10 @@ fn queue_uid() -> String {
     format!("sonora-{:016x}", fastrand::u64(..))
 }
 
-/// Excludes local files from the provider's queue report while retaining occurrence identities.
+/// Excludes local files and stations from the provider's queue report while retaining
+/// occurrence identities.
 fn connect_entry<O>(entry: &Entry<O>) -> Option<QueuedTrack> {
-    let id = entry.id().filter(|id| !music::is_local_id(id))?;
+    let id = entry.id().filter(|id| !music::plays_locally(id))?;
     Some(QueuedTrack {
         id: id.to_owned(),
         uid: entry.uid.clone(),

@@ -46,6 +46,7 @@ mod rows;
 mod scrobbling;
 mod sessions;
 mod sound;
+mod stations;
 mod storage;
 mod themes;
 
@@ -83,8 +84,12 @@ enum Slot {
     Accounts,
     AccountsLink,
     LocalFolder,
+    /// The row that opens the radio stations page, saying how many stations there are.
+    RadioLink,
     SubsonicLibrary,
     Folders,
+    /// The radio stations page's list with its add, import and export buttons.
+    Stations,
     Theme,
     Adaptive,
     CommunityThemes,
@@ -410,6 +415,10 @@ impl SettingsView {
         let trail = router::trail(cx);
         cx.observe(&trail, |this, _, cx| this.poll_storage(cx))
             .detach();
+        cx.observe(&Sonora::global(cx).radio_stations.clone(), |this, _, cx| {
+            this.remeasure(cx)
+        })
+        .detach();
         cx.observe(&Scan::global(cx), |this, _, cx| this.remeasure(cx))
             .detach();
         let chrome = Chrome::entity(cx);
@@ -860,6 +869,7 @@ impl SettingsView {
             SettingsPage::Keybinds => self.keybinds_groups(),
             SettingsPage::LyricsSources => self.lyrics_sources_groups(),
             SettingsPage::MusicFolders => self.music_folders_groups(),
+            SettingsPage::RadioStations => self.radio_stations_groups(),
             SettingsPage::Accounts => self.accounts_page_groups(cx),
         }
     }
@@ -1006,7 +1016,7 @@ impl SettingsView {
     /// of searches.
     fn slot_meta(&self, slot: Slot, cx: &App) -> Option<(SharedString, SharedString)> {
         let meta = match slot {
-            Slot::Folders | Slot::AccountsLink => return None,
+            Slot::Folders | Slot::Stations | Slot::AccountsLink => return None,
             Slot::Startup => (t!("settings-startup"), t!("settings-startup-detail")),
             Slot::Provider => (t!("settings-provider"), t!("settings-provider-detail")),
             Slot::Entries => (t!("settings-entries"), t!("settings-entries-detail")),
@@ -1036,6 +1046,10 @@ impl SettingsView {
                     true => t!("settings-local-folder-empty"),
                     false => SharedString::default(),
                 },
+            ),
+            Slot::RadioLink => (
+                t!("settings-radio-stations"),
+                t!("settings-radio-stations-detail"),
             ),
             Slot::SubsonicLibrary => (t!("settings-subsonic-library"), SharedString::default()),
             Slot::Theme => (t!("settings-theme"), t!("settings-theme-detail")),
@@ -1344,6 +1358,8 @@ impl SettingsView {
             Slot::LocalFolder => self.local_folder_row(cx),
             Slot::SubsonicLibrary => self.subsonic_library_row(cx),
             Slot::Folders => self.folders(cx),
+            Slot::RadioLink => self.radio_link_row(cx),
+            Slot::Stations => self.stations(cx),
             Slot::Theme | Slot::Icons | Slot::Corners => div().into_any_element(),
             Slot::Adaptive => self.adaptive_row(cx),
             Slot::CommunityThemes => self.community_themes_row(cx),

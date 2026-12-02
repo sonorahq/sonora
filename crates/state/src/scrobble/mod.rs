@@ -463,6 +463,14 @@ impl Scrobbling {
     /// Starts a play and reports it to every live service. A pause and resume of the same track
     /// keeps the original start time, so the listen is timed from when it really began.
     fn begin(&mut self, cx: &mut Context<Self>) {
+        // a station's song is only what its note says, so no service hears of it, and the song
+        // it took over from stops showing as playing
+        if self.playback.read(cx).listen_mode().live() {
+            if self.current.is_some() {
+                self.end(cx);
+            }
+            return;
+        }
         let playback = self.playback.read(cx);
         let Some(track) = playback.track() else {
             return;
@@ -645,9 +653,13 @@ impl Scrobbling {
     }
 
     /// The client that serves the current track, and the track's id on it. Local files go to
-    /// the local client, which keeps no record and ignores the report.
+    /// the local client, which keeps no record and ignores the report. A radio station belongs
+    /// to no provider, so none hears of it.
     fn provider(&self, cx: &App) -> Option<(Arc<dyn MusicApi>, String)> {
-        let id = self.current.clone()?;
+        let id = self
+            .current
+            .clone()
+            .filter(|id| !music::is_station_id(id))?;
         let session = self.session.read(cx);
         let client = match music::is_local_id(&id) {
             true => session.local_client(),

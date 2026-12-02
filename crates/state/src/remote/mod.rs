@@ -1,5 +1,6 @@
 use std::ffi::c_void;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -93,6 +94,9 @@ pub struct Remote {
     /// the stream loads can be republished without dropping the cover already on show.
     art: Option<String>,
     length: Option<Duration>,
+    /// The title, artists and album last handed to the widget. A radio station renames its track
+    /// with every song it plays, under the same id.
+    named: Option<(String, String, String)>,
     reported: Option<PlaybackState>,
     at: Duration,
     /// When `at` was published, so the next position can be checked against steady playback.
@@ -140,6 +144,7 @@ impl Remote {
             source: None,
             art: None,
             length: None,
+            named: None,
             reported: None,
             at: Duration::ZERO,
             stamp: Instant::now(),
@@ -227,7 +232,16 @@ impl Remote {
                 self.artwork = Some(self.fetch_artwork(track, url, cx));
             }
         }
-        if track.map(|track| track.duration) != self.length {
+        let named = track.map(|track| {
+            (
+                track.name.clone(),
+                track.artists.clone(),
+                track.album.clone(),
+            )
+        });
+        let renamed = !moved && named != self.named;
+        self.named = named;
+        if renamed || track.map(|track| track.duration) != self.length {
             let art = self.art.take();
             self.describe(track, art.as_deref(), cx);
         }
@@ -305,8 +319,9 @@ fn is_remote(cover: &str) -> bool {
     cover.starts_with("http://") || cover.starts_with("https://")
 }
 
-/// The cached file for a cover url, downloaded on first sight. The bytes have to decode as an
-/// image before they are kept, so the widget never opens something it cannot draw.
+/// The cached file for a cover url, downloaded on first sight. The bytes have to open as an image
+/// of a format the widget draws before they are kept. Only the header is read for that, since
+/// nothing here needs the pixels.
 async fn artwork(url: &str) -> Result<PathBuf> {
     let dir = dirs::cache_dir()
         .unwrap_or_else(std::env::temp_dir)
@@ -331,11 +346,9 @@ async fn artwork(url: &str) -> Result<PathBuf> {
         }
     }
 
-    let bytes = reqwest::Client::builder()
-        .timeout(COVER_TIMEOUT)
-        .build()
-        .context("cannot build the cover client")?
+    let bytes = music::tls::client()
         .get(url)
+        .timeout(COVER_TIMEOUT)
         .send()
         .await
         .context("cannot request the cover")?
@@ -345,7 +358,9 @@ async fn artwork(url: &str) -> Result<PathBuf> {
         .await
         .context("cannot read the cover")?;
     let format = image::guess_format(&bytes).context("cannot tell the cover format")?;
-    image::load_from_memory_with_format(&bytes, format).context("cannot decode the cover")?;
+    image::ImageReader::with_format(Cursor::new(&bytes), format)
+        .into_dimensions()
+        .context("cannot decode the cover")?;
 
     std::fs::create_dir_all(&dir).context("cannot create the artwork cache")?;
     let path = dir.join(&key).with_extension(extension(format));
