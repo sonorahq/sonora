@@ -31,6 +31,9 @@ mod backlog;
 const FAILED: &str = "settings-scrobble-failed";
 /// What the settings row says when the service refused the API key while linking.
 const KEY_REFUSED: &str = "settings-scrobble-key-refused";
+/// How often a playing track's position is repeated to its provider, as Plex's own players do,
+/// so the server's playhead moves between a start, a pause, a seek and a stop.
+const BEAT: Duration = Duration::from_secs(10);
 
 /// One state report on its way to the provider that served the track.
 type Reported = (Arc<dyn MusicApi>, String, Report, Duration);
@@ -177,6 +180,9 @@ pub struct Scrobbling {
     reported: bool,
     /// Where the current track was last heard, for the report that says it stopped.
     position: Duration,
+    /// When the provider last heard a report, so the next [`BEAT`] counts from a start, a pause
+    /// or a seek.
+    told: Instant,
     /// The queue that sends state reports one at a time. A segue puts a stop and the next start
     /// back to back, and the start has to land last or the server forgets the new track.
     reports: mpsc::UnboundedSender<Reported>,
@@ -259,6 +265,7 @@ impl Scrobbling {
             since: None,
             reported: false,
             position: Duration::ZERO,
+            told: Instant::now(),
             reports: send_reports(&io),
             _hearing: hearing,
             link: None,
@@ -588,10 +595,10 @@ impl Scrobbling {
         }
     }
 
-    /// Submits the play to every service that has not had it yet, once it has played long
-    /// enough.
+    /// Repeats the position to the provider every [`BEAT`] while the track plays, and submits
+    /// the play to every service that has not had it yet, once it has played long enough.
     fn tick(&mut self, cx: &mut Context<Self>) {
-        if self.play.is_none() {
+        if self.play.is_none() && self.current.is_none() {
             return;
         }
         let playback = self.playback.read(cx);
@@ -601,6 +608,9 @@ impl Scrobbling {
             self.position = playback.position();
         }
         self.listening(playing);
+        if playing && beat_due(self.told, Instant::now()) {
+            self.report(Report::Progress, cx);
+        }
         let played = self.time_listened();
         let Some(play) = self.play.as_ref() else {
             return;
@@ -645,7 +655,8 @@ impl Scrobbling {
     }
 
     /// Sends the provider the current track's state at the last position heard.
-    fn report(&self, report: Report, cx: &App) {
+    fn report(&mut self, report: Report, cx: &App) {
+        self.told = Instant::now();
         let Some((client, id)) = self.provider(cx) else {
             return;
         };
@@ -690,6 +701,12 @@ fn judge(
             refused,
         })
         .ok();
+}
+
+/// Whether the provider is due another report of a track that is still playing, the last one
+/// having gone out at `told`.
+fn beat_due(told: Instant, now: Instant) -> bool {
+    now.saturating_duration_since(told) >= BEAT
 }
 
 /// Turns a track into a listen. A track with no artist or no title is not submittable anywhere.
@@ -758,4 +775,24 @@ fn tell(
         }
     });
     sender
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn beat_waits_for_the_interval() {
+        let told = Instant::now();
+        assert!(!beat_due(told, told));
+        assert!(!beat_due(told, told + BEAT - Duration::from_millis(1)));
+        assert!(beat_due(told, told + BEAT));
+        assert!(beat_due(told, told + BEAT * 3));
+    }
+
+    #[test]
+    fn beat_is_not_due_before_the_last_report() {
+        let now = Instant::now();
+        assert!(!beat_due(now + BEAT, now));
+    }
 }

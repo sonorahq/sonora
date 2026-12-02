@@ -999,7 +999,9 @@ impl MusicApi for SubsonicClient {
 
     /// Sends the position and state through `reportPlayback`, with scrobbling left to `played`.
     /// A server without the extension only hears that the track is playing, through the
-    /// now-playing form of `scrobble`, since it has nowhere to put a position.
+    /// now-playing form of `scrobble`, since it has nowhere to put a position. It skips
+    /// `Report::Progress`, which would only repeat that now playing to the services the server
+    /// forwards it to.
     async fn report(&self, track_id: &str, report: Report, position: Duration) -> Result<()> {
         if !self.lists(PLAYBACK_REPORT).await {
             return match report {
@@ -1009,11 +1011,11 @@ impl MusicApi for SubsonicClient {
                     .await
                     .map_err(bare)
                     .with_context(|| format!("cannot report {track_id} as playing")),
-                Report::Paused | Report::Stopped => Ok(()),
+                Report::Progress | Report::Paused | Report::Stopped => Ok(()),
             };
         }
         let state = match report {
-            Report::Playing => "playing",
+            Report::Playing | Report::Progress => "playing",
             Report::Paused => "paused",
             Report::Stopped => "stopped",
         };

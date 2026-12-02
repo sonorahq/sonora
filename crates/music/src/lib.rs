@@ -168,6 +168,9 @@ pub enum MediaKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Report {
     Playing,
+    /// Still playing, repeated every few seconds so the server's playhead keeps moving between
+    /// events. A server that has nowhere to put a position ignores it.
+    Progress,
     Paused,
     Stopped,
 }
@@ -298,7 +301,8 @@ pub trait MusicApi: Send + Sync {
     }
 
     /// Tells the provider's own server whether a track is playing and where it is. It is sent on
-    /// every start, pause, seek and stop, and never counts as a listen. A provider that keeps no
+    /// every start, pause, seek and stop, and as `Report::Progress` every few seconds while the
+    /// track plays, and never counts as a listen. A provider that keeps no
     /// listening record keeps the default and makes no request.
     async fn report(&self, _track_id: &str, _report: Report, _position: Duration) -> Result<()> {
         Ok(())
