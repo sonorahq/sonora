@@ -17,6 +17,7 @@ use state::{
 };
 use ui::{Artwork, Button, Flight, Pinnable, Popup, Room, Scrollbar, ScrubberState, Sprung};
 
+use crate::chrome::OutputMenu;
 use crate::chrome::sessions_button::SessionsButton;
 use crate::chrome::timeline::{Released, Timeline};
 use crate::chrome::{Chrome, SidebarRight};
@@ -120,6 +121,8 @@ pub(crate) struct PlayerBar {
     settings: Entity<AppSettings>,
     track_menu: ItemMenu,
     sessions: Entity<SessionsButton>,
+    /// The output device menu a right click on the volume button opens.
+    outputs: Entity<OutputMenu>,
     context_menu: Option<(music::Track, Point<Pixels>)>,
     /// The clocks and the seek bar, which follow the position without redrawing the bar.
     timeline: Entity<Timeline>,
@@ -157,6 +160,10 @@ impl VolumeHost for PlayerBar {
     fn playback(&self) -> &Entity<Playback> {
         &self.playback
     }
+
+    fn output_menu(&self) -> &Entity<OutputMenu> {
+        &self.outputs
+    }
 }
 
 impl PlayerBar {
@@ -189,6 +196,7 @@ impl PlayerBar {
             settings,
             track_menu: ItemMenu::new(playlist_scrollbar, cx),
             sessions,
+            outputs: cx.new(|cx| OutputMenu::new(Sonora::global(cx).outputs.clone(), cx)),
             context_menu: None,
             timeline,
             volume: ScrubberState::new("volume"),
@@ -299,12 +307,12 @@ impl PlayerBar {
                 self.rising.held,
                 width,
                 &self.playback,
+                &self.outputs,
                 cx,
             )
             .into_any_element(),
-            Volume::Rising => {
-                rising_volume(&self.rising, &self.playback, false, cx).into_any_element()
-            }
+            Volume::Rising => rising_volume(&self.rising, &self.playback, &self.outputs, false, cx)
+                .into_any_element(),
         }
     }
 

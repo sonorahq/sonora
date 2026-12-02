@@ -24,7 +24,8 @@ use ui::{
 };
 
 use crate::chrome::{
-    Aside, BarParts, COVER_GAP, PlayerBar, SessionsButton, TitleBarOptions, Volume, jam, members,
+    Aside, BarParts, COVER_GAP, OutputMenu, PlayerBar, SessionsButton, TitleBarOptions, Volume,
+    jam, members,
 };
 use crate::shared::menus::{CardMenu, ItemMenu};
 use crate::shared::now_playing::track_details;
@@ -184,6 +185,8 @@ pub struct FullscreenView {
     /// The Sessions picker below `Room::Wide`, where the player bar has its own.
     sessions: Entity<SessionsButton>,
     over_volume: Option<f32>,
+    /// The output device menu a right click on the volume button opens.
+    outputs: Entity<OutputMenu>,
 }
 
 impl VolumeHost for FullscreenView {
@@ -193,6 +196,10 @@ impl VolumeHost for FullscreenView {
 
     fn playback(&self) -> &Entity<Playback> {
         &self.playback
+    }
+
+    fn output_menu(&self) -> &Entity<OutputMenu> {
+        &self.outputs
     }
 }
 
@@ -278,6 +285,7 @@ impl FullscreenView {
             pending: None,
             over_seek: None,
             volume: RisingVolume::new("fullscreen-volume-slider"),
+            outputs: cx.new(|cx| OutputMenu::new(Sonora::global(cx).outputs.clone(), cx)),
             over_pill: false,
             over_transport: false,
             over_leave: false,
@@ -1029,13 +1037,17 @@ impl FullscreenView {
                     self.volume.held,
                     width,
                     &self.playback,
+                    &self.outputs,
                     cx,
                 ),
                 hide,
             )
             .into_any_element(),
-            Volume::Rising => dozing(rising_volume(&self.volume, &self.playback, false, cx), hide)
-                .into_any_element(),
+            Volume::Rising => dozing(
+                rising_volume(&self.volume, &self.playback, &self.outputs, false, cx),
+                hide,
+            )
+            .into_any_element(),
         };
         let parts = BarParts {
             now_playing: div()
@@ -1388,7 +1400,13 @@ impl FullscreenView {
     }
 
     fn sound(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        rising_volume(&self.volume, &self.playback, ambient::shown(cx), cx)
+        rising_volume(
+            &self.volume,
+            &self.playback,
+            &self.outputs,
+            ambient::shown(cx),
+            cx,
+        )
     }
 
     /// Covers the whole view while the controls sleep and the cursor is hidden, so nothing under

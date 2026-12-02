@@ -1,7 +1,8 @@
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    Context, Entity, MouseUpEvent, Pixels, ScrollEvent, Window, deferred, div, px, relative,
+    Context, Entity, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, ScrollEvent, Window,
+    deferred, div, px, relative,
 };
 use i18n::t;
 use state::Playback;
@@ -10,6 +11,7 @@ use ui::{
     ScrubberState,
 };
 
+use crate::chrome::OutputMenu;
 use crate::shared::transport::{NOTCH, percent, volume_icon};
 
 /// How tall the slider stands once it has risen.
@@ -65,6 +67,15 @@ impl RisingVolume {
 pub(crate) trait VolumeHost: Sized + 'static {
     fn volume(&mut self) -> &mut RisingVolume;
     fn playback(&self) -> &Entity<Playback>;
+    /// The output device menu a right click on the mute button opens.
+    fn output_menu(&self) -> &Entity<OutputMenu>;
+}
+
+/// Opens the host's output device menu where a right click landed on the mute button.
+fn open_outputs<V: VolumeHost>(host: &mut V, event: &MouseDownEvent, cx: &mut Context<V>) {
+    cx.stop_propagation();
+    let at = event.position;
+    host.output_menu().update(cx, |menu, cx| menu.open(at, cx));
 }
 
 /// Turns the volume by one notch for each step of the wheel, and keeps the wheel from the page.
@@ -98,6 +109,7 @@ pub(crate) fn volume_slider<V: VolumeHost>(
     held: bool,
     width: Pixels,
     playback: &Entity<Playback>,
+    output_menu: &Entity<OutputMenu>,
     cx: &mut Context<V>,
 ) -> gpui::Stateful<gpui::Div> {
     let theme = *cx.theme();
@@ -118,21 +130,29 @@ pub(crate) fn volume_slider<V: VolumeHost>(
         .gap_1()
         .on_scroll(cx.listener(turn_volume))
         .child(
-            Button::new("volume")
-                .ghost()
-                .small()
-                .icon(volume_icon(level))
-                .snapping()
-                .tooltip_above(match muted {
-                    true => "player-unmute",
-                    false => "player-mute",
-                })
-                .tint(theme.muted_foreground)
-                .on_click(cx.listener(move |this: &mut V, _, _, cx| {
-                    this.playback()
-                        .update(cx, |playback, cx| playback.toggle_muted(cx));
-                })),
+            div()
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(|this: &mut V, event, _, cx| open_outputs(this, event, cx)),
+                )
+                .child(
+                    Button::new("volume")
+                        .ghost()
+                        .small()
+                        .icon(volume_icon(level))
+                        .snapping()
+                        .tooltip_above(match muted {
+                            true => "player-unmute",
+                            false => "player-mute",
+                        })
+                        .tint(theme.muted_foreground)
+                        .on_click(cx.listener(move |this: &mut V, _, _, cx| {
+                            this.playback()
+                                .update(cx, |playback, cx| playback.toggle_muted(cx));
+                        })),
+                ),
         )
+        .child(output_menu.clone())
         .child(
             div().w(width).flex_none().child(
                 Scrubber::new(slider, level)
@@ -164,6 +184,7 @@ pub(crate) fn volume_slider<V: VolumeHost>(
 pub(crate) fn rising_volume<V: VolumeHost>(
     volume: &RisingVolume,
     playback: &Entity<Playback>,
+    output_menu: &Entity<OutputMenu>,
     frosted: bool,
     cx: &mut Context<V>,
 ) -> gpui::Div {
@@ -185,9 +206,14 @@ pub(crate) fn rising_volume<V: VolumeHost>(
         .flex()
         .flex_none()
         .on_scroll(cx.listener(turn_volume))
+        .child(output_menu.clone())
         .child(
             div()
                 .id("volume-hover")
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(|this: &mut V, event, _, cx| open_outputs(this, event, cx)),
+                )
                 .on_hover(cx.listener(|this: &mut V, hovering: &bool, _, cx| {
                     this.volume().over_button = *hovering;
                     cx.notify();
