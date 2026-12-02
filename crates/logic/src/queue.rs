@@ -294,8 +294,9 @@ fn record<'a, O: Clone + PartialEq + 'a>(
     }
 }
 
+/// Whether `track` plays without the account: a file on this disk or a radio station.
 fn local(track: &Track) -> bool {
-    track.id.as_deref().is_some_and(music::is_local_id)
+    track.id.as_deref().is_some_and(music::plays_locally)
 }
 
 fn sift<T>(
@@ -613,7 +614,8 @@ impl<O: Clone + PartialEq> Order<O> {
         before != self.upcoming.len()
     }
 
-    /// Drops everything but the listener's own files, as when the account signs out.
+    /// Drops everything but the listener's own files and radio stations, as when the account
+    /// signs out.
     pub fn purge(&mut self) {
         let suggested = self.drop_suggested();
         self.suggested += 1;

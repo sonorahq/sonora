@@ -221,9 +221,11 @@ async fn read_listing(mut response: Response) -> Result<String> {
         && let Some(chunk) = response
             .chunk()
             .await
+            .map_err(reqwest::Error::without_url)
             .context("cannot read the radio station's playlist")?
     {
-        listed.extend_from_slice(&chunk);
+        let room = LISTING_LIMIT - listed.len();
+        listed.extend_from_slice(&chunk[..chunk.len().min(room)]);
     }
     Ok(String::from_utf8_lossy(&listed).into_owned())
 }

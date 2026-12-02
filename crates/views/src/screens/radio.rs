@@ -124,6 +124,11 @@ impl RadioView {
                 let (from, to) = (*from, *to);
                 this.stations
                     .update(cx, |stations, cx| stations.move_station(from, to, cx));
+                // the moved row stays picked, so the next keyboard move carries it on
+                this.table.update(cx, |table, cx| {
+                    table.delegate_mut().select(to);
+                    cx.notify();
+                });
             }
             _ => {}
         })

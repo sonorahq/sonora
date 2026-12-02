@@ -467,6 +467,10 @@ impl Scrobbling {
         let Some(track) = playback.track() else {
             return;
         };
+        // a station's song is only what its note says, so no service hears of it
+        if playback.listen_mode().live() {
+            return;
+        }
         let resumed = track.id.is_some() && self.current == track.id;
         if !resumed {
             self.current = track.id.clone();

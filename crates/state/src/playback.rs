@@ -1249,14 +1249,19 @@ impl Playback {
         cx.notify();
     }
 
-    /// Pauses the engine the new track does not belong to, so the two never sound at once.
+    /// Pauses the engine the new track does not belong to, so the two never sound at once. A
+    /// station that played there is stopped, or its broadcast would keep downloading.
     fn silence_other(&self, id: &str) {
         let other = match music::plays_locally(id) {
             true => self.engine.as_deref(),
             false => self.local_engine.as_deref(),
         };
-        if let Some(engine) = other {
-            engine.pause();
+        let Some(engine) = other else {
+            return;
+        };
+        match self.listen_mode().holds_place() {
+            true => engine.pause(),
+            false => engine.stop(),
         }
     }
 
@@ -1340,7 +1345,8 @@ impl Playback {
             self.throttles = 0;
         }
 
-        self.track = Some(track.clone());
+        // a station tuned in again starts bare, rather than as the song it last named
+        self.track = Some(self.on_air.reset(track));
         self.state = PlaybackState::Loading;
         self.position = at;
         self.clock.reset(at, false);
@@ -2681,6 +2687,9 @@ impl Playback {
         if let Some(engine) = self.active_engine() {
             engine.stop();
         }
+        if let Some(track) = self.track.take() {
+            self.track = Some(self.on_air.reset(&track));
+        }
         self.resume_at = Some(Duration::ZERO);
         self.resume_ready = false;
         self.state = PlaybackState::Paused;
@@ -2919,7 +2928,11 @@ impl Playback {
 
     /// Writes the position to settings for resuming, every few seconds or when `force`d.
     fn remember(&mut self, force: bool, cx: &mut Context<Self>) {
-        let position = self.position;
+        // a station has no place to come back to, so the next launch tunes in afresh
+        let position = match self.listen_mode().holds_place() {
+            true => self.position,
+            false => Duration::ZERO,
+        };
         if !force && position.abs_diff(self.stored) < RESUME_STEP {
             return;
         }

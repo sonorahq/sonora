@@ -73,6 +73,18 @@ impl OnAir {
         (shown, lookup)
     }
 
+    /// Forgets the song laid over the station, and any cover still being looked up for it, as
+    /// `track` starts or the station stops. Answers `track` bare of any song, which is the
+    /// station as listed when it is the one that played.
+    pub(crate) fn reset(&mut self, track: &Track) -> Track {
+        self.title = None;
+        self.lookup = None;
+        match self.station.take() {
+            Some(station) if station.id == track.id => station,
+            _ => track.clone(),
+        }
+    }
+
     /// Keeps the lookup running until it answers or the station moves on.
     pub(crate) fn hold(&mut self, lookup: Task<()>) {
         self.lookup = Some(lookup);

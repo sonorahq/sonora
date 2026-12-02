@@ -79,6 +79,9 @@ impl RadioStations {
             SessionEvent::SignedOut => {
                 this.server_task = None;
                 this.server.clear();
+                this.loading = false;
+                this.error = None;
+                this.scope = None;
                 this.relist(cx);
             }
             SessionEvent::WentOffline | SessionEvent::LocalChanged => {}
@@ -178,9 +181,9 @@ impl RadioStations {
         now.address = draft.address.clone();
         now.homepage = draft.homepage.clone();
         now.cover = draft.cover.clone();
-        repin(&listed.station.track(), Some(&now.track()), cx);
         match listed.keeper {
             Keeper::Sonora => {
+                repin(&listed.station.track(), Some(&now.track()), cx);
                 let station = RadioStation {
                     id: listed.station.id.clone(),
                     name: draft.name,
@@ -198,6 +201,7 @@ impl RadioStations {
                 let Some((client, scope)) = self.server_client(cx) else {
                     return;
                 };
+                repin(&listed.station.track(), Some(&now.track()), cx);
                 let id = listed.station.id.clone();
                 if let Some(kept) = self.server.iter_mut().find(|kept| kept.id == id) {
                     kept.name = draft.name.clone();
@@ -227,9 +231,9 @@ impl RadioStations {
 
     /// Removes `listed` from wherever it is kept.
     pub fn remove(&mut self, listed: &Listed, cx: &mut Context<Self>) {
-        repin(&listed.station.track(), None, cx);
         match listed.keeper {
             Keeper::Sonora => {
+                repin(&listed.station.track(), None, cx);
                 let id = listed.station.id.clone();
                 self.own.retain(|kept| kept.id != id);
                 self.relist(cx);
@@ -239,6 +243,7 @@ impl RadioStations {
                 let Some((client, scope)) = self.server_client(cx) else {
                     return;
                 };
+                repin(&listed.station.track(), None, cx);
                 let id = listed.station.id.clone();
                 self.server.retain(|kept| kept.id != id);
                 self.relist(cx);

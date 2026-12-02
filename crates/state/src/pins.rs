@@ -304,6 +304,7 @@ impl Pins {
         let Some(slug) = self.slug_of(&pin.id, cx) else {
             return;
         };
+        let pin = listed_station(pin, cx);
         let known = self.holds(&pin, cx);
         match gap {
             Some(_) => self.settle(cx),
@@ -525,6 +526,25 @@ impl Pins {
         });
         self.changed(cx);
     }
+}
+
+/// A station's pin named and pictured as the station list has it, since a pin taken from the
+/// player carries the song the station played then. Any other pin comes back as it was.
+fn listed_station(pin: Pin, cx: &App) -> Pin {
+    if pin.kind != PinKind::Station {
+        return pin;
+    }
+    let track = Track {
+        id: Some(pin.id.clone()),
+        ..Track::default()
+    };
+    crate::Sonora::global(cx)
+        .radio_stations
+        .read(cx)
+        .of(&track)
+        .and_then(|listed| station_pin(&listed.station.track()))
+        .map(|listed| listed.origin(pin.origin.clone()))
+        .unwrap_or(pin)
 }
 
 /// The pin of a radio station's track, or `None` for any other track.
