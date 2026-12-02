@@ -46,6 +46,10 @@ use state::AppSettings;
 use state::{PageWidth, Sonora};
 use ui::{ActiveTheme as _, MIN_CONTENT, Room, Rounding, eyebrow};
 
+/// How many insets a page keeps beside it on its narrower side when it moves towards the
+/// window's centre. A page with less room than that around it stays where it is.
+const KEEP_INSETS: f32 = 6.;
+
 /// The radius every element touching a corner of the window rounds that corner with, or `None`
 /// under server-side decorations or `Rounding::Square`. It never exceeds half the title bar's
 /// height, since GPUI clamps a quad's radius to half its shorter side and the title bar would
@@ -282,9 +286,10 @@ impl Chrome {
     }
 
     /// How far right of the content area's centre a column with `slack` free on either side
-    /// stands. On a window wide enough for the island it moves towards the window's centre as
-    /// far as `slack` allows, so it lines up with the player bar. It stays put while the bar is
-    /// an island centred on the page, and on narrower windows.
+    /// stands. On a window wide enough for the island it moves towards the window's centre, so
+    /// it lines up with the player bar, but only as far as keeps `KEEP_INSETS` insets free on
+    /// its narrower side. A page with little room beside it stays centred on the content area.
+    /// It stays put too while the bar is an island centred on the page.
     pub fn shift(slack: Pixels, window: &Window, cx: &App) -> Pixels {
         let page = Sonora::global(cx)
             .settings
@@ -296,7 +301,7 @@ impl Chrome {
             return Pixels::ZERO;
         }
         let chrome = Self::get(cx);
-        let slack = slack.max(Pixels::ZERO);
+        let slack = (slack - cx.theme().metrics.inset * KEEP_INSETS).max(Pixels::ZERO);
         window
             .pixel_snap((chrome.sidebar_right - chrome.sidebar_left) / 2.)
             .clamp(-slack, slack)
