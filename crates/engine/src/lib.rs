@@ -974,7 +974,7 @@ fn announce_length(events: &UnboundedSender<PlaybackEvent>, id: &str, duration: 
 /// How a track id is named in the log. A station's id holds its stream address, which can
 /// carry the listener's own token, so it is left out.
 fn logged(id: &str) -> &str {
-    match music::is_station_id(id) {
+    match id.starts_with(music::STATION_PREFIX) {
         true => "a radio station",
         false => id,
     }

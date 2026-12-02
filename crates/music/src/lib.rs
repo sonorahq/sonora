@@ -18,6 +18,8 @@ mod redact;
 pub mod smart;
 pub mod stations;
 pub mod tls;
+mod track_id;
+pub use track_id::TrackId;
 pub mod trouble;
 pub mod vault;
 
@@ -68,56 +70,18 @@ pub const SUGGESTIONS: usize = 10;
 /// The duration tolerance for recognizing the same recording across releases.
 const SAME_SONG: Duration = Duration::from_secs(5);
 
-/// What an id names, read from it once: something the signed-in provider keeps, something of
-/// the music folder, or an internet radio station with the address its stream plays from. A
-/// provider's id is opaque, so only the ids Sonora makes itself carry a prefix to tell them apart.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum IdKind<'a> {
-    Provider(&'a str),
-    Local(&'a str),
-    Station { address: &'a str },
-}
-
-impl<'a> IdKind<'a> {
-    pub fn of(id: &'a str) -> Self {
-        if let Some(address) = id.strip_prefix(STATION_PREFIX) {
-            return Self::Station { address };
-        }
-        let local = [
-            LOCAL_TRACK_PREFIX,
-            LOCAL_ALBUM_PREFIX,
-            LOCAL_ARTIST_PREFIX,
-            LOCAL_PLAYLIST_PREFIX,
-            LOCAL_GENRE_PREFIX,
-        ]
-        .iter()
-        .any(|prefix| id.starts_with(prefix));
-        match local {
-            true => Self::Local(id),
-            false => Self::Provider(id),
-        }
-    }
-
-    /// Whether it plays through the engine of local files rather than the provider's: a file on
-    /// disk or a station. Neither can be handed to another device.
-    pub fn plays_locally(self) -> bool {
-        !matches!(self, Self::Provider(_))
-    }
-}
-
+/// Whether `id` names something of the music folder: a file, or an album, artist, playlist or
+/// genre built from its tags.
 pub fn is_local_id(id: &str) -> bool {
-    matches!(IdKind::of(id), IdKind::Local(_))
-}
-
-/// Whether `id` is an internet radio station rather than a song. A station has no length, no
-/// artist and no lyrics, and it plays through the engine of local files whatever the provider.
-pub fn is_station_id(id: &str) -> bool {
-    matches!(IdKind::of(id), IdKind::Station { .. })
-}
-
-/// Whether `id` plays through the engine of local files rather than the provider's.
-pub fn plays_locally(id: &str) -> bool {
-    IdKind::of(id).plays_locally()
+    [
+        LOCAL_TRACK_PREFIX,
+        LOCAL_ALBUM_PREFIX,
+        LOCAL_ARTIST_PREFIX,
+        LOCAL_PLAYLIST_PREFIX,
+        LOCAL_GENRE_PREFIX,
+    ]
+    .iter()
+    .any(|prefix| id.starts_with(prefix))
 }
 
 pub fn distinct_covers<'a>(
@@ -151,7 +115,7 @@ pub fn distinct_cover_urls<'a>(
 
 /// Track membership and artwork candidates for a playlist already listed in the library.
 pub struct PlaylistMembership {
-    pub tracks: HashSet<String>,
+    pub tracks: HashSet<TrackId>,
     pub covers: Vec<String>,
     pub revision: Option<Vec<u8>>,
 }
@@ -295,7 +259,8 @@ pub trait MusicApi: Send + Sync {
         Ok(futures::stream::iter(ids.to_vec())
             .map(|id| async move {
                 let track = self.track(&id).await.ok()?;
-                (track.id.as_ref() == Some(&id)).then_some((id, track))
+                (track.id.as_ref().and_then(TrackId::provider) == Some(id.as_str()))
+                    .then_some((id, track))
             })
             .buffer_unordered(8)
             .filter_map(std::future::ready)

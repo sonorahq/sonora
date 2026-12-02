@@ -27,7 +27,7 @@ pub fn candidates(
     let mut candidates: Vec<_> = tracks
         .into_iter()
         .filter_map(|track| {
-            let id = track.id?;
+            let id = track.id?.to_string();
             let candidate = LyricsQuery {
                 title: track.name,
                 artist: track.artists,

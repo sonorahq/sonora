@@ -631,7 +631,7 @@ impl FullscreenView {
         let inset = (layout_side - raster_side) / 2. - pad;
         let (album, small, local_id, named) = match self.playback.read(cx).shown_track(cx) {
             Some(track) => {
-                let local = track.id.as_deref().is_some_and(music::is_local_id);
+                let local = track.id.as_ref().is_some_and(music::TrackId::is_local);
                 let named = album_name(&track);
                 (track.album_id, track.cover, local, named)
             }

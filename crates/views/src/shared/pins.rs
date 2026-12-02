@@ -12,12 +12,12 @@ pub(crate) trait Pinned {
 impl Pinned for Track {
     /// A song's pin, or a station's for a radio station.
     fn pin(&self) -> Option<Pin> {
-        let id = self.id.clone()?;
-        if music::is_station_id(&id) {
+        let id = self.id.as_ref()?;
+        if id.is_station() {
             return state::station_pin(self);
         }
 
-        Some(Pin::new(PinKind::Song, id, self.name.clone()).cover(self.cover.clone()))
+        Some(Pin::new(PinKind::Song, id.to_string(), self.name.clone()).cover(self.cover.clone()))
     }
 }
 

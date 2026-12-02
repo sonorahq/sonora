@@ -3814,7 +3814,7 @@ mod tests {
             provider: provider.to_owned(),
             position,
             current: Some(Stub {
-                id: playing.to_owned(),
+                id: playing.into(),
                 ..Stub::default()
             }),
             ..Resume::default()

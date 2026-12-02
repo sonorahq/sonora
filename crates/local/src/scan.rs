@@ -5,7 +5,7 @@ use std::sync::Mutex;
 use std::time::UNIX_EPOCH;
 
 use music::progress;
-use music::{Album, ReleaseType, SavedArtist, ScanDepth, ScanReport, Track};
+use music::{Album, ReleaseType, SavedArtist, ScanDepth, ScanReport, Track, TrackId};
 
 use super::index::{Changes, Index, Remembered};
 use super::remote;
@@ -198,9 +198,9 @@ fn scan_running(
     }
 
     scanned.report.moved = moved_files(&remembered, &readings, &reached);
-    let by_id: HashMap<&str, &Track> = readings
+    let by_id: HashMap<&TrackId, &Track> = readings
         .iter()
-        .filter_map(|reading| Some((reading.tagged.track.id.as_deref()?, &reading.tagged.track)))
+        .filter_map(|reading| Some((reading.tagged.track.id.as_ref()?, &reading.tagged.track)))
         .collect();
     let existing_albums: HashSet<&str> = readings
         .iter()
@@ -210,7 +210,8 @@ fn scan_running(
     for (from_track, to_track) in &scanned.report.moved {
         let previous =
             wire::path_from_track_id(from_track).and_then(|path| remembered.files.get(path));
-        if let (Some(previous), Some(current)) = (previous, by_id.get(to_track.as_str()))
+        if let (Some(previous), Some(current)) =
+            (previous, by_id.get(&TrackId::from(to_track.as_str())))
             && let (Some(from), Some(to)) = (&previous.tagged.track.album_id, &current.album_id)
             && from != to
             && !existing_albums.contains(from.as_str())
@@ -570,8 +571,8 @@ fn group_albums(parsed: &[Tagged], looks: &[Look]) -> Vec<Album> {
             // as `CD1` standing for the album folder above it.
             let folder_cover = tracks[0]
                 .id
-                .as_deref()
-                .and_then(wire::path_from_track_id)
+                .as_ref()
+                .and_then(TrackId::local)
                 .and_then(|path| art.get(wire::album_folder(path)))
                 .map(|cover| (*cover).clone());
 
@@ -598,8 +599,8 @@ fn album_year(indices: &[usize], parsed: &[Tagged]) -> i32 {
             parsed[indices[0]]
                 .track
                 .id
-                .as_deref()
-                .and_then(wire::path_from_track_id)
+                .as_ref()
+                .and_then(TrackId::local)
                 .and_then(Path::parent)
                 .and_then(|dir| dated(&folder_name(dir)).1)
         })
@@ -962,8 +963,12 @@ fn moved_files(
     old.into_iter()
         .filter_map(|(hash, from)| {
             let to = new.get(hash)?;
-            (from.len() == 1 && to.len() == 1)
-                .then(|| (wire::track_id(from[0]), wire::track_id(to[0])))
+            (from.len() == 1 && to.len() == 1).then(|| {
+                (
+                    wire::track_id(from[0]).to_string(),
+                    wire::track_id(to[0]).to_string(),
+                )
+            })
         })
         .collect()
 }

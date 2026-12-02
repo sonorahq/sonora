@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use music::{
     Album, AlbumDetail, Artist, ArtistProfile, ArtistRef, Playlist, PlaylistDetail, ReleaseType,
-    Track, UserProfile,
+    Track, TrackId, UserProfile,
 };
 
 /// The longer edge of a large cover, wide enough for the fullscreen player on a 2x display.
@@ -25,7 +25,7 @@ pub fn track(source: ytmusic::Track, index: u32) -> Track {
         })
         .collect();
     Track {
-        id: source.video_id,
+        id: source.video_id.map(TrackId::Provider),
         name: source.title,
         playable: source.available,
         artists,

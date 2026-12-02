@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use music::{
     Album, ArtistRef, Genre, GenreItem, GenreSection, Playlist, ReleaseType, SavedArtist, Track,
-    calendar,
+    TrackId, calendar,
 };
 use serde_json::Value;
 
@@ -146,7 +146,7 @@ pub fn track(wrapper: &Value) -> Option<Track> {
             .unwrap_or(true)
         && !atmos_only(value);
     Some(Track {
-        id: Some(id),
+        id: Some(TrackId::Provider(id)),
         name,
         playable,
         artists,

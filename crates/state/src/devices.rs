@@ -8,7 +8,7 @@ use music::connect::{
     Collection, Command, Connect, Device, Elsewhere, Event, Invite, Jam, Mode, Naming, QueuedTrack,
     Request, Roster, Snapshot, Start,
 };
-use music::{Capabilities, Contributor, MusicApi, Track};
+use music::{Capabilities, Contributor, MusicApi, Track, TrackId};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::queue::Reach;
@@ -157,7 +157,7 @@ struct Connecting {
 /// A seek another device asked for while a song was loading, kept until that song plays.
 struct LateSeek {
     /// The id of the song it was asked for.
-    track: Option<String>,
+    track: Option<TrackId>,
     at: Duration,
     /// When it was asked, since a song that plays has moved on by the time it loads.
     asked: Instant,
@@ -767,9 +767,9 @@ impl Devices {
         cx: &mut Context<Self>,
     ) {
         for track in tracks {
-            if let Some(id) = &track.id {
+            if let Some(id) = track.provider_id() {
                 self.listed
-                    .entry(id.clone())
+                    .entry(id.to_owned())
                     .or_insert_with(|| track.clone());
             }
         }
@@ -972,7 +972,7 @@ impl Devices {
     }
 
     /// The id of the song that plays or loads here.
-    fn current_id(&self, cx: &App) -> Option<String> {
+    fn current_id(&self, cx: &App) -> Option<TrackId> {
         self.queue
             .read(cx)
             .current()
@@ -1502,12 +1502,12 @@ impl Devices {
         // an unlike also calls off a like of the same track still being read in
         self.liking.remove(&id);
         if !liked {
-            return self
-                .library
-                .update(cx, |library, cx| library.liked_elsewhere(&id, None, cx));
+            return self.library.update(cx, |library, cx| {
+                library.liked_elsewhere(&TrackId::Provider(id), None, cx)
+            });
         }
         // a like this app made comes back the same way, with nothing left to show
-        if self.library.read(cx).saved(&id) {
+        if self.library.read(cx).saved(&TrackId::Provider(id.clone())) {
             return;
         }
         let Some(client) = self.session.read(cx).client() else {
@@ -1521,7 +1521,7 @@ impl Devices {
                 this.liking.remove(&id);
                 match found {
                     Ok(track) => this.library.update(cx, |library, cx| {
-                        library.liked_elsewhere(&id, Some(track), cx)
+                        library.liked_elsewhere(&TrackId::Provider(id), Some(track), cx)
                     }),
                     Err(error) => {
                         log::warn!("connect: cannot read the liked track {id}: {error:#}")
@@ -1690,7 +1690,7 @@ impl Devices {
             self.queue
                 .read(cx)
                 .tracks()
-                .filter_map(|track| Some((track.id.clone()?, track.clone()))),
+                .filter_map(|track| Some((track.provider_id()?.to_owned(), track.clone()))),
         );
         known
     }
@@ -1772,11 +1772,11 @@ impl Devices {
             .read(cx)
             .current()
             .and_then(|current| current.id.clone());
-        if current.as_deref() != Some(&id) {
+        if current.as_ref() != Some(&id) {
             return None;
         }
         // a file or a station plays only here, so it is never published to the other devices
-        let local = music::plays_locally(&id);
+        let local = id.plays_locally();
         let playing = playback.wants_playing();
         if playing && !self.claimed {
             self.claimed = true;
@@ -1882,7 +1882,7 @@ async fn load(
                     .await
                     .map(|(tracks, _)| tracks)
                     .unwrap_or_default();
-                tracks.retain(|track| track.playable && track.id.as_deref() != Some(id));
+                tracks.retain(|track| track.playable && track.provider_id() != Some(id));
                 tracks.insert(0, client.track(id).await?);
                 (tracks, Some(Origin::radio(id)))
             }
@@ -1900,13 +1900,13 @@ async fn load(
     known.extend(
         tracks
             .iter()
-            .filter_map(|track| Some((track.id.clone()?, track.clone()))),
+            .filter_map(|track| Some((track.provider_id()?.to_owned(), track.clone()))),
     );
     let accepts = |track: &Track| {
         start
             .track
             .as_ref()
-            .is_none_or(|listed| track.id.as_ref() == Some(&listed.id))
+            .is_none_or(|listed| track.provider_id() == Some(listed.id.as_str()))
     };
     let index = start
         .index

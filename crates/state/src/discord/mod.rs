@@ -4,7 +4,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use artwork::{ArtworkQuery, ArtworkSearch};
 use discord_rich_presence::{DiscordIpc, activity};
 use gpui::{App, AppContext as _, Context, Entity, Global, Task};
-use music::{MediaKind, MusicProvider, Track};
+use music::{MediaKind, MusicProvider, Track, TrackId};
 use tokio::sync::watch;
 
 use crate::{AppSettings, Cover, Devices, DiscordName, Io, Playback, Session, Shelf, join};
@@ -91,7 +91,7 @@ struct Source {
 #[derive(Default)]
 struct Timing {
     listening_since: Option<i64>,
-    track: Option<String>,
+    track: Option<TrackId>,
     track_started_at: Option<i64>,
 }
 
@@ -109,7 +109,7 @@ impl Timing {
         let moved = self
             .track_started_at
             .is_none_or(|started_at| started_at.abs_diff(measured) > MAX_START_DRIFT_SECONDS);
-        if moved || self.track.as_deref() != track.id.as_deref() {
+        if moved || self.track != track.id {
             self.track = track.id.clone();
             self.track_started_at = Some(measured);
         }
@@ -325,7 +325,7 @@ impl Discord {
             return Shown::Off;
         }
 
-        let provider = track.id.as_deref().and_then(|id| session.provider_for(id));
+        let provider = track.id.as_ref().and_then(|id| session.provider_for(id));
         let named = provider.map(|provider| Source {
             badge: settings
                 .discord_badge()
@@ -349,8 +349,8 @@ impl Discord {
         let started_at = playing.then(|| self.timing.track_started_at(track, position));
         let duration = track.duration.as_secs() as i64;
         let public_art = provider.is_some_and(|provider| provider.public_art());
-        let lookup = !track.id.as_deref().is_some_and(music::is_local_id)
-            || settings.artwork_for_local_files();
+        let lookup =
+            !track.id.as_ref().is_some_and(TrackId::is_local) || settings.artwork_for_local_files();
         let upload = !public_art && settings.discord_upload_covers();
         Shown::On(Box::new(Presence {
             source: named,
@@ -362,7 +362,7 @@ impl Discord {
             ends_at: started_at
                 .filter(|_| duration > 0)
                 .map(|started_at| started_at.saturating_add(duration)),
-            buttons: buttons(settings, session, provider.zip(track.id.as_deref())),
+            buttons: buttons(settings, session, provider.zip(track.provider_id())),
         }))
     }
 
@@ -647,10 +647,8 @@ fn buttons(
     let mut buttons = Vec::new();
     if settings.discord_provider_button()
         && let Some((provider, id)) = track
-        && let shelf = Shelf::of(id)
-        && !matches!(shelf, Shelf::Local)
         && let Some(url) = session
-            .client_of(shelf)
+            .client_of(Shelf::Streaming)
             .and_then(|client| client.share_url(MediaKind::Track, id))
     {
         buttons.push(Button {

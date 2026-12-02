@@ -87,9 +87,7 @@ impl OnAir {
 
     /// The station `id` as listed, from before a song was laid over it.
     pub(crate) fn bare(&self, id: &str) -> Option<&Track> {
-        self.station
-            .as_ref()
-            .filter(|station| station.id.as_deref() == Some(id))
+        self.station.as_ref().filter(|station| station.has_id(id))
     }
 
     /// Keeps the lookup running until it answers or the station moves on.

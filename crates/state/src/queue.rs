@@ -4,8 +4,8 @@ use std::rc::{Rc, Weak};
 
 use gpui::{App, Context, Entity};
 use logic::queue::{Order, Removed};
-use music::Track;
 use music::connect::QueuedTrack;
+use music::{Track, TrackId};
 
 use crate::{AppSettings, Origin, Outcome, Session, SessionEvent, Toast, Toasts};
 
@@ -153,14 +153,14 @@ impl Queue {
     /// Swaps in the copy `fresh` gives for each track it knows, keeping every entry's place.
     pub(crate) fn refresh<'a>(
         &mut self,
-        fresh: impl Fn(&str) -> Option<&'a Track>,
+        fresh: impl Fn(&TrackId) -> Option<&'a Track>,
         cx: &mut Context<Self>,
     ) {
         self.edit(cx, |order| order.refresh(fresh));
     }
 
     /// Drops every occurrence of `ids` and says whether the current track was one of them.
-    pub fn remove_tracks(&mut self, ids: &[String], cx: &mut Context<Self>) -> bool {
+    pub fn remove_tracks(&mut self, ids: &[TrackId], cx: &mut Context<Self>) -> bool {
         self.edit(cx, |order| order.remove_tracks(ids))
     }
 

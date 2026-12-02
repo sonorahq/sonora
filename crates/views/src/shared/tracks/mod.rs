@@ -17,7 +17,7 @@ use gpui::{
     AnyElement, App, Context, ElementId, Entity, Hsla, InteractiveElement as _, IntoElement as _,
     ParentElement as _, SharedString, Styled as _, WeakEntity, div,
 };
-use music::{Album, Arrival, ArtistRef, Track};
+use music::{Album, Arrival, ArtistRef, Track, TrackId};
 use router::Destination;
 use state::{
     ArtistDetail, Detail, History, Library, LibraryPart, Network, Origin, Playback, Progress,
@@ -46,7 +46,7 @@ const SETTLED: f32 = 0.5;
 
 /// The current track, its `Playback::control` and its queue origin. A screen keeps the last
 /// status and redraws only when it changes, including a move between collections of the same song.
-pub(crate) type PlaybackStatus = (Option<String>, Option<bool>, Option<Origin>);
+pub(crate) type PlaybackStatus = (Option<TrackId>, Option<bool>, Option<Origin>);
 
 pub(crate) fn playback_status(playback: &Entity<Playback>, cx: &App) -> PlaybackStatus {
     let playback = playback.read(cx);
@@ -54,10 +54,15 @@ pub(crate) fn playback_status(playback: &Entity<Playback>, cx: &App) -> Playback
     (track, playing, playback.shown_origin(cx))
 }
 
-fn track_playback(playback: &Playback, cx: &App) -> (Option<String>, Option<bool>) {
+fn track_playback(playback: &Playback, cx: &App) -> (Option<TrackId>, Option<bool>) {
     if let Some(remote) = playback.steered(cx) {
         return (
-            remote.state.track.as_ref().map(|track| track.id.clone()),
+            // another device plays only the provider's songs
+            remote
+                .state
+                .track
+                .as_ref()
+                .map(|track| TrackId::Provider(track.id.clone())),
             remote.state.track.as_ref().map(|_| remote.state.playing),
         );
     }
@@ -99,7 +104,7 @@ pub(crate) fn first_playable(table: &Entity<TableState<TrackSource>>, cx: &App) 
     })
 }
 
-pub(crate) fn holds(table: &Entity<TableState<TrackSource>>, id: &str, cx: &App) -> bool {
+pub(crate) fn holds(table: &Entity<TableState<TrackSource>>, id: &TrackId, cx: &App) -> bool {
     let state = table.read(cx);
     let delegate = state.delegate();
 
@@ -107,7 +112,7 @@ pub(crate) fn holds(table: &Entity<TableState<TrackSource>>, id: &str, cx: &App)
         delegate
             .source()
             .peek(delegate.row(display), cx)
-            .is_some_and(|track| track.id.as_deref() == Some(id))
+            .is_some_and(|track| track.id.as_ref() == Some(id))
     })
 }
 
@@ -166,7 +171,7 @@ fn forget(
     cx: &mut App,
 ) {
     if let Some(detail) = playlist {
-        let ids: Vec<String> = tracks.iter().filter_map(|track| track.id.clone()).collect();
+        let ids: Vec<TrackId> = tracks.iter().filter_map(|track| track.id.clone()).collect();
         if !ids.is_empty() {
             detail.update(cx, |detail, cx| detail.remove_tracks_from_playlist(ids, cx));
         }
@@ -429,7 +434,7 @@ impl TrackSource {
     }
 
     fn starred(&self, track: &Track, cx: &App) -> bool {
-        match (&self.is_liked, track.id.as_deref()) {
+        match (&self.is_liked, track.id.as_ref()) {
             (Some(library), Some(id)) => library.read(cx).saved(id),
             _ => false,
         }
@@ -437,10 +442,10 @@ impl TrackSource {
 
     /// The day the listener favorited a track, when a catalog shelf knows it.
     fn liked_at(&self, track: &Track, cx: &App) -> Option<i64> {
-        let (Some(library), Some(id)) = (&self.is_liked, track.id.as_deref()) else {
+        let (Some(library), Some(id)) = (&self.is_liked, track.id.as_ref()) else {
             return None;
         };
-        library.read(cx).liked_at(LibraryPart::Tracks, id)
+        library.read(cx).track_liked_at(id)
     }
 
     pub(crate) fn with_playlist(mut self, detail: Entity<Detail>) -> Self {
@@ -598,9 +603,7 @@ impl TrackSource {
                     cx.theme(),
                 )
             }),
-            match self.marks_local(cx)
-                && track.id.as_deref().is_some_and(|id| Shelf::of(id).local())
-            {
+            match self.marks_local(cx) && track.id.as_ref().is_some_and(TrackId::is_local) {
                 true => Some(cells::local_badge(cell.row)),
                 false => download_mark(cell, track, cx),
             },
@@ -650,7 +653,7 @@ impl TrackSource {
         let library = self.is_liked.as_ref()?;
         let id = track.id.clone()?;
         // on a saved shelf every listed track is a favorite, so the heart would say nothing
-        if self.shelved && !self.catalog(Shelf::of(&id), cx) {
+        if self.shelved && !self.catalog(Shelf::of_track(&id), cx) {
             return None;
         }
         let theme = *cx.theme();
@@ -662,7 +665,7 @@ impl TrackSource {
         let at = cell.row;
         // Every album opens in the same screen, so a button keyed by its row would carry the
         // last album's heart over and play a swap from it.
-        let key = (ElementId::from("toggle-liked-track"), id);
+        let key = (ElementId::from("toggle-liked-track"), id.to_string());
 
         Some(
             Button::new(key)
@@ -699,14 +702,14 @@ impl TrackSource {
     /// Whether the current track is playing locally or remotely, for its first row only.
     pub(crate) fn now_playing(&self, row: usize, cx: &App) -> Option<bool> {
         let (current, playing) = track_playback(self.playback.read(cx), cx);
-        let current = current.as_deref()?;
+        let current = current.as_ref()?;
         let tracks = self.provider.tracks(cx);
-        if tracks.get(row)?.id.as_deref() != Some(current) {
+        if tracks.get(row)?.id.as_ref() != Some(current) {
             return None;
         }
         let sole = tracks
             .iter()
-            .position(|track| track.id.as_deref() == Some(current))?;
+            .position(|track| track.id.as_ref() == Some(current))?;
 
         playing.filter(|_| sole == row)
     }
@@ -790,14 +793,15 @@ impl TableSource for TrackSource {
             if self.sieve.favorites && !self.starred(track, cx) {
                 return false;
             }
-            let id = track.id.as_deref();
-            let shelf = id.map_or(Shelf::Streaming, Shelf::of);
+            let shelf = track.id.as_ref().map_or(Shelf::Streaming, Shelf::of_track);
             if (self.sieve.downloaded || self.downloads_only(shelf, cx))
-                && !id.is_some_and(|id| state::downloaded(id, cx))
+                && !track
+                    .provider_id()
+                    .is_some_and(|id| state::downloaded(id, cx))
             {
                 return false;
             }
-            if self.reach.active() && !id.is_some_and(|id| self.reach.keeps(id)) {
+            if self.reach.active() && (track.id.is_none() || !self.reach.keeps_shelf(shelf)) {
                 return false;
             }
             hits(track, query)
@@ -919,7 +923,7 @@ impl TableSource for TrackSource {
     }
 
     fn row_key(&self, row: usize, cx: &App) -> Option<SharedString> {
-        let id = self.provider.tracks(cx).get(row)?.id.clone()?;
+        let id = self.provider.tracks(cx).get(row)?.id.as_ref()?.to_string();
         Some(id.into())
     }
 
@@ -1089,7 +1093,7 @@ impl TableSource for TrackSource {
 /// a filled disc like the explicit badge, the accent ring fades once the download lands, and a
 /// track still waiting its turn or only cached because it played shows nothing.
 fn download_mark(cell: &Cell<TrackField>, track: &Track, cx: &App) -> Option<AnyElement> {
-    let id = track.id.as_deref()?;
+    let id = track.provider_id()?;
     let downloads = Sonora::global(cx).downloads.read(cx);
     let theme = cx.theme();
     let mark = ("download-mark", cell.row);
@@ -1139,11 +1143,11 @@ fn lowered(artists: &[ArtistRef]) -> BTreeSet<String> {
 mod fixture {
     use std::time::Duration;
 
-    use music::Track;
+    use music::{Track, TrackId};
 
     pub(super) fn track(seconds: u64, explicit: bool, playable: bool) -> Track {
         Track {
-            id: Some("id".to_owned()),
+            id: Some(TrackId::from("id")),
             playable,
             duration: Duration::from_secs(seconds),
             explicit,

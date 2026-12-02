@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::mem::DropGuard;
 use std::sync::Arc;
@@ -86,12 +87,12 @@ impl Hit {
 
     /// The provider id of what the hit opens. A song or an artist the provider gave no id has
     /// none, and the search history does not keep such a hit.
-    pub fn id(&self) -> Option<&str> {
+    pub fn id(&self) -> Option<Cow<'_, str>> {
         match self {
-            Hit::Song(track) => track.id.as_deref(),
-            Hit::Artist(artist) => artist.id.as_deref(),
-            Hit::Album(album) => Some(&album.id),
-            Hit::Playlist(list) => Some(&list.id),
+            Hit::Song(track) => track.id.as_ref().map(|id| Cow::Owned(id.to_string())),
+            Hit::Artist(artist) => artist.id.as_deref().map(Cow::Borrowed),
+            Hit::Album(album) => Some(Cow::Borrowed(&album.id)),
+            Hit::Playlist(list) => Some(Cow::Borrowed(&list.id)),
         }
     }
 
@@ -104,7 +105,7 @@ impl Hit {
             Hit::Album(album) => ("album", &album.name),
             Hit::Playlist(list) => ("playlist", &list.name),
         };
-        format!("{kind}:{}", self.id().unwrap_or(name))
+        format!("{kind}:{}", self.id().unwrap_or(Cow::Borrowed(name)))
     }
 
     /// Files the hit at the top of the search history of the provider it belongs to. A hit
@@ -113,7 +114,7 @@ impl Hit {
         let sonora = Sonora::global(cx);
         let Some(slug) = self
             .id()
-            .and_then(|id| sonora.session.read(cx).slug_for(id))
+            .and_then(|id| sonora.session.read(cx).slug_for(&id))
         else {
             return;
         };
@@ -1299,6 +1300,8 @@ fn named(value: &str, query: &Query, folded: &mut Folded) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
+    use music::TrackId;
+
     use super::*;
 
     fn rank(library: &[Track], albums: &[Album], catalog: &[Track], asked: &str) -> Vec<Hit> {
@@ -1312,7 +1315,7 @@ mod tests {
 
     fn track(name: &str, artists: &str, album: &str) -> Track {
         Track {
-            id: Some(format!("{name}:{artists}")),
+            id: Some(TrackId::from(format!("{name}:{artists}"))),
             name: name.to_owned(),
             playable: true,
             artists: artists.to_owned(),

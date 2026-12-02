@@ -11,7 +11,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use futures::future::join_all;
 use gpui::{App, Context, Entity, SharedString, Task};
-use music::{MusicApi, Report, Track};
+use music::{MusicApi, Report, Track, TrackId};
 use scrobble::{self, Account, KeyRefused, Link, Play, Secret, Service};
 use std::sync::Arc;
 use tokio::sync::mpsc;
@@ -170,7 +170,7 @@ pub struct Scrobbling {
     io: Io,
     rows: Vec<ScrobbleRow>,
     play: Option<Play>,
-    current: Option<String>,
+    current: Option<TrackId>,
     started: SystemTime,
     /// How long the current play has played in the stretches that already ended. Seeks add
     /// nothing, so skipping ahead never earns a listen.
@@ -646,13 +646,13 @@ impl Scrobbling {
     /// provider's plays out of the linked services, usually because it scrobbles them on its own.
     /// Local files always go through, and the provider itself still hears the play.
     fn muted(&self, cx: &App) -> bool {
-        let Some(id) = self.current.as_deref() else {
+        let Some(id) = self.current.as_ref() else {
             return false;
         };
         let Some(provider) = self.session.read(cx).provider_slug() else {
             return false;
         };
-        !music::is_local_id(id) && !self.settings.read(cx).scrobbles(provider)
+        !id.is_local() && !self.settings.read(cx).scrobbles(provider)
     }
 
     /// Sends the provider the current track's state at the last position heard.
@@ -668,16 +668,13 @@ impl Scrobbling {
     /// the local client, which keeps no record and ignores the report. A radio station belongs
     /// to no provider, so none hears of it.
     fn provider(&self, cx: &App) -> Option<(Arc<dyn MusicApi>, String)> {
-        let id = self
-            .current
-            .clone()
-            .filter(|id| !music::is_station_id(id))?;
+        let id = self.current.as_ref().filter(|id| !id.is_station())?;
         let session = self.session.read(cx);
-        let client = match music::is_local_id(&id) {
+        let client = match id.is_local() {
             true => session.local_client(),
             false => session.client(),
         }?;
-        Some((client, id))
+        Some((client, id.to_string()))
     }
 }
 

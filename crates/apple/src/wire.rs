@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use music::{
     Album, Artist, ArtistProfile, ArtistRef, PinTarget, PinTargetKind, Playlist, ReleaseType,
-    SavedArtist, Track, calendar,
+    SavedArtist, Track, TrackId, calendar,
 };
 use serde::Deserialize;
 use serde::de::value::MapAccessDeserializer;
@@ -720,7 +720,7 @@ impl LibrarySongs {
     /// row already took the same catalog id.
     pub fn read(&self, value: &Resource, root: &str) -> Option<Track> {
         let mut track = library_song(value, root)?;
-        let (Some(id), Some(own)) = (track.id.as_deref(), value.id.as_str()) else {
+        let (Some(id), Some(own)) = (track.provider_id(), value.id.as_str()) else {
             return Some(track);
         };
         let streams_as_library = value
@@ -736,7 +736,7 @@ impl LibrarySongs {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .insert(id.to_owned());
         if !first {
-            track.id = Some(own.to_owned());
+            track.id = Some(TrackId::Provider(own.to_owned()));
         }
         Some(track)
     }
@@ -1352,7 +1352,7 @@ fn song_as(value: &Resource, id: String, root: &str) -> Option<Track> {
     value.id.as_str()?;
     let attributes = value.attributes.as_ref()?;
     Some(Track {
-        id: Some(id),
+        id: Some(TrackId::Provider(id)),
         name: text(&attributes.name)?,
         // Without play parameters a song is listed but not streamable here.
         playable: attributes.play_params.is_some(),
@@ -1489,7 +1489,7 @@ mod tests {
     #[test]
     fn reads_a_catalog_song() {
         let track = song(&read(&catalog_song()), "Music").unwrap();
-        assert_eq!(track.id.as_deref(), Some("1440857781"));
+        assert_eq!(track.provider_id(), Some("1440857781"));
         assert_eq!(track.name, "Blue Monday");
         assert_eq!(track.album_id.as_deref(), Some("888"));
         assert_eq!(track.duration, Duration::from_millis(447_000));
@@ -1528,7 +1528,7 @@ mod tests {
             }
         });
         let track = library_song(&read(&row), "Music").unwrap();
-        assert_eq!(track.id.as_deref(), Some("1440857781"));
+        assert_eq!(track.provider_id(), Some("1440857781"));
         assert_eq!(track.added_at, Some(1_739_441_080));
     }
 
@@ -1543,7 +1543,7 @@ mod tests {
             }
         });
         let track = library_song(&read(&row), "Music").unwrap();
-        assert_eq!(track.id.as_deref(), Some("i.abc123"));
+        assert_eq!(track.provider_id(), Some("i.abc123"));
         assert!(track.playable);
     }
 

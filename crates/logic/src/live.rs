@@ -2,8 +2,8 @@
 //! than like a list of songs. A station never ends and has no place in it to come back to, so
 //! the queue goes round, keeps its order and never takes songs in among its stations.
 
-use music::Track;
 use music::connect::Repeat;
+use music::{Track, TrackId};
 
 /// How the track that plays is listened to, which every rule below is read from.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -18,11 +18,11 @@ pub enum ListenMode {
 impl ListenMode {
     /// How `track` is listened to. Nothing playing counts as songs.
     pub fn of(track: Option<&Track>) -> Self {
-        Self::of_id(track.and_then(|track| track.id.as_deref()))
+        Self::of_id(track.and_then(|track| track.id.as_ref()))
     }
 
-    pub fn of_id(id: Option<&str>) -> Self {
-        match id.is_some_and(music::is_station_id) {
+    pub fn of_id(id: Option<&TrackId>) -> Self {
+        match id.is_some_and(TrackId::is_station) {
             true => Self::Live,
             false => Self::Songs,
         }

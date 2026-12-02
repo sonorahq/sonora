@@ -55,7 +55,7 @@ pub(super) struct Stage {
 /// The track a preview shows, as much of it as the previews draw.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Sample {
-    pub(super) id: Option<String>,
+    pub(super) id: Option<music::TrackId>,
     pub(super) title: SharedString,
     pub(super) artist: SharedString,
     pub(super) album_artist: SharedString,

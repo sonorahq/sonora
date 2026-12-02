@@ -723,7 +723,7 @@ fn navigate_hit(hit: &Hit, cx: &mut App) {
     match hit {
         Hit::Song(track) => {
             if let Some(id) = &track.id {
-                navigate(Destination::Song(SharedString::from(id.clone())), cx);
+                navigate(Destination::Song(SharedString::from(id.to_string())), cx);
             }
         }
         Hit::Artist(artist) => {

@@ -18,7 +18,7 @@ use gpui::{
     ScrollHandle, SharedString, WeakEntity, Window, div, point, px, relative,
 };
 use i18n::t;
-use music::{Arrival, Shape, Track};
+use music::{Arrival, Shape, Track, TrackId};
 use router::{Destination, LibraryTab, navigate};
 use state::{
     Addition, AppSettings, DownloadsChanged, Library, LibraryPart, LibraryState, Network, Origin,
@@ -198,8 +198,8 @@ impl Tracks for ShelfTracks {
     fn added_at(&self, track: &Track, cx: &App) -> Option<i64> {
         let streaming = track
             .id
-            .as_deref()
-            .is_some_and(|id| Shelf::of(id) == Shelf::Streaming);
+            .as_ref()
+            .is_some_and(|id| Shelf::of_track(id) == Shelf::Streaming);
         let undated = streaming
             && Sonora::global(cx)
                 .session
@@ -395,9 +395,8 @@ impl LibraryView {
             // on a saved shelf the list is the favorites, so removing one of its rows unstars it
             TableEvent::Removed => {
                 if this.library.read(cx).shape(Shelf::Streaming) == Shape::Saved {
-                    let streaming = |track: &Track| {
-                        track.id.as_deref().is_some_and(|id| !Shelf::of(id).local())
-                    };
+                    let streaming =
+                        |track: &Track| track.id.as_ref().is_some_and(|id| !id.is_local());
                     tracks::drop_picked_if(&this.songs, streaming, cx);
                 }
             }
@@ -1190,7 +1189,7 @@ impl LibraryView {
         let view = self.me.clone();
         let total = listing.read(cx).delegate().row_count();
         let local = listing.read(cx).delegate().source().marks_local(cx)
-            && track.id.as_deref().is_some_and(|id| Shelf::of(id).local());
+            && track.id.as_ref().is_some_and(TrackId::is_local);
         let id: ElementId = match &track.id {
             Some(id) => SharedString::from(format!("library-track-{id}")).into(),
             None => ("library-track", display).into(),

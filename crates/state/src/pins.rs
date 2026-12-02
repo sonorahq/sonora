@@ -4,7 +4,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
 use gpui::{App, Context, Entity};
-use music::{PinTarget, PinTargetKind, Track};
+use music::{PinTarget, PinTargetKind, Track, TrackId};
 use ui::{Pin, PinKind};
 
 use crate::library::{Library, LibraryEvent, Shelf};
@@ -235,7 +235,7 @@ impl Pins {
 
     /// The slug a pin of `id` is kept under, or `None` when no account in use holds it.
     pub fn slug_of(&self, id: &str, cx: &App) -> Option<&'static str> {
-        match music::is_station_id(id) {
+        match id.starts_with(music::STATION_PREFIX) {
             true => Some(STATIONS),
             false => self.session.read(cx).slug_for(id),
         }
@@ -537,7 +537,7 @@ fn listed_station(pin: Pin, cx: &App) -> Pin {
     }
     let sonora = crate::Sonora::global(cx);
     let track = Track {
-        id: Some(pin.id.clone()),
+        id: Some(TrackId::from(pin.id.as_str())),
         ..Track::default()
     };
     let listed = sonora
@@ -554,7 +554,7 @@ fn listed_station(pin: Pin, cx: &App) -> Pin {
 
 /// The pin of a radio station's track, or `None` for any other track.
 pub fn station_pin(track: &Track) -> Option<Pin> {
-    let id = track.id.clone().filter(|id| music::is_station_id(id))?;
+    let id = track.id.as_ref().filter(|id| id.is_station())?.to_string();
     Some(Pin::new(PinKind::Station, id, track.name.clone()).cover(track.cover.clone()))
 }
 

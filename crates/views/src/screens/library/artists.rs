@@ -145,7 +145,7 @@ impl ArtistSource {
         if heard.as_ref().is_none_or(|heard| heard.stamp != stamp) {
             let kept = tracks
                 .iter()
-                .filter(|track| track.id.as_deref().is_some_and(|id| downloads.has(id)))
+                .filter(|track| track.provider_id().is_some_and(|id| downloads.has(id)))
                 .flat_map(|track| &track.artist_refs)
                 .filter_map(|artist| artist.id.as_deref());
             let artists = downloads
