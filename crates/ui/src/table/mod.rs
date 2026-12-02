@@ -167,6 +167,13 @@ pub trait TableSource: 'static {
     fn sorts_by(&self, field: Self::Field, cx: &App) -> bool {
         self.populated(field, cx)
     }
+
+    /// Whether sorting by a field has a direction. A field that shuffles the rows says no, and the
+    /// Sort menu draws no arrow for it and a click only turns it on or off.
+    fn directed(&self, _field: Self::Field) -> bool {
+        true
+    }
+
     fn cell(&self, cell: Cell<Self::Field>, cx: &mut App) -> AnyElement;
 
     fn picking(&self) -> bool {
@@ -718,16 +725,14 @@ impl<S: TableSource> TableDelegate<S> {
             .collect()
     }
 
-    /// Steps a column through its first order, the reverse, then unsorted.
+    /// Steps a column through its first order, the reverse, then unsorted. A column with no
+    /// direction skips the reverse.
     pub fn cycle(&mut self, column: &str, cx: &App) {
-        let first = self
-            .source
-            .columns()
-            .iter()
-            .find(|spec| spec.key == column)
-            .map_or(Sort::Ascending, |spec| spec.first);
+        let spec = self.source.columns().iter().find(|spec| spec.key == column);
+        let first = spec.map_or(Sort::Ascending, |spec| spec.first);
+        let directed = spec.is_none_or(|spec| self.source.directed(spec.field));
         let next = match self.sorting() {
-            Some(current) if current.column == column => match current.order == first {
+            Some(current) if current.column == column => match current.order == first && directed {
                 true => Some(first.reversed()),
                 false => None,
             },
@@ -757,6 +762,7 @@ impl<S: TableSource> TableDelegate<S> {
                     .as_ref()
                     .filter(|it| it.column == spec.key)
                     .map(|it| it.order),
+                directed: self.source.directed(spec.field),
             })
             .collect()
     }

@@ -134,6 +134,7 @@ search-no-matches = Tidak ada hasil yang cocok
 search-results = Hasil pencarian
 search-artists = Artis
 search-albums-playlists = Album & playlist
+search-songs-stations = Lagu & stasiun radio
 search-tag = { $kind } ·
 search-saved = { $count ->
    *[other] { $count } lagu di Koleksi
@@ -192,3 +193,7 @@ tags-composer = Komposer
 tags-publisher = Penerbit
 tags-isrc = ISRC
 tags-comment = Komentar
+
+album-disc = Disk { $number }
+powerbar-queue = Antrekan
+tags-album-artists = Artis album

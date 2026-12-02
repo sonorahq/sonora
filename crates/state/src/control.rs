@@ -16,6 +16,7 @@ use gpui::{App, Context, Entity, Subscription, Task};
 use music::link::Linked;
 use music::{
     Found, Lyrics as Sheet, LyricsHit, MediaKind, MusicApi, MusicProvider, RadioSeed, Track,
+    TrackId,
 };
 use tokio::sync::{mpsc, oneshot};
 
@@ -214,11 +215,11 @@ impl Control {
             reply.send(Reply::Failed(Failure::NoCurrentTrack)).ok();
             return;
         };
-        let Some(id) = track.id.as_deref() else {
+        let Some(id) = track.id.as_ref() else {
             reply.send(Reply::Failed(Failure::MissingTrackId)).ok();
             return;
         };
-        let shelf = Shelf::of(id);
+        let shelf = Shelf::of_track(id);
         if self.session.read(cx).client_of(shelf).is_none() {
             reply.send(Reply::Failed(Failure::Unsupported)).ok();
             return;
@@ -410,14 +411,14 @@ impl Control {
                     let task = cx.spawn(async move |this, cx| {
                         let fetched = join(fetch).await;
                         this.update(cx, |this, cx| {
-                            let wanted: HashSet<&str> =
-                                tracks.iter().map(String::as_str).collect();
+                            let wanted: HashSet<TrackId> =
+                                tracks.iter().map(TrackId::from).collect();
                             let rows = match fetched {
                                 Ok(tracks) => Some(
                                     tracks
                                         .into_iter()
                                         .filter_map(|track| track.id)
-                                        .filter(|track_id| wanted.contains(track_id.as_str()))
+                                        .filter(|track_id| wanted.contains(track_id))
                                         .collect::<Vec<_>>(),
                                 ),
                                 Err(error) => {
@@ -463,9 +464,12 @@ impl Control {
                 }
                 change => {
                     self.library.update(cx, |library, cx| match change {
-                        PlaylistCommand::Create { name, tracks, .. } => {
-                            library.create_playlist(name, Addition::Tracks(tracks), shelf, cx)
-                        }
+                        PlaylistCommand::Create { name, tracks, .. } => library.create_playlist(
+                            name,
+                            Addition::Tracks(typed(tracks)),
+                            shelf,
+                            cx,
+                        ),
                         PlaylistCommand::Rename { id, name } => {
                             library.rename_playlist(id, name, cx)
                         }
@@ -473,7 +477,7 @@ impl Control {
                             library.set_playlist_public(id, public, cx)
                         }
                         PlaylistCommand::AddTracks { id, tracks } => {
-                            library.add_tracks_to_playlist(id, Addition::Tracks(tracks), cx)
+                            library.add_tracks_to_playlist(id, Addition::Tracks(typed(tracks)), cx)
                         }
                         PlaylistCommand::Delete { id } => library.delete_playlist(id, cx),
                         PlaylistCommand::RemoveTracks { .. } | PlaylistCommand::List => {
@@ -710,6 +714,7 @@ impl Control {
             &[library.tracks()],
             &[library.albums()],
             &[library.playlists()],
+            &[],
             &catalog,
             &HashMap::new(),
             &query.text,
@@ -955,14 +960,20 @@ fn play(playback: &mut Playback, command: PlaybackCommand, cx: &mut Context<Play
     Reply::Done
 }
 
+/// The track ids a command names, read from their text.
+fn typed(ids: Vec<String>) -> Vec<TrackId> {
+    ids.into_iter().map(TrackId::from).collect()
+}
+
 /// A search hit as the command line lists it, or `None` for one with no link to act on, as an
-/// artist drawn from a track that names no id.
+/// artist drawn from a track that names no id or a radio station.
 fn wire_hit(hit: Hit, client: &dyn MusicApi) -> Option<wire::Hit> {
     let (kind, media, id, title, by, duration) = match hit {
+        Hit::Station(_) => return None,
         Hit::Song(track) => (
             Kind::Song,
             MediaKind::Track,
-            track.id?,
+            track.id?.to_string(),
             track.name,
             track.artists,
             Some(track.duration.as_secs()),
@@ -1059,8 +1070,8 @@ fn current(playback: &Playback, cx: &App) -> Option<Current> {
         }
     };
     let sonora = Sonora::global(cx);
-    let id = track.id.as_deref();
-    let provider = match id.is_some_and(|id| Shelf::of(id).local()) {
+    let id = track.id.as_ref();
+    let provider = match id.is_some_and(TrackId::is_local) {
         true => Some(LOCAL.to_owned()),
         false => sonora.session.read(cx).provider_slug().map(str::to_owned),
     };
@@ -1226,7 +1237,7 @@ fn wire_track(track: &Track) -> wire::Track {
             .collect(),
     };
     wire::Track {
-        id: track.id.clone(),
+        id: track.id.as_ref().map(TrackId::to_string),
         title: track.name.clone(),
         artists,
         album: track.album.clone(),
@@ -1258,14 +1269,15 @@ fn search_kind(kind: Kind) -> search::Kind {
     }
 }
 
-/// What a local match plays or queues: a song as it is, an album, artist or playlist fetched
-/// from the local provider. An artist without an id has nothing to fetch.
+/// What a local match plays or queues: a song or a station as it is, an album, artist or
+/// playlist fetched from the local provider. An artist without an id has nothing to fetch.
 fn local_source(hit: Hit) -> Option<Source> {
     match hit {
         Hit::Song(track) => Some(Source::Track(track)),
         Hit::Album(album) => Some(Source::Link(album.name, Linked::Album(album.id))),
         Hit::Artist(artist) => Some(Source::Link(artist.name, Linked::Artist(artist.id?))),
         Hit::Playlist(playlist) => Some(Source::Link(playlist.name, Linked::Playlist(playlist.id))),
+        Hit::Station(station) => Some(Source::Track(Box::new(station.track()))),
     }
 }
 

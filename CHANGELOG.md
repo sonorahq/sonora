@@ -10,6 +10,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - See new releases from artists you follow on Spotify and Apple Music, with release type filters and six months of history at a time.
+- On Navidrome, Copy link on a song, album, artist or playlist copies a public share link, the same one each time until it expires, unless the server has sharing turned off.
+- Sort songs, albums and artists in random order from the Sort menu, and refresh the page to shuffle them again.
+- Search and the quick search (Ctrl+K) find your radio stations by name or website, and a station plays from there with the rest queued around it.
 
 ### Fixed
 
@@ -18,6 +21,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Import playlist… opens M3U and M3U8 files again on Windows and Linux, and Playlist from folder… turns a folder of music into a playlist.
 - Clicks no longer go missing after resizing the window on Hyprland, or while any key is held down.
 - A long held word in karaoke lyrics now grows smoothly instead of its letters jumping a pixel at a time.
+- A Plex server's dashboard follows a playing song's progress, so scrobblers that watch the server count plays from Sonora.
 
 ## [0.51.1] - 2026-12-01
 

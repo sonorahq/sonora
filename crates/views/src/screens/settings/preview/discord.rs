@@ -160,7 +160,7 @@ pub(in crate::screens::settings) fn preview(
     let session = view.session.read(cx);
     let provider = sample
         .id
-        .as_deref()
+        .as_ref()
         .and_then(|id| session.provider_for(id))
         .map(|provider| (provider.slug(), provider.name(), provider.listening_to()))
         .or_else(|| {
@@ -168,7 +168,7 @@ pub(in crate::screens::settings) fn preview(
             let name = session.provider_name()?;
             Some((slug, name, name))
         });
-    let local = sample.id.as_deref().is_some_and(music::is_local_id);
+    let local = sample.id.as_ref().is_some_and(music::TrackId::is_local);
     // a local track belongs to the local files, so the button it would have stood for is the
     // one of the service in use, and there is none to offer while no service is
     let listen_on = match local {

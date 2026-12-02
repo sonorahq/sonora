@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use music::{
     AccountChoice, Album, ArtistRef, Genre, GenreItem, GenreSection, Playlist, ReleaseType,
-    SavedArtist, Track, UserProfile, calendar, escape,
+    SavedArtist, Track, TrackId, UserProfile, calendar, escape,
 };
 use serde_json::Value;
 
@@ -237,7 +237,7 @@ pub fn track(value: &Value) -> Option<Track> {
     let (artists, artist_refs) = artists_of(value);
     let album = value.get("album").cloned().unwrap_or(Value::Null);
     Some(Track {
-        id: Some(track_id),
+        id: Some(TrackId::Provider(track_id)),
         name,
         playable: truthy(value, &["readable"])
             || !value

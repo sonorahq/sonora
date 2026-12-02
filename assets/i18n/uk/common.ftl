@@ -139,6 +139,7 @@ column-album = Альбом
 column-genre = Жанр
 column-date-added = Дата додавання
 column-date-liked = В улюбленому з
+column-random = Випадковий порядок
 column-added-by = Додав
 column-modified = Змінено
 column-length = Тривалість

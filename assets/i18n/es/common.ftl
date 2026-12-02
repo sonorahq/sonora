@@ -139,6 +139,7 @@ column-album = Álbum
 column-genre = Género
 column-date-added = Fecha de adición
 column-date-liked = Fecha en Favoritos
+column-random = Aleatorio
 column-added-by = Añadido por
 column-modified = Modificado
 column-length = Duración

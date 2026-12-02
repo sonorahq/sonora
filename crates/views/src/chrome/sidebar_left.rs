@@ -14,7 +14,7 @@ use gpui::{
 };
 use gpui::{Window, div, px};
 use input::OpenSearch;
-use music::{Shape, Track};
+use music::{Shape, Track, TrackId};
 use router::{
     Destination, LibraryTab, NavEntry, Navigation, NavigationEvent, SettingsPage, navigate,
     open_settings,
@@ -652,7 +652,7 @@ impl SidebarLeft {
         let destination = Destination::from(&pin);
         // A station has no page of its own, so its row tunes in rather than opening one
         let station = (pin.kind == PinKind::Station).then(|| Track {
-            id: Some(pin.id.clone()),
+            id: Some(TrackId::from(pin.id.as_str())),
             name: pin.title.clone(),
             cover: pin.cover.clone(),
             playable: true,
@@ -811,7 +811,7 @@ impl SidebarLeft {
         let Some(playlist) = library.playlist(&target.id).cloned() else {
             return;
         };
-        let track = song.id.clone();
+        let track = TrackId::from(song.id.as_str());
         let leaving = window
             .modifiers()
             .shift

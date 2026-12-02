@@ -6,7 +6,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context as _, Result};
 use gpui::{App, AppContext as _, Context, Entity, Global, Task};
-use music::Track;
+use music::{Track, TrackId};
 use tokio::sync::mpsc;
 
 use crate::{Cover, Io, Playback, PlaybackState, Queue, Repeat, Sonora, join};
@@ -88,7 +88,7 @@ pub struct Remote {
     playback: Entity<Playback>,
     cover: Entity<Cover>,
     io: Io,
-    shown: Option<String>,
+    shown: Option<TrackId>,
     source: Option<String>,
     /// The cover and length last handed to the widget, so a length that only arrives once
     /// the stream loads can be republished without dropping the cover already on show.
@@ -212,11 +212,11 @@ impl Remote {
         }
 
         let track = track.as_ref();
-        let id = track.and_then(|track| track.id.as_deref());
+        let id = track.and_then(|track| track.id.as_ref());
         let cover = track.and_then(|track| self.artwork_url(track, cx));
-        let moved = id != self.shown.as_deref();
+        let moved = id != self.shown.as_ref();
         if moved || cover != self.source.as_deref() {
-            self.shown = id.map(str::to_owned);
+            self.shown = id.cloned();
             self.source = cover.map(str::to_owned);
             self.artwork = None;
             let remote = cover.is_some_and(is_remote);

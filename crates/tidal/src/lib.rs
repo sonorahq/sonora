@@ -23,7 +23,6 @@ use music::{
 };
 
 use crate::auth::{Credentials, Lane};
-use crate::playback::Factory;
 pub use client::TidalClient;
 
 /// Tidal as the app sees it before an account is chosen: how to sign in, and the session a
@@ -136,7 +135,7 @@ impl MusicProvider for TidalProvider {
             .inspect_err(|error| log::warn!("tidal: cannot build an offline client: {error:#}"))
             .ok()?;
         let client = TidalClient::new(http, stored, Some(generation));
-        Some(Arc::new(Factory::new(client)))
+        Some(playback::factory(client))
     }
 
     async fn restore(&self) -> Result<Option<ProviderSession>> {
@@ -182,7 +181,7 @@ async fn session(client: TidalClient) -> Result<ProviderSession> {
     Ok(ProviderSession {
         profile,
         api: Arc::new(client.clone()),
-        playback: Arc::new(Factory::new(client)),
+        playback: playback::factory(client),
         shape: Shape::Saved,
         authenticated: true,
         capabilities: Capabilities {

@@ -139,6 +139,7 @@ column-album = Àlbum
 column-genre = Gènere
 column-date-added = Data d'incorporació
 column-date-liked = Data del «M'agrada»
+column-random = Aleatori
 column-added-by = Afegit per
 column-modified = Modificat
 column-length = Durada

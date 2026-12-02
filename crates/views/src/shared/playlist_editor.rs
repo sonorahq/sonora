@@ -4,7 +4,7 @@ use gpui::{
     Window, div,
 };
 use i18n::t;
-use music::Playlist;
+use music::{Playlist, TrackId};
 use state::{Addition, CoverEdit, Leaving, Outcome, Shelf, Sonora, Toasts, cover_problem};
 use ui::{ActiveTheme as _, Artwork, Button, Modal, PinKind, TabBar};
 use ui::{Dismiss, FORM_CONTEXT, Field, Form, Input, Submit};
@@ -20,7 +20,7 @@ pub(crate) enum Edit {
     Delete(Playlist),
     Again {
         playlist: Playlist,
-        track: String,
+        track: TrackId,
         leaving: Option<Leaving>,
     },
 }

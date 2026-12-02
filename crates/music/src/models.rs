@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::ReleaseDate;
+use crate::{ReleaseDate, TrackId};
 
 /// A size of the same cover that a provider can name without fetching anything.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,7 +105,7 @@ pub struct ScanReport {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Track {
-    pub id: Option<String>,
+    pub id: Option<TrackId>,
     pub name: String,
     pub playable: bool,
     pub artists: String,
@@ -136,6 +136,17 @@ pub struct Track {
 }
 
 impl Track {
+    /// The id the signed-in provider knows the song by, or `None` for a file or a station.
+    pub fn provider_id(&self) -> Option<&str> {
+        self.id.as_ref().and_then(TrackId::provider)
+    }
+
+    /// Whether the track's id is `id` in its text form, as a provider call or a stored row
+    /// names it.
+    pub fn has_id(&self, id: &str) -> bool {
+        self.id.as_ref().is_some_and(|own| own == id)
+    }
+
     /// Returns the track release date, filling in compatible detail from the album.
     pub fn release_date_with(&self, album_date: Option<ReleaseDate>) -> Option<ReleaseDate> {
         album_date
@@ -169,12 +180,20 @@ impl RadioStation {
     /// or seeks it.
     pub fn track(&self) -> Track {
         Track {
-            id: Some(format!("{}{}", crate::STATION_PREFIX, self.address)),
+            id: Some(TrackId::Station(self.address.clone())),
             name: self.name.clone(),
             cover: self.cover.clone(),
             playable: true,
             ..Track::default()
         }
+    }
+
+    /// The host of the station's website, or of its stream when it names no website.
+    pub fn caption(&self) -> Option<&str> {
+        self.homepage
+            .as_deref()
+            .and_then(crate::stations::host)
+            .or_else(|| crate::stations::host(&self.address))
     }
 }
 

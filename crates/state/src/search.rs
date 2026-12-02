@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::mem::DropGuard;
 use std::sync::Arc;
@@ -6,11 +7,13 @@ use std::time::Duration;
 use anyhow::Result;
 use gpui::{App, Context, Entity, Task};
 use music::link::{self, Linked};
-use music::{Album, ArtistRef, Found, MusicApi, Playlist, SavedArtist, SearchPart, Track};
+use music::{
+    Album, ArtistRef, Found, MusicApi, Playlist, RadioStation, SavedArtist, SearchPart, Track,
+};
 use serde::{Deserialize, Serialize};
 use tokio::task::AbortHandle;
 
-use crate::{Io, Library, Network, Session, SessionEvent, Shelf, Sonora, join};
+use crate::{Io, Library, Network, RadioStations, Session, SessionEvent, Shelf, Sonora, join};
 
 const DEBOUNCE: Duration = Duration::from_millis(250);
 const LIMIT: usize = 20;
@@ -33,10 +36,17 @@ pub enum Kind {
     Artist,
     Album,
     Playlist,
+    Station,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 4] = [Kind::Song, Kind::Artist, Kind::Album, Kind::Playlist];
+    pub const ALL: [Kind; 5] = [
+        Kind::Song,
+        Kind::Artist,
+        Kind::Album,
+        Kind::Playlist,
+        Kind::Station,
+    ];
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -72,6 +82,8 @@ pub enum Hit {
     Artist(ArtistHit),
     Album(AlbumHit),
     Playlist(PlaylistHit),
+    /// One of the listener's own radio stations, which search finds by name and address.
+    Station(Box<RadioStation>),
 }
 
 impl Hit {
@@ -81,17 +93,20 @@ impl Hit {
             Hit::Artist(_) => Kind::Artist,
             Hit::Album(_) => Kind::Album,
             Hit::Playlist(_) => Kind::Playlist,
+            Hit::Station(_) => Kind::Station,
         }
     }
 
     /// The provider id of what the hit opens. A song or an artist the provider gave no id has
-    /// none, and the search history does not keep such a hit.
-    pub fn id(&self) -> Option<&str> {
+    /// none, and neither has a station, which belongs to no provider. The search history does
+    /// not keep such a hit.
+    pub fn id(&self) -> Option<Cow<'_, str>> {
         match self {
-            Hit::Song(track) => track.id.as_deref(),
-            Hit::Artist(artist) => artist.id.as_deref(),
-            Hit::Album(album) => Some(&album.id),
-            Hit::Playlist(list) => Some(&list.id),
+            Hit::Song(track) => track.id.as_ref().map(|id| Cow::Owned(id.to_string())),
+            Hit::Artist(artist) => artist.id.as_deref().map(Cow::Borrowed),
+            Hit::Album(album) => Some(Cow::Borrowed(&album.id)),
+            Hit::Playlist(list) => Some(Cow::Borrowed(&list.id)),
+            Hit::Station(_) => None,
         }
     }
 
@@ -99,12 +114,13 @@ impl Hit {
     /// name when there is no id.
     pub fn key(&self) -> String {
         let (kind, name) = match self {
+            Hit::Station(station) => return format!("station:{}", station.address),
             Hit::Song(track) => ("song", &track.name),
             Hit::Artist(artist) => ("artist", &artist.name),
             Hit::Album(album) => ("album", &album.name),
             Hit::Playlist(list) => ("playlist", &list.name),
         };
-        format!("{kind}:{}", self.id().unwrap_or(name))
+        format!("{kind}:{}", self.id().unwrap_or(Cow::Borrowed(name)))
     }
 
     /// Files the hit at the top of the search history of the provider it belongs to. A hit
@@ -113,7 +129,7 @@ impl Hit {
         let sonora = Sonora::global(cx);
         let Some(slug) = self
             .id()
-            .and_then(|id| sonora.session.read(cx).slug_for(id))
+            .and_then(|id| sonora.session.read(cx).slug_for(&id))
         else {
             return;
         };
@@ -251,6 +267,7 @@ pub struct Search {
     error: Option<String>,
     session: Entity<Session>,
     library: Entity<Library>,
+    stations: Entity<RadioStations>,
     io: Io,
     task: Option<Task<()>>,
     faces: Option<Task<()>>,
@@ -260,6 +277,7 @@ impl Search {
     pub fn new(
         session: Entity<Session>,
         library: Entity<Library>,
+        stations: Entity<RadioStations>,
         io: Io,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -283,6 +301,7 @@ impl Search {
         .detach();
 
         cx.observe(&library, |this, _, cx| this.rank(cx)).detach();
+        cx.observe(&stations, |this, _, cx| this.rank(cx)).detach();
 
         Self {
             query: String::new(),
@@ -298,6 +317,7 @@ impl Search {
             error: None,
             session,
             library,
+            stations,
             io,
             task: None,
             faces: None,
@@ -558,7 +578,7 @@ impl Search {
             .filter_map(|hit| match hit {
                 Hit::Artist(artist) if artist.cover.is_none() => artist.id.clone(),
                 Hit::Artist(_) => None,
-                Hit::Song(_) | Hit::Album(_) | Hit::Playlist(_) => None,
+                Hit::Song(_) | Hit::Album(_) | Hit::Playlist(_) | Hit::Station(_) => None,
             })
             .filter(|id| !self.portraits.contains_key(id))
             .collect();
@@ -625,8 +645,8 @@ impl Search {
         cx.notify();
     }
 
-    /// Ranks `catalog` against the library. A streaming run reaches the local files too, so a
-    /// local song turns up beside the provider's.
+    /// Ranks `catalog` against the library and the radio stations. A streaming run reaches the
+    /// local files too, so a local song turns up beside the provider's.
     fn ranked(&self, catalog: &Catalog, cx: &Context<Self>) -> Vec<Hit> {
         let held = self.library.read(cx);
         let shelves = match self.session.read(cx).local_only() {
@@ -636,10 +656,13 @@ impl Search {
         let tracks: Vec<&[Track]> = shelves.iter().map(|state| state.tracks()).collect();
         let albums: Vec<&[Album]> = shelves.iter().map(|state| state.albums()).collect();
         let playlists: Vec<&[Playlist]> = shelves.iter().map(|state| state.playlists()).collect();
+        let stations = self.stations.read(cx).stations();
+        let stations: Vec<&RadioStation> = stations.iter().map(|listed| &listed.station).collect();
         rank(
             &tracks,
             &albums,
             &playlists,
+            &stations,
             catalog,
             &self.portraits,
             self.matching.trim(),
@@ -690,27 +713,32 @@ fn hit_name(hit: &Hit) -> &str {
         Hit::Artist(artist) => &artist.name,
         Hit::Album(album) => &album.name,
         Hit::Playlist(playlist) => &playlist.name,
+        Hit::Station(station) => &station.name,
     }
 }
 
-/// Compares provider ids so the linked item appears only once in the suggestions.
+/// Tells whether two hits are the same item, so the linked item appears only once in the
+/// suggestions and the best match only once on the page.
 fn same_hit(left: &Hit, right: &Hit) -> bool {
     match (left, right) {
         (Hit::Song(left), Hit::Song(right)) => left.id.is_some() && left.id == right.id,
         (Hit::Artist(left), Hit::Artist(right)) => left.id.is_some() && left.id == right.id,
         (Hit::Album(left), Hit::Album(right)) => left.id == right.id,
         (Hit::Playlist(left), Hit::Playlist(right)) => left.id == right.id,
+        (Hit::Station(left), Hit::Station(right)) => left.address == right.address,
         _ => false,
     }
 }
 
-/// The hits for `asked`, best first: the provider's `catalog` and what the library holds that
-/// fits, artists drawn from both. The library comes as one list per shelf. The command line
-/// ranks with this too, so it finds what the search page finds.
+/// The hits for `asked`, best first: the provider's `catalog`, what the library holds that fits
+/// and the listener's radio `stations`, artists drawn from the first two. The library comes as
+/// one list per shelf. The command line ranks with this too, so it finds what the search page
+/// finds.
 pub(crate) fn rank(
     library: &[&[Track]],
     albums: &[&[Album]],
     playlists: &[&[Playlist]],
+    stations: &[&RadioStation],
     catalog: &Catalog,
     portraits: &HashMap<String, String>,
     asked: &str,
@@ -737,6 +765,7 @@ pub(crate) fn rank(
         &query,
         &mut folded,
     ));
+    all.extend(stations_of(stations, &query, &mut folded));
     order(&mut all);
 
     all.into_iter().map(|scored| scored.hit).collect()
@@ -757,6 +786,7 @@ pub(crate) fn matching(
         &[tracks],
         &[albums],
         &[playlists],
+        &[],
         &Catalog::default(),
         &HashMap::new(),
         asked,
@@ -949,6 +979,31 @@ fn playlists_of(
                 })
             })
         })
+        .collect()
+}
+
+/// The `stations` that fit `query` by name, or by the host of their website or stream. They are
+/// the listener's own, so they rank as the library does.
+fn stations_of(stations: &[&RadioStation], query: &Query, folded: &mut Folded) -> Vec<Scored> {
+    let mut scored = Vec::new();
+    for &station in stations {
+        let fields = [
+            (TITLE, station.name.as_str()),
+            (ALBUM, station.caption().unwrap_or_default()),
+        ];
+        let Some(score) = favored(fit(&fields, query, folded), None) else {
+            continue;
+        };
+        scored.push(Scored {
+            score,
+            popularity: 0,
+            hit: station,
+        });
+    }
+
+    capped(scored)
+        .into_iter()
+        .map(|scored| scored.map(|station| Hit::Station(Box::new(station.clone()))))
         .collect()
 }
 
@@ -1299,6 +1354,8 @@ fn named(value: &str, query: &Query, folded: &mut Folded) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
+    use music::TrackId;
+
     use super::*;
 
     fn rank(library: &[Track], albums: &[Album], catalog: &[Track], asked: &str) -> Vec<Hit> {
@@ -1307,12 +1364,20 @@ mod tests {
             ..Catalog::default()
         };
 
-        super::rank(&[library], &[albums], &[], &catalog, &HashMap::new(), asked)
+        super::rank(
+            &[library],
+            &[albums],
+            &[],
+            &[],
+            &catalog,
+            &HashMap::new(),
+            asked,
+        )
     }
 
     fn track(name: &str, artists: &str, album: &str) -> Track {
         Track {
-            id: Some(format!("{name}:{artists}")),
+            id: Some(TrackId::from(format!("{name}:{artists}"))),
             name: name.to_owned(),
             playable: true,
             artists: artists.to_owned(),
@@ -1479,6 +1544,7 @@ mod tests {
         let portraits = HashMap::from([("artist-one".to_owned(), "https://portrait".to_owned())]);
         let hits = super::rank(
             &[&[portrait]],
+            &[],
             &[],
             &[],
             &Catalog::default(),

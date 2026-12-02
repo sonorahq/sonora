@@ -21,7 +21,7 @@ use spotifyapis::proto::extended_metadata::{ExtensionKind, MetadataPayload};
 use engine::{self, Fetch, Loudness};
 use music::Quality;
 use music::vault::{Recording, Shelf};
-use music::{Encoding, Fraction, PlaybackConfig, PlaybackEvents, PlaybackFactory, Player};
+use music::{Ask, Encoding, Fraction, PlaybackFactory, TrackId};
 use sound::decode::{Decoded, Media as Decodable};
 use sound::ranged::{self, Address, Reach, Resuming, Span};
 use sound::stream::{Body, Source, Stream};
@@ -50,27 +50,17 @@ struct Facts {
 }
 
 /// Uses Sonora's audio engine for saved tracks when the account is offline.
-pub(crate) struct OfflineFactory;
-
-impl PlaybackFactory for OfflineFactory {
-    fn start(&self, config: PlaybackConfig) -> (Box<dyn Player>, Box<dyn PlaybackEvents>) {
-        let shelf = config.vault.as_ref().map(|vault| vault.shelf("spotify"));
-        engine::start(
-            Audio {
-                shelf,
-                session: None,
-                quality: config.quality,
-            },
-            config,
-        )
-    }
+pub(crate) fn offline() -> Arc<dyn PlaybackFactory> {
+    engine::factory(|config| Audio {
+        shelf: config.vault.as_ref().map(|vault| vault.shelf("spotify")),
+        session: None,
+    })
 }
 
 /// Supplies encrypted vault entries or a progressive CDN stream to the shared decoder.
 pub(super) struct Audio {
     pub(super) shelf: Option<Shelf>,
     pub(super) session: Option<Session>,
-    pub(super) quality: Quality,
 }
 
 /// The metadata needed by the shared player before it opens a decoder.
@@ -132,7 +122,8 @@ impl Fetch for Audio {
         self.shelf.as_ref()
     }
 
-    async fn load(&self, id: &str) -> Result<Loaded> {
+    async fn load(&self, track: &TrackId, ask: Ask) -> Result<Loaded> {
+        let id = track.require_provider()?;
         if let Some(shelf) = &self.shelf {
             shelf.settle().await;
             if self.session.is_none() || shelf.holds(id) {
@@ -153,14 +144,14 @@ impl Fetch for Audio {
             .session
             .as_ref()
             .context("Spotify playback requires sign-in")?;
-        let variant = variant(self.quality);
+        let variant = variant(ask.quality);
         if let Some(shelf) = &self.shelf
             && let Some(kept) = shelf.find(id, variant).await
             && let Ok(facts) = serde_json::from_slice::<Facts>(&kept.facts)
         {
             return Loaded::streaming(&facts, kept.source, Some(kept.length), None).await;
         }
-        let mut media = resolve_media(session, id, self.quality).await?;
+        let mut media = resolve_media(session, id, ask.quality).await?;
         let (response, address) = open_file(session, &media.facts.file_id).await?;
         media.fetch_key(session).await?;
         soloist::granted();
@@ -218,7 +209,8 @@ impl Fetch for Audio {
         false
     }
 
-    fn open(&self, id: &str, loaded: &Loaded, at: Duration) -> Option<Decoded> {
+    fn open(&self, track: &TrackId, loaded: &Loaded, at: Duration) -> Option<Decoded> {
+        let id = track.provider()?;
         let mut media = match &loaded.arriving {
             Some(stream) => {
                 Media::new(stream.reader(), stream.total(), None, loaded.format).ok()?
@@ -252,7 +244,13 @@ impl Fetch for Audio {
     }
 
     /// Opens a range near the seek target when the main stream is too far behind.
-    fn open_near(&self, id: &str, loaded: &Loaded, at: Duration) -> Option<(Decoded, Duration)> {
+    fn open_near(
+        &self,
+        track: &TrackId,
+        loaded: &Loaded,
+        at: Duration,
+    ) -> Option<(Decoded, Duration)> {
+        let id = track.provider()?;
         let entered = loaded
             .arriving
             .as_ref()
@@ -271,7 +269,7 @@ impl Fetch for Audio {
             });
         match entered {
             Some(decoder) => Some((Decoded::new(decoder), at)),
-            None => self.open(id, loaded, at).map(|source| (source, at)),
+            None => self.open(track, loaded, at).map(|source| (source, at)),
         }
     }
 }

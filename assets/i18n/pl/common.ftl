@@ -139,6 +139,7 @@ column-album = Album
 column-genre = Gatunek
 column-date-added = Data dodania
 column-date-liked = Data polubienia
+column-random = Losowo
 column-added-by = Dodane przez
 column-modified = Zmodyfikowano
 column-length = Czas

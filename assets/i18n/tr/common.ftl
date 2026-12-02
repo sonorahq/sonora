@@ -137,6 +137,7 @@ column-album = Albüm
 column-genre = Tür
 column-date-added = Eklenme tarihi
 column-date-liked = Beğenilme tarihi
+column-random = Rastgele
 column-added-by = Ekleyen
 column-modified = Değiştirilme
 column-length = Süre

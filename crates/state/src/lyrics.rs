@@ -6,7 +6,7 @@ use std::time::Duration;
 use gpui::{App, Context, Entity, Task};
 use logic::lyrics::{awaits_better, gather, ordered};
 use lyrics::LOCAL;
-use music::{LyricsHit, LyricsProvider, LyricsQuery, Track, TrackKey};
+use music::{LyricsHit, LyricsProvider, LyricsQuery, Track, TrackId, TrackKey};
 
 use crate::sheets::{Sheets, Unsaved};
 use crate::{AppSettings, Io, Playback, Queue, QueuePosition, Session, SessionEvent, join};
@@ -279,9 +279,16 @@ impl Lyrics {
         let Some(track) = shown.as_ref() else {
             return self.forget(cx);
         };
-        let Some(id) = track.id.as_deref().filter(|id| !music::is_station_id(id)) else {
+        // the lyrics cache keys a track by its text form, as it was stored
+        let Some(id) = track
+            .id
+            .as_ref()
+            .filter(|id| !id.is_station())
+            .map(TrackId::to_string)
+        else {
             return self.forget(cx);
         };
+        let id = id.as_str();
         let query = self.query(track, id, cx);
         if self.following.as_deref() == Some(id) {
             if self.following_query.as_ref() == Some(&query) {
@@ -488,13 +495,17 @@ impl Lyrics {
         let Some(track) = queue.track(QueuePosition::Upcoming(0), cx) else {
             return;
         };
-        let Some(id) = track.id.as_deref().filter(|id| !music::is_station_id(id)) else {
+        let Some(id) = track
+            .id
+            .as_ref()
+            .filter(|id| !id.is_station())
+            .map(TrackId::to_string)
+        else {
             return;
         };
-        if self.ahead_of.as_deref() == Some(id) || self.recalls(id) {
+        if self.ahead_of.as_deref() == Some(id.as_str()) || self.recalls(&id) {
             return;
         }
-        let id = id.to_owned();
         self.ahead_of = Some(id.clone());
         self.ahead = Some(self.fetch(id, track, cx));
     }

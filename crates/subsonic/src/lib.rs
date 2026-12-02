@@ -16,7 +16,6 @@ use music::{
     ProviderSession, RadioSeed, Shape, SignIn, credentials,
 };
 
-use crate::playback::Factory;
 pub use client::SubsonicClient;
 pub use lyrics::SubsonicLyrics;
 
@@ -67,6 +66,7 @@ impl SubsonicProvider {
             .context("cannot reach the subsonic server")?;
         let covers = client.takes_playlist_covers().await;
         let smart = client.takes_smart_playlists().await;
+        let shares = client.takes_shares().await;
         auth::store(
             slug,
             &auth::Credentials {
@@ -82,7 +82,7 @@ impl SubsonicProvider {
         Ok(ProviderSession {
             profile,
             api: Arc::new(client.clone()),
-            playback: Arc::new(Factory::new(client)),
+            playback: playback::factory(client),
             shape: Shape::Catalog(Catalog::Fixed),
             authenticated: true,
             capabilities: Capabilities {
@@ -93,6 +93,7 @@ impl SubsonicProvider {
                 playlist_order: true,
                 plain_downloads: true,
                 radio_stations: true,
+                server_shares: shares,
                 ..Capabilities::ALL
             },
         })
@@ -127,6 +128,7 @@ impl SubsonicProvider {
                     transcode: true,
                     playlist_covers: client.takes_playlist_covers().await,
                     smart_playlists: client.takes_smart_playlists().await,
+                    server_shares: client.takes_shares().await,
                     playlist_order: true,
                     plain_downloads: true,
                     radio_stations: true,
@@ -134,7 +136,7 @@ impl SubsonicProvider {
                 },
                 profile,
                 api: Arc::new(client.clone()),
-                playback: Arc::new(Factory::new(client)),
+                playback: playback::factory(client),
                 shape: Shape::Catalog(Catalog::Fixed),
                 authenticated: true,
             })),
@@ -282,7 +284,7 @@ impl MusicProvider for SubsonicProvider {
         )
         .inspect_err(|error| log::warn!("subsonic: cannot build an offline client: {error:#}"))
         .ok()?;
-        Some(Arc::new(Factory::new(client)))
+        Some(playback::factory(client))
     }
 
     async fn restore(&self) -> Result<Option<ProviderSession>> {
