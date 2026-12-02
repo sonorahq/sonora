@@ -30,7 +30,7 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::Result;
 use async_trait::async_trait;
-use jiff::fmt::temporal::DateTimeParser;
+use jiff::{civil::Date, fmt::temporal::DateTimeParser};
 
 pub use calendar::ReleaseDate;
 pub use models::SearchPart;
@@ -206,6 +206,18 @@ pub trait MusicApi: Send + Sync {
         _preview: tokio::sync::mpsc::Sender<ArtistCatalogue>,
     ) -> Result<ArtistCatalogue> {
         self.artist_catalogue(id, known).await
+    }
+
+    /// The releases of several followed artists from `since` onwards, one answer per id in order,
+    /// each flagged when older releases were left unread. Appearances are read only when
+    /// `appearances` asks for them. An answer may still hold releases older than `since`.
+    async fn releases_since(
+        &self,
+        _artist_ids: &[String],
+        _since: Date,
+        _appearances: bool,
+    ) -> Result<Vec<Result<(ArtistCatalogue, bool)>>> {
+        anyhow::bail!("new releases are not supported")
     }
 
     /// The artist's songs for playback, with popular tracks first when available.
@@ -1146,6 +1158,8 @@ pub enum Catalog {
 pub struct Capabilities {
     /// The listener can follow and unfollow an artist.
     pub follow_artists: bool,
+    /// The provider can list new releases from the listener's followed artists.
+    pub new_releases: bool,
     /// A track can seed a station, which is what fills the queue behind it.
     pub radio: bool,
     /// The collections the provider builds a radio from itself, through
@@ -1211,6 +1225,7 @@ impl Capabilities {
     /// server shares are left for each provider to turn on.
     pub const ALL: Self = Self {
         follow_artists: true,
+        new_releases: false,
         radio: true,
         collection_radio: &[],
         playcounts: true,
@@ -1234,6 +1249,7 @@ impl Capabilities {
     /// Nothing beyond listing and playing.
     pub const NONE: Self = Self {
         follow_artists: false,
+        new_releases: false,
         radio: false,
         collection_radio: &[],
         playcounts: false,

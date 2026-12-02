@@ -130,6 +130,7 @@ fn session(client: AppleClient, profile: music::UserProfile) -> ProviderSession 
         capabilities: Capabilities {
             radio: true,
             follow_artists: true,
+            new_releases: true,
             pins: true,
             keeps: true,
             downloads: true,

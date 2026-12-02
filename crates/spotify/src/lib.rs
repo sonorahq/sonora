@@ -73,6 +73,7 @@ impl SpotifyProvider {
             shape: Shape::Saved,
             authenticated: true,
             capabilities: Capabilities {
+                new_releases: true,
                 collection_radio: &[RadioSeed::Album, RadioSeed::Playlist, RadioSeed::Artist],
                 pins: true,
                 playlist_covers: true,

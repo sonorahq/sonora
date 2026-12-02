@@ -42,7 +42,7 @@ use crate::shells::Shell;
 use crate::shells::workspace::Workspace;
 use crate::{
     Adaptive, ArtistView, DetailView, EqualizerView, FullscreenView, GenreView, HistoryView,
-    HomeView, LibraryView, LoginView, SettingsView, SongView, UserView,
+    HomeView, LibraryView, LoginView, ReleasesView, SettingsView, SongView, UserView,
 };
 
 /// How much smaller than its size the fullscreen player starts as it opens, zooming up to fill
@@ -57,6 +57,7 @@ const TOAST_LAYER: usize = 1;
 struct Screens {
     home: Entity<HomeView>,
     history: Entity<HistoryView>,
+    releases: Entity<ReleasesView>,
     library: Entity<LibraryView>,
     radio: Entity<RadioView>,
     artist: Option<Entity<ArtistView>>,
@@ -283,6 +284,8 @@ impl Root {
         let home = cx.new(|cx| HomeView::new(home_state, playback.clone(), cx));
         let history = Sonora::global(cx).history.clone();
         let history = cx.new(|cx| HistoryView::new(history, playback.clone(), window, cx));
+        let releases = Sonora::global(cx).releases.clone();
+        let releases = cx.new(|cx| ReleasesView::new(releases, playback.clone(), cx));
         let radio = cx.new(|cx| RadioView::new(playback.clone(), window, cx));
 
         let stations = Sonora::global(cx).radio_stations.clone();
@@ -443,6 +446,7 @@ impl Root {
             screens: Screens {
                 home,
                 history,
+                releases,
                 library: library_view,
                 radio,
                 artist: None,
@@ -767,6 +771,10 @@ impl Root {
                 let history = Sonora::global(cx).history.clone();
                 Box::new(move |cx| matches!(history.read(cx).state(), HistoryState::Loading))
             }
+            Destination::Releases => {
+                let releases = Sonora::global(cx).releases.clone();
+                Box::new(move |cx| releases.read(cx).is_loading())
+            }
             Destination::Radio => {
                 let radio = self.screens.radio.clone();
                 Box::new(move |cx| radio.read(cx).is_loading(cx))
@@ -816,6 +824,10 @@ impl Root {
             Destination::History => {
                 let history = Sonora::global(cx).history.clone();
                 history.update(cx, |history, cx| history.reload(cx));
+            }
+            Destination::Releases => {
+                let releases = Sonora::global(cx).releases.clone();
+                releases.update(cx, |releases, cx| releases.reload(cx));
             }
             Destination::Radio => self.screens.radio.update(cx, |radio, cx| radio.reload(cx)),
             Destination::Library(_) => {
@@ -1093,6 +1105,11 @@ impl Root {
                 history.update(cx, |history, cx| history.refresh(cx));
                 toolbar = Some(history.read(cx).toolbar());
                 history.into()
+            }
+            Destination::Releases => {
+                let releases = self.screens.releases.clone();
+                releases.update(cx, |releases, cx| releases.refresh(cx));
+                releases.into()
             }
             Destination::Radio => {
                 let radio = self.screens.radio.clone();

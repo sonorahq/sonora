@@ -13,7 +13,7 @@ use ui::{
 
 use super::rows::{Announced as _, chip, chips, grid, outward, segmented};
 use super::{Group, SettingsView, Slot, TYPEFACES};
-use crate::shared::nav::{entry_shown, set_entry_shown};
+use crate::shared::nav::{entry_offered, entry_shown, set_entry_shown};
 use crate::shared::popups::matches_query;
 
 /// The website's gallery of themes people made, whose install buttons hand a theme to Sonora.
@@ -549,17 +549,22 @@ impl SettingsView {
         let picker = Picker::new(ENTRIES, &self.popovers, t!("settings-entries-pick"))
             .width(Picker::REGULAR)
             .sticky()
-            .items(NavEntry::ALL.map(|entry| {
+            .items(NavEntry::ALL.into_iter().filter_map(|entry| {
+                if !entry_offered(entry, cx) {
+                    return None;
+                }
                 let shown = entry_shown(entry, self.settings.read(cx));
 
-                MenuItem::new(entry.id(), i18n::lookup(entry.key(), None))
-                    .selected(shown)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.settings.update(cx, |settings, cx| {
-                            set_entry_shown(entry, !shown, settings, cx)
-                        });
-                        cx.notify();
-                    }))
+                Some(
+                    MenuItem::new(entry.id(), i18n::lookup(entry.key(), None))
+                        .selected(shown)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.settings.update(cx, |settings, cx| {
+                                set_entry_shown(entry, !shown, settings, cx)
+                            });
+                            cx.notify();
+                        })),
+                )
             }));
 
         self.row(

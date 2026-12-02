@@ -202,3 +202,21 @@ tags-composer = Composer
 tags-publisher = Publisher
 tags-isrc = ISRC
 tags-comment = Comment
+
+# New releases
+releases-eyebrow = From artists you follow
+releases-checking = Checking { $done } of { $total } artists
+releases-filters = Release types
+releases-filter-albums = Albums
+releases-filter-singles = Singles and EPs
+releases-filter-compilations = Compilations
+releases-filter-appears-on = Appears on
+releases-empty = No releases from the artists you follow in this period.
+releases-no-artists = Follow artists to see their new releases here.
+releases-filtered = No releases of these types.
+releases-not-loaded = New releases could not be loaded.
+releases-load-more = Load more
+releases-unsupported = This service doesn't support New Releases yet.
+releases-guest = New Releases is unavailable in guest mode. Without a signed-in account, Sonora can't see which artists you follow.
+releases-offline = Reconnect to finish loading new releases.
+releases-incomplete = Some artists' releases could not be loaded.

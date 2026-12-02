@@ -791,6 +791,9 @@ impl Library {
             this.update(cx, |this, cx| {
                 let succeeded = result.is_ok();
                 S::requests(this).remove(&answered);
+                if succeeded {
+                    item.confirmed(saved, cx);
+                }
                 let gone = match result {
                     Ok(()) if saved => {
                         S::admit(this, item, cx);
@@ -985,6 +988,8 @@ trait Savable: Clone + Send + Sized + 'static {
     /// What else the shelf does once the provider has agreed to the favorite. Nothing for
     /// most kinds.
     fn admit(_library: &mut Library, _item: Self, _cx: &mut Context<Library>) {}
+    /// Tells the rest of the app that the provider confirmed the change. Nothing for most kinds.
+    fn confirmed(&self, _saved: bool, _cx: &mut Context<Library>) {}
     fn ask(
         client: Arc<dyn MusicApi>,
         id: Self::Id,
@@ -1182,6 +1187,10 @@ impl Savable for SavedArtist {
         library.set_artist_saved(item, saved);
     }
 
+    fn confirmed(&self, saved: bool, cx: &mut Context<Library>) {
+        cx.emit(LibraryEvent::ArtistFollowed(self.clone(), saved));
+    }
+
     async fn ask(client: Arc<dyn MusicApi>, id: String, saved: bool) -> anyhow::Result<()> {
         client.set_artist_saved(&id, saved).await
     }
@@ -1201,6 +1210,8 @@ pub enum LibraryEvent {
     TracksHidden(Vec<TrackId>),
     /// The provider agreed to favorite a track the listener liked in Sonora.
     TrackSaved,
+    /// The provider confirmed a change to the listener's followed artists.
+    ArtistFollowed(SavedArtist, bool),
     /// A playlist a failed change may have altered in part, or whose cover changed, so a page
     /// showing it loads it again.
     PlaylistChanged(String),

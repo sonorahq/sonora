@@ -69,6 +69,14 @@ pub fn register(lingers: bool, cx: &mut App) {
                 let history = Sonora::global(cx).history.clone();
                 history.update(cx, |history, cx| history.refresh(cx));
             }
+            Destination::Releases => {
+                let releases = Sonora::global(cx).releases.clone();
+                releases.update(cx, |releases, cx| {
+                    if !releases.is_loading() {
+                        releases.reload(cx);
+                    }
+                });
+            }
             at if !at.refreshes() => {}
             at => {
                 let library = Sonora::global(cx).library.clone();

@@ -55,6 +55,7 @@ runtime-hours = { $hours } h { $minutes } min
 
 # navigation
 nav-history = Recents
+nav-releases = Noves publicacions
 nav-home = Inici
 nav-search = Cerca
 nav-library = La teva biblioteca
@@ -211,6 +212,11 @@ count-songs =
     { $count ->
         [one] { $count } cançó
        *[other] { $count } cançons
+    }
+count-releases =
+    { $count ->
+        [one] { $count } publicació
+       *[other] { $count } publicacions
     }
 count-tracks =
     { $count ->
