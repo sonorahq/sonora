@@ -609,7 +609,7 @@ impl Scrobbling {
             self.position = playback.position();
         }
         self.listening(playing);
-        if playing && beat_due(self.told, Instant::now()) {
+        if playing && self.told.elapsed() >= BEAT {
             self.report(Report::Progress, cx);
         }
         let played = self.time_listened();
@@ -702,12 +702,6 @@ fn judge(
             refused,
         })
         .ok();
-}
-
-/// Whether the provider is due another report of a track that is still playing, the last one
-/// having gone out at `told`.
-fn beat_due(told: Instant, now: Instant) -> bool {
-    now.saturating_duration_since(told) >= BEAT
 }
 
 /// Turns a track into a listen. A track with no artist or no title is not submittable anywhere.
@@ -806,21 +800,6 @@ fn tell(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn beat_waits_for_the_interval() {
-        let told = Instant::now();
-        assert!(!beat_due(told, told));
-        assert!(!beat_due(told, told + BEAT - Duration::from_millis(1)));
-        assert!(beat_due(told, told + BEAT));
-        assert!(beat_due(told, told + BEAT * 3));
-    }
-
-    #[test]
-    fn beat_is_not_due_before_the_last_report() {
-        let now = Instant::now();
-        assert!(!beat_due(now + BEAT, now));
-    }
 
     #[test]
     fn overtaken_progress_is_dropped() {

@@ -1003,9 +1003,6 @@ impl MusicApi for SubsonicClient {
     /// `Report::Progress`, since Navidrome moves the position on by itself and forwards every
     /// playing report to Last.fm and ListenBrainz as a new now playing.
     async fn report(&self, track_id: &str, report: Report, position: Duration) -> Result<()> {
-        if report == Report::Progress {
-            return Ok(());
-        }
         if !self.lists(PLAYBACK_REPORT).await {
             return match report {
                 Report::Playing => self
@@ -1018,7 +1015,8 @@ impl MusicApi for SubsonicClient {
             };
         }
         let state = match report {
-            Report::Playing | Report::Progress => "playing",
+            Report::Playing => "playing",
+            Report::Progress => return Ok(()),
             Report::Paused => "paused",
             Report::Stopped => "stopped",
         };
