@@ -771,10 +771,13 @@ async fn engine_loop<F: Fetch>(
                             normalise = tuning.normalisation;
                             jobs.send(Job::Normalise(normalise)).ok();
                         }
-                        // The app reloads the current track at the new ask. What was fetched
-                        // or lined up behind it is at the old one, so it goes.
+                        // The app reloads the current track at the new ask. What was fetched,
+                        // is fetching or is lined up is at the old one, so it goes, and a fetch
+                        // still out cannot report a failure for the track being reloaded.
                         if tuning.ask != ask {
                             ask = tuning.ask;
+                            epoch += 1;
+                            inflight = None;
                             ahead = None;
                             preloading = None;
                             segued = None;
