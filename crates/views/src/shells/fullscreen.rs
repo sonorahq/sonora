@@ -1100,16 +1100,30 @@ impl FullscreenView {
         let empty = muted.opacity(0.3);
         let text = theme.text(Text::Tiny);
         let playback = self.playback.read(cx);
-        let seekable = playback.has_shown_track(cx);
+        let streaming = playback.shown_listen_mode(cx).live();
+        let seekable = playback.has_shown_track(cx) && !streaming;
         let (elapsed, total) = playback.shown_time(cx);
-        let progress = self.pending.unwrap_or_else(|| fraction(elapsed, total));
+        // A station has no length to fill and no elapsed time worth reading, as in the player bar
+        let progress = match streaming {
+            true => 0.,
+            false => self.pending.unwrap_or_else(|| fraction(elapsed, total)),
+        };
+        let elapsed_text = match streaming {
+            true => SharedString::default(),
+            false => clock(elapsed),
+        };
         let time_left = self.settings.read(cx).player_bar_time_left();
-        let end = end_clock(elapsed, total, time_left);
+        let mut end = end_clock(elapsed, total, time_left);
+        if streaming {
+            end.text = SharedString::default();
+            end.spoken = None;
+        }
         let width = text * clock_ems(total, time_left);
 
         let bubble = self
             .over_seek
             .or(self.pending)
+            .filter(|_| !streaming)
             .map(|at| (at, clock(total.mul_f32(at))));
 
         let label = move |id: &'static str, value: SharedString, align_end: bool| {
@@ -1131,7 +1145,7 @@ impl FullscreenView {
             .items_center()
             .gap_2()
             .w_full()
-            .child(label("fullscreen-elapsed", clock(elapsed), true))
+            .child(label("fullscreen-elapsed", elapsed_text, true))
             .child(
                 div().flex_1().min_w_0().child(
                     Scrubber::new(&self.seek, progress)

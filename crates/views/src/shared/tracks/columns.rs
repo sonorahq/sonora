@@ -179,6 +179,9 @@ pub(crate) const PLAYLIST_COLUMNS_BLEND: &[ColumnSpec<TrackField>] = &[
     INDEX, COVER, TITLE, ARTISTS, ALBUM, GENRE, ADDED_BY, DURATION,
 ];
 
+/// Internet radio stations, which have a name and a logo and none of a song's other columns.
+pub(crate) const STATION_COLUMNS: &[ColumnSpec<TrackField>] = &[INDEX, COVER, TITLE];
+
 pub(crate) const HISTORY_COLUMNS: &[ColumnSpec<TrackField>] = &[
     INDEX, COVER, TITLE, ARTISTS, ALBUM, GENRE, PLAYED_AT, DURATION,
 ];

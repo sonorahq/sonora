@@ -137,17 +137,21 @@ pub(crate) fn track_details<V: 'static>(
         .flex_1()
         .min_w_0()
         .child(headline)
-        .when_some(track, |this, track| {
-            this.child(
-                cells::artist_links(
-                    "now-playing-artist",
-                    track.artist_refs.clone(),
-                    track.artists.clone(),
-                    muted,
+        // A track with no artist, as a radio station is, keeps its title centred beside the cover
+        .when_some(
+            track.filter(|track| !track.artists.is_empty()),
+            |this, track| {
+                this.child(
+                    cells::artist_links(
+                        "now-playing-artist",
+                        track.artist_refs.clone(),
+                        track.artists.clone(),
+                        muted,
+                    )
+                    .text_size(artists)
+                    .when(centered, |this| this.justify_center())
+                    .truncate(),
                 )
-                .text_size(artists)
-                .when(centered, |this| this.justify_center())
-                .truncate(),
-            )
-        })
+            },
+        )
 }

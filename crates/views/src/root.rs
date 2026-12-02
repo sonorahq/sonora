@@ -23,6 +23,7 @@ use crate::chrome::{
     Busy, JamCode, JamInvite, JamJoin, PlayerBar, SessionCode, SessionJoin, ThemeInvite, TitleBar,
     TitleBarEvent, TitleBarOptions, ToastStack, Toolbar, Tooled,
 };
+use crate::screens::radio::RadioView;
 use crate::screens::search::SearchView;
 use crate::screens::settings::SettingsHeader;
 use crate::shared::ambient::{self, Ambient};
@@ -32,6 +33,7 @@ use crate::shared::playlist_editor::PlaylistEditor;
 use crate::shared::powerbar::{Powerbar, PowerbarEvent};
 use crate::shared::smart_playlist::SmartPlaylistEditor;
 use crate::shared::soloist::SoloistSetup;
+use crate::shared::station_editor::StationEditor;
 use crate::shared::tag_editor::TagEditor;
 use crate::shared::tracks::{LIBRARY_COLUMNS, album_columns};
 use crate::shared::transport::{Backdrops, CoverAway, CoverFade, CoverRoom, ShellSwap};
@@ -56,6 +58,7 @@ struct Screens {
     home: Entity<HomeView>,
     history: Entity<HistoryView>,
     library: Entity<LibraryView>,
+    radio: Entity<RadioView>,
     artist: Option<Entity<ArtistView>>,
     artist_detail: Option<Entity<ArtistDetail>>,
     album: Option<Entity<DetailView>>,
@@ -90,6 +93,7 @@ struct Shells {
 struct Dialogs {
     playlist_editor: Entity<PlaylistEditor>,
     smart_playlist_editor: Entity<SmartPlaylistEditor>,
+    station_editor: Entity<StationEditor>,
     tag_editor: Entity<TagEditor>,
     confirm: Entity<Confirm>,
     widevine: Entity<WidevinePrompt>,
@@ -105,6 +109,7 @@ impl Dialogs {
         Self {
             playlist_editor: PlaylistEditor::entity(cx),
             smart_playlist_editor: SmartPlaylistEditor::entity(cx),
+            station_editor: StationEditor::entity(cx),
             tag_editor: TagEditor::entity(cx),
             confirm: Confirm::entity(cx),
             widevine: cx.new(WidevinePrompt::new),
@@ -116,10 +121,11 @@ impl Dialogs {
         }
     }
 
-    fn views(&self) -> [AnyView; 10] {
+    fn views(&self) -> [AnyView; 11] {
         [
             self.playlist_editor.clone().into(),
             self.smart_playlist_editor.clone().into(),
+            self.station_editor.clone().into(),
             self.tag_editor.clone().into(),
             self.confirm.clone().into(),
             self.widevine.clone().into(),
@@ -277,6 +283,7 @@ impl Root {
         let home = cx.new(|cx| HomeView::new(home_state, playback.clone(), cx));
         let history = Sonora::global(cx).history.clone();
         let history = cx.new(|cx| HistoryView::new(history, playback.clone(), window, cx));
+        let radio = cx.new(|cx| RadioView::new(playback.clone(), window, cx));
 
         let queries = cx.new(|cx| {
             Search::new(session.clone(), library.clone(), io.clone(), cx).with_column_previews()
@@ -430,6 +437,7 @@ impl Root {
                 home,
                 history,
                 library: library_view,
+                radio,
                 artist: None,
                 artist_detail: None,
                 album: None,
@@ -752,6 +760,10 @@ impl Root {
                 let history = Sonora::global(cx).history.clone();
                 Box::new(move |cx| matches!(history.read(cx).state(), HistoryState::Loading))
             }
+            Destination::Radio => {
+                let radio = self.screens.radio.clone();
+                Box::new(move |cx| radio.read(cx).is_loading(cx))
+            }
             Destination::Library(_) => {
                 let session = Sonora::global(cx).session.clone();
                 let streaming = shelf(Shelf::Streaming);
@@ -798,6 +810,7 @@ impl Root {
                 let history = Sonora::global(cx).history.clone();
                 history.update(cx, |history, cx| history.reload(cx));
             }
+            Destination::Radio => self.screens.radio.update(cx, |radio, cx| radio.reload(cx)),
             Destination::Library(_) => library.update(cx, |library, cx| {
                 library.reload(Shelf::Streaming, cx);
                 library.reload(Shelf::Local, cx);
@@ -1068,6 +1081,11 @@ impl Root {
                 history.update(cx, |history, cx| history.refresh(cx));
                 toolbar = Some(history.read(cx).toolbar());
                 history.into()
+            }
+            Destination::Radio => {
+                let radio = self.screens.radio.clone();
+                toolbar = Some(radio.read(cx).toolbar());
+                radio.into()
             }
             Destination::Library(tab) => {
                 self.screens

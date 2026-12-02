@@ -694,11 +694,13 @@ impl Session {
             .is_some_and(|index| self.providers[index].public_art())
     }
 
-    /// The provider an id belongs to, whichever shelf it sits on.
+    /// The provider an id belongs to, whichever shelf it sits on. A radio station belongs to
+    /// none, so its address never reaches a service that asks the provider of a track.
     pub fn provider_for(&self, id: &str) -> Option<&dyn MusicProvider> {
-        match music::is_local_id(id) {
-            true => Some(self.local_provider.as_ref()),
-            false => self.active.map(|index| self.providers[index].as_ref()),
+        match music::IdKind::of(id) {
+            music::IdKind::Local(_) => Some(self.local_provider.as_ref()),
+            music::IdKind::Provider(_) => self.active.map(|index| self.providers[index].as_ref()),
+            music::IdKind::Station { .. } => None,
         }
     }
 

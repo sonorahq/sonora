@@ -16,6 +16,8 @@ pub enum PinKind {
     Song,
     /// The listener's liked songs, which open the library's Songs page.
     Liked,
+    /// A radio station, which has no page and tunes in when opened.
+    Station,
 }
 
 impl PinKind {
@@ -32,6 +34,7 @@ impl PinKind {
             Self::Playlist => "icons/list-music.svg",
             Self::Song => "icons/music.svg",
             Self::Liked => "icons/heart-filled.svg",
+            Self::Station => "icons/radio.svg",
         }
     }
 
@@ -42,6 +45,7 @@ impl PinKind {
             Self::Playlist => "kind-playlist",
             Self::Song => "kind-song",
             Self::Liked => "kind-playlist",
+            Self::Station => "kind-station",
         }
     }
 }

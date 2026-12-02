@@ -14,17 +14,19 @@ use gpui::{
 };
 use gpui::{Window, div, px};
 use input::OpenSearch;
-use music::Shape;
+use music::{Shape, Track};
 use router::{
     Destination, LibraryTab, NavEntry, Navigation, NavigationEvent, SettingsPage, navigate,
     open_settings,
 };
 use state::{AppSettings, Leaving, Library, Origin, PinSort, Pins, Playback, Shelf, Sonora};
 
+use crate::shared::cards::track_status;
 use crate::shared::menus::{ItemMenu, item_menu};
-use crate::shared::nav::{entry_shown, nav_icon, nav_row};
+use crate::shared::nav::{any_stations, entry_present, nav_icon, nav_row};
 use crate::shared::pins::leaving;
 use crate::shared::playlist_editor::{Edit, PlaylistEditor};
+use crate::shared::station_menu::tune_all;
 
 /// The one drag list the pinned section keeps, so a pin dropped anywhere in it lands in order.
 const PINS: &str = "sidebar-pins";
@@ -33,8 +35,8 @@ const PINS: &str = "sidebar-pins";
 /// Recents and then Settings sit right under Search, and the four library rows after them each
 /// open one page of the merged streaming and local library. Settings lives in the account menu of
 /// the title bar and shows here only when added. It opens on the settings page last visited
-/// rather than on the one named here.
-pub(crate) const NAV: [(NavEntry, &str, Destination); 8] = [
+/// rather than on the one named here. Radio closes the library group.
+pub(crate) const NAV: [(NavEntry, &str, Destination); 9] = [
     (NavEntry::Home, "icons/house.svg", Destination::Home),
     (NavEntry::Search, "icons/search.svg", Destination::Search),
     (
@@ -67,6 +69,7 @@ pub(crate) const NAV: [(NavEntry, &str, Destination); 8] = [
         LibraryTab::Playlists.icon(),
         Destination::Library(LibraryTab::Playlists),
     ),
+    (NavEntry::Radio, "icons/radio.svg", Destination::Radio),
 ];
 
 const MIN_WIDTH: Pixels = px(160.);
@@ -132,6 +135,8 @@ impl SidebarLeft {
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
         cx.observe(&pins, |_, _, cx| cx.notify()).detach();
         cx.observe(&playback, |_, _, cx| cx.notify()).detach();
+        let stations = Sonora::global(cx).radio_stations.clone();
+        cx.observe(&stations, |_, _, cx| cx.notify()).detach();
         let chrome = super::Chrome::entity(cx);
         cx.observe(&chrome, |_, _, cx| cx.notify()).detach();
         let me = cx.entity_id();
@@ -348,9 +353,10 @@ impl SidebarLeft {
 
     /// The navigation entries the listener has not hidden, on the rail and in the full sidebar alike.
     fn navigation(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let stations = any_stations(cx);
         let shown = |range: std::ops::Range<usize>, cx: &App| -> Vec<usize> {
             range
-                .filter(|index| entry_shown(NAV[*index].0, self.settings.read(cx)))
+                .filter(|index| entry_present(NAV[*index].0, self.settings.read(cx), stations))
                 .collect()
         };
         let top = shown(0..4, cx);
@@ -637,7 +643,15 @@ impl SidebarLeft {
         let theme = *cx.theme();
         let accent = theme.sidebar_accent;
         let destination = Destination::from(&pin);
-        let active = destination == self.trail.read(cx).current();
+        // A station has no page of its own, so its row tunes in rather than opening one
+        let station = (pin.kind == PinKind::Station).then(|| Track {
+            id: Some(pin.id.clone()),
+            name: pin.title.clone(),
+            cover: pin.cover.clone(),
+            playable: true,
+            ..Track::default()
+        });
+        let active = station.is_none() && destination == self.trail.read(cx).current();
         let opened = pin.clone();
         let target = pin.clone();
         let aimed = self.drop_into.as_ref() == Some(&pin);
@@ -651,8 +665,13 @@ impl SidebarLeft {
         };
 
         let origin = Origin::from(&pin);
-        let playing = self.playback.read(cx).engaged(&origin, cx);
+        let (tuned, playing) = match &station {
+            Some(track) => track_status(track, &self.playback, cx),
+            None => (false, self.playback.read(cx).engaged(&origin, cx)),
+        };
         let warmed = origin.clone();
+        let live = station.is_some();
+        let (started, pressed) = (station.clone(), station);
 
         let key = format!("{}-{}", pin.kind.key(), pin.id);
         let card = Card::new(SharedString::from(format!("pinned-{key}")), pin.label())
@@ -661,12 +680,18 @@ impl SidebarLeft {
             .fallback(pin.kind.icon())
             .when(pin.kind.round(), Card::circle)
             .when(pin.kind == PinKind::Liked, Card::accent)
+            .when(live, Card::stops)
             .when(self.folded(), Card::glance)
             .play(
                 playing,
-                cx.listener(move |this, _, _, cx| {
-                    this.playback
-                        .update(cx, |playback, cx| playback.toggle_origin(&origin, cx));
+                cx.listener(move |this, _, _, cx| match &started {
+                    Some(track) if !tuned => tune_all(track, cx),
+                    Some(_) => this
+                        .playback
+                        .update(cx, |playback, cx| playback.toggle_play(cx)),
+                    None => this
+                        .playback
+                        .update(cx, |playback, cx| playback.toggle_origin(&origin, cx)),
                 }),
             )
             .warm({
@@ -680,7 +705,10 @@ impl SidebarLeft {
             .meta(caption(pin.kind.key(), marked, cx))
             .lit(active && !aimed, accent)
             .chosen(aimed)
-            .press(move |_, _, cx| navigate(destination.clone(), cx))
+            .press(move |_, _, cx| match &pressed {
+                Some(track) => tune_all(track, cx),
+                None => navigate(destination.clone(), cx),
+            })
             .menu(cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                 this.track_menu.reset(cx);
                 this.context_menu = Some((opened.clone(), event.position));

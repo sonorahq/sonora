@@ -25,6 +25,8 @@ player-mute = Mute
 player-unmute = Unmute
 player-previous = Previous track
 player-next = Next track
+player-previous-station = Previous station
+player-next-station = Next station
 player-fullscreen = Now playing
 player-fullscreen-leave = Leave Now playing
 player-time-left = -{ $time }
@@ -83,6 +85,7 @@ fullscreen-panels = Now playing views
 
 # play button
 play-pause = Pause
+play-stop = Stop
 play-resume = Resume
 signal-path-codec-alac = ALAC
 signal-path-codec-pcm = PCM
