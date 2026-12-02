@@ -4062,6 +4062,9 @@ impl Playback {
                     track.duration = duration;
                 }
             }
+            // an end already on its way when the listener stopped the station moves nowhere
+            BackendEvent::Ended { .. }
+                if self.listen_mode().live() && self.intent == Intent::Pause => {}
             BackendEvent::Ended { .. } if self.dropped_live() => {
                 let Some(station) = self.track.clone() else {
                     return;
