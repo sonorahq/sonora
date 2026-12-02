@@ -49,8 +49,8 @@ impl NavEntry {
     pub const ALL: [Self; 11] = [
         Self::Home,
         Self::Search,
-        Self::History,
         Self::Releases,
+        Self::History,
         Self::Settings,
         Self::Songs,
         Self::Albums,

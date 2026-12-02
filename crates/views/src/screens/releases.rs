@@ -100,7 +100,7 @@ impl ReleasesView {
         };
 
         PageHero::new("releases-hero", t!("nav-releases"))
-            .fallback("icons/disc-3.svg")
+            .fallback("icons/bell.svg")
             .accent()
             .when(releases.state() != ReleasesState::Unsupported, |hero| {
                 hero.eyebrow(t!("releases-eyebrow")).meta(strip)
@@ -179,7 +179,7 @@ impl ReleasesView {
                 .id("releases-empty")
                 .role(Role::Status)
                 .aria_label(label.clone())
-                .child(Vacancy::new(label).icon("icons/disc-3.svg").py_6())
+                .child(Vacancy::new(label).icon("icons/bell.svg").py_6())
                 .into_any_element(),
         )
     }

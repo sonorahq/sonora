@@ -32,22 +32,18 @@ use crate::shared::station_menu::tune_all;
 const PINS: &str = "sidebar-pins";
 
 /// The sidebar's navigation rows in order: the entry that can hide each, its icon and where it goes.
-/// Recents, Releases and Settings sit under Search, and the four library rows after them each
+/// New Releases, Recents and Settings sit under Search, and the four library rows after them each
 /// open one page of the merged streaming and local library. Settings lives in the account menu of
 /// the title bar and shows here only when added. It opens on the settings page last visited
 /// rather than on the one named here. Radio closes the library group.
 pub(crate) const NAV: [(NavEntry, &str, Destination); 10] = [
     (NavEntry::Home, "icons/house.svg", Destination::Home),
     (NavEntry::Search, "icons/search.svg", Destination::Search),
+    (NavEntry::Releases, "icons/bell.svg", Destination::Releases),
     (
         NavEntry::History,
         "icons/rotate-ccw-clock.svg",
         Destination::History,
-    ),
-    (
-        NavEntry::Releases,
-        "icons/disc-3.svg",
-        Destination::Releases,
     ),
     (
         NavEntry::Settings,
