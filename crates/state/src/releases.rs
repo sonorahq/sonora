@@ -3,7 +3,7 @@ use std::mem::DropGuard;
 use std::ops::RangeInclusive;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Result, anyhow};
 use futures::StreamExt as _;
@@ -98,9 +98,9 @@ pub struct Releases {
     older: HashMap<String, SavedArtist>,
     releases: Rc<Vec<NewRelease>>,
     today: Date,
-    /// When the followed artists were last listed, so a later visit reads a feed older than
-    /// `KEEP` or from an earlier day again.
-    listed_at: Option<Instant>,
+    /// When the oldest answer in the feed came from the provider, in Unix seconds, so a later
+    /// visit reads the feed again once it is older than `KEEP`.
+    oldest: Option<u64>,
     months: i32,
     has_older: bool,
     failed: HashMap<String, SavedArtist>,
@@ -193,7 +193,7 @@ impl Releases {
             older: HashMap::new(),
             releases: Rc::new(Vec::new()),
             today: today(),
-            listed_at: None,
+            oldest: None,
             months: MONTHS_PER_LOAD,
             has_older: false,
             failed: HashMap::new(),
@@ -280,11 +280,14 @@ impl Releases {
     }
 
     /// Fetches the feed unless it is loaded or loading, reusing what each artist stored. A feed
-    /// listed more than `KEEP` ago or before today is read again.
+    /// older than `KEEP` or from an earlier day is read again.
     pub fn load(&mut self, cx: &mut Context<Self>) {
         self.wanted = true;
         let stale = self.state == ReleasesState::Ready
-            && (self.today != today() || self.listed_at.is_none_or(|at| at.elapsed() >= KEEP));
+            && (self.today != today()
+                || self
+                    .oldest
+                    .is_some_and(|saved| now().saturating_sub(saved) >= KEEP.as_secs()));
         if !stale
             && matches!(
                 self.state,
@@ -335,7 +338,7 @@ impl Releases {
         let full_listing = artists.is_none();
         if full_listing {
             self.today = today();
-            self.listed_at = Some(Instant::now());
+            self.oldest = None;
         }
         let since = *history(self.today, self.months).start();
         let started = Timestamp::now().as_microsecond();
@@ -433,8 +436,10 @@ impl Releases {
                     for (artist, answer) in batch {
                         this.progress.0 += 1;
                         match answer {
-                            Ok((catalogue, has_older)) => {
+                            Ok((catalogue, has_older, saved)) => {
                                 received_releases = true;
+                                this.oldest =
+                                    Some(this.oldest.map_or(saved, |oldest| oldest.min(saved)));
                                 this.failed.remove(&artist.id);
                                 if has_older {
                                     this.older.insert(artist.id.clone(), artist.clone());
@@ -492,6 +497,7 @@ impl Releases {
         self.has_older = false;
         self.failed.clear();
         self.listing_failed = false;
+        self.oldest = None;
         self.progress = (0, 0);
         self.error = None;
     }
@@ -600,6 +606,10 @@ fn merge<'a>(
     (releases, has_older)
 }
 
+/// One artist's releases, whether older ones exist, and when the provider gave them in Unix
+/// seconds.
+type Answer = (ArtistCatalogue, bool, u64);
+
 /// What one feed read asks of each artist.
 #[derive(Clone, Copy)]
 struct Wanted {
@@ -619,12 +629,12 @@ async fn gather(
     slug: &'static str,
     artists: Vec<SavedArtist>,
     wanted: Wanted,
-) -> Result<Vec<(SavedArtist, Result<(ArtistCatalogue, bool)>)>> {
+) -> Result<Vec<(SavedArtist, Result<Answer>)>> {
     let keys: Vec<_> = artists
         .iter()
         .map(|artist| format!("releases-v4/{slug}/{}", artist.id))
         .collect();
-    let mut answers: Vec<Option<Result<(ArtistCatalogue, bool)>>> = match wanted.fresh {
+    let mut answers: Vec<Option<Result<Answer>>> = match wanted.fresh {
         true => artists.iter().map(|_| None).collect(),
         false => {
             let (cache, keys) = (cache.clone(), keys.clone());
@@ -651,13 +661,17 @@ async fn gather(
         let mut stored = Vec::new();
         match read {
             Ok(read) => {
+                let saved = now();
                 for (&index, answer) in missing.iter().zip(read) {
-                    let answer = answer.map(|(catalogue, older)| within(catalogue, older, wanted));
-                    if let Ok((catalogue, older)) = &answer {
+                    let answer = answer.map(|(catalogue, older)| {
+                        let (catalogue, older) = within(catalogue, older, wanted);
+                        (catalogue, older, saved)
+                    });
+                    if let Ok((catalogue, older, saved)) = &answer {
                         stored.push((
                             keys[index].clone(),
                             Stored {
-                                saved: now(),
+                                saved: *saved,
                                 since: wanted.since.to_string(),
                                 older: *older,
                                 appearances: wanted.appearances,
@@ -727,11 +741,7 @@ fn within(catalogue: ArtistCatalogue, older: bool, wanted: Wanted) -> (ArtistCat
 /// The releases stored under `key`, or `None` when they are missing, unreadable, older than
 /// `KEEP`, start after the cutoff or lack the appearances the read asks for. This blocks on
 /// sqlite.
-fn remembered(
-    cache: &storage::Cache,
-    key: &str,
-    wanted: Wanted,
-) -> Option<(ArtistCatalogue, bool)> {
+fn remembered(cache: &storage::Cache, key: &str, wanted: Wanted) -> Option<Answer> {
     let stored = cache.read(key, |text| serde_json::from_str::<Stored>(text).ok());
     match stored {
         Ok(Some(Some(stored)))
@@ -749,6 +759,7 @@ fn remembered(
                     appears_on: stored.appears_on,
                 },
                 stored.older,
+                stored.saved,
             ))
         }
         Ok(_) => None,
