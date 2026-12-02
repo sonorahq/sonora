@@ -14,7 +14,7 @@ use gpui::{
 };
 use gpui::{Window, div, px};
 use input::OpenSearch;
-use music::{Shape, Track};
+use music::{Shape, Track, TrackId};
 use router::{
     Destination, LibraryTab, NavEntry, Navigation, NavigationEvent, SettingsPage, navigate,
     open_settings,
@@ -23,7 +23,7 @@ use state::{AppSettings, Leaving, Library, Origin, PinSort, Pins, Playback, Shel
 
 use crate::shared::cards::track_status;
 use crate::shared::menus::{ItemMenu, item_menu};
-use crate::shared::nav::{any_stations, entry_present, nav_icon, nav_row};
+use crate::shared::nav::{any_stations, entry_offered, entry_present, nav_icon, nav_row};
 use crate::shared::pins::leaving;
 use crate::shared::playlist_editor::{Edit, PlaylistEditor};
 use crate::shared::station_menu::tune_all;
@@ -32,13 +32,14 @@ use crate::shared::station_menu::tune_all;
 const PINS: &str = "sidebar-pins";
 
 /// The sidebar's navigation rows in order: the entry that can hide each, its icon and where it goes.
-/// Recents and then Settings sit right under Search, and the four library rows after them each
+/// New Releases, Recents and Settings sit under Search, and the four library rows after them each
 /// open one page of the merged streaming and local library. Settings lives in the account menu of
 /// the title bar and shows here only when added. It opens on the settings page last visited
 /// rather than on the one named here. Radio closes the library group.
-pub(crate) const NAV: [(NavEntry, &str, Destination); 9] = [
+pub(crate) const NAV: [(NavEntry, &str, Destination); 10] = [
     (NavEntry::Home, "icons/house.svg", Destination::Home),
     (NavEntry::Search, "icons/search.svg", Destination::Search),
+    (NavEntry::Releases, "icons/bell.svg", Destination::Releases),
     (
         NavEntry::History,
         "icons/rotate-ccw-clock.svg",
@@ -137,6 +138,8 @@ impl SidebarLeft {
         cx.observe(&playback, |_, _, cx| cx.notify()).detach();
         let stations = Sonora::global(cx).radio_stations.clone();
         cx.observe(&stations, |_, _, cx| cx.notify()).detach();
+        let session = Sonora::global(cx).session.clone();
+        cx.observe(&session, |_, _, cx| cx.notify()).detach();
         let chrome = super::Chrome::entity(cx);
         cx.observe(&chrome, |_, _, cx| cx.notify()).detach();
         let me = cx.entity_id();
@@ -356,11 +359,15 @@ impl SidebarLeft {
         let stations = any_stations(cx);
         let shown = |range: std::ops::Range<usize>, cx: &App| -> Vec<usize> {
             range
-                .filter(|index| entry_present(NAV[*index].0, self.settings.read(cx), stations))
+                .filter(|index| {
+                    let entry = NAV[*index].0;
+                    entry_offered(entry, cx)
+                        && entry_present(entry, self.settings.read(cx), stations)
+                })
                 .collect()
         };
-        let top = shown(0..4, cx);
-        let library = shown(4..NAV.len(), cx);
+        let top = shown(0..5, cx);
+        let library = shown(5..NAV.len(), cx);
         let mut rows = Vec::new();
         if self.folded() {
             for (group, indices) in [top, library]
@@ -645,7 +652,7 @@ impl SidebarLeft {
         let destination = Destination::from(&pin);
         // A station has no page of its own, so its row tunes in rather than opening one
         let station = (pin.kind == PinKind::Station).then(|| Track {
-            id: Some(pin.id.clone()),
+            id: Some(TrackId::from(pin.id.as_str())),
             name: pin.title.clone(),
             cover: pin.cover.clone(),
             playable: true,
@@ -804,7 +811,7 @@ impl SidebarLeft {
         let Some(playlist) = library.playlist(&target.id).cloned() else {
             return;
         };
-        let track = song.id.clone();
+        let track = TrackId::from(song.id.as_str());
         let leaving = window
             .modifiers()
             .shift

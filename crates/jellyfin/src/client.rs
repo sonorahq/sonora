@@ -14,7 +14,7 @@ use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Codec, CoverSize,
     Encoding, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, MediaKind, MusicApi, Page,
     Pages, Playlist, PlaylistDetail, RadioSeed, Report, SUGGESTIONS, SavedArtist, SignInFailure,
-    SignInProblem, Track, Transcode, UserProfile, distinct_covers,
+    SignInProblem, Track, TrackId, Transcode, UserProfile, distinct_covers,
 };
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE};
 use reqwest::{Method, StatusCode};
@@ -303,7 +303,11 @@ impl JellyfinClient {
                 Some("MusicArtist") => self.artist_tracks(id).await?,
                 _ => continue,
             };
-            songs.extend(tracks.into_iter().filter_map(|track| track.id));
+            songs.extend(
+                tracks
+                    .into_iter()
+                    .filter_map(|track| track.id.and_then(TrackId::into_provider)),
+            );
         }
         Ok(songs)
     }
@@ -312,7 +316,10 @@ impl JellyfinClient {
     pub(crate) async fn instant_mix(&self, seed: &str) -> Result<Vec<String>> {
         let (mix, _) = self.track_radio(seed, None).await?;
         Ok(std::iter::once(seed.to_owned())
-            .chain(mix.into_iter().filter_map(|track| track.id))
+            .chain(
+                mix.into_iter()
+                    .filter_map(|track| track.id.and_then(TrackId::into_provider)),
+            )
             .collect())
     }
 
@@ -1400,7 +1407,7 @@ impl MusicApi for JellyfinClient {
         );
         let most_played = self.albums_of(&frequent).await;
         let mut picks: Vec<Track> = frequent.into_iter().take(HOME_SONGS / 2).collect();
-        let mut seen: HashSet<Option<String>> =
+        let mut seen: HashSet<Option<TrackId>> =
             picks.iter().map(|track| track.id.clone()).collect();
         picks.extend(
             random
@@ -1932,7 +1939,7 @@ mod tests {
         assert_eq!(detail.album.name, "Homogenic");
         assert_eq!(detail.tracks.len(), 1);
         let track = &detail.tracks[0];
-        assert_eq!(track.id.as_deref(), Some("t1"));
+        assert_eq!(track.provider_id(), Some("t1"));
         assert_eq!(track.duration, Duration::from_millis(255_000));
         assert_eq!(track.artists, "Björk");
         assert!(
@@ -2098,7 +2105,7 @@ mod tests {
 
         let track = mock.client().track("t1").await.unwrap();
 
-        assert_eq!(track.id.as_deref(), Some("t1"));
+        assert_eq!(track.provider_id(), Some("t1"));
         assert_eq!(track.name, "");
         assert_eq!(track.duration, Duration::ZERO);
         assert_eq!(track.cover, None);

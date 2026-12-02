@@ -2,10 +2,8 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use music::Track;
+use music::{Track, TrackId};
 use percent_encoding::percent_decode_str;
-
-use super::wire;
 
 const HEADER: &str = "#EXTM3U";
 const FILE_URL: &str = "file://";
@@ -27,7 +25,7 @@ pub fn read(bytes: &[u8], folder: &Path) -> Vec<PathBuf> {
 pub fn write(tracks: &[Track], folder: &Path) -> String {
     let mut text = format!("{HEADER}\n");
     for track in tracks {
-        let Some(path) = track.id.as_deref().and_then(wire::path_from_track_id) else {
+        let Some(path) = track.id.as_ref().and_then(TrackId::local) else {
             continue;
         };
         let path = path.strip_prefix(folder).unwrap_or(path);

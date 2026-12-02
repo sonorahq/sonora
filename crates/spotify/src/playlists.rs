@@ -15,7 +15,7 @@ use tokio::sync::mpsc;
 use crate::{auth::sign_in_error, collection, profiles, wire};
 use music::cover::{self, CoverLimits};
 use music::order;
-use music::{Contributor, Playlist, PlaylistDetail, PlaylistPreview, Track};
+use music::{Contributor, Playlist, PlaylistDetail, PlaylistPreview, Track, TrackId};
 
 const TRACK_PREFIX: &str = "spotify:track:";
 const PLAYLIST_PREFIX: &str = "spotify:playlist:";
@@ -549,7 +549,9 @@ async fn track_lists<'a>(
             };
             let tracks = if preview_limit.is_none() {
                 uris.iter()
-                    .filter_map(|uri| spotifyapis::id::track_id(uri).map(str::to_owned))
+                    .filter_map(|uri| {
+                        spotifyapis::id::track_id(uri).map(|id| TrackId::Provider(id.to_owned()))
+                    })
                     .collect()
             } else {
                 HashSet::new()

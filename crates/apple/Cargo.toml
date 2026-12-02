@@ -12,6 +12,7 @@ bytes.workspace = true
 engine.workspace = true
 fastrand.workspace = true
 futures.workspace = true
+jiff.workspace = true
 log.workspace = true
 music.workspace = true
 reqwest.workspace = true

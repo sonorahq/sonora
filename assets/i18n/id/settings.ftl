@@ -440,7 +440,7 @@ settings-lyrics-provider-jellyfin = Jellyfin
 settings-lyrics-provider-plex = Plex
 settings-lyrics-provider-spotify = Spotify
 settings-lyrics-provider-youtube = YouTube Music
-settings-lyrics-provider-apple-music = Apple Music
+settings-lyrics-provider-lrc-red = lrc.red
 settings-lyrics-provider-lrclib = LRCLIB
 settings-lyrics-provider-kugou = Kugou
 settings-lyrics-provider-netease = NetEase
@@ -602,3 +602,13 @@ settings-downloading = Mengunduh…
 settings-installing = Memasang…
 
 settings-space-used = Ruang terpakai
+
+settings-update-metadata = Perbarui metadata
+settings-update-metadata-tooltip = Hanya memperbarui lagu yang tanggal diubahnya telah berubah
+settings-rescan-tooltip = Pindai ulang koleksi secara penuh
+settings-team-others = { $count ->
+   *[other] dan { $count } kontributor lainnya
+}
+settings-radio-stations = Stasiun radio
+settings-radio-stations-detail = Radio internet yang dapat didengarkan melalui alamat streaming-nya. Setelah ditambahkan, Radio akan tampil di bilah sisi
+settings-radio-stations-none = Belum ada stasiun

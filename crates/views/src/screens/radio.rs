@@ -254,12 +254,7 @@ impl RadioView {
             true => theme.primary,
             false => theme.foreground,
         };
-        let caption = listed
-            .station
-            .homepage
-            .as_deref()
-            .and_then(host)
-            .unwrap_or_else(|| host(&listed.station.address).unwrap_or_default());
+        let caption = listed.station.caption().unwrap_or_default().to_owned();
         let (toggled, started) = (self.playback.clone(), self.playback.clone());
         let (first, again) = (dial.clone(), dial.clone());
         let me = self.me.clone();
@@ -537,12 +532,4 @@ fn page_menu(cx: &App) -> Menu {
 fn tune(playback: &Entity<Playback>, dial: &Dial, index: usize, cx: &mut App) {
     let tracks = dial.to_vec();
     playback.update(cx, |playback, cx| playback.start(tracks, index, None, cx));
-}
-
-/// The host of a web address without its `www.`, which is all a card has room for.
-pub(crate) fn host(address: &str) -> Option<String> {
-    let rest = address.split_once("://").map_or(address, |(_, rest)| rest);
-    let host = rest.split(['/', '?', '#', ':']).next()?.trim();
-    let host = host.strip_prefix("www.").unwrap_or(host);
-    (!host.is_empty()).then(|| host.to_owned())
 }

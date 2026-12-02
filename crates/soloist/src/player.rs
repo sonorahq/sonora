@@ -18,9 +18,9 @@ pub fn start(
     let (stop, stopped) = oneshot::channel();
     let (failure, failed) = oneshot::channel();
     let username = username.to_owned();
-    let normalisation = config.normalisation;
-    let gapless = config.gapless;
-    let quality = config.quality;
+    let normalisation = config.tuning.normalisation;
+    let gapless = config.tuning.gapless;
+    let quality = config.tuning.ask.quality;
     let volume = (config.gain.clamp(0.0, 1.0).cbrt() * 100.0)
         .round()
         .to_string();

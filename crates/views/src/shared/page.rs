@@ -139,7 +139,7 @@ pub(crate) fn play_or_toggle(
         return;
     };
     let current = playback.read(cx).track();
-    let same = current.and_then(|track| track.id.as_deref()) == track.id.as_deref();
+    let same = current.and_then(|track| track.id.as_ref()) == track.id.as_ref();
     match same {
         true => playback.update(cx, |playback, cx| playback.toggle_play(cx)),
         false => play(table, playback, display, cx),

@@ -117,6 +117,9 @@ pub struct Scrubber {
     /// Whether the line and thumb lay out off the device pixel grid, for a frame where their size
     /// animates.
     off_grid: bool,
+    /// How far the hit area of a horizontal scrubber reaches over the middle of its line, when
+    /// not half its height.
+    above: Option<Pixels>,
     on_move: Option<Slide>,
     on_release: Option<Release>,
 }
@@ -141,6 +144,7 @@ impl Scrubber {
             thickness: 1.,
             thumb_scale: 1.,
             off_grid: false,
+            above: None,
             on_move: None,
             on_release: None,
         }
@@ -167,6 +171,14 @@ impl Scrubber {
     /// shape at every step. Leave it off at rest, where the grid keeps their edges crisp.
     pub fn off_grid(mut self, off: bool) -> Self {
         self.off_grid = off;
+        self
+    }
+
+    /// Lets the hit area of a horizontal scrubber reach only `above` over the middle of its line,
+    /// for a line that stands close under something else the pointer aims at. It reaches as far
+    /// below as before.
+    pub fn reach_above(mut self, above: Pixels) -> Self {
+        self.above = Some(above);
         self
     }
 
@@ -281,6 +293,7 @@ impl RenderOnce for Scrubber {
             thickness,
             thumb_scale,
             off_grid,
+            above,
             on_move,
             on_release,
         } = self;
@@ -459,6 +472,7 @@ impl RenderOnce for Scrubber {
                 .relative()
                 .w_full()
                 .h(line)
+                .when_some(above, |this, above| this.mt(above - line / 2.))
                 .rounded_full()
                 .bg(empty)
                 .child(
@@ -556,7 +570,10 @@ impl RenderOnce for Scrubber {
             .when_else(
                 vertical,
                 |this| this.justify_center().h_full().w(reach),
-                |this| this.items_center().w_full().h(reach),
+                |this| match above {
+                    Some(above) => this.items_start().w_full().h(above + reach / 2.),
+                    None => this.items_center().w_full().h(reach),
+                },
             )
             .child(
                 canvas(move |b, _, _| bounds.set(b), |_, _, _, _| {})

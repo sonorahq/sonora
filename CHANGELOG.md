@@ -9,7 +9,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- See new releases from artists you follow on Spotify and Apple Music, with release type filters and six months of history at a time.
+- On Navidrome, Copy link on a song, album, artist or playlist copies a public share link, the same one each time until it expires, unless the server has sharing turned off.
+- Sort songs, albums and artists in random order from the Sort menu, and refresh the page to shuffle them again.
+- Search and the quick search (Ctrl+K) find your radio stations by name or website, and a station plays from there with the rest queued around it.
+- Click the cover on a song's page to see it full size, the same way as on album and artist pages.
+- On Windows, Direct to hardware in the output picker plays in WASAPI exclusive mode, past the Windows mixer, and Match sample rate switches the device to each track's rate.
 - See Spotify release countdowns on artist and album pages.
+
+### Changed
+
+- A local album's page lists every other release by each of its artists under "More by …", where it used to show at most ten from the exact same artist credit.
+- Similar artists sit in their own row under an album's releases instead of behind a tab.
+- The full-size cover view lightly blurs the page behind it.
 
 ### Fixed
 
@@ -19,6 +31,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Import playlist… opens M3U and M3U8 files again on Windows and Linux, and Playlist from folder… turns a folder of music into a playlist.
 - Clicks no longer go missing after resizing the window on Hyprland, or while any key is held down.
 - A long held word in karaoke lyrics now grows smoothly instead of its letters jumping a pixel at a time.
+- A Plex server's dashboard follows a playing song's progress, so scrobblers that watch the server count plays from Sonora.
+- With repeat off, the queue of an album or playlist playing through Soloist or another Spotify device ends with its last song instead of listing the whole collection a second time.
 
 ## [0.51.1] - 2026-12-01
 

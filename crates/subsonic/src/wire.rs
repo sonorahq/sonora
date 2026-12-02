@@ -1,7 +1,8 @@
 use std::time::Duration;
 
 use music::{
-    Album, ArtistRef, Playlist, ReleaseType, SavedArtist, Track, UserProfile, iso_8601_to_epoch,
+    Album, ArtistRef, Playlist, ReleaseType, SavedArtist, Track, TrackId, UserProfile,
+    iso_8601_to_epoch,
 };
 use opensubsonic::data::{AlbumId3, ArtistId3, Child, ItemDate, ItemGenre, RecordLabel};
 
@@ -22,7 +23,7 @@ pub fn track(song: Child, cover: Option<String>) -> Track {
         song.display_artist,
     );
     Track {
-        id: Some(song.id.clone()),
+        id: Some(TrackId::Provider(song.id.clone())),
         name: song.title,
         playable: !song.is_video.unwrap_or(false),
         artists,

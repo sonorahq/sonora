@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use music::{
     Album, Artist, ArtistProfile, ArtistRef, PinTarget, PinTargetKind, Playlist, ReleaseType,
-    SavedArtist, Track, calendar,
+    SavedArtist, Track, TrackId, calendar,
 };
 use serde::Deserialize;
 use serde::de::value::MapAccessDeserializer;
@@ -186,6 +186,7 @@ pub struct Attributes<'a> {
     /// Only whether it is there matters: every real genre has a parent.
     pub parent_id: Leaf<'a>,
     pub personal_rating: Leaf<'a>,
+    pub in_favorites: Leaf<'a>,
     /// What a recommendation group is, such as `recently-played`.
     pub kind: Leaf<'a>,
     #[serde(deserialize_with = "loose")]
@@ -720,7 +721,7 @@ impl LibrarySongs {
     /// row already took the same catalog id.
     pub fn read(&self, value: &Resource, root: &str) -> Option<Track> {
         let mut track = library_song(value, root)?;
-        let (Some(id), Some(own)) = (track.id.as_deref(), value.id.as_str()) else {
+        let (Some(id), Some(own)) = (track.provider_id(), value.id.as_str()) else {
             return Some(track);
         };
         let streams_as_library = value
@@ -736,7 +737,7 @@ impl LibrarySongs {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .insert(id.to_owned());
         if !first {
-            track.id = Some(own.to_owned());
+            track.id = Some(TrackId::Provider(own.to_owned()));
         }
         Some(track)
     }
@@ -1088,11 +1089,13 @@ pub fn library_playlist(value: &Resource, owner: &str) -> Option<Playlist> {
 pub fn saved_artist(value: &Resource) -> Option<SavedArtist> {
     match catalog(value) {
         Some(found) => {
-            let attributes = found.attributes.as_ref()?;
+            let attributes = found.attributes.as_ref();
             Some(SavedArtist {
                 id: found.id.as_str()?.to_owned(),
-                name: text(&attributes.name).or_else(|| text(&value.attributes.as_ref()?.name))?,
-                cover: artwork(attributes, ART),
+                name: attributes
+                    .and_then(|attributes| text(&attributes.name))
+                    .or_else(|| text(&value.attributes.as_ref()?.name))?,
+                cover: attributes.and_then(|attributes| artwork(attributes, ART)),
                 added_at: value
                     .attributes
                     .as_ref()
@@ -1354,7 +1357,7 @@ fn song_as(value: &Resource, id: String, root: &str) -> Option<Track> {
     value.id.as_str()?;
     let attributes = value.attributes.as_ref()?;
     Some(Track {
-        id: Some(id),
+        id: Some(TrackId::Provider(id)),
         name: text(&attributes.name)?,
         // Without play parameters a song is listed but not streamable here.
         playable: attributes.play_params.is_some(),
@@ -1491,7 +1494,7 @@ mod tests {
     #[test]
     fn reads_a_catalog_song() {
         let track = song(&read(&catalog_song()), "Music").unwrap();
-        assert_eq!(track.id.as_deref(), Some("1440857781"));
+        assert_eq!(track.provider_id(), Some("1440857781"));
         assert_eq!(track.name, "Blue Monday");
         assert_eq!(track.album_id.as_deref(), Some("888"));
         assert_eq!(track.duration, Duration::from_millis(447_000));
@@ -1530,7 +1533,7 @@ mod tests {
             }
         });
         let track = library_song(&read(&row), "Music").unwrap();
-        assert_eq!(track.id.as_deref(), Some("1440857781"));
+        assert_eq!(track.provider_id(), Some("1440857781"));
         assert_eq!(track.added_at, Some(1_739_441_080));
     }
 
@@ -1545,7 +1548,7 @@ mod tests {
             }
         });
         let track = library_song(&read(&row), "Music").unwrap();
-        assert_eq!(track.id.as_deref(), Some("i.abc123"));
+        assert_eq!(track.provider_id(), Some("i.abc123"));
         assert!(track.playable);
     }
 
@@ -1636,6 +1639,21 @@ mod tests {
             artist.cover_large.as_deref(),
             Some("https://is1.mzstatic.com/a/1200x1200bb.jpg")
         );
+
+        let favorite = serde_json::json!({
+            "id": "r.abc",
+            "type": "library-artists",
+            "attributes": { "name": "Daft Punk", "inFavorites": true },
+            "relationships": { "catalog": { "data": [{ "id": "5468295", "type": "artists" }] } }
+        });
+        let favorite = read(&favorite);
+        assert_eq!(
+            favorite.attributes.as_ref().unwrap().in_favorites.as_bool(),
+            Some(true)
+        );
+        let artist = saved_artist(&favorite).unwrap();
+        assert_eq!(artist.id, "5468295");
+        assert_eq!(artist.name, "Daft Punk");
     }
 
     #[test]

@@ -1900,10 +1900,11 @@ fn track_id(uri: &str) -> Option<String> {
     uri_id(uri).map(str::to_owned)
 }
 
-/// Reads queue entries with contributor attribution when available.
+/// Reads the queue entries Spotify shows, with contributor attribution when available.
 fn listed(tracks: &[ProvidedTrack], limit: usize, soloist: bool) -> Vec<QueuedTrack> {
     tracks
         .iter()
+        .filter(|track| !track.is_hidden())
         .filter_map(|track| listed_track(track, soloist))
         .take(limit)
         .collect()

@@ -60,6 +60,8 @@ const NAVIDROME_LIBRARIES: (u32, u32) = (0, 58);
 /// ran against 0.64.2. An earlier Navidrome may answer them, but only a version whose
 /// contract was verified is declared.
 const NAVIDROME_SMART: (u32, u32) = (0, 64);
+/// The first Navidrome that makes share links through `createShare`.
+const NAVIDROME_SHARES: (u32, u32) = (0, 49);
 /// Navidrome takes up to 10 MB by default, and shows a cover at most this large.
 const PLAYLIST_COVER: CoverLimits = CoverLimits {
     side: 1500,
@@ -370,6 +372,77 @@ impl SubsonicClient {
         self.navidrome_release()
             .await
             .is_some_and(|version| version >= NAVIDROME_SMART)
+    }
+
+    /// Whether the server is a Navidrome that makes share links and lets this account make
+    /// them. Navidrome reports its `EnableSharing` setting as the account's share role. Other
+    /// servers are left out because some of them read every shared id as a song's, so an
+    /// album's id could share an unrelated song.
+    pub async fn takes_shares(&self) -> bool {
+        if !self
+            .navidrome_release()
+            .await
+            .is_some_and(|version| version >= NAVIDROME_SHARES)
+        {
+            return false;
+        }
+        match self.client.get_user(&self.username).await {
+            Ok(user) => user.share_role == Some(true),
+            Err(error) => {
+                log::info!(
+                    "subsonic: cannot ask whether the account may share: {}",
+                    bare(error)
+                );
+                false
+            }
+        }
+    }
+
+    /// The url of a share of `id` this account already made that has not run out, so copying
+    /// the same item's link again hands out the same link. Only Navidrome's own API names the
+    /// item a share is of, and only the Subsonic one gives its public url. Any failure answers
+    /// `None`, and the caller makes a new share.
+    async fn kept_share(&self, id: &str) -> Option<String> {
+        let response = self
+            .navidrome_send(reqwest::Method::GET, "/api/share", None)
+            .await
+            .inspect_err(|error| log::info!("subsonic: cannot list navidrome shares: {error:#}"))
+            .ok()?
+            .error_for_status()
+            .ok()?;
+        let listed: Vec<serde_json::Value> = response.json().await.ok()?;
+        let now = jiff::Timestamp::now();
+        let kept = listed
+            .iter()
+            .filter(|share| {
+                // Navidrome signs an account in under any spelling of its name.
+                share["resourceIds"].as_str() == Some(id)
+                    && share["username"]
+                        .as_str()
+                        .is_some_and(|user| user.eq_ignore_ascii_case(&self.username))
+            })
+            .filter(|share| {
+                share["expiresAt"]
+                    .as_str()
+                    .and_then(|expires| expires.parse::<jiff::Timestamp>().ok())
+                    .is_none_or(|expires| expires > now)
+            })
+            .filter_map(|share| share["id"].as_str())
+            .collect::<HashSet<_>>();
+        if kept.is_empty() {
+            return None;
+        }
+        let shares = self
+            .client
+            .get_shares()
+            .await
+            .map_err(bare)
+            .inspect_err(|error| log::info!("subsonic: cannot list shares: {error}"))
+            .ok()?;
+        shares
+            .into_iter()
+            .find(|share| kept.contains(share.id.as_str()) && !share.url.is_empty())
+            .map(|share| share.url)
     }
 
     /// Signs in to Navidrome's own API and answers the token its requests carry.
@@ -791,6 +864,23 @@ impl MusicApi for SubsonicClient {
         None
     }
 
+    /// A share link from Navidrome, the one already made for `id` when there is one.
+    async fn server_share(&self, _kind: MediaKind, id: &str) -> Result<String> {
+        if let Some(url) = self.kept_share(id).await {
+            return Ok(url);
+        }
+        self.client
+            .create_share(&[id], None, None)
+            .await
+            .map_err(bare)
+            .with_context(|| format!("cannot share {id}"))?
+            .into_iter()
+            .next()
+            .map(|share| share.url)
+            .filter(|url| !url.is_empty())
+            .with_context(|| format!("the server made no share for {id}"))
+    }
+
     async fn profile(&self) -> Result<UserProfile> {
         self.client
             .ping()
@@ -1000,7 +1090,9 @@ impl MusicApi for SubsonicClient {
 
     /// Sends the position and state through `reportPlayback`, with scrobbling left to `played`.
     /// A server without the extension only hears that the track is playing, through the
-    /// now-playing form of `scrobble`, since it has nowhere to put a position.
+    /// now-playing form of `scrobble`, since it has nowhere to put a position. It skips
+    /// `Report::Progress`, since Navidrome moves the position on by itself and forwards every
+    /// playing report to Last.fm and ListenBrainz as a new now playing.
     async fn report(&self, track_id: &str, report: Report, position: Duration) -> Result<()> {
         if !self.lists(PLAYBACK_REPORT).await {
             return match report {
@@ -1010,11 +1102,12 @@ impl MusicApi for SubsonicClient {
                     .await
                     .map_err(bare)
                     .with_context(|| format!("cannot report {track_id} as playing")),
-                Report::Paused | Report::Stopped => Ok(()),
+                Report::Progress | Report::Paused | Report::Stopped => Ok(()),
             };
         }
         let state = match report {
             Report::Playing => "playing",
+            Report::Progress => return Ok(()),
             Report::Paused => "paused",
             Report::Stopped => "stopped",
         };
@@ -1526,7 +1619,7 @@ impl MusicApi for SubsonicClient {
             random
                 .into_iter()
                 .map(|song| self.song(song))
-                .filter(|track| track.id.as_deref() != Some(track_id))
+                .filter(|track| track.provider_id() != Some(track_id))
                 .collect(),
             None,
         ))
@@ -2530,7 +2623,7 @@ mod tests {
         let artist = client.artist("ar-1").await.unwrap();
 
         assert_eq!(artist.top_tracks.len(), 1);
-        assert_eq!(artist.top_tracks[0].id.as_deref(), Some("s-in"));
+        assert_eq!(artist.top_tracks[0].provider_id(), Some("s-in"));
         assert_eq!(artist.albums.len(), 1);
         assert_eq!(artist.albums[0].id, "al-in");
         let asked = stub.asked();

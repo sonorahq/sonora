@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result};
 use gpui::{App, AppContext as _, Context, Entity, Task};
-use music::{MusicApi, RadioStation, StationDraft, Track};
+use music::{MusicApi, RadioStation, StationDraft, Track, TrackId};
 use rusqlite::{Connection, params};
 use storage::Database;
 
@@ -544,11 +544,11 @@ impl RadioStations {
 
 /// Carries a pin of the station `was` over to what it is `now`, or takes it down once it is gone.
 fn repin(was: &Track, now: Option<&Track>, cx: &mut App) {
-    let Some(id) = was.id.as_deref() else {
+    let Some(id) = was.id.as_ref().map(TrackId::to_string) else {
         return;
     };
     let pins = Sonora::global(cx).pins.clone();
-    pins.update(cx, |pins, cx| pins.restation(id, now, cx));
+    pins.update(cx, |pins, cx| pins.restation(&id, now, cx));
 }
 
 fn open(database: &Database) -> Result<Connection> {

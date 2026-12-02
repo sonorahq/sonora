@@ -105,5 +105,4 @@ lyrics-copy = Скопіювати текст
 lyrics-source = Текст із { $source }
 lyrics-source-local = Текст із локального файлу
 lyrics-writers = Автори: { $writers }
-lyrics-via = Через { $service }
 lyrics-instrumental-break = Інструментальний програш

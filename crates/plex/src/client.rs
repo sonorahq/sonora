@@ -10,7 +10,7 @@ use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, ArtistRef, Genre,
     GenreDetail, GenreItem, GenreSection, HomeFeed, MediaKind, MusicApi, Page, Pages, Playlist,
     PlaylistDetail, RadioSeed, ReleaseType, Report, SUGGESTIONS, SavedArtist, SignInFailure,
-    SignInProblem, Track, UserProfile, distinct_covers, escape,
+    SignInProblem, Track, TrackId, UserProfile, distinct_covers, escape,
 };
 use reqwest::Method;
 use reqwest::header::{ACCEPT, HeaderMap, HeaderValue};
@@ -382,7 +382,7 @@ impl PlexClient {
             300,
         );
         Track {
-            id: Some(item.rating_key),
+            id: Some(TrackId::Provider(item.rating_key)),
             name: item.title,
             playable: true,
             artists,
@@ -913,7 +913,7 @@ impl MusicApi for PlexClient {
     /// the server's dashboard. Plex counts the listen itself through `played`.
     async fn report(&self, track_id: &str, report: Report, position: Duration) -> Result<()> {
         let state = match report {
-            Report::Playing => "playing",
+            Report::Playing | Report::Progress => "playing",
             Report::Paused => "paused",
             Report::Stopped => "stopped",
         };
@@ -982,7 +982,7 @@ impl MusicApi for PlexClient {
             .context("cannot start the playlist")?
             .into_iter()
             .next()
-            .and_then(|track| track.id)
+            .and_then(|track| track.provider_id().map(str::to_owned))
             .context("the library has no song to start a playlist with")?;
         let uri = self.uri_of(&[seed.as_str()]);
         let created: Envelope = self

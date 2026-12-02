@@ -1,7 +1,7 @@
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, Entity, FontWeight, Pixels, Point, Render,
+    AnyElement, App, ClickEvent, ClipboardItem, Context, Entity, FontWeight, Pixels, Point, Render,
     SharedString, WeakEntity, Window, div, px,
 };
 use i18n::t;
@@ -15,6 +15,7 @@ use ui::{
 
 use crate::shared::about::{AboutArtist, about_modal};
 use crate::shared::cells;
+use crate::shared::cover_viewer::CoverViewer;
 use crate::shared::hero::{
     HeroMetaStrip, HeroPlayButton, PageHero, copyright_notice, release_date_label,
 };
@@ -36,6 +37,7 @@ pub(crate) struct SongView {
     about_open: bool,
     track_menu: ItemMenu,
     context_menu: Option<Point<Pixels>>,
+    cover_viewer: Entity<CoverViewer>,
     me: WeakEntity<Self>,
 }
 
@@ -84,6 +86,9 @@ impl SongView {
         cx.observe(&chrome, |_, _, cx| cx.notify()).detach();
         let me = cx.entity_id();
         let playlist_scrollbar = cx.new(|_| Scrollbar::inset().watching(me));
+        let cover_viewer = cx.new(CoverViewer::new);
+        // The hero cover hides while the viewer shows it, until the cover lands back on it.
+        cx.observe(&cover_viewer, |_, _, cx| cx.notify()).detach();
 
         Self {
             detail,
@@ -93,12 +98,14 @@ impl SongView {
             about_open: false,
             track_menu: ItemMenu::new(playlist_scrollbar, cx),
             context_menu: None,
+            cover_viewer,
             me: cx.weak_entity(),
         }
     }
 
-    fn hero(&self, track: &Track, cx: &Context<Self>) -> AnyElement {
-        let theme = *cx.theme();
+    /// The cover the hero shows for `track`: its album's large cover, or for a local track its
+    /// own embedded art first.
+    fn cover(&self, track: &Track, cx: &App) -> Option<String> {
         let album_cover = self
             .detail
             .read(cx)
@@ -106,15 +113,33 @@ impl SongView {
             .and_then(|album| album.album.cover_large.clone());
         // A local track's own embedded art is already full size and can differ from its album's,
         // which is only the first track's art, so it wins over the album's.
-        let local = track.id.as_deref().is_some_and(music::is_local_id)
+        let local = track.id.as_ref().is_some_and(music::TrackId::is_local)
             || track
                 .cover
                 .as_ref()
                 .is_some_and(|url| url.starts_with("file://"));
-        let cover = match local {
+        match local {
             true => track.cover.clone().or(album_cover),
             false => album_cover.or_else(|| track.cover.clone()),
-        };
+        }
+    }
+
+    /// Opens the song's `large` cover in the viewer.
+    fn open_cover_viewer(
+        &mut self,
+        owner: Option<String>,
+        title: SharedString,
+        large: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.cover_viewer.update(cx, |viewer, cx| {
+            viewer.open(owner, title, large, false, cx);
+        });
+    }
+
+    fn hero(&self, track: &Track, cx: &Context<Self>) -> AnyElement {
+        let theme = *cx.theme();
+        let cover = self.cover(track, cx);
         let release = self.release_label(track, cx);
 
         let mut meta = HeroMetaStrip::new().item(cells::artist_links(
@@ -155,10 +180,23 @@ impl SongView {
 
         let pin = track.pin().map(|pin| pin.cover(cover.clone()));
         let view = self.me.clone();
+        let view_cover = cover.clone().map(|cover| {
+            let view = self.me.clone();
+            let owner = track.id.as_ref().map(ToString::to_string);
+            let title = SharedString::from(track.name.clone());
+            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                view.update(cx, |this, cx| {
+                    this.open_cover_viewer(owner.clone(), title.clone(), cover.clone(), cx);
+                })
+                .ok();
+            }
+        });
 
         PageHero::new("song-hero", track.name.clone())
             .pin(pin)
             .cover(cover)
+            .cover_away(self.cover_viewer.read(cx).is_open())
+            .when_some(view_cover, |hero, on_cover| hero.on_cover_click(on_cover))
             .eyebrow(t!("song-eyebrow"))
             .meta(meta)
             .actions(actions)
@@ -601,6 +639,14 @@ impl SongView {
 
 impl Render for SongView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let shown = self.detail.read(cx).track().map(|track| {
+            let owner = track.id.as_ref().map(ToString::to_string);
+            (owner, self.cover(track, cx))
+        });
+        let (owner, cover) = shown.unwrap_or_default();
+        self.cover_viewer.update(cx, |viewer, cx| {
+            viewer.close_if_stale(owner.as_deref(), cover.as_deref(), window, cx)
+        });
         if let Some(failure) = self.failure(cx) {
             return div()
                 .id("song-failure")
@@ -680,6 +726,7 @@ impl Render for SongView {
             )
             .children(self.menu(cx))
             .children(self.about_dialog(cx))
+            .child(self.cover_viewer.clone())
             .into_any_element()
     }
 }

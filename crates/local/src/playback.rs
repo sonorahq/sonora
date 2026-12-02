@@ -10,12 +10,14 @@
 
 use std::fs::File;
 use std::io::{self, BufReader, Read, Seek, SeekFrom};
+use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{Context as _, Result, anyhow};
+use anyhow::{Context as _, Result, bail};
 use async_trait::async_trait;
 use engine::{self, Fetch, Loudness};
-use music::{Encoding, PlaybackConfig, PlaybackEvents, PlaybackFactory, Player};
+use music::{Ask, Encoding, PlaybackFactory, TrackId};
 use rodio::Source as _;
 use sound::aac::Aac;
 use sound::decode::{Decoded, Media};
@@ -33,13 +35,9 @@ pub struct Loaded {
     tuned: Option<Tuned>,
 }
 
-#[derive(Default)]
-pub struct Factory;
-
-impl PlaybackFactory for Factory {
-    fn start(&self, config: PlaybackConfig) -> (Box<dyn Player>, Box<dyn PlaybackEvents>) {
-        engine::start(Local, config)
-    }
+/// Starts the engine that plays files and radio stations, which needs no sign-in.
+pub fn factory() -> Arc<dyn PlaybackFactory> {
+    engine::factory(|_| Local)
 }
 
 struct Local;
@@ -54,21 +52,24 @@ impl Fetch for Local {
 
     /// Opens the file off the engine's runtime to check it decodes, and reads its length, its
     /// ReplayGain and its encoding while it is there. A station is tuned in to instead.
-    async fn load(&self, id: &str) -> Result<Loaded> {
-        if let music::IdKind::Station { address } = music::IdKind::of(id) {
-            let tuned = radio::tune(address).await?;
-            log::debug!("playback: tuned in to a radio station");
-            return Ok(Loaded {
-                length: None,
-                loudness: None,
-                encoding: None,
-                tuned: Some(tuned),
-            });
-        }
-        let id = id.to_owned();
+    async fn load(&self, id: &TrackId, _ask: Ask) -> Result<Loaded> {
+        let path = match id {
+            TrackId::Local(path) => path.clone(),
+            TrackId::Station(address) => {
+                let tuned = radio::tune(address).await?;
+                log::debug!("playback: tuned in to a radio station");
+                return Ok(Loaded {
+                    length: None,
+                    loudness: None,
+                    encoding: None,
+                    tuned: Some(tuned),
+                });
+            }
+            TrackId::Provider(_) => bail!("the local engine plays only files and stations"),
+        };
         tokio::task::spawn_blocking(move || {
-            let length = decode(&id)?.total_duration();
-            let tagged = wire::path_from_track_id(&id).and_then(tags::tagged);
+            let length = decode(&path)?.total_duration();
+            let tagged = tags::tagged(&path);
             Ok(Loaded {
                 length,
                 loudness: tagged.as_ref().and_then(tags::loudness),
@@ -98,14 +99,15 @@ impl Fetch for Local {
 
     /// Opens the file at `at`. A station always starts live, wherever `at` points, since there
     /// is nothing to seek to that it has already sent.
-    fn open(&self, id: &str, loaded: &Loaded, at: Duration) -> Option<Decoded> {
+    fn open(&self, id: &TrackId, loaded: &Loaded, at: Duration) -> Option<Decoded> {
         if let Some(tuned) = &loaded.tuned {
             return tuned
                 .decode()
                 .inspect_err(|error| log::warn!("playback: cannot decode the station: {error:#}"))
                 .ok();
         }
-        let mut decoder = match decode(id) {
+        let path = id.local()?;
+        let mut decoder = match decode(path) {
             Ok(decoder) => decoder,
             Err(error) => {
                 log::warn!("playback: cannot decode the local track {id}: {error:#}");
@@ -146,9 +148,7 @@ impl Seek for Audio {
 }
 
 /// Opens a local file and builds its decoder.
-fn decode(id: &str) -> Result<rodio::Decoder<'static, Media>> {
-    let path =
-        wire::path_from_track_id(id).ok_or_else(|| anyhow!("{id} is not a local track id"))?;
+fn decode(path: &Path) -> Result<rodio::Decoder<'static, Media>> {
     let mut file =
         std::fs::File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
     let length = file.metadata().ok().map(|meta| meta.len());

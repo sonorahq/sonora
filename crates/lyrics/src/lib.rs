@@ -19,9 +19,10 @@ use music::{Lyrics, LyricsHit, LyricsLine, LyricsQuery, LyricsWord};
 /// The provider that reads a local file's own tags.
 pub const LOCAL: &str = "Local";
 
-/// Plain unsynced lyrics, with a romanization for each line whose script has one.
+/// Plain unsynced lyrics, with a romanization for each line whose script has one. An LRC header
+/// left in the text is dropped.
 pub fn plain(text: impl Into<String>) -> Lyrics {
-    let text = text.into();
+    let text = lrc::untagged(&text.into());
     let romanized = romanize::plain(&text);
     Lyrics::Plain { text, romanized }
 }
@@ -51,7 +52,8 @@ pub struct LyricsCredit {
     pub url: &'static str,
 }
 
-/// The source lrc.red's Apple Music sheets are listed under.
+/// The key lrc.red is stored under in the lyrics source settings, kept from when it was named
+/// after the Apple Music sheets it serves.
 pub const LRC_RED: &str = "Apple Music";
 /// lrc.red's terms ask every app that shows its sheets to credit it with a link back.
 const LRC_RED_CREDIT: LyricsCredit = LyricsCredit {

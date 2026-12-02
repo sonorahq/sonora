@@ -105,5 +105,4 @@ lyrics-copy = Kopiuj tekst
 lyrics-source = Tekst z { $source }
 lyrics-source-local = Tekst z lokalnego pliku
 lyrics-writers = Autorzy: { $writers }
-lyrics-via = Źródło: { $service }
 lyrics-instrumental-break = Przerwa instrumentalna

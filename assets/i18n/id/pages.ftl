@@ -91,7 +91,6 @@ artist-filter-singles = Single
 artist-filter-eps = EP
 artist-appears-on = Muncul di
 album-also-like = Anda mungkin juga suka
-album-tab-artists = Artis
 album-label = ℗ { $label }
 
 # user profile page
@@ -134,6 +133,7 @@ search-no-matches = Tidak ada hasil yang cocok
 search-results = Hasil pencarian
 search-artists = Artis
 search-albums-playlists = Album & playlist
+search-songs-stations = Lagu & stasiun radio
 search-tag = { $kind } ·
 search-saved = { $count ->
    *[other] { $count } lagu di Koleksi
@@ -192,3 +192,7 @@ tags-composer = Komposer
 tags-publisher = Penerbit
 tags-isrc = ISRC
 tags-comment = Komentar
+
+album-disc = Disk { $number }
+powerbar-queue = Antrekan
+tags-album-artists = Artis album

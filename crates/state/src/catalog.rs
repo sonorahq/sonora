@@ -497,7 +497,7 @@ mod tests {
     use async_trait::async_trait;
     use music::{
         Album, AlbumDetail, Artist, ArtistProfile, ArtistRef, GenreDetail, Playlist,
-        PlaylistDetail, Track,
+        PlaylistDetail, Track, TrackId,
     };
 
     use super::{CatalogBackend, CatalogCache, CatalogSource};
@@ -544,7 +544,7 @@ mod tests {
 
         fn track_value(&self, id: &str) -> Track {
             Track {
-                id: Some(id.to_owned()),
+                id: Some(TrackId::from(id)),
                 name: format!("{}:{id}", self.label),
                 playable: true,
                 artists: "Artist".to_owned(),
@@ -738,7 +738,7 @@ mod tests {
         let api = Arc::new(FakeBackend::failing_optional("remote"));
         let catalog = CatalogSource::test(api);
         let song = catalog.song("song").await.unwrap();
-        assert_eq!(song.track.id.as_deref(), Some("song"));
+        assert!(song.track.has_id("song"));
         assert!(song.album.is_none());
         assert!(song.artist.is_none());
         assert!(song.portraits.is_empty());

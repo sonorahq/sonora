@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use music::connect::QueuedTrack;
-use music::{ArtistRef, Track};
+use music::{ArtistRef, Track, TrackId};
 use serde::{Deserialize, Serialize};
 
 mod sections;
@@ -52,7 +52,7 @@ pub struct Resume<O> {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Stub {
-    pub id: String,
+    pub id: TrackId,
     pub name: String,
     pub artists: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -189,13 +189,13 @@ impl<O> Entry<O> {
         }
     }
 
-    fn id(&self) -> Option<&str> {
-        self.track.id.as_deref()
+    fn id(&self) -> Option<&TrackId> {
+        self.track.id.as_ref()
     }
 
     /// Whether it is a file on this disk, which means nothing to anyone else.
     fn is_local(&self) -> bool {
-        self.id().is_some_and(music::is_local_id)
+        self.id().is_some_and(TrackId::is_local)
     }
 }
 
@@ -296,7 +296,7 @@ fn record<'a, O: Clone + PartialEq + 'a>(
 
 /// Whether `track` plays without the account: a file on this disk or a radio station.
 fn local(track: &Track) -> bool {
-    track.id.as_deref().is_some_and(music::plays_locally)
+    track.id.as_ref().is_some_and(TrackId::plays_locally)
 }
 
 fn sift<T>(
@@ -633,7 +633,7 @@ impl<O: Clone + PartialEq> Order<O> {
 
     /// Swaps in a newer copy of each track `fresh` knows, keeping every entry's place, kind and
     /// origin. Returns whether anything changed.
-    pub fn refresh<'a>(&mut self, fresh: impl Fn(&str) -> Option<&'a Track>) -> bool {
+    pub fn refresh<'a>(&mut self, fresh: impl Fn(&TrackId) -> Option<&'a Track>) -> bool {
         let mut changed = false;
         for entry in self
             .past
@@ -642,7 +642,7 @@ impl<O: Clone + PartialEq> Order<O> {
             .chain(self.upcoming.iter_mut())
             .chain(self.source.iter_mut())
         {
-            let Some(track) = entry.track.id.as_deref().and_then(&fresh) else {
+            let Some(track) = entry.track.id.as_ref().and_then(&fresh) else {
                 continue;
             };
             if entry.track.as_ref() != track {
@@ -805,7 +805,7 @@ impl<O: Clone + PartialEq> Order<O> {
         self.changed();
     }
 
-    pub fn ids(&self) -> HashSet<String> {
+    pub fn ids(&self) -> HashSet<TrackId> {
         self.past
             .iter()
             .chain(self.current.as_ref())
@@ -814,7 +814,7 @@ impl<O: Clone + PartialEq> Order<O> {
             .collect()
     }
 
-    pub fn remove_tracks(&mut self, ids: &[String]) -> bool {
+    pub fn remove_tracks(&mut self, ids: &[TrackId]) -> bool {
         if ids.is_empty() {
             return false;
         }
@@ -1117,7 +1117,7 @@ impl<O: Clone + PartialEq> Order<O> {
                 kept.push(entry);
                 continue;
             }
-            let named = last.is_some() && entry.id() == last.as_deref();
+            let named = last.is_some() && entry.id() == last.as_ref();
             if beyond && entry.kind == QueueKind::Context {
                 tail.push(entry);
             }
@@ -1137,7 +1137,7 @@ impl<O: Clone + PartialEq> Order<O> {
 
     /// Where the first upcoming occurrence of the track `id` sits, for a Sonora Session moving on
     /// to a track this queue already has.
-    pub fn upcoming_index(&self, id: &str) -> Option<usize> {
+    pub fn upcoming_index(&self, id: &TrackId) -> Option<usize> {
         self.upcoming
             .iter()
             .position(|entry| entry.id() == Some(id))
@@ -1365,7 +1365,7 @@ fn joins_manual<'a, O: 'a>(upcoming: impl Iterator<Item = &'a Entry<O>>, at: usi
 
 /// Whether a report to other devices carries `entry`, which it does for a provider song.
 fn reported<O>(entry: &Entry<O>) -> bool {
-    entry.id().is_some_and(|id| !music::is_local_id(id))
+    entry.id().is_some_and(|id| !id.is_local())
 }
 
 /// Where the last `shown` reported songs of `past` begin, the part of the history a report
@@ -1397,8 +1397,8 @@ fn seen_end<O>(upcoming: &[Entry<O>], shown: usize) -> usize {
 /// Which of `entries` a remote window names, in their order. A song the window names twice
 /// takes two occurrences.
 fn named<'a, O>(entries: &[Entry<O>], window: impl Iterator<Item = &'a Track>) -> Vec<bool> {
-    let mut wanted: HashMap<&str, usize> = HashMap::new();
-    for id in window.filter_map(|track| track.id.as_deref()) {
+    let mut wanted: HashMap<&TrackId, usize> = HashMap::new();
+    for id in window.filter_map(|track| track.id.as_ref()) {
         *wanted.entry(id).or_default() += 1;
     }
     entries
@@ -1422,7 +1422,7 @@ fn queue_uid() -> String {
 /// Excludes local files and stations from the provider's queue report while retaining
 /// occurrence identities.
 fn connect_entry<O>(entry: &Entry<O>) -> Option<QueuedTrack> {
-    let id = entry.id().filter(|id| !music::plays_locally(id))?;
+    let id = entry.id()?.provider()?;
     Some(QueuedTrack {
         id: id.to_owned(),
         uid: entry.uid.clone(),
@@ -1443,7 +1443,7 @@ mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
-    use music::{ArtistRef, Track};
+    use music::{ArtistRef, Track, TrackId};
 
     use super::{
         Entry, gap_target, hydrate, in_order, local, move_item, record, restore, scramble,
@@ -1452,7 +1452,7 @@ mod tests {
 
     fn track(id: &str) -> Track {
         Track {
-            id: Some(id.to_owned()),
+            id: Some(TrackId::from(id)),
             name: id.to_owned(),
             playable: true,
             duration: Duration::from_secs(180),
@@ -1747,15 +1747,29 @@ mod tests {
 
         assert_eq!(resume.provider, "spotify");
         assert_eq!(resume.position, 0.);
-        assert_eq!(resume.current.map(|stub| stub.id), Some("now".to_owned()));
+        assert_eq!(
+            resume.current.map(|stub| stub.id),
+            Some(TrackId::from("now"))
+        );
         assert_eq!(resume.past.len(), 20);
-        assert_eq!(resume.past.first().map(|stub| stub.id.as_str()), Some("40"));
+        assert_eq!(
+            resume
+                .past
+                .first()
+                .map(|stub| stub.id.to_string())
+                .as_deref(),
+            Some("40")
+        );
         assert_eq!(resume.upcoming.len(), 200);
         assert_eq!(resume.upcoming[0].kind, super::QueueKind::Context);
         assert_eq!(resume.upcoming[1].kind, super::QueueKind::Queued);
         assert_eq!(resume.manual, 0);
         assert_eq!(
-            resume.upcoming.first().map(|stub| stub.id.as_str()),
+            resume
+                .upcoming
+                .first()
+                .map(|stub| stub.id.to_string())
+                .as_deref(),
             Some("0")
         );
     }

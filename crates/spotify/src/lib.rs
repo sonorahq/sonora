@@ -73,6 +73,7 @@ impl SpotifyProvider {
             shape: Shape::Saved,
             authenticated: true,
             capabilities: Capabilities {
+                new_releases: true,
                 collection_radio: &[RadioSeed::Album, RadioSeed::Playlist, RadioSeed::Artist],
                 pins: true,
                 playlist_covers: true,
@@ -128,7 +129,7 @@ impl MusicProvider for SpotifyProvider {
         if !self.stored() {
             return None;
         }
-        Some(Arc::new(playback::OfflineFactory))
+        Some(playback::offline())
     }
 
     async fn restore(&self) -> Result<Option<ProviderSession>> {

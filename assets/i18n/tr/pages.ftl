@@ -94,7 +94,6 @@ artist-filter-singles = Tekliler
 artist-filter-eps = EP'ler
 artist-appears-on = Yer aldığı yayınlar
 album-also-like = Bunları da sevebilirsin
-album-tab-artists = Sanatçılar
 album-label = ℗ { $label }
 
 # user profile page

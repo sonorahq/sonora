@@ -16,7 +16,7 @@ use ui::Input;
 use crate::chrome::Chrome;
 use crate::shared::menus::{ItemMenu, album_menu, artist_menu, playlist_menu};
 use state::{
-    AlbumHit, ArtistHit, Genres, Hit, Kind, Network, Playback, PlaylistHit, Search, Sonora,
+    AlbumHit, ArtistHit, Genres, Hit, Kind, Listed, Network, Playback, PlaylistHit, Search, Sonora,
 };
 use ui::ActiveTheme as _;
 use ui::{
@@ -30,6 +30,7 @@ use crate::shared::cards;
 use crate::shared::cells;
 use crate::shared::pins::Pinned as _;
 use crate::shared::shelves;
+use crate::shared::station_menu::{station_menu, tune_all};
 use crate::shared::trouble;
 
 const RAIL: Pixels = gpui::px(12.);
@@ -43,7 +44,7 @@ const SUGGESTED: usize = 6;
 const SUGGESTED_WAITING: usize = 3;
 const ROW_GAP: f32 = 0.25;
 const BULLET: SharedString = SharedString::new_static("·");
-const SONGS: &[Kind] = &[Kind::Song];
+const SONGS: &[Kind] = &[Kind::Song, Kind::Station];
 const ARTISTS: &[Kind] = &[Kind::Artist];
 const RELEASES: &[Kind] = &[Kind::Album, Kind::Playlist];
 use crate::shared::tracks::{PlaybackStatus, playback_status};
@@ -56,11 +57,20 @@ enum HitMenu {
     Album(AlbumHit),
     Playlist(PlaylistHit),
     Artist(ArtistHit),
+    Station(Listed),
 }
 
 impl HitMenu {
-    fn of(hit: &Hit) -> Option<Self> {
+    /// The menu target of `hit`. A station has one only while it is still listed, since its
+    /// menu changes and removes it.
+    fn of(hit: &Hit, cx: &App) -> Option<Self> {
         match hit {
+            Hit::Station(station) => Sonora::global(cx)
+                .radio_stations
+                .read(cx)
+                .of(&station.track())
+                .cloned()
+                .map(Self::Station),
             Hit::Song(track) => Some(Self::Song(track.clone())),
             Hit::Album(album) => Some(Self::Album(album.clone())),
             Hit::Playlist(list) => Some(Self::Playlist(list.clone())),
@@ -742,8 +752,8 @@ impl SearchView {
         self.close_panel(cx);
     }
 
-    /// What choosing a hit does: a song plays its radio, or pauses and resumes when it is the one
-    /// playing, and anything else opens its page. Either way the hit moves to the top of the
+    /// What choosing a hit does: a song plays its radio and a station tunes in, or either pauses
+    /// and resumes when it is the one playing, and anything else opens its page. Either way the hit moves to the top of the
     /// search history.
     fn open_hit(&mut self, hit: Hit, cx: &mut Context<Self>) {
         hit.remember(cx);
@@ -762,6 +772,15 @@ impl SearchView {
             }
             Hit::Album(album) => navigate(Destination::Album(album.id.into()), cx),
             Hit::Playlist(list) => navigate(Destination::Playlist(list.id.into()), cx),
+            Hit::Station(station) => {
+                let track = station.track();
+                match track.id == self.playback_status.0 {
+                    true => self
+                        .playback
+                        .update(cx, |playback, cx| playback.toggle_play(cx)),
+                    false => tune_all(&track, cx),
+                }
+            }
         }
     }
 
@@ -865,17 +884,16 @@ impl SearchView {
         me: &WeakEntity<Self>,
         cx: &App,
     ) -> Card {
-        let current = match hit {
-            Hit::Song(track) => track.id.is_some() && track.id == self.playback_status.0,
-            _ => false,
-        };
+        let current = self.current(hit);
 
         hit_card(hit, place, compact, current, cx)
             .when(opens(hit), |card| card.press(pressed(hit, me)))
             .when_some(self.transport(hit, me, cx), |card, (playing, play)| {
                 card.play(playing, play)
             })
-            .when_some(HitMenu::of(hit), |card, target| card.menu(menu(target, me)))
+            .when_some(HitMenu::of(hit, cx), |card, target| {
+                card.menu(menu(target, me))
+            })
             .chosen(chosen)
             // The keyboard cursor stays on the container, so the chosen card claims
             // the active descendant while every card reports its seat in the list.
@@ -886,12 +904,40 @@ impl SearchView {
             })
     }
 
+    /// Whether `hit` is the song or station loaded in the player now, playing or paused.
+    fn current(&self, hit: &Hit) -> bool {
+        let id = match hit {
+            Hit::Song(track) => track.id.clone(),
+            Hit::Station(station) => station.track().id,
+            Hit::Artist(_) | Hit::Album(_) | Hit::Playlist(_) => None,
+        };
+        id.is_some() && id == self.playback_status.0
+    }
+
     /// The play button of a hit. Playing from it files the hit in the search history, as opening
     /// it would, and hands the keyboard to the page.
     fn transport(&self, hit: &Hit, me: &WeakEntity<Self>, cx: &App) -> Option<(bool, Play)> {
         let me = me.clone();
         let chosen = hit.clone();
         let origin = match hit {
+            Hit::Station(station) => {
+                let track = station.track();
+                let current = self.current(hit);
+                let playing = current && self.playback_status.1 == Some(true);
+                let play: Play = Box::new(move |_, window, cx| {
+                    me.update(cx, |this, cx| {
+                        match current {
+                            true => this
+                                .playback
+                                .update(cx, |playback, cx| playback.toggle_play(cx)),
+                            false => tune_all(&track, cx),
+                        }
+                        this.leave_field(window, cx);
+                    })
+                    .ok();
+                });
+                return Some((playing, play));
+            }
             Hit::Song(track) => {
                 let current = track.id.is_some() && track.id == self.playback_status.0;
                 let playing = current && self.playback_status.1 == Some(true);
@@ -939,6 +985,7 @@ impl SearchView {
             Hit::Artist(artist) => (Kind::Artist, artist.name.clone(), Vec::new()),
             Hit::Album(album) => (Kind::Album, album.name.clone(), album.artist_refs.clone()),
             Hit::Playlist(list) => (Kind::Playlist, list.name.clone(), Vec::new()),
+            Hit::Station(station) => (Kind::Station, station.name.clone(), Vec::new()),
         };
 
         let me = cx.entity().downgrade();
@@ -946,6 +993,9 @@ impl SearchView {
             .art(theme.metrics.cover * 0.45)
             .cover(cover(hit))
             .when(matches!(kind, Kind::Artist), Card::circle)
+            .when(matches!(kind, Kind::Station), |card| {
+                card.fallback("icons/radio.svg").stops()
+            })
             .eyebrow(noun(kind))
             .size(Text::Title)
             .weight(FontWeight::BOLD)
@@ -974,7 +1024,7 @@ impl SearchView {
             })
             .when_some(hit.pin(), Pinnable::pin)
             .when(opens(hit), |card| card.press(pressed(hit, &me)))
-            .when_some(HitMenu::of(hit), |card, target| {
+            .when_some(HitMenu::of(hit, cx), |card, target| {
                 card.on_mouse_down(MouseButton::Right, menu(target, &me))
             })
             .aria_description(noun(kind))
@@ -1080,7 +1130,17 @@ impl SearchView {
 
     fn column(&self, kind: Kind, window: &Window, cx: &Context<Self>) -> AnyElement {
         let (id, title, only) = match kind {
-            Kind::Song => ("search-songs-heading", t!("nav-songs"), SONGS),
+            Kind::Song | Kind::Station => {
+                let tuned = self
+                    .result_hits(false, cx)
+                    .iter()
+                    .any(|hit| hit.kind() == Kind::Station);
+                let title = match tuned {
+                    true => t!("search-songs-stations"),
+                    false => t!("nav-songs"),
+                };
+                ("search-songs-heading", title, SONGS)
+            }
             Kind::Artist => ("search-artists-heading", t!("search-artists"), ARTISTS),
             Kind::Album | Kind::Playlist => (
                 "search-releases-heading",
@@ -1190,7 +1250,7 @@ impl SearchView {
         cx: &Context<Self>,
     ) -> AnyElement {
         let (id, bar) = match only {
-            [Kind::Song] => ("search-songs", &self.songs),
+            [Kind::Song, Kind::Station] => ("search-songs", &self.songs),
             [Kind::Artist] => ("search-artists", &self.artists),
             [Kind::Album, Kind::Playlist] => ("search-albums", &self.albums),
             _ => ("search-all", &self.mixed),
@@ -1219,7 +1279,8 @@ impl SearchView {
         }
 
         let leading = lead.is_some();
-        let compact = only.len() > 1;
+        // The songs column lists a station as a station's own card says, with no kind in front.
+        let compact = only.len() > 1 && only != SONGS;
         let column = column_of(only);
         let theme = *cx.theme();
         let row = snapped(theme.metrics.list_row, window);
@@ -1303,7 +1364,7 @@ fn kinds(column: usize, stacked: bool) -> &'static [Kind] {
 
 fn column_of(only: &[Kind]) -> usize {
     match only {
-        [Kind::Song] => 0,
+        [Kind::Song, Kind::Station] => 0,
         [Kind::Artist] => 1,
         [Kind::Album, Kind::Playlist] => 2,
         _ => 0,
@@ -1316,6 +1377,7 @@ fn seat(kind: Kind) -> usize {
         Kind::Artist => 1,
         Kind::Album => 2,
         Kind::Playlist => 3,
+        Kind::Station => 4,
     }
 }
 
@@ -1325,8 +1387,8 @@ fn opens(hit: &Hit) -> bool {
     !matches!(hit, Hit::Artist(artist) if artist.id.is_none())
 }
 
-/// What a press on the card of `hit` does: a song starts its radio and hands the keyboard to the
-/// page, and anything else opens its page. The hit moves to the top of the search history.
+/// What a press on the card of `hit` does: a song starts its radio and a station tunes in, each
+/// handing the keyboard to the page, and anything else opens its page. The hit moves to the top of the search history.
 fn pressed(
     hit: &Hit,
     me: &WeakEntity<SearchView>,
@@ -1349,6 +1411,10 @@ fn pressed(
             }
             Hit::Album(album) => navigate(Destination::Album(album.id.clone().into()), cx),
             Hit::Playlist(list) => navigate(Destination::Playlist(list.id.clone().into()), cx),
+            Hit::Station(station) => {
+                tune_all(&station.track(), cx);
+                this.leave_field(window, cx);
+            }
         })
         .ok();
     }
@@ -1424,6 +1490,7 @@ fn cover(hit: &Hit) -> Option<String> {
         Hit::Artist(artist) => artist.cover.clone(),
         Hit::Album(album) => album.cover.clone(),
         Hit::Playlist(list) => list.cover.clone(),
+        Hit::Station(station) => station.cover.clone(),
     }
 }
 
@@ -1438,6 +1505,11 @@ fn meta(hit: &Hit, compact: bool) -> SharedString {
         Hit::Playlist(list) => match list.owner.is_empty() {
             true => noun(Kind::Playlist),
             false => SharedString::from(list.owner.clone()),
+        },
+        Hit::Station(station) => match (station.caption(), compact) {
+            (None, _) => noun(Kind::Station),
+            (Some(caption), true) => format!("{} {caption}", tag(Kind::Station)).into(),
+            (Some(caption), false) => SharedString::from(caption.to_owned()),
         },
     }
 }
@@ -1478,6 +1550,11 @@ pub(crate) fn hit_card(hit: &Hit, place: usize, compact: bool, current: bool, cx
             .cover(list.cover.clone())
             .fallback("icons/list.svg")
             .underline(),
+        Hit::Station(station) => Card::new(("station", place), station.name.clone())
+            .cover(station.cover.clone())
+            .fallback("icons/radio.svg")
+            .stops()
+            .when(current, |card| card.tint(theme.primary)),
     };
 
     cards::marked_local(card, local)
@@ -1491,7 +1568,8 @@ pub(crate) fn hit_card(hit: &Hit, place: usize, compact: bool, current: bool, cx
 /// Whether `hit` carries the local file badge. A local hit does unless the session plays local
 /// files alone, when every hit is local and the badge would tell nothing apart.
 fn marks_local(hit: &Hit, cx: &App) -> bool {
-    !Sonora::global(cx).session.read(cx).local_only() && hit.id().is_some_and(music::is_local_id)
+    !Sonora::global(cx).session.read(cx).local_only()
+        && hit.id().is_some_and(|id| music::is_local_id(&id))
 }
 
 /// The line under a hit's name, where every artist, owner and album links to its page.
@@ -1528,7 +1606,7 @@ fn subtitle(hit: &Hit, place: usize, compact: bool, theme: &Theme) -> AnyElement
             Vec::new(),
             list.owner.clone(),
         ),
-        Hit::Artist(_) | Hit::Playlist(_) => {
+        Hit::Artist(_) | Hit::Playlist(_) | Hit::Station(_) => {
             return meta(hit, compact).into_any_element();
         }
     };
@@ -1585,6 +1663,7 @@ pub(crate) fn noun(kind: Kind) -> SharedString {
         Kind::Artist => t!("kind-artist"),
         Kind::Album => t!("kind-album"),
         Kind::Playlist => t!("kind-playlist"),
+        Kind::Station => t!("kind-station"),
     }
 }
 
@@ -1620,6 +1699,7 @@ impl Render for SearchView {
                 HitMenu::Artist(hit) => {
                     artist_menu(artist_of(&hit, cx), self.playback.clone(), false, cx)
                 }
+                HitMenu::Station(listed) => station_menu(&listed, cx),
             };
 
             Popup::new(position, menu).on_close(cx.listener(|this, _, window, cx| {

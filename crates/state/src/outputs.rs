@@ -366,7 +366,9 @@ impl Outputs {
         let Some(failure) = self.failure.as_ref().filter(|failure| failure.saved) else {
             return;
         };
-        if self.settings.read(cx).output_device() != Some(failure.id.as_str()) {
+        // a failure names the device itself, and a saved direct copy carries a marker before it
+        let saved = self.settings.read(cx).output_device().map(output::plain);
+        if saved != Some(failure.id.as_str()) {
             return;
         }
         log::warn!(

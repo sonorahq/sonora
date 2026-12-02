@@ -18,7 +18,6 @@ use music::{
     SignInPrompt, WebSignIn,
 };
 
-use crate::playback::Factory;
 pub use auth::arl;
 pub use client::DeezerClient;
 pub use decrypt::Striped;
@@ -93,7 +92,7 @@ fn session(client: DeezerClient, profile: music::UserProfile) -> ProviderSession
     ProviderSession {
         profile,
         api: Arc::new(client.clone()),
-        playback: Arc::new(Factory::new(client)),
+        playback: playback::factory(client),
         shape: Shape::Saved,
         authenticated: true,
         capabilities: Capabilities {
@@ -167,7 +166,7 @@ impl MusicProvider for DeezerProvider {
         let client = DeezerClient::offline(&remembered.arl)
             .inspect_err(|error| log::warn!("deezer: cannot build an offline client: {error:#}"))
             .ok()?;
-        Some(Arc::new(Factory::new(client)))
+        Some(playback::factory(client))
     }
 
     async fn restore(&self) -> Result<Option<ProviderSession>> {

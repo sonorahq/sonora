@@ -132,7 +132,7 @@ pub(crate) fn like(track: Option<&music::Track>, playback: &Entity<Playback>, cx
     let theme = *cx.theme();
     let library = Sonora::global(cx).library.clone();
     let playback = playback.clone();
-    let id = track.and_then(|track| track.id.as_deref());
+    let id = track.and_then(|track| track.id.as_ref());
     let saved = id.is_some_and(|id| library.read(cx).saved(id));
     // a radio station is kept on the Radio page, never in a library, but the heart keeps its
     // room so the controls beside it stay where they are

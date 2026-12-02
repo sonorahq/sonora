@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result};
-use music::{LOCAL_PLAYLIST_PREFIX, ScanReport, Track};
+use music::{LOCAL_PLAYLIST_PREFIX, ScanReport, Track, TrackId};
 use rusqlite::{Connection, OptionalExtension as _, params};
 use storage::Database;
 
@@ -58,9 +58,9 @@ impl Store {
         if report.moved.is_empty() && report.moved_albums.is_empty() {
             return Ok(());
         }
-        let ids: HashSet<&str> = tracks
+        let ids: HashSet<&TrackId> = tracks
             .iter()
-            .filter_map(|track| track.id.as_deref())
+            .filter_map(|track| track.id.as_ref())
             .collect();
         let albums: HashSet<&str> = tracks
             .iter()
@@ -71,7 +71,9 @@ impl Store {
             .transaction()
             .context("cannot repair moved music references")?;
         for (from, to) in &report.moved {
-            if ids.contains(from.as_str()) || !ids.contains(to.as_str()) {
+            if ids.contains(&TrackId::from(from.as_str()))
+                || !ids.contains(&TrackId::from(to.as_str()))
+            {
                 continue;
             }
             transaction.execute(
@@ -115,9 +117,9 @@ impl Store {
     /// Counts the playlist and favorite references whose file is gone from the configured music
     /// folders. The rows stay stored, so a file that returns takes its old place again.
     pub fn missing_tracks(&self, tracks: &[Track], roots: &[PathBuf]) -> Result<usize> {
-        let ids: HashSet<&str> = tracks
+        let ids: HashSet<&TrackId> = tracks
             .iter()
-            .filter_map(|track| track.id.as_deref())
+            .filter_map(|track| track.id.as_ref())
             .collect();
         let connection = self.open()?;
         let mut query = connection
@@ -126,7 +128,7 @@ impl Store {
         let mut missing = 0;
         for id in rows {
             let id = id?;
-            if !ids.contains(id.as_str())
+            if !ids.contains(&TrackId::from(id.as_str()))
                 && let Some(path) = super::wire::path_from_track_id(&id)
                 && roots.iter().any(|root| path.starts_with(root))
             {
