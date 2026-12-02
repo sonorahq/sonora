@@ -1143,6 +1143,8 @@ impl Session {
             title: t!("login-choose-title", provider = provider.name()).to_string(),
             agent: sign_in.agent.map(str::to_owned),
             script: None,
+            shown: true,
+            sign_in: true,
         };
         match webview::Page::open(target) {
             Ok(login) => self.window = Some(login),
@@ -1212,6 +1214,8 @@ impl Session {
             .to_string(),
             agent: None,
             script: None,
+            shown: true,
+            sign_in: true,
         };
         let opened = match webview::supported() {
             true => webview::Page::open(target),

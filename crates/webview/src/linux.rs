@@ -402,7 +402,7 @@ impl Live {
             CString::new(session.target.title.as_str()).context("the window title is not text")?;
         let uri = CString::new(format!("https://{}/", session.target.landing))
             .context("the landing host is not text")?;
-        let agent = match (&session.target.agent, session.target.scripted()) {
+        let agent = match (&session.target.agent, session.target.script.is_some()) {
             (Some(agent), _) => Some(agent.as_str()),
             (None, true) => None,
             (None, false) => Some(USER_AGENT),
@@ -455,10 +455,10 @@ impl Live {
         if let Some(source) = &session.target.script {
             inject(api, view, source);
         }
-        // A scripted window is never looked at. GTK only needs it mapped for the user to see it,
+        // A background window is never looked at. GTK only needs it mapped for the user to see it,
         // and WebKit loads a page into an unmapped view all the same, so it stays hidden. Nor does
         // it ever need a popup.
-        if !session.target.scripted() {
+        if session.target.shown {
             popups(api, view);
             unsafe { (api.gtk_widget_show_all)(window) };
         }
