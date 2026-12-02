@@ -730,18 +730,39 @@ fn played(track: &Track, at: SystemTime) -> Option<Play> {
     })
 }
 
-/// Starts the task that sends state reports in the order they were queued. It ends when the
-/// entity drops its sender.
+/// Starts the task that sends state reports in the order they were queued. A progress report
+/// that a newer one already overtook is dropped, so a slow server never holds a pause or a stop
+/// behind positions that are out of date. It ends when the entity drops its sender.
 fn send_reports(io: &Io) -> mpsc::UnboundedSender<Reported> {
     let (sender, mut queued) = mpsc::unbounded_channel::<Reported>();
     io.spawn(async move {
-        while let Some((client, id, report, position)) = queued.recv().await {
-            if let Err(error) = client.report(&id, report, position).await {
-                log::warn!("scrobble: cannot report the track to its provider: {error:#}");
+        let mut batch = Vec::new();
+        while let Some(first) = queued.recv().await {
+            batch.push(first);
+            while let Ok(next) = queued.try_recv() {
+                batch.push(next);
+            }
+            drop_overtaken(&mut batch, |(_, _, report, _)| *report);
+            for (client, id, report, position) in batch.drain(..) {
+                if let Err(error) = client.report(&id, report, position).await {
+                    log::warn!("scrobble: cannot report the track to its provider: {error:#}");
+                }
             }
         }
     });
     sender
+}
+
+/// Drops every progress report that is not the last in `batch`, since a later report carries a
+/// newer position. Starts, pauses and stops stay, in their order.
+fn drop_overtaken<T>(batch: &mut Vec<T>, report: impl Fn(&T) -> Report) {
+    let last = batch.len().saturating_sub(1);
+    let mut index = 0;
+    batch.retain(|item| {
+        let keep = index == last || report(item) != Report::Progress;
+        index += 1;
+        keep
+    });
 }
 
 /// Starts the task that tells one service what plays, one call at a time and in the order they
@@ -794,5 +815,21 @@ mod tests {
     fn beat_is_not_due_before_the_last_report() {
         let now = Instant::now();
         assert!(!beat_due(now + BEAT, now));
+    }
+
+    #[test]
+    fn overtaken_progress_is_dropped() {
+        use Report::*;
+        let mut batch = vec![Playing, Progress, Progress, Paused, Playing, Progress];
+        drop_overtaken(&mut batch, |report| *report);
+        assert_eq!(batch, [Playing, Paused, Playing, Progress]);
+
+        let mut batch = vec![Progress, Progress, Stopped];
+        drop_overtaken(&mut batch, |report| *report);
+        assert_eq!(batch, [Stopped]);
+
+        let mut batch = vec![Progress];
+        drop_overtaken(&mut batch, |report| *report);
+        assert_eq!(batch, [Progress]);
     }
 }
