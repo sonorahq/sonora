@@ -2082,10 +2082,8 @@ impl Playback {
         self.dry = 0;
     }
 
-    /// Hands a fetched collection to the queue, every track tagged with `origin`, and plays the
-    /// chosen one. While another device has playback it starts the track there instead and leaves
-    /// the queue alone, which is when this returns `false`. A chosen track that cannot play here
-    /// while the network is gone leaves the queue alone too, and says why.
+    /// Starts a collection at `index` and returns whether the local queue took it. A remote start
+    /// or an unavailable track leaves the local queue alone.
     fn begin(
         &mut self,
         tracks: Vec<Track>,
@@ -2096,19 +2094,27 @@ impl Playback {
         if self.hand_over(&tracks, index, origin.as_ref(), cx) {
             return false;
         }
+        let selected = tracks.get(index);
         // A track that cannot play here leaves the queue and whatever plays as they were.
-        if let Some(reason) = tracks
-            .get(index)
-            .and_then(|track| self.unreachable_reason(track, cx))
-        {
+        if let Some(reason) = selected.and_then(|track| self.unreachable_reason(track, cx)) {
             Self::unreachable(reason, Start::Pick, cx);
             return false;
         }
+        let name = selected
+            .map(|track| track.name.clone())
+            .or_else(|| origin.as_ref()?.name.as_ref().map(ToString::to_string));
         let Some(track) = self
             .queue
             .update(cx, |queue, cx| queue.start(tracks, index, origin, cx))
         else {
-            return true;
+            if !self.has_active_playback() {
+                let problem = match name {
+                    Some(name) => format!("{name} is not available to stream"),
+                    None => "no tracks are available to stream".to_owned(),
+                };
+                self.failed(problem, cx);
+            }
+            return false;
         };
         self.leave_station();
         self.play(&track, cx);
