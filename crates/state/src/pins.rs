@@ -528,22 +528,27 @@ impl Pins {
     }
 }
 
-/// A station's pin named and pictured as the station list has it, since a pin taken from the
-/// player carries the song the station played then. Any other pin comes back as it was.
+/// A station's pin named and pictured as the station list has it, or as it played before any
+/// song was laid over it, since a pin taken from the player carries the song the station played
+/// then. Any other pin comes back as it was.
 fn listed_station(pin: Pin, cx: &App) -> Pin {
     if pin.kind != PinKind::Station {
         return pin;
     }
+    let sonora = crate::Sonora::global(cx);
     let track = Track {
         id: Some(pin.id.clone()),
         ..Track::default()
     };
-    crate::Sonora::global(cx)
+    let listed = sonora
         .radio_stations
         .read(cx)
         .of(&track)
-        .and_then(|listed| station_pin(&listed.station.track()))
-        .map(|listed| listed.origin(pin.origin.clone()))
+        .map(|listed| listed.station.track());
+    listed
+        .or_else(|| sonora.playback.read(cx).bare_station(&pin.id))
+        .and_then(|station| station_pin(&station))
+        .map(|bare| bare.origin(pin.origin.clone()))
         .unwrap_or(pin)
 }
 

@@ -85,6 +85,13 @@ impl OnAir {
         }
     }
 
+    /// The station `id` as listed, from before a song was laid over it.
+    pub(crate) fn bare(&self, id: &str) -> Option<&Track> {
+        self.station
+            .as_ref()
+            .filter(|station| station.id.as_deref() == Some(id))
+    }
+
     /// Keeps the lookup running until it answers or the station moves on.
     pub(crate) fn hold(&mut self, lookup: Task<()>) {
         self.lookup = Some(lookup);

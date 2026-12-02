@@ -65,6 +65,9 @@ pub struct RadioStations {
     io: Io,
     task: Option<Task<()>>,
     server_task: Option<Task<()>>,
+    /// The last write to the database, which the next one waits for, so changes land in the
+    /// order they were made and a quick edit never outlives the delete after it.
+    writing: Option<Task<()>>,
 }
 
 impl RadioStations {
@@ -103,6 +106,7 @@ impl RadioStations {
             io,
             task: None,
             server_task: None,
+            writing: None,
         };
         stations.read_own(cx);
         stations
@@ -136,11 +140,6 @@ impl RadioStations {
     /// Why the server's stations could not be read, when they could not.
     pub fn error(&self) -> Option<&str> {
         self.error.as_deref()
-    }
-
-    /// Whether a new station is kept on the server of the account in use rather than by Sonora.
-    pub fn to_server(&self, cx: &App) -> bool {
-        self.server_client(cx).is_some()
     }
 
     /// Reads the server's stations again, and Sonora's own with them.
@@ -201,7 +200,7 @@ impl RadioStations {
                 let Some((client, scope)) = self.server_client(cx) else {
                     return;
                 };
-                repin(&listed.station.track(), Some(&now.track()), cx);
+                let (was, now) = (listed.station.track(), now.track());
                 let id = listed.station.id.clone();
                 if let Some(kept) = self.server.iter_mut().find(|kept| kept.id == id) {
                     kept.name = draft.name.clone();
@@ -220,6 +219,10 @@ impl RadioStations {
                     }))
                     .await;
                     this.update(cx, |this, cx| {
+                        // the pin follows only an edit the server kept
+                        if changed.is_ok() {
+                            repin(&was, Some(&now), cx);
+                        }
                         this.changed(changed, "toast-station-not-saved", cx);
                     })
                     .ok();
@@ -243,7 +246,7 @@ impl RadioStations {
                 let Some((client, scope)) = self.server_client(cx) else {
                     return;
                 };
-                repin(&listed.station.track(), None, cx);
+                let was = listed.station.track();
                 let id = listed.station.id.clone();
                 self.server.retain(|kept| kept.id != id);
                 self.relist(cx);
@@ -256,6 +259,9 @@ impl RadioStations {
                     }))
                     .await;
                     this.update(cx, |this, cx| {
+                        if removed.is_ok() {
+                            repin(&was, None, cx);
+                        }
                         this.changed(removed, "toast-station-not-removed", cx);
                     })
                     .ok();
@@ -299,16 +305,23 @@ impl RadioStations {
         .detach();
     }
 
-    /// Writes every station to an `.m3u` file at `path`.
+    /// Writes every station to `path`, as a `.pls` file when its name ends so and an `.m3u` else.
     pub fn export(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let stations: Vec<RadioStation> = self
             .listed
             .iter()
             .map(|listed| listed.station.clone())
             .collect();
+        // a name ending in .pls asks for that format, anything else gets an .m3u
+        let pls = path
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("pls"));
         let written = cx.background_spawn(async move {
-            std::fs::write(&path, music::stations::write_list(&stations))
-                .with_context(|| format!("cannot write {}", path.display()))
+            let list = match pls {
+                true => music::stations::write_pls(&stations),
+                false => music::stations::write_list(&stations),
+            };
+            std::fs::write(&path, list).with_context(|| format!("cannot write {}", path.display()))
         });
         cx.spawn(async move |_, cx| {
             let outcome = written.await;
@@ -513,7 +526,11 @@ impl RadioStations {
         change: impl FnOnce(&Connection) -> Result<()> + Send + 'static,
     ) {
         let database = self.database.clone();
-        cx.spawn(async move |_, cx| {
+        let before = self.writing.take();
+        self.writing = Some(cx.spawn(async move |_, cx| {
+            if let Some(before) = before {
+                before.await;
+            }
             let written = cx
                 .background_spawn(async move { change(&open(&database)?) })
                 .await;
@@ -521,8 +538,7 @@ impl RadioStations {
                 log::warn!("radio: cannot save the stations: {error:#}");
                 cx.update(|cx| Toasts::show(Outcome::Failed, "toast-station-not-saved", cx));
             }
-        })
-        .detach();
+        }));
     }
 }
 

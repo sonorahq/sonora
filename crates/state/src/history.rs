@@ -566,6 +566,8 @@ impl History {
             return;
         };
         let Some(track_id) = track.id.clone().filter(|id| !music::is_station_id(id)) else {
+            // the song played before the station counts again once it comes back
+            self.active = None;
             return;
         };
         let Some(provider) = self.session.read(cx).slug_for(&track_id) else {

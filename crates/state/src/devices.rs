@@ -1775,7 +1775,8 @@ impl Devices {
         if current.as_deref() != Some(&id) {
             return None;
         }
-        let local = music::is_local_id(&id);
+        // a file or a station plays only here, so it is never published to the other devices
+        let local = music::plays_locally(&id);
         let playing = playback.wants_playing();
         if playing && !self.claimed {
             self.claimed = true;

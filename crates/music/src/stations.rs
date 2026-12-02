@@ -66,12 +66,25 @@ pub fn write_list(stations: &[RadioStation]) -> String {
     list
 }
 
+/// A `.pls` file of `stations`, for a listener who saves the list under that name.
+pub fn write_pls(stations: &[RadioStation]) -> String {
+    let mut list = String::from("[playlist]\n");
+    for (index, station) in stations.iter().enumerate() {
+        let number = index + 1;
+        let name = station.name.replace(['\n', '\r'], " ");
+        list.push_str(&format!("File{number}={}\n", station.address.trim()));
+        list.push_str(&format!("Title{number}={name}\nLength{number}=-1\n"));
+    }
+    list.push_str(&format!("NumberOfEntries={}\nVersion=2\n", stations.len()));
+    list
+}
+
 fn read_m3u(text: &str) -> Vec<StationDraft> {
     let mut stations = Vec::new();
     let mut pending: Option<(String, Option<String>)> = None;
     for line in text.lines().map(str::trim) {
         if let Some(info) = line.strip_prefix("#EXTINF:") {
-            let (attributes, name) = info.split_once(',').unwrap_or((info, ""));
+            let (attributes, name) = split_info(info);
             pending = Some((name.trim().to_owned(), attribute(attributes, "tvg-logo")));
             continue;
         }
@@ -125,6 +138,20 @@ fn draft(name: String, address: &str, cover: Option<String>) -> StationDraft {
         homepage: None,
         cover: cover.filter(|cover| streamed(cover)),
     }
+}
+
+/// An `#EXTINF` line's attributes and name, split at the first comma outside the quotes of an
+/// attribute, since a logo's address may hold a comma of its own.
+fn split_info(info: &str) -> (&str, &str) {
+    let mut quoted = false;
+    for (at, character) in info.char_indices() {
+        match character {
+            '"' => quoted = !quoted,
+            ',' if !quoted => return (&info[..at], &info[at + 1..]),
+            _ => {}
+        }
+    }
+    (info, "")
 }
 
 /// The value of `key="value"` among the attributes of an `#EXTINF` line.

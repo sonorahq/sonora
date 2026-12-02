@@ -770,7 +770,7 @@ async fn engine_loop<F: Fetch>(
                 let loaded = match result {
                     Ok(loaded) => loaded,
                     Err(error) => {
-                        log::warn!("playback: cannot load {id}: {error:#}");
+                        log::warn!("playback: cannot load {}: {error:#}", logged(&id));
                         if current_load {
                             announcing = None;
                             let refusal = match () {
@@ -917,6 +917,15 @@ fn announce_length(events: &UnboundedSender<PlaybackEvent>, id: &str, duration: 
                 duration,
             })
             .ok();
+    }
+}
+
+/// How a track id is named in the log. A station's id holds its stream address, which can
+/// carry the listener's own token, so it is left out.
+fn logged(id: &str) -> &str {
+    match music::is_station_id(id) {
+        true => "a radio station",
+        false => id,
     }
 }
 

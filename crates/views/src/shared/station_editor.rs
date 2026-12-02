@@ -114,16 +114,17 @@ impl StationEditor {
             prompt: None,
         });
         self.picking = Some(cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = receiver.await else {
-                return;
+            let picked = match receiver.await {
+                Ok(Ok(Some(paths))) => paths.into_iter().next(),
+                _ => None,
             };
-            let Some(path) = paths.into_iter().next() else {
-                return;
-            };
+            // a dialog closed without a picture frees the button for another try
             this.update(cx, |this, cx| {
-                let picked = format!("file://{}", path.display());
-                this.cover
-                    .update(cx, |input, cx| input.set_text(picked, cx));
+                if let Some(path) = picked {
+                    let picked = format!("file://{}", path.display());
+                    this.cover
+                        .update(cx, |input, cx| input.set_text(picked, cx));
+                }
                 this.picking = None;
                 cx.notify();
             })

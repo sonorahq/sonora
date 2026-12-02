@@ -1410,9 +1410,10 @@ fn queue_uid() -> String {
     format!("sonora-{:016x}", fastrand::u64(..))
 }
 
-/// Excludes local files from the provider's queue report while retaining occurrence identities.
+/// Excludes local files and stations from the provider's queue report while retaining
+/// occurrence identities.
 fn connect_entry<O>(entry: &Entry<O>) -> Option<QueuedTrack> {
-    let id = entry.id().filter(|id| !music::is_local_id(id))?;
+    let id = entry.id().filter(|id| !music::plays_locally(id))?;
     Some(QueuedTrack {
         id: id.to_owned(),
         uid: entry.uid.clone(),

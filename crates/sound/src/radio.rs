@@ -31,6 +31,10 @@ const LISTING_LIMIT: usize = 64 * 1024;
 const HOPS: usize = 3;
 /// How long the station has to answer before tuning in fails.
 const CONNECT: Duration = Duration::from_secs(10);
+/// How long tuning in may take as a whole, from the first request to the end of the preroll.
+const TUNE: Duration = Duration::from_secs(30);
+/// How long a station may send nothing before its stream counts as lost, which tunes in again.
+const SILENT: Duration = Duration::from_secs(20);
 /// The header that asks a station to weave what it plays into the audio, and the one that says
 /// how many bytes of audio come between two such notes.
 const ICY_ASK: &str = "Icy-MetaData";
@@ -41,6 +45,7 @@ const ICY_EVERY: &str = "icy-metaint";
 static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
     reqwest::Client::builder()
         .connect_timeout(CONNECT)
+        .read_timeout(SILENT)
         .user_agent(concat!("Sonora/", env!("CARGO_PKG_VERSION")))
         .build()
         .unwrap_or_default()
@@ -77,6 +82,12 @@ enum Woven {
 /// Opens the station at `address`, follows any listing that names its stream, and waits for the
 /// short preroll. The stream then keeps arriving until the station or the connection ends.
 pub async fn tune(address: &str) -> Result<Tuned> {
+    tokio::time::timeout(TUNE, tune_in(address))
+        .await
+        .context("the radio station did not start in time")?
+}
+
+async fn tune_in(address: &str) -> Result<Tuned> {
     let mut address = Url::parse(address.trim()).context("the station address is no url")?;
     for _ in 0..=HOPS {
         let response = open(&address).await?;
@@ -103,6 +114,10 @@ pub async fn tune(address: &str) -> Result<Tuned> {
         }
         let listing = response.url().clone();
         let listed = read_listing(response).await?;
+        // HLS hands out short segments to fetch in turn, which this stream cannot follow
+        if listed.contains("#EXT-X-") {
+            bail!("the station streams HLS, which Sonora cannot play yet");
+        }
         address =
             first_stream(&listed, &listing).context("the station's playlist names no stream")?;
     }
@@ -247,13 +262,16 @@ fn lists_streams(response: &Response) -> bool {
         "audio/scpls",
         "audio/x-mpegurl",
         "audio/mpegurl",
+        "application/vnd.apple.mpegurl",
+        "application/x-mpegurl",
     ]
     .contains(&kind.as_str())
     {
         return true;
     }
     let path = response.url().path().to_ascii_lowercase();
-    !kind.starts_with("audio/") && (path.ends_with(".pls") || path.ends_with(".m3u"))
+    !kind.starts_with("audio/")
+        && (path.ends_with(".pls") || path.ends_with(".m3u") || path.ends_with(".m3u8"))
 }
 
 /// The first stream a `.pls` or `.m3u` file names, with an entry relative to `listing`, the

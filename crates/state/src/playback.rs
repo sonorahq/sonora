@@ -1320,6 +1320,11 @@ impl Playback {
         let Some(id) = track.id.clone() else {
             return self.failed(format!("{} has no track id", track.name), cx);
         };
+        // a station is heard where its broadcast is now, wherever a resume or a session says
+        let at = match ListenMode::of(Some(track)).holds_place() {
+            true => at,
+            false => Duration::ZERO,
+        };
         let is_local = music::plays_locally(&id);
         if !is_local {
             match self.refused {
@@ -1625,15 +1630,16 @@ impl Playback {
         if tracks.is_empty() {
             return playing.then_some(placement);
         }
-        if self.mixes(&tracks, cx) {
-            return None;
-        }
+        // the device that plays keeps its own queue, whatever this one holds
         if let Some(sent) = self.queue_elsewhere(&tracks, cx) {
             let placed = match placement {
                 QueuePlacement::Gap(gap) => QueuePlacement::Gap(gap),
                 _ => QueuePlacement::End,
             };
             return sent.then_some(placed);
+        }
+        if self.mixes(&tracks, cx) {
+            return None;
         }
         if !playing {
             self.begin(tracks, 0, origin, cx);
@@ -2435,10 +2441,10 @@ impl Playback {
 
     /// Switches the repeat mode and remembers it in settings.
     pub fn set_repeat(&mut self, repeat: Repeat, cx: &mut Context<Self>) {
-        if !self.listen_mode().reorders() {
+        if self.steer(|_| Command::Repeat(repeat), cx) {
             return;
         }
-        if self.steer(|_| Command::Repeat(repeat), cx) {
+        if !self.listen_mode().reorders() {
             return;
         }
         if self.repeat == repeat {
@@ -2489,10 +2495,10 @@ impl Playback {
 
     /// Turns shuffle on or off, on the other device when one has playback.
     pub fn set_shuffle(&mut self, on: bool, cx: &mut Context<Self>) {
-        if !self.listen_mode().reorders() {
+        if self.steer(|_| Command::Shuffle(on), cx) {
             return;
         }
-        if self.steer(|_| Command::Shuffle(on), cx) {
+        if !self.listen_mode().reorders() {
             return;
         }
         self.queue.update(cx, |queue, cx| queue.set_shuffle(on, cx));
@@ -2647,6 +2653,12 @@ impl Playback {
         !self.queue.read(cx).has_previous()
             || (self.listen_mode().holds_place()
                 && self.live_position() > self.restart_at() + RESTART_WINDOW)
+    }
+
+    /// The station `id` as listed, without the song it says it plays, while it is the one that
+    /// plays.
+    pub fn bare_station(&self, id: &str) -> Option<Track> {
+        self.on_air.bare(id).cloned()
     }
 
     /// How the current track is listened to, which decides the rules of the queue around it.
@@ -3253,6 +3265,10 @@ impl Playback {
     /// Shows the song the playing station says it plays in place of the station, or the station
     /// again once it names nothing, and looks up the song's cover.
     fn hear(&mut self, title: Option<String>, cx: &mut Context<Self>) {
+        // a title still on its way when the station was stopped names nothing that plays
+        if self.intent == Intent::Pause {
+            return;
+        }
         let Some(playing) = self.track.as_ref().filter(|_| self.listen_mode().live()) else {
             return;
         };
@@ -4051,7 +4067,9 @@ impl Playback {
                     return;
                 };
                 log::info!("playback: the station stopped sending, tuning in again");
-                self.load_after(&station, Start::Segue, cx);
+                // a fresh load, since the station's decoder is gone and a seamless one would
+                // resume nothing
+                self.load_after(&station, Start::Retry, cx);
             }
             BackendEvent::Ended { .. } => {
                 let ended = self.track.take();
