@@ -1000,9 +1000,12 @@ impl MusicApi for SubsonicClient {
     /// Sends the position and state through `reportPlayback`, with scrobbling left to `played`.
     /// A server without the extension only hears that the track is playing, through the
     /// now-playing form of `scrobble`, since it has nowhere to put a position. It skips
-    /// `Report::Progress`, which would only repeat that now playing to the services the server
-    /// forwards it to.
+    /// `Report::Progress`, since Navidrome moves the position on by itself and forwards every
+    /// playing report to Last.fm and ListenBrainz as a new now playing.
     async fn report(&self, track_id: &str, report: Report, position: Duration) -> Result<()> {
+        if report == Report::Progress {
+            return Ok(());
+        }
         if !self.lists(PLAYBACK_REPORT).await {
             return match report {
                 Report::Playing => self

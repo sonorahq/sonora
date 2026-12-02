@@ -169,7 +169,7 @@ pub enum MediaKind {
 pub enum Report {
     Playing,
     /// Still playing, repeated every few seconds so the server's playhead keeps moving between
-    /// events. A server that has nowhere to put a position ignores it.
+    /// events. A server that moves the position on by itself ignores it.
     Progress,
     Paused,
     Stopped,
