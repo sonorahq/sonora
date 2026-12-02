@@ -13,11 +13,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On Navidrome, Copy link on a song, album, artist or playlist copies a public share link, the same one each time until it expires, unless the server has sharing turned off.
 - Sort songs, albums and artists in random order from the Sort menu, and refresh the page to shuffle them again.
 - Search and the quick search (Ctrl+K) find your radio stations by name or website, and a station plays from there with the rest queued around it.
+- Click the cover on a song's page to see it full size, the same way as on album and artist pages.
 
 ### Changed
 
 - A local album's page lists every other release by each of its artists under "More by …", where it used to show at most ten from the exact same artist credit.
 - Similar artists sit in their own row under an album's releases instead of behind a tab.
+- The full-size cover view lightly blurs the page behind it.
 
 ### Fixed
 
