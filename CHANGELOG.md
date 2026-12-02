@@ -29,6 +29,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Clicks no longer go missing after resizing the window on Hyprland, or while any key is held down.
 - A long held word in karaoke lyrics now grows smoothly instead of its letters jumping a pixel at a time.
 - A Plex server's dashboard follows a playing song's progress, so scrobblers that watch the server count plays from Sonora.
+- With repeat off, the queue of an album or playlist playing through Soloist or another Spotify device ends with its last song instead of listing the whole collection a second time.
 
 ## [0.51.1] - 2026-12-01
 
