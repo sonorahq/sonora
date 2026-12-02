@@ -52,6 +52,18 @@ pub(crate) fn entry_shown(entry: NavEntry, settings: &AppSettings) -> bool {
     }
 }
 
+/// Whether the app offers `entry` at all. New Releases exists only while the provider can list
+/// the releases of followed artists, so the sidebar and the settings never name it otherwise.
+pub(crate) fn entry_offered(entry: NavEntry, cx: &gpui::App) -> bool {
+    match entry {
+        NavEntry::Releases => {
+            let session = state::Sonora::global(cx).session.read(cx);
+            session.capabilities().new_releases && !session.local_only()
+        }
+        _ => true,
+    }
+}
+
 /// Whether the sidebar draws `entry` now. Radio has nothing to show without `stations`, so it
 /// waits for the first one even when the listener keeps it.
 pub(crate) fn entry_present(entry: NavEntry, settings: &AppSettings, stations: bool) -> bool {

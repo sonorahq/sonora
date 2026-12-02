@@ -956,6 +956,7 @@ trait Savable: Clone + Send + Sized + 'static {
     /// What else the shelf does once the provider has agreed to the favorite. Nothing for
     /// most kinds.
     fn admit(_library: &mut Library, _item: Self, _cx: &mut Context<Library>) {}
+    /// Tells the rest of the app that the provider confirmed the change. Nothing for most kinds.
     fn confirmed(&self, _saved: bool, _cx: &mut Context<Library>) {}
     fn ask(
         client: Arc<dyn MusicApi>,

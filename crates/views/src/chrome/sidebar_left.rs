@@ -23,7 +23,7 @@ use state::{AppSettings, Leaving, Library, Origin, PinSort, Pins, Playback, Shel
 
 use crate::shared::cards::track_status;
 use crate::shared::menus::{ItemMenu, item_menu};
-use crate::shared::nav::{any_stations, entry_present, nav_icon, nav_row};
+use crate::shared::nav::{any_stations, entry_offered, entry_present, nav_icon, nav_row};
 use crate::shared::pins::leaving;
 use crate::shared::playlist_editor::{Edit, PlaylistEditor};
 use crate::shared::station_menu::tune_all;
@@ -138,6 +138,8 @@ impl SidebarLeft {
         cx.observe(&playback, |_, _, cx| cx.notify()).detach();
         let stations = Sonora::global(cx).radio_stations.clone();
         cx.observe(&stations, |_, _, cx| cx.notify()).detach();
+        let session = Sonora::global(cx).session.clone();
+        cx.observe(&session, |_, _, cx| cx.notify()).detach();
         let chrome = super::Chrome::entity(cx);
         cx.observe(&chrome, |_, _, cx| cx.notify()).detach();
         let me = cx.entity_id();
@@ -357,7 +359,11 @@ impl SidebarLeft {
         let stations = any_stations(cx);
         let shown = |range: std::ops::Range<usize>, cx: &App| -> Vec<usize> {
             range
-                .filter(|index| entry_present(NAV[*index].0, self.settings.read(cx), stations))
+                .filter(|index| {
+                    let entry = NAV[*index].0;
+                    entry_offered(entry, cx)
+                        && entry_present(entry, self.settings.read(cx), stations)
+                })
                 .collect()
         };
         let top = shown(0..5, cx);
