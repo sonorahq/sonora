@@ -285,13 +285,20 @@ impl Root {
         let history = cx.new(|cx| HistoryView::new(history, playback.clone(), window, cx));
         let radio = cx.new(|cx| RadioView::new(playback.clone(), window, cx));
 
-        let queries = cx.new(|cx| {
-            Search::new(session.clone(), library.clone(), io.clone(), cx).with_column_previews()
-        });
-        let suggestions =
-            cx.new(|cx| Search::new(session.clone(), library.clone(), io.clone(), cx));
+        let stations = Sonora::global(cx).radio_stations.clone();
+        let searcher = |cx: &mut Context<Search>| {
+            Search::new(
+                session.clone(),
+                library.clone(),
+                stations.clone(),
+                io.clone(),
+                cx,
+            )
+        };
+        let queries = cx.new(|cx| searcher(cx).with_column_previews());
+        let suggestions = cx.new(searcher);
         // The quick search asks on its own, so typing in it leaves the search screen as it was.
-        let quick = cx.new(|cx| Search::new(session.clone(), library.clone(), io.clone(), cx));
+        let quick = cx.new(searcher);
         let powerbar = Powerbar::entity(quick, playback.clone(), cx);
         cx.subscribe(&powerbar, |this, _, event, cx| match event {
             PowerbarEvent::Search(query) => this.search_for(query, cx),
