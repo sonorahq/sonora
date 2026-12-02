@@ -7,6 +7,7 @@ use gpui::{
 };
 use i18n::t;
 use input::{POWERBAR_CONTEXT, PowerbarDetails, PowerbarQueue};
+use music::TrackId;
 use router::{Destination, navigate};
 use state::{Hit, Origin, Playback, Search};
 use ui::{
@@ -748,7 +749,7 @@ fn navigate_hit(hit: &Hit, cx: &mut App) {
 
 /// The id of the track a song or station result plays, which the player reports while it is
 /// loaded.
-fn playable(hit: &Hit) -> Option<String> {
+fn playable(hit: &Hit) -> Option<TrackId> {
     match hit {
         Hit::Song(track) => track.id.clone(),
         Hit::Station(station) => station.track().id,
