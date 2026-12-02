@@ -725,20 +725,12 @@ impl<S: TableSource> TableDelegate<S> {
             .collect()
     }
 
-    /// Steps a column through its first order, the reverse, then unsorted.
+    /// Steps a column through its first order, the reverse, then unsorted. A column with no
+    /// direction skips the reverse.
     pub fn cycle(&mut self, column: &str, cx: &App) {
-        let first = self
-            .source
-            .columns()
-            .iter()
-            .find(|spec| spec.key == column)
-            .map_or(Sort::Ascending, |spec| spec.first);
-        let directed = self
-            .source
-            .columns()
-            .iter()
-            .find(|spec| spec.key == column)
-            .is_none_or(|spec| self.source.directed(spec.field));
+        let spec = self.source.columns().iter().find(|spec| spec.key == column);
+        let first = spec.map_or(Sort::Ascending, |spec| spec.first);
+        let directed = spec.is_none_or(|spec| self.source.directed(spec.field));
         let next = match self.sorting() {
             Some(current) if current.column == column => match current.order == first && directed {
                 true => Some(first.reversed()),

@@ -452,9 +452,6 @@ impl TableSource for AlbumSource {
 
         let albums = self.albums(cx);
         rows.sort_by_cached_key(|&row| self.seed.hash_one(albums.get(row).map(|album| &album.id)));
-        if direction == Sort::Descending {
-            rows.reverse();
-        }
     }
 
     fn cell(&self, cell: Cell<AlbumField>, cx: &mut App) -> AnyElement {

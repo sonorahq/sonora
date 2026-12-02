@@ -769,11 +769,11 @@ impl TableSource for TrackSource {
         }
     }
 
-    /// A list that comes in the order it was added sorts by Date added through that order.
     fn directed(&self, field: TrackField) -> bool {
         field != TrackField::Random
     }
 
+    /// A list that comes in the order it was added sorts by Date added through that order.
     fn sorts_by(&self, field: TrackField, cx: &App) -> bool {
         match field {
             TrackField::Random => true,
