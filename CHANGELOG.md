@@ -14,6 +14,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Sort songs, albums and artists in random order from the Sort menu, and refresh the page to shuffle them again.
 - Search and the quick search (Ctrl+K) find your radio stations by name or website, and a station plays from there with the rest queued around it.
 - Click the cover on a song's page to see it full size, the same way as on album and artist pages.
+- On Windows, Direct to hardware in the output picker plays in WASAPI exclusive mode, past the Windows mixer, and Match sample rate switches the device to each track's rate.
 
 ### Changed
 
