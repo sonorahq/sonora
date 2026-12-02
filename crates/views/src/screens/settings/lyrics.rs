@@ -481,7 +481,7 @@ pub(super) fn source_name(provider: &str) -> SharedString {
         "Plex" => "settings-lyrics-provider-plex",
         "Spotify" => "settings-lyrics-provider-spotify",
         "YouTube Music" => "settings-lyrics-provider-youtube",
-        "Apple Music" => "settings-lyrics-provider-apple-music",
+        "Apple Music" => "settings-lyrics-provider-lrc-red",
         "LrcLib" => "settings-lyrics-provider-lrclib",
         "Kugou" => "settings-lyrics-provider-kugou",
         "NetEase" => "settings-lyrics-provider-netease",

@@ -274,13 +274,13 @@ struct Credit {
     lines: CreditLines,
 }
 
-/// The lines of a sheet's credit: its source, its writers when named, and the service it came
-/// through with the address that line opens.
+/// The lines of a sheet's credit: its source, the address that line opens when the source asks
+/// for a link back, and its writers when named.
 #[derive(Clone)]
 struct CreditLines {
     from: SharedString,
+    link: Option<&'static str>,
     by: Option<SharedString>,
-    via: Option<(SharedString, &'static str)>,
 }
 
 /// What the height of a settled lyrics row depends on besides its own words. A row off screen is
@@ -1958,7 +1958,7 @@ impl Aside {
 
         if state == LyricsState::Ready
             && shown
-            && let Some(CreditLines { from, by, via }) =
+            && let Some(CreditLines { from, link, by }) =
                 self.credit.as_ref().map(|credit| credit.lines.clone())
         {
             let credit = body.len();
@@ -1977,19 +1977,20 @@ impl Aside {
                 .flex_col()
                 .text_size(theme.text(Text::Small))
                 .text_color(quiet(&theme))
-                .child(ui::spoken("lyrics-credit-source", from))
-                .children(by.map(|by| ui::spoken("lyrics-credit-writers", by)))
-                .children(via.map(|(via, url)| {
-                    div()
+                .child(match link {
+                    Some(url) => div()
                         .id("lyrics-credit-link")
                         .role(Role::Link)
-                        .aria_label(via.clone())
+                        .aria_label(from.clone())
                         .self_start()
                         .cursor_pointer()
                         .hover(|style| style.underline())
                         .on_click(move |_, _, cx| cx.open_url(url))
-                        .child(via)
-                }));
+                        .child(from)
+                        .into_any_element(),
+                    None => ui::spoken("lyrics-credit-source", from).into_any_element(),
+                })
+                .children(by.map(|by| ui::spoken("lyrics-credit-writers", by)));
             body.push(adrift(note, translation, false, window));
         }
         if drifting {
@@ -3575,20 +3576,21 @@ fn selected_romanization(
         .then(|| romanized.text.clone())
 }
 
-/// Which source a sheet came from, who wrote the song when it names them, and the service it came
-/// through when that service asks to be credited.
+/// Which source a sheet came from and who wrote the song when it names them. A source that asks to
+/// be credited is named as that service, with its link.
 fn credit_lines(source: &str, writers: &[String]) -> CreditLines {
-    let from = match source == lyrics::LOCAL {
-        true => t!("lyrics-source-local"),
-        false => t!("lyrics-source", source = source),
+    let credit = lyrics::credit(source);
+    let from = match (source == lyrics::LOCAL, credit) {
+        (true, _) => t!("lyrics-source-local"),
+        (false, Some(credit)) => t!("lyrics-source", source = credit.name),
+        (false, None) => t!("lyrics-source", source = source),
     };
     let by = (!writers.is_empty()).then(|| {
         let writers = writers.join(", ");
         t!("lyrics-writers", writers = writers.as_str())
     });
-    let via =
-        lyrics::credit(source).map(|credit| (t!("lyrics-via", service = credit.name), credit.url));
-    CreditLines { from, by, via }
+    let link = credit.map(|credit| credit.url);
+    CreditLines { from, link, by }
 }
 
 /// A fingerprint of a font name, so the sheet notices a change of font without keeping a copy.

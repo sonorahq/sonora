@@ -52,7 +52,8 @@ pub struct LyricsCredit {
     pub url: &'static str,
 }
 
-/// The source lrc.red's Apple Music sheets are listed under.
+/// The key lrc.red is stored under in the lyrics source settings, kept from when it was named
+/// after the Apple Music sheets it serves.
 pub const LRC_RED: &str = "Apple Music";
 /// lrc.red's terms ask every app that shows its sheets to credit it with a link back.
 const LRC_RED_CREDIT: LyricsCredit = LyricsCredit {
