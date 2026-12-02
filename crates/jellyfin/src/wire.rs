@@ -9,7 +9,7 @@ use std::time::Duration;
 use music::escape;
 use music::{
     Album, ArtistRef, CoverSize, Credit, Encoding, Genre, LyricsLine, LyricsWord, Playlist,
-    ReleaseType, SavedArtist, Track, UserProfile, Voice, iso_8601_to_epoch,
+    ReleaseType, SavedArtist, Track, TrackId, UserProfile, Voice, iso_8601_to_epoch,
 };
 use serde::Deserialize;
 
@@ -313,7 +313,7 @@ impl Covers {
         let (artists, artist_refs) = artists_of(&item.artist_items, &item.artists);
         let credits = credits(&item, &artist_refs);
         Track {
-            id: Some(item.id.clone()),
+            id: Some(TrackId::Provider(item.id.clone())),
             name: item.name.clone().unwrap_or_default(),
             playable: true,
             artists,

@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{App, Context, Entity, Task};
-use music::{GenreItem, GenreSection, HomeFeed, MusicApi, Track};
+use music::{GenreItem, GenreSection, HomeFeed, MusicApi, Track, TrackId};
 
 use crate::{Io, Library, LibraryPart, LibraryState, Network, Session, SessionEvent, Shelf, join};
 
@@ -286,11 +286,11 @@ impl Home {
     /// not among them already, up to `PICKS_LIMIT`.
     fn merge(&mut self) {
         let mut quick_picks = self.recent.as_ref().clone();
-        let played: HashSet<&str> = self
+        let played: HashSet<&TrackId> = self
             .recent
             .iter()
             .filter_map(|item| match item {
-                GenreItem::Track(track) => track.id.as_deref(),
+                GenreItem::Track(track) => track.id.as_ref(),
                 _ => None,
             })
             .collect();
@@ -298,7 +298,7 @@ impl Home {
         let picks: Vec<GenreItem> = self
             .picks
             .iter()
-            .filter(|track| track.id.as_deref().is_none_or(|id| !played.contains(id)))
+            .filter(|track| track.id.as_ref().is_none_or(|id| !played.contains(id)))
             .take(room)
             .cloned()
             .map(GenreItem::Track)
@@ -492,13 +492,13 @@ mod tests {
     use std::collections::HashSet;
     use std::time::Duration;
 
-    use music::{ArtistRef, Track};
+    use music::{ArtistRef, Track, TrackId};
 
     use super::{GROUP_SIZE, LIMIT, mixed_tracks};
 
     fn track(index: usize, artist: usize, playable: bool) -> Track {
         Track {
-            id: Some(format!("track-{index}")),
+            id: Some(TrackId::from(format!("track-{index}"))),
             name: format!("Track {index}"),
             playable,
             artists: format!("Artist {artist}"),
@@ -530,11 +530,7 @@ mod tests {
         assert_eq!(ids.len(), LIMIT);
         for index in 0..GROUP_SIZE {
             let expected = format!("track-{index}");
-            assert!(
-                first
-                    .iter()
-                    .any(|track| track.id.as_deref() == Some(expected.as_str()))
-            );
+            assert!(first.iter().any(|track| track.has_id(&expected)));
         }
     }
 

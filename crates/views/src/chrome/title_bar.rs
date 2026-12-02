@@ -311,8 +311,9 @@ impl TitleBar {
             .filter(|info| info.spare)
             .map(|info| (info.kind, info.slug))
             .collect();
-        // a provider that keeps an account per server opens a submenu of its accounts, each under
-        // the name that tells it apart, and a way to add another. Any other switches at once.
+        // A provider with accounts on several servers opens a submenu of them, each under the
+        // name that tells it apart, and a way to add another. One with a single account switches
+        // at once, like any other provider.
         let mut services: Vec<MenuItem> = Vec::new();
         for group in groups {
             let (kind, name) = (group[0].kind, group[0].name);
@@ -320,7 +321,12 @@ impl TitleBar {
                 .iter()
                 .find(|(spared, _)| *spared == kind)
                 .map(|(_, slug)| *slug);
-            let Some(state) = self.providers.get(kind).cloned() else {
+            let Some(state) = self
+                .providers
+                .get(kind)
+                .filter(|_| group.len() > 1)
+                .cloned()
+            else {
                 services.extend(group.into_iter().map(|info| {
                     switch_item(&session, info.slug, info.name.into(), info.active)
                         .icon(crate::shared::provider_logo(info.slug))

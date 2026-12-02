@@ -124,7 +124,7 @@ pub(crate) struct DetailView {
     section: &'static str,
     sorted: Option<String>,
     /// The row the listener last moved and the track on it, kept picked across rebuilds.
-    moved: Option<(usize, String)>,
+    moved: Option<(usize, music::TrackId)>,
     shown: Option<String>,
     context_menu: Option<Point<Pixels>>,
     cover_viewer: Entity<CoverViewer>,
@@ -472,7 +472,7 @@ impl DetailView {
             false => listed.iter().map(|track| track.duration).sum(),
         };
         let eyebrow = match kind {
-            Collection::Playlist if station => t!("kind-station"),
+            Collection::Playlist if station => t!("kind-provider-station"),
             Collection::Playlist => t!("kind-playlist"),
             Collection::Album => i18n::lookup(cards::release_key(release), None),
         };

@@ -89,7 +89,7 @@ impl LocalProvider {
             self.database.clone(),
             self.index.clone(),
         ));
-        let playback: Arc<dyn PlaybackFactory> = Arc::new(playback::Factory);
+        let playback: Arc<dyn PlaybackFactory> = playback::factory();
 
         Ok(ProviderSession {
             profile: UserProfile {
@@ -113,6 +113,7 @@ impl LocalProvider {
                 transcode: false,
                 playlist_covers: true,
                 smart_playlists: false,
+                radio_stations: false,
                 playlist_order: true,
                 keeps: false,
                 downloads: false,
@@ -122,6 +123,7 @@ impl LocalProvider {
                 song_arrival: None,
                 playlist_arrival: Some(Arrival::OldestFirst),
                 playlist_visibility: true,
+                server_shares: false,
             },
         })
     }
@@ -138,7 +140,7 @@ impl MusicProvider for LocalProvider {
     }
 
     fn playback_factory(&self) -> Option<Arc<dyn PlaybackFactory>> {
-        Some(Arc::new(playback::Factory))
+        Some(playback::factory())
     }
 
     fn track_from_path(&self, path: &Path) -> Option<Track> {

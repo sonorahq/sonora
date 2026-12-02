@@ -139,7 +139,7 @@ cargo test --workspace
 cargo clippy --workspace --all-targets
 ```
 
-The devShell has no `cargo` or `cargo-clippy`; those come from the system profile. The flake's
+The devShell brings cargo, clippy and rustfmt of the pinned `rust-toolchain.toml`. The flake's
 default package compiles the working tree. CI caches the `stable` branch, the `nightly` branch and
 main on sonora.cachix.org.
 `.cargo/config.toml` links with mold on `x86_64-unknown-linux-gnu`, so mold must be on PATH, or

@@ -99,12 +99,22 @@ impl SongView {
 
     fn hero(&self, track: &Track, cx: &Context<Self>) -> AnyElement {
         let theme = *cx.theme();
-        let cover = self
+        let album_cover = self
             .detail
             .read(cx)
             .album()
-            .and_then(|album| album.album.cover_large.clone())
-            .or_else(|| track.cover.clone());
+            .and_then(|album| album.album.cover_large.clone());
+        // A local track's own embedded art is already full size and can differ from its album's,
+        // which is only the first track's art, so it wins over the album's.
+        let local = track.id.as_ref().is_some_and(music::TrackId::is_local)
+            || track
+                .cover
+                .as_ref()
+                .is_some_and(|url| url.starts_with("file://"));
+        let cover = match local {
+            true => track.cover.clone().or(album_cover),
+            false => album_cover.or_else(|| track.cover.clone()),
+        };
         let release = self.release_label(track, cx);
 
         let mut meta = HeroMetaStrip::new().item(cells::artist_links(

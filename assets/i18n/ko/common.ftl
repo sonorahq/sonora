@@ -138,6 +138,7 @@ column-album = 앨범
 column-genre = 장르
 column-date-added = 추가된 날짜
 column-date-liked = 즐겨찾기한 날짜
+column-random = 무작위
 column-added-by = 추가한 사용자
 column-modified = 수정일
 column-length = 길이

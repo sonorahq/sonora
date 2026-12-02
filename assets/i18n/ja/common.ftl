@@ -136,6 +136,7 @@ column-album = アルバム
 column-genre = ジャンル
 column-date-added = 追加日
 column-date-liked = お気に入り登録日
+column-random = ランダム
 column-added-by = 追加者
 column-modified = 更新日
 column-length = 長さ

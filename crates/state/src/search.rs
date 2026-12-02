@@ -1,4 +1,5 @@
-use std::collections::HashMap;
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 use std::mem::DropGuard;
 use std::sync::Arc;
 use std::time::Duration;
@@ -6,11 +7,13 @@ use std::time::Duration;
 use anyhow::Result;
 use gpui::{App, Context, Entity, Task};
 use music::link::{self, Linked};
-use music::{Album, ArtistRef, Found, MusicApi, Playlist, SavedArtist, SearchPart, Track};
+use music::{
+    Album, ArtistRef, Found, MusicApi, Playlist, RadioStation, SavedArtist, SearchPart, Track,
+};
 use serde::{Deserialize, Serialize};
 use tokio::task::AbortHandle;
 
-use crate::{Io, Library, Network, Session, SessionEvent, Shelf, Sonora, join};
+use crate::{Io, Library, Network, RadioStations, Session, SessionEvent, Shelf, Sonora, join};
 
 const DEBOUNCE: Duration = Duration::from_millis(250);
 const LIMIT: usize = 20;
@@ -33,10 +36,17 @@ pub enum Kind {
     Artist,
     Album,
     Playlist,
+    Station,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 4] = [Kind::Song, Kind::Artist, Kind::Album, Kind::Playlist];
+    pub const ALL: [Kind; 5] = [
+        Kind::Song,
+        Kind::Artist,
+        Kind::Album,
+        Kind::Playlist,
+        Kind::Station,
+    ];
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -72,6 +82,8 @@ pub enum Hit {
     Artist(ArtistHit),
     Album(AlbumHit),
     Playlist(PlaylistHit),
+    /// One of the listener's own radio stations, which search finds by name and address.
+    Station(Box<RadioStation>),
 }
 
 impl Hit {
@@ -81,17 +93,20 @@ impl Hit {
             Hit::Artist(_) => Kind::Artist,
             Hit::Album(_) => Kind::Album,
             Hit::Playlist(_) => Kind::Playlist,
+            Hit::Station(_) => Kind::Station,
         }
     }
 
     /// The provider id of what the hit opens. A song or an artist the provider gave no id has
-    /// none, and the search history does not keep such a hit.
-    pub fn id(&self) -> Option<&str> {
+    /// none, and neither has a station, which belongs to no provider. The search history does
+    /// not keep such a hit.
+    pub fn id(&self) -> Option<Cow<'_, str>> {
         match self {
-            Hit::Song(track) => track.id.as_deref(),
-            Hit::Artist(artist) => artist.id.as_deref(),
-            Hit::Album(album) => Some(&album.id),
-            Hit::Playlist(list) => Some(&list.id),
+            Hit::Song(track) => track.id.as_ref().map(|id| Cow::Owned(id.to_string())),
+            Hit::Artist(artist) => artist.id.as_deref().map(Cow::Borrowed),
+            Hit::Album(album) => Some(Cow::Borrowed(&album.id)),
+            Hit::Playlist(list) => Some(Cow::Borrowed(&list.id)),
+            Hit::Station(_) => None,
         }
     }
 
@@ -99,12 +114,13 @@ impl Hit {
     /// name when there is no id.
     pub fn key(&self) -> String {
         let (kind, name) = match self {
+            Hit::Station(station) => return format!("station:{}", station.address),
             Hit::Song(track) => ("song", &track.name),
             Hit::Artist(artist) => ("artist", &artist.name),
             Hit::Album(album) => ("album", &album.name),
             Hit::Playlist(list) => ("playlist", &list.name),
         };
-        format!("{kind}:{}", self.id().unwrap_or(name))
+        format!("{kind}:{}", self.id().unwrap_or(Cow::Borrowed(name)))
     }
 
     /// Files the hit at the top of the search history of the provider it belongs to. A hit
@@ -113,7 +129,7 @@ impl Hit {
         let sonora = Sonora::global(cx);
         let Some(slug) = self
             .id()
-            .and_then(|id| sonora.session.read(cx).slug_for(id))
+            .and_then(|id| sonora.session.read(cx).slug_for(&id))
         else {
             return;
         };
@@ -166,6 +182,7 @@ impl Catalog {
     }
 }
 
+/// A typed query lowercased and split into the terms that each have to fit.
 struct Query {
     terms: Vec<String>,
     whole: String,
@@ -181,10 +198,54 @@ impl Query {
     }
 }
 
-struct Scored {
+/// A candidate with what orders it. Ranking keeps `T` borrowed from the library while it picks
+/// the best and builds a `Hit` only for those.
+struct Scored<T = Hit> {
     score: u32,
     popularity: u32,
-    hit: Hit,
+    hit: T,
+}
+
+impl<T> Scored<T> {
+    fn map<U>(self, into: impl FnOnce(T) -> U) -> Scored<U> {
+        Scored {
+            score: self.score,
+            popularity: self.popularity,
+            hit: into(self.hit),
+        }
+    }
+}
+
+/// Buffers that hold the fields of one row trimmed and lowercased, reused from row to row so a
+/// search over the library does not allocate for every field it compares.
+#[derive(Default)]
+struct Folded {
+    fields: Vec<String>,
+}
+
+impl Folded {
+    /// Trims and lowercases each of `values` exactly as `str::to_lowercase` would, returning
+    /// them in the same order.
+    fn fold<'a>(&mut self, values: impl ExactSizeIterator<Item = &'a str>) -> &[String] {
+        let count = values.len();
+        if self.fields.len() < count {
+            self.fields.resize_with(count, String::new);
+        }
+        for (value, into) in values.zip(&mut self.fields) {
+            let value = value.trim();
+            into.clear();
+            if value.is_ascii() {
+                into.push_str(value);
+                into.make_ascii_lowercase();
+            } else if value.contains('Σ') {
+                // only a capital sigma lowercases by its place in a word
+                into.push_str(&value.to_lowercase());
+            } else {
+                into.extend(value.chars().flat_map(char::to_lowercase));
+            }
+        }
+        &self.fields[..count]
+    }
 }
 
 /// A search against the provider and the library, ranked into hits as the answers land. The
@@ -206,6 +267,7 @@ pub struct Search {
     error: Option<String>,
     session: Entity<Session>,
     library: Entity<Library>,
+    stations: Entity<RadioStations>,
     io: Io,
     task: Option<Task<()>>,
     faces: Option<Task<()>>,
@@ -215,6 +277,7 @@ impl Search {
     pub fn new(
         session: Entity<Session>,
         library: Entity<Library>,
+        stations: Entity<RadioStations>,
         io: Io,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -238,6 +301,7 @@ impl Search {
         .detach();
 
         cx.observe(&library, |this, _, cx| this.rank(cx)).detach();
+        cx.observe(&stations, |this, _, cx| this.rank(cx)).detach();
 
         Self {
             query: String::new(),
@@ -253,6 +317,7 @@ impl Search {
             error: None,
             session,
             library,
+            stations,
             io,
             task: None,
             faces: None,
@@ -513,7 +578,7 @@ impl Search {
             .filter_map(|hit| match hit {
                 Hit::Artist(artist) if artist.cover.is_none() => artist.id.clone(),
                 Hit::Artist(_) => None,
-                Hit::Song(_) | Hit::Album(_) | Hit::Playlist(_) => None,
+                Hit::Song(_) | Hit::Album(_) | Hit::Playlist(_) | Hit::Station(_) => None,
             })
             .filter(|id| !self.portraits.contains_key(id))
             .collect();
@@ -580,8 +645,8 @@ impl Search {
         cx.notify();
     }
 
-    /// Ranks `catalog` against the library. A streaming run reaches the local files too, so a
-    /// local song turns up beside the provider's.
+    /// Ranks `catalog` against the library and the radio stations. A streaming run reaches the
+    /// local files too, so a local song turns up beside the provider's.
     fn ranked(&self, catalog: &Catalog, cx: &Context<Self>) -> Vec<Hit> {
         let held = self.library.read(cx);
         let shelves = match self.session.read(cx).local_only() {
@@ -591,10 +656,13 @@ impl Search {
         let tracks: Vec<&[Track]> = shelves.iter().map(|state| state.tracks()).collect();
         let albums: Vec<&[Album]> = shelves.iter().map(|state| state.albums()).collect();
         let playlists: Vec<&[Playlist]> = shelves.iter().map(|state| state.playlists()).collect();
+        let stations = self.stations.read(cx).stations();
+        let stations: Vec<&RadioStation> = stations.iter().map(|listed| &listed.station).collect();
         rank(
             &tracks,
             &albums,
             &playlists,
+            &stations,
             catalog,
             &self.portraits,
             self.matching.trim(),
@@ -645,27 +713,32 @@ fn hit_name(hit: &Hit) -> &str {
         Hit::Artist(artist) => &artist.name,
         Hit::Album(album) => &album.name,
         Hit::Playlist(playlist) => &playlist.name,
+        Hit::Station(station) => &station.name,
     }
 }
 
-/// Compares provider ids so the linked item appears only once in the suggestions.
+/// Tells whether two hits are the same item, so the linked item appears only once in the
+/// suggestions and the best match only once on the page.
 fn same_hit(left: &Hit, right: &Hit) -> bool {
     match (left, right) {
         (Hit::Song(left), Hit::Song(right)) => left.id.is_some() && left.id == right.id,
         (Hit::Artist(left), Hit::Artist(right)) => left.id.is_some() && left.id == right.id,
         (Hit::Album(left), Hit::Album(right)) => left.id == right.id,
         (Hit::Playlist(left), Hit::Playlist(right)) => left.id == right.id,
+        (Hit::Station(left), Hit::Station(right)) => left.address == right.address,
         _ => false,
     }
 }
 
-/// The hits for `asked`, best first: the provider's `catalog` and what the library holds that
-/// fits, artists drawn from both. The library comes as one list per shelf. The command line
-/// ranks with this too, so it finds what the search page finds.
+/// The hits for `asked`, best first: the provider's `catalog`, what the library holds that fits
+/// and the listener's radio `stations`, artists drawn from the first two. The library comes as
+/// one list per shelf. The command line ranks with this too, so it finds what the search page
+/// finds.
 pub(crate) fn rank(
     library: &[&[Track]],
     albums: &[&[Album]],
     playlists: &[&[Playlist]],
+    stations: &[&RadioStation],
     catalog: &Catalog,
     portraits: &HashMap<String, String>,
     asked: &str,
@@ -675,10 +748,24 @@ pub(crate) fn rank(
         return Vec::new();
     }
 
-    let mut all = songs(library, &catalog.tracks, &query);
-    all.extend(artists(library, catalog, albums, portraits, &query));
-    all.extend(albums_of(albums, library, catalog, &query));
-    all.extend(playlists_of(playlists, &catalog.playlists, &query));
+    let mut folded = Folded::default();
+    let mut all = songs(library, &catalog.tracks, &query, &mut folded);
+    all.extend(artists(
+        library,
+        catalog,
+        albums,
+        portraits,
+        &query,
+        &mut folded,
+    ));
+    all.extend(albums_of(albums, library, catalog, &query, &mut folded));
+    all.extend(playlists_of(
+        playlists,
+        &catalog.playlists,
+        &query,
+        &mut folded,
+    ));
+    all.extend(stations_of(stations, &query, &mut folded));
     order(&mut all);
 
     all.into_iter().map(|scored| scored.hit).collect()
@@ -699,6 +786,7 @@ pub(crate) fn matching(
         &[tracks],
         &[albums],
         &[playlists],
+        &[],
         &Catalog::default(),
         &HashMap::new(),
         asked,
@@ -709,9 +797,13 @@ pub(crate) fn matching(
     .collect()
 }
 
-fn songs(library: &[&[Track]], catalog: &[Track], query: &Query) -> Vec<Scored> {
-    let mut scored: Vec<Scored> = Vec::new();
-
+fn songs(
+    library: &[&[Track]],
+    catalog: &[Track],
+    query: &Query,
+    folded: &mut Folded,
+) -> Vec<Scored> {
+    let mut scored = Vec::new();
     for (track, rank) in sources(library, catalog) {
         if rank.is_some() && kept(library, track) {
             continue;
@@ -722,18 +814,46 @@ fn songs(library: &[&[Track]], catalog: &[Track], query: &Query) -> Vec<Scored> 
             (ARTIST, track.artists.as_str()),
             (ALBUM, track.album.as_str()),
         ];
-        let Some(score) = favored(fit(&fields, query), rank).max(rank) else {
+        let Some(score) = favored(fit(&fields, query, folded), rank).max(rank) else {
             continue;
         };
 
         scored.push(Scored {
             score,
             popularity: track.popularity,
-            hit: Hit::Song(Box::new(track.clone())),
+            hit: track,
         });
     }
 
     capped(scored)
+        .into_iter()
+        .map(|scored| scored.map(|track| Hit::Song(Box::new(track.clone()))))
+        .collect()
+}
+
+/// An album as one of the lists `albums_of` draws from holds it, borrowed until it makes the cut.
+struct AlbumRow<'a> {
+    id: &'a String,
+    name: &'a String,
+    artists: &'a String,
+    artist_refs: &'a [ArtistRef],
+    cover: &'a Option<String>,
+    rank: Option<u32>,
+    popularity: u32,
+    year: i32,
+}
+
+impl AlbumRow<'_> {
+    fn hit(&self) -> Hit {
+        Hit::Album(AlbumHit {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            artists: self.artists.clone(),
+            artist_refs: self.artist_refs.to_vec(),
+            cover: self.cover.clone(),
+            year: self.year,
+        })
+    }
 }
 
 fn albums_of(
@@ -741,78 +861,79 @@ fn albums_of(
     library: &[&[Track]],
     catalog: &Catalog,
     query: &Query,
+    folded: &mut Folded,
 ) -> Vec<Scored> {
-    let saved = albums.iter().copied().flatten().map(|album| {
-        (
-            &album.id,
-            &album.name,
-            &album.artists,
-            &album.artist_refs,
-            &album.cover,
-            None,
-            0,
-            album.year,
-        )
+    let saved = albums.iter().copied().flatten().map(|album| AlbumRow {
+        id: &album.id,
+        name: &album.name,
+        artists: &album.artists,
+        artist_refs: &album.artist_refs,
+        cover: &album.cover,
+        rank: None,
+        popularity: 0,
+        year: album.year,
     });
     let total = catalog.albums.len();
-    let found = catalog.albums.iter().enumerate().map(move |(at, album)| {
-        (
-            &album.id,
-            &album.name,
-            &album.artists,
-            &album.artist_refs,
-            &album.cover,
-            Some(placed(at, total)),
-            0,
-            album.year,
-        )
-    });
+    let found = catalog
+        .albums
+        .iter()
+        .enumerate()
+        .map(move |(at, album)| AlbumRow {
+            id: &album.id,
+            name: &album.name,
+            artists: &album.artists,
+            artist_refs: &album.artist_refs,
+            cover: &album.cover,
+            rank: Some(placed(at, total)),
+            popularity: 0,
+            year: album.year,
+        });
     let derived = sources(library, &catalog.tracks).filter_map(|(track, rank)| {
-        let id = track.album_id.as_ref()?;
-        Some((
-            id,
-            &track.album,
-            &track.artists,
-            &track.artist_refs,
-            &track.cover,
+        Some(AlbumRow {
+            id: track.album_id.as_ref()?,
+            name: &track.album,
+            artists: &track.artists,
+            artist_refs: &track.artist_refs,
+            cover: &track.cover,
             rank,
-            track.popularity,
-            0,
-        ))
+            popularity: track.popularity,
+            year: 0,
+        })
     });
 
-    let mut scored: Vec<Scored> = Vec::new();
-    let mut seen: Vec<&String> = Vec::new();
-    for (id, name, artists, artist_refs, cover, rank, popularity, year) in
-        saved.chain(found).chain(derived)
-    {
-        let fields = [(TITLE, name.as_str()), (ARTIST, artists.as_str())];
-        let Some(score) = favored(fit(&fields, query), rank).max(inherited(rank)) else {
-            continue;
-        };
-        if seen.contains(&id) {
+    let mut scored = Vec::new();
+    let mut seen: HashSet<&str> = HashSet::new();
+    for row in saved.chain(found).chain(derived) {
+        // an album already listed stays as it was first found, however this row fits
+        if !seen.is_empty() && seen.contains(row.id.as_str()) {
             continue;
         }
-        seen.push(id);
+        let fields = [(TITLE, row.name.as_str()), (ARTIST, row.artists.as_str())];
+        let Some(score) = favored(fit(&fields, query, folded), row.rank).max(inherited(row.rank))
+        else {
+            continue;
+        };
+        seen.insert(row.id);
 
         scored.push(Scored {
             score,
-            popularity,
-            hit: Hit::Album(AlbumHit {
-                id: id.clone(),
-                name: name.clone(),
-                artists: artists.clone(),
-                artist_refs: artist_refs.clone(),
-                cover: cover.clone(),
-                year,
-            }),
+            popularity: row.popularity,
+            hit: row,
         });
     }
 
     capped(scored)
+        .into_iter()
+        .map(|scored| scored.map(|row| row.hit()))
+        .collect()
 }
 
-fn playlists_of(playlists: &[&[Playlist]], catalog: &[Playlist], query: &Query) -> Vec<Scored> {
+fn playlists_of(
+    playlists: &[&[Playlist]],
+    catalog: &[Playlist],
+    query: &Query,
+    folded: &mut Folded,
+) -> Vec<Scored> {
     let total = catalog.len();
     let saved = playlists
         .iter()
@@ -824,34 +945,173 @@ fn playlists_of(playlists: &[&[Playlist]], catalog: &[Playlist], query: &Query) 
         .enumerate()
         .map(move |(at, playlist)| (playlist, Some(placed(at, total))));
 
-    let mut scored: Vec<Scored> = Vec::new();
-    let mut seen: Vec<&String> = Vec::new();
+    let mut scored = Vec::new();
+    let mut seen: HashSet<&str> = HashSet::new();
     for (playlist, rank) in saved.chain(found) {
+        if !seen.is_empty() && seen.contains(playlist.id.as_str()) {
+            continue;
+        }
         let fields = [
             (TITLE, playlist.name.as_str()),
             (ARTIST, playlist.owner.as_str()),
         ];
-        let Some(score) = favored(fit(&fields, query), rank).max(inherited(rank)) else {
+        let Some(score) = favored(fit(&fields, query, folded), rank).max(inherited(rank)) else {
             continue;
         };
-        if seen.contains(&&playlist.id) {
-            continue;
-        }
-        seen.push(&playlist.id);
+        seen.insert(&playlist.id);
 
         scored.push(Scored {
             score,
             popularity: 0,
-            hit: Hit::Playlist(PlaylistHit {
-                id: playlist.id.clone(),
-                name: playlist.name.clone(),
-                owner: playlist.owner.clone(),
-                cover: playlist.cover.clone(),
-            }),
+            hit: playlist,
         });
     }
 
     capped(scored)
+        .into_iter()
+        .map(|scored| {
+            scored.map(|playlist| {
+                Hit::Playlist(PlaylistHit {
+                    id: playlist.id.clone(),
+                    name: playlist.name.clone(),
+                    owner: playlist.owner.clone(),
+                    cover: playlist.cover.clone(),
+                })
+            })
+        })
+        .collect()
+}
+
+/// The `stations` that fit `query` by name, or by the host of their website or stream. They are
+/// the listener's own, so they rank as the library does.
+fn stations_of(stations: &[&RadioStation], query: &Query, folded: &mut Folded) -> Vec<Scored> {
+    let mut scored = Vec::new();
+    for &station in stations {
+        let fields = [
+            (TITLE, station.name.as_str()),
+            (ALBUM, station.caption().unwrap_or_default()),
+        ];
+        let Some(score) = favored(fit(&fields, query, folded), None) else {
+            continue;
+        };
+        scored.push(Scored {
+            score,
+            popularity: 0,
+            hit: station,
+        });
+    }
+
+    capped(scored)
+        .into_iter()
+        .map(|scored| scored.map(|station| Hit::Station(Box::new(station.clone()))))
+        .collect()
+}
+
+/// One artist `artists` has gathered so far, borrowed from the rows that credit it until it
+/// makes the cut.
+struct Tally<'a> {
+    name: &'a str,
+    id: Option<&'a str>,
+    cover: Option<&'a str>,
+    saved: usize,
+}
+
+impl Tally<'_> {
+    fn hit(&self) -> Hit {
+        Hit::Artist(ArtistHit {
+            name: self.name.to_owned(),
+            id: self.id.map(str::to_owned),
+            cover: self.cover.map(str::to_owned),
+            saved: self.saved,
+        })
+    }
+}
+
+/// The artists `artists` has gathered, with indexes that find the tally a credit belongs to
+/// without scanning them all. Each index holds the earliest tally it applies to, so a credit
+/// joins the same tally a front-to-back scan would pick.
+#[derive(Default)]
+struct Tallies<'a> {
+    rows: Vec<Scored<Tally<'a>>>,
+    /// The earliest tally holding each id.
+    by_id: HashMap<&'a str, usize>,
+    /// The tally of each name that has no id yet. There is at most one, since a credit without
+    /// an id joins it.
+    nameless: HashMap<&'a str, usize>,
+    /// The earliest tally of each name holding a streaming id.
+    streaming: HashMap<&'a str, usize>,
+}
+
+impl<'a> Tallies<'a> {
+    /// The first tally the credit belongs to. Credits with the same id share one, and a credit
+    /// without an id joins one of the same name, except that a local artist keeps apart from a
+    /// streaming one of the same name.
+    fn find(&self, name: &str, id: Option<&str>) -> Option<usize> {
+        let [first, second] = match id {
+            Some(id) => [
+                self.by_id.get(id),
+                self.nameless.get(name).filter(|_| !music::is_local_id(id)),
+            ],
+            None => [self.streaming.get(name), self.nameless.get(name)],
+        };
+        first.into_iter().chain(second).copied().min()
+    }
+
+    /// Adds a credit to the tally it belongs to, or starts a tally for it.
+    fn record(
+        &mut self,
+        name: &'a str,
+        id: Option<&'a str>,
+        cover: Option<&'a str>,
+        score: u32,
+        popularity: u32,
+        mine: usize,
+    ) {
+        let Some(at) = self.find(name, id) else {
+            let at = self.rows.len();
+            match id {
+                Some(id) => self.identified(name, id, at),
+                None => {
+                    self.nameless.insert(name, at);
+                }
+            }
+            self.rows.push(Scored {
+                score,
+                popularity,
+                hit: Tally {
+                    name,
+                    id,
+                    cover,
+                    saved: mine,
+                },
+            });
+            return;
+        };
+
+        let row = &mut self.rows[at];
+        row.score = row.score.max(score);
+        row.popularity = row.popularity.max(popularity);
+        row.hit.saved += mine;
+        row.hit.cover = row.hit.cover.or(cover);
+        if let Some(id) = id
+            && row.hit.id.is_none()
+        {
+            row.hit.id = Some(id);
+            let name = row.hit.name;
+            self.nameless.remove(name);
+            self.identified(name, id, at);
+        }
+    }
+
+    /// Files the tally at `at` under the id it now holds.
+    fn identified(&mut self, name: &'a str, id: &'a str, at: usize) {
+        let earliest = self.by_id.entry(id).or_insert(at);
+        *earliest = (*earliest).min(at);
+        if !music::is_local_id(id) {
+            let earliest = self.streaming.entry(name).or_insert(at);
+            *earliest = (*earliest).min(at);
+        }
+    }
 }
 
 /// The artists that fit `query`. The ones the provider's artist search found rank by their whole
@@ -864,87 +1124,66 @@ fn artists(
     albums: &[&[Album]],
     portraits: &HashMap<String, String>,
     query: &Query,
+    folded: &mut Folded,
 ) -> Vec<Scored> {
-    let mut tallies: Vec<(u32, u32, ArtistHit)> = Vec::new();
-
-    let mut record = |artist: &ArtistRef, face: Option<&String>, score, popularity, mine| {
-        let name = &artist.name;
-        let id = artist.id.clone();
-        let cover = face
-            .or_else(|| id.as_ref().and_then(|id| portraits.get(id)))
-            .filter(|url| !url.is_empty())
-            .cloned();
-        match tallies
-            .iter_mut()
-            .find(|(_, _, current)| match (&current.id, &id) {
-                (Some(current), Some(incoming)) => current == incoming,
-                // a local artist keeps apart from a streaming one of the same name
-                (Some(known), None) | (None, Some(known)) => {
-                    !music::is_local_id(known) && current.name == *name
-                }
-                (None, None) => current.name == *name,
-            }) {
-            Some((best, top, current)) => {
-                *best = (*best).max(score);
-                *top = (*top).max(popularity);
-                current.saved += mine;
-                current.id = current.id.take().or(id);
-                current.cover = current.cover.take().or(cover);
-            }
-            None => tallies.push((
-                score,
-                popularity,
-                ArtistHit {
-                    name: name.clone(),
-                    id,
-                    cover,
-                    saved: mine,
-                },
-            )),
-        }
-    };
+    let mut tallies = Tallies::default();
+    let face = |face, id| pictured(face, id, portraits);
 
     let total = catalog.artists.len();
     for (at, found) in catalog.artists.iter().enumerate() {
         let rank = Some(placed(at, total));
-        let Some(score) = favored(named(&found.name, query), rank).max(rank) else {
+        let Some(score) = favored(named(&found.name, query, folded), rank).max(rank) else {
             continue;
         };
-        let artist = ArtistRef {
-            name: found.name.clone(),
-            id: Some(found.id.clone()),
-            channel: false,
-        };
-        record(&artist, found.cover.as_ref(), score, 0, 0);
+        let id = Some(found.id.as_str());
+        let cover = face(found.cover.as_ref(), id);
+        tallies.record(&found.name, id, cover, score, 0, 0);
     }
     for (track, rank) in sources(library, &catalog.tracks) {
         for artist in track.artist_refs.iter().filter(|artist| !artist.channel) {
-            let Some(score) = favored(named(&artist.name, query), rank).max(inherited(rank)) else {
+            let Some(score) =
+                favored(named(&artist.name, query, folded), rank).max(inherited(rank))
+            else {
                 continue;
             };
+            let id = artist.id.as_deref();
             let mine = usize::from(rank.is_none());
-            record(artist, None, score, track.popularity, mine);
+            tallies.record(
+                &artist.name,
+                id,
+                face(None, id),
+                score,
+                track.popularity,
+                mine,
+            );
         }
     }
     for album in albums.iter().copied().flatten() {
         for artist in album.artist_refs.iter().filter(|artist| !artist.channel) {
-            let Some(score) = favored(named(&artist.name, query), None) else {
+            let Some(score) = favored(named(&artist.name, query, folded), None) else {
                 continue;
             };
-            record(artist, None, score, 0, 0);
+            let id = artist.id.as_deref();
+            tallies.record(&artist.name, id, face(None, id), score, 0, 0);
         }
     }
 
-    capped(
-        tallies
-            .into_iter()
-            .map(|(score, popularity, artist)| Scored {
-                score,
-                popularity,
-                hit: Hit::Artist(artist),
-            })
-            .collect(),
-    )
+    capped(tallies.rows)
+        .into_iter()
+        .map(|scored| scored.map(|tally| tally.hit()))
+        .collect()
+}
+
+/// The picture of an artist credit: the one it came with, else the portrait fetched for its id.
+/// An empty address counts as none.
+fn pictured<'a>(
+    face: Option<&'a String>,
+    id: Option<&str>,
+    portraits: &'a HashMap<String, String>,
+) -> Option<&'a str> {
+    face.or_else(|| id.and_then(|id| portraits.get(id)))
+        .filter(|url| !url.is_empty())
+        .map(String::as_str)
 }
 
 fn sources<'a>(
@@ -985,19 +1224,32 @@ fn favored(score: Option<u32>, rank: Option<u32>) -> Option<u32> {
     }
 }
 
-fn order(scored: &mut [Scored]) {
-    scored.sort_by(|left, right| {
-        right
-            .score
-            .cmp(&left.score)
-            .then(right.popularity.cmp(&left.popularity))
-    });
+/// Orders by score, then popularity, best first. Ties keep the order they came in.
+fn order<T>(scored: &mut [Scored<T>]) {
+    scored.sort_by(ahead);
 }
 
-fn capped(mut scored: Vec<Scored>) -> Vec<Scored> {
-    order(&mut scored);
-    scored.truncate(LIMIT);
-    scored
+/// Puts the higher score first, and the more popular of two equal scores.
+fn ahead<T>(left: &Scored<T>, right: &Scored<T>) -> std::cmp::Ordering {
+    right
+        .score
+        .cmp(&left.score)
+        .then(right.popularity.cmp(&left.popularity))
+}
+
+/// The best `LIMIT` of `scored` in `order`. It picks them out before sorting, so a query that
+/// fits most of the library does not sort all of it.
+fn capped<T>(scored: Vec<Scored<T>>) -> Vec<Scored<T>> {
+    let mut placed: Vec<(usize, Scored<T>)> = scored.into_iter().enumerate().collect();
+    let first = |(left_at, left): &(usize, Scored<T>), (right_at, right): &(usize, Scored<T>)| {
+        ahead(left, right).then(left_at.cmp(right_at))
+    };
+    if placed.len() > LIMIT {
+        placed.select_nth_unstable_by(LIMIT - 1, first);
+        placed.truncate(LIMIT);
+    }
+    placed.sort_unstable_by(first);
+    placed.into_iter().map(|(_, scored)| scored).collect()
 }
 
 /// The rows a search part answered with, or the rows it showed before when the request
@@ -1013,6 +1265,8 @@ fn salvaged<T>(found: Result<Vec<T>>, kept: Vec<T>, trouble: &mut Vec<String>) -
     }
 }
 
+/// Whether the library holds `track`. Only the provider's few answers are checked, so a scan
+/// costs less than hashing every id the library holds.
 fn kept(library: &[&[Track]], track: &Track) -> bool {
     track.id.as_ref().is_some_and(|id| {
         library
@@ -1023,29 +1277,39 @@ fn kept(library: &[&[Track]], track: &Track) -> bool {
     })
 }
 
+/// How well a trimmed, lowercased `value` fits `term`. Every closer fit also contains the term,
+/// so a value without it is turned away before the costlier checks.
 fn score(value: &str, term: &str) -> u32 {
-    let value = value.trim().to_lowercase();
+    if !value.contains(term) {
+        return 0;
+    }
     if value == term {
         return EXACT;
     }
     if value.starts_with(term) {
         return PREFIX;
     }
-    if value.split_whitespace().any(|word| word.starts_with(term)) {
-        return WORD;
-    }
-    match value.contains(term) {
-        true => INSIDE,
-        false => 0,
+    match value.split_whitespace().any(|word| word.starts_with(term)) {
+        true => WORD,
+        false => INSIDE,
     }
 }
 
-fn fit(fields: &[(u32, &str)], query: &Query) -> Option<u32> {
+fn fit(fields: &[(u32, &str)], query: &Query, folded: &mut Folded) -> Option<u32> {
     let ceiling = fields.iter().map(|(weight, _)| *weight).max()? * EXACT;
+    // every term has to fit, so a row the first one cannot is turned away before lowercasing
+    if !fields
+        .iter()
+        .any(|(_, value)| may_hold(value, &query.terms[0]))
+    {
+        return None;
+    }
+    let values = folded.fold(fields.iter().map(|(_, value)| *value));
     let best = |term: &str| {
         fields
             .iter()
-            .map(|(weight, value)| weight * score(value, term))
+            .zip(values)
+            .map(|((weight, _), value)| weight * score(value, term))
             .max()
             .unwrap_or(0)
     };
@@ -1056,15 +1320,42 @@ fn fit(fields: &[(u32, &str)], query: &Query) -> Option<u32> {
     })?;
     let mean = spread * 100 / (ceiling * query.terms.len() as u32);
 
-    Some(mean.max(best(&query.whole) * 100 / ceiling).min(100))
+    // a single term is the whole query, so it would score the same again
+    let whole = match query.terms.len() {
+        1 => 0,
+        _ => best(&query.whole) * 100 / ceiling,
+    };
+    Some(mean.max(whole).min(100))
 }
 
-fn named(value: &str, query: &Query) -> Option<u32> {
-    fit(&[(NAME, value)], query)
+/// Whether `value` lowercased could contain the lowercased `term`, told without lowercasing it.
+/// An ASCII term can only lie in the ASCII runs of the value, since outside ASCII only `İ` and the
+/// Kelvin sign lowercase to ASCII letters. A term with other letters never lies in an ASCII value.
+fn may_hold(value: &str, term: &str) -> bool {
+    match (term.is_ascii(), value.is_ascii()) {
+        (true, true) => holds_ascii(value, term),
+        (true, false) => value.contains(['\u{130}', '\u{212A}']) || holds_ascii(value, term),
+        (false, true) => false,
+        (false, false) => true,
+    }
+}
+
+/// Whether `value` contains the ASCII `term`, ignoring ASCII case.
+fn holds_ascii(value: &str, term: &str) -> bool {
+    value
+        .as_bytes()
+        .windows(term.len())
+        .any(|window| window.eq_ignore_ascii_case(term.as_bytes()))
+}
+
+fn named(value: &str, query: &Query, folded: &mut Folded) -> Option<u32> {
+    fit(&[(NAME, value)], query, folded)
 }
 
 #[cfg(test)]
 mod tests {
+    use music::TrackId;
+
     use super::*;
 
     fn rank(library: &[Track], albums: &[Album], catalog: &[Track], asked: &str) -> Vec<Hit> {
@@ -1073,12 +1364,20 @@ mod tests {
             ..Catalog::default()
         };
 
-        super::rank(&[library], &[albums], &[], &catalog, &HashMap::new(), asked)
+        super::rank(
+            &[library],
+            &[albums],
+            &[],
+            &[],
+            &catalog,
+            &HashMap::new(),
+            asked,
+        )
     }
 
     fn track(name: &str, artists: &str, album: &str) -> Track {
         Track {
-            id: Some(format!("{name}:{artists}")),
+            id: Some(TrackId::from(format!("{name}:{artists}"))),
             name: name.to_owned(),
             playable: true,
             artists: artists.to_owned(),
@@ -1245,6 +1544,7 @@ mod tests {
         let portraits = HashMap::from([("artist-one".to_owned(), "https://portrait".to_owned())]);
         let hits = super::rank(
             &[&[portrait]],
+            &[],
             &[],
             &[],
             &Catalog::default(),

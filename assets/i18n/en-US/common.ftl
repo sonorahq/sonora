@@ -67,6 +67,7 @@ nav-songs = Songs
 nav-albums = Albums
 nav-playlists = Playlists
 nav-artists = Artists
+nav-radio = Radio
 nav-local = Local Music
 nav-back = Back
 nav-forward = Forward
@@ -138,6 +139,7 @@ column-album = Album
 column-genre = Genre
 column-date-added = Date added
 column-date-liked = Date liked
+column-random = Random
 column-added-by = Added by
 column-modified = Modified
 column-length = Length
@@ -151,6 +153,9 @@ column-tracks = Tracks
 filter-history = Filter listening history
 history-empty = Tracks you play will appear here.
 history-not-loaded = Listening history could not be loaded.
+filter-stations = Filter radio stations
+stations-empty = Add a station by its stream address, or import a playlist of stations.
+stations-not-loaded = Radio stations could not be loaded.
 history-clear = Clear history
 history-clear-title = Clear listening history
 history-clear-confirm = Every play is removed from this device. This cannot be undone.
@@ -187,7 +192,8 @@ kind-song = Song
 kind-artist = Artist
 kind-album = Album
 kind-playlist = Playlist
-kind-station = Station
+kind-station = Radio station
+kind-provider-station = Station
 
 # song languages
 language-ar = Arabic
@@ -216,6 +222,11 @@ count-tracks =
     { $count ->
         [one] { $count } track
        *[other] { $count } tracks
+    }
+count-stations =
+    { $count ->
+        [one] { $count } station
+       *[other] { $count } stations
     }
 
 # dates

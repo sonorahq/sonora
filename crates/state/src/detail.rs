@@ -4,7 +4,7 @@ use std::sync::Arc;
 use gpui::{App, Context, Entity, EventEmitter, Task};
 use music::{
     Album, AlbumCatalogue, AlbumDetail, ArtistRef, Capabilities, Contributor, Playlist,
-    PlaylistDetail, PlaylistPreview, ReleaseType, SavedArtist, Track,
+    PlaylistDetail, PlaylistPreview, ReleaseType, SavedArtist, Track, TrackId,
 };
 use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
@@ -212,8 +212,7 @@ impl Detail {
             LibraryEvent::TrackDropped { playlist, track }
                 if this.id.as_deref() == Some(playlist.as_str()) =>
             {
-                this.tracks
-                    .retain(|shown| shown.id.as_deref() != Some(track.as_str()));
+                this.tracks.retain(|shown| shown.id.as_ref() != Some(track));
                 cx.notify();
             }
             LibraryEvent::TracksHidden(ids) => {
@@ -433,7 +432,7 @@ impl Detail {
             .tracks
             .iter()
             .map(|track| track.id.clone())
-            .collect::<Option<Vec<String>>>()
+            .collect::<Option<Vec<TrackId>>>()
         else {
             return false;
         };
@@ -447,13 +446,13 @@ impl Detail {
         true
     }
 
-    pub fn remove_from_playlist(&mut self, track_id: String, cx: &mut Context<Self>) {
+    pub fn remove_from_playlist(&mut self, track_id: TrackId, cx: &mut Context<Self>) {
         self.remove_tracks_from_playlist(vec![track_id], cx);
     }
 
     /// Takes every copy of the named tracks out of the playlist on the page. The library is
     /// told about each row the page shows of them, so its count and Undo cover every copy.
-    pub fn remove_tracks_from_playlist(&mut self, track_ids: Vec<String>, cx: &mut Context<Self>) {
+    pub fn remove_tracks_from_playlist(&mut self, track_ids: Vec<TrackId>, cx: &mut Context<Self>) {
         let Some(playlist_id) = self.id.clone() else {
             log::warn!("detail: cannot remove a track without a playlist");
             return;
@@ -470,15 +469,15 @@ impl Detail {
             Toasts::show(Outcome::Info, "toast-playlist-load-before-removing", cx);
             return;
         }
-        let named: HashSet<&str> = track_ids.iter().map(String::as_str).collect();
-        let mut rows: Vec<String> = self
+        let named: HashSet<&TrackId> = track_ids.iter().collect();
+        let mut rows: Vec<TrackId> = self
             .tracks
             .iter()
             .filter_map(|track| track.id.clone())
-            .filter(|id| named.contains(id.as_str()))
+            .filter(|id| named.contains(id))
             .collect();
-        let mut counted: HashSet<String> = rows.iter().cloned().collect();
-        let unseen: Vec<String> = track_ids
+        let mut counted: HashSet<TrackId> = rows.iter().cloned().collect();
+        let unseen: Vec<TrackId> = track_ids
             .iter()
             .filter(|id| counted.insert((*id).clone()))
             .cloned()
@@ -766,7 +765,7 @@ impl Detail {
                     .filter(|track| {
                         !track
                             .id
-                            .as_deref()
+                            .as_ref()
                             .is_some_and(|id| self.library.read(cx).local_track_hidden(id))
                     })
                     .cloned()

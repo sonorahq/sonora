@@ -99,3 +99,7 @@ lyrics-source-local = Lirik dari file lokal
 lyrics-writers = Ditulis oleh { $writers }
 lyrics-via = Melalui { $service }
 lyrics-instrumental-break = Istirahat instrumental
+
+player-previous-station = Stasiun sebelumnya
+player-next-station = Stasiun berikutnya
+play-stop = Hentikan

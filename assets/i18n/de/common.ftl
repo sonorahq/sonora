@@ -137,6 +137,7 @@ column-album = Album
 column-genre = Genre
 column-date-added = Hinzugefügt am
 column-date-liked = Favorisiert am
+column-random = Zufällig
 column-added-by = Hinzugefügt von
 column-modified = Geändert
 column-length = Länge
@@ -186,7 +187,7 @@ kind-song = Song
 kind-artist = Künstler
 kind-album = Album
 kind-playlist = Playlist
-kind-station = Sender
+kind-provider-station = Sender
 
 # song languages
 language-ar = Arabisch

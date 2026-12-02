@@ -17,6 +17,7 @@ use super::albums::{ALBUM_PREFIX, hydrate_saved_albums};
 use crate::{auth::sign_in_error, feeds, wire};
 use music::{
     ArtistRef, Credit, GenreItem, Page, PinTarget, PinTargetKind, SavedCollectionPages, Track,
+    TrackId,
 };
 use spotifyapis::proto::collection::{CollectionItem, DeltaRequest, PageRequest, WriteRequest};
 use spotifyapis::proto::extended_metadata::{
@@ -162,7 +163,7 @@ pub(super) async fn available_tracks(
         project_batch(session, &uris, TRACK_DETAILS, BATCH, true, take_track)
             .await?
             .into_values()
-            .filter_map(|track| Some((track.id.clone()?, track)))
+            .filter_map(|track| Some((track.provider_id()?.to_owned(), track)))
             .collect(),
     )
 }
@@ -350,7 +351,9 @@ pub(super) fn track_from(uri: &str, track: &TrackMessage) -> Track {
     let (artists, artist_refs) = artists_from(&track.artist);
 
     Track {
-        id: uri.strip_prefix(TRACK_PREFIX).map(str::to_owned),
+        id: uri
+            .strip_prefix(TRACK_PREFIX)
+            .map(|id| TrackId::Provider(id.to_owned())),
         playable: !track.file.is_empty() || !track.alternative.is_empty(),
         name: non_empty(track.name.as_deref())
             .unwrap_or(UNKNOWN)

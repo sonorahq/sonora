@@ -5,6 +5,7 @@ use anyhow::Result;
 use super::{auth::sign_in_error, collection, session::Session, wire};
 use music::{
     Album, ArtistRef, CoverSize, Found, Playlist, ReleaseType, SavedArtist, SearchPart, Track,
+    TrackId,
 };
 use spotifyapis::proto::searchview::{AlbumType, Entity, SearchKind};
 
@@ -59,7 +60,7 @@ pub(super) async fn lyric_tracks(session: &Session, term: &str) -> Result<Vec<Tr
             (nanos < 1_000_000_000).then(|| Duration::new(seconds, nanos))
         });
         Some(Track {
-            id: Some(id(&hit.uri, "spotify:track:")?),
+            id: Some(TrackId::Provider(id(&hit.uri, "spotify:track:")?)),
             name: hit.name,
             artists: wire::join_names(
                 track

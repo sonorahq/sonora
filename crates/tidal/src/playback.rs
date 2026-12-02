@@ -18,7 +18,7 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use engine::{self, Fetch, Loudness};
 use music::vault::{Recording, Shelf};
-use music::{Encoding, PlaybackConfig, PlaybackEvents, PlaybackFactory, Player, Quality};
+use music::{Ask, Encoding, PlaybackFactory, Quality, TrackId};
 use reqwest::header::HeaderMap;
 use rodio::Source as _;
 use serde::{Deserialize, Serialize};
@@ -95,6 +95,8 @@ struct Reach {
     /// The init segment's url, then the media segments'.
     urls: Vec<String>,
     codec: String,
+    /// The level the main download was asked for at, which a seek's download is asked for at too.
+    quality: Quality,
     /// The download the last seek past the main one started. It is only replaced once a
     /// decoder over the next one has opened, so the decoder still playing never loses it.
     ahead: Mutex<Option<Ahead>>,
@@ -140,21 +142,12 @@ pub struct Loaded {
     encoding: Option<Encoding>,
 }
 
-/// Starts a playback engine for a signed-in session, which is what a [`music::ProviderSession`]
-/// hands the app.
-pub struct Factory {
-    client: TidalClient,
-    media: reqwest::Client,
-}
-
 /// What the shared engine is given: how to fetch a Tidal track and open a decoder over it.
 struct Tidal {
     client: TidalClient,
     /// The http client the track's bytes come through, which gives up on a stalled request
     /// sooner than the api client does.
     media: reqwest::Client,
-    /// The level every track is asked for at.
-    quality: Quality,
     /// Where played tracks are kept, so playing one again asks Tidal for nothing.
     shelf: Option<Shelf>,
 }
@@ -308,32 +301,22 @@ impl stream::Body for Long {
     }
 }
 
-impl Factory {
-    pub fn new(client: TidalClient) -> Self {
-        let media = ranged::media("tidal", || client.http().clone());
-        Self { client, media }
-    }
-}
-
-impl PlaybackFactory for Factory {
-    fn start(&self, config: PlaybackConfig) -> (Box<dyn Player>, Box<dyn PlaybackEvents>) {
-        engine::start(
-            Tidal {
-                client: self.client.clone(),
-                media: self.media.clone(),
-                quality: config.quality,
-                shelf: config.vault.as_ref().map(|vault| vault.shelf("tidal")),
-            },
-            config,
-        )
-    }
+/// Starts a playback engine for a session, signed in or offline, which is what a
+/// [`music::ProviderSession`] hands the app.
+pub fn factory(client: TidalClient) -> Arc<dyn PlaybackFactory> {
+    let media = ranged::media("tidal", || client.http().clone());
+    engine::factory(move |config| Tidal {
+        client: client.clone(),
+        media: media.clone(),
+        shelf: config.vault.as_ref().map(|vault| vault.shelf("tidal")),
+    })
 }
 
 impl Tidal {
     /// The track from the vault, when it was kept at the level asked for. A segmented track
     /// gets back the timeline it was kept with, so a seek splices exactly as it did then.
-    async fn recall(&self, id: &str) -> Option<Loaded> {
-        let kept = self.shelf.as_ref()?.find(id, self.quality.id()).await?;
+    async fn recall(&self, id: &str, quality: Quality) -> Option<Loaded> {
+        let kept = self.shelf.as_ref()?.find(id, quality.id()).await?;
         let facts = serde_json::from_slice::<Facts>(&kept.facts)
             .inspect_err(|error| {
                 log::warn!("playback: the kept facts of {id} do not read: {error}")
@@ -371,18 +354,19 @@ impl Tidal {
         })
     }
 
-    /// Wraps `source` so the track is kept once all of it has arrived, when keeping is on.
-    /// `facts` runs then and answers `None` when the download cannot have been whole.
+    /// Wraps `source` so the track is kept at `quality` once all of it has arrived, when keeping
+    /// is on. `facts` runs then and answers `None` when the download cannot have been whole.
     fn record<S: stream::Source>(
         &self,
         id: &str,
+        quality: Quality,
         source: S,
         facts: impl FnOnce() -> Option<Facts> + Send + 'static,
     ) -> Recording<S> {
         match &self.shelf {
             Some(shelf) => shelf.keep(
                 id,
-                self.quality.id(),
+                quality.id(),
                 move || facts().and_then(|facts| serde_json::to_vec(&facts).ok()),
                 source,
             ),
@@ -390,30 +374,36 @@ impl Tidal {
         }
     }
 
-    /// What a download of `id` needs to ask Tidal for fresh urls in `codec`.
-    fn renewal(&self, id: &str, codec: &str) -> Renewal {
+    /// What a download of `id` at `quality` needs to ask Tidal for fresh urls in `codec`.
+    fn renewal(&self, id: &str, codec: &str, quality: Quality) -> Renewal {
         Renewal {
             client: self.client.clone(),
             id: id.to_owned(),
             codec: codec.to_owned(),
-            quality: self.quality,
+            quality,
             left: RENEWALS,
         }
     }
 
-    /// Starts the download a manifest describes and waits for the preroll. `facts` is what
-    /// Tidal said about the track, kept beside it if it is kept. The track comes back without
-    /// its length or loudness, which the caller has.
-    async fn arrive(&self, id: &str, manifest: Manifest, facts: Facts) -> Result<Loaded> {
+    /// Starts the download a manifest at `quality` describes and waits for the preroll. `facts`
+    /// is what Tidal said about the track, kept beside it if it is kept. The track comes back
+    /// without its length or loudness, which the caller has.
+    async fn arrive(
+        &self,
+        id: &str,
+        quality: Quality,
+        manifest: Manifest,
+        facts: Facts,
+    ) -> Result<Loaded> {
         let codec = manifest.codec().to_owned();
-        let renewal = self.renewal(id, &codec);
+        let renewal = self.renewal(id, &codec, quality);
         let (stream, timeline, reach, file) = match manifest {
             Manifest::File { url, .. } => {
                 let renewal = Arc::new(renewal);
                 let address = Address::new("tidal", self.media.clone(), url.clone());
                 let file = Resuming::open(address.renewed(renewal.clone())).await?;
                 let total = file.total();
-                let file = self.record(id, file, move || Some(facts));
+                let file = self.record(id, quality, file, move || Some(facts));
                 let media = self.media.clone();
                 let reach = codec.eq_ignore_ascii_case("flac").then(|| {
                     Arc::new(ranged::Reach::new("tidal", id, move |_| {
@@ -446,7 +436,7 @@ impl Tidal {
                 // The parts also end when nothing holds the timeline any more, so a track is
                 // only whole when every part has a place in it.
                 let held = Arc::downgrade(&timeline);
-                let parts = self.record(id, parts, move || {
+                let parts = self.record(id, quality, parts, move || {
                     let timeline = held.upgrade()?;
                     let timeline = lock(&timeline);
                     (timeline.offsets.len() == timeline.starts.len() + 1).then(|| Facts {
@@ -463,6 +453,7 @@ impl Tidal {
                     runtime: tokio::runtime::Handle::current(),
                     urls,
                     codec,
+                    quality,
                     ahead: Mutex::new(None),
                 });
                 let stream = Stream::pulling(parts, None, Long);
@@ -551,7 +542,7 @@ impl Tidal {
             next: 0,
             sent: 0,
             timeline: Arc::downgrade(&timeline),
-            renewal: self.renewal(id, &reach.codec),
+            renewal: self.renewal(id, &reach.codec, reach.quality),
         };
         let stream = {
             let _entered = reach.runtime.enter();
@@ -624,11 +615,12 @@ impl Fetch for Tidal {
 
     /// Asks for the chosen quality, or the best below it the account may play, and starts the
     /// download, waiting only for the preroll, and for that no longer than `PRIMING`.
-    async fn load(&self, id: &str) -> Result<Loaded> {
-        if let Some(loaded) = self.recall(id).await {
+    async fn load(&self, track: &TrackId, ask: Ask) -> Result<Loaded> {
+        let id = track.require_provider()?;
+        if let Some(loaded) = self.recall(id, ask.quality).await {
             return Ok(loaded);
         }
-        let playback = self.client.playback(id, self.quality).await?;
+        let playback = self.client.playback(id, ask.quality).await?;
         log::info!(
             "tidal: {id} streams as {} {}",
             playback.quality,
@@ -644,7 +636,7 @@ impl Fetch for Tidal {
             starts_ns: Vec::new(),
             offsets: Vec::new(),
         };
-        let arriving = self.arrive(id, playback.manifest, facts);
+        let arriving = self.arrive(id, ask.quality, playback.manifest, facts);
         let loaded = tokio::time::timeout(PRIMING, arriving)
             .await
             .context("the tidal track did not start arriving in time")??;
@@ -698,8 +690,8 @@ impl Fetch for Tidal {
         true
     }
 
-    fn open(&self, id: &str, loaded: &Loaded, at: Duration) -> Option<Decoded> {
-        self.open_near(id, loaded, at).map(|(source, _)| source)
+    fn open(&self, track: &TrackId, loaded: &Loaded, at: Duration) -> Option<Decoded> {
+        self.open_near(track, loaded, at).map(|(source, _)| source)
     }
 
     /// Builds a decoder placed at `at`. Only the header is read here, and a position past the
@@ -710,7 +702,13 @@ impl Fetch for Tidal {
     /// segment that covers it, trimming what comes before the position off the front. A file
     /// that has all arrived is opened seekable and moved. `None` when the position cannot be
     /// reached, which leaves a seek where it was rather than starting the track again.
-    fn open_near(&self, id: &str, loaded: &Loaded, at: Duration) -> Option<(Decoded, Duration)> {
+    fn open_near(
+        &self,
+        track: &TrackId,
+        loaded: &Loaded,
+        at: Duration,
+    ) -> Option<(Decoded, Duration)> {
+        let id = track.provider()?;
         let (source, start) = match &loaded.timeline {
             Some(timeline) => self.open_segments(id, loaded, timeline, at),
             None => self.open_file(id, loaded, at),

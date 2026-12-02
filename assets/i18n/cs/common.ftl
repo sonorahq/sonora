@@ -139,6 +139,7 @@ column-album = Album
 column-genre = Žánr
 column-date-added = Datum přidání
 column-date-liked = Datum označení
+column-random = Náhodně
 column-added-by = Přidal
 column-modified = Změněno
 column-length = Délka
