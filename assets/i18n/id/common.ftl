@@ -252,6 +252,5 @@ stations-not-loaded = Stasiun radio tidak dapat dimuat.
 kind-station = Stasiun radio
 count-stations =
     { $count ->
-        [one] { $count } stasiun
        *[other] { $count } stasiun
     }

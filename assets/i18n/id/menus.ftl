@@ -137,7 +137,7 @@ confirm-open-website-title = Buka situs web?
 confirm-open-website = { $url } akan dibuka di browser Anda.
 confirm-continue = Lanjutkan
 
-menu-playlist-from-folder = Daftar putar dari folder…
+menu-playlist-from-folder = Playlist dari folder…
 station-create = Stasiun baru
 station-create-title = Stasiun radio baru
 station-edit-title = Edit stasiun radio

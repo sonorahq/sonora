@@ -607,7 +607,6 @@ settings-update-metadata = Perbarui metadata
 settings-update-metadata-tooltip = Hanya memperbarui lagu yang Tanggal Diubah-nya telah berubah
 settings-rescan-tooltip = Pindai ulang koleksi secara penuh
 settings-team-others = { $count ->
-    [one] dan { $count } kontributor lainnya
    *[other] dan { $count } kontributor lainnya
 }
 settings-radio-stations = Stasiun radio

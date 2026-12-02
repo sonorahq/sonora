@@ -171,6 +171,7 @@ toast-downloads-cancelled = { $count ->
 toast-settings-broken = Perbaiki baris { $name } di settings.json untuk menyimpan perubahan
 toast-tray-unavailable = Tidak ada baki sistem untuk menampilkan ikon
 toast-link-copied = Tautan disalin
+toast-share-failed = Server tidak dapat membuat tautan berbagi
 toast-lyrics-copied = Lirik disalin
 toast-link-sign-in = Masuk ke { $name } untuk membuka tautan ini
 toast-keybind-taken = { $name } tidak lagi memiliki pintasan itu
@@ -229,8 +230,7 @@ toast-playlist-folder-unscanned = { $name } bukan salah satu folder musik Anda
 toast-station-not-saved = Stasiun radio tidak dapat disimpan
 toast-station-not-removed = Stasiun radio tidak dapat dihapus
 toast-stations-imported = { $count ->
-    [one] Mengimpor satu stasiun radio
-   *[other] Mengimpor { $count } stasiun radio
+   *[other] Berhasil mengimpor { $count } stasiun radio
 }
 toast-stations-none-found = Tidak ada stasiun radio yang ditemukan di file ini
 toast-stations-not-imported = Stasiun radio tidak dapat diimpor
