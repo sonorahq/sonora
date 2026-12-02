@@ -1,0 +1,444 @@
+//! api-v2's JSON turned into the app's models.
+//!
+//! Every read is tolerant: a field api-v2 leaves out or sets to `null` falls back to the
+//! model's default rather than failing the whole row.
+
+use std::time::Duration;
+
+use music::{
+    Album, ArtistProfile, ArtistRef, Genre, GenreItem, Playlist, ReleaseDate, ReleaseType,
+    SavedArtist, Track, TrackId, UserDetail, UserProfile, calendar,
+};
+use serde_json::Value;
+
+/// What the urn of a playlist SoundCloud makes itself starts with: its stations, the mixes it
+/// makes for the listener and its genre charts. Such a playlist keeps its urn as its id.
+pub(crate) const SYSTEM: &str = "soundcloud:system-playlists:";
+
+/// The size lists and cards show a picture at.
+pub(crate) const LISTED: &str = "t500x500";
+
+/// The size of a header picture, the biggest sndcdn makes from every upload.
+pub(crate) const LARGE: &str = "t1080x1080";
+
+/// The size of the upload itself, which keeps its own file type.
+pub(crate) const ORIGINAL: &str = "original";
+
+/// The size of an artist's banner, the wide picture across the top of their profile.
+const BANNER: &str = "t2480x520";
+
+/// The sizes sndcdn names a picture by at the end of its file name, as in
+/// `artworks-…-large.jpg`. Any of them can be swapped for another.
+const SIZES: &[&str] = &[
+    "mini",
+    "tiny",
+    "small",
+    "badge",
+    "t67x67",
+    "large",
+    "t120x120",
+    "t200x200",
+    "t300x300",
+    "crop",
+    "t500x500",
+    "t1080x1080",
+    "t1240x260",
+    "t2480x520",
+    "original",
+];
+
+/// What the picture of an account that never set one is called. It reads as no picture, so
+/// the app shows initials instead.
+const NO_AVATAR: &str = "default_avatar";
+
+/// The signed-in account, from `/me`.
+pub(crate) fn profile(me: &Value) -> UserProfile {
+    let id = me
+        .get("id")
+        .and_then(Value::as_u64)
+        .map(|it| it.to_string())
+        .unwrap_or_default();
+    let name = text(me, "full_name")
+        .filter(|it| !it.trim().is_empty())
+        .or_else(|| text(me, "username"))
+        .unwrap_or_default()
+        .to_owned();
+    UserProfile {
+        id,
+        display_name: name,
+        avatar: text(me, "avatar_url").map(str::to_owned),
+    }
+}
+
+/// A string field, when present.
+pub(crate) fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+    value.get(key)?.as_str()
+}
+
+/// A numeric id as text, written as a number or as a string of digits.
+pub(crate) fn id(value: &Value) -> Option<String> {
+    match value {
+        Value::Number(number) => number.as_u64().map(|it| it.to_string()),
+        Value::String(text) if is_number(text) => Some(text.clone()),
+        _ => None,
+    }
+}
+
+/// Whether `text` is a numeric id.
+pub(crate) fn is_number(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+/// The rows of an answer: a listing's `collection`, or the bare array a batch answers with.
+pub(crate) fn rows(answer: &Value) -> &[Value] {
+    answer
+        .get("collection")
+        .unwrap_or(answer)
+        .as_array()
+        .map_or(&[], Vec::as_slice)
+}
+
+/// Whether a playlist lists this track by no more than its id, as it does every track past its
+/// first few. The rest has to come from a batch read of the ids.
+pub(crate) fn stub(track: &Value) -> bool {
+    track.get("title").is_none()
+}
+
+/// A track, or `None` for a [`stub`].
+pub(crate) fn track(value: &Value) -> Option<Track> {
+    if stub(value) {
+        return None;
+    }
+    let id = id(&value["id"])?;
+    let user = &value["user"];
+    let uploader = text(user, "username").unwrap_or_default();
+    let publisher = &value["publisher_metadata"];
+    let released = shown(value, "release_date").or_else(|| shown(value, "display_date"));
+    Some(Track {
+        id: Some(TrackId::Provider(id)),
+        name: text(value, "title").unwrap_or_default().to_owned(),
+        playable: playable(value),
+        artists: shown(publisher, "artist").unwrap_or(uploader).to_owned(),
+        artist_refs: credit(user).into_iter().collect(),
+        album: shown(publisher, "album_title")
+            .unwrap_or_default()
+            .to_owned(),
+        cover: artwork(value, LISTED).or_else(|| avatar(user, LISTED)),
+        duration: millis(value, "full_duration")
+            .or_else(|| millis(value, "duration"))
+            .unwrap_or_default(),
+        release_date: released.and_then(ReleaseDate::parse),
+        playcount: value["playback_count"].as_u64(),
+        explicit: publisher["explicit"].as_bool().unwrap_or(false),
+        isrc: shown(publisher, "isrc").map(str::to_owned),
+        genres: shown(value, "genre")
+            .map(|genre| vec![genre.to_owned()])
+            .unwrap_or_default(),
+        tags: tags(text(value, "tag_list").unwrap_or_default()),
+        ..Track::default()
+    })
+}
+
+/// Whether the account hears the whole track. api-v2 answers each account with its own
+/// `policy`: `BLOCK` where the track cannot play, and `SNIP` where only a 30 second preview
+/// does, as for a Go+ track on an account without Go+.
+pub(crate) fn playable(track: &Value) -> bool {
+    !matches!(text(track, "policy"), Some("BLOCK" | "SNIP"))
+        && track["streamable"].as_bool() != Some(false)
+}
+
+/// A track a listing wraps with the moment it entered the listing, as the likes do.
+pub(crate) fn liked(item: &Value) -> Option<Track> {
+    let mut track = track(&item["track"])?;
+    track.added_at = text(item, "created_at").and_then(calendar::seconds);
+    Some(track)
+}
+
+/// Every track of a page of likes, newest first.
+pub(crate) fn liked_tracks(page: &Value) -> Vec<Track> {
+    rows(page).iter().filter_map(liked).collect()
+}
+
+/// A play of the play history, with the moment it was played as when it was added, which is
+/// how the app's history reads a play.
+pub(crate) fn played(item: &Value) -> Option<Track> {
+    let mut track = track(&item["track"])?;
+    track.added_at = item["played_at"].as_i64().map(|at| at / 1000);
+    Some(track)
+}
+
+/// A playlist the listener can open, SoundCloud's own included. `me` is the signed-in user's
+/// id, which tells the listener's own playlists apart. An album reads as a playlist too.
+pub(crate) fn playlist(value: &Value, me: &str) -> Option<Playlist> {
+    if system(value) {
+        return system_playlist(value);
+    }
+    let user = &value["user"];
+    let owner_id = id(&user["id"])
+        .or_else(|| id(&value["user_id"]))
+        .unwrap_or_default();
+    let public = match text(value, "sharing") {
+        Some(sharing) => sharing == "public",
+        None => value["public"].as_bool().unwrap_or(true),
+    };
+    Some(Playlist {
+        id: id(&value["id"])?,
+        name: text(value, "title").unwrap_or_default().to_owned(),
+        owner: text(user, "username").unwrap_or_default().to_owned(),
+        owned: !owner_id.is_empty() && owner_id == me,
+        owner_id,
+        public,
+        cover: set_cover(value, LISTED),
+        track_count: count(value),
+        modified_at: text(value, "last_modified").and_then(calendar::seconds),
+        ..Playlist::default()
+    })
+}
+
+/// A playlist SoundCloud makes itself, such as a station, a mix or a genre chart. It picks its
+/// own tracks, so nobody adds or moves any.
+pub(crate) fn system_playlist(value: &Value) -> Option<Playlist> {
+    let urn = text(value, "urn")
+        .or_else(|| text(value, "id"))
+        .filter(|urn| urn.starts_with(SYSTEM))?;
+    let maker = &value["user"];
+    let title = shown(value, "title");
+    let short = shown(value, "short_title");
+    // "Related tracks: Bleed" reads as "Bleed" over "Related tracks", and a station as its
+    // artist over "Artist station", the way SoundCloud's own cards put them
+    let kind = title
+        .zip(short)
+        .and_then(|(title, short)| title.strip_suffix(short))
+        .map(|prefix| prefix.trim_end_matches([':', ' ', '-']).trim())
+        .filter(|prefix| !prefix.is_empty())
+        .or_else(|| shown(value, "short_description"));
+    Some(Playlist {
+        id: urn.to_owned(),
+        name: short.or(title).unwrap_or_default().to_owned(),
+        owner: kind
+            .or_else(|| text(maker, "username"))
+            .unwrap_or_default()
+            .to_owned(),
+        owner_id: id(&maker["id"]).unwrap_or_default(),
+        public: value["is_public"].as_bool().unwrap_or(true),
+        cover: artwork(value, LISTED).or_else(|| {
+            text(value, "calculated_artwork_url")
+                .map(|url| sized(url, LISTED).unwrap_or_else(|| url.to_owned()))
+        }),
+        track_count: count(value),
+        modified_at: text(value, "last_updated").and_then(calendar::seconds),
+        read_only: true,
+        ..Playlist::default()
+    })
+}
+
+/// Whether a playlist row is one SoundCloud makes itself.
+pub(crate) fn system(value: &Value) -> bool {
+    text(value, "kind") == Some("system-playlist")
+        || text(value, "urn").is_some_and(|urn| urn.starts_with(SYSTEM))
+}
+
+/// Whether a playlist row is a release rather than a playlist.
+pub(crate) fn is_album(value: &Value) -> bool {
+    value["is_album"].as_bool().unwrap_or(false)
+}
+
+/// A release: on SoundCloud an album, an EP, a single or a compilation is a playlist that says
+/// which it is.
+pub(crate) fn album(value: &Value) -> Option<Album> {
+    let user = &value["user"];
+    let released = shown(value, "release_date")
+        .or_else(|| shown(value, "published_at"))
+        .or_else(|| shown(value, "display_date"))
+        .and_then(ReleaseDate::parse);
+    let release_type = match text(value, "set_type") {
+        Some("ep") => ReleaseType::Ep,
+        Some("single") => ReleaseType::Single,
+        Some("compilation") => ReleaseType::Compilation,
+        _ => ReleaseType::Album,
+    };
+    Some(Album {
+        id: id(&value["id"])?,
+        name: text(value, "title").unwrap_or_default().to_owned(),
+        artists: text(user, "username").unwrap_or_default().to_owned(),
+        artist_refs: credit(user).into_iter().collect(),
+        cover: set_cover(value, LISTED).or_else(|| avatar(user, LISTED)),
+        cover_large: set_cover(value, LARGE).or_else(|| avatar(user, LARGE)),
+        release_type,
+        year: released.map_or(0, |date| date.year() as i32),
+        track_count: count(value),
+        release_date: released,
+        label: shown(value, "label_name").unwrap_or_default().to_owned(),
+        ..Album::default()
+    })
+}
+
+/// An artist the listener follows or found: on SoundCloud any user.
+pub(crate) fn saved_artist(user: &Value) -> Option<SavedArtist> {
+    Some(SavedArtist {
+        id: id(&user["id"])?,
+        name: text(user, "username").unwrap_or_default().to_owned(),
+        cover: avatar(user, LISTED),
+        added_at: None,
+    })
+}
+
+/// The header of a user's artist page.
+pub(crate) fn artist_profile(user: &Value) -> ArtistProfile {
+    ArtistProfile {
+        name: text(user, "username").unwrap_or_default().to_owned(),
+        cover_large: avatar(user, LARGE),
+        biography: shown(user, "description").map(str::to_owned),
+    }
+}
+
+/// The wide picture a user put across the top of their profile.
+pub(crate) fn banner(user: &Value) -> Option<String> {
+    let visual = user["visuals"]["visuals"].as_array()?.first()?;
+    let url = text(visual, "visual_url")?;
+    Some(sized(url, BANNER).unwrap_or_else(|| url.to_owned()))
+}
+
+/// A user's own page, with the playlists they made.
+pub(crate) fn user(user: &Value, playlists: Vec<Playlist>) -> Option<UserDetail> {
+    Some(UserDetail {
+        id: id(&user["id"])?,
+        name: text(user, "username").unwrap_or_default().to_owned(),
+        avatar: avatar(user, LISTED),
+        followers: user["followers_count"].as_u64(),
+        following: user["followings_count"].as_u64(),
+        playlists,
+    })
+}
+
+/// A genre chart as a genre to browse. It keeps its urn as its id.
+pub(crate) fn genre(value: &Value) -> Option<Genre> {
+    let chart = system_playlist(value)?;
+    Some(Genre {
+        id: chart.id,
+        name: chart.name,
+        cover: chart.cover,
+    })
+}
+
+/// One card of a home shelf, whatever it holds.
+pub(crate) fn genre_item(value: &Value, me: &str) -> Option<GenreItem> {
+    match text(value, "kind")? {
+        "track" => track(value).map(GenreItem::Track),
+        "user" => saved_artist(value).map(GenreItem::Artist),
+        "system-playlist" => system_playlist(value).map(GenreItem::Playlist),
+        "playlist" if is_album(value) => album(value).map(GenreItem::Album),
+        "playlist" => playlist(value, me).map(GenreItem::Playlist),
+        _ => None,
+    }
+}
+
+/// A playlist of the listener's library listing (`me/library/all`) that someone else made:
+/// a liked playlist, or a liked mix or station of SoundCloud's own. Albums and the listener's
+/// own playlists are read elsewhere.
+pub(crate) fn liked_playlist(item: &Value, me: &str) -> Option<Playlist> {
+    match text(item, "type")? {
+        "playlist-like" if !is_album(&item["playlist"]) => playlist(&item["playlist"], me),
+        "system-playlist-like" => system_playlist(&item["system_playlist"]),
+        _ => None,
+    }
+}
+
+/// A release of the listener's library listing, liked or their own, with when it got there.
+pub(crate) fn library_album(item: &Value) -> Option<Album> {
+    let release = &item["playlist"];
+    if !matches!(text(item, "type")?, "playlist" | "playlist-like") || !is_album(release) {
+        return None;
+    }
+    let mut album = album(release)?;
+    album.added_at = text(item, "created_at").and_then(calendar::seconds);
+    Some(album)
+}
+
+/// `url` with its size swapped for `size`. sndcdn serves every picture at a fixed set of
+/// sizes, named at the end of the file name, as in `artworks-…-large.jpg`. `None` for a url of
+/// any other shape, such as the covers SoundCloud draws for its own mixes.
+pub(crate) fn sized(url: &str, size: &str) -> Option<String> {
+    let (head, file) = url.rsplit_once('/')?;
+    let host = head.strip_prefix("https://")?;
+    if !host.starts_with('i') || !host.ends_with(".sndcdn.com") || host.contains('/') {
+        return None;
+    }
+    let (stem, rest) = file.rsplit_once('-')?;
+    let (token, extension) = rest.split_once('.')?;
+    SIZES
+        .contains(&token)
+        .then(|| format!("{head}/{stem}-{size}.{extension}"))
+}
+
+/// The tags of a `tag_list`, where tags are separated by spaces and a tag of several words is
+/// quoted. Machine tags such as `soundcloud:source=web-record` are left out.
+pub(crate) fn tags(list: &str) -> Vec<String> {
+    let mut tags: Vec<String> = Vec::new();
+    let mut rest = list.trim();
+    while !rest.is_empty() {
+        let (tag, after) = match rest.strip_prefix('"') {
+            Some(quoted) => quoted.split_once('"').unwrap_or((quoted, "")),
+            None => rest.split_once(char::is_whitespace).unwrap_or((rest, "")),
+        };
+        let tag = tag.trim();
+        let machine = tag.contains(':') && tag.contains('=');
+        if !tag.is_empty() && !machine && !tags.iter().any(|kept| kept.eq_ignore_ascii_case(tag)) {
+            tags.push(tag.to_owned());
+        }
+        rest = after.trim_start();
+    }
+    tags
+}
+
+/// A picture field at `size`, kept as it is when its url names no size.
+pub(crate) fn artwork(value: &Value, size: &str) -> Option<String> {
+    let url = shown(value, "artwork_url")?;
+    Some(sized(url, size).unwrap_or_else(|| url.to_owned()))
+}
+
+/// A user's picture at `size`, unless they never set one.
+fn avatar(user: &Value, size: &str) -> Option<String> {
+    let url = shown(user, "avatar_url").filter(|url| !url.contains(NO_AVATAR))?;
+    Some(sized(url, size).unwrap_or_else(|| url.to_owned()))
+}
+
+/// The cover of a set, which falls back to the first of its tracks it lists in full, the way
+/// the web player shows a set without artwork of its own. A listing that carries no tracks
+/// leaves the cover to the tracks a later read fills in.
+fn set_cover(value: &Value, size: &str) -> Option<String> {
+    artwork(value, size).or_else(|| {
+        rows(&value["tracks"])
+            .iter()
+            .find_map(|track| artwork(track, size))
+    })
+}
+
+/// How many tracks a set holds, counted from its rows when it does not say.
+fn count(value: &Value) -> u32 {
+    value["track_count"]
+        .as_u64()
+        .unwrap_or_else(|| rows(&value["tracks"]).len() as u64)
+        .try_into()
+        .unwrap_or(u32::MAX)
+}
+
+/// A length in milliseconds.
+fn millis(value: &Value, key: &str) -> Option<Duration> {
+    value[key].as_u64().map(Duration::from_millis)
+}
+
+/// A string field worth showing: present and not blank.
+fn shown<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+    text(value, key).map(str::trim).filter(|it| !it.is_empty())
+}
+
+/// The user who uploaded something, credited by their profile, which is what the app opens as
+/// their artist page.
+fn credit(user: &Value) -> Option<ArtistRef> {
+    Some(ArtistRef {
+        name: text(user, "username").unwrap_or_default().to_owned(),
+        id: Some(id(&user["id"])?),
+        channel: false,
+    })
+}

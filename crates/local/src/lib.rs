@@ -113,6 +113,7 @@ impl LocalProvider {
                 pins: false,
                 transcode: false,
                 playlist_covers: true,
+                fixed_covers: false,
                 smart_playlists: false,
                 radio_stations: false,
                 playlist_order: true,

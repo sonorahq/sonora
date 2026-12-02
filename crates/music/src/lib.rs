@@ -4,11 +4,14 @@
 //! one, so `state` and `views` depend on the contract and never on a provider.
 
 pub mod calendar;
+pub mod cenc;
+pub mod challenge;
 pub mod connect;
 pub mod cover;
 pub mod credentials;
 pub mod drm;
 pub mod escape;
+pub mod hls;
 pub mod link;
 mod models;
 pub mod order;
@@ -1242,6 +1245,9 @@ pub struct Capabilities {
     /// The listener can give an owned playlist a cover of their own through
     /// `set_playlist_cover`, and take it off again.
     pub playlist_covers: bool,
+    /// A playlist's own cover can be replaced but never taken off, so the editor offers no way
+    /// to remove it.
+    pub fixed_covers: bool,
     /// The listener can create a smart playlist and change an owned one's rules, through
     /// `create_smart_playlist` and `update_smart_playlist`. Off, the rule editor stays
     /// hidden rather than saving nowhere.
@@ -1298,6 +1304,7 @@ impl Capabilities {
         pins: false,
         transcode: false,
         playlist_covers: false,
+        fixed_covers: false,
         smart_playlists: false,
         radio_stations: false,
         playlist_order: false,
@@ -1322,6 +1329,7 @@ impl Capabilities {
         pins: false,
         transcode: false,
         playlist_covers: false,
+        fixed_covers: false,
         smart_playlists: false,
         radio_stations: false,
         playlist_order: false,

@@ -18,7 +18,7 @@ crates/
   sound/      the real-time sound path: decoders, progressive download, equalizer, analysers,
               paced output queue, output devices (no models, no GPUI)
   engine/     the one playback engine every provider plays through, Spotify included
-  spotify/ youtube/ apple/ tidal/ deezer/ subsonic/ jellyfin/ plex/ local/
+  spotify/ youtube/ apple/ tidal/ deezer/ soundcloud/ subsonic/ jellyfin/ plex/ local/
               one crate per provider
   spotifyapis/
               Spotify's own protocol: OAuth, access point, spclient, dealer websocket and protobufs

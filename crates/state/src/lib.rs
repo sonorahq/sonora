@@ -1,5 +1,6 @@
 mod artist;
 mod catalog;
+mod challenge;
 mod contributors;
 mod control;
 mod cover;
@@ -295,6 +296,9 @@ pub struct Sonora {
     /// The window that mints YouTube's proof-of-origin token. Nothing reads it; it is held so
     /// that it keeps ticking.
     pub potoken: Entity<potoken::PoToken>,
+    /// The window where the listener passes a provider's anti-bot check. Nothing reads it; it is
+    /// held so that it keeps watching.
+    pub challenges: Entity<challenge::Challenges>,
     pub queue: Entity<Queue>,
     /// The internet radio stations of the Radio page.
     pub radio_stations: Entity<RadioStations>,
@@ -443,6 +447,7 @@ pub fn init(
     let usage = cx.new(|cx| Usage::new(session.clone(), database, io.clone(), cx));
     let pins = cx.new(|cx| Pins::new(settings.clone(), library.clone(), session.clone(), cx));
     let potoken = potoken::attach(cx);
+    let challenges = challenge::attach(cx);
     let signal = cx.new(|cx| Signal::new(playback.clone(), outputs.clone(), equalizer.clone(), cx));
     let wake = cx.new(|cx| Wake::new(settings.clone(), playback.clone(), io.clone(), cx));
     let devices = cx.new(|cx| {
@@ -509,6 +514,7 @@ pub fn init(
         pins,
         playback,
         potoken,
+        challenges,
         queue,
         radio_stations,
         releases,

@@ -47,6 +47,21 @@ const APPLE: Guide = Guide {
     note: "login-cookie-apple-note",
 };
 
+/// SoundCloud's session renews itself only from the whole header: the access token alone lasts
+/// a day, and the cookie that renews it is `HttpOnly`, so the storage view hides it.
+const SOUNDCLOUD: Guide = Guide {
+    url: "https://soundcloud.com",
+    title: "login-cookie-header-title",
+    hint: "login-cookie-hint",
+    steps: [
+        "login-cookie-named-step-1",
+        "login-cookie-step-2",
+        "login-cookie-apple-step-3",
+        "login-cookie-step-4",
+    ],
+    note: "login-cookie-apple-note",
+};
+
 const DEEZER: Guide = Guide {
     url: "https://www.deezer.com",
     title: "login-cookie-named-title",
@@ -66,6 +81,7 @@ fn guide(slug: &str) -> &'static Guide {
     match slug {
         "apple" => &APPLE,
         "deezer" => &DEEZER,
+        "soundcloud" => &SOUNDCLOUD,
         _ => &YOUTUBE,
     }
 }
@@ -76,6 +92,7 @@ fn named(slug: &str) -> Option<(&'static str, &'static str)> {
     match slug {
         "deezer" => Some(("www.deezer.com", "arl")),
         "apple" => Some(("music.apple.com", "media-user-token")),
+        "soundcloud" => Some(("soundcloud.com", "oauth_token")),
         _ => None,
     }
 }

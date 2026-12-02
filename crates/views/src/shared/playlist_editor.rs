@@ -286,12 +286,12 @@ impl PlaylistEditor {
 
     fn details(&self, playlist: &Playlist, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *cx.theme();
-        let covers = Sonora::global(cx)
+        let capabilities = Sonora::global(cx)
             .session
             .read(cx)
-            .capabilities_of(Shelf::of(&playlist.id))
-            .playlist_covers;
-        let removable = self.cover != CoverEdit::Remove;
+            .capabilities_of(Shelf::of(&playlist.id));
+        let covers = capabilities.playlist_covers;
+        let removable = self.cover != CoverEdit::Remove && !capabilities.fixed_covers;
         div()
             .flex()
             .gap(theme.metrics.pad)

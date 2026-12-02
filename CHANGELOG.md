@@ -9,6 +9,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Sign in to SoundCloud to play your likes, playlists, albums and followed artists, search the catalog, and like, follow and edit playlists from Sonora.
 - See new releases from artists you follow on Spotify and Apple Music, with release type filters and six months of history at a time.
 - On Navidrome, Copy link on a song, album, artist or playlist copies a public share link, the same one each time until it expires, unless the server has sharing turned off.
 - Sort songs, albums and artists in random order from the Sort menu, and refresh the page to shuffle them again.
