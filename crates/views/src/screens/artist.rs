@@ -1354,6 +1354,7 @@ impl Render for ArtistView {
             .artist()
             .is_some_and(|artist| artist.banner.is_some());
         let margin = crate::chrome::Chrome::margin(window, cx);
+        let sides = crate::chrome::Chrome::sides(Pixels::ZERO, window, cx);
         let rise = match banner_shown {
             true => ((self.width + (inset + margin) * 2.) / BANNER_BOX - inset - cover)
                 .max(cover * BANNER_RISE_LEAST)
@@ -1390,7 +1391,7 @@ impl Render for ArtistView {
             .child(
                 div()
                     .relative()
-                    .px(margin)
+                    .map(|this| sides.pad(this))
                     .pt(rise)
                     .children(banner)
                     .child(head)
@@ -1412,7 +1413,7 @@ impl Render for ArtistView {
             )
             .child(
                 div()
-                    .px(margin)
+                    .map(|this| sides.pad(this))
                     .child(tracks)
                     .children(grid)
                     .children(rails)

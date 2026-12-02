@@ -206,7 +206,7 @@ impl Render for UserView {
                     .bottom_inset(crate::chrome::Chrome::track_bottom(cx))
                     .top_inset(crate::chrome::Chrome::sheet_corners(cx).top_right)
                     .py(pad)
-                    .px(pad + crate::chrome::Chrome::margin(window, cx))
+                    .map(|page| crate::chrome::Chrome::sides(pad, window, cx).pad(page))
                     .child(
                         div()
                             .flex()

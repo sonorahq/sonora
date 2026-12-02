@@ -7,10 +7,9 @@ use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, Entity, Global, Pixels, SharedString, Window, div, px};
 use router::{Destination, SettingsPage};
-use state::Sonora;
 use ui::{ActiveTheme as _, Button, Room, Scrollbar, Scroller, effects, heading};
 
-use crate::chrome::{Chrome, PlayerBar};
+use crate::chrome::Chrome;
 
 /// How wide the content column grows at most.
 const COLUMN: Pixels = px(640.);
@@ -51,9 +50,8 @@ impl Global for HeaderHeight {}
 
 impl Layout {
     /// The places for the content area as the workspace last published it. The column is as
-    /// wide as the area leaves after the margins, up to `COLUMN`. On a wide window it moves
-    /// towards the window's centre as far as the margins allow, unless the player bar is an
-    /// island centred on the page.
+    /// wide as the area leaves after the margins, up to `COLUMN`, and shifts as `Chrome::shift`
+    /// moves it within the margins.
     pub(crate) fn of(window: &Window, cx: &App) -> Self {
         let metrics = cx.theme().metrics;
         let margin = match Chrome::room(window, cx) {
@@ -63,11 +61,7 @@ impl Layout {
         let content = Chrome::content(window, cx);
         let width = (content - margin * 2.).clamp(Pixels::ZERO, COLUMN);
         let header = cx.try_global::<HeaderHeight>().and_then(|height| height.0);
-        let slack = ((content - margin * 2. - width) / 2.).max(Pixels::ZERO);
-        let shift = match on_window(window, cx) {
-            true => Chrome::window_offset(cx).clamp(-slack, slack),
-            false => Pixels::ZERO,
-        };
+        let shift = Chrome::shift((content - width) / 2. - margin, window, cx);
 
         Self {
             margin,
@@ -225,15 +219,4 @@ pub(crate) fn frame(
                         .child(body),
                 ),
         )
-}
-
-/// Whether settings stand centred on the window rather than on the page. That holds on a window
-/// wide enough to float the island anyway, unless the island floats there centred on the page,
-/// so the column always lines up with the player bar.
-fn on_window(window: &Window, cx: &App) -> bool {
-    let page = Sonora::global(cx)
-        .settings
-        .read(cx)
-        .player_bar_island_page();
-    Chrome::window_room(window).fits(Room::Grand) && !(page && PlayerBar::floating(window, cx))
 }

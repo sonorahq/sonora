@@ -89,6 +89,21 @@ fn page_fit(content: Pixels, page: Pixels, width: PageWidth) -> Pixels {
     }
 }
 
+/// The padding on either side of a page, which differs when the page stands centred on the
+/// window rather than on the content area.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Sides {
+    pub(crate) left: Pixels,
+    pub(crate) right: Pixels,
+}
+
+impl Sides {
+    /// Pads `element` on its left and right.
+    pub(crate) fn pad<E: Styled>(self, element: E) -> E {
+        element.pl(self.left).pr(self.right)
+    }
+}
+
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(crate) struct Chrome {
     sidebar_left: Pixels,
@@ -266,11 +281,36 @@ impl Chrome {
         ((Self::content(window, cx) - Self::page(window, cx)) / 2.).max(Pixels::ZERO)
     }
 
-    /// How far right of the content area's centre the window's centre lies, negative when the
-    /// right sidebar is the wider one. A column shifted by this stands centred on the window.
-    pub fn window_offset(cx: &App) -> Pixels {
+    /// How far right of the content area's centre a column with `slack` free on either side
+    /// stands. On a window wide enough for the island it moves towards the window's centre as
+    /// far as `slack` allows, so it lines up with the player bar. It stays put while the bar is
+    /// an island centred on the page, and on narrower windows.
+    pub fn shift(slack: Pixels, window: &Window, cx: &App) -> Pixels {
+        let page = Sonora::global(cx)
+            .settings
+            .read(cx)
+            .player_bar_island_page();
+        let on_window = Self::window_room(window).fits(Room::Grand)
+            && !(page && PlayerBar::floating(window, cx));
+        if !on_window {
+            return Pixels::ZERO;
+        }
         let chrome = Self::get(cx);
-        (chrome.sidebar_right - chrome.sidebar_left) / 2.
+        let slack = slack.max(Pixels::ZERO);
+        window
+            .pixel_snap((chrome.sidebar_right - chrome.sidebar_left) / 2.)
+            .clamp(-slack, slack)
+    }
+
+    /// The side padding of a page that keeps `pad` of its own inside the margin, shifted as
+    /// [`shift`](Self::shift) moves the page.
+    pub fn sides(pad: Pixels, window: &Window, cx: &App) -> Sides {
+        let margin = Self::margin(window, cx);
+        let shift = Self::shift(margin, window, cx);
+        Sides {
+            left: pad + margin + shift,
+            right: pad + margin - shift,
+        }
     }
 
     /// Classifies chrome that spans the whole window, including the space under sidebars.
