@@ -69,12 +69,13 @@ impl MusicApi for SpotifyClient {
         artists::catalogue(&self.session, artist_id, known.to_vec(), None).await
     }
 
-    async fn artist_releases(
+    async fn releases_since(
         &self,
-        artist_id: &str,
+        artist_ids: &[String],
         since: jiff::civil::Date,
-    ) -> Result<(ArtistCatalogue, bool)> {
-        artists::releases_of(&self.session, artist_id, since).await
+        appearances: bool,
+    ) -> Result<Vec<Result<(ArtistCatalogue, bool)>>> {
+        artists::releases_since(&self.session, artist_ids, since, appearances).await
     }
 
     async fn artist_catalogue_with_preview(

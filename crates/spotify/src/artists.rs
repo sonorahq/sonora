@@ -5,8 +5,8 @@ use anyhow::{Context as _, Result};
 use futures::{StreamExt as _, stream};
 use jiff::civil::Date;
 use spotifyapis::proto::extended_metadata::{
-    Album as AlbumMessage, AlbumGroup, AlbumType, Artist as ArtistMessage, Image, RelatedCreators,
-    RelatedEntities, Reputation, VisualIdentity,
+    AlbumGroup, AlbumType, Artist as ArtistMessage, Image, RelatedCreators, RelatedEntities,
+    Reputation, VisualIdentity,
 };
 
 use crate::{albums, collection, collection::take, wire};
@@ -20,6 +20,8 @@ const ARTIST_PREFIX: &str = "spotify:artist:";
 const ALBUM_PREFIX: &str = "spotify:album:";
 const UNKNOWN: &str = "Unknown";
 const OVERVIEW_RELEASES: usize = 24;
+/// How many releases of each own group a feed read hydrates in its first round.
+const FEED_HEAD: usize = 8;
 const ARTIST_OVERVIEW: &[ExtensionKind] = &[
     ExtensionKind::ArtistV4,
     ExtensionKind::VisualIdentity,
@@ -77,7 +79,7 @@ pub async fn catalogue(
     let artist = metadata(session, artist_id).await?;
     let releases = release_uris(&artist);
     let own: HashSet<_> = releases.iter().map(String::as_str).collect();
-    let appearances = group_uris(&artist.appears_on_group, |_| true)
+    let appearances = group_uris(&artist.appears_on_group)
         .filter(|uri| !own.contains(uri.as_str()))
         .collect::<Vec<_>>();
     let uris = releases
@@ -103,32 +105,146 @@ pub async fn catalogue(
     Ok(catalogue_from(&releases, &appearances, &known, top_tracks))
 }
 
-/// Reads releases and appearances without hydrating entries already known to be older.
-pub(crate) async fn releases_of(
+/// Reads the feed releases of several artists in one metadata request per round, one answer per
+/// id in order. Spotify lists an artist's own albums, singles and compilations newest first but
+/// leaves their dates out of the artist record, so each group is hydrated from its head, `FEED_HEAD`
+/// releases at first and twice as many each round, until one older than `since` turns up.
+/// Appearances come in no order, so they are hydrated whole and only when `appearances` asks.
+pub(crate) async fn releases_since(
     session: &Session,
-    artist_id: &str,
+    artist_ids: &[String],
     since: Date,
-) -> Result<(ArtistCatalogue, bool)> {
-    let artist = metadata(session, artist_id).await?;
-    let mut older = false;
-    let mut in_range = |album: &AlbumMessage| {
-        let skip = albums::release_date(album)
-            .and_then(ReleaseDate::full_day)
-            .is_some_and(|day| day < since);
-        older |= skip;
-        !skip
-    };
-    let releases: Vec<_> = group_uris(release_groups(&artist), &mut in_range).collect();
-    let own: HashSet<_> = releases.iter().map(String::as_str).collect();
-    let appearances: Vec<_> = group_uris(&artist.appears_on_group, in_range)
-        .filter(|uri| !own.contains(uri.as_str()))
+    appearances: bool,
+) -> Result<Vec<Result<(ArtistCatalogue, bool)>>> {
+    let uris: Vec<_> = artist_ids
+        .iter()
+        .map(|id| format!("{ARTIST_PREFIX}{id}"))
         .collect();
-    let uris: Vec<_> = releases.iter().chain(&appearances).cloned().collect();
-    let known = albums::metadata(session, &uris).await?;
-    Ok((
-        catalogue_from(&releases, &appearances, &known, Vec::new()),
-        older,
-    ))
+    let mut artists = collection::project(
+        session,
+        &uris,
+        ExtensionKind::ArtistV4,
+        uris.len().max(1),
+        |_, artist: ArtistMessage| Some(artist),
+    )
+    .await
+    .context("cannot read artist metadata")?;
+    let mut feeds: Vec<_> = uris
+        .iter()
+        .map(|uri| {
+            artists
+                .remove(uri)
+                .map(|artist| Feed::new(&artist, appearances))
+        })
+        .collect();
+
+    let mut known = HashMap::new();
+    let mut head = FEED_HEAD;
+    let mut first = true;
+    loop {
+        let mut wanted = Vec::new();
+        for feed in feeds.iter_mut().flatten() {
+            for group in feed.groups.iter().filter(|group| !group.done) {
+                wanted.extend(group.uris[group.read..].iter().take(head).cloned());
+            }
+            if first {
+                wanted.extend(feed.appearances.iter().cloned());
+            }
+        }
+        if wanted.is_empty() {
+            break;
+        }
+        known.extend(albums::metadata(session, &wanted).await?);
+        for feed in feeds.iter_mut().flatten() {
+            feed.advance(head, since, &known);
+        }
+        first = false;
+        head *= 2;
+    }
+
+    Ok(feeds
+        .into_iter()
+        .zip(artist_ids)
+        .map(|(feed, id)| {
+            let feed =
+                feed.with_context(|| format!("Spotify omitted the metadata of artist {id}"))?;
+            let releases: Vec<_> = feed
+                .groups
+                .iter()
+                .flat_map(|group| &group.uris[..group.read])
+                .cloned()
+                .collect();
+            Ok((
+                catalogue_from(&releases, &feed.appearances, &known, Vec::new()),
+                feed.older,
+            ))
+        })
+        .collect())
+}
+
+/// One artist's feed read: its own groups, each read from the head, and its appearances.
+struct Feed {
+    groups: [FeedGroup; 3],
+    appearances: Vec<String>,
+    /// Whether a group reached a release older than the cutoff.
+    older: bool,
+}
+
+/// One of an artist's own release groups, newest first, and how far it has been read.
+struct FeedGroup {
+    uris: Vec<String>,
+    read: usize,
+    done: bool,
+}
+
+impl Feed {
+    fn new(artist: &ArtistMessage, appearances: bool) -> Self {
+        let mut seen = HashSet::new();
+        let groups = [
+            &artist.album_group,
+            &artist.single_group,
+            &artist.compilation_group,
+        ]
+        .map(|groups| {
+            let uris: Vec<_> = group_uris(groups)
+                .filter(|uri| seen.insert(uri.clone()))
+                .collect();
+            FeedGroup {
+                done: uris.is_empty(),
+                uris,
+                read: 0,
+            }
+        });
+        let appearances = match appearances {
+            true => group_uris(&artist.appears_on_group)
+                .filter(|uri| !seen.contains(uri))
+                .collect(),
+            false => Vec::new(),
+        };
+        Self {
+            groups,
+            appearances,
+            older: false,
+        }
+    }
+
+    /// Moves each unfinished group past the `head` releases just hydrated, closing it at the end
+    /// of the group or at a release older than `since`.
+    fn advance(&mut self, head: usize, since: Date, known: &HashMap<String, Album>) {
+        for group in self.groups.iter_mut().filter(|group| !group.done) {
+            let end = (group.read + head).min(group.uris.len());
+            let crossed = group.uris[group.read..end].iter().any(|uri| {
+                known
+                    .get(uri)
+                    .and_then(|album| album.release_date)
+                    .and_then(ReleaseDate::full_day)
+                    .is_some_and(|day| day < since)
+            });
+            group.read = end;
+            group.done = crossed || end == group.uris.len();
+            self.older |= crossed;
+        }
+    }
 }
 
 fn catalogue_from(
@@ -485,27 +601,24 @@ fn plain_text(mut html: &str) -> String {
 }
 
 fn release_uris(artist: &ArtistMessage) -> Vec<String> {
-    group_uris(release_groups(artist), |_| true).collect()
-}
-
-fn release_groups(artist: &ArtistMessage) -> impl Iterator<Item = &AlbumGroup> {
-    artist
-        .album_group
-        .iter()
-        .chain(&artist.single_group)
-        .chain(&artist.compilation_group)
+    group_uris(
+        artist
+            .album_group
+            .iter()
+            .chain(&artist.single_group)
+            .chain(&artist.compilation_group),
+    )
+    .collect()
 }
 
 /// Lists each release ID once, retaining the service's edition order.
 fn group_uris<'a>(
     groups: impl IntoIterator<Item = &'a AlbumGroup> + 'a,
-    mut include: impl FnMut(&AlbumMessage) -> bool + 'a,
 ) -> impl Iterator<Item = String> + 'a {
     let mut seen = HashSet::new();
     groups
         .into_iter()
         .flat_map(|group| group.album.iter())
-        .filter(move |album| include(album))
         .filter_map(|album| spotifyapis::id::base62(album.gid()))
         .filter(move |id| seen.insert(id.clone()))
         .map(|id| format!("{ALBUM_PREFIX}{id}"))

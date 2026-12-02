@@ -90,20 +90,25 @@ pub(crate) async fn artist_catalogue(
     })
 }
 
-/// Reads the artist's releases and appearances for the feed, without the artist page's rails.
+/// Reads the artist's releases for the feed, without the artist page's rails. Appearances are
+/// read only when `appearances` asks for them.
 pub(crate) async fn artist_releases(
     client: &AppleClient,
     artist_id: &str,
     since: Date,
+    appearances: bool,
 ) -> Result<(ArtistCatalogue, bool)> {
     let artist_id = client.catalog_artist(artist_id).await?;
     let path = client.catalog(&format!("/artists/{}", escape::component(&artist_id)));
     let releases = format!("{path}/albums");
-    let appearances = format!("{path}/view/appears-on-albums");
-    let ((albums, older_albums), (appears_on, older_appearances)) = tokio::try_join!(
-        album_pages(client, &releases, Some(since)),
-        album_pages(client, &appearances, Some(since)),
-    )?;
+    let guest = format!("{path}/view/appears-on-albums");
+    let ((albums, older_albums), (appears_on, older_appearances)) =
+        tokio::try_join!(album_pages(client, &releases, Some(since)), async {
+            match appearances {
+                true => album_pages(client, &guest, Some(since)).await,
+                false => Ok((Vec::new(), false)),
+            }
+        },)?;
     Ok((
         ArtistCatalogue {
             albums,

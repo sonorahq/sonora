@@ -233,13 +233,15 @@ pub trait MusicApi: Send + Sync {
         self.artist_catalogue(id, known).await
     }
 
-    /// Releases from `since` onwards for the feed, with a flag when older releases were left
-    /// unread. A provider with an unbounded catalogue may return the whole thing for reuse.
-    async fn artist_releases(
+    /// The releases of several followed artists from `since` onwards, one answer per id in order,
+    /// each flagged when older releases were left unread. Appearances are read only when
+    /// `appearances` asks for them. An answer may still hold releases older than `since`.
+    async fn releases_since(
         &self,
-        _artist_id: &str,
+        _artist_ids: &[String],
         _since: Date,
-    ) -> Result<(ArtistCatalogue, bool)> {
+        _appearances: bool,
+    ) -> Result<Vec<Result<(ArtistCatalogue, bool)>>> {
         anyhow::bail!("new releases are not supported")
     }
 

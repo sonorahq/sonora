@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use anyhow::Result;
+use anyhow::{Result, anyhow};
 use futures::StreamExt as _;
 use gpui::{Context, Entity, Task};
 use jiff::{Span, Timestamp, civil::Date, tz::TimeZone};
@@ -15,12 +15,11 @@ use tokio::task::AbortHandle;
 
 use crate::{Io, Library, LibraryEvent, Session, SessionEvent, SessionState, Shelf, join};
 
-/// How many artists have their releases asked for at once. Spotify paces its own requests, and
-/// the other providers rate-limit a burst, so a handful keeps the feed filling without tripping
-/// either.
-const AT_ONCE: usize = 4;
-/// How many artists land before the feed is merged and redrawn, so a long list of followed
-/// artists fills in steps rather than sorting the whole feed once per artist.
+/// How many batches of artists are asked for at once. The provider decides how it reads one batch,
+/// so this stays low enough that neither Spotify nor Apple sees a burst.
+const AT_ONCE: usize = 2;
+/// How many artists one provider call reads. Spotify answers a batch in a few metadata requests,
+/// and the feed is merged and redrawn as each batch lands.
 const BATCH: usize = 8;
 /// How long an artist's stored releases are reused before they are asked for again. Refresh
 /// asks past it.
@@ -105,6 +104,9 @@ pub struct Releases {
     /// Whether the last listing of followed artists failed, so a retry lists them again before
     /// it trusts `failed`.
     listing_failed: bool,
+    /// Whether the feed reads appearances on other artists' releases. They are most of what a
+    /// provider lists for an artist, so they are read only once the listener shows them.
+    appearances: bool,
     /// Confirmed changes the provider's listing has yet to reflect.
     follow_changes: HashMap<String, Option<SavedArtist>>,
     /// How many followed artists have answered, and how many there are.
@@ -113,12 +115,17 @@ pub struct Releases {
     task: Option<Task<()>>,
 }
 
-/// One artist's releases as `cache.sqlite` keeps them.
+/// One artist's releases as `cache.sqlite` keeps them. Only releases from `since` onwards are
+/// kept, so a wider window reads the artist again.
 #[derive(Serialize, Deserialize)]
 struct Stored {
     saved: u64,
-    /// The cutoff when the provider left older releases unread.
-    since: Option<String>,
+    /// The cutoff as `YYYY-MM-DD`.
+    since: String,
+    /// Whether the artist has releases before `since`.
+    older: bool,
+    /// Whether appearances were read.
+    appearances: bool,
     albums: Vec<Album>,
     appears_on: Vec<Album>,
 }
@@ -187,6 +194,7 @@ impl Releases {
             has_older: false,
             failed: HashMap::new(),
             listing_failed: false,
+            appearances: false,
             follow_changes: HashMap::new(),
             progress: (0, 0),
             error: None,
@@ -255,6 +263,18 @@ impl Releases {
         }
     }
 
+    /// Starts reading appearances, which the feed skips until the listener shows them. A feed
+    /// already asked for is read again, and stored answers without appearances are not reused.
+    pub fn show_appearances(&mut self, cx: &mut Context<Self>) {
+        if self.appearances {
+            return;
+        }
+        self.appearances = true;
+        if self.wanted && self.state != ReleasesState::Offline {
+            self.fetch(false, None, cx);
+        }
+    }
+
     /// Fetches the feed unless it is loaded or loading, reusing what each artist stored.
     pub fn load(&mut self, cx: &mut Context<Self>) {
         self.wanted = true;
@@ -315,6 +335,7 @@ impl Releases {
 
         let io = self.io.clone();
         let cache = self.cache.clone();
+        let appearances = self.appearances;
         self.task = Some(cx.spawn(async move |this, cx| {
             let mut artists = match artists {
                 Some(artists) => artists,
@@ -363,26 +384,38 @@ impl Releases {
                 return;
             }
 
-            let mut answers = futures::stream::iter(artists)
-                .map(|artist| {
+            let batches: Vec<Vec<SavedArtist>> = artists.chunks(BATCH).map(<[_]>::to_vec).collect();
+            let mut answers = futures::stream::iter(batches)
+                .map(|batch| {
                     let task = io.spawn(gather(
                         client.clone(),
                         cache.clone(),
                         slug,
-                        artist.id.clone(),
-                        since,
-                        fresh,
-                        started,
+                        batch.clone(),
+                        Wanted {
+                            since,
+                            appearances,
+                            fresh,
+                            started,
+                        },
                     ));
                     let abort =
                         DropGuard::new(task.abort_handle(), |handle: AbortHandle| handle.abort());
                     async move {
                         let _abort = abort;
-                        (artist, join(task).await)
+                        match join(task).await {
+                            Ok(answers) => answers,
+                            Err(error) => {
+                                let reason = format!("{error:#}");
+                                batch
+                                    .into_iter()
+                                    .map(|artist| (artist, Err(anyhow!(reason.clone()))))
+                                    .collect()
+                            }
+                        }
                     }
                 })
-                .buffer_unordered(AT_ONCE)
-                .ready_chunks(BATCH);
+                .buffer_unordered(AT_ONCE);
 
             while let Some(batch) = answers.next().await {
                 let kept = this.update(cx, |this, cx| {
@@ -557,59 +590,155 @@ fn merge<'a>(
     (releases, has_older)
 }
 
-/// One artist's releases: what was stored within `KEEP` unless `fresh`, and otherwise the
-/// provider's answer, which is stored for next time.
+/// What one feed read asks of each artist.
+#[derive(Clone, Copy)]
+struct Wanted {
+    since: Date,
+    appearances: bool,
+    /// Skips what was stored.
+    fresh: bool,
+    /// When the read started, so a slower older read never overwrites a newer stored answer.
+    started: i64,
+}
+
+/// The releases of a batch of artists, in order: what each stored within `KEEP` unless `fresh`,
+/// and otherwise the provider's answer, trimmed to the window and stored for next time.
 async fn gather(
     client: Arc<dyn MusicApi>,
     cache: storage::Cache,
     slug: &'static str,
-    artist_id: String,
-    since: Date,
-    fresh: bool,
-    started: i64,
-) -> Result<(ArtistCatalogue, bool)> {
-    let key = format!("releases-v3/{slug}/{artist_id}");
-    if !fresh {
-        let (cache, key) = (cache.clone(), key.clone());
-        let stored = tokio::task::spawn_blocking(move || remembered(&cache, &key, since))
+    artists: Vec<SavedArtist>,
+    wanted: Wanted,
+) -> Result<Vec<(SavedArtist, Result<(ArtistCatalogue, bool)>)>> {
+    let keys: Vec<_> = artists
+        .iter()
+        .map(|artist| format!("releases-v4/{slug}/{}", artist.id))
+        .collect();
+    let mut answers: Vec<Option<Result<(ArtistCatalogue, bool)>>> = match wanted.fresh {
+        true => artists.iter().map(|_| None).collect(),
+        false => {
+            let (cache, keys) = (cache.clone(), keys.clone());
+            tokio::task::spawn_blocking(move || {
+                keys.iter()
+                    .map(|key| remembered(&cache, key, wanted).map(Ok))
+                    .collect()
+            })
+            .await?
+        }
+    };
+
+    let missing: Vec<usize> = (0..artists.len())
+        .filter(|&index| answers[index].is_none())
+        .collect();
+    if !missing.is_empty() {
+        let ids: Vec<_> = missing
+            .iter()
+            .map(|&index| artists[index].id.clone())
+            .collect();
+        let read = client
+            .releases_since(&ids, wanted.since, wanted.appearances)
+            .await;
+        let mut stored = Vec::new();
+        match read {
+            Ok(read) => {
+                for (&index, answer) in missing.iter().zip(read) {
+                    let answer = answer.map(|(catalogue, older)| within(catalogue, older, wanted));
+                    if let Ok((catalogue, older)) = &answer {
+                        stored.push((
+                            keys[index].clone(),
+                            Stored {
+                                saved: now(),
+                                since: wanted.since.to_string(),
+                                older: *older,
+                                appearances: wanted.appearances,
+                                albums: catalogue.albums.clone(),
+                                appears_on: catalogue.appears_on.clone(),
+                            },
+                        ));
+                    }
+                    answers[index] = Some(answer);
+                }
+            }
+            Err(error) => {
+                let reason = format!("{error:#}");
+                for &index in &missing {
+                    answers[index] = Some(Err(anyhow!(reason.clone())));
+                }
+            }
+        }
+        if !stored.is_empty() {
+            tokio::task::spawn_blocking(move || {
+                for (key, stored) in &stored {
+                    remember(&cache, key, stored, wanted.started);
+                }
+            })
             .await
-            .ok()
-            .flatten();
-        if let Some(stored) = stored {
-            return Ok(stored);
+            .ok();
         }
     }
 
-    let (catalogue, has_older) = client.artist_releases(&artist_id, since).await?;
-    let stored = Stored {
-        saved: now(),
-        since: has_older.then(|| since.to_string()),
-        albums: catalogue.albums.clone(),
-        appears_on: catalogue.appears_on.clone(),
-    };
-    tokio::task::spawn_blocking(move || remember(&cache, &key, &stored, started))
-        .await
-        .ok();
-    Ok((catalogue, has_older))
+    Ok(artists
+        .into_iter()
+        .zip(answers)
+        .map(|(artist, answer)| {
+            let answer =
+                answer.unwrap_or_else(|| Err(anyhow!("the provider gave no answer for an artist")));
+            (artist, answer)
+        })
+        .collect())
 }
 
-/// The releases stored under `key`, or `None` when they are missing, unreadable or older than
-/// `KEEP`, or don't reach the requested cutoff. This blocks on sqlite.
-fn remembered(cache: &storage::Cache, key: &str, since: Date) -> Option<(ArtistCatalogue, bool)> {
+/// Keeps the releases from the cutoff onwards, since the feed has no place for the rest. Dropping
+/// an older release flags the artist for a later, wider read.
+fn within(catalogue: ArtistCatalogue, older: bool, wanted: Wanted) -> (ArtistCatalogue, bool) {
+    let mut dropped = false;
+    let mut keep = |album: &Album| {
+        let day = album.release_date.and_then(ReleaseDate::full_day);
+        dropped |= day.is_some_and(|day| day < wanted.since);
+        day.is_some_and(|day| day >= wanted.since)
+    };
+    let ArtistCatalogue {
+        mut albums,
+        mut appears_on,
+        ..
+    } = catalogue;
+    albums.retain(&mut keep);
+    appears_on.retain(&mut keep);
+    (
+        ArtistCatalogue {
+            albums,
+            appears_on,
+            top_tracks: Vec::new(),
+        },
+        older || dropped,
+    )
+}
+
+/// The releases stored under `key`, or `None` when they are missing, unreadable, older than
+/// `KEEP`, start after the cutoff or lack the appearances the read asks for. This blocks on
+/// sqlite.
+fn remembered(
+    cache: &storage::Cache,
+    key: &str,
+    wanted: Wanted,
+) -> Option<(ArtistCatalogue, bool)> {
     let stored = cache.read(key, |text| serde_json::from_str::<Stored>(text).ok());
     match stored {
-        Ok(Some(Some(stored))) if now().saturating_sub(stored.saved) < KEEP.as_secs() => {
-            let cutoff: Option<Date> = stored.since.as_deref().map(str::parse).transpose().ok()?;
-            if cutoff.is_some_and(|cutoff| cutoff > since) {
-                return None;
-            }
+        Ok(Some(Some(stored)))
+            if now().saturating_sub(stored.saved) < KEEP.as_secs()
+                && stored
+                    .since
+                    .parse::<Date>()
+                    .is_ok_and(|since| since <= wanted.since)
+                && (stored.appearances || !wanted.appearances) =>
+        {
             Some((
                 ArtistCatalogue {
                     albums: stored.albums,
                     top_tracks: Vec::new(),
                     appears_on: stored.appears_on,
                 },
-                cutoff.is_some(),
+                stored.older,
             ))
         }
         Ok(_) => None,

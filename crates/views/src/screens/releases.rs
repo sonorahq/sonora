@@ -76,9 +76,14 @@ impl ReleasesView {
         self.releases.update(cx, |releases, cx| releases.load(cx));
     }
 
+    /// Shows or hides a kind. Showing appearances for the first time has the feed read them.
     fn toggle(&mut self, kind: ReleaseKind, cx: &mut Context<Self>) {
         if !self.kinds.remove(&kind) {
             self.kinds.insert(kind);
+            if kind == ReleaseKind::AppearsOn {
+                self.releases
+                    .update(cx, |releases, cx| releases.show_appearances(cx));
+            }
         }
         cx.notify();
     }

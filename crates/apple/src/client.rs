@@ -58,6 +58,9 @@ const PAGE: usize = 100;
 /// time it was made.
 const CLOCK_SKEW: i64 = 120;
 
+/// How many followed artists one feed read asks about at once. The feed reads two batches at a
+/// time, so Apple sees four artists and at most eight page requests in flight.
+const RELEASES_AT_ONCE: usize = 2;
 /// How many search hits to ask for. Apple refuses a search page larger than this outright.
 const HITS: usize = 25;
 
@@ -1945,12 +1948,20 @@ impl MusicApi for AppleClient {
         recommend::artist_catalogue(self, artist_id).await
     }
 
-    async fn artist_releases(
+    async fn releases_since(
         &self,
-        artist_id: &str,
+        artist_ids: &[String],
         since: jiff::civil::Date,
-    ) -> Result<(ArtistCatalogue, bool)> {
-        recommend::artist_releases(self, artist_id, since).await
+        appearances: bool,
+    ) -> Result<Vec<Result<(ArtistCatalogue, bool)>>> {
+        let reads: Vec<_> = artist_ids
+            .iter()
+            .map(|id| recommend::artist_releases(self, id, since, appearances))
+            .collect();
+        Ok(stream::iter(reads)
+            .buffered(RELEASES_AT_ONCE)
+            .collect()
+            .await)
     }
 
     async fn artist_tracks(&self, artist_id: &str) -> Result<Vec<Track>> {
