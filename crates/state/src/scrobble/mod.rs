@@ -463,14 +463,18 @@ impl Scrobbling {
     /// Starts a play and reports it to every live service. A pause and resume of the same track
     /// keeps the original start time, so the listen is timed from when it really began.
     fn begin(&mut self, cx: &mut Context<Self>) {
+        // a station's song is only what its note says, so no service hears of it, and the song
+        // it took over from stops showing as playing
+        if self.playback.read(cx).listen_mode().live() {
+            if self.current.is_some() {
+                self.end(cx);
+            }
+            return;
+        }
         let playback = self.playback.read(cx);
         let Some(track) = playback.track() else {
             return;
         };
-        // a station's song is only what its note says, so no service hears of it
-        if playback.listen_mode().live() {
-            return;
-        }
         let resumed = track.id.is_some() && self.current == track.id;
         if !resumed {
             self.current = track.id.clone();
