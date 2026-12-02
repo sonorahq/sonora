@@ -347,7 +347,7 @@ impl ItemMenu {
         let imported = !held.is_empty() && held.iter().all(TrackId::is_local);
         let ids: Vec<TrackId> = match imported {
             true => held,
-            false => held.into_iter().filter(|id| !id.is_local()).collect(),
+            false => held.into_iter().filter(|id| !id.plays_locally()).collect(),
         };
         let shelf = match imported {
             true => Shelf::Local,
@@ -896,6 +896,9 @@ fn track_download_tile(tracks: &[Track], ids: &[TrackId], cx: &App) -> Option<Ti
         .filter_map(TrackId::provider)
         .map(str::to_owned)
         .collect();
+    if ids.is_empty() {
+        return None;
+    }
     let ids = ids.as_slice();
     let sonora = Sonora::global(cx);
     let downloads = sonora.downloads.clone();

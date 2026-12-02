@@ -4335,18 +4335,24 @@ impl Playback {
     }
 
     fn reason(&self, id: &TrackId, cx: &App) -> Option<Unreachable> {
-        let id = id.provider()?;
-        if !Network::lost(cx) || self.plays_offline(id, cx) {
+        if id.is_local() || !Network::lost(cx) {
             return None;
         }
-        Some(match crate::downloads::downloaded(id, cx) {
-            true => {
-                let provider = self.session.read(cx).provider_name();
-                Unreachable::Download(provider.unwrap_or("this provider").to_owned().into())
-            }
-            false if Network::offline(cx) => Unreachable::OfflineMode,
-            false => Unreachable::Offline,
-        })
+        // a station streams like any song, but nothing of it is ever downloaded
+        let song = id.provider();
+        if song.is_some_and(|song| self.plays_offline(song, cx)) {
+            return None;
+        }
+        Some(
+            match song.is_some_and(|song| crate::downloads::downloaded(song, cx)) {
+                true => {
+                    let provider = self.session.read(cx).provider_name();
+                    Unreachable::Download(provider.unwrap_or("this provider").to_owned().into())
+                }
+                false if Network::offline(cx) => Unreachable::OfflineMode,
+                false => Unreachable::Offline,
+            },
+        )
     }
 
     /// Records that the provider wants a signed-in listener and stops until sign-in.

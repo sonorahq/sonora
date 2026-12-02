@@ -259,8 +259,7 @@ pub trait MusicApi: Send + Sync {
         Ok(futures::stream::iter(ids.to_vec())
             .map(|id| async move {
                 let track = self.track(&id).await.ok()?;
-                (track.id.as_ref().and_then(TrackId::provider) == Some(id.as_str()))
-                    .then_some((id, track))
+                track.has_id(&id).then_some((id, track))
             })
             .buffer_unordered(8)
             .filter_map(std::future::ready)

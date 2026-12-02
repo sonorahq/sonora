@@ -217,7 +217,8 @@ fn metadata(track: &Track, cover: Option<&str>, cx: &App) -> Metadata {
         .length(time(track.duration))
         .build();
     metadata.set_art_url(cover);
-    if let Some(id) = &track.id {
+    // a station's address may carry the listener's own token, so it is never published
+    if let Some(id) = track.id.as_ref().filter(|id| !id.is_station()) {
         let url = Sonora::global(cx)
             .session
             .read(cx)
