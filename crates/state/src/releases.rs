@@ -3,7 +3,7 @@ use std::mem::DropGuard;
 use std::ops::RangeInclusive;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Result, anyhow};
 use futures::StreamExt as _;
@@ -98,6 +98,9 @@ pub struct Releases {
     older: HashMap<String, SavedArtist>,
     releases: Rc<Vec<NewRelease>>,
     today: Date,
+    /// When the followed artists were last listed, so a later visit reads a feed older than
+    /// `KEEP` or from an earlier day again.
+    listed_at: Option<Instant>,
     months: i32,
     has_older: bool,
     failed: HashMap<String, SavedArtist>,
@@ -190,6 +193,7 @@ impl Releases {
             older: HashMap::new(),
             releases: Rc::new(Vec::new()),
             today: today(),
+            listed_at: None,
             months: MONTHS_PER_LOAD,
             has_older: false,
             failed: HashMap::new(),
@@ -275,16 +279,21 @@ impl Releases {
         }
     }
 
-    /// Fetches the feed unless it is loaded or loading, reusing what each artist stored.
+    /// Fetches the feed unless it is loaded or loading, reusing what each artist stored. A feed
+    /// listed more than `KEEP` ago or before today is read again.
     pub fn load(&mut self, cx: &mut Context<Self>) {
         self.wanted = true;
-        if matches!(
-            self.state,
-            ReleasesState::Loading
-                | ReleasesState::Ready
-                | ReleasesState::Offline
-                | ReleasesState::Unsupported
-        ) {
+        let stale = self.state == ReleasesState::Ready
+            && (self.today != today() || self.listed_at.is_none_or(|at| at.elapsed() >= KEEP));
+        if !stale
+            && matches!(
+                self.state,
+                ReleasesState::Loading
+                    | ReleasesState::Ready
+                    | ReleasesState::Offline
+                    | ReleasesState::Unsupported
+            )
+        {
             return;
         }
         self.fetch(false, None, cx);
@@ -326,6 +335,7 @@ impl Releases {
         let full_listing = artists.is_none();
         if full_listing {
             self.today = today();
+            self.listed_at = Some(Instant::now());
         }
         let since = *history(self.today, self.months).start();
         let started = Timestamp::now().as_microsecond();

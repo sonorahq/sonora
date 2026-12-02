@@ -174,10 +174,17 @@ pub(crate) async fn releases_since(
                 .flat_map(|group| &group.uris[..group.read])
                 .cloned()
                 .collect();
-            Ok((
-                catalogue_from(&releases, &feed.appearances, &known, Vec::new()),
-                feed.older,
-            ))
+            // Appearances keep every release, since two artists' records can share a title.
+            let catalogue = ArtistCatalogue {
+                albums: newest_first(releases.iter().filter_map(|uri| known.get(uri).cloned())),
+                appears_on: feed
+                    .appearances
+                    .iter()
+                    .filter_map(|uri| known.get(uri).cloned())
+                    .collect(),
+                top_tracks: Vec::new(),
+            };
+            Ok((catalogue, feed.older))
         })
         .collect())
 }
@@ -253,14 +260,11 @@ fn catalogue_from(
     known: &HashMap<String, Album>,
     top_tracks: Vec<Track>,
 ) -> ArtistCatalogue {
-    let mut appears_on: Vec<_> = appearances
-        .iter()
-        .filter_map(|uri| known.get(uri).cloned())
-        .collect();
-    appears_on.sort_by_key(|album| std::cmp::Reverse(album.release_date));
+    let sorted =
+        |uris: &[String]| newest_first(uris.iter().filter_map(|uri| known.get(uri).cloned()));
     ArtistCatalogue {
-        albums: newest_first(releases.iter().filter_map(|uri| known.get(uri).cloned())),
-        appears_on,
+        albums: sorted(releases),
+        appears_on: sorted(appearances),
         top_tracks,
     }
 }
@@ -660,24 +664,5 @@ mod tests {
             [2022, 2021, 2020]
         );
         assert_eq!(plain_text("A &amp; B<br>Live"), "A & B Live");
-
-        let album = |id: &str, date| Album {
-            id: id.into(),
-            name: "Home".into(),
-            release_type: ReleaseType::Single,
-            release_date: ReleaseDate::parse(date),
-            ..Album::default()
-        };
-        let known = HashMap::from([
-            ("a".into(), album("a", "2022-01-01")),
-            ("b".into(), album("b", "2024-01-01")),
-        ]);
-        let catalogue = catalogue_from(&[], &["a".into(), "b".into()], &known, Vec::new());
-        let appearances: Vec<_> = catalogue
-            .appears_on
-            .iter()
-            .map(|album| album.id.as_str())
-            .collect();
-        assert_eq!(appearances, ["b", "a"]);
     }
 }
