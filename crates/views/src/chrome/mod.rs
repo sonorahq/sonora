@@ -266,6 +266,13 @@ impl Chrome {
         ((Self::content(window, cx) - Self::page(window, cx)) / 2.).max(Pixels::ZERO)
     }
 
+    /// How far right of the content area's centre the window's centre lies, negative when the
+    /// right sidebar is the wider one. A column shifted by this stands centred on the window.
+    pub fn window_offset(cx: &App) -> Pixels {
+        let chrome = Self::get(cx);
+        (chrome.sidebar_right - chrome.sidebar_left) / 2.
+    }
+
     /// Classifies chrome that spans the whole window, including the space under sidebars.
     pub fn window_room(window: &Window) -> Room {
         Room::of(window.viewport_size().width)
