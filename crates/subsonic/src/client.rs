@@ -415,8 +415,11 @@ impl SubsonicClient {
         let kept = listed
             .iter()
             .filter(|share| {
+                // Navidrome signs an account in under any spelling of its name.
                 share["resourceIds"].as_str() == Some(id)
-                    && share["username"].as_str() == Some(self.username.as_str())
+                    && share["username"]
+                        .as_str()
+                        .is_some_and(|user| user.eq_ignore_ascii_case(&self.username))
             })
             .filter(|share| {
                 share["expiresAt"]
