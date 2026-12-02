@@ -11,13 +11,14 @@
 //! engine preload: the next track is resolved and licensed while the current one plays, so a
 //! queue advance costs nothing.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use async_trait::async_trait;
 use engine::{self, Fetch, Loudness};
 use music::vault::Shelf;
-use music::{Encoding, PlaybackConfig, PlaybackEvents, PlaybackFactory, Player, Quality};
+use music::{Ask, Encoding, PlaybackFactory};
 use rodio::Source as _;
 use sound::aac::Aac;
 use sound::decode::{self, Decoded};
@@ -50,33 +51,16 @@ pub struct Loaded {
     extended: bool,
 }
 
-pub struct Factory {
-    client: AppleClient,
-}
-
-impl Factory {
-    pub fn new(client: AppleClient) -> Self {
-        Self { client }
-    }
-}
-
-impl PlaybackFactory for Factory {
-    fn start(&self, config: PlaybackConfig) -> (Box<dyn Player>, Box<dyn PlaybackEvents>) {
-        engine::start(
-            Apple {
-                client: self.client.clone(),
-                quality: config.quality,
-                shelf: config.vault.as_ref().map(|vault| vault.shelf("apple")),
-            },
-            config,
-        )
-    }
+/// Starts the playback engine for a signed-in session.
+pub fn factory(client: AppleClient) -> Arc<dyn PlaybackFactory> {
+    engine::factory(move |config| Apple {
+        client: client.clone(),
+        shelf: config.vault.as_ref().map(|vault| vault.shelf("apple")),
+    })
 }
 
 struct Apple {
     client: AppleClient,
-    /// The level every track is asked for at.
-    quality: Quality,
     /// Where played tracks are kept, still encrypted the way Apple sent them.
     shelf: Option<Shelf>,
 }
@@ -104,13 +88,13 @@ impl Fetch for Apple {
     /// The length comes back beside the media rather than after it, because the tail trim that
     /// makes a join gapless needs it: the encode itself says nowhere how long the music is,
     /// only how long the file is.
-    async fn load(&self, id: &str) -> Result<Loaded> {
+    async fn load(&self, id: &str, ask: Ask) -> Result<Loaded> {
         let (prepared, details) = tokio::join!(
             stream::prepare(
                 self.client.http(),
                 id,
                 self.client.user_token(),
-                self.quality,
+                ask.quality,
                 self.shelf.as_ref(),
             ),
             self.client.playback_details(id),

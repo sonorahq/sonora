@@ -19,7 +19,6 @@ use music::{
 };
 
 use crate::auth::{Credentials, Section, Server, User};
-use crate::playback::Factory;
 use crate::wire::Resource;
 pub use client::PlexClient;
 pub use lyrics::PlexLyrics;
@@ -273,7 +272,7 @@ impl MusicProvider for PlexProvider {
             .and_then(|id| PlexClient::new(stored, id, self.slug))
             .inspect_err(|error| log::warn!("plex: cannot build an offline client: {error:#}"))
             .ok()?;
-        Some(Arc::new(Factory::new(client)))
+        Some(playback::factory(client))
     }
 
     async fn restore(&self) -> Result<Option<ProviderSession>> {
@@ -301,7 +300,7 @@ fn session(client: PlexClient, profile: music::UserProfile) -> ProviderSession {
     ProviderSession {
         profile,
         api: Arc::new(client.clone()),
-        playback: Arc::new(Factory::new(client)),
+        playback: playback::factory(client),
         shape: Shape::Catalog(Catalog::Fixed),
         authenticated: true,
         capabilities: Capabilities {

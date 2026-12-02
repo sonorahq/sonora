@@ -704,13 +704,10 @@ pub trait LyricsProvider: Send + Sync {
 /// reading it, so a change reaches the output without a restart.
 #[derive(Clone, Debug)]
 pub struct PlaybackConfig {
-    pub normalisation: bool,
-    pub gapless: bool,
+    pub tuning: Tuning,
     pub position_interval: Duration,
     pub gain: f32,
     pub equalizer: Equalizer,
-    pub transcode: Transcode,
-    pub quality: Quality,
     /// Shared like `equalizer`: every output the engine opens reports its loudest sample here.
     pub meter: Meter,
     /// Shared like `equalizer`: every output the engine opens lets it hear the music ahead of the
@@ -718,6 +715,23 @@ pub struct PlaybackConfig {
     pub analyzer: Analyzer,
     /// Where tracks are kept, the downloads and, while caching is on, the ones that played.
     pub vault: Option<Arc<vault::Vault>>,
+}
+
+/// The settings a running player can take without being rebuilt, through [`Player::retune`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Tuning {
+    pub normalisation: bool,
+    /// Only Soloist reads this. Sonora's own engine joins whatever track the app lines up.
+    pub gapless: bool,
+    pub ask: Ask,
+}
+
+/// What a track is fetched at. The engine hands it to every fetch, so a change reaches the
+/// next track fetched and leaves the ones already fetched as they are.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Ask {
+    pub quality: Quality,
+    pub transcode: Transcode,
 }
 
 /// How good a stream to ask a streaming service for. Each provider lists the levels it serves in
@@ -1021,6 +1035,13 @@ pub trait Player: Send + Sync {
     fn seek(&self, position: Duration);
     fn set_gain(&self, gain: f32);
 
+    /// Applies changed settings to the running player. A change of `ask` reaches only what is
+    /// fetched next, so the caller reloads the current track. A player that reads its settings
+    /// only as it starts returns false, and the caller rebuilds it.
+    fn retune(&self, _tuning: Tuning) -> bool {
+        false
+    }
+
     fn spectrum(&self) -> Option<Spectrum> {
         None
     }
@@ -1092,6 +1113,9 @@ impl Fraction {
     }
 }
 
+/// Builds a provider's player from the app's playback settings. The app builds a fresh one when
+/// the session changes, when the output device changes, and when a setting reaches a player that
+/// cannot take it while running.
 pub trait PlaybackFactory: Send + Sync {
     fn start(&self, config: PlaybackConfig) -> (Box<dyn Player>, Box<dyn PlaybackEvents>);
 

@@ -11,9 +11,9 @@ use logic::station::{self, unheard};
 use music::connect::{self, Command, Repeat};
 use music::vault::Vault;
 use music::{
-    Analyzer, Capabilities, Contributor, Meter, MusicApi, PlaybackConfig,
+    Analyzer, Ask, Capabilities, Contributor, Meter, MusicApi, PlaybackConfig,
     PlaybackEvent as BackendEvent, PlaybackEvents, PlaybackFactory, Player, Quality, RadioSeed,
-    Spectrum, Track, TrackSignal, Transcode,
+    Spectrum, Track, TrackSignal, Transcode, Tuning,
 };
 use ui::{Pin, PinKind};
 
@@ -3608,11 +3608,11 @@ impl Playback {
         self.gapless = on;
         self.settings
             .update(cx, |settings, cx| settings.set_gapless(on, cx));
-        self.restart_engine(cx);
+        self.retune(false, cx);
     }
 
-    /// Changes how a converting server is asked to send tracks. The streaming engine restarts,
-    /// so the current track reloads in the new format where it was.
+    /// Changes how a converting server is asked to send tracks. The current track reloads in the
+    /// new format where it was.
     pub fn set_transcode(&mut self, transcode: Transcode, cx: &mut Context<Self>) {
         if self.transcode == transcode {
             return;
@@ -3620,11 +3620,11 @@ impl Playback {
         self.transcode = transcode;
         self.settings
             .update(cx, |settings, cx| settings.set_transcode(transcode, cx));
-        self.restart_engine(cx);
+        self.retune(true, cx);
     }
 
-    /// Changes the stream level asked of a streaming service. The streaming engine restarts, so
-    /// the current track reloads at the new level where it was.
+    /// Changes the stream level asked of a streaming service. The current track reloads at the
+    /// new level where it was.
     pub fn set_quality(&mut self, quality: Quality, cx: &mut Context<Self>) {
         if self.quality == quality {
             return;
@@ -3632,7 +3632,7 @@ impl Playback {
         self.quality = quality;
         self.settings
             .update(cx, |settings, cx| settings.set_quality(quality, cx));
-        self.restart_engine(cx);
+        self.retune(true, cx);
     }
 
     pub fn set_normalisation(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -3642,7 +3642,7 @@ impl Playback {
         self.normalisation = on;
         self.settings
             .update(cx, |settings, cx| settings.set_normalisation(on, cx));
-        self.restart_engine(cx);
+        self.retune(false, cx);
     }
 
     /// Whether the current track plays through the local engine.
@@ -3653,8 +3653,43 @@ impl Playback {
             .is_some_and(music::plays_locally)
     }
 
-    /// Rebuilds the streaming engine after a setting it was configured with changed, resuming
-    /// where it was unless a local track is playing.
+    /// Hands the changed settings to the running engines. One that cannot take them is rebuilt.
+    /// With `refetch` the streaming engine reloads the current track at the new ask where it
+    /// stands, since what it fetched is at the old one.
+    fn retune(&mut self, refetch: bool, cx: &mut Context<Self>) {
+        let tuning = self.tuning();
+        // both engines drop what they fetched or lined up ahead at the old ask
+        if refetch {
+            self.preloaded = None;
+        }
+        if self
+            .local_engine
+            .as_ref()
+            .is_some_and(|engine| !engine.retune(tuning))
+        {
+            self.restart_output(true, None, cx);
+        }
+        match self.engine.as_ref().map(|engine| engine.retune(tuning)) {
+            Some(false) => self.restart_output(false, None, cx),
+            Some(true) if refetch => self.reopen(false, None, false, cx),
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    /// The settings the engines play with.
+    fn tuning(&self) -> Tuning {
+        Tuning {
+            normalisation: self.normalisation,
+            gapless: self.gapless,
+            ask: Ask {
+                quality: self.quality,
+                transcode: self.transcode,
+            },
+        }
+    }
+
+    /// Rebuilds the streaming engine, resuming where it was unless a local track is playing.
     fn restart_engine(&mut self, cx: &mut Context<Self>) {
         self.restart_output(false, None, cx);
         cx.notify();
@@ -3693,6 +3728,18 @@ impl Playback {
         &mut self,
         local: bool,
         heard: Option<(String, Duration)>,
+        cx: &mut Context<Self>,
+    ) {
+        self.reopen(local, heard, true, cx);
+    }
+
+    /// Reloads the current track where it stands on the local or the streaming engine, as
+    /// [`Self::restart_output`] says, rebuilding that engine first when `rebuild` is set.
+    fn reopen(
+        &mut self,
+        local: bool,
+        heard: Option<(String, Duration)>,
+        rebuild: bool,
         cx: &mut Context<Self>,
     ) {
         let running = match local {
@@ -3734,14 +3781,16 @@ impl Playback {
             self.resume_at = (playing == Some(false)).then_some(at);
         }
 
-        log::info!("playback: restarting the audio engine");
-        match local {
-            true => {
+        match (rebuild, local) {
+            (false, _) => self.prepare_resume(cx),
+            (true, true) => {
+                log::info!("playback: restarting the audio engine");
                 self.local_task = None;
                 retire(self.local_engine.take());
                 self.start_local_engine(playback, cx);
             }
-            false => {
+            (true, false) => {
+                log::info!("playback: restarting the audio engine");
                 self.task = None;
                 retire(self.engine.take());
                 self.start_engine(playback, cx);
@@ -3789,21 +3838,22 @@ impl Playback {
         }
     }
 
-    /// Builds the streaming engine and starts pumping its events.
-    fn start_engine(&mut self, playback: Arc<dyn PlaybackFactory>, cx: &mut Context<Self>) {
-        let config = PlaybackConfig {
-            normalisation: self.normalisation,
-            gapless: self.gapless,
+    /// What an engine starts with: the settings and the handles every engine shares.
+    fn config(&self) -> PlaybackConfig {
+        PlaybackConfig {
+            tuning: self.tuning(),
             position_interval: POSITION_INTERVAL,
             gain: gain(self.level),
-            transcode: self.transcode,
-            quality: self.quality,
             equalizer: self.equalizer.clone(),
             meter: self.meter.clone(),
             analyzer: self.analyzer.clone(),
             vault: Some(self.vault.clone()),
-        };
-        let (engine, events) = playback.start(config);
+        }
+    }
+
+    /// Builds the streaming engine and starts pumping its events.
+    fn start_engine(&mut self, playback: Arc<dyn PlaybackFactory>, cx: &mut Context<Self>) {
+        let (engine, events) = playback.start(self.config());
 
         self.listen(events, false, cx);
         self.engine = Some(engine);
@@ -3818,19 +3868,7 @@ impl Playback {
     }
 
     fn start_local_engine(&mut self, playback: Arc<dyn PlaybackFactory>, cx: &mut Context<Self>) {
-        let config = PlaybackConfig {
-            normalisation: self.normalisation,
-            gapless: self.gapless,
-            position_interval: POSITION_INTERVAL,
-            gain: gain(self.level),
-            transcode: self.transcode,
-            quality: self.quality,
-            equalizer: self.equalizer.clone(),
-            meter: self.meter.clone(),
-            analyzer: self.analyzer.clone(),
-            vault: Some(self.vault.clone()),
-        };
-        let (engine, events) = playback.start(config);
+        let (engine, events) = playback.start(self.config());
 
         self.listen(events, true, cx);
         self.local_engine = Some(engine);

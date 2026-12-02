@@ -15,6 +15,7 @@
 //! Loudness normalisation lives here too. A provider only reports how loud a track is, and the
 //! engine decides what gain that earns.
 
+use std::marker::PhantomData;
 use std::mem::DropGuard;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError, channel};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -25,8 +26,8 @@ use async_trait::async_trait;
 use futures::future::BoxFuture;
 use music::vault::Shelf;
 use music::{
-    Encoding, Fraction, Normalisation, PlaybackConfig, PlaybackEvent, PlaybackEvents, Player,
-    TrackSignal,
+    Ask, Encoding, Fraction, Normalisation, PlaybackConfig, PlaybackEvent, PlaybackEvents,
+    PlaybackFactory, Player, TrackSignal, Tuning,
 };
 use sound::audio::{Chain, Volume};
 use sound::decode::Decoded;
@@ -96,8 +97,8 @@ pub trait Fetch: Send + Sync + 'static {
         true
     }
 
-    /// Fetches a track: enough of it to start decoding, not all of it.
-    async fn load(&self, id: &str) -> Result<Self::Loaded>;
+    /// Fetches a track at `ask`: enough of it to start decoding, not all of it.
+    async fn load(&self, id: &str, ask: Ask) -> Result<Self::Loaded>;
 
     /// How long the track is, when the fetch learned it. The engine announces it so a seek bar
     /// has something to draw before the decoder knows.
@@ -185,6 +186,14 @@ pub trait Fetch: Send + Sync + 'static {
     }
 }
 
+/// A playback factory that starts an engine over a fetch `build` makes for each start. A
+/// provider's fetch only reads the vault from the config, since the rest reaches the engine.
+pub fn factory<F: Fetch>(
+    build: impl Fn(&PlaybackConfig) -> F + Send + Sync + 'static,
+) -> Arc<dyn PlaybackFactory> {
+    Arc::new(Built(build, PhantomData))
+}
+
 /// Starts an engine for `fetch`. The pair it hands back is what a `PlaybackFactory` returns.
 pub fn start<F: Fetch>(
     fetch: F,
@@ -214,6 +223,19 @@ pub fn start<F: Fetch>(
     )
 }
 
+/// The factory [`factory`] returns. The marker names the fetch type the builder makes.
+struct Built<B, F>(B, PhantomData<fn() -> F>);
+
+impl<B, F> PlaybackFactory for Built<B, F>
+where
+    B: Fn(&PlaybackConfig) -> F + Send + Sync,
+    F: Fetch,
+{
+    fn start(&self, config: PlaybackConfig) -> (Box<dyn Player>, Box<dyn PlaybackEvents>) {
+        start((self.0)(&config), config)
+    }
+}
+
 enum Command {
     Load {
         id: String,
@@ -234,6 +256,8 @@ enum Command {
     Stop,
     Seek(Duration),
     Gain(f32),
+    /// Take new settings. A changed ask drops what was fetched ahead at the old one.
+    Retune(Tuning),
     /// Fetch a whole track into the downloads without playing it, and say how that went.
     Download {
         id: String,
@@ -273,6 +297,8 @@ enum Job<F: Fetch> {
     /// Move within the track being decoded. The bytes are already arriving, so this is local.
     Seek(Duration),
     Gain(f32),
+    /// Turn normalisation on or off, for the track decoding now and every one after it.
+    Normalise(bool),
 }
 
 struct Handle {
@@ -339,6 +365,10 @@ impl Player for Handle {
 
     fn set_gain(&self, gain: f32) {
         self.commands.send(Command::Gain(gain)).ok();
+    }
+
+    fn retune(&self, tuning: Tuning) -> bool {
+        self.commands.send(Command::Retune(tuning)).is_ok()
     }
 
     fn spectrum(&self) -> Option<Spectrum> {
@@ -527,7 +557,7 @@ async fn engine_loop<F: Fetch>(
     let audio_events = events.clone();
     let audio_fetch = fetch.clone();
     let interval = config.position_interval;
-    let normalisation = config.normalisation;
+    let normalisation = config.tuning.normalisation;
     let spawned = std::thread::Builder::new()
         .name(format!("{}-audio", fetch.name()))
         .spawn(move || {
@@ -552,6 +582,8 @@ async fn engine_loop<F: Fetch>(
 
     // what the next admitted write means, held until the audio actually reaches the output
     let mut announcing: Option<PlaybackEvent> = None;
+    let mut ask = config.tuning.ask;
+    let mut normalise = config.tuning.normalisation;
     let mut epoch = 0u64;
     let mut inflight: Option<AbortOnDrop> = None;
     let mut ahead: Option<(String, F::Loaded)> = None;
@@ -647,7 +679,7 @@ async fn engine_loop<F: Fetch>(
                             }
                             None => {
                                 ahead = None;
-                                inflight = Some(abort_on_drop(spawn(&fetch, id, epoch, None, &fetched)));
+                                inflight = Some(abort_on_drop(spawn(&fetch, id, ask, epoch, None, &fetched)));
                             }
                         }
                     }
@@ -677,7 +709,7 @@ async fn engine_loop<F: Fetch>(
                             }
                             None => {
                                 Preload::request(&mut preloading, &mut preload_sequence, id.clone(), segue, |request| {
-                                    spawn(&fetch, id, epoch, Some(request), &fetched)
+                                    spawn(&fetch, id, ask, epoch, Some(request), &fetched)
                                 });
                             }
                         }
@@ -734,10 +766,29 @@ async fn engine_loop<F: Fetch>(
                     Command::Gain(level) => {
                         jobs.send(Job::Gain(level)).ok();
                     }
+                    Command::Retune(tuning) => {
+                        if tuning.normalisation != normalise {
+                            normalise = tuning.normalisation;
+                            jobs.send(Job::Normalise(normalise)).ok();
+                        }
+                        // The app reloads the current track at the new ask. What was fetched,
+                        // is fetching or is lined up is at the old one, so it goes, and a fetch
+                        // still out cannot report a failure for the track being reloaded.
+                        if tuning.ask != ask {
+                            ask = tuning.ask;
+                            epoch += 1;
+                            inflight = None;
+                            ahead = None;
+                            preloading = None;
+                            segued = None;
+                            waiting = None;
+                            jobs.send(Job::Unqueue).ok();
+                        }
+                    }
                     Command::Download { id, progress, done } => {
                         let fetch = fetch.clone();
                         tokio::spawn(async move {
-                            done.send(download(&*fetch, &id, &progress).await).ok();
+                            done.send(download(&*fetch, &id, ask, &progress).await).ok();
                         });
                     }
                     Command::Unseal { ids, done } => {
@@ -1007,6 +1058,7 @@ fn queue_segue<F: Fetch>(
 fn spawn<F: Fetch>(
     fetch: &Arc<F>,
     id: String,
+    ask: Ask,
     epoch: u64,
     preload: Option<u64>,
     fetched: &UnboundedSender<Fetched<F>>,
@@ -1014,7 +1066,7 @@ fn spawn<F: Fetch>(
     let fetch = fetch.clone();
     let fetched = fetched.clone();
     tokio::spawn(async move {
-        let result = fetch.load(&id).await;
+        let result = fetch.load(&id, ask).await;
         fetched
             .send(Fetched {
                 epoch,
@@ -1072,23 +1124,7 @@ impl<F: Fetch> Playing<F> {
         let (source, base) = fetch.open_near(id, &loaded, at)?;
         let gain = normalisation(normalise, fetch.loudness(&loaded));
         let (channels, rate) = (source.channels(), source.sample_rate());
-        let track = TrackSignal {
-            encoding: fetch.encoding(&loaded),
-            rate,
-            channels,
-            normalisation: match normalise {
-                true => Normalisation::Gain(20. * gain.log10()),
-                false => Normalisation::Off,
-            },
-            direct: false,
-        };
-        events
-            .send(PlaybackEvent::Signal {
-                id: id.to_owned(),
-                track,
-            })
-            .ok();
-        Some(Self {
+        let playing = Self {
             id: id.to_owned(),
             channels,
             rate,
@@ -1097,7 +1133,29 @@ impl<F: Fetch> Playing<F> {
             base,
             offset,
             gain,
-        })
+        };
+        playing.announce(fetch, normalise, events);
+        Some(playing)
+    }
+
+    /// Reports what this track decodes to and the gain it plays at as a `Signal` event.
+    fn announce(&self, fetch: &F, normalise: bool, events: &UnboundedSender<PlaybackEvent>) {
+        let track = TrackSignal {
+            encoding: fetch.encoding(&self.loaded),
+            rate: self.rate,
+            channels: self.channels,
+            normalisation: match normalise {
+                true => Normalisation::Gain(20. * self.gain.log10()),
+                false => Normalisation::Off,
+            },
+            direct: false,
+        };
+        events
+            .send(PlaybackEvent::Signal {
+                id: self.id.clone(),
+                track,
+            })
+            .ok();
     }
 
     /// Where this track's sound is read from, given `rate`, the device's, which is what the queue
@@ -1192,7 +1250,7 @@ fn audio_loop<F: Fetch>(
     joins: UnboundedSender<Joined>,
     events: UnboundedSender<PlaybackEvent>,
     interval: Duration,
-    normalise: bool,
+    mut normalise: bool,
     heard: Heard,
 ) {
     let mut paced = match Paced::open(cue.clone(), chain, changed.clone()) {
@@ -1467,6 +1525,13 @@ fn audio_loop<F: Fetch>(
                     cue.arm();
                 }
                 Job::Gain(level) => paced.set_volume(level),
+                Job::Normalise(on) => {
+                    normalise = on;
+                    if let Some(held) = &mut current {
+                        held.gain = normalisation(on, fetch.loudness(&held.loaded));
+                        held.announce(fetch.as_ref(), on, &events);
+                    }
+                }
             }
             continue;
         }
@@ -1590,7 +1655,7 @@ fn normalisation(enabled: bool, loudness: Option<Loudness>) -> f32 {
 
 /// Fetches all of track `id` into the downloads, the way a play would fetch it, and holds on to
 /// it until the last byte is in. A track already downloaded costs nothing.
-async fn download<F: Fetch>(fetch: &F, id: &str, progress: &Fraction) -> Result<()> {
+async fn download<F: Fetch>(fetch: &F, id: &str, ask: Ask, progress: &Fraction) -> Result<()> {
     let shelf = fetch.shelf().context("this provider keeps nothing")?;
     shelf.settle().await;
     if shelf.holds(id) {
@@ -1602,7 +1667,7 @@ async fn download<F: Fetch>(fetch: &F, id: &str, progress: &Fraction) -> Result<
     };
     shelf.want(id, label);
     let fetched = async {
-        let loaded = fetch.load(id).await?;
+        let loaded = fetch.load(id, ask).await?;
         let arrived = fetch.downloaded(&loaded);
         tokio::pin!(arrived);
         let mut ticks = tokio::time::interval(PROGRESS_EVERY);

@@ -31,7 +31,6 @@ use music::{
 use serde::{Deserialize, Serialize};
 use ytmusic::YtMusic;
 
-use crate::playback::Factory;
 pub use client::YouTubeClient;
 pub use lyrics::YouTubeLyrics;
 
@@ -178,7 +177,7 @@ impl YouTubeProvider {
         ProviderSession {
             profile,
             api: Arc::new(client),
-            playback: Arc::new(Factory::new(api)),
+            playback: playback::factory(api),
             shape: Shape::Saved,
             authenticated: true,
             // Liked music carries no dates, but it lists the latest like first. Your own
@@ -205,7 +204,7 @@ impl YouTubeProvider {
             api: Arc::new(
                 YouTubeClient::new(api.clone()).with_remote(cast::start(self.remote_id(), None)),
             ),
-            playback: Arc::new(Factory::new(api)),
+            playback: playback::factory(api),
             shape: Shape::Saved,
             authenticated: false,
             capabilities: Capabilities {
@@ -425,7 +424,7 @@ impl MusicProvider for YouTubeProvider {
             } => self.cookie_client(&cookies, authuser, page_id.as_deref()),
             Saved::Guest => self.guest_client(),
         };
-        Some(Arc::new(Factory::new(api)))
+        Some(playback::factory(api))
     }
 
     async fn restore(&self) -> Result<Option<ProviderSession>> {

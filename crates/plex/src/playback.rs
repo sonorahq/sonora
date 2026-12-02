@@ -4,13 +4,14 @@
 //! and rodio decodes them. The threads, the queue, the preload and the gapless join are the
 //! engine's.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use engine::{self, Fetch, Loudness};
 use music::vault::{Recording, Shelf};
-use music::{PlaybackConfig, PlaybackEvents, PlaybackFactory, Player};
+use music::{Ask, PlaybackFactory};
 use serde::{Deserialize, Serialize};
 use sound::aac::Aac;
 use sound::decode::{Decoded, Media};
@@ -25,29 +26,15 @@ pub struct Loaded {
     details: Details,
 }
 
-pub struct Factory {
-    client: PlexClient,
-}
-
-impl Factory {
-    pub fn new(client: PlexClient) -> Self {
-        Self { client }
-    }
-}
-
-impl PlaybackFactory for Factory {
-    fn start(&self, config: PlaybackConfig) -> (Box<dyn Player>, Box<dyn PlaybackEvents>) {
-        engine::start(
-            Plex {
-                client: self.client.clone(),
-                shelf: config
-                    .vault
-                    .as_ref()
-                    .map(|vault| vault.shelf("plex").within(self.client.identity()).plain()),
-            },
-            config,
-        )
-    }
+/// Starts the playback engine for a session, signed in or offline.
+pub fn factory(client: PlexClient) -> Arc<dyn PlaybackFactory> {
+    engine::factory(move |config| Plex {
+        client: client.clone(),
+        shelf: config
+            .vault
+            .as_ref()
+            .map(|vault| vault.shelf("plex").within(client.identity()).plain()),
+    })
 }
 
 struct Plex {
@@ -116,7 +103,7 @@ impl Fetch for Plex {
 
     /// Asks the server where the file is and how loud it is, then opens it. A kept track asks
     /// the server nothing.
-    async fn load(&self, id: &str) -> Result<Loaded> {
+    async fn load(&self, id: &str, _ask: Ask) -> Result<Loaded> {
         if let Some(loaded) = self.recall(id).await {
             return Ok(loaded);
         }

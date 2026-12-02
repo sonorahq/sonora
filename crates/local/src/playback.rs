@@ -10,12 +10,13 @@
 
 use std::fs::File;
 use std::io::{self, BufReader, Read, Seek, SeekFrom};
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow};
 use async_trait::async_trait;
 use engine::{self, Fetch, Loudness};
-use music::{Encoding, PlaybackConfig, PlaybackEvents, PlaybackFactory, Player};
+use music::{Ask, Encoding, PlaybackFactory};
 use rodio::Source as _;
 use sound::aac::Aac;
 use sound::decode::{Decoded, Media};
@@ -33,13 +34,9 @@ pub struct Loaded {
     tuned: Option<Tuned>,
 }
 
-#[derive(Default)]
-pub struct Factory;
-
-impl PlaybackFactory for Factory {
-    fn start(&self, config: PlaybackConfig) -> (Box<dyn Player>, Box<dyn PlaybackEvents>) {
-        engine::start(Local, config)
-    }
+/// Starts the engine that plays files and radio stations, which needs no sign-in.
+pub fn factory() -> Arc<dyn PlaybackFactory> {
+    engine::factory(|_| Local)
 }
 
 struct Local;
@@ -54,7 +51,7 @@ impl Fetch for Local {
 
     /// Opens the file off the engine's runtime to check it decodes, and reads its length, its
     /// ReplayGain and its encoding while it is there. A station is tuned in to instead.
-    async fn load(&self, id: &str) -> Result<Loaded> {
+    async fn load(&self, id: &str, _ask: Ask) -> Result<Loaded> {
         if let music::IdKind::Station { address } = music::IdKind::of(id) {
             let tuned = radio::tune(address).await?;
             log::debug!("playback: tuned in to a radio station");

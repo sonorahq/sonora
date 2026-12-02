@@ -128,7 +128,7 @@ impl MusicProvider for SpotifyProvider {
         if !self.stored() {
             return None;
         }
-        Some(Arc::new(playback::OfflineFactory))
+        Some(playback::offline())
     }
 
     async fn restore(&self) -> Result<Option<ProviderSession>> {
