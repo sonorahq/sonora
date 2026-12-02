@@ -994,7 +994,7 @@ impl SearchView {
             .cover(cover(hit))
             .when(matches!(kind, Kind::Artist), Card::circle)
             .when(matches!(kind, Kind::Station), |card| {
-                card.fallback("icons/radio.svg")
+                card.fallback("icons/radio.svg").stops()
             })
             .eyebrow(noun(kind))
             .size(Text::Title)
@@ -1553,6 +1553,7 @@ pub(crate) fn hit_card(hit: &Hit, place: usize, compact: bool, current: bool, cx
         Hit::Station(station) => Card::new(("station", place), station.name.clone())
             .cover(station.cover.clone())
             .fallback("icons/radio.svg")
+            .stops()
             .when(current, |card| card.tint(theme.primary)),
     };
 
