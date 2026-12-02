@@ -195,5 +195,5 @@ tags-isrc = ISRC
 tags-comment = Komentar
 
 album-disc = Disk { $number }
-powerbar-queue = Antrean
+powerbar-queue = Antrekan
 tags-album-artists = Artis album

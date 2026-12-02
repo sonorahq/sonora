@@ -604,7 +604,7 @@ settings-installing = Memasang…
 settings-space-used = Ruang terpakai
 
 settings-update-metadata = Perbarui metadata
-settings-update-metadata-tooltip = Hanya memperbarui lagu yang Tanggal Diubah-nya telah berubah
+settings-update-metadata-tooltip = Hanya memperbarui lagu yang tanggal diubahnya telah berubah
 settings-rescan-tooltip = Pindai ulang koleksi secara penuh
 settings-team-others = { $count ->
    *[other] dan { $count } kontributor lainnya
