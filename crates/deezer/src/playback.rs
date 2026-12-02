@@ -16,7 +16,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 use engine::{self, Fetch, Loudness};
 use music::vault::{Recording, Shelf};
-use music::{PlaybackConfig, PlaybackEvents, PlaybackFactory, Player, Quality};
+use music::{Ask, PlaybackFactory};
 use reqwest::header::HeaderMap;
 use rodio::Source as _;
 use serde::{Deserialize, Serialize};
@@ -38,36 +38,19 @@ pub struct Loaded {
     loudness: Option<Loudness>,
 }
 
-pub struct Factory {
-    client: DeezerClient,
-}
-
-impl Factory {
-    pub fn new(client: DeezerClient) -> Self {
-        Self { client }
-    }
-}
-
-impl PlaybackFactory for Factory {
-    fn start(&self, config: PlaybackConfig) -> (Box<dyn Player>, Box<dyn PlaybackEvents>) {
-        engine::start(
-            Deezer {
-                client: self.client.clone(),
-                media: ranged::media("deezer", || self.client.http().clone()),
-                quality: config.quality,
-                shelf: config.vault.as_ref().map(|vault| vault.shelf("deezer")),
-            },
-            config,
-        )
-    }
+/// Starts the playback engine for a session, signed in or offline.
+pub fn factory(client: DeezerClient) -> Arc<dyn PlaybackFactory> {
+    engine::factory(move |config| Deezer {
+        client: client.clone(),
+        media: ranged::media("deezer", || client.http().clone()),
+        shelf: config.vault.as_ref().map(|vault| vault.shelf("deezer")),
+    })
 }
 
 struct Deezer {
     client: DeezerClient,
     /// The client downloads a seek starts go through.
     media: reqwest::Client,
-    /// The level every track is asked for at.
-    quality: Quality,
     /// Where played tracks are kept, still striped the way the CDN sent them.
     shelf: Option<Shelf>,
 }
@@ -161,12 +144,12 @@ impl Fetch for Deezer {
     /// Resolves the stream url and its key together, since one answer carries both, at the
     /// chosen level or the best below it the license covers. The download starts decrypting as
     /// it arrives.
-    async fn load(&self, id: &str) -> Result<Loaded> {
-        let served = self.client.served(self.quality).await;
+    async fn load(&self, id: &str, ask: Ask) -> Result<Loaded> {
+        let served = self.client.served(ask.quality).await;
         if let Some(loaded) = self.recall(id, served).await {
             return Ok(loaded);
         }
-        let opened = self.client.open_stream(id, self.quality).await?;
+        let opened = self.client.open_stream(id, ask.quality).await?;
         let total = opened.response.content_length();
         let reach = self.reach(id, &opened);
         let body = match &self.shelf {

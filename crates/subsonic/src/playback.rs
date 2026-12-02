@@ -15,7 +15,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 use engine::{self, Fetch, Loudness};
 use music::vault::{Recording, Shelf};
-use music::{PlaybackConfig, PlaybackEvents, PlaybackFactory, Player, Transcode};
+use music::{Ask, PlaybackFactory, Transcode};
 use serde::{Deserialize, Serialize};
 use sound::aac::Aac;
 use sound::decode::{Decoded, Media};
@@ -36,33 +36,16 @@ pub struct Loaded {
     file: Option<Arc<ranged::File>>,
 }
 
-pub struct Factory {
-    client: SubsonicClient,
-}
-
-impl Factory {
-    pub fn new(client: SubsonicClient) -> Self {
-        Self { client }
-    }
-}
-
-impl PlaybackFactory for Factory {
-    fn start(&self, config: PlaybackConfig) -> (Box<dyn Player>, Box<dyn PlaybackEvents>) {
-        engine::start(
-            Subsonic {
-                client: self.client.clone(),
-                media: ranged::media("subsonic", || self.client.http.clone()),
-                transcode: config.transcode,
-                shelf: config.vault.as_ref().map(|vault| {
-                    vault
-                        .shelf("subsonic")
-                        .within(self.client.identity())
-                        .plain()
-                }),
-            },
-            config,
-        )
-    }
+/// Starts the playback engine for a session, signed in or offline.
+pub fn factory(client: SubsonicClient) -> Arc<dyn PlaybackFactory> {
+    engine::factory(move |config| Subsonic {
+        client: client.clone(),
+        media: ranged::media("subsonic", || client.http.clone()),
+        shelf: config
+            .vault
+            .as_ref()
+            .map(|vault| vault.shelf("subsonic").within(client.identity()).plain()),
+    })
 }
 
 struct Subsonic {
@@ -71,7 +54,6 @@ struct Subsonic {
     /// gives up on a stalled request sooner than the api client. That includes a track the
     /// server converts on its own. A conversion Sonora asks for keeps the api client.
     media: reqwest::Client,
-    transcode: Transcode,
     /// Where played tracks are kept, so playing one again needs nothing from the server.
     shelf: Option<Shelf>,
 }
@@ -97,13 +79,17 @@ impl From<Details> for Facts {
 impl Subsonic {
     /// What tells two kept copies of one track id apart: the server it came from and the
     /// conversion it was asked for.
-    fn variant(&self) -> String {
-        format!("{}|{:?}", self.client.identity(), self.transcode)
+    fn variant(&self, transcode: Transcode) -> String {
+        format!("{}|{transcode:?}", self.client.identity())
     }
 
     /// The track from the vault, when it was kept from this server in this format.
-    async fn recall(&self, id: &str) -> Option<Loaded> {
-        let kept = self.shelf.as_ref()?.find(id, &self.variant()).await?;
+    async fn recall(&self, id: &str, transcode: Transcode) -> Option<Loaded> {
+        let kept = self
+            .shelf
+            .as_ref()?
+            .find(id, &self.variant(transcode))
+            .await?;
         let facts = serde_json::from_slice::<Option<Facts>>(&kept.facts)
             .inspect_err(|error| {
                 log::warn!("playback: the kept facts of {id} do not read: {error}")
@@ -148,19 +134,19 @@ impl Fetch for Subsonic {
     /// Opens the stream and asks for the length and loudness at the same time, so neither round
     /// trip waits on the other. The preroll usually covers the lookup entirely. A kept track
     /// asks the server nothing.
-    async fn load(&self, id: &str) -> Result<Loaded> {
-        if let Some(loaded) = self.recall(id).await {
+    async fn load(&self, id: &str, ask: Ask) -> Result<Loaded> {
+        if let Some(loaded) = self.recall(id, ask.transcode).await {
             return Ok(loaded);
         }
         let told = Arc::new(OnceLock::new());
         let (stream, details) = tokio::join!(
             async {
-                let original = self.transcode == Transcode::default();
+                let original = ask.transcode == Transcode::default();
                 let http = match original {
                     true => &self.media,
                     false => &self.client.http,
                 };
-                let response = self.client.open_stream(http, id, self.transcode).await?;
+                let response = self.client.open_stream(http, id, ask.transcode).await?;
                 let total = response.content_length();
                 let remote = Remote::new(&response);
                 let seekable = original && ranged::ranges(&response);
@@ -171,7 +157,7 @@ impl Fetch for Subsonic {
                             let facts = told.get().cloned().map(Facts::from);
                             serde_json::to_vec(&facts).ok()
                         };
-                        shelf.keep(id, &self.variant(), facts, response)
+                        shelf.keep(id, &self.variant(ask.transcode), facts, response)
                     }
                     None => Recording::through(response),
                 };

@@ -21,7 +21,6 @@ use music::{
 };
 use reqwest::header::AUTHORIZATION;
 
-use crate::playback::Factory;
 pub use client::JellyfinClient;
 pub use lyrics::JellyfinLyrics;
 
@@ -197,7 +196,7 @@ impl MusicProvider for JellyfinProvider {
     /// Kept tracks are plain files, so they play from the stored sign-in alone.
     fn offline_playback(&self) -> Option<Arc<dyn PlaybackFactory>> {
         let credentials = auth::load(self.slug)?;
-        Some(Arc::new(Factory::new(JellyfinClient::new(&credentials))))
+        Some(playback::factory(JellyfinClient::new(&credentials)))
     }
 
     async fn restore(&self) -> Result<Option<ProviderSession>> {
@@ -279,7 +278,7 @@ fn session(client: JellyfinClient, profile: music::UserProfile) -> ProviderSessi
     ProviderSession {
         profile,
         api: Arc::new(client.clone()),
-        playback: Arc::new(Factory::new(client)),
+        playback: playback::factory(client),
         shape: Shape::Catalog(Catalog::Fixed),
         authenticated: true,
         capabilities: CAPABILITIES,

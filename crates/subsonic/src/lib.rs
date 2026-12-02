@@ -16,7 +16,6 @@ use music::{
     ProviderSession, RadioSeed, Shape, SignIn, credentials,
 };
 
-use crate::playback::Factory;
 pub use client::SubsonicClient;
 pub use lyrics::SubsonicLyrics;
 
@@ -83,7 +82,7 @@ impl SubsonicProvider {
         Ok(ProviderSession {
             profile,
             api: Arc::new(client.clone()),
-            playback: Arc::new(Factory::new(client)),
+            playback: playback::factory(client),
             shape: Shape::Catalog(Catalog::Fixed),
             authenticated: true,
             capabilities: Capabilities {
@@ -137,7 +136,7 @@ impl SubsonicProvider {
                 },
                 profile,
                 api: Arc::new(client.clone()),
-                playback: Arc::new(Factory::new(client)),
+                playback: playback::factory(client),
                 shape: Shape::Catalog(Catalog::Fixed),
                 authenticated: true,
             })),
@@ -285,7 +284,7 @@ impl MusicProvider for SubsonicProvider {
         )
         .inspect_err(|error| log::warn!("subsonic: cannot build an offline client: {error:#}"))
         .ok()?;
-        Some(Arc::new(Factory::new(client)))
+        Some(playback::factory(client))
     }
 
     async fn restore(&self) -> Result<Option<ProviderSession>> {

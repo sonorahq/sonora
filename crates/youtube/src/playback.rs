@@ -15,7 +15,7 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use engine::{self, Fetch, Loudness};
 use music::vault::{Recording, Shelf};
-use music::{Encoding, Offer, PlaybackConfig, PlaybackEvents, PlaybackFactory, Player, Quality};
+use music::{Ask, Encoding, Offer, PlaybackFactory, Quality};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use serde::{Deserialize, Serialize};
 use sound::decode::Decoded;
@@ -78,36 +78,19 @@ pub struct Loaded {
     encoding: Option<Encoding>,
 }
 
-pub struct Factory {
-    api: Arc<YtMusic>,
-}
-
-impl Factory {
-    pub fn new(api: Arc<YtMusic>) -> Self {
-        Self { api }
-    }
-}
-
-impl PlaybackFactory for Factory {
-    fn start(&self, config: PlaybackConfig) -> (Box<dyn Player>, Box<dyn PlaybackEvents>) {
-        engine::start(
-            YouTube {
-                api: self.api.clone(),
-                media: ranged::media("youtube", reqwest::Client::new),
-                ceiling: ceiling(config.quality),
-                shelf: config.vault.as_ref().map(|vault| vault.shelf("youtube")),
-            },
-            config,
-        )
-    }
+/// Starts the playback engine for a session, signed in, a guest or offline.
+pub fn factory(api: Arc<YtMusic>) -> Arc<dyn PlaybackFactory> {
+    engine::factory(move |config| YouTube {
+        api: api.clone(),
+        media: ranged::media("youtube", reqwest::Client::new),
+        shelf: config.vault.as_ref().map(|vault| vault.shelf("youtube")),
+    })
 }
 
 struct YouTube {
     api: Arc<YtMusic>,
     /// The client a seek's own download asks the stream host with.
     media: reqwest::Client,
-    /// The highest bitrate a stream is chosen at, in bits per second, or `None` for the best.
-    ceiling: Option<u32>,
     /// Where played tracks are kept, so playing one again asks YouTube for nothing.
     shelf: Option<Shelf>,
 }
@@ -159,19 +142,14 @@ impl Fetch for YouTube {
     /// Opens the stream and waits for the preroll, giving a stalled attempt one more go before
     /// failing. Only a timeout is retried, since a refusal from the stream host is as final the
     /// second time.
-    async fn load(&self, id: &str) -> Result<Loaded> {
-        if let Some(loaded) = self.recall(id).await {
+    async fn load(&self, id: &str, ask: Ask) -> Result<Loaded> {
+        let ceiling = ceiling(ask.quality);
+        if let Some(loaded) = self.recall(id, ceiling).await {
             return Ok(loaded);
         }
         let mut attempt = 1;
         loop {
-            let opened = attempt_open(
-                &self.api,
-                &self.media,
-                id,
-                self.ceiling,
-                self.shelf.as_ref(),
-            );
+            let opened = attempt_open(&self.api, &self.media, id, ceiling, self.shelf.as_ref());
             match opened.await {
                 Err(error) if attempt < ATTEMPTS && error.is::<tokio::time::error::Elapsed>() => {
                     log::warn!("playback: {id} stalled, trying again: {error:#}");
@@ -257,14 +235,10 @@ impl Fetch for YouTube {
 }
 
 impl YouTube {
-    /// The track from the vault, when it was kept at the quality asked for. Nothing here
-    /// reaches YouTube, so a kept track needs no player request and no token.
-    async fn recall(&self, id: &str) -> Option<Loaded> {
-        let kept = self
-            .shelf
-            .as_ref()?
-            .find(id, &variant(self.ceiling))
-            .await?;
+    /// The track from the vault, when it was kept under `ceiling`. Nothing here reaches
+    /// YouTube, so a kept track needs no player request and no token.
+    async fn recall(&self, id: &str, ceiling: Option<u32>) -> Option<Loaded> {
+        let kept = self.shelf.as_ref()?.find(id, &variant(ceiling)).await?;
         let facts = serde_json::from_slice::<Facts>(&kept.facts)
             .inspect_err(|error| {
                 log::warn!("playback: the kept facts of {id} do not read: {error}")

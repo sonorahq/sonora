@@ -1,6 +1,6 @@
 mod media;
 
-pub(super) use media::OfflineFactory;
+pub(super) use media::offline;
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -50,7 +50,6 @@ impl PlaybackFactory for Factory {
         let audio = media::Audio {
             shelf: config.vault.as_ref().map(|vault| vault.shelf("spotify")),
             session: Some(self.session.clone()),
-            quality: config.quality,
         };
         if soloist::ready_for(self.session.username()) {
             let (daemon, events) = soloist::start(self.session.username(), &config);
@@ -60,6 +59,7 @@ impl PlaybackFactory for Factory {
                     connect: self.connect.clone(),
                     context: Mutex::default(),
                     audio,
+                    quality: config.tuning.ask.quality,
                 }),
                 events,
             );
@@ -78,6 +78,8 @@ struct Official {
     connect: Arc<Connect>,
     context: Mutex<Option<Collection>>,
     audio: media::Audio,
+    /// The level a download is fetched at.
+    quality: Quality,
 }
 
 impl Official {
@@ -113,7 +115,7 @@ impl Player for Official {
             return Box::pin(async { Err(anyhow!("spotify keeps no downloads here")) });
         };
         let id = track_id.to_owned();
-        let quality = self.audio.quality;
+        let quality = self.quality;
         Box::pin(async move { media::download(&session, &shelf, &id, quality, progress).await })
     }
 
