@@ -317,6 +317,17 @@ pub enum PlaybackEvent {
     Seeked,
 }
 
+/// What Soloist plays while it has playback. Soloist plays outside the engine, so no
+/// [`PlaybackEvent`] tells of it, and a follower compares one of these with the last it saw.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct SoloistPlay {
+    /// The song's id as the device reports it, which is not a [`TrackId`].
+    pub id: String,
+    pub playing: bool,
+    /// Where the song is now, carried on from the last report while it plays.
+    pub position: Duration,
+}
+
 /// A drag of the volume slider: the level it is at, and the other device that had playback
 /// when it began, `None` for this app.
 struct Slide {
@@ -937,6 +948,21 @@ impl Playback {
     /// The other device that has playback, which is shown in place of this app's own track.
     pub fn steered(&self, cx: &App) -> Option<Elsewhere> {
         self.steering(cx).map(|(_, steered)| steered)
+    }
+
+    /// Soloist's playback while Soloist has it. Soloist is this app's own Spotify player, so its
+    /// songs count as played here, unlike those of another device, which listens for itself.
+    pub(crate) fn soloist(&self, cx: &App) -> Option<SoloistPlay> {
+        let (devices, steered) = self.steering(cx)?;
+        if devices.read(cx).local_device()?.id != steered.device.id {
+            return None;
+        }
+        let state = &steered.state;
+        Some(SoloistPlay {
+            id: state.track.as_ref()?.id.clone(),
+            playing: state.playing,
+            position: state.live_position(),
+        })
     }
 
     /// The active queue for every consumer, selected once from local or remote playback.

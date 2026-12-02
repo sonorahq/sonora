@@ -11,6 +11,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use futures::future::join_all;
 use gpui::{App, Context, Entity, SharedString, Task};
+use logic::live::ListenMode;
 use music::{MusicApi, Report, Track, TrackId};
 use scrobble::{self, Account, KeyRefused, Link, Play, Secret, Service};
 use std::sync::Arc;
@@ -19,7 +20,7 @@ use tokio::task::AbortHandle;
 
 use storage::Database;
 
-use crate::playback::PlaybackEvent;
+use crate::playback::{PlaybackEvent, SoloistPlay};
 use crate::{
     AppSettings, Io, Network, Outcome, Playback, PlaybackState, Reconnected, Session, Toast,
     Toasts, join,
@@ -35,6 +36,8 @@ const KEY_REFUSED: &str = "settings-scrobble-key-refused";
 /// How often a playing track's position is repeated to its provider, as Plex's own players do,
 /// so the server's playhead moves between a start, a pause, a seek and a stop.
 const BEAT: Duration = Duration::from_secs(10);
+/// How far Soloist's clock has to move from where it should be before it reads as a seek.
+const JUMP: Duration = Duration::from_secs(2);
 
 /// One state report on its way to the provider that served the track.
 type Reported = (Arc<dyn MusicApi>, String, Report, Duration);
@@ -184,6 +187,8 @@ pub struct Scrobbling {
     /// When the provider last heard a report, so the next [`BEAT`] counts from a start, a pause
     /// or a seek.
     told: Instant,
+    /// What Soloist played when this entity last looked, and when that was.
+    soloist: Option<(SoloistPlay, Instant)>,
     /// The queue that sends state reports one at a time. A segue puts a stop and the next start
     /// back to back, and the start has to land last or the server forgets the new track.
     reports: mpsc::UnboundedSender<Reported>,
@@ -267,6 +272,7 @@ impl Scrobbling {
             reported: false,
             position: Duration::ZERO,
             told: Instant::now(),
+            soloist: None,
             reports: send_reports(&io),
             _hearing: hearing,
             link: None,
@@ -471,16 +477,20 @@ impl Scrobbling {
     /// Starts a play and reports it to every live service. A pause and resume of the same track
     /// keeps the original start time, so the listen is timed from when it really began.
     fn begin(&mut self, cx: &mut Context<Self>) {
+        let playback = self.playback.read(cx);
+        let (track, position) = match playback.soloist(cx) {
+            Some(soloist) => (playback.shown_track(cx), soloist.position),
+            None => (playback.track().cloned(), playback.position()),
+        };
         // a station's song is only what its note says, so no service hears of it, and the song
         // it took over from stops showing as playing
-        if self.playback.read(cx).listen_mode().live() {
+        if ListenMode::of(track.as_ref()).live() {
             if self.current.is_some() {
                 self.end(cx);
             }
             return;
         }
-        let playback = self.playback.read(cx);
-        let Some(track) = playback.track() else {
+        let Some(track) = track else {
             return;
         };
         let resumed = track.id.is_some() && self.current == track.id;
@@ -494,8 +504,8 @@ impl Scrobbling {
                 row.sent = false;
             }
         }
-        self.play = played(track, self.started);
-        self.position = playback.position();
+        self.play = played(&track, self.started);
+        self.position = position;
         self.listening(true);
         self.report(Report::Playing, cx);
         self.show(cx);
@@ -517,13 +527,11 @@ impl Scrobbling {
     /// pause takes the status back from the services, and a seek moves it to the new position.
     /// A track restored paused at launch was never reported, so it stays quiet until it plays.
     fn moved(&mut self, cx: &mut Context<Self>) {
-        let playback = self.playback.read(cx);
-        let id = playback.track().and_then(|track| track.id.as_ref());
-        if self.current.is_none() || id != self.current.as_ref() {
+        let (current, playing, position) = self.hearing(cx);
+        if self.current.is_none() || !current {
             return;
         }
-        let playing = *playback.state() == PlaybackState::Playing;
-        self.position = playback.position();
+        self.position = position;
         self.listening(playing);
         match playing {
             true => {
@@ -599,14 +607,14 @@ impl Scrobbling {
     /// Repeats the position to the provider every [`BEAT`] while the track plays, and submits
     /// the play to every service that has not had it yet, once it has played long enough.
     fn tick(&mut self, cx: &mut Context<Self>) {
+        self.follow(cx);
         if self.play.is_none() && self.current.is_none() {
             return;
         }
-        let playback = self.playback.read(cx);
-        let current = playback.track().and_then(|track| track.id.as_ref()) == self.current.as_ref();
-        let playing = current && *playback.state() == PlaybackState::Playing;
+        let (current, playing, position) = self.hearing(cx);
+        let playing = current && playing;
         if current {
-            self.position = playback.position();
+            self.position = position;
         }
         self.listening(playing);
         if playing && self.told.elapsed() >= BEAT {
@@ -640,6 +648,57 @@ impl Scrobbling {
             row.sent = true;
             row.submit.play(row.account.clone(), play.clone());
         }
+    }
+
+    /// Follows Soloist, which plays outside the engine and so reaches this entity only as
+    /// redraws. A new song ends the play before it and begins its own once it plays and its
+    /// details are read in. A change of play state or a jump of the clock is a pause or a seek,
+    /// and Soloist letting go ends the play unless the engine took the song over.
+    fn follow(&mut self, cx: &mut Context<Self>) {
+        let playback = self.playback.read(cx);
+        let now = playback.soloist(cx);
+        let engine = playback.track().and_then(|track| track.id.as_ref()) == self.current.as_ref();
+        let seen = now.clone().map(|play| (play, Instant::now()));
+        let before = std::mem::replace(&mut self.soloist, seen);
+        let Some(now) = now else {
+            if before.is_some() && !engine {
+                self.end(cx);
+            }
+            return;
+        };
+        let before = before.filter(|(play, _)| play.id == now.id);
+        if before.is_none() && self.current.is_some() {
+            self.end(cx);
+        }
+        if self.current.is_none() {
+            if now.playing {
+                self.begin(cx);
+            }
+            return;
+        }
+        let Some((before, at)) = before else {
+            return;
+        };
+        let expected = match before.playing {
+            true => before.position + at.elapsed(),
+            false => before.position,
+        };
+        if before.playing != now.playing || now.position.abs_diff(expected) > JUMP {
+            self.moved(cx);
+        }
+    }
+
+    /// Whether the play `begin` saw start is still what plays, whether it is moving and where it
+    /// is, from Soloist while it has playback and from the engine otherwise. `follow` ends a play
+    /// as soon as Soloist moves to another song, so any play still running is Soloist's.
+    fn hearing(&self, cx: &App) -> (bool, bool, Duration) {
+        let playback = self.playback.read(cx);
+        if let Some(soloist) = playback.soloist(cx) {
+            return (self.current.is_some(), soloist.playing, soloist.position);
+        }
+        let current = playback.track().and_then(|track| track.id.as_ref()) == self.current.as_ref();
+        let playing = *playback.state() == PlaybackState::Playing;
+        (current, playing, playback.position())
     }
 
     /// Whether the current track came from the active provider and the user asked to keep that
