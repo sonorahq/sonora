@@ -684,6 +684,8 @@ impl LibraryView {
             table.delegate_mut().source_mut().reshuffle();
             table.rebuild(cx);
         });
+        self.cards_dirty = true;
+        cx.notify();
     }
 
     pub fn select(&mut self, section: Section, cx: &mut Context<Self>) {
