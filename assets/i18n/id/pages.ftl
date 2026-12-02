@@ -192,3 +192,7 @@ tags-composer = Komposer
 tags-publisher = Penerbit
 tags-isrc = ISRC
 tags-comment = Komentar
+
+album-disc = Disk { $number }
+powerbar-queue = Antrean
+tags-album-artists = Artis album

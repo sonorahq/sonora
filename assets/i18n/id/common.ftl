@@ -243,3 +243,15 @@ nav-return-top = Kembali ke atas
 
 # power
 wake-reason = Musik sedang diputar
+
+account-service-server = { $service } · { $server }
+nav-radio = Radio
+filter-stations = Filter stasiun radio
+stations-empty = Tambahkan stasiun melalui alamat streaming, atau impor daftar putar stasiun.
+stations-not-loaded = Stasiun radio tidak dapat dimuat.
+kind-station = Stasiun radio
+count-stations =
+    { $count ->
+        [one] { $count } stasiun
+       *[other] { $count } stasiun
+    }
