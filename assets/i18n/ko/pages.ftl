@@ -94,7 +94,6 @@ artist-filter-singles = 싱글
 artist-filter-eps = EP
 artist-appears-on = 참여 앨범
 album-also-like = 추천 앨범
-album-tab-artists = 아티스트
 album-label = ℗ { $label }
 album-disc = 디스크 { $number }
 

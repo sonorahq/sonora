@@ -92,7 +92,6 @@ artist-filter-singles = Senzills
 artist-filter-eps = EP
 artist-appears-on = Apareix a
 album-also-like = També et pot agradar
-album-tab-artists = Artistes
 album-label = ℗ { $label }
 album-disc = Disc { $number }
 

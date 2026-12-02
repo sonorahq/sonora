@@ -95,7 +95,7 @@ artist-filter-eps = EPs
 artist-appears-on = Appears on
 album-also-like = You might also like
 album-more-by = More by { $artist }
-album-tab-artists = Artists
+album-similar-artists = Similar artists
 album-label = ℗ { $label }
 album-disc = Disc { $number }
 
