@@ -2144,6 +2144,8 @@ impl Playback {
         }
         let running = warm.and_then(|warm| warm.fetch.take());
         if !self.has_active_playback() && self.steering(cx).is_none() {
+            // A collection fetch has no current track until it finds one to start.
+            self.track = None;
             self.state = PlaybackState::Loading;
         }
         self.fetch = Some(match running {
