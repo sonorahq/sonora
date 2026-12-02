@@ -1633,11 +1633,14 @@ impl Aside {
                     // size the verse rests at.
                     let size = match (growing, shrinking && !active) {
                         (true, _) => {
-                            stepped_size(verse + (active_size - verse) * ramp(self.arrived, window))
+                            verse + stepped_size((active_size - verse) * ramp(self.arrived, window))
                         }
-                        (_, true) => stepped_size(
-                            active_size - (active_size - verse) * ramp(self.departed, window),
-                        ),
+                        (_, true) => {
+                            verse
+                                + stepped_size(
+                                    (active_size - verse) * (1. - ramp(self.departed, window)),
+                                )
+                        }
                         _ if active => active_size,
                         _ => verse,
                     };
@@ -3107,6 +3110,12 @@ fn risen_row(
     };
     let tint = sung.karaoke_tint;
     let front = reveal.width.unwrap_or(row_width * reveal.share);
+    // the fill as the words are timed, before `revealed` stretched it to carry the soft edge past
+    // the row's ends, so a syllable's first letter starts to glow just as the syllable starts
+    let timed = match reveal.width.is_some() && row_width > px(0.) {
+        true => front * (row_width / (row_width + reveal.soft)),
+        false => front,
+    };
     let blur = (verse * GLOW_BLUR).max(GLOW_BLUR_LEAST);
     // a right-to-left word is drawn whole, since its letters join across its syllables and
     // shaping them one by one would break them apart
@@ -3139,7 +3148,7 @@ fn risen_row(
         let reached = front - mark.start;
         // a letter glows as far as the fill has crossed it, so the glow follows the fill
         let glow = match reveal.shown && width > px(0.) {
-            true => mark.glow * ease_in_out((reached / width).clamp(0., 1.)),
+            true => mark.glow * ease_in_out(((timed - mark.start) / width).clamp(0., 1.)),
             false => 0.,
         };
         // a glowing letter lets some of its glow through
@@ -3517,6 +3526,7 @@ fn secondary_lyrics_lane(
         size,
         rise: px(0.),
         swell: false,
+        off_grid: false,
         ..*sung
     };
     let lyrics =
@@ -3772,8 +3782,8 @@ fn ramp(at: std::time::Instant, window: &mut Window) -> f32 {
     ease_out_expo(progress)
 }
 
-/// Rounds a font size to the nearest `SIZE_STEP`, so text that grows or shrinks through many
-/// sizes keeps few of them in the glyph atlas.
+/// Rounds a font size, or the part of one a verse has grown by, to the nearest `SIZE_STEP`, so
+/// text that grows or shrinks through many sizes keeps few of them in the glyph atlas.
 fn stepped_size(size: Pixels) -> Pixels {
     px((size.as_f32() / SIZE_STEP).round() * SIZE_STEP)
 }
