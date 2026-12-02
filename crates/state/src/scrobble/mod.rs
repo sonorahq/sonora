@@ -6,6 +6,7 @@
 //! play counts and now-playing list. A listen waits in a backlog until its service takes it, so
 //! one made offline is sent once the service can be reached.
 
+use std::collections::VecDeque;
 use std::time::{Duration, Instant, SystemTime};
 
 use futures::future::join_all;
@@ -31,6 +32,9 @@ mod backlog;
 const FAILED: &str = "settings-scrobble-failed";
 /// What the settings row says when the service refused the API key while linking.
 const KEY_REFUSED: &str = "settings-scrobble-key-refused";
+/// How often a playing track's position is repeated to its provider, as Plex's own players do,
+/// so the server's playhead moves between a start, a pause, a seek and a stop.
+const BEAT: Duration = Duration::from_secs(10);
 
 /// One state report on its way to the provider that served the track.
 type Reported = (Arc<dyn MusicApi>, String, Report, Duration);
@@ -177,6 +181,9 @@ pub struct Scrobbling {
     reported: bool,
     /// Where the current track was last heard, for the report that says it stopped.
     position: Duration,
+    /// When the provider last heard a report, so the next [`BEAT`] counts from a start, a pause
+    /// or a seek.
+    told: Instant,
     /// The queue that sends state reports one at a time. A segue puts a stop and the next start
     /// back to back, and the start has to land last or the server forgets the new track.
     reports: mpsc::UnboundedSender<Reported>,
@@ -259,6 +266,7 @@ impl Scrobbling {
             since: None,
             reported: false,
             position: Duration::ZERO,
+            told: Instant::now(),
             reports: send_reports(&io),
             _hearing: hearing,
             link: None,
@@ -588,10 +596,10 @@ impl Scrobbling {
         }
     }
 
-    /// Submits the play to every service that has not had it yet, once it has played long
-    /// enough.
+    /// Repeats the position to the provider every [`BEAT`] while the track plays, and submits
+    /// the play to every service that has not had it yet, once it has played long enough.
     fn tick(&mut self, cx: &mut Context<Self>) {
-        if self.play.is_none() {
+        if self.play.is_none() && self.current.is_none() {
             return;
         }
         let playback = self.playback.read(cx);
@@ -601,6 +609,9 @@ impl Scrobbling {
             self.position = playback.position();
         }
         self.listening(playing);
+        if playing && self.told.elapsed() >= BEAT {
+            self.report(Report::Progress, cx);
+        }
         let played = self.time_listened();
         let Some(play) = self.play.as_ref() else {
             return;
@@ -645,7 +656,8 @@ impl Scrobbling {
     }
 
     /// Sends the provider the current track's state at the last position heard.
-    fn report(&self, report: Report, cx: &App) {
+    fn report(&mut self, report: Report, cx: &App) {
+        self.told = Instant::now();
         let Some((client, id)) = self.provider(cx) else {
             return;
         };
@@ -713,18 +725,43 @@ fn played(track: &Track, at: SystemTime) -> Option<Play> {
     })
 }
 
-/// Starts the task that sends state reports in the order they were queued. It ends when the
-/// entity drops its sender.
+/// Starts the task that sends state reports in the order they were queued. Before each one goes
+/// out, a progress report that a newer one already overtook is dropped, so a slow server never
+/// holds a pause or a stop behind positions that are out of date. It ends when the entity drops
+/// its sender.
 fn send_reports(io: &Io) -> mpsc::UnboundedSender<Reported> {
     let (sender, mut queued) = mpsc::unbounded_channel::<Reported>();
     io.spawn(async move {
-        while let Some((client, id, report, position)) = queued.recv().await {
-            if let Err(error) = client.report(&id, report, position).await {
-                log::warn!("scrobble: cannot report the track to its provider: {error:#}");
+        let mut pending = VecDeque::new();
+        while let Some(first) = queued.recv().await {
+            pending.push_back(first);
+            loop {
+                while let Ok(next) = queued.try_recv() {
+                    pending.push_back(next);
+                }
+                drop_overtaken(&mut pending, |(_, _, report, _)| *report);
+                let Some((client, id, report, position)) = pending.pop_front() else {
+                    break;
+                };
+                if let Err(error) = client.report(&id, report, position).await {
+                    log::warn!("scrobble: cannot report the track to its provider: {error:#}");
+                }
             }
         }
     });
     sender
+}
+
+/// Drops every progress report that is not the last in `batch`, since a later report carries a
+/// newer position. Starts, pauses and stops stay, in their order.
+fn drop_overtaken<T>(batch: &mut VecDeque<T>, report: impl Fn(&T) -> Report) {
+    let last = batch.len().saturating_sub(1);
+    let mut index = 0;
+    batch.retain(|item| {
+        let keep = index == last || report(item) != Report::Progress;
+        index += 1;
+        keep
+    });
 }
 
 /// Starts the task that tells one service what plays, one call at a time and in the order they
@@ -758,4 +795,25 @@ fn tell(
         }
     });
     sender
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn overtaken_progress_is_dropped() {
+        use Report::*;
+        let mut batch = VecDeque::from([Playing, Progress, Progress, Paused, Playing, Progress]);
+        drop_overtaken(&mut batch, |report| *report);
+        assert_eq!(batch, [Playing, Paused, Playing, Progress]);
+
+        let mut batch = VecDeque::from([Progress, Progress, Stopped]);
+        drop_overtaken(&mut batch, |report| *report);
+        assert_eq!(batch, [Stopped]);
+
+        let mut batch = VecDeque::from([Progress]);
+        drop_overtaken(&mut batch, |report| *report);
+        assert_eq!(batch, [Progress]);
+    }
 }
