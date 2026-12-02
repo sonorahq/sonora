@@ -843,6 +843,7 @@ impl Aside {
         self.previous_active_line = None;
         self.departing_line = None;
         self.break_seen = None;
+        self.adopting = false;
         self.placing = true;
         self.drifts.clear();
         self.forget_measurements();
@@ -1498,11 +1499,11 @@ impl Aside {
             };
             self.readings = readings;
             self.resolved = std::time::Instant::now();
-            self.adopting = true;
             // New lyrics for the same song keep a break that plays on through them.
             let seen = self.break_seen;
             self.forget_verse();
             self.break_seen = seen;
+            self.adopting = true;
             self.anchor_verse();
         }
         self.showed = shown;
@@ -5206,28 +5207,30 @@ impl Interlude {
         // soft as a sung letter's is, and runs past the last dot by that edge so it ends fully lit.
         // A glowing dot lets some of its glow through, as a glowing letter does.
         let front = (width + dot) * self.swept();
-        let sweep = (front > px(0.)).then(|| {
-            div()
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .w(front)
-                .overflow_hidden()
-                .map(|this| match mirrored {
-                    true => this.right(margin).fade_sides(dot, px(0.)),
-                    false => this.left(margin).fade_sides(px(0.), dot),
-                })
-                .child(
-                    row(std::array::from_fn(|index| {
-                        let see = GLOW_SEE * (glows[index] / GLOW_MOST).min(1.);
-                        tinted(index, theme.foreground.opacity(1. - see))
-                    }))
+        let lit = row(std::array::from_fn(|index| {
+            let see = GLOW_SEE * (glows[index] / GLOW_MOST).min(1.);
+            tinted(index, theme.foreground.opacity(1. - see))
+        }));
+        let sweep = match self.swept() >= 1. {
+            // all lit, so nothing cuts the dots as they leave past the sweep's edges
+            true => Some(lit),
+            false => (front > px(0.)).then(|| {
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .w(front)
+                    .overflow_hidden()
                     .map(|this| match mirrored {
+                        true => this.right(margin).fade_sides(dot, px(0.)),
+                        false => this.left(margin).fade_sides(px(0.), dot),
+                    })
+                    .child(lit.map(|this| match mirrored {
                         true => this.right_0(),
                         false => this.left_0(),
-                    }),
-                )
-        });
+                    }))
+            }),
+        };
         let room_across = width + margin * 2.;
         let start = margin / room_across;
         let tall = dot + margin * 2.;
@@ -5238,9 +5241,10 @@ impl Interlude {
                 .relative()
                 .w(room_across)
                 .h(tall)
+                // the room for the glow reaches past the dots on both sides without widening the row
                 .map(|this| match mirrored {
-                    true => this.mr(inset),
-                    false => this.ml(inset),
+                    true => this.mr(inset).ml(-margin),
+                    false => this.ml(inset).mr(-margin),
                 })
                 .layer_scale(self.scale() / largest)
                 .layer_scale_origin(match mirrored {
