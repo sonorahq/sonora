@@ -205,6 +205,14 @@ pub trait MusicApi: Send + Sync {
     }
 
     fn share_url(&self, kind: MediaKind, id: &str) -> Option<String>;
+
+    /// A public link to `id` that the provider's server keeps, reusing one it already made for
+    /// the same item or asking for a new one. Only a provider whose capabilities list
+    /// `server_shares` answers, and callers ask only when `share_url` has no link.
+    async fn server_share(&self, _kind: MediaKind, _id: &str) -> Result<String> {
+        anyhow::bail!("this provider makes no share links")
+    }
+
     async fn profile(&self) -> Result<UserProfile>;
 
     async fn user(&self, _user_id: &str) -> Result<UserDetail> {
@@ -1202,13 +1210,17 @@ pub struct Capabilities {
     /// A playlist can be made public or private. A service whose playlists have no such setting
     /// leaves this off, and the menu item that changes it is never shown.
     pub playlist_visibility: bool,
+    /// The server makes a public link to an item on request, through
+    /// `MusicApi::server_share`, for an item `MusicApi::share_url` has no link for. Off when
+    /// the server has sharing turned off, so Copy link stays disabled there.
+    pub server_shares: bool,
 }
 
 impl Capabilities {
     /// What a full streaming service offers. Pins of the provider's own are not among them,
     /// since only Spotify and Apple Music keep any. Converting on request is not either, since
-    /// only Subsonic does it. Playlist covers, order, smart playlists and radio stations are
-    /// left for each provider to turn on.
+    /// only Subsonic does it. Playlist covers, order, smart playlists, radio stations and
+    /// server shares are left for each provider to turn on.
     pub const ALL: Self = Self {
         follow_artists: true,
         radio: true,
@@ -1228,6 +1240,7 @@ impl Capabilities {
         song_arrival: None,
         playlist_arrival: None,
         playlist_visibility: true,
+        server_shares: false,
     };
 
     /// Nothing beyond listing and playing.
@@ -1250,6 +1263,7 @@ impl Capabilities {
         song_arrival: None,
         playlist_arrival: None,
         playlist_visibility: false,
+        server_shares: false,
     };
 }
 
