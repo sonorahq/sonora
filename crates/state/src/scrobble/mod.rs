@@ -652,8 +652,8 @@ impl Scrobbling {
 
     /// Follows Soloist, which plays outside the engine and so reaches this entity only as
     /// redraws. A new song ends the play before it and begins its own once it plays and its
-    /// details are read in. A change of play state or a jump of the clock is a pause or a seek,
-    /// and Soloist letting go ends the play unless the engine took the song over.
+    /// details are read in. A change of play state or a jump of the clock is a pause or a seek.
+    /// Soloist letting go ends the play, or hands it to the engine when that holds the same song.
     fn follow(&mut self, cx: &mut Context<Self>) {
         let playback = self.playback.read(cx);
         let now = playback.soloist(cx);
@@ -661,8 +661,10 @@ impl Scrobbling {
         let seen = now.clone().map(|play| (play, Instant::now()));
         let before = std::mem::replace(&mut self.soloist, seen);
         let Some(now) = now else {
-            if before.is_some() && !engine {
-                self.end(cx);
+            match (before.is_some(), engine) {
+                (true, true) => self.moved(cx),
+                (true, false) => self.end(cx),
+                (false, _) => {}
             }
             return;
         };
