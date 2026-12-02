@@ -12,6 +12,7 @@ use tokio::sync::oneshot;
 use music::connect::{Collection, Command, Connect, QueuedTrack, Request, Snapshot, Start};
 use music::{
     Encoding, Fraction, Offer, PlaybackConfig, PlaybackEvents, PlaybackFactory, Player, Quality,
+    TrackId,
 };
 
 use super::session::Session;
@@ -109,42 +110,45 @@ impl Official {
 }
 
 impl Player for Official {
-    fn download(&self, track_id: &str, progress: Fraction) -> BoxFuture<'static, Result<()>> {
+    fn download(&self, track_id: &TrackId, progress: Fraction) -> BoxFuture<'static, Result<()>> {
         let (Some(session), Some(shelf)) = (self.audio.session.clone(), self.audio.shelf.clone())
         else {
             return Box::pin(async { Err(anyhow!("spotify keeps no downloads here")) });
         };
-        let id = track_id.to_owned();
+        let Some(id) = track_id.provider().map(str::to_owned) else {
+            return Box::pin(async { Err(anyhow!("a file or a station is no Spotify song")) });
+        };
         let quality = self.quality;
         Box::pin(async move { media::download(&session, &shelf, &id, quality, progress).await })
     }
 
-    fn downloaded(&self, track_id: &str) -> bool {
+    fn downloaded(&self, track_id: &TrackId) -> bool {
         self.audio
             .shelf
             .as_ref()
-            .is_some_and(|shelf| shelf.holds(track_id))
+            .zip(track_id.provider())
+            .is_some_and(|(shelf, id)| shelf.holds(id))
     }
 
-    fn plays_offline(&self, _track_id: &str) -> bool {
+    fn plays_offline(&self, _track_id: &TrackId) -> bool {
         false
     }
 
-    fn discard(&self, track_id: &str) {
-        if let Some(shelf) = &self.audio.shelf {
-            shelf.discard(track_id);
+    fn discard(&self, track_id: &TrackId) {
+        if let (Some(shelf), Some(id)) = (&self.audio.shelf, track_id.provider()) {
+            shelf.discard(id);
         }
     }
 
-    fn load(&self, track_id: &str, at: Duration, _seamless: bool) -> Result<()> {
-        self.select(track_id, at, true)
+    fn load(&self, track_id: &TrackId, at: Duration, _seamless: bool) -> Result<()> {
+        self.select(track_id.require_provider()?, at, true)
     }
 
-    fn load_paused_at(&self, track_id: &str, at: Duration) -> Result<()> {
-        self.select(track_id, at, false)
+    fn load_paused_at(&self, track_id: &TrackId, at: Duration) -> Result<()> {
+        self.select(track_id.require_provider()?, at, false)
     }
 
-    fn preload(&self, _track_id: &str, _segue: bool) -> Result<()> {
+    fn preload(&self, _track_id: &TrackId, _segue: bool) -> Result<()> {
         Ok(())
     }
 

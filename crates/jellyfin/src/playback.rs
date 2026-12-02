@@ -16,7 +16,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 use engine::{self, Fetch, Loudness};
 use music::vault::{Recording, Shelf};
-use music::{Ask, Encoding, PlaybackFactory, Transcode};
+use music::{Ask, Encoding, PlaybackFactory, TrackId, Transcode};
 use serde::{Deserialize, Serialize};
 use sound::aac::Aac;
 use sound::decode::{Decoded, Media};
@@ -157,7 +157,8 @@ impl Fetch for Jellyfin {
     /// Opens the stream and asks for the length and loudness at the same time, so neither round
     /// trip waits on the other. An MP4 file whose index sits at its end fetches that index by
     /// a range request before the rest arrives. A kept track asks the server nothing.
-    async fn load(&self, id: &str, ask: Ask) -> Result<Loaded> {
+    async fn load(&self, track: &TrackId, ask: Ask) -> Result<Loaded> {
+        let id = track.require_provider()?;
         if let Some(loaded) = self.recall(id, ask.transcode).await {
             return Ok(loaded);
         }
@@ -212,7 +213,8 @@ impl Fetch for Jellyfin {
         })
     }
 
-    async fn label(&self, id: &str) -> Option<String> {
+    async fn label(&self, track: &TrackId) -> Option<String> {
+        let id = track.provider()?;
         self.client.details(id).await.label
     }
 
@@ -245,7 +247,8 @@ impl Fetch for Jellyfin {
 
     /// Opens a decoder over a stream whose metadata was prepared on the cancellable load task,
     /// and places it at `at`.
-    fn open(&self, id: &str, loaded: &Loaded, at: Duration) -> Option<Decoded> {
+    fn open(&self, track: &TrackId, loaded: &Loaded, at: Duration) -> Option<Decoded> {
+        let id = track.provider()?;
         let total = loaded.stream.total();
         let mut builder = rodio::Decoder::builder()
             .with_symphonia_decoder::<Aac>()
@@ -277,7 +280,13 @@ impl Fetch for Jellyfin {
     /// Opens the track at `at`, from a download started near `at` when the main one is far from
     /// it and the file allows that. Otherwise the decoder waits for the main download to get
     /// there, as [`open`](Fetch::open) does.
-    fn open_near(&self, id: &str, loaded: &Loaded, at: Duration) -> Option<(Decoded, Duration)> {
+    fn open_near(
+        &self,
+        track: &TrackId,
+        loaded: &Loaded,
+        at: Duration,
+    ) -> Option<(Decoded, Duration)> {
+        let id = track.provider()?;
         let file = loaded.file.as_ref().zip(loaded.details.duration);
         let entered = file.and_then(|(file, length)| {
             file.enter(&loaded.stream, length, at, |reader| {
@@ -286,7 +295,7 @@ impl Fetch for Jellyfin {
         });
         entered
             .map(|(decoder, start)| (Decoded::new(decoder), start))
-            .or_else(|| self.open(id, loaded, at).map(|source| (source, at)))
+            .or_else(|| self.open(track, loaded, at).map(|source| (source, at)))
     }
 
     /// A decoder opened before its track finished arriving may only read forward, so every seek

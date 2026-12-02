@@ -11,7 +11,7 @@ use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use engine::{self, Fetch, Loudness};
 use music::vault::{Recording, Shelf};
-use music::{Ask, PlaybackFactory};
+use music::{Ask, PlaybackFactory, TrackId};
 use serde::{Deserialize, Serialize};
 use sound::aac::Aac;
 use sound::decode::{Decoded, Media};
@@ -103,7 +103,8 @@ impl Fetch for Plex {
 
     /// Asks the server where the file is and how loud it is, then opens it. A kept track asks
     /// the server nothing.
-    async fn load(&self, id: &str, _ask: Ask) -> Result<Loaded> {
+    async fn load(&self, track: &TrackId, _ask: Ask) -> Result<Loaded> {
+        let id = track.require_provider()?;
         if let Some(loaded) = self.recall(id).await {
             return Ok(loaded);
         }
@@ -126,7 +127,8 @@ impl Fetch for Plex {
         Ok(Loaded { stream, details })
     }
 
-    async fn label(&self, id: &str) -> Option<String> {
+    async fn label(&self, track: &TrackId) -> Option<String> {
+        let id = track.provider()?;
         self.client.details(id).await.ok()?.label
     }
 
@@ -149,7 +151,8 @@ impl Fetch for Plex {
 
     /// Builds a decoder over a stream and places it at `at`. The bytes past the preroll are
     /// still arriving, so this only reads the header.
-    fn open(&self, id: &str, loaded: &Loaded, at: Duration) -> Option<Decoded> {
+    fn open(&self, track: &TrackId, loaded: &Loaded, at: Duration) -> Option<Decoded> {
+        let id = track.provider()?;
         let total = loaded.stream.total();
         let mut builder = rodio::Decoder::builder()
             .with_symphonia_decoder::<Aac>()

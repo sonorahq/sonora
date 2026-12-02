@@ -18,7 +18,7 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use engine::{self, Fetch, Loudness};
 use music::vault::{Recording, Shelf};
-use music::{Ask, Encoding, PlaybackFactory, Quality};
+use music::{Ask, Encoding, PlaybackFactory, Quality, TrackId};
 use reqwest::header::HeaderMap;
 use rodio::Source as _;
 use serde::{Deserialize, Serialize};
@@ -615,7 +615,8 @@ impl Fetch for Tidal {
 
     /// Asks for the chosen quality, or the best below it the account may play, and starts the
     /// download, waiting only for the preroll, and for that no longer than `PRIMING`.
-    async fn load(&self, id: &str, ask: Ask) -> Result<Loaded> {
+    async fn load(&self, track: &TrackId, ask: Ask) -> Result<Loaded> {
+        let id = track.require_provider()?;
         if let Some(loaded) = self.recall(id, ask.quality).await {
             return Ok(loaded);
         }
@@ -689,8 +690,8 @@ impl Fetch for Tidal {
         true
     }
 
-    fn open(&self, id: &str, loaded: &Loaded, at: Duration) -> Option<Decoded> {
-        self.open_near(id, loaded, at).map(|(source, _)| source)
+    fn open(&self, track: &TrackId, loaded: &Loaded, at: Duration) -> Option<Decoded> {
+        self.open_near(track, loaded, at).map(|(source, _)| source)
     }
 
     /// Builds a decoder placed at `at`. Only the header is read here, and a position past the
@@ -701,7 +702,13 @@ impl Fetch for Tidal {
     /// segment that covers it, trimming what comes before the position off the front. A file
     /// that has all arrived is opened seekable and moved. `None` when the position cannot be
     /// reached, which leaves a seek where it was rather than starting the track again.
-    fn open_near(&self, id: &str, loaded: &Loaded, at: Duration) -> Option<(Decoded, Duration)> {
+    fn open_near(
+        &self,
+        track: &TrackId,
+        loaded: &Loaded,
+        at: Duration,
+    ) -> Option<(Decoded, Duration)> {
+        let id = track.provider()?;
         let (source, start) = match &loaded.timeline {
             Some(timeline) => self.open_segments(id, loaded, timeline, at),
             None => self.open_file(id, loaded, at),

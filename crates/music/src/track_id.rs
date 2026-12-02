@@ -35,6 +35,12 @@ impl TrackId {
         }
     }
 
+    /// The provider's own id, or an error for a file or a station, which no provider plays.
+    pub fn require_provider(&self) -> anyhow::Result<&str> {
+        self.provider()
+            .ok_or_else(|| anyhow::anyhow!("a file or a station is no provider's song"))
+    }
+
     /// The provider's own id, given up by value.
     pub fn into_provider(self) -> Option<String> {
         match self {

@@ -652,7 +652,7 @@ pub struct Playback {
     analyzer: Analyzer,
     /// What the engines reported about the sound of the last few tracks they opened, newest
     /// last, for the signal path.
-    signals: VecDeque<(String, TrackSignal)>,
+    signals: VecDeque<(TrackId, TrackSignal)>,
     repeat: Repeat,
     radio: bool,
     /// The track the current similar-tracks suggestions were drawn from.
@@ -1231,14 +1231,14 @@ impl Playback {
             self.signals
                 .iter()
                 .rev()
-                .find(|(known, _)| id == known.as_str())
+                .find(|(known, _)| known == id)
                 .map(|(_, track)| track),
         )
     }
 
     /// Keeps what an engine reported about the sound of track `id`, in place of any older
     /// report for it.
-    fn learn_signal(&mut self, id: String, track: TrackSignal, cx: &mut Context<Self>) {
+    fn learn_signal(&mut self, id: TrackId, track: TrackSignal, cx: &mut Context<Self>) {
         self.signals.retain(|(known, _)| *known != id);
         if self.signals.len() == SIGNALS {
             self.signals.pop_front();
@@ -1300,7 +1300,7 @@ impl Playback {
         let Some(engine) = self.engine_for(id) else {
             return;
         };
-        if let Err(error) = engine.preload(&id.to_string(), segue) {
+        if let Err(error) = engine.preload(id, segue) {
             self.preloaded = None;
             log::warn!("playback: cannot preload {}: {error:#}", track.name);
         }
@@ -1377,7 +1377,7 @@ impl Playback {
                     return;
                 };
                 engine.within(this.collection_for(&id, cx).as_ref());
-                if let Err(error) = engine.load(&id.to_string(), at, start == Start::Segue) {
+                if let Err(error) = engine.load(&id, at, start == Start::Segue) {
                     let reason = crate::blamed(&error, cx);
                     this.failed(reason, cx);
                 }
@@ -2880,7 +2880,7 @@ impl Playback {
             return;
         };
         engine.within(self.collection_for(id, cx).as_ref());
-        match engine.load_paused_at(&id.to_string(), at) {
+        match engine.load_paused_at(id, at) {
             Ok(()) => {
                 self.resume_ready = true;
                 self.state = PlaybackState::Paused;
@@ -3552,7 +3552,7 @@ impl Playback {
     ) -> Option<BoxFuture<'static, Result<()>>> {
         self.engine
             .as_deref()
-            .map(|engine| engine.download(id, progress))
+            .map(|engine| engine.download(&TrackId::Provider(id.to_owned()), progress))
     }
 
     /// Whether a streaming track plays with no network, which takes a download the provider can
@@ -3562,16 +3562,17 @@ impl Playback {
         let Some(engine) = self.engine.as_deref() else {
             return false;
         };
+        let track = TrackId::Provider(id.to_owned());
         match self.vault.unlocking() {
-            true => engine.plays_offline(id) && crate::downloads::downloaded(id, cx),
-            false => engine.plays_offline(id),
+            true => engine.plays_offline(&track) && crate::downloads::downloaded(id, cx),
+            false => engine.plays_offline(&track),
         }
     }
 
     /// Removes the download of a streaming track.
     pub fn discard(&self, id: &str) {
         if let Some(engine) = self.engine.as_deref() {
-            engine.discard(id);
+            engine.discard(&TrackId::Provider(id.to_owned()));
         }
     }
 
@@ -3583,6 +3584,7 @@ impl Playback {
     /// Rewrites the downloads `ids` that are still sealed as plain files, for a provider that
     /// keeps plain downloads. `None` while there is no streaming engine.
     pub fn unseal(&self, ids: Vec<String>) -> Option<BoxFuture<'static, ()>> {
+        let ids = ids.into_iter().map(TrackId::Provider).collect();
         self.engine.as_deref().map(|engine| engine.unseal(ids))
     }
 
@@ -3728,7 +3730,7 @@ impl Playback {
     fn restart_output(
         &mut self,
         local: bool,
-        heard: Option<(String, Duration)>,
+        heard: Option<(TrackId, Duration)>,
         cx: &mut Context<Self>,
     ) {
         self.reopen(local, heard, true, cx);
@@ -3739,7 +3741,7 @@ impl Playback {
     fn reopen(
         &mut self,
         local: bool,
-        heard: Option<(String, Duration)>,
+        heard: Option<(TrackId, Duration)>,
         rebuild: bool,
         cx: &mut Context<Self>,
     ) {
@@ -3764,12 +3766,7 @@ impl Playback {
         // what the output had played beats the clock, which kept running while the device
         // switched and would put the reload past the start of a track that just began
         let at = heard
-            .filter(|(id, _)| {
-                current
-                    .as_ref()
-                    .and_then(|track| track.id.as_ref())
-                    .is_some_and(|current| current == id.as_str())
-            })
+            .filter(|(id, _)| current.as_ref().and_then(|track| track.id.as_ref()) == Some(id))
             .map(|(_, at)| at)
             .unwrap_or_else(|| self.live_position());
         let playing = match self.state {
@@ -3933,8 +3930,8 @@ impl Playback {
             self.clock.reset(self.position, false);
             if let Some(engine) = self.engine_for(id) {
                 let reopened = match playing {
-                    true => engine.load(&id.to_string(), self.position, false),
-                    false => engine.load_paused_at(&id.to_string(), self.position),
+                    true => engine.load(id, self.position, false),
+                    false => engine.load_paused_at(id, self.position),
                 };
                 if let Err(error) = reopened {
                     self.track = Some(track);
@@ -3987,7 +3984,7 @@ impl Playback {
         }
         let current_id = self.track.as_ref().and_then(|track| track.id.as_ref());
         if let Some(event_id) = event.id()
-            && !current_id.is_some_and(|current| current == event_id)
+            && current_id != Some(event_id)
         {
             return;
         }
@@ -4225,8 +4222,7 @@ impl Playback {
     fn teardown(&mut self, cx: &mut Context<Self>) {
         self.task = None;
         self.engine = None;
-        self.signals
-            .retain(|(id, _)| TrackId::from(id.as_str()).plays_locally());
+        self.signals.retain(|(id, _)| id.plays_locally());
 
         if !self.local_active() {
             self.load = None;

@@ -27,7 +27,7 @@ use futures::future::BoxFuture;
 use music::vault::Shelf;
 use music::{
     Ask, Encoding, Fraction, Normalisation, PlaybackConfig, PlaybackEvent, PlaybackEvents,
-    PlaybackFactory, Player, TrackSignal, Tuning,
+    PlaybackFactory, Player, TrackId, TrackSignal, Tuning,
 };
 use sound::audio::{Chain, Volume};
 use sound::decode::Decoded;
@@ -98,7 +98,7 @@ pub trait Fetch: Send + Sync + 'static {
     }
 
     /// Fetches a track at `ask`: enough of it to start decoding, not all of it.
-    async fn load(&self, id: &str, ask: Ask) -> Result<Self::Loaded>;
+    async fn load(&self, id: &TrackId, ask: Ask) -> Result<Self::Loaded>;
 
     /// How long the track is, when the fetch learned it. The engine announces it so a seek bar
     /// has something to draw before the decoder knows.
@@ -137,7 +137,7 @@ pub trait Fetch: Send + Sync + 'static {
     /// What to call the file of a plain download of track `id`, such as its artist and title.
     /// `None` names it after a hash of the id. Only a provider whose shelf keeps plain files
     /// is asked.
-    async fn label(&self, _id: &str) -> Option<String> {
+    async fn label(&self, _id: &TrackId) -> Option<String> {
         None
     }
 
@@ -163,14 +163,14 @@ pub trait Fetch: Send + Sync + 'static {
 
     /// Opens a decoder placed at `at`. `None` means the track cannot be played, which the
     /// engine reports as unavailable.
-    fn open(&self, id: &str, loaded: &Self::Loaded, at: Duration) -> Option<Decoded>;
+    fn open(&self, id: &TrackId, loaded: &Self::Loaded, at: Duration) -> Option<Decoded>;
 
     /// Opens a decoder as near `at` as the download allows and says where it really starts,
     /// which is where the engine reports the position from. The default is [`open`](Self::open)
     /// exactly at `at`. A provider that may have to start earlier than asked overrides this.
     fn open_near(
         &self,
-        id: &str,
+        id: &TrackId,
         loaded: &Self::Loaded,
         at: Duration,
     ) -> Option<(Decoded, Duration)> {
@@ -238,13 +238,13 @@ where
 
 enum Command {
     Load {
-        id: String,
+        id: TrackId,
         at: Option<Duration>,
         play: bool,
         seamless: bool,
     },
     Preload {
-        id: String,
+        id: TrackId,
         segue: bool,
     },
     /// Take back the gapless join lined up behind the current track. A join the decoder has
@@ -260,14 +260,14 @@ enum Command {
     Retune(Tuning),
     /// Fetch a whole track into the downloads without playing it, and say how that went.
     Download {
-        id: String,
+        id: TrackId,
         progress: Fraction,
         done: oneshot::Sender<Result<()>>,
     },
     /// Rewrite these downloads as plain files where they are still sealed, and say when that is
     /// done.
     Unseal {
-        ids: Vec<String>,
+        ids: Vec<TrackId>,
         done: oneshot::Sender<()>,
     },
 }
@@ -277,14 +277,14 @@ enum Command {
 enum Job<F: Fetch> {
     /// Decode this track from `at`, dropping whatever was playing.
     Play {
-        id: String,
+        id: TrackId,
         loaded: F::Loaded,
         at: Duration,
         playing: bool,
     },
     /// Line this track up behind the current one, for a gapless join.
     Queue {
-        id: String,
+        id: TrackId,
         loaded: F::Loaded,
     },
     /// Drop the track `Queue` lined up, so the current one ends with nothing after it.
@@ -312,10 +312,10 @@ struct Handle {
 }
 
 impl Player for Handle {
-    fn load(&self, track_id: &str, at: Duration, seamless: bool) -> Result<()> {
+    fn load(&self, track_id: &TrackId, at: Duration, seamless: bool) -> Result<()> {
         self.commands
             .send(Command::Load {
-                id: track_id.to_owned(),
+                id: track_id.clone(),
                 at: (!at.is_zero()).then_some(at),
                 play: true,
                 seamless,
@@ -323,10 +323,10 @@ impl Player for Handle {
             .context("cannot reach the playback engine")
     }
 
-    fn load_paused_at(&self, track_id: &str, at: Duration) -> Result<()> {
+    fn load_paused_at(&self, track_id: &TrackId, at: Duration) -> Result<()> {
         self.commands
             .send(Command::Load {
-                id: track_id.to_owned(),
+                id: track_id.clone(),
                 at: Some(at),
                 play: false,
                 seamless: false,
@@ -334,10 +334,10 @@ impl Player for Handle {
             .context("cannot reach the playback engine")
     }
 
-    fn preload(&self, track_id: &str, segue: bool) -> Result<()> {
+    fn preload(&self, track_id: &TrackId, segue: bool) -> Result<()> {
         self.commands
             .send(Command::Preload {
-                id: track_id.to_owned(),
+                id: track_id.clone(),
                 segue,
             })
             .context("cannot reach the playback engine")
@@ -375,13 +375,13 @@ impl Player for Handle {
         Some(self.spectrum.clone())
     }
 
-    fn download(&self, track_id: &str, progress: Fraction) -> BoxFuture<'static, Result<()>> {
+    fn download(&self, track_id: &TrackId, progress: Fraction) -> BoxFuture<'static, Result<()>> {
         let (done, answer) = oneshot::channel();
         let sent = match self.shelf {
             Some(_) => self
                 .commands
                 .send(Command::Download {
-                    id: track_id.to_owned(),
+                    id: track_id.clone(),
                     progress,
                     done,
                 })
@@ -394,13 +394,13 @@ impl Player for Handle {
         })
     }
 
-    fn downloaded(&self, track_id: &str) -> bool {
+    fn downloaded(&self, track_id: &TrackId) -> bool {
         self.shelf
             .as_ref()
-            .is_some_and(|shelf| shelf.holds(track_id))
+            .is_some_and(|shelf| shelf.holds(&track_id.to_string()))
     }
 
-    fn unseal(&self, track_ids: Vec<String>) -> BoxFuture<'static, ()> {
+    fn unseal(&self, track_ids: Vec<TrackId>) -> BoxFuture<'static, ()> {
         let (done, answer) = oneshot::channel();
         if self.shelf.as_ref().is_some_and(Shelf::keeps_plain) {
             self.commands
@@ -415,17 +415,17 @@ impl Player for Handle {
         })
     }
 
-    fn plays_offline(&self, track_id: &str) -> bool {
+    fn plays_offline(&self, track_id: &TrackId) -> bool {
         self.offline
             && self
                 .shelf
                 .as_ref()
-                .is_some_and(|shelf| shelf.may_hold(track_id))
+                .is_some_and(|shelf| shelf.may_hold(&track_id.to_string()))
     }
 
-    fn discard(&self, track_id: &str) {
+    fn discard(&self, track_id: &TrackId) {
         if let Some(shelf) = &self.shelf {
-            shelf.discard(track_id);
+            shelf.discard(&track_id.to_string());
         }
     }
 }
@@ -444,7 +444,7 @@ type AbortOnDrop = DropGuard<tokio::task::AbortHandle, fn(tokio::task::AbortHand
 
 /// Owns the next track's load and cancels it when it is replaced or the engine ends.
 struct Preload {
-    id: String,
+    id: TrackId,
     request: u64,
     segue: bool,
     _task: AbortOnDrop,
@@ -456,7 +456,7 @@ impl Preload {
     fn request(
         slot: &mut Option<Self>,
         sequence: &mut u64,
-        id: String,
+        id: TrackId,
         segue: bool,
         start: impl FnOnce(u64) -> tokio::task::AbortHandle,
     ) {
@@ -489,7 +489,7 @@ fn abort_on_drop(handle: tokio::task::AbortHandle) -> AbortOnDrop {
 /// What the fetch of one track came back with, and whether anything still wants it.
 struct Fetched<F: Fetch> {
     epoch: u64,
-    id: String,
+    id: TrackId,
     preload: Option<u64>,
     result: Result<F::Loaded>,
 }
@@ -500,14 +500,14 @@ struct Fetched<F: Fetch> {
 /// than the queue it handed over, because a queued track can arrive after the end it was meant
 /// for, or fail to open.
 struct Joined {
-    ended: String,
-    next: Option<String>,
+    ended: TrackId,
+    next: Option<TrackId>,
 }
 
 /// Moves `current` on to what the audio thread is decoding, as long as the track it reports
 /// ending is still the engine's current one. A load since then has already moved on.
-fn settle(current: &mut Option<String>, join: Joined) {
-    if current.as_deref() == Some(join.ended.as_str()) {
+fn settle(current: &mut Option<TrackId>, join: Joined) {
+    if current.as_ref() == Some(&join.ended) {
         *current = join.next;
     }
 }
@@ -586,18 +586,18 @@ async fn engine_loop<F: Fetch>(
     let mut normalise = config.tuning.normalisation;
     let mut epoch = 0u64;
     let mut inflight: Option<AbortOnDrop> = None;
-    let mut ahead: Option<(String, F::Loaded)> = None;
+    let mut ahead: Option<(TrackId, F::Loaded)> = None;
     let mut preloading: Option<Preload> = None;
     let mut preload_sequence = 0u64;
     // the track the audio thread is decoding, as far as the engine knows: set by a load, then
     // moved on by the audio thread's own word when a track runs out
-    let mut current: Option<String> = None;
+    let mut current: Option<TrackId> = None;
     // handed to the audio thread for a gapless join, so a later seamless load knows it started
-    let mut segued: Option<String> = None;
+    let mut segued: Option<TrackId> = None;
     // A segue that arrived before the track it follows had even started decoding. Its `Queue`
     // has to wait for that track's `Play`, which clears whatever was queued behind the last
     // one, or the join is dropped before it can happen.
-    let mut waiting: Option<(String, F::Loaded)> = None;
+    let mut waiting: Option<(TrackId, F::Loaded)> = None;
     // whether the listener wants sound. A play or pause during a fetch has to survive it, or
     // pressing play while a track loads would be forgotten by the time it arrives.
     let mut wanted = false;
@@ -607,7 +607,7 @@ async fn engine_loop<F: Fetch>(
     let (fetched, mut arrivals) = unbounded_channel::<Fetched<F>>();
     // the wait on the current track's download, so the state hears when all of it is in
     let mut watching = None;
-    let (downloads, mut downloaded) = unbounded_channel::<String>();
+    let (downloads, mut downloaded) = unbounded_channel::<TrackId>();
 
     loop {
         tokio::select! {
@@ -615,7 +615,7 @@ async fn engine_loop<F: Fetch>(
                 let Some(command) = command else { break };
                 match command {
                     Command::Load { id, at, play, seamless } => {
-                        let joined = segued.as_deref() == Some(id.as_str());
+                        let joined = segued.as_ref() == Some(&id);
                         // Only an engine that is still sounding can be carried on from. A
                         // silenced one holds a track paused where it stopped, and resuming it
                         // would play that track instead of this one. A join lined up while the
@@ -624,7 +624,7 @@ async fn engine_loop<F: Fetch>(
                         if seamless
                             && wanted
                             && at.is_none()
-                            && (current.as_deref() == Some(id.as_str())
+                            && (current.as_ref() == Some(&id)
                                 || (joined && inflight.is_none()))
                         {
                             // already decoding, either still or through a gapless join
@@ -684,7 +684,7 @@ async fn engine_loop<F: Fetch>(
                         }
                     }
                     Command::Preload { id, segue } => {
-                        if current.is_none() || current.as_deref() == Some(id.as_str()) {
+                        if current.is_none() || current.as_ref() == Some(&id) {
                             continue;
                         }
                         let held = ahead
@@ -696,7 +696,7 @@ async fn engine_loop<F: Fetch>(
                             // all in. A segue only has to line it up.
                             Some(loaded) => {
                                 preloading = None;
-                                if !segue || segued.as_deref() == Some(id.as_str()) {
+                                if !segue || segued.as_ref() == Some(&id) {
                                     continue;
                                 }
                                 segued = Some(id.clone());
@@ -805,7 +805,7 @@ async fn engine_loop<F: Fetch>(
                 if at != epoch {
                     continue;
                 }
-                let current_load = preload.is_none() && inflight.is_some() && current.as_deref() == Some(id.as_str());
+                let current_load = preload.is_none() && inflight.is_some() && current.as_ref() == Some(&id);
                 if current_load {
                     drop(inflight.take().map(DropGuard::dismiss));
                 }
@@ -892,7 +892,7 @@ async fn engine_loop<F: Fetch>(
                 if inflight.is_none() {
                     // A segue that reached the audio thread after the end was heard never
                     // joined, so a seamless load of it has to start it rather than resume.
-                    if current.as_deref() == Some(join.ended.as_str()) && join.next != segued {
+                    if current.as_ref() == Some(&join.ended) && join.next != segued {
                         segued = None;
                     }
                     settle(&mut current, join);
@@ -903,7 +903,7 @@ async fn engine_loop<F: Fetch>(
             }
             done = downloaded.recv() => {
                 let Some(id) = done else { break };
-                if current.as_deref() == Some(id.as_str()) {
+                if current.as_ref() == Some(&id) {
                     events.send(PlaybackEvent::Downloaded { id: Some(id) }).ok();
                 }
             }
@@ -960,11 +960,15 @@ fn announce_paused(
     }
 }
 
-fn announce_length(events: &UnboundedSender<PlaybackEvent>, id: &str, duration: Option<Duration>) {
+fn announce_length(
+    events: &UnboundedSender<PlaybackEvent>,
+    id: &TrackId,
+    duration: Option<Duration>,
+) {
     if let Some(duration) = duration {
         events
             .send(PlaybackEvent::Length {
-                id: Some(id.to_owned()),
+                id: Some(id.clone()),
                 duration,
             })
             .ok();
@@ -973,10 +977,10 @@ fn announce_length(events: &UnboundedSender<PlaybackEvent>, id: &str, duration: 
 
 /// How a track id is named in the log. A station's id holds its stream address, which can
 /// carry the listener's own token, so it is left out.
-fn logged(id: &str) -> &str {
-    match id.starts_with(music::STATION_PREFIX) {
-        true => "a radio station",
-        false => id,
+fn logged(id: &TrackId) -> String {
+    match id.is_station() {
+        true => "a radio station".to_owned(),
+        false => id.to_string(),
     }
 }
 
@@ -985,15 +989,15 @@ fn logged(id: &str) -> &str {
 /// stops being current, so a skipped track is not held open.
 fn watch<F: Fetch>(
     fetch: &Arc<F>,
-    id: &str,
+    id: &TrackId,
     loaded: &F::Loaded,
-    downloads: &UnboundedSender<String>,
+    downloads: &UnboundedSender<TrackId>,
     events: &UnboundedSender<PlaybackEvent>,
 ) -> AbortOnDrop {
     let titles = fetch.titles(loaded);
     let (fetch, id, loaded, downloads, events) = (
         fetch.clone(),
-        id.to_owned(),
+        id.clone(),
         loaded.clone(),
         downloads.clone(),
         events.clone(),
@@ -1031,9 +1035,9 @@ fn watch<F: Fetch>(
 /// preloading near the end.
 fn watch_ahead<F: Fetch>(
     fetch: &Arc<F>,
-    current: &Option<String>,
-    ahead: &Option<(String, F::Loaded)>,
-    downloads: &UnboundedSender<String>,
+    current: &Option<TrackId>,
+    ahead: &Option<(TrackId, F::Loaded)>,
+    downloads: &UnboundedSender<TrackId>,
     events: &UnboundedSender<PlaybackEvent>,
     watching: &mut Option<AbortOnDrop>,
 ) {
@@ -1047,7 +1051,7 @@ fn watch_ahead<F: Fetch>(
 /// Hands the audio thread a join that was waiting for the track it follows to start.
 fn queue_segue<F: Fetch>(
     jobs: &std::sync::mpsc::Sender<Job<F>>,
-    waiting: &mut Option<(String, F::Loaded)>,
+    waiting: &mut Option<(TrackId, F::Loaded)>,
 ) {
     if let Some((id, loaded)) = waiting.take() {
         jobs.send(Job::Queue { id, loaded }).ok();
@@ -1057,7 +1061,7 @@ fn queue_segue<F: Fetch>(
 /// Runs a cancellable provider load and tags its completion with its epoch and preload request.
 fn spawn<F: Fetch>(
     fetch: &Arc<F>,
-    id: String,
+    id: TrackId,
     ask: Ask,
     epoch: u64,
     preload: Option<u64>,
@@ -1082,7 +1086,7 @@ fn spawn<F: Fetch>(
 /// The track the audio thread is decoding, and where its samples land in real time.
 struct Playing<F: Fetch> {
     /// The track's id, as the provider knows it and the engine's events report it.
-    id: String,
+    id: TrackId,
 
     /// Kept so a seek can open a second decoder over the same download.
     loaded: F::Loaded,
@@ -1114,7 +1118,7 @@ impl<F: Fetch> Playing<F> {
     /// returns `None` when it cannot be played.
     fn open(
         fetch: &F,
-        id: &str,
+        id: &TrackId,
         loaded: F::Loaded,
         at: Duration,
         offset: u64,
@@ -1125,7 +1129,7 @@ impl<F: Fetch> Playing<F> {
         let gain = normalisation(normalise, fetch.loudness(&loaded));
         let (channels, rate) = (source.channels(), source.sample_rate());
         let playing = Self {
-            id: id.to_owned(),
+            id: id.clone(),
             channels,
             rate,
             loaded,
@@ -1188,7 +1192,7 @@ impl<F: Fetch> Playing<F> {
 /// decoder has moved on, or stopped, while the queue still holds the last seconds of it.
 #[derive(Clone)]
 struct Mark {
-    id: String,
+    id: TrackId,
     channels: u16,
     rate: u32,
     base: Duration,
@@ -1222,7 +1226,7 @@ impl Heard {
     }
 
     /// The track being heard and how far into it, from what the output has drawn.
-    fn position(&self, cue: &Cue) -> Option<(String, Duration)> {
+    fn position(&self, cue: &Cue) -> Option<(TrackId, Duration)> {
         let mark = self.get()?;
         Some((mark.id.clone(), mark.at(cue)))
     }
@@ -1232,9 +1236,9 @@ impl Heard {
 /// so one track's end and the next one's start land together, on the sample. The ended track's
 /// download is kept so a seek before then can reopen it.
 struct Join<F: Fetch> {
-    ended: String,
+    ended: TrackId,
     loaded: F::Loaded,
-    next: Option<(String, Option<Duration>)>,
+    next: Option<(TrackId, Option<Duration>)>,
     at: u64,
 }
 
@@ -1270,7 +1274,7 @@ fn audio_loop<F: Fetch>(
     let mut current: Option<Playing<F>> = None;
     let mut written = 0u64;
     let mut joining: Option<Join<F>> = None;
-    let mut queued: Option<(String, F::Loaded)> = None;
+    let mut queued: Option<(TrackId, F::Loaded)> = None;
     let mut playing = false;
     let mut reported_at = Instant::now();
     // The job found behind a run of seeks, which goes next.
@@ -1655,17 +1659,19 @@ fn normalisation(enabled: bool, loudness: Option<Loudness>) -> f32 {
 
 /// Fetches all of track `id` into the downloads, the way a play would fetch it, and holds on to
 /// it until the last byte is in. A track already downloaded costs nothing.
-async fn download<F: Fetch>(fetch: &F, id: &str, ask: Ask, progress: &Fraction) -> Result<()> {
+async fn download<F: Fetch>(fetch: &F, id: &TrackId, ask: Ask, progress: &Fraction) -> Result<()> {
     let shelf = fetch.shelf().context("this provider keeps nothing")?;
+    // the shelf files a track under the text of its id
+    let kept = id.to_string();
     shelf.settle().await;
-    if shelf.holds(id) {
+    if shelf.holds(&kept) {
         return Ok(());
     }
     let label = match shelf.keeps_plain() {
         true => fetch.label(id).await,
         false => None,
     };
-    shelf.want(id, label);
+    shelf.want(&kept, label);
     let fetched = async {
         let loaded = fetch.load(id, ask).await?;
         let arrived = fetch.downloaded(&loaded);
@@ -1685,26 +1691,27 @@ async fn download<F: Fetch>(fetch: &F, id: &str, ask: Ask, progress: &Fraction) 
         anyhow::Ok(())
     }
     .await;
-    shelf.unwant(id);
+    shelf.unwant(&kept);
     fetched?;
-    ensure!(shelf.holds(id), "the download of {id} did not finish");
+    ensure!(shelf.holds(&kept), "the download of {id} did not finish");
     Ok(())
 }
 
 /// Rewrites downloads `ids` that are still sealed as plain files, one at a time on a blocking
 /// thread. A track that fails is logged and left as it was.
-async fn unseal<F: Fetch>(fetch: &F, ids: Vec<String>) {
+async fn unseal<F: Fetch>(fetch: &F, ids: Vec<TrackId>) {
     let Some(shelf) = fetch.shelf() else {
         return;
     };
     shelf.settle().await;
     for id in ids {
-        if !shelf.sealed_download(&id) {
+        let kept = id.to_string();
+        if !shelf.sealed_download(&kept) {
             continue;
         }
         let label = fetch.label(&id).await;
         let worker = shelf.clone();
-        let rewritten = tokio::task::spawn_blocking(move || worker.unseal(&id, label))
+        let rewritten = tokio::task::spawn_blocking(move || worker.unseal(&kept, label))
             .await
             .map_err(anyhow::Error::from)
             .and_then(|rewritten| rewritten);
@@ -1736,9 +1743,21 @@ mod tests {
         let (first, dropped) = pending_load();
         let mut slot = None;
         let mut sequence = 0;
-        Preload::request(&mut slot, &mut sequence, "one".to_owned(), false, |_| first);
+        Preload::request(
+            &mut slot,
+            &mut sequence,
+            TrackId::from("one"),
+            false,
+            |_| first,
+        );
         let (next, next_dropped) = pending_load();
-        Preload::request(&mut slot, &mut sequence, "two".to_owned(), false, |_| next);
+        Preload::request(
+            &mut slot,
+            &mut sequence,
+            TrackId::from("two"),
+            false,
+            |_| next,
+        );
         assert!(
             tokio::time::timeout(Duration::from_secs(1), dropped)
                 .await
@@ -1759,8 +1778,14 @@ mod tests {
         let (task, dropped) = pending_load();
         let mut slot = None;
         let mut sequence = 0;
-        Preload::request(&mut slot, &mut sequence, "one".to_owned(), false, |_| task);
-        Preload::request(&mut slot, &mut sequence, "one".to_owned(), true, |_| {
+        Preload::request(
+            &mut slot,
+            &mut sequence,
+            TrackId::from("one"),
+            false,
+            |_| task,
+        );
+        Preload::request(&mut slot, &mut sequence, TrackId::from("one"), true, |_| {
             panic!("load restarted")
         });
         assert!(slot.as_ref().unwrap().segue);
@@ -1778,12 +1803,16 @@ mod tests {
         let mut slot = None;
         let mut sequence = 0;
         let (first, _) = pending_load();
-        Preload::request(&mut slot, &mut sequence, "a".to_owned(), false, |_| first);
+        Preload::request(&mut slot, &mut sequence, TrackId::from("a"), false, |_| {
+            first
+        });
         let stale = slot.as_ref().unwrap().request;
         let (second, _) = pending_load();
-        Preload::request(&mut slot, &mut sequence, "b".to_owned(), false, |_| second);
+        Preload::request(&mut slot, &mut sequence, TrackId::from("b"), false, |_| {
+            second
+        });
         let (replacement, mut dropped) = pending_load();
-        Preload::request(&mut slot, &mut sequence, "a".to_owned(), true, |_| {
+        Preload::request(&mut slot, &mut sequence, TrackId::from("a"), true, |_| {
             replacement
         });
         let active = slot.as_ref().unwrap().request;
@@ -1827,38 +1856,38 @@ mod tests {
 
     #[test]
     fn a_join_moves_the_engines_current_track_on() {
-        let mut current = Some("one".to_owned());
+        let mut current = Some(TrackId::from("one"));
         settle(
             &mut current,
             Joined {
-                ended: "one".to_owned(),
-                next: Some("two".to_owned()),
+                ended: TrackId::from("one"),
+                next: Some(TrackId::from("two")),
             },
         );
-        assert_eq!(current.as_deref(), Some("two"));
+        assert_eq!(current, Some(TrackId::from("two")));
     }
 
     /// A load since the join has already moved on, so a late report must not undo it.
     #[test]
     fn a_join_for_a_track_that_is_no_longer_current_is_ignored() {
-        let mut current = Some("three".to_owned());
+        let mut current = Some(TrackId::from("three"));
         settle(
             &mut current,
             Joined {
-                ended: "one".to_owned(),
-                next: Some("two".to_owned()),
+                ended: TrackId::from("one"),
+                next: Some(TrackId::from("two")),
             },
         );
-        assert_eq!(current.as_deref(), Some("three"));
+        assert_eq!(current, Some(TrackId::from("three")));
     }
 
     #[test]
     fn a_track_that_ends_with_nothing_queued_leaves_no_current() {
-        let mut current = Some("one".to_owned());
+        let mut current = Some(TrackId::from("one"));
         settle(
             &mut current,
             Joined {
-                ended: "one".to_owned(),
+                ended: TrackId::from("one"),
                 next: None,
             },
         );
@@ -1869,7 +1898,7 @@ mod tests {
     #[test]
     fn a_mark_reads_the_position_from_the_samples_heard() {
         let mark = Mark {
-            id: "one".to_owned(),
+            id: TrackId::from("one"),
             channels: 2,
             rate: 44_100,
             base: Duration::from_secs(10),
