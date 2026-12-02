@@ -571,7 +571,9 @@ pub fn station_pin(track: &Track) -> Option<Pin> {
 
 /// Brings a stored pin's title and cover up to date with the library row it stands for, so a
 /// cover changed since it was pinned shows. A pin the library does not list, such as a station
-/// or a row not loaded yet, and a row with no title or cover of its own, keep what was stored.
+/// or a row not loaded yet, keeps what was stored. So does a row with no title, or with no cover
+/// unless it is a local playlist, since a streaming playlist has none until its mosaic is drawn
+/// while a local one with no cover-bearing track left truly has none.
 fn refresh(pin: &mut Pin, shelved: &[Pin]) {
     let Some(live) = shelved.iter().find(|live| live.same(pin)) else {
         return;
@@ -579,7 +581,8 @@ fn refresh(pin: &mut Pin, shelved: &[Pin]) {
     if !live.title.is_empty() {
         pin.title.clone_from(&live.title);
     }
-    if live.cover.is_some() {
+    let local_playlist = pin.kind == PinKind::Playlist && music::is_local_id(&pin.id);
+    if live.cover.is_some() || local_playlist {
         pin.cover.clone_from(&live.cover);
     }
 }
