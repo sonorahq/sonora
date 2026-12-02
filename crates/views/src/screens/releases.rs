@@ -88,9 +88,9 @@ impl ReleasesView {
         cx.notify();
     }
 
-    fn header(&self, cx: &App) -> AnyElement {
+    /// The page hero, counting the `count` releases the chosen kinds show.
+    fn header(&self, count: usize, cx: &App) -> AnyElement {
         let releases = self.releases.read(cx);
-        let count = releases.releases().len();
         let (done, total) = releases.progress();
         let strip = match releases.is_loading() && total > 0 {
             true => HeroMetaStrip::new()
@@ -287,6 +287,7 @@ impl Render for ReleasesView {
         let supported = feed.state() != ReleasesState::Unsupported;
         let days = Rc::new(release_days(&releases, &self.kinds));
         let shown = days.len();
+        let count = days.iter().map(|day| day.releases.len()).sum();
         let body = match (shown, loading) {
             (0, true) => Some(self.pending(window)),
             (0, false) => None,
@@ -302,7 +303,7 @@ impl Render for ReleasesView {
                     .flex()
                     .flex_col()
                     .gap_6()
-                    .child(self.header(cx))
+                    .child(self.header(count, cx))
                     .when(supported, |content| content.child(self.filters(cx)))
                     .children(note)
                     .children(body)

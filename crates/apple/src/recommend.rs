@@ -91,14 +91,20 @@ pub(crate) async fn artist_catalogue(
 }
 
 /// Reads the artist's releases for the feed, without the artist page's rails. Appearances are
-/// read only when `appearances` asks for them.
+/// read only when `appearances` asks for them. A library artist with no catalog page has none.
 pub(crate) async fn artist_releases(
     client: &AppleClient,
     artist_id: &str,
     since: Date,
     appearances: bool,
 ) -> Result<(ArtistCatalogue, bool)> {
-    let artist_id = client.catalog_artist(artist_id).await?;
+    let artist_id = match AppleClient::is_mine(artist_id) {
+        true => match client.catalog_copy("artists", artist_id).await? {
+            Some(catalog_id) => catalog_id,
+            None => return Ok((ArtistCatalogue::default(), false)),
+        },
+        false => artist_id.to_owned(),
+    };
     let path = client.catalog(&format!("/artists/{}", escape::component(&artist_id)));
     let releases = format!("{path}/albums");
     let guest = format!("{path}/view/appears-on-albums");

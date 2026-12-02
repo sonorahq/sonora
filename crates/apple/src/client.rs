@@ -929,7 +929,7 @@ impl AppleClient {
     /// The catalog id behind a library song or album, so a library copy can be added back
     /// after it was removed. `None` when Apple no longer knows the copy or matches it to
     /// nothing in the catalog.
-    async fn catalog_copy(&self, kind: &str, id: &str) -> Result<Option<String>> {
+    pub(crate) async fn catalog_copy(&self, kind: &str, id: &str) -> Result<Option<String>> {
         let path = format!("/me/library/{kind}/{}", escape::component(id));
         let query = match kind {
             "albums" => LINKED_QUERY,
