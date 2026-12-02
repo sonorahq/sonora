@@ -19,9 +19,10 @@ use music::{Lyrics, LyricsHit, LyricsLine, LyricsQuery, LyricsWord};
 /// The provider that reads a local file's own tags.
 pub const LOCAL: &str = "Local";
 
-/// Plain unsynced lyrics, with a romanization for each line whose script has one.
+/// Plain unsynced lyrics, with a romanization for each line whose script has one. An LRC header
+/// left in the text is dropped.
 pub fn plain(text: impl Into<String>) -> Lyrics {
-    let text = text.into();
+    let text = lrc::untagged(&text.into());
     let romanized = romanize::plain(&text);
     Lyrics::Plain { text, romanized }
 }
