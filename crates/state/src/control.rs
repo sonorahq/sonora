@@ -714,6 +714,7 @@ impl Control {
             &[library.tracks()],
             &[library.albums()],
             &[library.playlists()],
+            &[],
             &catalog,
             &HashMap::new(),
             &query.text,
@@ -965,9 +966,10 @@ fn typed(ids: Vec<String>) -> Vec<TrackId> {
 }
 
 /// A search hit as the command line lists it, or `None` for one with no link to act on, as an
-/// artist drawn from a track that names no id.
+/// artist drawn from a track that names no id or a radio station.
 fn wire_hit(hit: Hit, client: &dyn MusicApi) -> Option<wire::Hit> {
     let (kind, media, id, title, by, duration) = match hit {
+        Hit::Station(_) => return None,
         Hit::Song(track) => (
             Kind::Song,
             MediaKind::Track,
@@ -1267,14 +1269,15 @@ fn search_kind(kind: Kind) -> search::Kind {
     }
 }
 
-/// What a local match plays or queues: a song as it is, an album, artist or playlist fetched
-/// from the local provider. An artist without an id has nothing to fetch.
+/// What a local match plays or queues: a song or a station as it is, an album, artist or
+/// playlist fetched from the local provider. An artist without an id has nothing to fetch.
 fn local_source(hit: Hit) -> Option<Source> {
     match hit {
         Hit::Song(track) => Some(Source::Track(track)),
         Hit::Album(album) => Some(Source::Link(album.name, Linked::Album(album.id))),
         Hit::Artist(artist) => Some(Source::Link(artist.name, Linked::Artist(artist.id?))),
         Hit::Playlist(playlist) => Some(Source::Link(playlist.name, Linked::Playlist(playlist.id))),
+        Hit::Station(station) => Some(Source::Track(Box::new(station.track()))),
     }
 }
 

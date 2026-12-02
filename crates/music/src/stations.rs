@@ -21,6 +21,14 @@ pub fn read_list(text: &str) -> Vec<StationDraft> {
     }
 }
 
+/// The host of a web address without its `www.`, which is all a station's card has room for.
+pub fn host(address: &str) -> Option<&str> {
+    let rest = address.split_once("://").map_or(address, |(_, rest)| rest);
+    let host = rest.split(['/', '?', '#', ':']).next()?.trim();
+    let host = host.strip_prefix("www.").unwrap_or(host);
+    (!host.is_empty()).then_some(host)
+}
+
 /// The track `station` shows while it says it plays `title`: the song as the name, its artist
 /// where the note follows `Artist - Title`, and the station where the album goes, so it stays in
 /// sight. A note that only names the station, or nothing, leaves the station as it is.

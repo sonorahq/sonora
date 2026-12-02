@@ -187,6 +187,14 @@ impl RadioStation {
             ..Track::default()
         }
     }
+
+    /// The host of the station's website, or of its stream when it names no website.
+    pub fn caption(&self) -> Option<&str> {
+        self.homepage
+            .as_deref()
+            .and_then(crate::stations::host)
+            .or_else(|| crate::stations::host(&self.address))
+    }
 }
 
 /// What the listener typed for a station they add or change.
