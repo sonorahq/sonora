@@ -608,6 +608,9 @@ settings-log-detail = What Sonora wrote while running. Attach it to a bug report
 settings-log-open = Open log
 
 settings-music-folders = Music folders
+settings-radio-stations = Radio stations
+settings-radio-stations-detail = Internet radio you tune in to by its stream address. Once you add one, Radio shows in the sidebar
+settings-radio-stations-none = No stations yet
 settings-looking = Looking…
 settings-downloading = Downloading…
 settings-installing = Installing…

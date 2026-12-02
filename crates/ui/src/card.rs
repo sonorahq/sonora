@@ -77,6 +77,8 @@ pub struct Card {
     hint: bool,
     underline: bool,
     playing: bool,
+    /// Whether the play control stops rather than pauses, as it does for a live broadcast.
+    stops: bool,
     chosen: bool,
     tucked: bool,
     glance: bool,
@@ -123,6 +125,7 @@ impl Card {
             hint: false,
             underline: false,
             playing: false,
+            stops: false,
             chosen: false,
             tucked: false,
             glance: false,
@@ -178,6 +181,13 @@ impl Card {
     ) -> Self {
         self.play = Some(Box::new(handler));
         self.playing = playing;
+        self
+    }
+
+    /// Makes the play control stop what plays rather than pause it, for a live broadcast that
+    /// cannot be picked up where it was left.
+    pub fn stops(mut self) -> Self {
+        self.stops = true;
         self
     }
 
@@ -407,6 +417,7 @@ impl RenderOnce for Card {
             hint,
             underline,
             playing,
+            stops,
             chosen,
             tucked,
             glance,
@@ -470,13 +481,10 @@ impl RenderOnce for Card {
         let leading = match play {
             None => leading,
             Some(play) => {
-                let glyph = match playing {
-                    true => "icons/pause-filled.svg",
-                    false => "icons/play-filled.svg",
-                };
-                let hint = match playing {
-                    true => "play-pause",
-                    false => "common-play",
+                let (glyph, hint) = match (playing, stops) {
+                    (true, true) => ("icons/stop-filled.svg", "play-stop"),
+                    (true, false) => ("icons/pause-filled.svg", "play-pause"),
+                    (false, _) => ("icons/play-filled.svg", "common-play"),
                 };
                 let control = match tile {
                     Some(_) => {

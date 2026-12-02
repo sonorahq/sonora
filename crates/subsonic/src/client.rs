@@ -14,8 +14,8 @@ use music::smart::SmartPlaylistUpdate;
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistProfile, Codec, CoverSize, Genre,
     GenreDetail, GenreItem, GenreSection, HomeFeed, MediaKind, MusicApi, Playlist, PlaylistDetail,
-    RadioSeed, Report, SUGGESTIONS, SavedArtist, SmartPlaylist, SmartRules, Track, Transcode,
-    UserProfile, distinct_covers, iso_8601_to_epoch,
+    RadioSeed, RadioStation, Report, SUGGESTIONS, SavedArtist, SmartPlaylist, SmartRules,
+    StationDraft, Track, Transcode, UserProfile, distinct_covers, iso_8601_to_epoch,
 };
 use opensubsonic::api::lists::AlbumListType;
 use opensubsonic::data::{AlbumId3, AlbumWithSongsId3, Child, Genre as SourceGenre};
@@ -1728,6 +1728,54 @@ impl MusicApi for SubsonicClient {
         Ok(albums
             .into_iter()
             .find_map(|album| self.convert_album(album).cover))
+    }
+
+    async fn radio_stations(&self) -> Result<Vec<RadioStation>> {
+        let stations = self
+            .client
+            .get_internet_radio_stations()
+            .await
+            .map_err(bare)
+            .context("cannot load the radio stations")?;
+        Ok(stations
+            .into_iter()
+            .map(|station| RadioStation {
+                id: station.id,
+                name: station.name,
+                address: station.stream_url,
+                homepage: station.home_page_url.filter(|url| !url.trim().is_empty()),
+                cover: None,
+            })
+            .collect())
+    }
+
+    async fn add_radio_station(&self, draft: &StationDraft) -> Result<()> {
+        self.client
+            .create_internet_radio_station(&draft.address, &draft.name, draft.homepage.as_deref())
+            .await
+            .map_err(bare)
+            .context("cannot add the radio station")
+    }
+
+    async fn edit_radio_station(&self, id: &str, draft: &StationDraft) -> Result<()> {
+        self.client
+            .update_internet_radio_station(
+                id,
+                &draft.address,
+                &draft.name,
+                draft.homepage.as_deref(),
+            )
+            .await
+            .map_err(bare)
+            .context("cannot change the radio station")
+    }
+
+    async fn remove_radio_station(&self, id: &str) -> Result<()> {
+        self.client
+            .delete_internet_radio_station(id)
+            .await
+            .map_err(bare)
+            .context("cannot remove the radio station")
     }
 }
 

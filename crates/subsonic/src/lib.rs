@@ -92,6 +92,7 @@ impl SubsonicProvider {
                 smart_playlists: smart,
                 playlist_order: true,
                 plain_downloads: true,
+                radio_stations: true,
                 ..Capabilities::ALL
             },
         })
@@ -128,6 +129,7 @@ impl SubsonicProvider {
                     smart_playlists: client.takes_smart_playlists().await,
                     playlist_order: true,
                     plain_downloads: true,
+                    radio_stations: true,
                     ..Capabilities::ALL
                 },
                 profile,

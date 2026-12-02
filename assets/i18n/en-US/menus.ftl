@@ -121,6 +121,32 @@ playlist-again-title = Add it again?
 playlist-again-confirm = This track is already in “{ $name }”. Add another copy?
 playlist-again-add = Add again
 
+# station editor
+station-create = New station
+station-create-title = New radio station
+station-edit-title = Edit radio station
+station-delete-title = Remove radio station
+station-name = Name
+station-name-placeholder = Station name
+station-name-missing = Give the station a name
+station-address = Stream address
+station-address-placeholder = https://example.com/stream.mp3
+station-address-wrong = Enter an address starting with http:// or https://
+station-homepage = Website
+station-homepage-placeholder = Optional
+station-cover = Logo
+station-cover-placeholder = Picture address, optional
+station-cover-choose = Choose picture
+station-play = Play
+station-website = Open website
+station-copy-address = Copy stream address
+station-edit = Edit
+station-remove = Remove
+stations-import = Import stations
+stations-export = Export stations
+menu-import-stations = Import stations…
+menu-export-stations = Export stations…
+
 # confirm
 
 # cover viewer
