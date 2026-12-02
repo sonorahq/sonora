@@ -189,6 +189,7 @@ toast-downloads-cancelled = { $count ->
 toast-settings-broken = Fix line { $name } of settings.json to save changes
 toast-tray-unavailable = There is no system tray to put the icon in
 toast-link-copied = Link copied
+toast-share-failed = The server could not make a share link
 toast-lyrics-copied = Lyrics copied
 toast-link-sign-in = Sign in to { $name } to open this link
 toast-keybind-taken = { $name } no longer has that shortcut
