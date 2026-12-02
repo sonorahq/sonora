@@ -136,8 +136,25 @@ impl Render for SettingsHeader {
                     .w_full()
                     .gap_2()
                     .py(theme.metrics.inset)
-                    .child(div().w(layout.width).child(search))
-                    .child(div().flex().justify_center().w(layout.width).child(tabs)),
+                    // The field and the pill keep the pointer from the rows passing under them,
+                    // which still take the wheel. The block sits on wrappers, since a blocking
+                    // hitbox also hides the listeners of the element's own ancestors.
+                    .child(
+                        div()
+                            .w(layout.width)
+                            .block_mouse_except_scroll()
+                            .child(search),
+                    )
+                    .child(
+                        div().flex().justify_center().w(layout.width).child(
+                            div()
+                                .flex()
+                                .min_w_0()
+                                .max_w_full()
+                                .block_mouse_except_scroll()
+                                .child(tabs),
+                        ),
+                    ),
             )
     }
 }
