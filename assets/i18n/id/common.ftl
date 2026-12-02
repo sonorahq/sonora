@@ -136,6 +136,7 @@ column-album = Album
 column-genre = Genre
 column-date-added = Ditambahkan
 column-date-liked = Tanggal disukai
+column-random = Acak
 column-added-by = Ditambahkan Oleh
 column-modified = Diubah
 column-length = Durasi

@@ -669,6 +669,14 @@ impl LibraryView {
         });
     }
 
+    /// Deals the albums' Random sort a new order, so a refresh of the page reshuffles it.
+    pub fn reshuffle(&mut self, cx: &mut Context<Self>) {
+        self.albums.update(cx, |table, cx| {
+            table.delegate_mut().source_mut().reshuffle();
+            table.rebuild(cx);
+        });
+    }
+
     pub fn select(&mut self, section: Section, cx: &mut Context<Self>) {
         if self.section != section {
             self.scrollbar

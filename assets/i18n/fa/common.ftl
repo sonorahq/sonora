@@ -138,6 +138,7 @@ column-album = آلبوم
 column-genre = سبک
 column-date-added = تاریخ افزوده‌شدن
 column-date-liked = تاریخ علاقه‌مندی
+column-random = تصادفی
 column-added-by = افزوده‌شده توسط
 column-modified = تغییر یافته
 column-length = مدت

@@ -136,6 +136,7 @@ column-album = Album
 column-genre = Thể loại
 column-date-added = Ngày thêm
 column-date-liked = Ngày thích
+column-random = Ngẫu nhiên
 column-added-by = Người thêm
 column-modified = Đã sửa đổi
 column-length = Thời lượng

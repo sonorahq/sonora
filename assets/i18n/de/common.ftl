@@ -137,6 +137,7 @@ column-album = Album
 column-genre = Genre
 column-date-added = Hinzugefügt am
 column-date-liked = Favorisiert am
+column-random = Zufällig
 column-added-by = Hinzugefügt von
 column-modified = Geändert
 column-length = Länge
