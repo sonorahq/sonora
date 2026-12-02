@@ -159,6 +159,8 @@ impl OutputMenu {
 impl Render for OutputMenu {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(at) = self.at else {
+            // lets the submenus go, so the next opening starts them shut
+            self.menu.prepare(&[], false, cx);
             return div().absolute().into_any_element();
         };
         let rows = device_rows(self.outputs.read(cx).devices(), |_| true);
