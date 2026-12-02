@@ -162,7 +162,7 @@ pub(crate) fn track_card(
 pub(crate) fn track_status(track: &Track, playback: &Entity<Playback>, cx: &App) -> (bool, bool) {
     let playback = playback.read(cx);
     let current = track.id.is_some()
-        && playback.track().and_then(|playing| playing.id.as_deref()) == track.id.as_deref();
+        && playback.track().and_then(|playing| playing.id.as_ref()) == track.id.as_ref();
 
     (current, current && playback.control() == Some(true))
 }

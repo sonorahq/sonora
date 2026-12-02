@@ -1614,7 +1614,7 @@ impl MusicApi for SubsonicClient {
             random
                 .into_iter()
                 .map(|song| self.song(song))
-                .filter(|track| track.id.as_deref() != Some(track_id))
+                .filter(|track| track.provider_id() != Some(track_id))
                 .collect(),
             None,
         ))
@@ -2618,7 +2618,7 @@ mod tests {
         let artist = client.artist("ar-1").await.unwrap();
 
         assert_eq!(artist.top_tracks.len(), 1);
-        assert_eq!(artist.top_tracks[0].id.as_deref(), Some("s-in"));
+        assert_eq!(artist.top_tracks[0].provider_id(), Some("s-in"));
         assert_eq!(artist.albums.len(), 1);
         assert_eq!(artist.albums[0].id, "al-in");
         let asked = stub.asked();

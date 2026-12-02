@@ -21,7 +21,7 @@ use spotifyapis::proto::extended_metadata::{ExtensionKind, MetadataPayload};
 use engine::{self, Fetch, Loudness};
 use music::Quality;
 use music::vault::{Recording, Shelf};
-use music::{Ask, Encoding, Fraction, PlaybackFactory};
+use music::{Ask, Encoding, Fraction, PlaybackFactory, TrackId};
 use sound::decode::{Decoded, Media as Decodable};
 use sound::ranged::{self, Address, Reach, Resuming, Span};
 use sound::stream::{Body, Source, Stream};
@@ -122,7 +122,8 @@ impl Fetch for Audio {
         self.shelf.as_ref()
     }
 
-    async fn load(&self, id: &str, ask: Ask) -> Result<Loaded> {
+    async fn load(&self, track: &TrackId, ask: Ask) -> Result<Loaded> {
+        let id = track.require_provider()?;
         if let Some(shelf) = &self.shelf {
             shelf.settle().await;
             if self.session.is_none() || shelf.holds(id) {
@@ -208,7 +209,8 @@ impl Fetch for Audio {
         false
     }
 
-    fn open(&self, id: &str, loaded: &Loaded, at: Duration) -> Option<Decoded> {
+    fn open(&self, track: &TrackId, loaded: &Loaded, at: Duration) -> Option<Decoded> {
+        let id = track.provider()?;
         let mut media = match &loaded.arriving {
             Some(stream) => {
                 Media::new(stream.reader(), stream.total(), None, loaded.format).ok()?
@@ -242,7 +244,13 @@ impl Fetch for Audio {
     }
 
     /// Opens a range near the seek target when the main stream is too far behind.
-    fn open_near(&self, id: &str, loaded: &Loaded, at: Duration) -> Option<(Decoded, Duration)> {
+    fn open_near(
+        &self,
+        track: &TrackId,
+        loaded: &Loaded,
+        at: Duration,
+    ) -> Option<(Decoded, Duration)> {
+        let id = track.provider()?;
         let entered = loaded
             .arriving
             .as_ref()
@@ -261,7 +269,7 @@ impl Fetch for Audio {
             });
         match entered {
             Some(decoder) => Some((Decoded::new(decoder), at)),
-            None => self.open(id, loaded, at).map(|source| (source, at)),
+            None => self.open(track, loaded, at).map(|source| (source, at)),
         }
     }
 }

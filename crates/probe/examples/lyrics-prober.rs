@@ -45,7 +45,10 @@ async fn main() -> Result<()> {
         artist: track.artists.clone(),
         album: (!track.album.is_empty()).then(|| track.album.clone()),
         duration: track.duration,
-        track: track.id.clone().map(|id| TrackKey { provider, id }),
+        track: track.provider_id().map(|id| TrackKey {
+            provider,
+            id: id.to_owned(),
+        }),
     };
 
     println!(
@@ -55,8 +58,7 @@ async fn main() -> Result<()> {
         track.album,
         clock(track.duration),
         track
-            .id
-            .as_deref()
+            .provider_id()
             .map(|id| format!("{provider}:{id}"))
             .unwrap_or_else(|| "no id".to_owned()),
     );

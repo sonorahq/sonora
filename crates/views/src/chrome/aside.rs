@@ -352,7 +352,7 @@ pub(crate) struct Aside {
     past_len: usize,
     /// The id of the steered device's track the list was last pinned for, or `None` over this
     /// app's own queue. A change pins the now-playing row again.
-    queue_track: Option<String>,
+    queue_track: Option<music::TrackId>,
     anchor: bool,
     /// The last pin while it has not landed yet, cleared once it does.
     queue_pin: Option<Pinned>,

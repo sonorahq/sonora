@@ -18,6 +18,8 @@ mod redact;
 pub mod smart;
 pub mod stations;
 pub mod tls;
+mod track_id;
+pub use track_id::TrackId;
 pub mod trouble;
 pub mod vault;
 
@@ -68,56 +70,18 @@ pub const SUGGESTIONS: usize = 10;
 /// The duration tolerance for recognizing the same recording across releases.
 const SAME_SONG: Duration = Duration::from_secs(5);
 
-/// What an id names, read from it once: something the signed-in provider keeps, something of
-/// the music folder, or an internet radio station with the address its stream plays from. A
-/// provider's id is opaque, so only the ids Sonora makes itself carry a prefix to tell them apart.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum IdKind<'a> {
-    Provider(&'a str),
-    Local(&'a str),
-    Station { address: &'a str },
-}
-
-impl<'a> IdKind<'a> {
-    pub fn of(id: &'a str) -> Self {
-        if let Some(address) = id.strip_prefix(STATION_PREFIX) {
-            return Self::Station { address };
-        }
-        let local = [
-            LOCAL_TRACK_PREFIX,
-            LOCAL_ALBUM_PREFIX,
-            LOCAL_ARTIST_PREFIX,
-            LOCAL_PLAYLIST_PREFIX,
-            LOCAL_GENRE_PREFIX,
-        ]
-        .iter()
-        .any(|prefix| id.starts_with(prefix));
-        match local {
-            true => Self::Local(id),
-            false => Self::Provider(id),
-        }
-    }
-
-    /// Whether it plays through the engine of local files rather than the provider's: a file on
-    /// disk or a station. Neither can be handed to another device.
-    pub fn plays_locally(self) -> bool {
-        !matches!(self, Self::Provider(_))
-    }
-}
-
+/// Whether `id` names something of the music folder: a file, or an album, artist, playlist or
+/// genre built from its tags.
 pub fn is_local_id(id: &str) -> bool {
-    matches!(IdKind::of(id), IdKind::Local(_))
-}
-
-/// Whether `id` is an internet radio station rather than a song. A station has no length, no
-/// artist and no lyrics, and it plays through the engine of local files whatever the provider.
-pub fn is_station_id(id: &str) -> bool {
-    matches!(IdKind::of(id), IdKind::Station { .. })
-}
-
-/// Whether `id` plays through the engine of local files rather than the provider's.
-pub fn plays_locally(id: &str) -> bool {
-    IdKind::of(id).plays_locally()
+    [
+        LOCAL_TRACK_PREFIX,
+        LOCAL_ALBUM_PREFIX,
+        LOCAL_ARTIST_PREFIX,
+        LOCAL_PLAYLIST_PREFIX,
+        LOCAL_GENRE_PREFIX,
+    ]
+    .iter()
+    .any(|prefix| id.starts_with(prefix))
 }
 
 pub fn distinct_covers<'a>(
@@ -151,7 +115,7 @@ pub fn distinct_cover_urls<'a>(
 
 /// Track membership and artwork candidates for a playlist already listed in the library.
 pub struct PlaylistMembership {
-    pub tracks: HashSet<String>,
+    pub tracks: HashSet<TrackId>,
     pub covers: Vec<String>,
     pub revision: Option<Vec<u8>>,
 }
@@ -295,7 +259,7 @@ pub trait MusicApi: Send + Sync {
         Ok(futures::stream::iter(ids.to_vec())
             .map(|id| async move {
                 let track = self.track(&id).await.ok()?;
-                (track.id.as_ref() == Some(&id)).then_some((id, track))
+                track.has_id(&id).then_some((id, track))
             })
             .buffer_unordered(8)
             .filter_map(std::future::ready)
@@ -904,61 +868,61 @@ impl Codec {
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlaybackEvent {
     Loading {
-        id: Option<String>,
+        id: Option<TrackId>,
         at: Duration,
     },
     Playing {
-        id: Option<String>,
+        id: Option<TrackId>,
         at: Duration,
     },
     Paused {
-        id: Option<String>,
+        id: Option<TrackId>,
         at: Duration,
     },
     /// A progress report from the decoder. It runs ahead of what is audible by whatever the
     /// output has queued, and none arrive while the engine is busy with a seek.
     Position {
-        id: Option<String>,
+        id: Option<TrackId>,
         at: Duration,
     },
     /// Audio from the new position has reached the output after a seek.
     Seeked {
-        id: Option<String>,
+        id: Option<TrackId>,
         at: Duration,
     },
     Length {
-        id: Option<String>,
+        id: Option<TrackId>,
         duration: Duration,
     },
     /// The whole of the current track has arrived, so fetching the next one takes nothing from
     /// it. Engines that cannot tell never send this.
     Downloaded {
-        id: Option<String>,
+        id: Option<TrackId>,
     },
     /// What the live stream `id` says it plays now, such as `Artist - Title`, or `None` once it
     /// stops naming anything. Only a radio station sends this.
     Titled {
-        id: Option<String>,
+        id: Option<TrackId>,
         title: Option<String>,
     },
     Ended {
-        id: Option<String>,
+        id: Option<TrackId>,
     },
     /// The engine went back from `id` to the track before it, as another app of the service
     /// asked. That track already plays, and the queue steps back to it.
     SteppedBack {
-        id: Option<String>,
+        id: Option<TrackId>,
     },
     /// Track `id` could not be loaded. `timed_out` says the host it came from never answered in
     /// time, so the listener can be pointed at their connection rather than at the track.
     Unavailable {
-        id: Option<String>,
+        id: Option<TrackId>,
         timed_out: bool,
     },
     /// The provider turned the load down for now, as it does under a rate limit, so the same
     /// track may play after a wait.
     Throttled {
-        id: Option<String>,
+        id: Option<TrackId>,
     },
     Refused,
     Gated,
@@ -969,18 +933,18 @@ pub enum PlaybackEvent {
     /// heard and how far into it the output had played, when the engine knew. A restart resumes
     /// there rather than where a clock that kept running during the switch would say.
     OutputChanged {
-        heard: Option<(String, Duration)>,
+        heard: Option<(TrackId, Duration)>,
     },
     /// What the engine knows about the sound of track `id`, sent as it starts decoding it. A
     /// track queued behind the current one reports before it is heard.
     Signal {
-        id: String,
+        id: TrackId,
         track: TrackSignal,
     },
 }
 
 impl PlaybackEvent {
-    pub fn id(&self) -> Option<&str> {
+    pub fn id(&self) -> Option<&TrackId> {
         match self {
             Self::Loading { id, .. }
             | Self::Playing { id, .. }
@@ -993,7 +957,7 @@ impl PlaybackEvent {
             | Self::Ended { id, .. }
             | Self::SteppedBack { id }
             | Self::Unavailable { id, .. }
-            | Self::Throttled { id } => id.as_deref(),
+            | Self::Throttled { id } => id.as_ref(),
             Self::Signal { id, .. } => Some(id),
             _ => None,
         }
@@ -1005,14 +969,14 @@ impl PlaybackEvent {
 pub trait Player: Send + Sync {
     /// Fetches a track and plays it from `at`. A `seamless` load is a queue segue: a gapless
     /// engine keeps what it has queued so the join has no gap, any other load drops it.
-    fn load(&self, track_id: &str, at: Duration, seamless: bool) -> Result<()>;
+    fn load(&self, track_id: &TrackId, at: Duration, seamless: bool) -> Result<()>;
 
     /// Fetches a track and leaves it paused at `at`, ready for `play`.
-    fn load_paused_at(&self, track_id: &str, at: Duration) -> Result<()>;
+    fn load_paused_at(&self, track_id: &TrackId, at: Duration) -> Result<()>;
 
     /// Fetches a track ahead of time so a later `load` starts at once. `segue` marks the next
     /// queue item, which a gapless engine may already line up behind the current one.
-    fn preload(&self, track_id: &str, segue: bool) -> Result<()>;
+    fn preload(&self, track_id: &TrackId, segue: bool) -> Result<()>;
 
     /// Takes back what `preload` lined up behind the current track, as when a change of repeat
     /// altered what follows it. An engine that cannot is left as it is.
@@ -1052,31 +1016,31 @@ pub trait Player: Send + Sync {
     /// `progress` follows how much of it has arrived.
     fn download(
         &self,
-        _track_id: &str,
+        _track_id: &TrackId,
         _progress: Fraction,
     ) -> futures::future::BoxFuture<'static, Result<()>> {
         Box::pin(async { Err(anyhow::anyhow!("this player cannot download")) })
     }
 
     /// Whether a track has been downloaded.
-    fn downloaded(&self, _track_id: &str) -> bool {
+    fn downloaded(&self, _track_id: &TrackId) -> bool {
         false
     }
 
     /// Whether a track plays with no network, which only a download can. While the vault is
     /// still unlocking, a player whose downloads play offline answers yes for every track, since
     /// it cannot tell yet which are downloaded, so the caller checks its own list then.
-    fn plays_offline(&self, track_id: &str) -> bool {
+    fn plays_offline(&self, track_id: &TrackId) -> bool {
         self.downloaded(track_id)
     }
 
     /// Removes the download of a track.
-    fn discard(&self, _track_id: &str) {}
+    fn discard(&self, _track_id: &TrackId) {}
 
     /// Rewrites the downloads `track_ids` that are still sealed as plain files, for a player
     /// that keeps plain downloads. The future answers once every one is done. A track already
     /// plain, or not downloaded, costs a lookup.
-    fn unseal(&self, _track_ids: Vec<String>) -> futures::future::BoxFuture<'static, ()> {
+    fn unseal(&self, _track_ids: Vec<TrackId>) -> futures::future::BoxFuture<'static, ()> {
         Box::pin(async {})
     }
 }

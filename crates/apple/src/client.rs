@@ -2421,7 +2421,7 @@ impl MusicApi for AppleClient {
         }
         // A station is free to come back to a song, and the seed is already playing.
         let mut seen = HashSet::new();
-        tracks.retain(|track| match track.id.as_deref() {
+        tracks.retain(|track| match track.provider_id() {
             Some(id) => id != track_id && seen.insert(id.to_owned()),
             None => false,
         });

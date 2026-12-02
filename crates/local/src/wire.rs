@@ -12,7 +12,7 @@ use lofty::probe::Probe;
 use lofty::tag::{ItemKey, Tag};
 use music::{
     Album, ArtistRef, Credit, LOCAL_ALBUM_PREFIX, LOCAL_ARTIST_PREFIX, LOCAL_TRACK_PREFIX,
-    ReleaseType, Track,
+    ReleaseType, Track, TrackId,
 };
 use serde::{Deserialize, Serialize};
 use symphonia::core::codecs::CodecParameters;
@@ -72,8 +72,8 @@ fn is_playable(path: &Path) -> bool {
         })
 }
 
-pub fn track_id(path: &Path) -> String {
-    format!("{LOCAL_TRACK_PREFIX}{}", path.display())
+pub fn track_id(path: &Path) -> TrackId {
+    TrackId::Local(path.to_path_buf())
 }
 
 pub fn path_from_track_id(id: &str) -> Option<&Path> {

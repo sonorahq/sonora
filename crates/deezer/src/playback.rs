@@ -16,7 +16,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 use engine::{self, Fetch, Loudness};
 use music::vault::{Recording, Shelf};
-use music::{Ask, PlaybackFactory};
+use music::{Ask, PlaybackFactory, TrackId};
 use reqwest::header::HeaderMap;
 use rodio::Source as _;
 use serde::{Deserialize, Serialize};
@@ -144,7 +144,8 @@ impl Fetch for Deezer {
     /// Resolves the stream url and its key together, since one answer carries both, at the
     /// chosen level or the best below it the license covers. The download starts decrypting as
     /// it arrives.
-    async fn load(&self, id: &str, ask: Ask) -> Result<Loaded> {
+    async fn load(&self, track: &TrackId, ask: Ask) -> Result<Loaded> {
+        let id = track.require_provider()?;
         let served = self.client.served(ask.quality).await;
         if let Some(loaded) = self.recall(id, served).await {
             return Ok(loaded);
@@ -202,8 +203,8 @@ impl Fetch for Deezer {
         true
     }
 
-    fn open(&self, id: &str, loaded: &Loaded, at: Duration) -> Option<Decoded> {
-        self.open_near(id, loaded, at).map(|(source, _)| source)
+    fn open(&self, track: &TrackId, loaded: &Loaded, at: Duration) -> Option<Decoded> {
+        self.open_near(track, loaded, at).map(|(source, _)| source)
     }
 
     /// Builds a decoder placed at `at`. A file still arriving whose format allows it is entered
@@ -211,7 +212,13 @@ impl Fetch for Deezer {
     /// there. An MP3 entered that way starts where its bitrate places it rather than at `at`.
     /// Otherwise, or when entering fails, the decoder opens seekable over the whole stream and is
     /// moved, which waits for the bytes at `at`. One that cannot be moved plays from the start.
-    fn open_near(&self, id: &str, loaded: &Loaded, at: Duration) -> Option<(Decoded, Duration)> {
+    fn open_near(
+        &self,
+        track: &TrackId,
+        loaded: &Loaded,
+        at: Duration,
+    ) -> Option<(Decoded, Duration)> {
+        let id = track.provider()?;
         let entered = loaded
             .leap
             .as_ref()

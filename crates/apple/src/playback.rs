@@ -18,7 +18,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 use engine::{self, Fetch, Loudness};
 use music::vault::Shelf;
-use music::{Ask, Encoding, PlaybackFactory};
+use music::{Ask, Encoding, PlaybackFactory, TrackId};
 use rodio::Source as _;
 use sound::aac::Aac;
 use sound::decode::{self, Decoded};
@@ -88,7 +88,8 @@ impl Fetch for Apple {
     /// The length comes back beside the media rather than after it, because the tail trim that
     /// makes a join gapless needs it: the encode itself says nowhere how long the music is,
     /// only how long the file is.
-    async fn load(&self, id: &str, ask: Ask) -> Result<Loaded> {
+    async fn load(&self, track: &TrackId, ask: Ask) -> Result<Loaded> {
+        let id = track.require_provider()?;
         let (prepared, details) = tokio::join!(
             stream::prepare(
                 self.client.http(),
@@ -157,7 +158,8 @@ impl Fetch for Apple {
     /// reader hands it the init segment followed by the fragment that covers the position, and
     /// the remainder inside that fragment is trimmed off the front. Nothing before the target
     /// is read at all.
-    fn open(&self, id: &str, loaded: &Loaded, at: Duration) -> Option<Decoded> {
+    fn open(&self, track: &TrackId, loaded: &Loaded, at: Duration) -> Option<Decoded> {
+        let id = track.provider()?;
         let media = &loaded.media;
         if media.is_plain() {
             let mut builder = rodio::Decoder::builder()

@@ -1491,7 +1491,8 @@ pub(crate) fn hit_card(hit: &Hit, place: usize, compact: bool, current: bool, cx
 /// Whether `hit` carries the local file badge. A local hit does unless the session plays local
 /// files alone, when every hit is local and the badge would tell nothing apart.
 fn marks_local(hit: &Hit, cx: &App) -> bool {
-    !Sonora::global(cx).session.read(cx).local_only() && hit.id().is_some_and(music::is_local_id)
+    !Sonora::global(cx).session.read(cx).local_only()
+        && hit.id().is_some_and(|id| music::is_local_id(&id))
 }
 
 /// The line under a hit's name, where every artist, owner and album links to its page.

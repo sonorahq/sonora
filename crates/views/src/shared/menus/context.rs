@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, ClipboardItem, Entity, Pixels, SharedString, Window, div, px};
 use i18n::t;
-use music::{Album, GenreItem, MediaKind, Playlist, RadioSeed, SavedArtist, Track};
+use music::{Album, GenreItem, MediaKind, Playlist, RadioSeed, SavedArtist, Track, TrackId};
 use router::{Destination, navigate};
 use state::{
     Addition, Collection, Detail, History, Library, Origin, Outcome, Playback, Progress,
@@ -143,7 +143,7 @@ impl ItemMenu {
         columns: TrackColumns,
         cx: &App,
     ) -> Menu {
-        let ids: Vec<String> = tracks.iter().filter_map(|track| track.id.clone()).collect();
+        let ids: Vec<TrackId> = tracks.iter().filter_map(|track| track.id.clone()).collect();
         let count = tracks.len();
         // A playlist that picks its own tracks offers no removal at all.
         if detail
@@ -305,7 +305,7 @@ impl ItemMenu {
                                     });
                                     return;
                                 }
-                                let missing: Vec<String> = track_ids
+                                let missing: Vec<TrackId> = track_ids
                                     .iter()
                                     .filter(|id| {
                                         !library.read(cx).holds(&playlist.id, id).unwrap_or(false)
@@ -343,21 +343,19 @@ impl ItemMenu {
         };
         let count = tracks.len();
         let many = count > 1;
-        let held: Vec<String> = tracks.iter().filter_map(|track| track.id.clone()).collect();
-        let imported = !held.is_empty() && held.iter().all(|id| music::is_local_id(id));
-        let ids: Vec<String> = match imported {
+        let held: Vec<TrackId> = tracks.iter().filter_map(|track| track.id.clone()).collect();
+        let imported = !held.is_empty() && held.iter().all(TrackId::is_local);
+        let ids: Vec<TrackId> = match imported {
             true => held,
-            false => held
-                .into_iter()
-                .filter(|id| !music::is_local_id(id))
-                .collect(),
+            false => held.into_iter().filter(|id| !id.plays_locally()).collect(),
         };
         let shelf = match imported {
             true => Shelf::Local,
             false => Shelf::Streaming,
         };
+        let link = track.id.as_ref().map(TrackId::to_string);
         let copy = (!many)
-            .then(|| copy_link_item("copy-track-link", MediaKind::Track, track.id.as_deref(), cx));
+            .then(|| copy_link_item("copy-track-link", MediaKind::Track, link.as_deref(), cx));
         let queued: Vec<Track> = tracks
             .iter()
             .filter(|track| track.playable)
@@ -475,7 +473,9 @@ impl ItemMenu {
             (false, Some(id)) => Some(
                 MenuItem::new("view-details", t!("menu-view-details"))
                     .icon("icons/info.svg")
-                    .on_click(move |_, _, cx| navigate(Destination::Song(id.clone().into()), cx)),
+                    .on_click(move |_, _, cx| {
+                        navigate(Destination::Song(id.to_string().into()), cx)
+                    }),
             ),
             (false, None) => Some(
                 MenuItem::new("view-details", t!("menu-view-details"))
@@ -506,7 +506,7 @@ impl ItemMenu {
         // they get the station's own menu instead.
         if tracks
             .iter()
-            .all(|track| track.id.as_deref().is_some_and(music::is_station_id))
+            .all(|track| track.id.as_ref().is_some_and(TrackId::is_station))
         {
             let stations = Sonora::global(cx).radio_stations.read(cx);
             let mut groups = match (many, stations.of(track)) {
@@ -768,7 +768,7 @@ fn heart_tile(saved: bool) -> Tile {
 /// in which case they are all taken out, and the library and download tiles work the same way.
 fn track_tiles(
     tracks: &[Track],
-    ids: &[String],
+    ids: &[TrackId],
     shelf: Shelf,
     imported: bool,
     pin: Option<Pin>,
@@ -778,20 +778,20 @@ fn track_tiles(
     let library = sonora.library.clone();
     let editable = sonora.session.read(cx).shape_of(shelf).editable();
     let state = library.read(cx);
-    let actionable = |pending: fn(&Library, &str) -> bool| -> Vec<Track> {
+    let actionable = |pending: fn(&Library, &TrackId) -> bool| -> Vec<Track> {
         tracks
             .iter()
-            .filter(|track| track.id.as_deref().is_some_and(|id| !pending(state, id)))
+            .filter(|track| track.id.as_ref().is_some_and(|id| !pending(state, id)))
             .cloned()
             .collect()
     };
     // A pending change already shows in the library, so the tiles light up for where the
     // tracks are headed and are only disabled until it lands, the way the track rows do.
-    let named: Vec<&str> = tracks
+    let named: Vec<&TrackId> = tracks
         .iter()
-        .filter_map(|track| track.id.as_deref())
+        .filter_map(|track| track.id.as_ref())
         .collect();
-    let every = |test: fn(&Library, &str) -> bool| {
+    let every = |test: fn(&Library, &TrackId) -> bool| {
         !named.is_empty() && named.iter().all(|id| test(state, id))
     };
 
@@ -807,7 +807,7 @@ fn track_tiles(
                 }
                 let tracks = favorable
                     .iter()
-                    .filter(|track| !track.id.as_deref().is_some_and(|id| library.saved(id)))
+                    .filter(|track| !track.id.as_ref().is_some_and(|id| library.saved(id)))
                     .cloned()
                     .collect();
                 library.save_tracks(tracks, true, cx);
@@ -816,8 +816,8 @@ fn track_tiles(
     });
 
     let shelved = editable.then(|| {
-        let held = actionable(Library::pending_library);
-        let present = every(Library::in_library);
+        let held = actionable(Library::pending_track_library);
+        let present = every(Library::track_in_library);
         Tile::new("tile-library", "icons/library-big.svg", "menu-save-library")
             .active(present)
             .when(!held.is_empty(), |tile| {
@@ -825,8 +825,10 @@ fn track_tiles(
                 tile.on_click(move |_, cx| {
                     library.update(cx, |library, cx| {
                         for track in held.clone() {
-                            let there =
-                                track.id.as_deref().is_some_and(|id| library.in_library(id));
+                            let there = track
+                                .id
+                                .as_ref()
+                                .is_some_and(|id| library.track_in_library(id));
                             if there == present {
                                 library.set_track_in_library(track, !present, cx);
                             }
@@ -887,7 +889,17 @@ fn download_tile(
 /// is on its way, as in once every track is, and as failed when a track failed and none is
 /// left running. Nothing shows for a provider that cannot download, unless something is there
 /// to remove.
-fn track_download_tile(tracks: &[Track], ids: &[String], cx: &App) -> Option<Tile> {
+fn track_download_tile(tracks: &[Track], ids: &[TrackId], cx: &App) -> Option<Tile> {
+    // downloads keep the provider's own ids, since nothing else downloads
+    let ids: Vec<String> = ids
+        .iter()
+        .filter_map(TrackId::provider)
+        .map(str::to_owned)
+        .collect();
+    if ids.is_empty() {
+        return None;
+    }
+    let ids = ids.as_slice();
     let sonora = Sonora::global(cx);
     let downloads = sonora.downloads.clone();
     let state = downloads.read(cx);
@@ -1350,7 +1362,7 @@ pub(crate) fn item_menu(
 /// pin, so a station that is gone can still be taken down.
 fn pinned_station_menu(pin: &Pin, cx: &App) -> Menu {
     let track = Track {
-        id: Some(pin.id.clone()),
+        id: Some(TrackId::from(pin.id.as_str())),
         ..Track::default()
     };
     match Sonora::global(cx).radio_stations.read(cx).of(&track) {
@@ -1531,7 +1543,7 @@ fn saved_track(id: &str, cx: &App) -> Option<Track> {
         .state(Shelf::of(id))
         .tracks()
         .iter()
-        .find(|track| track.id.as_deref() == Some(id))
+        .find(|track| track.has_id(id))
         .cloned()
 }
 

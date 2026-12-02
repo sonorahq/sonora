@@ -126,12 +126,7 @@ impl Shared {
         self.upcoming
             .iter()
             .enumerate()
-            .filter(|(_, track)| {
-                track
-                    .id
-                    .as_deref()
-                    .is_some_and(|id| !music::is_local_id(id))
-            })
+            .filter(|(_, track)| track.id.as_ref().is_some_and(|id| !id.is_local()))
             .map(|(index, track)| (track.clone(), self.queued.contains(&index)))
             .collect()
     }

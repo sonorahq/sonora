@@ -106,7 +106,7 @@ impl SongView {
             .and_then(|album| album.album.cover_large.clone());
         // A local track's own embedded art is already full size and can differ from its album's,
         // which is only the first track's art, so it wins over the album's.
-        let local = track.id.as_deref().is_some_and(music::is_local_id)
+        let local = track.id.as_ref().is_some_and(music::TrackId::is_local)
             || track
                 .cover
                 .as_ref()

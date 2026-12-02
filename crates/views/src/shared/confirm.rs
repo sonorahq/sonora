@@ -1,6 +1,7 @@
 use gpui::prelude::*;
 use gpui::{App, Context, Entity, FocusHandle, Global, Render, SharedString, Window, div};
 use i18n::t;
+use music::TrackId;
 use state::{Io, Outcome, Sonora, Toasts, equalizer_profile_label};
 use ui::{Button, Dismiss, FORM_CONTEXT, Modal, Submit};
 
@@ -115,7 +116,7 @@ impl Confirm {
         Self::ask(Kind::Website(url), move |cx| cx.open_url(&open), cx);
     }
 
-    pub fn delete_track_files(ids: Vec<String>, cx: &mut App) {
+    pub fn delete_track_files(ids: Vec<TrackId>, cx: &mut App) {
         if ids.is_empty() {
             return;
         }
@@ -135,7 +136,7 @@ impl Confirm {
                             let mut failed = 0;
                             let mut deleted = Vec::new();
                             for id in ids {
-                                match provider.delete_track_file(&id).await {
+                                match provider.delete_track_file(&id.to_string()).await {
                                     Ok(()) => deleted.push(id),
                                     Err(error) => {
                                         failed += 1;
