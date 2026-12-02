@@ -58,6 +58,9 @@ const PAGE: usize = 100;
 /// time it was made.
 const CLOCK_SKEW: i64 = 120;
 
+/// How many followed artists one feed read asks about at once. The feed reads two batches at a
+/// time, so Apple sees four artists and at most eight page requests in flight.
+const RELEASES_AT_ONCE: usize = 2;
 /// How many search hits to ask for. Apple refuses a search page larger than this outright.
 const HITS: usize = 25;
 
@@ -837,14 +840,16 @@ impl AppleClient {
     /// Keeps the library resources of one kind the listener has favorited, out of `items`
     /// paired with their library ids.
     ///
-    /// Apple keeps a favorite as a personal rating of 1 on the library resource and never
-    /// inlines it into a listing, so it is a second request over the listing's ids, asked
-    /// `batch` at a time: `/me/library?ids[library-albums]=…&fields[library-albums]=personalRating`,
-    /// which is how the web player draws its stars. Only the rated resources come back. At most
-    /// [`FAN`] batches are in flight at once, so a huge library does not fire them all together.
+    /// Ask for favorite status over the listing's ids, `batch` at a time. Apple can report
+    /// `inFavorites` for artists and reports a personal rating of 1 on older responses. At
+    /// most [`FAN`] batches are in flight at once.
     async fn rated<T>(&self, kind: &str, batch: usize, items: Vec<(String, T)>) -> Result<Vec<T>> {
         let key = format!("ids[library-{kind}]");
         let field = format!("fields[library-{kind}]");
+        let fields = match kind {
+            "artists" => "inFavorites,personalRating",
+            _ => "personalRating",
+        };
         let batches: Vec<String> = items
             .chunks(batch)
             .map(|batch| {
@@ -858,7 +863,7 @@ impl AppleClient {
         let (key, field) = (key.as_str(), field.as_str());
         let answers: Vec<String> = stream::iter(batches)
             .map(|ids| async move {
-                let query = [(key, ids.as_str()), (field, "personalRating")];
+                let query = [(key, ids.as_str()), (field, fields)];
                 self.get("/me/library", &query).await
             })
             .buffer_unordered(FAN)
@@ -872,10 +877,12 @@ impl AppleClient {
                     .data
                     .iter()
                     .filter(|row| {
-                        row.attributes
-                            .as_ref()
-                            .and_then(|attributes| attributes.personal_rating.as_i64())
-                            == Some(1)
+                        row.attributes.as_ref().is_some_and(|attributes| {
+                            attributes
+                                .in_favorites
+                                .as_bool()
+                                .unwrap_or_else(|| attributes.personal_rating.as_i64() == Some(1))
+                        })
                     })
                     .filter_map(library_id),
             );
@@ -922,7 +929,7 @@ impl AppleClient {
     /// The catalog id behind a library song or album, so a library copy can be added back
     /// after it was removed. `None` when Apple no longer knows the copy or matches it to
     /// nothing in the catalog.
-    async fn catalog_copy(&self, kind: &str, id: &str) -> Result<Option<String>> {
+    pub(crate) async fn catalog_copy(&self, kind: &str, id: &str) -> Result<Option<String>> {
         let path = format!("/me/library/{kind}/{}", escape::component(id));
         let query = match kind {
             "albums" => LINKED_QUERY,
@@ -1941,6 +1948,22 @@ impl MusicApi for AppleClient {
         recommend::artist_catalogue(self, artist_id).await
     }
 
+    async fn releases_since(
+        &self,
+        artist_ids: &[String],
+        since: jiff::civil::Date,
+        appearances: bool,
+    ) -> Result<Vec<Result<(ArtistCatalogue, bool)>>> {
+        let reads: Vec<_> = artist_ids
+            .iter()
+            .map(|id| recommend::artist_releases(self, id, since, appearances))
+            .collect();
+        Ok(stream::iter(reads)
+            .buffered(RELEASES_AT_ONCE)
+            .collect()
+            .await)
+    }
+
     async fn artist_tracks(&self, artist_id: &str) -> Result<Vec<Track>> {
         recommend::artist_tracks(self, artist_id).await
     }
@@ -2421,7 +2444,7 @@ impl MusicApi for AppleClient {
         }
         // A station is free to come back to a song, and the seed is already playing.
         let mut seen = HashSet::new();
-        tracks.retain(|track| match track.id.as_deref() {
+        tracks.retain(|track| match track.provider_id() {
             Some(id) => id != track_id && seen.insert(id.to_owned()),
             None => false,
         });

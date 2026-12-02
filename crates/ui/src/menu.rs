@@ -1348,10 +1348,13 @@ impl RenderOnce for Menu {
         // rise was over, which reads as a blink. The frost is a sibling underneath instead,
         // sized to the panel and fading in on the same curve.
         // A context menu opened somewhere else is another showing of the same element, so the
-        // one before it still fades out where it stood.
-        let turn = pressed.map_or(0, |MenuPress { at, .. }| {
-            u64::from(f32::from(at.x).to_bits()) << 32 | u64::from(f32::from(at.y).to_bits())
-        });
+        // one before it still fades out where it stood. A menu held open from its trigger stays
+        // the same showing once the button comes up, so it does not rise a second time.
+        let turn = pressed
+            .filter(|press| press.button == MouseButton::Right)
+            .map_or(0, |MenuPress { at, .. }| {
+                u64::from(f32::from(at.x).to_bits()) << 32 | u64::from(f32::from(at.y).to_bits())
+            });
         let frosted = Linger::new(
             "menu-linger",
             div()

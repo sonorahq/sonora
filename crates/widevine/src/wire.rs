@@ -5,15 +5,19 @@
 //! sends one answer before any request, saying whether the module opened. Its payload is the
 //! host's [`VERSION`], so an app that finds a different build on disk refuses to talk to it.
 //!
-//! A decrypt payload is the 16 byte IV, the key id length as a `u32` and the key id, the
-//! subsample count as a `u32` and that many clear and cipher `u32` pairs, then the sample to the
-//! end of the frame. Its answer is the cleartext, exactly as long as the sample.
+//! A decrypt payload is the key id length as a `u32` and the key id, then the sample count as a
+//! `u32` and each sample in turn: its 16 byte IV, its subsample count as a `u32` and that many
+//! clear and cipher `u32` pairs, its length as a `u32` and its bytes. Its answer is the
+//! cleartext of every sample one after another, exactly as long as the samples together. A
+//! sample the module refuses fails the whole request.
 
 use std::io::{self, Read, Write};
 
+use crate::cdm::Part;
+
 /// What a host says it is in its first answer. Both sides are the same executable, so this only
 /// differs when the file was replaced under a running app.
-pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "/1");
+pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "/2");
 
 /// The largest payload either side accepts. A license or a sample is far smaller, so a length
 /// past this means the two sides are out of step.
@@ -23,7 +27,7 @@ pub const CEILING: usize = 64 << 20;
 pub const CHALLENGE: u8 = 1;
 /// Hands over a license. The payload is the license and the answer is empty.
 pub const UPDATE: u8 = 2;
-/// Decrypts one sample, laid out as the module docs describe.
+/// Decrypts a run of samples under one key, laid out as the module docs describe.
 pub const DECRYPT: u8 = 3;
 
 /// The status of an answer that carries what was asked for.
@@ -58,46 +62,78 @@ pub fn take_header(from: &mut impl Read) -> io::Result<(u8, usize)> {
 }
 
 /// The length of a decrypt payload for these parts.
-pub fn decrypt_len(key_id: &[u8], subs: &[(u32, u32)], sample: &[u8]) -> usize {
-    16 + 4 + key_id.len() + 4 + subs.len() * 8 + sample.len()
+pub fn decrypt_len(key_id: &[u8], parts: &[Part<'_>]) -> usize {
+    let samples: usize = parts
+        .iter()
+        .map(|part| 16 + 4 + part.subs.len() * 8 + 4 + part.len)
+        .sum();
+    4 + key_id.len() + 4 + samples
 }
 
-/// Writes a decrypt payload without gathering it into one buffer first.
+/// Writes a decrypt payload without gathering it into one buffer first. `data` holds the
+/// samples back to back, each as long as its part says.
 pub fn put_decrypt(
     to: &mut impl Write,
-    iv: &[u8; 16],
     key_id: &[u8],
-    subs: &[(u32, u32)],
-    sample: &[u8],
+    parts: &[Part<'_>],
+    data: &[u8],
 ) -> io::Result<()> {
-    to.write_all(iv)?;
     to.write_all(&(key_id.len() as u32).to_le_bytes())?;
     to.write_all(key_id)?;
-    to.write_all(&(subs.len() as u32).to_le_bytes())?;
-    for &(clear, cipher) in subs {
-        to.write_all(&clear.to_le_bytes())?;
-        to.write_all(&cipher.to_le_bytes())?;
+    to.write_all(&(parts.len() as u32).to_le_bytes())?;
+    let mut at = 0;
+    for part in parts {
+        let sample = data.get(at..at + part.len).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "a sample runs past the batch")
+        })?;
+        to.write_all(part.iv)?;
+        to.write_all(&(part.subs.len() as u32).to_le_bytes())?;
+        for &(clear, cipher) in part.subs {
+            to.write_all(&clear.to_le_bytes())?;
+            to.write_all(&cipher.to_le_bytes())?;
+        }
+        to.write_all(&(part.len as u32).to_le_bytes())?;
+        to.write_all(sample)?;
+        at += part.len;
     }
-    to.write_all(sample)
+    Ok(())
 }
 
-/// A decrypt payload taken apart again, borrowing from the frame it came in.
+/// The head of a decrypt payload, borrowing from the frame it came in. The samples are taken
+/// off `rest` one at a time with [`take_sample`].
 pub struct Decrypt<'a> {
-    pub iv: &'a [u8],
     pub key_id: &'a [u8],
+    pub count: usize,
+    pub rest: &'a [u8],
+}
+
+/// One sample of a decrypt payload.
+pub struct Sealed<'a> {
+    pub iv: &'a [u8],
     pub sample: &'a [u8],
 }
 
-/// Splits a decrypt payload, filling `subs` with the flattened subsample counts. `None` when the
-/// payload is shorter than the lengths inside it say.
-pub fn split_decrypt<'a>(payload: &'a [u8], subs: &mut Vec<u32>) -> Option<Decrypt<'a>> {
-    let (iv, rest) = payload.split_at_checked(16)?;
-    let (key_len, rest) = rest.split_at_checked(4)?;
-    let key_len = u32::from_le_bytes(key_len.try_into().ok()?) as usize;
+/// Reads the key id and the sample count off a decrypt payload. `None` when the payload is
+/// shorter than the lengths inside it say.
+pub fn split_decrypt(payload: &[u8]) -> Option<Decrypt<'_>> {
+    let (key_len, rest) = take_u32(payload)?;
     let (key_id, rest) = rest.split_at_checked(key_len)?;
-    let (count, rest) = rest.split_at_checked(4)?;
-    let count = u32::from_le_bytes(count.try_into().ok()?) as usize;
-    let (pairs, sample) = rest.split_at_checked(count.checked_mul(8)?)?;
+    let (count, rest) = take_u32(rest)?;
+    Some(Decrypt {
+        key_id,
+        count,
+        rest,
+    })
+}
+
+/// Takes the next sample off `rest`, filling `subs` with its flattened subsample counts. `None`
+/// when the payload is shorter than the lengths inside it say.
+pub fn take_sample<'a>(rest: &mut &'a [u8], subs: &mut Vec<u32>) -> Option<Sealed<'a>> {
+    let (iv, tail) = rest.split_at_checked(16)?;
+    let (count, tail) = take_u32(tail)?;
+    let (pairs, tail) = tail.split_at_checked(count.checked_mul(8)?)?;
+    let (len, tail) = take_u32(tail)?;
+    let (sample, tail) = tail.split_at_checked(len)?;
     subs.clear();
     subs.extend(
         pairs
@@ -106,5 +142,12 @@ pub fn split_decrypt<'a>(payload: &'a [u8], subs: &mut Vec<u32>) -> Option<Decry
             .iter()
             .map(|&word| u32::from_le_bytes(word)),
     );
-    Some(Decrypt { iv, key_id, sample })
+    *rest = tail;
+    Some(Sealed { iv, sample })
+}
+
+/// Splits a little-endian `u32` off the front of `bytes`, widened to a length.
+fn take_u32(bytes: &[u8]) -> Option<(usize, &[u8])> {
+    let (word, rest) = bytes.split_first_chunk::<4>()?;
+    Some((u32::from_le_bytes(*word) as usize, rest))
 }

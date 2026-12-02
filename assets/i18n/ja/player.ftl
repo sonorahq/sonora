@@ -107,5 +107,4 @@ lyrics-copy = 歌詞をコピー
 lyrics-source = 歌詞の提供元: { $source }
 lyrics-source-local = ローカルファイルの歌詞
 lyrics-writers = 作詞: { $writers }
-lyrics-via = 提供元: { $service }
 lyrics-instrumental-break = 間奏

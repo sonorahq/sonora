@@ -271,7 +271,7 @@ fn open(cx: &mut App) {
     let Some(id) = playing.and_then(|track| track.id) else {
         return;
     };
-    router::navigate(Destination::Song(id.into()), cx);
+    router::navigate(Destination::Song(id.to_string().into()), cx);
 }
 
 /// Reads a cover, over http or from the disk, and scales it down to a menu row. An unreadable

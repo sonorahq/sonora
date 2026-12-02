@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::ReleaseDate;
+use crate::{ReleaseDate, TrackId};
 
 /// A size of the same cover that a provider can name without fetching anything.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,7 +105,7 @@ pub struct ScanReport {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Track {
-    pub id: Option<String>,
+    pub id: Option<TrackId>,
     pub name: String,
     pub playable: bool,
     pub artists: String,
@@ -136,6 +136,17 @@ pub struct Track {
 }
 
 impl Track {
+    /// The id the signed-in provider knows the song by, or `None` for a file or a station.
+    pub fn provider_id(&self) -> Option<&str> {
+        self.id.as_ref().and_then(TrackId::provider)
+    }
+
+    /// Whether the track's id is `id` in its text form, as a provider call or a stored row
+    /// names it.
+    pub fn has_id(&self, id: &str) -> bool {
+        self.id.as_ref().is_some_and(|own| own == id)
+    }
+
     /// Returns the track release date, filling in compatible detail from the album.
     pub fn release_date_with(&self, album_date: Option<ReleaseDate>) -> Option<ReleaseDate> {
         album_date
@@ -145,6 +156,54 @@ impl Track {
             })
             .or(self.release_date)
     }
+}
+
+/// An internet radio station: a name and the address of a stream that never ends. Sonora keeps
+/// stations of its own, and a server such as Navidrome can list more.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RadioStation {
+    /// Sonora's own id for a station it keeps, or the server's id for one the server lists.
+    pub id: String,
+    pub name: String,
+    /// Where the stream plays from. It may name a `.pls` or `.m3u` file that points at the
+    /// stream rather than the stream itself.
+    pub address: String,
+    /// The station's own website.
+    pub homepage: Option<String>,
+    /// A picture of the station's logo, as a web address or a `file://` path.
+    pub cover: Option<String>,
+}
+
+impl RadioStation {
+    /// The station as a playable track. It has no artist and no length, so nothing scrobbles
+    /// or seeks it.
+    pub fn track(&self) -> Track {
+        Track {
+            id: Some(TrackId::Station(self.address.clone())),
+            name: self.name.clone(),
+            cover: self.cover.clone(),
+            playable: true,
+            ..Track::default()
+        }
+    }
+
+    /// The host of the station's website, or of its stream when it names no website.
+    pub fn caption(&self) -> Option<&str> {
+        self.homepage
+            .as_deref()
+            .and_then(crate::stations::host)
+            .or_else(|| crate::stations::host(&self.address))
+    }
+}
+
+/// What the listener typed for a station they add or change.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StationDraft {
+    pub name: String,
+    pub address: String,
+    pub homepage: Option<String>,
+    pub cover: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -283,6 +342,20 @@ impl Album {
             .map(String::as_str)
             .filter(|line| !line.to_lowercase().contains(NO_LABEL))
             .collect()
+    }
+
+    /// True when this album credits at least one artist `other` credits. Two credits with
+    /// ids match by id, and a credit without one matches by name, ignoring case.
+    pub fn shares_artist(&self, other: &Album) -> bool {
+        self.artist_refs.iter().any(|mine| {
+            other
+                .artist_refs
+                .iter()
+                .any(|theirs| match (&mine.id, &theirs.id) {
+                    (Some(mine), Some(theirs)) => mine == theirs,
+                    _ => !mine.name.is_empty() && mine.name.eq_ignore_ascii_case(&theirs.name),
+                })
+        })
     }
 }
 

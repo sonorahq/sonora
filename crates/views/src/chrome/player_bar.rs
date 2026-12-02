@@ -67,8 +67,9 @@ const MINIMAL_GAP: f32 = 1.25;
 /// of the cover metric.
 const MINIMAL_MIDDLE: f32 = 1.3;
 /// How far below what stands over it the middle of the slim seek line stands, and as far again
-/// the row's content runs on below it, in pads.
-const LINE_DROP: f32 = 0.5;
+/// the row's content runs on below it, in pads. The line's hit area reaches no higher, so it
+/// never covers the artist link over it.
+pub(crate) const LINE_DROP: f32 = 0.5;
 /// The space inside the minimal bar above its content and below it, in pads.
 const MINIMAL_INSET: f32 = 1.;
 /// How far the island keeps from the sheet's sides and the window's foot, in pads.
@@ -1055,13 +1056,12 @@ impl PlayerBar {
         }
     }
 
-    /// Sets the slim seek line under what stands over it. The seek bar's hit area stands taller
-    /// than its line, which sits in the middle of it, and overlaps what stands over it and the
-    /// bar's inset by as much on either side, so in the flow it takes only `LINE_DROP` above the
-    /// line's middle and as much below.
+    /// Sets the slim seek line under what stands over it. The seek bar's hit area reaches only
+    /// `LINE_DROP` above the line's middle but further below it, where it overlaps the bar's
+    /// inset, so in the flow it takes `LINE_DROP` on either side of the line's middle.
     fn slim_line(seek: impl IntoElement, cx: &App) -> Div {
         let overlap = cx.theme().metrics.pad * (SEEK_HIT / 2. - LINE_DROP);
-        div().flex_none().w_full().my(-overlap).child(seek)
+        div().flex_none().w_full().mb(-overlap).child(seek)
     }
 }
 

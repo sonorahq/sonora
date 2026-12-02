@@ -189,6 +189,7 @@ toast-downloads-cancelled = { $count ->
 toast-settings-broken = Fix line { $name } of settings.json to save changes
 toast-tray-unavailable = There is no system tray to put the icon in
 toast-link-copied = Link copied
+toast-share-failed = The server could not make a share link
 toast-lyrics-copied = Lyrics copied
 toast-link-sign-in = Sign in to { $name } to open this link
 toast-keybind-taken = { $name } no longer has that shortcut
@@ -213,6 +214,16 @@ toast-scan-issues = { $count ->
 }
 toast-folder-removed = Removed { $name }
 toast-folder-missing = { $name } is no longer on disk
+toast-station-not-saved = The radio station could not be saved
+toast-station-not-removed = The radio station could not be removed
+toast-stations-imported = { $count ->
+    [one] Imported one radio station
+   *[other] Imported { $count } radio stations
+}
+toast-stations-none-found = No radio stations found in this file
+toast-stations-not-imported = The radio stations could not be imported
+toast-stations-exported = Radio stations exported
+toast-stations-not-exported = The radio stations could not be exported
 toast-history-removed = { $count ->
     [one] Removed from history
    *[other] Removed { $count } songs from history

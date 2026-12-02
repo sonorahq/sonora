@@ -136,6 +136,7 @@ column-album = Album
 column-genre = Genre
 column-date-added = Ditambahkan
 column-date-liked = Tanggal disukai
+column-random = Acak
 column-added-by = Ditambahkan Oleh
 column-modified = Diubah
 column-length = Durasi
@@ -242,3 +243,13 @@ nav-return-top = Kembali ke atas
 
 # power
 wake-reason = Musik sedang diputar
+
+nav-radio = Radio
+filter-stations = Filter stasiun radio
+stations-empty = Tambahkan stasiun melalui alamat streaming, atau impor playlist stasiun.
+stations-not-loaded = Stasiun radio tidak dapat dimuat.
+kind-station = Stasiun radio
+count-stations =
+    { $count ->
+       *[other] { $count } stasiun
+    }

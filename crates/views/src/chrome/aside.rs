@@ -16,9 +16,9 @@ use i18n::t;
 use music::{Contributor, RadioSeed, Shape, Track, Voice};
 use router::{Destination, LibraryTab, Link as _};
 use state::{
-    AppSettings, Lyrics, LyricsState, Network, Playback, PlaybackState, Queue, QueuePosition,
-    QueueSections as Sections, QueueSlot as Slot, QueueView, RomanizationScripts, Shelf, SideTab,
-    Sonora, Whence,
+    AppSettings, ListenMode, Lyrics, LyricsState, Network, Playback, PlaybackState, Queue,
+    QueuePosition, QueueSections as Sections, QueueSlot as Slot, QueueView, RomanizationScripts,
+    Shelf, SideTab, Sonora, Whence,
 };
 use ui::{
     ActiveTheme as _, Avatar, Button, Card, DraggedPin, Edge, Glowing as _, Initials, Motion,
@@ -274,13 +274,13 @@ struct Credit {
     lines: CreditLines,
 }
 
-/// The lines of a sheet's credit: its source, its writers when named, and the service it came
-/// through with the address that line opens.
+/// The lines of a sheet's credit: its source, the address that line opens when the source asks
+/// for a link back, and its writers when named.
 #[derive(Clone)]
 struct CreditLines {
     from: SharedString,
+    link: Option<&'static str>,
     by: Option<SharedString>,
-    via: Option<(SharedString, &'static str)>,
 }
 
 /// What the height of a settled lyrics row depends on besides its own words. A row off screen is
@@ -361,7 +361,7 @@ pub(crate) struct Aside {
     past_len: usize,
     /// The id of the steered device's track the list was last pinned for, or `None` over this
     /// app's own queue. A change pins the now-playing row again.
-    queue_track: Option<String>,
+    queue_track: Option<music::TrackId>,
     anchor: bool,
     /// The last pin while it has not landed yet, cleared once it does.
     queue_pin: Option<Pinned>,
@@ -947,6 +947,7 @@ impl Aside {
             QueuePosition::Current => theme.primary,
             QueuePosition::Upcoming(_) => theme.foreground,
         };
+        let station = ListenMode::of(Some(&track)).live();
         let pin = track.pin();
         let menu_track = track.clone();
         // A queue entry keeps its uid while it moves, so its nodes stay put for screen readers.
@@ -979,27 +980,31 @@ impl Aside {
         )
         .aria_description(about)
         .cover(track.cover.clone())
-        .bare_meta(
-            div()
-                .flex()
-                .items_center()
-                .gap_1()
-                .min_w_0()
-                .child(
-                    crate::shared::cells::artist_links(
-                        SharedString::from(format!("queue-track-artist-{key}")),
-                        track.artist_refs.clone(),
-                        track.artists.clone(),
-                        theme.muted_foreground,
+        // A row with nothing under its title, as a radio station's is, keeps it centred
+        .when(!track.artists.is_empty() || added.is_some(), |card| {
+            card.bare_meta(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .min_w_0()
+                    .child(
+                        crate::shared::cells::artist_links(
+                            SharedString::from(format!("queue-track-artist-{key}")),
+                            track.artist_refs.clone(),
+                            track.artists.clone(),
+                            theme.muted_foreground,
+                        )
+                        .text_size(theme.text(Text::Small))
+                        .truncate(),
                     )
-                    .text_size(theme.text(Text::Small))
-                    .truncate(),
-                )
-                .when_some(added, |this, added| this.child(adder(added, &theme))),
-        )
+                    .when_some(added, |this, added| this.child(adder(added, &theme))),
+            )
+        })
         .tint(title)
         .when(track.explicit, Card::explicit)
         .when(recommended, Card::recommended)
+        .when(station, |card| card.fallback("icons/radio.svg").stops())
         .when(!remote || current || can_pick_remote, |card| {
             card.play(
                 playing,
@@ -1149,9 +1154,11 @@ impl Aside {
                         .flex()
                         .items_center()
                         .gap_1()
-                        // Only where a station exists to keep the queue going.
+                        // Only where a station exists to keep the queue going, and never under
+                        // an internet radio station, which has no end for it to follow.
                         .when(
-                            Sonora::global(cx).session.read(cx).capabilities().radio,
+                            Sonora::global(cx).session.read(cx).capabilities().radio
+                                && !self.playback.read(cx).listen_mode().live(),
                             |this| {
                                 this.child(
                                     Button::new("toggle-radio")
@@ -1983,7 +1990,7 @@ impl Aside {
 
         if state == LyricsState::Ready
             && shown
-            && let Some(CreditLines { from, by, via }) =
+            && let Some(CreditLines { from, link, by }) =
                 self.credit.as_ref().map(|credit| credit.lines.clone())
         {
             let credit = body.len();
@@ -2002,19 +2009,20 @@ impl Aside {
                 .flex_col()
                 .text_size(theme.text(Text::Small))
                 .text_color(quiet(&theme))
-                .child(ui::spoken("lyrics-credit-source", from))
-                .children(by.map(|by| ui::spoken("lyrics-credit-writers", by)))
-                .children(via.map(|(via, url)| {
-                    div()
+                .child(match link {
+                    Some(url) => div()
                         .id("lyrics-credit-link")
                         .role(Role::Link)
-                        .aria_label(via.clone())
+                        .aria_label(from.clone())
                         .self_start()
                         .cursor_pointer()
                         .hover(|style| style.underline())
                         .on_click(move |_, _, cx| cx.open_url(url))
-                        .child(via)
-                }));
+                        .child(from)
+                        .into_any_element(),
+                    None => ui::spoken("lyrics-credit-source", from).into_any_element(),
+                })
+                .children(by.map(|by| ui::spoken("lyrics-credit-writers", by)));
             body.push(adrift(note, translation, false, window));
         }
         if drifting {
@@ -3175,8 +3183,11 @@ fn risen_row(
         // a glowing letter lets some of its glow through
         let lit = tint.opacity(1. - GLOW_SEE * (mark.glow / GLOW_MOST).min(1.));
         let width = mark.end - mark.start;
-        // the box reaches `bleed` past the letter on every side, so nothing it paints is cut
-        let near = mark.anchor + (mark.start - bleed - mark.anchor) * drawn;
+        // the letter moves away from its anchor by its exact growth rather than by the stepped
+        // size it is drawn at, since one size step moves a letter far from its anchor by a
+        // whole pixel or more, and the box reaches `bleed` past the letter on every side, so
+        // nothing it paints is cut
+        let near = mark.anchor + (mark.start - mark.anchor) * (1. + mark.grown) - bleed * drawn;
         let span = (width + bleed * 2.) * drawn;
         let glyph = || {
             place(div().absolute().top(bleed), bleed * drawn)
@@ -3597,20 +3608,21 @@ fn selected_romanization(
         .then(|| romanized.text.clone())
 }
 
-/// Which source a sheet came from, who wrote the song when it names them, and the service it came
-/// through when that service asks to be credited.
+/// Which source a sheet came from and who wrote the song when it names them. A source that asks to
+/// be credited is named as that service, with its link.
 fn credit_lines(source: &str, writers: &[String]) -> CreditLines {
-    let from = match source == lyrics::LOCAL {
-        true => t!("lyrics-source-local"),
-        false => t!("lyrics-source", source = source),
+    let credit = lyrics::credit(source);
+    let from = match (source == lyrics::LOCAL, credit) {
+        (true, _) => t!("lyrics-source-local"),
+        (false, Some(credit)) => t!("lyrics-source", source = credit.name),
+        (false, None) => t!("lyrics-source", source = source),
     };
     let by = (!writers.is_empty()).then(|| {
         let writers = writers.join(", ");
         t!("lyrics-writers", writers = writers.as_str())
     });
-    let via =
-        lyrics::credit(source).map(|credit| (t!("lyrics-via", service = credit.name), credit.url));
-    CreditLines { from, by, via }
+    let link = credit.map(|credit| credit.url);
+    CreditLines { from, link, by }
 }
 
 /// A fingerprint of a font name, so the sheet notices a change of font without keeping a copy.
@@ -3828,15 +3840,21 @@ fn plain_lyrics_fragments(line: &str) -> Vec<String> {
     let mut fragments = Vec::new();
     let mut start = 0;
     let mut spacing = false;
+    let mut before = None;
     let mut previous = None;
     for (index, letter) in line.char_indices() {
         if letter.is_whitespace() {
             spacing = true;
-        } else if spacing || previous.is_some_and(|previous| parts(previous, letter)) {
+        } else if spacing
+            || previous.is_some_and(|previous| {
+                parts(previous, letter) || hyphen_break(before, previous, letter)
+            })
+        {
             fragments.push(line[start..index].to_owned());
             start = index;
             spacing = false;
         }
+        before = previous;
         previous = Some(letter);
     }
     if start < line.len() {
@@ -3933,7 +3951,10 @@ fn lyrics_wrap_rows(
         .iter()
         .enumerate()
         .map(|(index, fragment)| match index.checked_sub(1) {
-            Some(previous) => separable(&fragments[previous], fragment),
+            Some(previous) => {
+                separable(&fragments[previous], fragment)
+                    || hyphen_joins(&fragments[previous], fragment)
+            }
             None => true,
         })
         .collect::<Vec<_>>();
@@ -4035,6 +4056,24 @@ fn separable(left: &str, right: &str) -> bool {
         (Some(left), Some(right)) => parts(left, right),
         _ => false,
     }
+}
+
+/// Whether a row may end between two fragments because `left` ends in a hyphen joining it to
+/// `right`. Letter rise keeps such syllables together, so only wrapping asks this.
+fn hyphen_joins(left: &str, right: &str) -> bool {
+    let mut ending = left.chars().rev();
+    match (ending.next(), right.chars().next()) {
+        (Some(hyphen), Some(after)) => hyphen_break(ending.next(), hyphen, after),
+        _ => false,
+    }
+}
+
+/// Whether a row may end after `hyphen` when it joins two words, as in `La-la-la` or
+/// `twenty-one`. A leading dash or one before a digit stays with what follows.
+fn hyphen_break(before: Option<char>, hyphen: char, after: char) -> bool {
+    matches!(hyphen, '-' | '\u{2010}')
+        && before.is_some_and(char::is_alphanumeric)
+        && after.is_alphabetic()
 }
 
 fn wide(letter: char) -> bool {

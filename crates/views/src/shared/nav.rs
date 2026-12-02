@@ -43,13 +43,31 @@ pub(crate) fn nav_icon(
         .active(move |style| style.bg(accent))
 }
 
-/// Whether the sidebar shows `entry`. An optional row shows once the listener adds it, any other
-/// until they hide it.
+/// Whether the listener keeps `entry` in the sidebar. An optional row shows once they add it,
+/// any other until they hide it.
 pub(crate) fn entry_shown(entry: NavEntry, settings: &AppSettings) -> bool {
     match entry.optional() {
         true => settings.nav_added(entry.id()),
         false => settings.nav_shown(entry.id()),
     }
+}
+
+/// Whether the app offers `entry` at all. New Releases exists only while the provider can list
+/// the releases of followed artists, so the sidebar and the settings never name it otherwise.
+pub(crate) fn entry_offered(entry: NavEntry, cx: &gpui::App) -> bool {
+    match entry {
+        NavEntry::Releases => {
+            let session = state::Sonora::global(cx).session.read(cx);
+            session.capabilities().new_releases && !session.local_only()
+        }
+        _ => true,
+    }
+}
+
+/// Whether the sidebar draws `entry` now. Radio has nothing to show without `stations`, so it
+/// waits for the first one even when the listener keeps it.
+pub(crate) fn entry_present(entry: NavEntry, settings: &AppSettings, stations: bool) -> bool {
+    entry_shown(entry, settings) && (entry != NavEntry::Radio || stations)
 }
 
 /// Shows or hides `entry` in the sidebar, the counterpart of `entry_shown`.
@@ -63,4 +81,9 @@ pub(crate) fn set_entry_shown(
         true => settings.set_nav_added(entry.id(), shown, cx),
         false => settings.set_nav_shown(entry.id(), shown, cx),
     }
+}
+
+/// Whether there is any radio station to play, which brings Radio into the sidebar.
+pub(crate) fn any_stations(cx: &gpui::App) -> bool {
+    state::Sonora::global(cx).radio_stations.read(cx).any()
 }

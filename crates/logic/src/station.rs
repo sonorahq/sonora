@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use anyhow::{Context as _, Result};
-use music::{MusicApi, RadioSeed, Track};
+use music::{MusicApi, RadioSeed, Track, TrackId};
 
 /// How few tracks may be left to play before the next stretch of radio is asked for. Asking this
 /// early keeps the wait for the station off the gap between two tracks.
@@ -45,14 +45,9 @@ pub fn runs_low(ahead: usize) -> bool {
 }
 
 /// Keeps the playable tracks that are not among `heard`, the ids a queue already holds.
-pub fn unheard(tracks: &mut Vec<Track>, heard: &HashSet<String>) {
-    tracks.retain(|track| {
-        track.playable
-            && track
-                .id
-                .as_ref()
-                .is_some_and(|id| !heard.contains(id.as_str()))
-    });
+pub fn unheard(tracks: &mut Vec<Track>, heard: &HashSet<TrackId>) {
+    tracks
+        .retain(|track| track.playable && track.id.as_ref().is_some_and(|id| !heard.contains(id)));
 }
 
 /// The radio of the `seed` collection `id`, from its start or from the continuation `from`.
@@ -102,7 +97,7 @@ pub async fn collection_radio(
     songs.truncate(BLEND_SEEDS);
     let seeds = songs
         .iter()
-        .filter_map(|song| song.id.clone())
+        .filter_map(|song| song.provider_id().map(str::to_owned))
         .collect::<Vec<_>>();
     let opener = songs
         .into_iter()
@@ -200,7 +195,9 @@ fn continuation(seeds: &[String], at: usize) -> String {
 
 /// Whether `track` is one of the collection's songs the radio grew from.
 fn seeded(track: &Track, seeds: &[String]) -> bool {
-    track.id.as_ref().is_some_and(|id| seeds.contains(id))
+    track
+        .provider_id()
+        .is_some_and(|id| seeds.iter().any(|seed| seed == id))
 }
 
 /// Deals the tracks of `lanes` out in turn, first of each, then second of each, leaving out any

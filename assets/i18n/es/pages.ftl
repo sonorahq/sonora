@@ -94,7 +94,6 @@ artist-filter-singles = Sencillos
 artist-filter-eps = EP
 artist-appears-on = Aparece en
 album-also-like = También te puede gustar
-album-tab-artists = Artistas
 album-label = ℗ { $label }
 album-disc = Disco { $number }
 
@@ -201,3 +200,21 @@ tags-composer = Compositor
 tags-publisher = Editora
 tags-isrc = ISRC
 tags-comment = Comentario
+
+# Nuevos lanzamientos
+releases-eyebrow = De los artistas que sigues
+releases-checking = Consultando { $done } de { $total } artistas
+releases-filters = Tipos de lanzamiento
+releases-filter-albums = Álbumes
+releases-filter-singles = Sencillos y EP
+releases-filter-compilations = Recopilaciones
+releases-filter-appears-on = Colaboraciones
+releases-empty = Los artistas que sigues no tienen lanzamientos en este período.
+releases-no-artists = Sigue a artistas para ver aquí sus nuevos lanzamientos.
+releases-filtered = No hay lanzamientos de estos tipos.
+releases-not-loaded = No se pudieron cargar los nuevos lanzamientos.
+releases-load-more = Cargar más
+releases-unsupported = Este servicio aún no admite los nuevos lanzamientos.
+releases-guest = Nuevos lanzamientos no está disponible en modo invitado. Como no has iniciado sesión, Sonora no puede saber qué artistas sigues.
+releases-offline = Vuelve a conectarte para terminar de cargar los lanzamientos.
+releases-incomplete = No se pudieron cargar los lanzamientos de algunos artistas.

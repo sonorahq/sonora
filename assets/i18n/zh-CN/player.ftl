@@ -108,5 +108,4 @@ lyrics-copy = 复制歌词
 lyrics-source = 歌词来自 { $source }
 lyrics-source-local = 歌词来自本地文件
 lyrics-writers = 由 { $writers } 创作
-lyrics-via = 来自 { $service }
 lyrics-instrumental-break = 间奏

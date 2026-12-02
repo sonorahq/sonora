@@ -5,9 +5,9 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    Anchor, AnyElement, App, Bounds, Context, DispatchPhase, Display, ElementId, GlobalElementId,
-    InspectorElementId, LayoutId, MouseMoveEvent, Pixels, Position, SharedString, Style,
-    TextLayout, Window, anchored, canvas, div, point, px,
+    Anchor, AnyElement, App, Bounds, Context, DispatchPhase, Display, ElementId, EntityId,
+    GlobalElementId, InspectorElementId, LayoutId, MouseMoveEvent, Pixels, Position, SharedString,
+    Style, TextLayout, Window, anchored, canvas, div, point, px,
 };
 
 use crate::metrics::Text;
@@ -103,7 +103,7 @@ impl Render for Tooltip {
                 true => self.text.clone(),
                 false => i18n::lookup(&self.text, None),
             })
-            .when(follow, |this| this.child(tracker()));
+            .when(follow, |this| this.child(tracker(cx.entity_id())));
 
         match follow {
             true => anchored()
@@ -274,14 +274,15 @@ fn inside(start: Pixels, len: Pixels, limit: Pixels, margin: Pixels) -> Pixels {
     start.min(limit - margin - len).max(margin)
 }
 
-/// Redraws the window on every pointer move so a following tooltip renders at the new position.
-fn tracker() -> impl IntoElement {
+/// Notifies the tooltip `view` on every pointer move so a following tooltip renders at the new
+/// position. Only the tooltip is dirtied, so cached views under it replay instead of rebuilding.
+fn tracker(view: EntityId) -> impl IntoElement {
     canvas(
         |_, _, _| {},
-        |_, _, window, _| {
-            window.on_mouse_event(|_: &MouseMoveEvent, phase, window, _| {
+        move |_, _, window, _| {
+            window.on_mouse_event(move |_: &MouseMoveEvent, phase, _, cx| {
                 if phase == DispatchPhase::Bubble {
-                    window.refresh();
+                    cx.notify(view);
                 }
             })
         },

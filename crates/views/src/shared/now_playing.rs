@@ -5,13 +5,11 @@ use gpui::{
     div,
 };
 use i18n::t;
-use router::{Destination, Link, navigate};
+use router::{Destination, Link};
 use state::{Playback, QueuePosition};
-use ui::{
-    ActiveTheme as _, Badge, InlineLink, InlineLinks, Perch, Pinnable, Sparkle, Tails as _,
-    Tipped as _,
-};
+use ui::{ActiveTheme as _, Badge, Perch, Pinnable, Sparkle, Tails as _, Tipped as _};
 
+use crate::shared::cells;
 use crate::shared::pins::Pinned as _;
 use crate::shared::transport::like;
 
@@ -139,22 +137,21 @@ pub(crate) fn track_details<V: 'static>(
         .flex_1()
         .min_w_0()
         .child(headline)
-        .when_some(track, |this, track| {
-            this.child(
-                InlineLinks::new(
-                    "now-playing-artist",
-                    track.artist_refs.iter().map(|artist| {
-                        InlineLink::new(artist.name.clone(), artist.id.clone().map(Into::into))
-                    }),
-                    track.artists.clone(),
-                    muted,
+        // A track with no artist, as a radio station is, keeps its title centred beside the cover
+        .when_some(
+            track.filter(|track| !track.artists.is_empty()),
+            |this, track| {
+                this.child(
+                    cells::artist_links(
+                        "now-playing-artist",
+                        track.artist_refs.clone(),
+                        track.artists.clone(),
+                        muted,
+                    )
+                    .text_size(artists)
+                    .when(centered, |this| this.justify_center())
+                    .truncate(),
                 )
-                .text_size(artists)
-                .when(centered, |this| this.justify_center())
-                .truncate()
-                .on_click(|id, cx| {
-                    navigate(Destination::Artist(id), cx);
-                }),
-            )
-        })
+            },
+        )
 }

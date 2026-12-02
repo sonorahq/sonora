@@ -117,7 +117,7 @@ impl Set {
         self.tracks
             .iter()
             .filter(|track| downloadable(track))
-            .filter_map(|track| track.id.as_deref())
+            .filter_map(|track| track.provider_id())
     }
 }
 
@@ -536,7 +536,7 @@ impl Downloads {
 
     /// A track as the list of running downloads shows it, or `None` once it is in or failed.
     fn pending(&self, track: &Track) -> Option<Pending> {
-        let id = track.id.as_deref().filter(|id| self.on_its_way(id))?;
+        let id = track.provider_id().filter(|id| self.on_its_way(id))?;
         Some(Pending {
             id: id.to_owned(),
             name: track.name.clone().into(),
@@ -632,14 +632,14 @@ impl Downloads {
         let tracks: Vec<Track> = tracks.into_iter().filter(downloadable).collect();
         for track in &tracks {
             self.enlist(track, true);
-            if let Some(id) = track.id.clone() {
+            if let Some(id) = track.provider_id().map(str::to_owned) {
                 self.songs.insert(id, track.clone());
             }
         }
         let about = match tracks.as_slice() {
-            [track] => track.id.as_ref().map(|id| About::Song {
+            [track] => track.provider_id().map(|id| About::Song {
                 name: track.name.clone().into(),
-                target: Target::Song(id.clone().into()),
+                target: Target::Song(id.to_owned().into()),
             }),
             [] => None,
             tracks => Some(About::Songs(tracks.len())),
@@ -778,7 +778,7 @@ impl Downloads {
         for ((kind, id), set) in &mut self.sets {
             let before = set.tracks.len();
             set.tracks
-                .retain(|track| !track.id.as_deref().is_some_and(|id| gone.contains(id)));
+                .retain(|track| !track.provider_id().is_some_and(|id| gone.contains(id)));
             match (set.tracks.len() == before, set.tracks.is_empty()) {
                 (true, _) => {}
                 (false, true) => emptied.push((*kind, id.clone())),
@@ -815,7 +815,7 @@ impl Downloads {
         let gone: Vec<String> = set
             .tracks
             .iter()
-            .filter_map(|track| track.id.clone())
+            .filter_map(|track| track.provider_id().map(str::to_owned))
             .filter(|id| !held.contains(id))
             .filter(|id| !self.tracks.get(id).is_some_and(|entry| entry.single))
             .collect();
@@ -990,7 +990,7 @@ impl Downloads {
         let gone: Vec<String> = kept
             .tracks
             .iter()
-            .filter_map(|track| track.id.clone())
+            .filter_map(|track| track.provider_id().map(str::to_owned))
             .filter(|id| !held.contains(id))
             .filter(|id| !self.tracks.get(id).is_some_and(|entry| entry.single))
             .collect();
@@ -1000,8 +1000,7 @@ impl Downloads {
             .filter(|track| downloadable(track))
             .filter(|track| {
                 track
-                    .id
-                    .as_deref()
+                    .provider_id()
                     .is_some_and(|id| !self.tracks.contains_key(id))
             })
             .cloned()
@@ -1074,7 +1073,7 @@ impl Downloads {
 
     /// Puts a track on the list and in the line, unless it is there already.
     fn enlist(&mut self, track: &Track, single: bool) {
-        let Some(id) = track.id.clone() else {
+        let Some(id) = track.provider_id().map(str::to_owned) else {
             return;
         };
         match self.tracks.get_mut(&id) {
@@ -1107,7 +1106,7 @@ impl Downloads {
         let rows: Vec<(String, bool)> = tracks
             .into_iter()
             .filter_map(|track| {
-                let id = track.id?;
+                let id = track.provider_id()?.to_owned();
                 let entry = self.tracks.get(&id)?;
                 Some((id, entry.single))
             })
@@ -1383,7 +1382,11 @@ impl Downloads {
     fn held_by_sets(&self) -> HashSet<String> {
         self.sets
             .values()
-            .flat_map(|set| set.tracks.iter().filter_map(|track| track.id.clone()))
+            .flat_map(|set| {
+                set.tracks
+                    .iter()
+                    .filter_map(|track| track.provider_id().map(str::to_owned))
+            })
             .collect()
     }
 
@@ -1535,14 +1538,10 @@ pub fn downloaded(id: &str, cx: &App) -> bool {
         .is_some_and(|sonora| sonora.downloads.read(cx).has(id))
 }
 
-/// Whether a track can be downloaded at all. It has to play, have an id and come from the
-/// streaming provider rather than from disk.
+/// Whether a track can be downloaded at all. It has to play and be a song of the streaming
+/// provider rather than a file on disk or a station.
 fn downloadable(track: &Track) -> bool {
-    track.playable
-        && track
-            .id
-            .as_deref()
-            .is_some_and(|id| !music::is_local_id(id))
+    track.playable && track.provider_id().is_some()
 }
 
 /// What was downloaded from one provider, as read back from disk.
@@ -1704,11 +1703,21 @@ async fn list_whole(catalog: &CatalogSource, id: &str) -> Result<PlaylistDetail>
 
 /// Whether two copies of a set would be kept the same, which spares a sync that found
 /// nothing new the write.
+/// Whether a fresh listing holds what the kept set already stores. A playlist's revision is never
+/// stored, so it is left out of the comparison.
 fn same(kept: &Set, fresh: &Set) -> bool {
-    match (serde_json::to_string(kept), serde_json::to_string(fresh)) {
-        (Ok(kept), Ok(fresh)) => kept == fresh,
+    let head = match (&kept.head, &fresh.head) {
+        (Head::Album(kept), Head::Album(fresh)) => kept == fresh,
+        (Head::Playlist(kept), Head::Playlist(fresh)) => {
+            let kept = Playlist {
+                revision: fresh.revision.clone(),
+                ..kept.clone()
+            };
+            kept == *fresh
+        }
         _ => false,
-    }
+    };
+    head && kept.tracks == fresh.tracks
 }
 
 fn album_set(detail: AlbumDetail) -> (String, Set) {

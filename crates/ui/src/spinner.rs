@@ -11,6 +11,9 @@ use crate::theme::ActiveTheme as _;
 
 /// How long one turn takes.
 const TURN: Duration = Duration::from_millis(900);
+/// How many times a second a spinner redraws. It still turns smoothly at 30 Hz, and every
+/// redraw renders the view that holds it.
+const TURN_RATE: f32 = 30.;
 /// The spinner's size, the same as a button's icon.
 const SIZE: Pixels = px(16.);
 /// How close to rest, in turns, a settling icon has to come before it counts as still.
@@ -57,9 +60,15 @@ impl RenderOnce for Spinner {
         icon.style().refine(&overrides);
         match motion::animates(cx) {
             true => icon
-                .with_animation(id, Animation::new(TURN).repeat(), |icon, turned| {
-                    icon.with_transformation(Transformation::rotate(percentage(turned)))
-                })
+                .with_animation(
+                    id,
+                    Animation::new(TURN)
+                        .repeat_synced()
+                        .with_steps((TURN.as_secs_f32() * TURN_RATE).round() as usize),
+                    |icon, turned| {
+                        icon.with_transformation(Transformation::rotate(percentage(turned)))
+                    },
+                )
                 .into_any_element(),
             false => icon.into_any_element(),
         }

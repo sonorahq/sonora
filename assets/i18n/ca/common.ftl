@@ -55,6 +55,7 @@ runtime-hours = { $hours } h { $minutes } min
 
 # navigation
 nav-history = Recents
+nav-releases = Noves publicacions
 nav-home = Inici
 nav-search = Cerca
 nav-library = La teva biblioteca
@@ -62,7 +63,6 @@ sidebar-library = Biblioteca
 nav-settings = Configuració
 account-manage = Gestiona els comptes
 account-label-numbered = { $label } ({ $number })
-account-service-server = { $service } · { $server }
 nav-songs = Cançons
 nav-albums = Àlbums
 nav-playlists = Llistes
@@ -138,6 +138,7 @@ column-album = Àlbum
 column-genre = Gènere
 column-date-added = Data d'incorporació
 column-date-liked = Data del «M'agrada»
+column-random = Aleatori
 column-added-by = Afegit per
 column-modified = Modificat
 column-length = Durada
@@ -210,6 +211,11 @@ count-songs =
     { $count ->
         [one] { $count } cançó
        *[other] { $count } cançons
+    }
+count-releases =
+    { $count ->
+        [one] { $count } publicació
+       *[other] { $count } publicacions
     }
 count-tracks =
     { $count ->

@@ -106,11 +106,11 @@ impl SponsorBlock {
             && self.settings.read(cx).sponsorblock()
             && !Network::lost(cx)
             && playback.steered(cx).is_none()
-            && track.id.as_deref() == self.video.as_deref()
+            && track.provider_id() == self.video.as_deref()
             && track
                 .id
-                .as_deref()
-                .and_then(|id| self.session.read(cx).slug_for(id))
+                .as_ref()
+                .and_then(|id| self.session.read(cx).track_slug(id))
                 == Some("youtube"))
         .then_some(duration)
     }
@@ -145,11 +145,12 @@ impl SponsorBlock {
     /// A lookup never holds up playback; changing tracks or disabling the setting drops it.
     fn follow(&mut self, cx: &mut Context<Self>) {
         let video = self.playback.read(cx).track().and_then(|track| {
-            let id = track.id.as_deref()?;
+            let id = track.id.as_ref()?;
             (self.settings.read(cx).sponsorblock()
                 && !Network::lost(cx)
-                && self.session.read(cx).slug_for(id) == Some("youtube"))
-            .then(|| id.to_owned())
+                && self.session.read(cx).track_slug(id) == Some("youtube"))
+            .then(|| id.provider().map(str::to_owned))
+            .flatten()
         });
         if video != self.video {
             self.clear();

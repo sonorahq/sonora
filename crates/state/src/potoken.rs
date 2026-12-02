@@ -7,7 +7,7 @@
 //! which leaves each token in a cookie.
 //!
 //! Nothing here drives it on a schedule. `music::potoken` records the identifier the YouTube
-//! client is waiting on, this entity notices, mints, and files the answer. The client uses a cold
+//! client is waiting on and wakes this entity, which mints and files the answer. The client uses a cold
 //! start token until then, which covers the start of a track and no more. A host where webkit2gtk
 //! does not load never opens a window and never mints.
 //!
@@ -33,9 +33,8 @@ const COOKIE: &str = "SONORA_POT";
 const FAILED: char = '!';
 /// What ends the escaped binding at the start of an answer.
 const SEPARATOR: char = ':';
-/// How often the entity looks for an ask while no page is open.
-const TICK: Duration = Duration::from_millis(500);
-/// How often it ticks while a page is open. Most of what a warm mint costs a track is this.
+/// How often the entity ticks while a page is open. Most of what a warm mint costs a track is
+/// this.
 const BUSY_TICK: Duration = Duration::from_millis(100);
 /// How long a fresh page gets to attest and mint before it is given up on. Google's round trip
 /// takes a second or two; a page still quiet after this is not going to answer.
@@ -79,30 +78,32 @@ impl PoToken {
         this
     }
 
-    /// Ticks for the life of the app: one tick starts a mint, carries one along, or does nothing.
+    /// Runs for the life of the app. With no page open it sleeps until the client asks for a
+    /// token, and with one open it ticks every [`BUSY_TICK`] to start a mint, carry one along or
+    /// close the page.
     fn watch(&mut self, cx: &mut Context<Self>) {
         self.task = Some(cx.spawn(async move |this, cx| {
-            let mut delay = TICK;
             loop {
-                cx.background_executor().timer(delay).await;
-                let Ok(next) = this.update(cx, |this, _| this.tick()) else {
+                let Ok(open) = this.update(cx, |this, _| this.open.is_some()) else {
                     return;
                 };
-                delay = next;
+                match open {
+                    true => cx.background_executor().timer(BUSY_TICK).await,
+                    false => music::potoken::asked().await,
+                }
+                if this.update(cx, |this, _| this.tick()).is_err() {
+                    return;
+                }
             }
         }));
     }
 
-    /// Carries the entity one step and says how long to wait before the next.
-    fn tick(&mut self) -> Duration {
+    /// Carries the entity one step.
+    fn tick(&mut self) {
         match &self.open {
             Some(open) if open.asked.is_some() => self.carry(),
             Some(_) => self.ask(),
             None => self.start(),
-        }
-        match self.open.is_some() {
-            true => BUSY_TICK,
-            false => TICK,
         }
     }
 

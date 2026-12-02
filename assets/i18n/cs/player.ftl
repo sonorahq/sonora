@@ -115,5 +115,4 @@ lyrics-copy = Kopírovat text
 lyrics-source = Text ze zdroje { $source }
 lyrics-source-local = Text z místního souboru
 lyrics-writers = Napsali { $writers }
-lyrics-via = Zdroj: { $service }
 lyrics-instrumental-break = Instrumentální mezihra

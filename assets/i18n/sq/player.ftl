@@ -110,5 +110,4 @@ lyrics-copy = Kopjo tekstet
 lyrics-source = Tekste nga { $source }
 lyrics-source-local = Tekste nga skedari lokal
 lyrics-writers = Shkruar nga { $writers }
-lyrics-via = Përmes { $service }
 lyrics-instrumental-break = Pjesë instrumentale

@@ -99,7 +99,6 @@ artist-filter-singles = Сингли
 artist-filter-eps = EP
 artist-appears-on = З'являється в
 album-also-like = Вам також може сподобатися
-album-tab-artists = Артисти
 album-label = ℗ { $label }
 
 # user profile page

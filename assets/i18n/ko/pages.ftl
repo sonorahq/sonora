@@ -94,7 +94,8 @@ artist-filter-singles = 싱글
 artist-filter-eps = EP
 artist-appears-on = 참여 앨범
 album-also-like = 추천 앨범
-album-tab-artists = 아티스트
+album-more-by = { $artist }의 다른 발매작
+album-similar-artists = 비슷한 아티스트
 album-label = ℗ { $label }
 album-disc = 디스크 { $number }
 
@@ -140,6 +141,7 @@ search-no-matches = 일치하는 항목 없음
 search-results = 결과
 search-artists = 아티스트
 search-albums-playlists = 앨범 및 플레이리스트
+search-songs-stations = 곡 및 라디오 방송국
 search-tag = { $kind } ·
 search-saved =
     { $count ->
@@ -150,7 +152,7 @@ search-saved =
 # song page
 song-eyebrow = 곡
 song-view-album = 앨범 보기
-song-about = 이 곡에 대하여
+song-about = 곡 정보
 song-album = 앨범
 song-album-artist = 앨범 아티스트
 song-released = 발매일
@@ -194,9 +196,28 @@ tags-disc = 디스크 번호
 tags-disc-total = 총 디스크 수
 tags-album = 앨범
 tags-album-artist = 앨범 아티스트
+tags-album-artists = 앨범 아티스트 목록
 tags-year = 연도
 tags-genre = 장르
 tags-composer = 작곡가
 tags-publisher = 레이블/배급사
 tags-isrc = ISRC
 tags-comment = 설명
+
+# New releases
+releases-eyebrow = 팔로우하는 아티스트의 신곡
+releases-checking = 아티스트 { $total }명 중 { $done }명 확인 중
+releases-filters = 발매 유형
+releases-filter-albums = 앨범
+releases-filter-singles = 싱글 및 EP
+releases-filter-compilations = 컴필레이션
+releases-filter-appears-on = 참여 앨범
+releases-empty = 이 기간에 팔로우하는 아티스트의 발매작이 없습니다.
+releases-no-artists = 아티스트를 팔로우하면 최신 발매작을 여기에서 확인할 수 있습니다.
+releases-filtered = 선택한 유형의 발매작이 없습니다.
+releases-not-loaded = 최신 발매작을 불러올 수 없습니다.
+releases-load-more = 더 불러오기
+releases-unsupported = 이 서비스는 아직 최신 발매작을 지원하지 않습니다.
+releases-guest = 게스트 모드에서는 최신 발매작을 이용할 수 없습니다. 로그인된 계정이 없으면 팔로우하는 아티스트를 확인할 수 없습니다.
+releases-offline = 최신 발매작을 마저 불러오려면 다시 연결하세요.
+releases-incomplete = 일부 아티스트의 발매작을 불러오지 못했습니다.

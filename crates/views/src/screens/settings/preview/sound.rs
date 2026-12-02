@@ -92,14 +92,14 @@ pub(in crate::screens::settings) fn preview(
         .playback
         .read(cx)
         .track()
-        .and_then(|track| track.id.as_deref())
-        .and_then(|id| session.slug_for(id))
+        .and_then(|track| track.id.as_ref())
+        .and_then(|id| session.track_slug(id))
         .or_else(|| session.provider_slug());
     let name = view
         .playback
         .read(cx)
         .track()
-        .and_then(|track| track.id.as_deref())
+        .and_then(|track| track.id.as_ref())
         .and_then(|id| session.provider_for(id))
         .map(|provider| provider.name())
         .or_else(|| session.provider_name());

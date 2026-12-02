@@ -11,7 +11,7 @@ use music::link::Linked;
 use music::{
     Capabilities, Catalog, Libraries, Library, MusicApi, MusicProvider, PlaybackFactory,
     PromptSink, ProviderSession, ScanDepth, ScanReport, Shape, SignIn, SignInFailure,
-    SignInProblem, SignInPrompt, Track, UserProfile,
+    SignInProblem, SignInPrompt, Track, TrackId, UserProfile,
 };
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::AbortHandle;
@@ -165,7 +165,7 @@ pub struct Session {
     local_order: Vec<PathBuf>,
     local_client: Option<Arc<dyn MusicApi>>,
     /// The latest local metadata and exact move aliases, applied to already queued songs.
-    local_tracks: HashMap<String, Track>,
+    local_tracks: HashMap<TrackId, Track>,
     local_report: ScanReport,
     local_catalog: Option<Arc<CatalogSource>>,
     local_playback: Option<Arc<dyn PlaybackFactory>>,
@@ -346,14 +346,14 @@ impl Session {
     }
 
     /// Updated metadata for an indexed file, following an exact move when its old path is gone.
-    pub(crate) fn refreshed_local_track(&self, id: &str) -> Option<&Track> {
+    pub(crate) fn refreshed_local_track(&self, id: &TrackId) -> Option<&Track> {
         self.local_tracks.get(id).or_else(|| {
             let moved = self
                 .local_report
                 .moved
                 .iter()
-                .find(|(from, _)| from == id)?;
-            self.local_tracks.get(&moved.1)
+                .find(|(from, _)| id == from.as_str())?;
+            self.local_tracks.get(&TrackId::from(moved.1.as_str()))
         })
     }
 
@@ -683,7 +683,21 @@ impl Session {
         }
     }
 
+    /// The slug of the provider that owns `id`, an id of any kind in its text form. A station
+    /// belongs to none.
     pub fn slug_for(&self, id: &str) -> Option<&'static str> {
+        if id.starts_with(music::STATION_PREFIX) {
+            return None;
+        }
+        let provider = match music::is_local_id(id) {
+            true => Some(self.local_provider.as_ref()),
+            false => self.active.map(|index| self.providers[index].as_ref()),
+        };
+        provider.map(|provider| provider.slug())
+    }
+
+    /// The slug of the provider that owns the track `id`, or `None` for a station.
+    pub fn track_slug(&self, id: &TrackId) -> Option<&'static str> {
         self.provider_for(id).map(|provider| provider.slug())
     }
 
@@ -694,11 +708,13 @@ impl Session {
             .is_some_and(|index| self.providers[index].public_art())
     }
 
-    /// The provider an id belongs to, whichever shelf it sits on.
-    pub fn provider_for(&self, id: &str) -> Option<&dyn MusicProvider> {
-        match music::is_local_id(id) {
-            true => Some(self.local_provider.as_ref()),
-            false => self.active.map(|index| self.providers[index].as_ref()),
+    /// The provider an id belongs to, whichever shelf it sits on. A radio station belongs to
+    /// none, so its address never reaches a service that asks the provider of a track.
+    pub fn provider_for(&self, id: &TrackId) -> Option<&dyn MusicProvider> {
+        match id {
+            TrackId::Local(_) => Some(self.local_provider.as_ref()),
+            TrackId::Provider(_) => self.active.map(|index| self.providers[index].as_ref()),
+            TrackId::Station(_) => None,
         }
     }
 

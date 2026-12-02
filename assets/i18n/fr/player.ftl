@@ -110,5 +110,4 @@ lyrics-copy = Copier les paroles
 lyrics-source = Paroles fournies par { $source }
 lyrics-source-local = Paroles du fichier local
 lyrics-writers = Écrit par { $writers }
-lyrics-via = Via { $service }
 lyrics-instrumental-break = Pause instrumentale

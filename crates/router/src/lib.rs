@@ -29,6 +29,7 @@ impl LibraryTab {
 /// A row the sidebar can hide from Settings. The four library pages are rows of their own,
 /// each opening its page of the merged streaming and local library. History and Settings always
 /// sit in the account menu, so their rows are optional and stay out of the sidebar until asked for.
+/// Radio follows the library rows, but only while there is a station to play.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NavEntry {
     Home,
@@ -37,21 +38,25 @@ pub enum NavEntry {
     Albums,
     Artists,
     Playlists,
+    Radio,
     History,
+    Releases,
     Settings,
     Pins,
 }
 
 impl NavEntry {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 11] = [
         Self::Home,
         Self::Search,
+        Self::Releases,
         Self::History,
         Self::Settings,
         Self::Songs,
         Self::Albums,
         Self::Artists,
         Self::Playlists,
+        Self::Radio,
         Self::Pins,
     ];
 
@@ -63,7 +68,9 @@ impl NavEntry {
             Self::Albums => "albums",
             Self::Artists => "artists",
             Self::Playlists => "playlists",
+            Self::Radio => "radio",
             Self::History => "history",
+            Self::Releases => "releases",
             Self::Settings => "settings",
             Self::Pins => "sidebar-pins",
         }
@@ -77,7 +84,9 @@ impl NavEntry {
             Self::Albums => "nav-albums",
             Self::Artists => "nav-artists",
             Self::Playlists => "nav-playlists",
+            Self::Radio => "nav-radio",
             Self::History => "nav-history",
+            Self::Releases => "nav-releases",
             Self::Settings => "nav-settings",
             Self::Pins => "nav-pinned",
         }
@@ -177,12 +186,13 @@ pub enum SettingsPage {
     Keybinds,
     LyricsSources,
     MusicFolders,
+    RadioStations,
     Accounts,
 }
 
 impl SettingsPage {
     /// Every page, the sections first and the drill-ins after them.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::Providers,
         Self::General,
         Self::Appearance,
@@ -198,6 +208,7 @@ impl SettingsPage {
         Self::Keybinds,
         Self::LyricsSources,
         Self::MusicFolders,
+        Self::RadioStations,
         Self::Accounts,
     ];
 
@@ -218,6 +229,7 @@ impl SettingsPage {
             Self::Keybinds => "keybinds",
             Self::LyricsSources => "lyrics-sources",
             Self::MusicFolders => "music-folders",
+            Self::RadioStations => "radio-stations",
             Self::Accounts => "accounts",
         }
     }
@@ -240,6 +252,7 @@ impl SettingsPage {
             Self::Keybinds => "settings-page-keybinds",
             Self::LyricsSources => "settings-lyrics-sources",
             Self::MusicFolders => "settings-music-folders",
+            Self::RadioStations => "settings-radio-stations",
             Self::Accounts => "settings-accounts",
         }
     }
@@ -248,7 +261,7 @@ impl SettingsPage {
     pub fn parent(self) -> Option<Self> {
         match self {
             Self::LyricsSources => Some(Self::Lyrics),
-            Self::MusicFolders | Self::Accounts => Some(Self::Providers),
+            Self::MusicFolders | Self::RadioStations | Self::Accounts => Some(Self::Providers),
             _ => None,
         }
     }
@@ -260,9 +273,12 @@ impl SettingsPage {
     /// The tab the page shows in. A drill-in belongs to its parent's tab.
     pub fn tab(self) -> SettingsTab {
         match self {
-            Self::Providers | Self::MusicFolders | Self::Accounts | Self::General | Self::About => {
-                SettingsTab::General
-            }
+            Self::Providers
+            | Self::MusicFolders
+            | Self::RadioStations
+            | Self::Accounts
+            | Self::General
+            | Self::About => SettingsTab::General,
             Self::Appearance | Self::PlayerBar | Self::NowPlaying => SettingsTab::Appearance,
             Self::Lyrics | Self::LyricsSources => SettingsTab::Lyrics,
             Self::Playback | Self::Sound | Self::Storage => SettingsTab::Playback,
@@ -364,6 +380,8 @@ impl SettingsTab {
 pub enum Destination {
     Home,
     History,
+    /// The new releases of the followed artists, day by day.
+    Releases,
     Library(LibraryTab),
     Album(SharedString),
     Song(SharedString),
@@ -371,6 +389,8 @@ pub enum Destination {
     Artist(SharedString),
     User(SharedString),
     Genre(SharedString),
+    /// The internet radio stations Sonora and the signed-in server keep.
+    Radio,
     Search,
     Settings(SettingsPage),
     /// The equalizer's own settings page, opened from Sound.
@@ -387,6 +407,7 @@ impl From<&ui::Pin> for Destination {
             ui::PinKind::Playlist => Destination::Playlist(id),
             ui::PinKind::Song => Destination::Song(id),
             ui::PinKind::Liked => Destination::Library(LibraryTab::Songs),
+            ui::PinKind::Station => Destination::Radio,
         }
     }
 }

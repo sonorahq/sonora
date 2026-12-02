@@ -110,5 +110,4 @@ lyrics-copy = Copiar letras
 lyrics-source = Letras de { $source }
 lyrics-source-local = Letras do arquivo local
 lyrics-writers = Escrita por { $writers }
-lyrics-via = Via { $service }
 lyrics-instrumental-break = Trecho instrumental

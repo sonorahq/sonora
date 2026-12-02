@@ -113,5 +113,4 @@ lyrics-copy = کپی کردن متن آهنگ
 lyrics-source = متن ترانه از { $source }
 lyrics-source-local = متن ترانه از فایل محلی
 lyrics-writers = نوشته‌شده توسط { $writers }
-lyrics-via = از { $service }
 lyrics-instrumental-break = بخش بی‌کلام

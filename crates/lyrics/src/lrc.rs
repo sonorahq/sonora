@@ -80,6 +80,11 @@ const SECTIONS: &[&str] = &[
     "outro",
 ];
 
+/// The ID tags an LRC sheet carries in its header, such as `[ar: Artist]` or `[length: 03:12]`.
+const HEADER_TAGS: &[&str] = &[
+    "ar", "al", "ti", "au", "lr", "by", "re", "ve", "la", "id", "#", "tool", "length", "offset",
+];
+
 pub fn parse(lrc: &str) -> Vec<LyricsLine> {
     let mut shift = 0i64;
     let mut lines: Vec<LyricsLine> = Vec::new();
@@ -101,6 +106,43 @@ pub fn parse(lrc: &str) -> Vec<LyricsLine> {
     }
     normalize(&mut lines);
     lines
+}
+
+/// Unsynced lyrics without the LRC header some sources leave in them.
+pub fn untagged(text: &str) -> String {
+    text.lines()
+        .filter(|line| !header(line))
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_owned()
+}
+
+/// Whether unsynced lyrics say nothing but that the song is instrumental, as an `[Instrumental]`
+/// label alone under an optional LRC header.
+pub fn only_instrumental(text: &str) -> bool {
+    untagged(text)
+        .trim_matches(['[', ']', '(', ')'])
+        .trim()
+        .eq_ignore_ascii_case("instrumental")
+}
+
+/// Whether a line is one ID tag of an LRC header, such as `[ar: Artist]`.
+fn header(line: &str) -> bool {
+    let Some(tag) = line
+        .trim()
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+    else {
+        return false;
+    };
+    let Some((name, _)) = tag.split_once(':') else {
+        return false;
+    };
+    let name = name.trim();
+    HEADER_TAGS
+        .iter()
+        .any(|known| name.eq_ignore_ascii_case(known))
 }
 
 fn offset_of(line: &str) -> Option<i64> {

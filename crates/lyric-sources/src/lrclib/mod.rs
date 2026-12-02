@@ -96,6 +96,7 @@ impl LyricsProvider for LrcLib {
 }
 
 fn hit(found: Found) -> Option<LyricsHit> {
+    let labelled = found.plain.as_deref().is_some_and(lrc::only_instrumental);
     let sheet = found
         .lyricsfile
         .as_deref()
@@ -114,11 +115,12 @@ fn hit(found: Found) -> Option<LyricsHit> {
             found
                 .plain
                 .as_deref()
-                .map(str::trim)
-                .filter(|text| !text.is_empty())
+                .filter(|_| !labelled)
                 .map(lyrics::plain)
+                .filter(|lyrics| !lyrics.is_empty())
         });
-    let lyrics = match (sheet, found.instrumental) {
+    let instrumental = found.instrumental || (sheet.is_none() && labelled);
+    let lyrics = match (sheet, instrumental) {
         (Some(lyrics), _) => lyrics,
         (None, true) => lyrics::plain(""),
         (None, false) => return None,
@@ -128,7 +130,7 @@ fn hit(found: Found) -> Option<LyricsHit> {
         source: SOURCE,
         trust: 0,
         lyrics,
-        instrumental: found.instrumental,
+        instrumental,
         title: found.track_name.unwrap_or_default(),
         artist: found.artist_name.unwrap_or_default(),
         album: found.album_name.filter(|name| !name.is_empty()),

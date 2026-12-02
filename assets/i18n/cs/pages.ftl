@@ -99,7 +99,6 @@ artist-filter-singles = Singly
 artist-filter-eps = EP
 artist-appears-on = Objevuje se na
 album-also-like = Možná se ti bude líbit
-album-tab-artists = Interpreti
 album-label = ℗ { $label }
 
 # user profile page

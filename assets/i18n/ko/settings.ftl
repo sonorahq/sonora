@@ -445,7 +445,7 @@ settings-lyrics-provider-jellyfin = Jellyfin
 settings-lyrics-provider-plex = Plex
 settings-lyrics-provider-spotify = Spotify
 settings-lyrics-provider-youtube = YouTube Music
-settings-lyrics-provider-apple-music = Apple Music
+settings-lyrics-provider-lrc-red = lrc.red
 settings-lyrics-provider-lrclib = LRCLIB
 settings-lyrics-provider-kugou = Kugou
 settings-lyrics-provider-netease = NetEase
@@ -526,6 +526,11 @@ settings-team = 팀
 settings-role-lead-maintainer = 수석 관리자
 settings-role-maintainer = 관리자
 settings-role-contributor = 기여자
+# Under the team, beside the faces of a few of them.
+settings-team-others = { $count ->
+    [one] 외 기여자 { $count }명
+   *[other] 외 기여자 { $count }명
+}
 settings-notice = Copyright © 2026 Sonora Contributors. Sonora는 어떠한 보증도 제공하지 않습니다. 본 프로그램은 자유 소프트웨어이며 GNU 일반 공중 사용 허가서(GPL) 버전 3 이상의 조건에 따라 재배포할 수 있습니다. Sonora는 비공식 앱이며 Spotify AB와 제휴 관계가 없습니다.
 
 # themes
@@ -605,6 +610,9 @@ settings-log-detail = Sonora 실행 중 기록된 내용입니다. 버그 제보
 settings-log-open = 로그 열기
 
 settings-music-folders = 음악 폴더
+settings-radio-stations = 라디오 방송국
+settings-radio-stations-detail = 스트림 주소로 청취하는 인터넷 라디오입니다. 방송국을 추가하면 사이드바에 '라디오'가 표시됩니다.
+settings-radio-stations-none = 방송국이 아직 없습니다.
 settings-looking = 찾는 중…
 settings-downloading = 다운로드 중…
 settings-installing = 설치 중…

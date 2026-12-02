@@ -25,6 +25,8 @@ player-mute = Mute
 player-unmute = Unmute
 player-previous = Previous track
 player-next = Next track
+player-previous-station = Previous station
+player-next-station = Next station
 player-fullscreen = Now playing
 player-fullscreen-leave = Leave Now playing
 player-mini-player = Mini player
@@ -93,6 +95,7 @@ fullscreen-panels = Now playing views
 
 # play button
 play-pause = Pause
+play-stop = Stop
 play-resume = Resume
 signal-path-codec-alac = ALAC
 signal-path-codec-pcm = PCM
@@ -110,5 +113,4 @@ lyrics-copy = Copy lyrics
 lyrics-source = Lyrics from { $source }
 lyrics-source-local = Lyrics from the local file
 lyrics-writers = Written by { $writers }
-lyrics-via = Via { $service }
 lyrics-instrumental-break = Instrumental break

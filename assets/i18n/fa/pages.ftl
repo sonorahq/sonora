@@ -96,7 +96,6 @@ artist-filter-singles = تک‌آهنگ‌ها
 artist-filter-eps = ئی‌پی‌ها
 artist-appears-on = حضور در
 album-also-like = شاید این‌ها را هم بپسندید
-album-tab-artists = هنرمندان
 album-label = ℗ { $label }
 album-disc = دیسک { $number }
 

@@ -26,6 +26,7 @@ toast-playlist-imported-partly = 라이브러리에 없는 { $count ->
        *[other] { $count }곡을
     } 제외하고 { $name } 가져옴
 toast-playlist-import-empty = { $name }의 곡 중 라이브러리에 있는 곡이 없습니다.
+toast-playlist-folder-unscanned = { $name }은(는) 등록된 음악 폴더가 아닙니다.
 toast-playlist-exported = 플레이리스트를 내보냈습니다.
 toast-file-dialog-failed = 파일 대화 상자를 열 수 없습니다.
 toast-queued-track = 재생 목록에 { $name } 추가됨
@@ -173,6 +174,7 @@ toast-downloads-cancelled = { $count ->
 toast-settings-broken = 변경 사항을 저장하려면 settings.json의 { $name }번째 줄을 수정하세요.
 toast-tray-unavailable = 아이콘을 표시할 시스템 트레이가 없습니다.
 toast-link-copied = 링크가 복사되었습니다.
+toast-share-failed = 서버에서 공유 링크를 생성하지 못했습니다.
 toast-lyrics-copied = 가사가 복사되었습니다.
 toast-link-sign-in = 이 링크를 열려면 { $name }에 로그인하세요.
 toast-keybind-taken = { $name }에서 해당 단축키가 해제되었습니다.
@@ -197,6 +199,16 @@ toast-scan-issues = { $count ->
 }
 toast-folder-removed = { $name } 제거됨
 toast-folder-missing = 디스크에 { $name }이(가) 더 이상 존재하지 않습니다.
+toast-station-not-saved = 라디오 방송국을 저장하지 못했습니다.
+toast-station-not-removed = 라디오 방송국을 제거하지 못했습니다.
+toast-stations-imported = { $count ->
+    [one] 라디오 방송국 1개를 가져왔습니다.
+   *[other] 라디오 방송국 { $count }개를 가져왔습니다.
+}
+toast-stations-none-found = 이 파일에서 라디오 방송국을 찾지 못했습니다.
+toast-stations-not-imported = 라디오 방송국을 가져오지 못했습니다.
+toast-stations-exported = 라디오 방송국을 내보냈습니다.
+toast-stations-not-exported = 라디오 방송국을 내보내지 못했습니다.
 toast-history-removed = { $count ->
     [one] 재생 기록에서 제거됨
    *[other] 재생 기록에서 { $count }곡 제거됨

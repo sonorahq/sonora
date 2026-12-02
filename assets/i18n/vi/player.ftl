@@ -107,5 +107,4 @@ lyrics-copy = Sao chép lời bài hát
 lyrics-source = Lời bài hát từ { $source }
 lyrics-source-local = Lời bài hát từ tệp cục bộ
 lyrics-writers = Sáng tác: { $writers }
-lyrics-via = Qua { $service }
 lyrics-instrumental-break = Đoạn nhạc không lời

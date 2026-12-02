@@ -259,7 +259,7 @@ impl TitleBar {
 
     /// The account button and the menu it opens: the connected services to switch between, a
     /// stored guest session, offline, a way to manage them, then Settings. Guest mode
-    /// itself starts from its provider's sign-in. Holding the button opens only the accounts.
+    /// itself starts from its provider's sign-in.
     fn account(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let session = Sonora::global(cx).session.clone();
         let mut infos: Vec<ProviderInfo> = Vec::new();
@@ -280,25 +280,6 @@ impl TitleBar {
             .iter()
             .filter(|info| info.stored && !info.guest)
             .collect();
-        // The hold menu lists every stored account flat, each named with its server, so one drag
-        // reaches any of them. Offline joins it only when it can start without asking for a folder.
-        let ready = offline.filter(|&active| active || !session.read(cx).local_paths().is_empty());
-        let quick = stored
-            .iter()
-            .map(|info| {
-                let label = match crate::shared::account_label(info) {
-                    Some(server) => t!(
-                        "account-service-server",
-                        service = info.name,
-                        server = &server
-                    ),
-                    None => info.name.into(),
-                };
-                switch_item(&session, info.slug, label, info.active)
-                    .icon(crate::shared::provider_logo(info.slug))
-            })
-            .chain(guest())
-            .chain(ready.map(|active| offline_item(&session, active)));
         let mut groups: Vec<Vec<&ProviderInfo>> = Vec::new();
         for &info in &stored {
             match groups.iter_mut().find(|group| group[0].kind == info.kind) {
@@ -311,8 +292,9 @@ impl TitleBar {
             .filter(|info| info.spare)
             .map(|info| (info.kind, info.slug))
             .collect();
-        // a provider that keeps an account per server opens a submenu of its accounts, each under
-        // the name that tells it apart, and a way to add another. Any other switches at once.
+        // A provider with accounts on several servers opens a submenu of them, each under the
+        // name that tells it apart, and a way to add another. One with a single account switches
+        // at once, like any other provider.
         let mut services: Vec<MenuItem> = Vec::new();
         for group in groups {
             let (kind, name) = (group[0].kind, group[0].name);
@@ -320,7 +302,12 @@ impl TitleBar {
                 .iter()
                 .find(|(spared, _)| *spared == kind)
                 .map(|(_, slug)| *slug);
-            let Some(state) = self.providers.get(kind).cloned() else {
+            let Some(state) = self
+                .providers
+                .get(kind)
+                .filter(|_| group.len() > 1)
+                .cloned()
+            else {
                 services.extend(group.into_iter().map(|info| {
                     switch_item(&session, info.slug, info.name.into(), info.active)
                         .icon(crate::shared::provider_logo(info.slug))
@@ -374,7 +361,6 @@ impl TitleBar {
                     .name(t!("tool-account"))
                     .width(Picker::REGULAR)
                     .items(services)
-                    .hold_items(quick)
                     .item(MenuItem::separator("account-services"))
                     .item(
                         MenuItem::new("account-manage", t!("account-manage"))

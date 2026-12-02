@@ -110,5 +110,4 @@ lyrics-copy = Copia la lletra
 lyrics-source = Lletra de { $source }
 lyrics-source-local = Lletra del fitxer local
 lyrics-writers = Autoria: { $writers }
-lyrics-via = A través de { $service }
 lyrics-instrumental-break = Passatge instrumental

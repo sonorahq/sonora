@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use gpui::{Context, Entity, SharedString, Task};
-use music::{MusicApi, ScanDepth, Track, TrackTags};
+use music::{MusicApi, ScanDepth, Track, TrackId, TrackTags};
 
 use crate::{Io, Library, Outcome, Session, Target, Toasts, join};
 
@@ -63,7 +63,7 @@ impl Tags {
             return;
         };
         let session = self.session.read(cx);
-        let picked = match music::is_local_id(&id) {
+        let picked = match id.is_local() {
             true => session.local_client(),
             false => session.client(),
         };
@@ -78,7 +78,8 @@ impl Tags {
 
         let io = self.io.clone();
         self.task = Some(cx.spawn(async move |this, cx| {
-            let read = join(io.spawn(async move { client.track_tags(&id).await })).await;
+            let read =
+                join(io.spawn(async move { client.track_tags(&id.to_string()).await })).await;
 
             this.update(cx, |this, cx| {
                 this.state = match read {
@@ -110,12 +111,13 @@ impl Tags {
 
         let io = self.io.clone();
         let name = tags.title.clone();
-        let target = Some(Target::Song(SharedString::from(id.clone())));
+        let target = Some(Target::Song(SharedString::from(id.to_string())));
         let has_local_folder = !self.session.read(cx).local_paths().is_empty();
         let library = self.library.clone();
         self.task = Some(cx.spawn(async move |this, cx| {
             let written =
-                join(io.spawn(async move { client.set_track_tags(&id, tags).await })).await;
+                join(io.spawn(async move { client.set_track_tags(&id.to_string(), tags).await }))
+                    .await;
 
             this.update(cx, |this, cx| {
                 this.saving = false;
@@ -141,8 +143,8 @@ impl Tags {
     }
 
     fn client(&self, cx: &Context<Self>) -> Option<Arc<dyn MusicApi>> {
-        let id = self.track.as_ref()?.id.as_deref();
-        let local = id.is_some_and(music::is_local_id);
+        let id = self.track.as_ref()?.id.as_ref();
+        let local = id.is_some_and(TrackId::is_local);
         let session = self.session.read(cx);
         match local {
             true => session.local_client(),

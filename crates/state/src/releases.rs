@@ -1,0 +1,1003 @@
+use std::collections::{HashMap, HashSet};
+use std::mem::DropGuard;
+use std::ops::RangeInclusive;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use anyhow::{Result, anyhow};
+use futures::StreamExt as _;
+use gpui::{Context, Entity, Task};
+use jiff::{Span, Timestamp, civil::Date, tz::TimeZone};
+use music::{Album, ArtistCatalogue, ArtistRef, MusicApi, ReleaseDate, ReleaseType, SavedArtist};
+use serde::{Deserialize, Serialize};
+use tokio::task::AbortHandle;
+
+use crate::{Io, Library, LibraryEvent, Session, SessionEvent, SessionState, Shelf, join};
+
+/// How many batches of artists are asked for at once. The provider decides how it reads one batch,
+/// so this stays low enough that neither Spotify nor Apple sees a burst.
+const AT_ONCE: usize = 2;
+/// How many artists one provider call reads. Spotify answers a batch in a few metadata requests,
+/// and the feed is merged and redrawn as each batch lands.
+const BATCH: usize = 8;
+/// How long an artist's stored releases are reused before they are asked for again. Refresh
+/// asks past it.
+const KEEP: Duration = Duration::from_secs(12 * 60 * 60);
+const MONTHS_PER_LOAD: i32 = 6;
+
+/// The kinds of release the feed can be filtered by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ReleaseKind {
+    Album,
+    /// Singles and EPs, which providers file together.
+    Single,
+    Compilation,
+    /// A release by someone else that a followed artist guests on.
+    AppearsOn,
+}
+
+impl ReleaseKind {
+    /// Every kind, in the order the filter lists them.
+    pub const ALL: [Self; 4] = [
+        Self::Album,
+        Self::Single,
+        Self::Compilation,
+        Self::AppearsOn,
+    ];
+
+    /// The kind of an artist's own release.
+    fn of(release_type: ReleaseType) -> Self {
+        match release_type {
+            ReleaseType::Single | ReleaseType::Ep => Self::Single,
+            ReleaseType::Compilation => Self::Compilation,
+            ReleaseType::Album | ReleaseType::Audiobook | ReleaseType::Podcast => Self::Album,
+        }
+    }
+}
+
+/// One release in the feed, with the day it came out as `YYYY-MM-DD`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewRelease {
+    pub album: Album,
+    pub kind: ReleaseKind,
+    pub day: ReleaseDate,
+}
+
+/// The releases that came out on one day, as indices into the feed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReleaseDay {
+    pub day: ReleaseDate,
+    pub releases: Vec<usize>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReleasesState {
+    /// Nothing asked for yet, or signed out.
+    Idle,
+    Loading,
+    Ready,
+    Failed,
+    Offline,
+    Unsupported,
+}
+
+/// The releases of every artist the user follows, newest first. Nothing is fetched until a
+/// screen calls `load`. Each artist's releases are stored in `cache.sqlite` for `KEEP`, so a
+/// later launch asks the provider only for the artists whose releases went stale.
+pub struct Releases {
+    session: Entity<Session>,
+    io: Io,
+    cache: storage::Cache,
+    state: ReleasesState,
+    /// Whether a screen has asked for the feed, so a sign-in knows to fetch it again.
+    wanted: bool,
+    /// The latest answer from each artist that has been loaded.
+    gathered: HashMap<String, (SavedArtist, ArtistCatalogue)>,
+    /// Artists for whom the provider still has unread releases.
+    older: HashMap<String, SavedArtist>,
+    releases: Rc<Vec<NewRelease>>,
+    today: Date,
+    /// When the last listing of followed artists or the oldest answer since then came from the
+    /// provider, in Unix seconds, so a later visit reads the feed again once it is older than
+    /// `KEEP`.
+    oldest: Option<u64>,
+    months: i32,
+    has_older: bool,
+    failed: HashMap<String, SavedArtist>,
+    /// Whether the last listing of followed artists failed, so a retry lists them again before
+    /// it trusts `failed`.
+    listing_failed: bool,
+    /// Whether the feed reads appearances on other artists' releases. They are most of what a
+    /// provider lists for an artist, so they are read only once the listener shows them.
+    appearances: bool,
+    /// Confirmed changes the provider's listing has yet to reflect.
+    follow_changes: HashMap<String, Option<SavedArtist>>,
+    /// How many followed artists have answered, and how many there are.
+    progress: (usize, usize),
+    error: Option<String>,
+    task: Option<Task<()>>,
+}
+
+/// One artist's releases as `cache.sqlite` keeps them. Only releases from `since` onwards are
+/// kept, so a wider window reads the artist again.
+#[derive(Serialize, Deserialize)]
+struct Stored {
+    saved: u64,
+    /// The cutoff as `YYYY-MM-DD`.
+    since: String,
+    /// Whether the artist has releases before `since`.
+    older: bool,
+    /// Whether appearances were read.
+    appearances: bool,
+    albums: Vec<Album>,
+    appears_on: Vec<Album>,
+}
+
+impl Releases {
+    pub fn new(
+        session: Entity<Session>,
+        library: &Entity<Library>,
+        io: Io,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        cx.subscribe(&session, |this, _, event, cx| match event {
+            SessionEvent::SignedIn if this.wanted => {
+                this.follow_changes.clear();
+                this.clear();
+                this.fetch(false, None, cx);
+            }
+            SessionEvent::SignedOut => {
+                this.follow_changes.clear();
+                this.clear();
+                cx.notify();
+            }
+            SessionEvent::WentOffline
+                if matches!(this.state, ReleasesState::Loading | ReleasesState::Ready) =>
+            {
+                this.task = None;
+                this.state = ReleasesState::Offline;
+                this.update_feed();
+                cx.notify();
+            }
+            SessionEvent::Reconnected if this.state == ReleasesState::Offline => {
+                this.fetch(false, None, cx);
+            }
+            SessionEvent::SignedIn
+            | SessionEvent::Reconnected
+            | SessionEvent::WentOffline
+            | SessionEvent::LocalChanged => {}
+        })
+        .detach();
+        cx.subscribe(library, |this, _, event, cx| {
+            let LibraryEvent::ArtistFollowed(artist, saved) = event else {
+                return;
+            };
+            if Shelf::of(&artist.id) != Shelf::Streaming {
+                return;
+            }
+            this.follow_changes
+                .insert(artist.id.clone(), saved.then(|| artist.clone()));
+            if this.wanted {
+                this.fetch(false, None, cx);
+            }
+        })
+        .detach();
+
+        Self {
+            session,
+            io,
+            cache: storage::Cache::standard(),
+            state: ReleasesState::Idle,
+            wanted: false,
+            gathered: HashMap::new(),
+            older: HashMap::new(),
+            releases: Rc::new(Vec::new()),
+            today: today(),
+            oldest: None,
+            months: MONTHS_PER_LOAD,
+            has_older: false,
+            failed: HashMap::new(),
+            listing_failed: false,
+            appearances: false,
+            follow_changes: HashMap::new(),
+            progress: (0, 0),
+            error: None,
+            task: None,
+        }
+    }
+
+    pub fn state(&self) -> ReleasesState {
+        self.state
+    }
+
+    /// The feed, newest first. Releases without a full date are left out, since a day-by-day
+    /// list has nowhere to put them.
+    pub fn releases(&self) -> Rc<Vec<NewRelease>> {
+        self.releases.clone()
+    }
+
+    /// How many followed artists have answered so far, and how many there are.
+    pub fn progress(&self) -> (usize, usize) {
+        self.progress
+    }
+
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    pub fn is_loading(&self) -> bool {
+        self.state == ReleasesState::Loading
+    }
+
+    /// Whether a further six months can lead to older releases, even after an empty period.
+    pub fn can_load_more(&self) -> bool {
+        self.state == ReleasesState::Ready && (self.has_older || !self.older.is_empty())
+    }
+
+    /// Whether some artists still need a retry after the last load.
+    pub fn is_incomplete(&self) -> bool {
+        self.state == ReleasesState::Ready && !self.failed.is_empty()
+    }
+
+    /// Extends the visible feed by six calendar months, keeping the previous releases.
+    pub fn load_more(&mut self, cx: &mut Context<Self>) {
+        if !self.can_load_more() {
+            return;
+        }
+        self.months += MONTHS_PER_LOAD;
+        if self.older.is_empty() {
+            self.update_feed();
+            cx.notify();
+        } else {
+            self.fetch(false, Some(self.older.values().cloned().collect()), cx);
+        }
+    }
+
+    /// Retries the artists that failed while leaving the successful answers visible.
+    pub fn retry(&mut self, cx: &mut Context<Self>) {
+        if self.is_loading() {
+            return;
+        }
+        if self.failed.is_empty() {
+            self.reload(cx);
+        } else if self.listing_failed {
+            self.fetch(true, None, cx);
+        } else {
+            self.fetch(true, Some(self.failed.values().cloned().collect()), cx);
+        }
+    }
+
+    /// Starts reading appearances, which the feed skips until the listener shows them. A feed
+    /// already asked for is read again, and stored answers without appearances are not reused.
+    pub fn show_appearances(&mut self, cx: &mut Context<Self>) {
+        if self.appearances {
+            return;
+        }
+        self.appearances = true;
+        if self.wanted && self.state != ReleasesState::Offline {
+            self.fetch(false, None, cx);
+        }
+    }
+
+    /// Fetches the feed unless it is loaded or loading, reusing what each artist stored. A feed
+    /// older than `KEEP` or from an earlier day is read again.
+    pub fn load(&mut self, cx: &mut Context<Self>) {
+        self.wanted = true;
+        let stale = self.state == ReleasesState::Ready
+            && (self.today != today()
+                || self
+                    .oldest
+                    .is_some_and(|saved| now().saturating_sub(saved) >= KEEP.as_secs()));
+        if !stale
+            && matches!(
+                self.state,
+                ReleasesState::Loading
+                    | ReleasesState::Ready
+                    | ReleasesState::Offline
+                    | ReleasesState::Unsupported
+            )
+        {
+            return;
+        }
+        self.fetch(false, None, cx);
+    }
+
+    /// Drops the feed and asks the provider for every artist again, past what was stored.
+    pub fn reload(&mut self, cx: &mut Context<Self>) {
+        self.wanted = true;
+        if self.state == ReleasesState::Offline {
+            return;
+        }
+        self.clear();
+        self.fetch(true, None, cx);
+    }
+
+    /// Reads releases `AT_ONCE` artists at a time, keeping earlier answers when extending the
+    /// window. A `fresh` fetch skips the stored releases.
+    fn fetch(&mut self, fresh: bool, artists: Option<Vec<SavedArtist>>, cx: &mut Context<Self>) {
+        let session = self.session.read(cx);
+        if session.local_only() {
+            self.state = ReleasesState::Unsupported;
+            cx.notify();
+            return;
+        }
+        let Some(client) = session.client() else {
+            if matches!(session.state(), SessionState::Offline(_)) {
+                self.state = ReleasesState::Offline;
+                cx.notify();
+            }
+            return;
+        };
+        if !session.capabilities().new_releases {
+            self.state = ReleasesState::Unsupported;
+            cx.notify();
+            return;
+        }
+        let slug = session.provider_slug().unwrap_or("streaming");
+
+        let full_listing = artists.is_none();
+        if full_listing {
+            self.today = today();
+        }
+        let since = *history(self.today, self.months).start();
+        let started = Timestamp::now().as_microsecond();
+        self.state = ReleasesState::Loading;
+        self.error = None;
+        cx.notify();
+
+        let io = self.io.clone();
+        let cache = self.cache.clone();
+        let appearances = self.appearances;
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let mut artists = match artists {
+                Some(artists) => artists,
+                None => {
+                    let lister = client.clone();
+                    let request = io.spawn(async move { lister.saved_artists().await });
+                    let _abort = DropGuard::new(request.abort_handle(), |handle: AbortHandle| {
+                        handle.abort()
+                    });
+                    let listed = join(request).await;
+                    match this.update(cx, |_, cx| crate::settled(listed, cx)) {
+                        Ok(Ok(artists)) => artists,
+                        Ok(Err(reason)) => {
+                            this.update(cx, |this, cx| {
+                                this.state = ReleasesState::Failed;
+                                this.listing_failed = true;
+                                this.error = Some(reason);
+                                cx.notify();
+                            })
+                            .ok();
+                            return;
+                        }
+                        Err(_) => return,
+                    }
+                }
+            };
+
+            let kept = this.update(cx, |this, cx| {
+                if full_listing {
+                    this.listing_failed = false;
+                    this.oldest = Some(now());
+                    reconcile_follows(&mut artists, &mut this.follow_changes);
+                    let followed: HashSet<_> =
+                        artists.iter().map(|artist| artist.id.as_str()).collect();
+                    let before = this.gathered.len();
+                    this.gathered.retain(|id, _| followed.contains(id.as_str()));
+                    this.older.retain(|id, _| followed.contains(id.as_str()));
+                    this.failed.retain(|id, _| followed.contains(id.as_str()));
+                    if this.gathered.len() != before {
+                        this.update_feed();
+                    }
+                }
+                this.progress = (0, artists.len());
+                cx.notify();
+            });
+            if kept.is_err() {
+                return;
+            }
+
+            let batches: Vec<Vec<SavedArtist>> = artists.chunks(BATCH).map(<[_]>::to_vec).collect();
+            let mut answers = futures::stream::iter(batches)
+                .map(|batch| {
+                    let task = io.spawn(gather(
+                        client.clone(),
+                        cache.clone(),
+                        slug,
+                        batch.clone(),
+                        Wanted {
+                            since,
+                            appearances,
+                            fresh,
+                            started,
+                        },
+                    ));
+                    let abort =
+                        DropGuard::new(task.abort_handle(), |handle: AbortHandle| handle.abort());
+                    async move {
+                        let _abort = abort;
+                        match join(task).await {
+                            Ok(answers) => answers,
+                            Err(error) => {
+                                let reason = format!("{error:#}");
+                                batch
+                                    .into_iter()
+                                    .map(|artist| (artist, Err(anyhow!(reason.clone()))))
+                                    .collect()
+                            }
+                        }
+                    }
+                })
+                .buffer_unordered(AT_ONCE);
+
+            while let Some(batch) = answers.next().await {
+                let kept = this.update(cx, |this, cx| {
+                    let mut received_releases = false;
+                    for (artist, answer) in batch {
+                        this.progress.0 += 1;
+                        match answer {
+                            Ok((catalogue, has_older, saved)) => {
+                                received_releases = true;
+                                this.oldest =
+                                    Some(this.oldest.map_or(saved, |oldest| oldest.min(saved)));
+                                this.failed.remove(&artist.id);
+                                if has_older {
+                                    this.older.insert(artist.id.clone(), artist.clone());
+                                } else {
+                                    this.older.remove(&artist.id);
+                                }
+                                this.gathered.insert(artist.id.clone(), (artist, catalogue));
+                            }
+                            Err(error) => {
+                                crate::noted(&error, cx);
+                                log::warn!(
+                                    "releases: cannot list the releases of {}: {error:#}",
+                                    artist.id
+                                );
+                                this.error.get_or_insert_with(|| format!("{error:#}"));
+                                this.failed.insert(artist.id.clone(), artist);
+                            }
+                        }
+                    }
+                    if received_releases {
+                        this.update_feed();
+                    }
+                    cx.notify();
+                });
+                if kept.is_err() {
+                    return;
+                }
+            }
+
+            this.update(cx, |this, cx| {
+                this.update_feed();
+                this.state = match this.gathered.is_empty() && !this.failed.is_empty() {
+                    true => ReleasesState::Failed,
+                    false => ReleasesState::Ready,
+                };
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    fn update_feed(&mut self) {
+        let (releases, has_older) = merge(self.gathered.values(), history(self.today, self.months));
+        self.releases = Rc::new(releases);
+        self.has_older = has_older;
+    }
+
+    fn clear(&mut self) {
+        self.task = None;
+        self.state = ReleasesState::Idle;
+        self.gathered.clear();
+        self.older.clear();
+        self.releases = Rc::new(Vec::new());
+        self.months = MONTHS_PER_LOAD;
+        self.has_older = false;
+        self.failed.clear();
+        self.listing_failed = false;
+        self.oldest = None;
+        self.progress = (0, 0);
+        self.error = None;
+    }
+}
+
+/// Keeps confirmed edits visible until the provider's followed list catches up.
+fn reconcile_follows(
+    artists: &mut Vec<SavedArtist>,
+    changes: &mut HashMap<String, Option<SavedArtist>>,
+) {
+    if changes.is_empty() {
+        return;
+    }
+    let listed: HashSet<_> = artists.iter().map(|artist| artist.id.as_str()).collect();
+    changes.retain(|id, change| listed.contains(id.as_str()) != change.is_some());
+    artists.retain(|artist| !matches!(changes.get(&artist.id), Some(None)));
+    artists.extend(changes.values().flatten().cloned());
+}
+
+fn today() -> Date {
+    Timestamp::now()
+        .to_zoned_datetime(TimeZone::system())
+        .date()
+}
+
+/// Keeps each cutoff anchored to today, including when a shorter month clamps the day.
+fn history(today: Date, months: i32) -> RangeInclusive<Date> {
+    today.saturating_sub(Span::new().months(months))..=today
+}
+
+/// The releases of the given kinds, grouped by the day they came out, newest day first. The
+/// feed is already sorted, so a day's releases sit next to each other.
+pub fn days(releases: &[NewRelease], kinds: &HashSet<ReleaseKind>) -> Vec<ReleaseDay> {
+    let mut days: Vec<ReleaseDay> = Vec::new();
+    for (index, release) in releases.iter().enumerate() {
+        if !kinds.contains(&release.kind) {
+            continue;
+        }
+        match days.last_mut() {
+            Some(last) if last.day == release.day => last.releases.push(index),
+            _ => days.push(ReleaseDay {
+                day: release.day,
+                releases: vec![index],
+            }),
+        }
+    }
+    days
+}
+
+/// Merges the releases in the date window and reports whether any precede it. An artist's own
+/// release wins over the same one listed as an appearance.
+fn merge<'a>(
+    gathered: impl Iterator<Item = &'a (SavedArtist, ArtistCatalogue)> + Clone,
+    window: RangeInclusive<Date>,
+) -> (Vec<NewRelease>, bool) {
+    let mut placed = HashSet::new();
+    let mut releases: Vec<NewRelease> = Vec::new();
+    let mut has_older = false;
+    let own = gathered.clone().flat_map(|(artist, catalogue)| {
+        catalogue
+            .albums
+            .iter()
+            .map(move |album| (artist, album, ReleaseKind::of(album.release_type)))
+    });
+    let guest = gathered.flat_map(|(artist, catalogue)| {
+        catalogue
+            .appears_on
+            .iter()
+            .map(move |album| (artist, album, ReleaseKind::AppearsOn))
+    });
+    for (artist, album, kind) in own.chain(guest) {
+        if album.id.is_empty() {
+            continue;
+        }
+        let Some(released) = album.release_date else {
+            continue;
+        };
+        let Some(day) = released.full_day() else {
+            continue;
+        };
+        if !placed.insert(&album.id) {
+            continue;
+        }
+        has_older |= day < *window.start();
+        if !window.contains(&day) {
+            continue;
+        }
+        let credited = ArtistRef {
+            name: artist.name.clone(),
+            id: Some(artist.id.clone()),
+            ..Default::default()
+        };
+        releases.push(NewRelease {
+            album: album.clone().credit(&credited),
+            kind,
+            day: released,
+        });
+    }
+    releases.sort_by(|left, right| {
+        right
+            .day
+            .cmp(&left.day)
+            .then_with(|| left.album.name.cmp(&right.album.name))
+            .then_with(|| left.album.id.cmp(&right.album.id))
+    });
+    (releases, has_older)
+}
+
+/// One artist's releases, whether older ones exist, and when the provider gave them in Unix
+/// seconds.
+type Answer = (ArtistCatalogue, bool, u64);
+
+/// What one feed read asks of each artist.
+#[derive(Clone, Copy)]
+struct Wanted {
+    since: Date,
+    appearances: bool,
+    /// Skips what was stored.
+    fresh: bool,
+    /// When the read started, so a slower older read never overwrites a newer stored answer.
+    started: i64,
+}
+
+/// The releases of a batch of artists, in order: what each stored within `KEEP` unless `fresh`,
+/// and otherwise the provider's answer, trimmed to the window and stored for next time.
+async fn gather(
+    client: Arc<dyn MusicApi>,
+    cache: storage::Cache,
+    slug: &'static str,
+    artists: Vec<SavedArtist>,
+    wanted: Wanted,
+) -> Result<Vec<(SavedArtist, Result<Answer>)>> {
+    let keys: Vec<_> = artists
+        .iter()
+        .map(|artist| format!("releases-v4/{slug}/{}", artist.id))
+        .collect();
+    let mut answers: Vec<Option<Result<Answer>>> = match wanted.fresh {
+        true => artists.iter().map(|_| None).collect(),
+        false => {
+            let (cache, keys) = (cache.clone(), keys.clone());
+            tokio::task::spawn_blocking(move || {
+                keys.iter()
+                    .map(|key| remembered(&cache, key, wanted).map(Ok))
+                    .collect()
+            })
+            .await?
+        }
+    };
+
+    let missing: Vec<usize> = (0..artists.len())
+        .filter(|&index| answers[index].is_none())
+        .collect();
+    if !missing.is_empty() {
+        let ids: Vec<_> = missing
+            .iter()
+            .map(|&index| artists[index].id.clone())
+            .collect();
+        let read = client
+            .releases_since(&ids, wanted.since, wanted.appearances)
+            .await;
+        let mut stored = Vec::new();
+        match read {
+            Ok(read) => {
+                let saved = now();
+                for (&index, answer) in missing.iter().zip(read) {
+                    let answer = answer.map(|(catalogue, older)| {
+                        let (catalogue, older) = within(catalogue, older, wanted);
+                        (catalogue, older, saved)
+                    });
+                    if let Ok((catalogue, older, saved)) = &answer {
+                        stored.push((
+                            keys[index].clone(),
+                            Stored {
+                                saved: *saved,
+                                since: wanted.since.to_string(),
+                                older: *older,
+                                appearances: wanted.appearances,
+                                albums: catalogue.albums.clone(),
+                                appears_on: catalogue.appears_on.clone(),
+                            },
+                        ));
+                    }
+                    answers[index] = Some(answer);
+                }
+            }
+            Err(error) => {
+                let reason = format!("{error:#}");
+                for &index in &missing {
+                    answers[index] = Some(Err(anyhow!(reason.clone())));
+                }
+            }
+        }
+        if !stored.is_empty() {
+            tokio::task::spawn_blocking(move || {
+                for (key, stored) in &stored {
+                    remember(&cache, key, stored, wanted.started);
+                }
+            })
+            .await
+            .ok();
+        }
+    }
+
+    Ok(artists
+        .into_iter()
+        .zip(answers)
+        .map(|(artist, answer)| {
+            let answer =
+                answer.unwrap_or_else(|| Err(anyhow!("the provider gave no answer for an artist")));
+            (artist, answer)
+        })
+        .collect())
+}
+
+/// Keeps the releases from the cutoff onwards, since the feed has no place for the rest. Dropping
+/// an older release flags the artist for a later, wider read.
+fn within(catalogue: ArtistCatalogue, older: bool, wanted: Wanted) -> (ArtistCatalogue, bool) {
+    let mut dropped = false;
+    let mut keep = |album: &Album| {
+        let day = album.release_date.and_then(ReleaseDate::full_day);
+        dropped |= day.is_some_and(|day| day < wanted.since);
+        day.is_some_and(|day| day >= wanted.since)
+    };
+    let ArtistCatalogue {
+        mut albums,
+        mut appears_on,
+        ..
+    } = catalogue;
+    albums.retain(&mut keep);
+    appears_on.retain(&mut keep);
+    (
+        ArtistCatalogue {
+            albums,
+            appears_on,
+            top_tracks: Vec::new(),
+        },
+        older || dropped,
+    )
+}
+
+/// The releases stored under `key`, or `None` when they are missing, unreadable, older than
+/// `KEEP`, start after the cutoff or lack the appearances the read asks for. This blocks on
+/// sqlite.
+fn remembered(cache: &storage::Cache, key: &str, wanted: Wanted) -> Option<Answer> {
+    let stored = cache.read(key, |text| serde_json::from_str::<Stored>(text).ok());
+    match stored {
+        Ok(Some(Some(stored)))
+            if now().saturating_sub(stored.saved) < KEEP.as_secs()
+                && stored
+                    .since
+                    .parse::<Date>()
+                    .is_ok_and(|since| since <= wanted.since)
+                && (stored.appearances || !wanted.appearances) =>
+        {
+            Some((
+                ArtistCatalogue {
+                    albums: stored.albums,
+                    top_tracks: Vec::new(),
+                    appears_on: stored.appears_on,
+                },
+                stored.older,
+                stored.saved,
+            ))
+        }
+        Ok(_) => None,
+        Err(error) => {
+            log::warn!("releases: {error:#}");
+            None
+        }
+    }
+}
+
+/// Stores an artist's releases under `key`. It blocks on sqlite.
+fn remember(cache: &storage::Cache, key: &str, stored: &Stored, started: i64) {
+    let value = match serde_json::to_string(stored) {
+        Ok(value) => value,
+        Err(error) => {
+            log::warn!("releases: cannot encode stored releases: {error:#}");
+            return;
+        }
+    };
+    if let Err(error) = cache.write_newer(key, &value, started) {
+        log::warn!("releases: {error:#}");
+    }
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jiff::civil::date;
+
+    fn album(id: &str, name: &str, date: &str, release_type: ReleaseType) -> Album {
+        Album {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            release_date: ReleaseDate::parse(date),
+            release_type,
+            ..Default::default()
+        }
+    }
+
+    fn artist(id: &str) -> SavedArtist {
+        SavedArtist {
+            id: id.to_owned(),
+            name: id.to_uppercase(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn confirmed_follows_override_a_stale_provider_listing() {
+        let mut changes = HashMap::from([
+            ("added".to_owned(), Some(artist("added"))),
+            ("removed".to_owned(), None),
+        ]);
+        let mut listed = vec![artist("removed")];
+        reconcile_follows(&mut listed, &mut changes);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, "added");
+        assert_eq!(changes.len(), 2);
+
+        reconcile_follows(&mut listed, &mut changes);
+        assert_eq!(listed.len(), 1);
+        assert!(changes.is_empty());
+    }
+
+    fn ids(releases: &[NewRelease]) -> Vec<&str> {
+        releases
+            .iter()
+            .map(|release| release.album.id.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn a_day_needs_a_full_date() {
+        let day_of = |value| ReleaseDate::parse(value).and_then(ReleaseDate::full_day);
+        assert_eq!(day_of("2024-05-17"), Some(date(2024, 5, 17)));
+        assert_eq!(day_of("2024-05-17T00:00:00Z"), Some(date(2024, 5, 17)));
+        assert_eq!(day_of("2024"), None);
+        assert_eq!(day_of("2024-05"), None);
+        assert_eq!(day_of(""), None);
+        assert_eq!(day_of("2024-13-01"), None);
+        assert_eq!(day_of("2024-05-00"), None);
+        assert_eq!(day_of("2024-02-30"), None);
+        assert_eq!(day_of("May 17, 2024"), None);
+    }
+
+    #[test]
+    fn the_feed_runs_newest_first_and_by_name_within_a_day() {
+        let gathered = [
+            (
+                artist("a"),
+                ArtistCatalogue {
+                    albums: vec![
+                        album("old", "Old", "2020-01-01", ReleaseType::Album),
+                        album("zed", "Zed", "2024-05-17", ReleaseType::Single),
+                        album("earlier", "Earlier", "2024-05-16", ReleaseType::Single),
+                        album("future", "Future", "2024-11-18", ReleaseType::Album),
+                    ],
+                    ..Default::default()
+                },
+            ),
+            (
+                artist("b"),
+                ArtistCatalogue {
+                    albums: vec![album("abc", "Abc", "2024-05-17", ReleaseType::Album)],
+                    ..Default::default()
+                },
+            ),
+        ];
+
+        let today = date(2024, 11, 17);
+        let (recent, has_older) = merge(gathered.iter(), history(today, MONTHS_PER_LOAD));
+        assert_eq!(ids(&recent), ["abc", "zed"]);
+        assert!(has_older);
+        let (earlier, has_older) = merge(gathered.iter(), history(today, 2 * MONTHS_PER_LOAD));
+        assert_eq!(ids(&earlier), ["abc", "zed", "earlier"]);
+        assert!(has_older);
+        let (empty, has_older) =
+            merge(gathered.iter(), history(date(2025, 5, 19), MONTHS_PER_LOAD));
+        assert!(empty.is_empty());
+        assert!(has_older);
+        let (all, has_older) = merge(gathered.iter(), history(today, 60));
+        assert_eq!(ids(&all), ["abc", "zed", "earlier", "old"]);
+        assert!(!has_older);
+        let month_end = date(2024, 8, 31);
+        assert_eq!(*history(month_end, 6).start(), date(2024, 2, 29));
+        assert_eq!(*history(month_end, 12).start(), date(2023, 8, 31));
+    }
+
+    #[test]
+    fn a_release_without_a_full_date_is_left_out() {
+        let gathered = [(
+            artist("a"),
+            ArtistCatalogue {
+                albums: vec![
+                    album("year", "Year", "2005", ReleaseType::Album),
+                    album("day", "Day", "2005-03-01", ReleaseType::Album),
+                ],
+                ..Default::default()
+            },
+        )];
+
+        let (releases, _) = merge(gathered.iter(), Date::MIN..=Date::MAX);
+        assert_eq!(ids(&releases), ["day"]);
+    }
+
+    #[test]
+    fn a_shared_release_is_listed_once_and_as_its_own_artists() {
+        let shared = album("duet", "Duet", "2024-01-01", ReleaseType::Single);
+        let gathered = [
+            (
+                artist("guest"),
+                ArtistCatalogue {
+                    appears_on: vec![shared.clone()],
+                    ..Default::default()
+                },
+            ),
+            (
+                artist("host"),
+                ArtistCatalogue {
+                    albums: vec![shared],
+                    ..Default::default()
+                },
+            ),
+        ];
+
+        let (releases, _) = merge(gathered.iter(), Date::MIN..=Date::MAX);
+        assert_eq!(ids(&releases), ["duet"]);
+        assert_eq!(releases[0].kind, ReleaseKind::Single);
+        assert_eq!(releases[0].album.artists, "HOST");
+    }
+
+    #[test]
+    fn eps_count_as_singles() {
+        assert_eq!(ReleaseKind::of(ReleaseType::Ep), ReleaseKind::Single);
+        assert_eq!(
+            ReleaseKind::of(ReleaseType::Compilation),
+            ReleaseKind::Compilation
+        );
+    }
+
+    #[test]
+    fn days_group_neighbours_and_skip_filtered_kinds() {
+        let gathered = [(
+            artist("a"),
+            ArtistCatalogue {
+                albums: vec![
+                    album("one", "One", "2024-05-17", ReleaseType::Album),
+                    album("two", "Two", "2024-05-17", ReleaseType::Single),
+                    album("three", "Three", "2024-05-10", ReleaseType::Compilation),
+                    album("four", "Four", "2024-05-01", ReleaseType::Single),
+                ],
+                ..Default::default()
+            },
+        )];
+        let (releases, _) = merge(gathered.iter(), Date::MIN..=Date::MAX);
+
+        let all: HashSet<_> = ReleaseKind::ALL.into_iter().collect();
+        let grouped = days(&releases, &all);
+        let shape: Vec<_> = grouped
+            .iter()
+            .map(|day| (day.day.to_string(), day.releases.len()))
+            .collect();
+        assert_eq!(
+            shape,
+            [
+                ("2024-05-17".to_owned(), 2),
+                ("2024-05-10".to_owned(), 1),
+                ("2024-05-01".to_owned(), 1)
+            ]
+        );
+
+        let singles: HashSet<_> = [ReleaseKind::Single].into_iter().collect();
+        let grouped = days(&releases, &singles);
+        let shape: Vec<_> = grouped
+            .iter()
+            .map(|day| {
+                let names: Vec<_> = day
+                    .releases
+                    .iter()
+                    .map(|&index| releases[index].album.id.as_str())
+                    .collect();
+                (day.day.to_string(), names)
+            })
+            .collect();
+        assert_eq!(
+            shape,
+            [
+                ("2024-05-17".to_owned(), vec!["two"]),
+                ("2024-05-01".to_owned(), vec!["four"])
+            ]
+        );
+    }
+}

@@ -114,5 +114,4 @@ lyrics-copy = Копировать текст
 lyrics-source = Текст из { $source }
 lyrics-source-local = Текст из локального файла
 lyrics-writers = Авторы: { $writers }
-lyrics-via = Через { $service }
 lyrics-instrumental-break = Инструментальный проигрыш
