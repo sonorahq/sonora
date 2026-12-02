@@ -25,6 +25,8 @@ player-mute = 음소거
 player-unmute = 음소거 해제
 player-previous = 이전 트랙
 player-next = 다음 트랙
+player-previous-station = 이전 방송국
+player-next-station = 다음 방송국
 player-fullscreen = 전체 화면 플레이어
 player-fullscreen-leave = 전체 화면 플레이어 나가기
 player-time-left = -{ $time }
@@ -83,6 +85,7 @@ fullscreen-panels = 재생 화면 보기
 
 # play button
 play-pause = 일시정지
+play-stop = 정지
 play-resume = 다시 재생
 signal-path-codec-alac = ALAC
 signal-path-codec-pcm = PCM
