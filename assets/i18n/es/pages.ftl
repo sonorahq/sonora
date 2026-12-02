@@ -104,6 +104,22 @@ release-countdown-left =
         [one] { $seconds } segundo
        *[other] { $seconds } segundos
     }
+release-countdown-days = { $count ->
+        [one] Día
+       *[other] Días
+    }
+release-countdown-hours = { $count ->
+        [one] Hora
+       *[other] Horas
+    }
+release-countdown-minutes = { $count ->
+        [one] Minuto
+       *[other] Minutos
+    }
+release-countdown-seconds = { $count ->
+        [one] Segundo
+       *[other] Segundos
+    }
 artist-filter-all = Todo
 artist-filter-singles = Sencillos
 artist-filter-eps = EP

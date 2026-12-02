@@ -917,12 +917,12 @@ impl Render for DetailView {
             .read(cx)
             .header()
             .and_then(|header| header.release_at);
-        let countdown = countdown::label(release_at, &mut self.countdown_tick, cx);
+        let countdown = countdown::left(release_at, &mut self.countdown_tick, cx);
         if release_at.is_some() && countdown.is_none() {
             let detail = self.detail.clone();
             cx.defer(move |cx| detail.update(cx, |detail, cx| detail.refresh_released_album(cx)));
         }
-        let title_size = cx.theme().text(Text::Title);
+        let countdown = countdown.map(|left| countdown::pill("album-release-countdown", left, cx));
 
         div()
             .relative()
@@ -936,13 +936,8 @@ impl Render for DetailView {
                     .pt(inset)
                     .pb(inset)
                     .child(div().px(inset).child(self.header(window, cx)))
-                    .when_some(countdown, |this, label| {
-                        this.child(
-                            ui::spoken("album-release-countdown", label)
-                                .px(inset)
-                                .pb_4()
-                                .text_size(title_size),
-                        )
+                    .when_some(countdown, |this, pill| {
+                        this.child(div().flex().px(inset).pb_6().child(pill))
                     })
                     .child(page::bleed(table(&self.table), framed, cx))
                     .children(self.notices(cx))
