@@ -343,6 +343,20 @@ impl Album {
             .filter(|line| !line.to_lowercase().contains(NO_LABEL))
             .collect()
     }
+
+    /// True when this album credits at least one artist `other` credits. Two credits with
+    /// ids match by id, and a credit without one matches by name, ignoring case.
+    pub fn shares_artist(&self, other: &Album) -> bool {
+        self.artist_refs.iter().any(|mine| {
+            other
+                .artist_refs
+                .iter()
+                .any(|theirs| match (&mine.id, &theirs.id) {
+                    (Some(mine), Some(theirs)) => mine == theirs,
+                    _ => !mine.name.is_empty() && mine.name.eq_ignore_ascii_case(&theirs.name),
+                })
+        })
+    }
 }
 
 /// The label MusicBrainz tags a release with when it has none.

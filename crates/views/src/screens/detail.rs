@@ -747,17 +747,17 @@ impl DetailView {
             return Vec::new();
         }
         let filling = detail.is_filling();
+        let title = match (detail.more_by(), detail.album()) {
+            (true, Some(album)) if !album.artists.is_empty() => {
+                t!("album-more-by", artist = album.artists.clone())
+            }
+            _ => t!("album-also-like"),
+        };
         let albums = detail.also_like().len();
         let artists = detail.similar().len();
         if albums == 0 && artists == 0 {
             return match filling {
-                true => vec![Rail::pending(
-                    t!("album-also-like"),
-                    card,
-                    columns,
-                    window,
-                    cx,
-                )],
+                true => vec![Rail::pending(title, card, columns, window, cx)],
                 false => Vec::new(),
             };
         }
@@ -812,7 +812,7 @@ impl DetailView {
             RailSpec {
                 tag: "detail-also-like",
                 place: 0,
-                title: t!("album-also-like"),
+                title,
                 count,
                 tile: card,
                 columns,

@@ -14,6 +14,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Sort songs, albums and artists in random order from the Sort menu, and refresh the page to shuffle them again.
 - Search and the quick search (Ctrl+K) find your radio stations by name or website, and a station plays from there with the rest queued around it.
 
+### Changed
+
+- A local album's page lists every other release by each of its artists under "More by …", where it used to show at most ten from the exact same artist credit.
+
 ### Fixed
 
 - With Offline as the provider, an artist's menu and page have the favorite heart again.

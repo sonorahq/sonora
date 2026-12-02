@@ -9,7 +9,7 @@ use music::order;
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistProfile, Genre, GenreDetail, GenreItem,
     GenreSection, HomeFeed, ImportedPlaylist, LOCAL_GENRE_PREFIX, MediaKind, MusicApi, Playlist,
-    PlaylistDetail, SUGGESTIONS, SavedArtist, ScanReport, Track, TrackId, TrackTags, UserProfile,
+    PlaylistDetail, SavedArtist, ScanReport, Track, TrackId, TrackTags, UserProfile,
     distinct_covers,
 };
 use storage::Database;
@@ -635,27 +635,38 @@ impl MusicApi for LocalClient {
         Ok(self.album_songs(&self.current_album_id(album_id)))
     }
 
-    /// The other albums carrying the page's artist credit. Nothing here knows one artist
-    /// from another beyond the credit string, so similarity stays out.
+    /// Every other album by any of the page's artists, one artist after another in the
+    /// order the album credits them. Nothing here knows one artist from another beyond the
+    /// tags, so similarity stays out.
     async fn album_catalogue(
         &self,
         album_id: &str,
         _artist_id: Option<&str>,
     ) -> Result<AlbumCatalogue> {
-        let albums = self.all_albums().await?;
-        let Some(artists) = albums
-            .iter()
-            .find(|album| album.id == album_id)
-            .map(|album| album.artists.clone())
-        else {
+        let album_id = self.current_album_id(album_id);
+        let scanned = self.scanned.read().unwrap();
+        let Some(page) = scanned.albums.iter().find(|album| album.id == album_id) else {
             return Ok(AlbumCatalogue::default());
         };
+        let mut seen = HashSet::from([album_id.as_str()]);
+        let mut also_like = Vec::new();
+        for artist in page
+            .artist_refs
+            .iter()
+            .filter_map(|artist| artist.id.as_deref())
+        {
+            for album in &scanned.albums {
+                let theirs = album
+                    .artist_refs
+                    .iter()
+                    .any(|credit| credit.id.as_deref() == Some(artist));
+                if theirs && seen.insert(album.id.as_str()) {
+                    also_like.push(album.clone());
+                }
+            }
+        }
         Ok(AlbumCatalogue {
-            also_like: albums
-                .into_iter()
-                .filter(|album| album.id != album_id && album.artists == artists)
-                .take(SUGGESTIONS)
-                .collect(),
+            also_like,
             similar: Vec::new(),
         })
     }

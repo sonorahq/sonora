@@ -96,6 +96,7 @@ pub struct Detail {
     continuation: Option<String>,
     playlist_revision: Option<Vec<u8>>,
     also_like: Vec<Album>,
+    more_by: bool,
     similar: Vec<SavedArtist>,
     loading: bool,
     loading_more: bool,
@@ -256,6 +257,7 @@ impl Detail {
             continuation: None,
             playlist_revision: None,
             also_like: Vec::new(),
+            more_by: false,
             similar: Vec::new(),
             loading: false,
             loading_more: false,
@@ -305,6 +307,12 @@ impl Detail {
     /// the tracks.
     pub fn also_like(&self) -> &[Album] {
         &self.also_like
+    }
+
+    /// True when every release in `also_like` shares an artist with the page's album, so
+    /// the rail holds more by that artist rather than suggestions.
+    pub fn more_by(&self) -> bool {
+        self.more_by
     }
 
     /// The artists the provider lists as similar to the page's artist, filling the
@@ -801,6 +809,7 @@ impl Detail {
         self.continuation = None;
         self.playlist_revision = None;
         self.also_like.clear();
+        self.more_by = false;
         self.similar.clear();
         self.loading = false;
         self.loading_more = false;
@@ -865,6 +874,10 @@ impl Detail {
         }
         if !catalogue.also_like.is_empty() {
             self.also_like = catalogue.also_like.clone();
+            self.more_by = self
+                .album
+                .as_ref()
+                .is_some_and(|page| self.also_like.iter().all(|album| album.shares_artist(page)));
         }
         if !catalogue.similar.is_empty() {
             self.similar = catalogue.similar.clone();
