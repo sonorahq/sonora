@@ -2281,7 +2281,8 @@ impl MusicApi for AppleClient {
     /// charts underneath so the page is never empty.
     async fn home(&self) -> Result<HomeFeed> {
         let (mut sections, recents) = {
-            let timezone = utc_offset();
+            // Apple refuses the Listen Now page without the computer's UTC offset, as `+01:00`.
+            let timezone = jiff::ZonedDateTime::now().strftime("%:z").to_string();
             let body = self
                 .get(
                     "/me/recommendations",
@@ -2601,20 +2602,6 @@ fn is_recents(group: &Resource) -> bool {
         .as_ref()
         .and_then(|attributes| attributes.kind.as_str())
         == Some("recently-played")
-}
-
-/// The computer's offset from UTC as Apple's Listen Now page wants it, `+01:00`. Apple
-/// refuses the page without one.
-fn utc_offset() -> String {
-    let seconds = jiff::tz::TimeZone::system()
-        .to_offset(jiff::Timestamp::now())
-        .seconds();
-    let sign = match seconds < 0 {
-        true => '-',
-        false => '+',
-    };
-    let minutes = seconds.unsigned_abs() / 60;
-    format!("{sign}{:02}:{:02}", minutes / 60, minutes % 60)
 }
 
 /// Logs what a shelf of the home page holds that the page does not show: each row whose kind
