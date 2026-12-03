@@ -16,6 +16,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Click the cover on a song's page to see it full size, the same way as on album and artist pages.
 - On Windows, Direct to hardware in the output picker plays in WASAPI exclusive mode, past the Windows mixer, and Match sample rate switches the device to each track's rate.
 - A local artist's page lists the albums they appear on under "Appears on", such as a feature on someone else's album or a song on a compilation.
+- Songs Sonora plays from Spotify count on your Spotify account, and the albums and playlists they came from show up in its recently played, as they do from Spotify's own apps.
 
 ### Changed
 

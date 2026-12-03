@@ -139,6 +139,33 @@ pub enum Report {
     Stopped,
 }
 
+/// Why a stretch of playback began or ended, as `MusicApi::streamed` reports it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cause {
+    /// The listener started it, or stopped it before the track ran out.
+    Listener,
+    /// The track before it played to its end, or this one did.
+    Finished,
+    /// The listener moved on to another track.
+    Skipped,
+}
+
+/// One track playing from the moment it started until playback left it. A pause or a seek in the
+/// middle stays inside the same stream.
+#[derive(Clone, Debug)]
+pub struct Stream {
+    pub track_id: String,
+    /// The collection the track was queued from, when the device network has a name for it.
+    pub context: Option<connect::Collection>,
+    pub started: SystemTime,
+    pub ended: SystemTime,
+    /// How long it actually played. Pauses and the distance a seek jumped are not counted.
+    pub played: Duration,
+    pub began: Cause,
+    pub stopped: Cause,
+    pub shuffle: bool,
+}
+
 #[async_trait]
 pub trait MusicApi: Send + Sync {
     /// Diagnostics and reconciled moves from the last local scan, empty for streaming sources.
@@ -303,6 +330,13 @@ pub trait MusicApi: Send + Sync {
     /// own side. `playlist_id` names the playlist it came from, when there is one. A provider
     /// that keeps no history keeps the default and makes no request.
     async fn report_play(&self, _track_id: &str, _playlist_id: Option<&str>) -> Result<()> {
+        Ok(())
+    }
+
+    /// Hands over one finished stretch of playback, for a provider that counts plays from what
+    /// its own players say they streamed. It is sent once for every track the engine leaves,
+    /// however short. A provider that counts plays some other way keeps the default.
+    async fn streamed(&self, _stream: Stream) -> Result<()> {
         Ok(())
     }
 
