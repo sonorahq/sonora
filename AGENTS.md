@@ -17,6 +17,8 @@ crates/
               (no GPUI)
   sound/      the real-time sound path: decoders, progressive download, equalizer, analysers,
               paced output queue, output devices (no models, no GPUI)
+  net/        how every connection reaches the network: straight, or through the proxy chosen in
+              Settings or named in the environment
   engine/     the one playback engine every provider plays through, Spotify included
   spotify/ youtube/ apple/ tidal/ deezer/ subsonic/ jellyfin/ plex/ local/
               one crate per provider
@@ -54,6 +56,7 @@ sonora → views → state → logic → lyrics → music → sound
          state, local → storage
          state → webview
          music → widevine
+         every crate that opens a connection → net
          all ui-side crates → ui, router, input → ui → gpui
          every ui-side crate → i18n, icons → gpui
 ```
@@ -78,6 +81,17 @@ sonora → views → state → logic → lyrics → music → sound
   default. Generic code compiles in the crate that names its types, so a provider hands the
   engine a `sound::decode::Decoded` over a `decode::Media`, never a decoder type of its own, and
   anything that touches every sample lives in `sound` behind a non-generic function.
+- Every HTTP client is built from `net::proxied(reqwest::Client::builder())` or `net::client()`,
+  and every other socket to the internet is opened by `net::connect` or `net::websocket`, so the
+  proxy reaches all of them. The clients ytmusic-rs builds for YouTube Music are one exception,
+  until it takes one from outside, and Soloist, Spotify's own player, is the other: it runs as a
+  program of its own and connects the way it does. A client kept for as long as the app runs,
+  rather than for one account's session, is a `net::Http`, which builds it again on its first
+  request after the proxy changes, so the connections it keeps open do not stay on the old route;
+  while that build fails, it keeps the client before and tries again 30 seconds later, or at once
+  for another change. A `webview` window is handed the proxy its first page takes, by
+  `net::proxy_for`, and stays shut when its engine cannot go through that proxy rather than going
+  around it.
 - `music::drm` is the only way `state` and `views` reach protected playback. The CDM is never
   shipped in any artefact or package.
 
