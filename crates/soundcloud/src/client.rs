@@ -676,7 +676,7 @@ impl SoundCloudClient {
 /// The shared http client: a browser's agent, since DataDome scores the request against the
 /// agent the sign-in window presented.
 fn http() -> Result<reqwest::Client> {
-    reqwest::Client::builder()
+    net::proxied(reqwest::Client::builder())
         .user_agent(auth::AGENT)
         .connect_timeout(Duration::from_secs(10))
         .build()

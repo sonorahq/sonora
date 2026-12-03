@@ -11,6 +11,7 @@ jiff.workspace = true
 log.workspace = true
 md-5.workspace = true
 music.workspace = true
+net.workspace = true
 open.workspace = true
 percent-encoding.workspace = true
 reqwest.workspace = true

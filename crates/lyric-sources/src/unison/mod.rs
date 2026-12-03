@@ -30,12 +30,12 @@ const AGENT: &str = concat!(
 /// Unison, the crowdsourced lyrics database of Better Lyrics, which serves the top-voted sheet
 /// for a song. Its license asks every app to credit Unison and the sheet's submitter with links.
 pub struct Unison {
-    http: reqwest::Client,
+    http: net::Http,
 }
 
 impl Unison {
     /// Sends every request through `http`, which the app shares between its lyrics sources.
-    pub fn new(http: reqwest::Client) -> Self {
+    pub fn new(http: net::Http) -> Self {
         Self { http }
     }
 

@@ -15,7 +15,8 @@ const TRUST: u32 = 100;
 /// Asks the connected Jellyfin server for the lyrics of one of its tracks, word-timed where the
 /// file times its words. Any other track, or no stored sign-in, gets no answer.
 pub struct JellyfinLyrics {
-    client: Mutex<Option<(Credentials, JellyfinClient)>>,
+    /// The client last made, with the sign-in and the [`net::generation`] it was made for.
+    client: Mutex<Option<(Credentials, u64, JellyfinClient)>>,
 }
 
 impl JellyfinLyrics {
@@ -25,22 +26,25 @@ impl JellyfinLyrics {
         }
     }
 
-    /// A client for the sign-in of the account `slug`, kept until the sign-in changes. This
-    /// provider has no session handle, so it reads the same file the session was restored from.
+    /// A client for the sign-in of the account `slug`, kept until the sign-in or the proxy changes.
+    /// This provider has no session handle, so it reads the same file the session was restored
+    /// from.
     fn client(&self, slug: &str) -> Option<JellyfinClient> {
         let stored = auth::load(slug)?;
+        let route = net::generation();
         let mut held = self
             .client
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some((known, client)) = held.as_ref()
+        if let Some((known, made, client)) = held.as_ref()
             && known.token == stored.token
             && known.server == stored.server
+            && *made == route
         {
             return Some(client.clone());
         }
         let client = JellyfinClient::new(&stored);
-        *held = Some((stored, client.clone()));
+        *held = Some((stored, route, client.clone()));
         Some(client)
     }
 }

@@ -340,7 +340,7 @@ async fn socket(
             .parse()
             .context("cannot put the token in the socket request")?,
     );
-    let (mut socket, _) = tokio_tungstenite::connect_async(request)
+    let (mut socket, _) = net::websocket(request)
         .await
         .context("cannot open the jellyfin socket")?;
     log::info!("jellyfin: listening for remote control");
