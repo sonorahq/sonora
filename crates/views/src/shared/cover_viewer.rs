@@ -503,6 +503,10 @@ impl Render for CoverViewer {
                 .follow(f32::from(open.pan.y), Springs::RESIZE, PAN_REST, window, cx)),
         );
         let side = stage.fit * drawn;
+        // The sharper copies decode for the zoom the spring heads to, rounded up to the next
+        // doubling, and stretch to the side it draws on the way. Decoding at the drawn side
+        // would start a new decode of up to `MAX_ZOOM` times the fit at every step it crosses.
+        let sample = stage.fit * sampled_zoom(zoom);
         let origin = stage.center + pan - point(side / 2., side / 2.);
         let page = match open.round {
             true => theme.metrics.cover / 2.,
@@ -520,14 +524,14 @@ impl Render for CoverViewer {
         let full = open.full.clone();
         let large_in = fade_in(
             &mut open.large_at,
-            Artwork::decoded(&large, side, window, cx),
+            Artwork::decoded(&large, sample, window, cx),
             window,
             cx,
         );
         let full_in = full.as_ref().map_or(0., |full| {
             fade_in(
                 &mut open.full_at,
-                Artwork::decoded(full, side, window, cx),
+                Artwork::decoded(full, sample, window, cx),
                 window,
                 cx,
             )
@@ -536,6 +540,7 @@ impl Render for CoverViewer {
             div().absolute().top_0().left_0().opacity(opacity).child(
                 Artwork::new(Some(url))
                     .size(side)
+                    .sampled_at(sample)
                     .contain()
                     .corner_radius(radius)
                     .overlay(),
@@ -720,6 +725,15 @@ fn veil<E: Styled + FluentBuilder>(element: E, background: Hsla, shown: f32, cx:
         })
 }
 
+/// The zoom the sharper copies decode for at `zoom`: the next doubling of the fit at or above it,
+/// so a zoom decodes the cover at most once per doubling and never past `MAX_ZOOM`.
+fn sampled_zoom(zoom: f32) -> f32 {
+    (zoom.max(1.).log2() - ZOOM_REST)
+        .ceil()
+        .exp2()
+        .min(MAX_ZOOM)
+}
+
 /// How far a sharper copy of the cover has faded in: nothing until `ready` first holds, then
 /// rising over the slow motion span from that moment.
 fn fade_in(at: &mut Option<Instant>, ready: bool, window: &Window, cx: &App) -> f32 {
@@ -738,4 +752,19 @@ fn fade_in(at: &mut Option<Instant>, ready: bool, window: &Window, cx: &App) -> 
         window.request_animation_frame();
     }
     css_ease_out(progress)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_zoom_decodes_at_the_next_doubling() {
+        assert_eq!(sampled_zoom(1.), 1.);
+        assert_eq!(sampled_zoom(1.5), 2.);
+        assert_eq!(sampled_zoom(2.), 2.);
+        assert_eq!(sampled_zoom(2.0001), 2.);
+        assert_eq!(sampled_zoom(2.25), 4.);
+        assert_eq!(sampled_zoom(MAX_ZOOM), MAX_ZOOM);
+    }
 }
