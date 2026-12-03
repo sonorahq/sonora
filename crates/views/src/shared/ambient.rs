@@ -332,7 +332,12 @@ impl Render for Ambient {
                 }
                 self.drift(drifting)
             }
-            false => 0.,
+            // Forget when the drift last moved, so turning motion back on does not add the
+            // time it was off.
+            false => {
+                self.drift(false);
+                0.
+            }
         };
         // The field stands in for the page rather than sitting on it, so it carries the
         // window's own opacity and `Root` paints no background beneath it.
