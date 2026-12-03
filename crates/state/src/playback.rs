@@ -4291,7 +4291,8 @@ impl Playback {
     }
 
     /// Asks for the current track again after the provider turned it down for now. The wait
-    /// doubles with each refusal in a row and only the first one toasts. Past `THROTTLE_LIMIT`,
+    /// doubles with each refusal in a row. The first retry goes quietly, since a short burst
+    /// often clears by then, and only the second refusal toasts. Past `THROTTLE_LIMIT`,
     /// or once the user has paused, the track is held until play.
     fn throttled(&mut self, cx: &mut Context<Self>) {
         let Some(track) = self.track.clone() else {
@@ -4322,7 +4323,7 @@ impl Playback {
             track.name,
             wait.as_secs()
         );
-        if self.throttles == 1 {
+        if self.throttles == 2 {
             Toasts::about(Outcome::Failed, "toast-throttled", provider, cx);
         }
         self.blocked_until = Some(Instant::now() + wait);
