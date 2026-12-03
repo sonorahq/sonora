@@ -19,6 +19,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Instrumental breaks in synced lyrics show three dots instead of music notes: they spring out of one another as the break starts, fill like a sung word while it plays and hop back into one another before the next line.
 - A local album's page lists every other release by each of its artists under "More by …", where it used to show at most ten from the exact same artist credit.
 - Similar artists sit in their own row under an album's releases instead of behind a tab.
 - The full-size cover view lightly blurs the page behind it.
@@ -34,6 +35,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Better lyrics arriving mid-song no longer blur the whole sheet. Only the lines they actually change fade in.
 - With Offline as the provider, an artist's menu and page have the favorite heart again.
 - Skipping quickly through Spotify songs no longer gets stuck on "Spotify is limiting playback".
 - A local song's menu no longer offers Start radio, which only played that one song.
