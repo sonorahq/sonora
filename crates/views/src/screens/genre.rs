@@ -205,7 +205,7 @@ impl Render for GenreView {
         let loading = detail.is_loading();
         let title = detail.name().map(str::to_owned);
         let sections = detail.sections();
-        let empty = !loading && sections.is_empty();
+        let empty = !loading && sections.is_empty() && detail.featured().is_empty();
         let (mode, width) = (self.mode, self.width);
         // A provider whose New page is only a shelf or two shows what they hold in full.
         let whole = detail.id() == Some(music::NEW_FEED) && sections.len() <= SPARSE;
