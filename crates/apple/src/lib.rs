@@ -54,6 +54,12 @@ impl AppleProvider {
         Self
     }
 
+    /// A smaller copy of an Apple Music cover that still covers `edge` physical pixels, for the
+    /// artwork cache. `None` for a url Apple's image server did not hand out.
+    pub fn thumbnail_at(cover: &str, edge: u32) -> Option<String> {
+        wire::thumbnail_at(cover, edge)
+    }
+
     async fn connect(secret: &str) -> Result<ProviderSession> {
         let token = auth::user_token(secret)?;
         let client = AppleClient::connect(&token)

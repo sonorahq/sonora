@@ -802,6 +802,31 @@ pub fn artwork(attributes: &Attributes, size: u32) -> Option<String> {
     Some(sized(template, size, size))
 }
 
+/// A smaller copy of an `mzstatic.com` cover that still covers `edge` pixels, for the artwork
+/// cache. Apple scales its art to any size, so only the square `<side>x<side>` the last path
+/// segment starts with is touched, and the query, whose signature a generated cover needs,
+/// stays as it was. `None` for any other url, or one already no larger.
+pub fn thumbnail_at(url: &str, edge: u32) -> Option<String> {
+    let (host, _) = url.strip_prefix("https://")?.split_once('/')?;
+    if !host.ends_with(".mzstatic.com") {
+        return None;
+    }
+    let end = url.find('?').unwrap_or(url.len());
+    let start = url[..end].rfind('/')? + 1;
+    let (width, rest) = url[start..end].split_once('x')?;
+    let height = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    let (height, tail) = rest.split_at(height);
+    if width != height || !tail.contains('.') || !width.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let side = music::cover::thumbnail_side(edge, width.parse().ok()?)?;
+    Some(format!(
+        "{}{side}x{side}{tail}{}",
+        &url[..start],
+        &url[end..]
+    ))
+}
+
 /// The first editorial picture of an artist that Apple sent, at no more than `BANNER` across
 /// and its own aspect.
 pub fn banner(attributes: &Attributes) -> Option<String> {
@@ -1677,5 +1702,52 @@ mod tests {
             "attributes": { "name": "A Video" }
         });
         assert!(pin_target(&read(&row), None, "Me").is_none());
+    }
+
+    #[test]
+    fn a_thumbnail_shrinks_an_mzstatic_cover_to_the_edge() {
+        let cover = "https://is1-ssl.mzstatic.com/image/thumb/Music116/v4/f2/98/fb/f298fb48/15UMGIM59587.rgb.jpg/600x600bb.jpg";
+        assert_eq!(
+            thumbnail_at(cover, 64).as_deref(),
+            Some(
+                "https://is1-ssl.mzstatic.com/image/thumb/Music116/v4/f2/98/fb/f298fb48/15UMGIM59587.rgb.jpg/64x64bb.jpg"
+            )
+        );
+        assert_eq!(
+            thumbnail_at(&cover.replace("600x600", "1200x1200"), 640).as_deref(),
+            Some(
+                "https://is1-ssl.mzstatic.com/image/thumb/Music116/v4/f2/98/fb/f298fb48/15UMGIM59587.rgb.jpg/768x768bb.jpg"
+            )
+        );
+        assert_eq!(thumbnail_at(cover, 640), None);
+    }
+
+    #[test]
+    fn a_thumbnail_keeps_a_generated_cover_signed() {
+        let cover = "https://is1-ssl.mzstatic.com/image/thumb/gen/600x600AM.PDCXS01.jpg?c1=4A&signature=abc";
+        assert_eq!(
+            thumbnail_at(cover, 128).as_deref(),
+            Some(
+                "https://is1-ssl.mzstatic.com/image/thumb/gen/128x128AM.PDCXS01.jpg?c1=4A&signature=abc"
+            )
+        );
+    }
+
+    #[test]
+    fn a_thumbnail_refuses_a_foreign_banner_or_template_url() {
+        assert_eq!(
+            thumbnail_at("https://example.com/a/600x600bb.jpg", 64),
+            None
+        );
+        assert_eq!(
+            thumbnail_at("https://is1.mzstatic.com/a/2400x933sr.jpg", 64),
+            None
+        );
+        assert_eq!(
+            thumbnail_at("https://is1.mzstatic.com/a/{w}x{h}bb.jpg", 64),
+            None
+        );
+        assert_eq!(thumbnail_at("https://is1.mzstatic.com/a/600x600", 64), None);
+        assert_eq!(thumbnail_at("https://600x600bb.mzstatic.com", 64), None);
     }
 }

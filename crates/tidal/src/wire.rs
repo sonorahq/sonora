@@ -24,6 +24,8 @@ pub const AVATAR: u32 = 210;
 
 /// What a mix id carries in front, to tell it from a playlist uuid.
 pub const MIX: &str = "mix:";
+/// Where Tidal serves every picture, by its uuid with each `-` turned into a `/`.
+const TIDAL_IMAGES: &str = "https://resources.tidal.com/images/";
 /// The size a genre image is asked for at. Tidal cuts genre art at 3:2 and has no square cut.
 const GENRE: &str = "640x426";
 /// The media tag of an album whose master Tidal serves in hi-res.
@@ -113,9 +115,33 @@ pub fn image(uuid: Option<&str>, size: u32) -> Option<String> {
         return Some(uuid.to_owned());
     }
     Some(format!(
-        "https://resources.tidal.com/images/{}/{size}x{size}.jpg",
+        "{TIDAL_IMAGES}{}/{size}x{size}.jpg",
         uuid.replace('-', "/")
     ))
+}
+
+/// A smaller copy of a `resources.tidal.com` picture that still covers `edge` pixels, for the
+/// artwork cache. Tidal cuts each kind of picture at a fixed set of sizes and the url does not
+/// say which kind it is, so a cover is only swapped for a size every kind that is asked for at
+/// its current size is served at. `None` for any other url, or one already as small.
+pub fn thumbnail_at(url: &str, edge: u32) -> Option<String> {
+    let rest = url.strip_prefix(TIDAL_IMAGES)?;
+    let (path, file) = rest.rsplit_once('/')?;
+    let (width, height) = file.strip_suffix(".jpg")?.split_once('x')?;
+    if width != height || path.is_empty() {
+        return None;
+    }
+    let sizes: &[u32] = match width.parse::<u32>().ok()? {
+        // An album cover in a page header.
+        COVER_LARGE => &[160, 320, 640],
+        // An artist portrait in a page header, or the album cover drawn in its place.
+        PORTRAIT_LARGE => &[160, 320],
+        // A cover, portrait or playlist picture in a list.
+        COVER => &[160],
+        _ => return None,
+    };
+    let side = sizes.iter().find(|side| **side >= edge)?;
+    Some(format!("{TIDAL_IMAGES}{path}/{side}x{side}.jpg"))
 }
 
 /// A track out of a bare or wrapped track object. Videos, which share playlists and mixes
@@ -636,8 +662,50 @@ mod tests {
 
     use super::{
         PORTRAIT, PORTRAIT_LARGE, artist, explore_links, genre, page_sections, portrait,
-        with_explore,
+        thumbnail_at, with_explore,
     };
+
+    #[test]
+    fn a_thumbnail_takes_the_smallest_size_tidal_cuts_that_covers_the_edge() {
+        let large = "https://resources.tidal.com/images/aa/bb/1280x1280.jpg";
+        assert_eq!(
+            thumbnail_at(large, 128).as_deref(),
+            Some("https://resources.tidal.com/images/aa/bb/160x160.jpg")
+        );
+        assert_eq!(
+            thumbnail_at(large, 448).as_deref(),
+            Some("https://resources.tidal.com/images/aa/bb/640x640.jpg")
+        );
+        assert_eq!(thumbnail_at(large, 704), None);
+        assert_eq!(
+            thumbnail_at("https://resources.tidal.com/images/aa/bb/750x750.jpg", 256).as_deref(),
+            Some("https://resources.tidal.com/images/aa/bb/320x320.jpg")
+        );
+        assert_eq!(
+            thumbnail_at("https://resources.tidal.com/images/aa/bb/320x320.jpg", 64).as_deref(),
+            Some("https://resources.tidal.com/images/aa/bb/160x160.jpg")
+        );
+        assert_eq!(
+            thumbnail_at("https://resources.tidal.com/images/aa/bb/320x320.jpg", 192),
+            None
+        );
+    }
+
+    #[test]
+    fn a_thumbnail_refuses_a_size_it_cannot_place() {
+        assert_eq!(
+            thumbnail_at("https://resources.tidal.com/images/aa/bb/210x210.jpg", 64),
+            None
+        );
+        assert_eq!(
+            thumbnail_at("https://resources.tidal.com/images/aa/bb/640x426.jpg", 64),
+            None
+        );
+        assert_eq!(
+            thumbnail_at("https://example.com/aa/bb/1280x1280.jpg", 64),
+            None
+        );
+    }
 
     #[test]
     fn explore_links_follow_the_genres_with_each_id_once() {

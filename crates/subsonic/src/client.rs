@@ -887,16 +887,19 @@ impl SubsonicClient {
         }
     }
 
+    /// An artist's picture: the image url the server names, or its cover art at `size`, the
+    /// list size for a card and `COVER_LARGE` only for the artist page's own header.
     fn artist_cover(
         &self,
         art: Option<&str>,
         image: Option<&str>,
         fallback: &str,
+        size: i32,
     ) -> Option<String> {
         if let Some(url) = image.filter(|url| !url.is_empty()) {
             return Some(url.to_owned());
         }
-        self.cover_large(art, fallback)
+        self.cover_url(art.filter(|id| !id.is_empty()).unwrap_or(fallback), size)
     }
 
     /// Up to `SUGGESTIONS` of the artist's own albums in the chosen library, without the album
@@ -936,6 +939,7 @@ impl SubsonicClient {
                     artist.cover_art.as_deref(),
                     artist.artist_image_url.as_deref(),
                     &artist.id,
+                    COVER,
                 ),
                 id: artist.id.clone(),
                 name: artist.name.clone(),
@@ -1049,6 +1053,7 @@ impl MusicApi for SubsonicClient {
             detail.cover_art.as_deref(),
             detail.artist_image_url.as_deref(),
             artist_id,
+            COVER_LARGE,
         );
 
         let biography = self
@@ -1156,6 +1161,7 @@ impl MusicApi for SubsonicClient {
                     detail.cover_art.as_deref(),
                     detail.artist_image_url.as_deref(),
                     &id,
+                    COVER,
                 )?;
                 Some((id, cover))
             });
@@ -1582,6 +1588,7 @@ impl MusicApi for SubsonicClient {
                     artist.cover_art.as_deref(),
                     artist.artist_image_url.as_deref(),
                     &artist.id,
+                    COVER,
                 );
                 SavedArtist {
                     added_at: iso_8601_to_epoch(artist.starred.as_deref()),
@@ -1607,6 +1614,7 @@ impl MusicApi for SubsonicClient {
                     artist.cover_art.as_deref(),
                     artist.artist_image_url.as_deref(),
                     &artist.id,
+                    COVER,
                 );
                 wire::saved_artist(&artist, cover)
             })
@@ -1805,6 +1813,7 @@ impl MusicApi for SubsonicClient {
                     artist.cover_art.as_deref(),
                     artist.artist_image_url.as_deref(),
                     &artist.id,
+                    COVER,
                 );
                 wire::saved_artist(artist, cover)
             })
@@ -2260,6 +2269,21 @@ fn cover_url_at(covers: &str, cover: &str, size: CoverSize) -> Option<String> {
     Some(format!("{covers}&id={id}{sized}"))
 }
 
+/// A smaller copy of a `getCoverArt` url that still covers `edge` pixels, for the artwork cache.
+/// Only a url shaped the way this client makes them is touched, with its `id` and then its
+/// `size` last, and the signature before them stays as it was. A Subsonic server fits a cover
+/// inside the size it is asked for rather than filling it, so the new size leaves room for a
+/// picture that is not square. `None` for any other url, or one already no larger.
+pub fn thumbnail_at(url: &str, edge: u32) -> Option<String> {
+    let (base, size) = url.rsplit_once("&size=")?;
+    let (signed, id) = base.rsplit_once("&id=")?;
+    if id.is_empty() || id.contains('&') || !signed.contains("/rest/getCoverArt?") {
+        return None;
+    }
+    let side = music::cover::fitted_thumbnail_side(edge, size.parse().ok()?)?;
+    Some(format!("{base}&size={side}"))
+}
+
 fn source_genre(source: SourceGenre) -> Genre {
     let name = source.name;
     Genre {
@@ -2348,6 +2372,34 @@ mod tests {
     use super::*;
 
     const COVERS: &str = "https://navidrome.example/rest/getCoverArt?u=de%40ep.me&t=token&s=salt&v=1.16.1&c=sonora&f=json";
+
+    #[test]
+    fn a_thumbnail_shrinks_a_signed_cover_with_room_for_a_wide_picture() {
+        let large = format!("{COVERS}&id=al-1&size={COVER_LARGE}");
+        assert_eq!(
+            thumbnail_at(&large, 128).as_deref(),
+            Some(format!("{COVERS}&id=al-1&size=192").as_str())
+        );
+        let list = format!("{COVERS}&id=al%2F1&size={COVER}");
+        assert_eq!(
+            thumbnail_at(&list, 64).as_deref(),
+            Some(format!("{COVERS}&id=al%2F1&size=128").as_str())
+        );
+        assert_eq!(thumbnail_at(&list, 192), None);
+    }
+
+    #[test]
+    fn a_thumbnail_refuses_a_reshaped_or_foreign_url() {
+        assert_eq!(thumbnail_at(&format!("{COVERS}&id=al-1"), 64), None);
+        assert_eq!(
+            thumbnail_at(&format!("{COVERS}&size={COVER}&id=al-1"), 64),
+            None
+        );
+        assert_eq!(
+            thumbnail_at("https://example.com/cover.jpg?id=1&size=300", 64),
+            None
+        );
+    }
 
     #[test]
     fn cover_at_drops_the_size_for_the_original() {

@@ -105,6 +105,12 @@ pub struct YouTubeProvider {
 }
 
 impl YouTubeProvider {
+    /// A smaller copy of a YouTube Music cover that still covers `edge` physical pixels, for the
+    /// artwork cache. `None` for a url Google's image server did not hand out.
+    pub fn thumbnail_at(cover: &str, edge: u32) -> Option<String> {
+        wire::thumbnail_at(cover, edge)
+    }
+
     pub fn new() -> Self {
         let account = credentials::dir("youtube");
         let cache = credentials::root().join("youtube");

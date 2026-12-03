@@ -564,3 +564,55 @@ fn credits(item: &Item, artists: &[ArtistRef]) -> Vec<Credit> {
         .chain(others)
         .collect()
 }
+
+/// A smaller copy of a Jellyfin picture url that still covers `edge` pixels, for the artwork
+/// cache. Only a url shaped the way [`Covers`] makes them is touched, with its square
+/// `maxWidth` and `maxHeight` last. Jellyfin fits a picture inside those rather than filling
+/// them, so the new side leaves room for a picture that is not square. `None` for any other url,
+/// or one already no larger.
+pub fn thumbnail_at(url: &str, edge: u32) -> Option<String> {
+    let (base, sides) = url.rsplit_once("&maxWidth=")?;
+    let (width, height) = sides.split_once("&maxHeight=")?;
+    if width != height || !base.contains("/Images/Primary?tag=") {
+        return None;
+    }
+    let side = music::cover::fitted_thumbnail_side(edge, width.parse().ok()?)?;
+    Some(format!("{base}&maxWidth={side}&maxHeight={side}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_thumbnail_shrinks_a_cover_with_room_for_a_wide_picture() {
+        let covers = Covers::new("https://jellyfin.example/");
+        let large = covers.url("abc", "def", Some(COVER_LARGE));
+        assert_eq!(
+            thumbnail_at(&large, 128).as_deref(),
+            Some(
+                "https://jellyfin.example/Items/abc/Images/Primary?tag=def&maxWidth=192&maxHeight=192"
+            )
+        );
+        assert_eq!(thumbnail_at(&large, 832), None);
+        let list = covers.url("abc", "def", Some(COVER));
+        assert_eq!(thumbnail_at(&list, 192), None);
+    }
+
+    #[test]
+    fn a_thumbnail_refuses_a_foreign_or_unsized_url() {
+        let covers = Covers::new("https://jellyfin.example");
+        assert_eq!(thumbnail_at(&covers.url("abc", "def", None), 64), None);
+        assert_eq!(
+            thumbnail_at("https://example.com/a.jpg?maxWidth=300&maxHeight=300", 64),
+            None
+        );
+        assert_eq!(
+            thumbnail_at(
+                "https://jellyfin.example/Items/abc/Images/Primary?tag=def&maxWidth=300&maxHeight=200",
+                64
+            ),
+            None
+        );
+    }
+}

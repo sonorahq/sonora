@@ -119,6 +119,27 @@ pub fn image(kind: &str, md5: Option<&str>, size: u32) -> Option<String> {
     ))
 }
 
+/// A smaller copy of a `dzcdn.net` picture that still covers `edge` pixels, for the artwork
+/// cache. Deezer's image server cuts a picture at any square size, so only the
+/// `<side>x<side>` the file name starts with is touched. `None` for any other url, or one
+/// already no larger.
+pub fn thumbnail_at(url: &str, edge: u32) -> Option<String> {
+    let (host, path) = url.strip_prefix("https://")?.split_once('/')?;
+    if !matches!(host, "cdn-images.dzcdn.net" | "e-cdns-images.dzcdn.net") {
+        return None;
+    }
+    let (folder, file) = path.strip_prefix("images/")?.rsplit_once('/')?;
+    let (sides, tail) = file.split_once('-')?;
+    let (width, height) = sides.split_once('x')?;
+    if width != height || !tail.ends_with(".jpg") {
+        return None;
+    }
+    let side = music::cover::thumbnail_side(edge, width.parse().ok()?)?;
+    Some(format!(
+        "https://{host}/images/{folder}/{side}x{side}-{tail}"
+    ))
+}
+
 /// Whether a picture field is the hash an image url is built from. The public api answers
 /// several of them with a link to the image instead, and a link cannot stand in for a hash.
 /// A collage is several hashes joined by `-`, so each part is checked on its own.
@@ -576,4 +597,51 @@ pub fn explore(page: &Value) -> Vec<Genre> {
         .filter_map(channel)
         .filter(|genre| genre.id != "channels/podcasts")
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const COVER: &str = "https://cdn-images.dzcdn.net/images/cover/5718f7c81c27e0b2417e2a4c45224f8a/1200x1200-000000-80-0-0.jpg";
+
+    #[test]
+    fn a_thumbnail_shrinks_a_cover_to_the_edge() {
+        assert_eq!(
+            thumbnail_at(COVER, 128).as_deref(),
+            Some(
+                "https://cdn-images.dzcdn.net/images/cover/5718f7c81c27e0b2417e2a4c45224f8a/128x128-000000-80-0-0.jpg"
+            )
+        );
+        assert_eq!(
+            thumbnail_at(&COVER.replace("cdn-images", "e-cdns-images"), 640).as_deref(),
+            Some(
+                "https://e-cdns-images.dzcdn.net/images/cover/5718f7c81c27e0b2417e2a4c45224f8a/768x768-000000-80-0-0.jpg"
+            )
+        );
+        assert_eq!(thumbnail_at(COVER, 1216), None);
+        assert_eq!(
+            thumbnail_at(&COVER.replace("1200x1200", "300x300"), 320),
+            None
+        );
+    }
+
+    #[test]
+    fn a_thumbnail_refuses_a_foreign_or_reshaped_url() {
+        assert_eq!(
+            thumbnail_at(&COVER.replace("dzcdn.net", "example.com"), 64),
+            None
+        );
+        assert_eq!(
+            thumbnail_at(&COVER.replace("1200x1200", "1200x600"), 64),
+            None
+        );
+        assert_eq!(
+            thumbnail_at(
+                "https://cdn-images.dzcdn.net/images/cover/abc/1200x1200.jpg",
+                64
+            ),
+            None
+        );
+    }
 }

@@ -214,6 +214,53 @@ pub fn cover_large(thumbnails: &[ytmusic::Thumbnail]) -> Option<String> {
         .map(|thumb| resized(&thumb.url, COVER_LARGE))
 }
 
+/// A smaller copy of a cover on Google's image server that still covers `edge` pixels, for the
+/// artwork cache. The server scales a picture to any size, so only the square size options are
+/// touched: a matching `w` and `h`, or an `s` for the longer side, which leaves room for a wide
+/// picture unless a `c` option crops it square. `None` for any other url, or one already no
+/// larger.
+pub fn thumbnail_at(url: &str, edge: u32) -> Option<String> {
+    let (base, options) = url.rsplit_once('=')?;
+    let host = base.strip_prefix("https://")?.split('/').next()?;
+    if !(host.ends_with(".googleusercontent.com") || host.ends_with(".ggpht.com"))
+        || base.contains('?')
+        || options.contains(['/', '?', '&'])
+    {
+        return None;
+    }
+    let size = |prefix: char| {
+        options
+            .split('-')
+            .find_map(|option| option.strip_prefix(prefix)?.parse::<u32>().ok())
+    };
+    let side = match (size('w'), size('h'), size('s')) {
+        (Some(width), Some(height), None) if width == height => {
+            music::cover::thumbnail_side(edge, width)?
+        }
+        (None, None, Some(longer)) => match options.split('-').any(|option| option == "c") {
+            true => music::cover::thumbnail_side(edge, longer)?,
+            false => music::cover::fitted_thumbnail_side(edge, longer)?,
+        },
+        _ => return None,
+    };
+    let options = options
+        .split('-')
+        .map(|option| {
+            let sized = ['w', 'h', 's'].into_iter().find(|prefix| {
+                option
+                    .strip_prefix(*prefix)
+                    .is_some_and(|value| value.parse::<u32>().is_ok())
+            });
+            match sized {
+                Some(prefix) => format!("{prefix}{side}"),
+                None => option.to_owned(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("-");
+    Some(format!("{base}={options}"))
+}
+
 /// Rewrites the `=w<width>-h<height>` options of a googleusercontent url so its longer edge is
 /// at least `edge`, keeping the aspect and every other option. Any other url, or one already
 /// that large, comes back unchanged.
@@ -256,4 +303,61 @@ fn resized(url: &str, edge: u32) -> String {
         .collect::<Vec<_>>()
         .join("-");
     format!("{base}={options}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_thumbnail_shrinks_a_square_cover_to_the_edge() {
+        assert_eq!(
+            thumbnail_at(
+                "https://lh3.googleusercontent.com/abc=w544-h544-l90-rj",
+                128
+            )
+            .as_deref(),
+            Some("https://lh3.googleusercontent.com/abc=w128-h128-l90-rj")
+        );
+        assert_eq!(
+            thumbnail_at("https://yt3.ggpht.com/abc=w1200-h1200-p-l90-rj", 640).as_deref(),
+            Some("https://yt3.ggpht.com/abc=w768-h768-p-l90-rj")
+        );
+        assert_eq!(
+            thumbnail_at(
+                "https://lh3.googleusercontent.com/abc=w544-h544-l90-rj",
+                640
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn a_thumbnail_leaves_room_for_a_picture_sized_by_its_longer_side() {
+        assert_eq!(
+            thumbnail_at("https://yt3.ggpht.com/abc=s900-c-k-c0x00ffffff-no-rj", 128).as_deref(),
+            Some("https://yt3.ggpht.com/abc=s128-c-k-c0x00ffffff-no-rj")
+        );
+        assert_eq!(
+            thumbnail_at("https://yt3.ggpht.com/abc=s900-k-no-rj", 128).as_deref(),
+            Some("https://yt3.ggpht.com/abc=s192-k-no-rj")
+        );
+    }
+
+    #[test]
+    fn a_thumbnail_refuses_a_wide_or_foreign_url() {
+        assert_eq!(
+            thumbnail_at("https://lh3.googleusercontent.com/abc=w540-h225-l90-rj", 64),
+            None
+        );
+        assert_eq!(
+            thumbnail_at("https://i.ytimg.com/vi/abc/sddefault.jpg", 64),
+            None
+        );
+        assert_eq!(thumbnail_at("https://example.com/abc=w544-h544", 64), None);
+        assert_eq!(
+            thumbnail_at("https://lh3.googleusercontent.com/abc?p=w544-h544", 64),
+            None
+        );
+    }
 }
