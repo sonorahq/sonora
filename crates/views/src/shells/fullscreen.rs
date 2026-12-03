@@ -265,7 +265,11 @@ impl FullscreenView {
             false => SideTab::Queue,
         });
         let aside = cx.new(|cx| Aside::new(queue.clone(), playback.clone(), shown, cx));
-        aside.update(cx, |aside, _| aside.strip());
+        // The player opens hidden, and its panel with it.
+        aside.update(cx, |aside, cx| {
+            aside.strip();
+            aside.set_shown(false, cx);
+        });
         let me = cx.entity_id();
         let playlist_scrollbar = cx.new(|_| Scrollbar::inset().watching(me));
 
@@ -383,6 +387,7 @@ impl FullscreenView {
         if let Some(tab) = panel {
             self.aside.update(cx, |aside, cx| aside.show(tab, cx));
         }
+        self.sync_aside(cx);
         cx.notify();
     }
 
