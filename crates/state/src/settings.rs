@@ -2436,6 +2436,10 @@ impl AppSettings {
             return;
         }
         resume.position = position;
+        // a whole save on its way carries the position with the rest
+        if self.state_changed {
+            return;
+        }
         self.store.stage_position(position);
         self.save_position = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SAVE_DELAY).await;

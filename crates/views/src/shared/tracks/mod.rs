@@ -792,14 +792,19 @@ impl TrackSource {
         if tracks.get(row)?.id.as_ref() != Some(&current) {
             return None;
         }
-        // the playing row is drawn every frame, so where it first sits is found once per list
+        // the playing row is drawn every frame, so where it first sits is found once per list,
+        // and found again once a reorder in place has put another track there
         let stamp = Stamp::of(tracks);
         let kept = self
             .playing
             .borrow()
             .as_ref()
             .filter(|(seen, id, _)| *seen == stamp && *id == current)
-            .map(|(_, _, sole)| *sole);
+            .map(|(_, _, sole)| *sole)
+            .filter(|sole| {
+                sole.and_then(|sole| tracks.get(sole))
+                    .is_none_or(|track| track.id.as_ref() == Some(&current))
+            });
         let sole = match kept {
             Some(sole) => sole,
             None => {

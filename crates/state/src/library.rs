@@ -1,7 +1,7 @@
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet, hash_map};
 use std::future::Future;
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::hash::{BuildHasherDefault, DefaultHasher, Hash, Hasher};
 use std::ops::{Deref, DerefMut};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -1403,8 +1403,28 @@ impl Keyed for Playlist {
 /// like an earlier, different one goes to `spill`, which in practice stays empty.
 #[derive(Default)]
 struct Index {
-    slots: HashMap<u64, u32>,
+    slots: HashMap<u64, u32, BuildHasherDefault<Hashed>>,
     spill: Vec<u32>,
+}
+
+/// Files a key that is a hash already as it is, rather than hashing it a second time.
+#[derive(Default)]
+struct Hashed(u64);
+
+impl Hasher for Hashed {
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.0 = self.0.rotate_left(8) ^ u64::from(byte);
+        }
+    }
+
+    fn write_u64(&mut self, hash: u64) {
+        self.0 = hash;
+    }
+
+    fn finish(&self) -> u64 {
+        self.0
+    }
 }
 
 impl Index {
@@ -1419,7 +1439,7 @@ impl Index {
     /// Files `rows` under the hash `hash` gives each id.
     fn hashing<T: Keyed>(rows: &[T], hash: fn(&T::Key) -> u64) -> Self {
         let mut index = Index {
-            slots: HashMap::with_capacity(rows.len()),
+            slots: HashMap::with_capacity_and_hasher(rows.len(), BuildHasherDefault::default()),
             spill: Vec::new(),
         };
         for (at, row) in rows.iter().enumerate() {
@@ -4371,14 +4391,16 @@ impl Library {
                 return;
             }
             this.update(cx, |this, cx| {
-                // the primed rows this swap drops are a burst worth handing back
-                if held_back.len() >= TRIM_ROWS {
-                    drop(this.io.spawn_blocking(crate::trim_heap));
-                }
+                let trim = held_back.len() >= TRIM_ROWS;
                 let held = this.held_mut(shelf);
                 held.expected.remove(&part);
                 shed(&mut held.state, &mut held.stale, part);
                 extend(&mut held.state, wrap(Ok(held_back)));
+                // the primed rows this swap dropped are a burst worth handing back
+                if trim {
+                    drop(this.io.spawn_blocking(crate::trim_heap));
+                }
+                let held = this.held_mut(shelf);
                 if part == LibraryPart::Tracks && held.shape == Shape::Saved {
                     held.reapply_edits();
                 }

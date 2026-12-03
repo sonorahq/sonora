@@ -356,6 +356,7 @@ impl Discord {
         let settings = self.settings.read(cx);
         // nothing is read or built for a status that is turned off
         if !settings.discord_presence() {
+            self.timing.reset();
             return Shown::Off;
         }
         let playback = self.playback.read(cx);

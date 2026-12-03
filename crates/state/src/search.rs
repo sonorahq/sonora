@@ -755,19 +755,9 @@ pub(crate) fn rank(
     portraits: &HashMap<String, String>,
     asked: &str,
 ) -> Vec<Hit> {
-    // only the songs the provider found are asked about, so the set is built only for them
-    let ids: HashSet<&TrackId> = match catalog.tracks.is_empty() {
-        true => HashSet::new(),
-        false => library
-            .iter()
-            .copied()
-            .flatten()
-            .filter_map(|track| track.id.as_ref())
-            .collect(),
-    };
     rank_kept(
         library,
-        &|id| ids.contains(id),
+        &|id| kept(library, id),
         albums,
         playlists,
         stations,
@@ -777,8 +767,8 @@ pub(crate) fn rank(
     )
 }
 
-/// [`rank`], where `kept` tells whether a song is in the library without a walk of every list
-/// for each song the provider found, as the library's own index does.
+/// [`rank`], where `kept` tells whether the library holds a song the provider found. The search
+/// page asks the library's own index, rather than walking every list for each such song.
 #[allow(clippy::too_many_arguments)]
 fn rank_kept(
     library: &[&[Track]],
@@ -1313,8 +1303,16 @@ fn salvaged<T>(found: Result<Vec<T>>, kept: Vec<T>, trouble: &mut Vec<String>) -
     }
 }
 
-/// Whether the library holds `track`. Only the provider's few answers are checked, so a scan
-/// costs less than hashing every id the library holds.
+/// Whether the library holds the song `id`. Only the provider's few answers are checked, so a
+/// scan costs less than hashing every id the library holds when there is no index to ask.
+fn kept(library: &[&[Track]], id: &TrackId) -> bool {
+    library
+        .iter()
+        .copied()
+        .flatten()
+        .any(|kept| kept.id.as_ref() == Some(id))
+}
+
 /// How well a trimmed, lowercased `value` fits `term`. Every closer fit also contains the term,
 /// so a value without it is turned away before the costlier checks.
 fn score(value: &str, term: &str) -> u32 {
