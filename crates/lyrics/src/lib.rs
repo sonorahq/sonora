@@ -19,12 +19,13 @@ use music::{Lyrics, LyricsHit, LyricsLine, LyricsQuery, LyricsWord};
 /// The provider that reads a local file's own tags.
 pub const LOCAL: &str = "Local";
 
-/// Plain unsynced lyrics, with a romanization for each line whose script has one. An LRC header
-/// left in the text is dropped.
+/// Plain unsynced lyrics. An LRC header left in the text is dropped. The romanization is added by
+/// [`romanize::Romanizer`] once the sheet is picked to be shown.
 pub fn plain(text: impl Into<String>) -> Lyrics {
-    let text = lrc::untagged(&text.into());
-    let romanized = romanize::plain(&text);
-    Lyrics::Plain { text, romanized }
+    Lyrics::Plain {
+        text: lrc::untagged(&text.into()),
+        romanized: None,
+    }
 }
 
 const CLOSE_ENOUGH: u64 = 3;
@@ -158,10 +159,16 @@ pub fn instrumental(query: &LyricsQuery, hits: &[LyricsHit]) -> bool {
 /// Whether a hit is for the queried track at all: the same title and artist, and a length close
 /// enough when both are known. Ranking and the instrumental check never look at any other hit.
 pub fn matched(query: &LyricsQuery, hit: &LyricsHit) -> bool {
-    if !alike(&hit.title, &query.title) || !artists_alike(&hit.artist, &query.artist) {
+    matches(query, &hit.title, &hit.artist, hit.duration)
+}
+
+/// [`matched`] for a song a source lists before handing over its lyrics, so a source can skip
+/// downloading sheets that would be dropped anyway.
+pub fn matches(query: &LyricsQuery, title: &str, artist: &str, duration: Option<Duration>) -> bool {
+    if !alike(title, &query.title) || !artists_alike(artist, &query.artist) {
         return false;
     }
-    hit.duration.is_none_or(|duration| {
+    duration.is_none_or(|duration| {
         query.duration.is_zero() || duration.as_secs().abs_diff(query.duration.as_secs()) <= WAY_OFF
     })
 }

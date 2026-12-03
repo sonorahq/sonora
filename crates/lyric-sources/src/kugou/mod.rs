@@ -142,6 +142,17 @@ struct Song {
     album: String,
 }
 
+impl Song {
+    /// Whether this is the queried track, judged as the lookup judges the hits built from it.
+    fn is(&self, query: &LyricsQuery) -> bool {
+        lyrics::matches(query, &self.name, &self.singer, self.length())
+    }
+
+    fn length(&self) -> Option<Duration> {
+        (self.duration > 0).then(|| Duration::from_secs(self.duration))
+    }
+}
+
 #[derive(Deserialize)]
 struct CandidateAnswer {
     #[serde(default)]
@@ -172,7 +183,9 @@ impl LyricsProvider for Kugou {
         let songs = shortlist(self.songs(&wanted).await?, query.duration);
 
         let mut tasks = JoinSet::new();
-        for song in songs {
+        // a song the lookup would drop for not being the track is never opened, which saves
+        // its candidate list and up to two sheet downloads
+        for song in songs.into_iter().filter(|song| song.is(query)) {
             let kugou = Self {
                 http: self.http.clone(),
             };
@@ -277,7 +290,7 @@ fn hit(song: &Song, krc: &str, title: &str) -> Option<LyricsHit> {
         title: song.name.clone(),
         artist: song.singer.clone(),
         album: (!song.album.is_empty()).then(|| song.album.clone()),
-        duration: (song.duration > 0).then(|| Duration::from_secs(song.duration)),
+        duration: song.length(),
         writers: Vec::new(),
     })
 }
@@ -342,4 +355,42 @@ fn stamp_of(stamp: &str) -> Option<(Duration, Duration)> {
     let at = parts.next()?.trim().parse().ok()?;
     let length = parts.next()?.trim().parse().ok()?;
     Some((Duration::from_millis(at), Duration::from_millis(length)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn song(name: &str, singer: &str, duration: u64) -> Song {
+        Song {
+            hash: String::new(),
+            duration,
+            name: name.to_owned(),
+            singer: singer.to_owned(),
+            album: String::new(),
+        }
+    }
+
+    #[test]
+    fn only_the_queried_track_is_opened() {
+        let query = LyricsQuery {
+            title: "Jaded".to_owned(),
+            artist: "Spiritbox".to_owned(),
+            duration: Duration::from_secs(263),
+            ..Default::default()
+        };
+        let line = "[0,3000]<0,3000,0>la";
+
+        for (song, kept) in [
+            (song("Jaded", "Spiritbox", 263), true),
+            (song("Jaded (Live)", "Spiritbox", 0), true),
+            (song("Jaded", "Aerosmith", 263), false),
+            (song("Rotoscope", "Spiritbox", 263), false),
+            (song("Jaded", "Spiritbox", 200), false),
+        ] {
+            let built = hit(&song, line, &query.title).expect("the sheet has a line");
+            assert_eq!(song.is(&query), kept, "{}", song.name);
+            assert_eq!(lyrics::matched(&query, &built), kept, "{}", song.name);
+        }
+    }
 }

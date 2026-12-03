@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use lyrics::romanize::Romanizer;
 use music::{LyricsHit, LyricsProvider, LyricsQuery};
 use tokio::task::JoinSet;
 
@@ -18,15 +19,18 @@ pub fn rank_in(priority: &[String], source: &str) -> usize {
 }
 
 /// Ranks `hits` for `query` by the listener's source order and puts each sheet in the shape it
-/// is shown in.
+/// is shown in, romanized in the scripts of `romanizer`. Only the sheets that survive the
+/// ranking are romanized, so a sheet for another song or a duplicate upload costs nothing.
 pub fn ordered(
     query: &LyricsQuery,
     hits: Vec<LyricsHit>,
     priority: &[String],
     worded_first: bool,
+    romanizer: &mut Romanizer,
 ) -> Vec<LyricsHit> {
     let mut ranked = lyrics::rank_with_priority(query, hits, priority, worded_first);
     lyrics::reshape(&mut ranked);
+    romanizer.hits(&mut ranked);
     ranked
 }
 

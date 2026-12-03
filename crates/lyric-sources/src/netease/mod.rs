@@ -79,6 +79,25 @@ struct Song {
     album: Option<Named>,
 }
 
+impl Song {
+    /// Whether this is the queried track, judged as the lookup judges the hit built from it.
+    fn is(&self, query: &LyricsQuery) -> bool {
+        lyrics::matches(query, &self.name, &self.artist(), self.length())
+    }
+
+    fn artist(&self) -> String {
+        self.artists
+            .iter()
+            .filter_map(|artist| artist.name.clone())
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    fn length(&self) -> Option<Duration> {
+        (self.duration > 0).then(|| Duration::from_millis(self.duration))
+    }
+}
+
 #[derive(Deserialize)]
 struct Named {
     name: Option<String>,
@@ -125,7 +144,11 @@ impl LyricsProvider for NetEase {
         let songs = answer.result.map(|result| result.songs).unwrap_or_default();
 
         let mut tasks = JoinSet::new();
-        for song in shortlist(songs, query.duration) {
+        // a song the lookup would drop for not being the track is never asked for its sheet
+        for song in shortlist(songs, query.duration)
+            .into_iter()
+            .filter(|song| song.is(query))
+        {
             let netease = Self {
                 http: self.http.clone(),
             };
@@ -200,14 +223,9 @@ fn hit(song: &Song, sheet: &Sheet) -> Option<LyricsHit> {
         lyrics,
         instrumental: quiet,
         title: song.name.clone(),
-        artist: song
-            .artists
-            .iter()
-            .filter_map(|artist| artist.name.clone())
-            .collect::<Vec<_>>()
-            .join(", "),
+        artist: song.artist(),
         album: song.album.as_ref().and_then(|album| album.name.clone()),
-        duration: (song.duration > 0).then(|| Duration::from_millis(song.duration)),
+        duration: song.length(),
         writers: [&sheet.yrc, &sheet.lrc]
             .into_iter()
             .filter_map(lyric)
@@ -397,5 +415,45 @@ mod tests {
         let picked = shortlist(songs, Duration::from_secs(263));
         let ids: Vec<u64> = picked.iter().map(|song| song.id).collect();
         assert_eq!(ids, vec![2, 3, 5]);
+    }
+
+    #[test]
+    fn only_the_queried_track_is_asked_for_its_sheet() {
+        let query = LyricsQuery {
+            title: "Jaded".to_owned(),
+            artist: "Spiritbox, Megan Thee Stallion".to_owned(),
+            duration: Duration::from_secs(263),
+            ..Default::default()
+        };
+        let song = |name: &str, artists: &[&str], duration: u64| Song {
+            id: 1,
+            name: name.to_owned(),
+            duration,
+            artists: artists
+                .iter()
+                .map(|name| Named {
+                    name: Some((*name).to_owned()),
+                })
+                .collect(),
+            album: None,
+        };
+        let sheet = Sheet {
+            lrc: Some(Verse {
+                lyric: Some("[00:01.00]la".to_owned()),
+            }),
+            yrc: None,
+            pure_music: false,
+        };
+
+        for (song, kept) in [
+            (song("Jaded", &["Spiritbox"], 263_000), true),
+            (song("Jaded", &["Somebody", "Spiritbox"], 0), true),
+            (song("Jaded", &["Aerosmith"], 263_000), false),
+            (song("Jaded", &["Spiritbox"], 120_000), false),
+        ] {
+            let built = hit(&song, &sheet).expect("the sheet has a line");
+            assert_eq!(song.is(&query), kept, "{:?}", song.duration);
+            assert_eq!(lyrics::matched(&query, &built), kept, "{:?}", song.duration);
+        }
     }
 }
