@@ -72,7 +72,7 @@ While YouTube Music is the current service, Sonora looks for Google Cast devices
 
 ## Sonora Sessions
 
-Sonora Sessions lets people listen together. It is the one online service Sonora runs, at sessions.sonorahq.org, and it is used only when the user starts or joins a session. A different server can be set in the settings.
+Sonora Sessions lets people listen together. It runs at sessions.sonorahq.org and is used only when the user starts or joins a session. A different server can be set in the settings.
 
 While in a session, Sonora sends the server and every other member:
 

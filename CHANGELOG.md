@@ -28,7 +28,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On a computer without a graphics card, such as a server you reach over remote desktop, scrolling and animations run about 30% smoother.
 - On a computer without a graphics card, scrolling with blur turned on runs another 17% smoother and takes about a fifth less CPU.
 - With Apple Music, Home shows every shelf Apple made for you instead of the first twelve, your Replay playlists and moods among them.
-- The Discord status shows covers from local files and your own server again, uploaded to Sonora's own cover server. Cover server in the Discord settings takes the address of one you run yourself.
+- The Discord status shows covers from local files and your own server again, uploaded to Sonora's own cover server. Turn off "Use the official cover server" in the Discord settings to upload to one you run yourself.
 - With Soloist, Sonora's own queue decides what plays next, so skips, shuffle, repeat and queue edits behave the same as without it, and other Spotify apps show that queue and can change it.
 - With Soloist, Spotify songs offer no download, since Soloist cannot keep them.
 - With Soloist on Linux, pause and resume stop and start the song at once instead of fading.

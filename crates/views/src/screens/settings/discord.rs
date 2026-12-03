@@ -9,27 +9,49 @@ use super::{Group, SettingsView, Slot};
 
 impl SettingsView {
     /// The Discord page: the status drawn as Discord shows it, changed by clicking its parts,
-    /// then the choices the card cannot show as chips under it, and the cover server while
-    /// covers are uploaded. The switch that turns the status on stands at the page's title.
-    /// While the status is off the card stays, dimmed, and the rest leaves, since it shapes a
-    /// status nobody sees.
+    /// then the choices the card cannot show as chips under it, and while covers are uploaded,
+    /// which cover server takes them. The switch that turns the status on stands at the page's
+    /// title. While the status is off the card stays, dimmed, and the rest leaves, since it
+    /// shapes a status nobody sees. The address row stands only while the official server is off.
     pub(super) fn discord_groups(&self, cx: &App) -> Vec<Group> {
         let settings = self.settings.read(cx);
         let on = settings.discord_presence();
         let upload = on && settings.discord_upload_covers();
+        let own = upload && !settings.discord_cover_official();
         vec![
             Group::untitled()
                 .rows([Slot::Discord])
                 .rows(on.then_some(Slot::DiscordOptions))
-                .rows(upload.then_some(Slot::DiscordCoverServer)),
+                .rows(upload.then_some(Slot::DiscordCoverOfficial))
+                .rows(own.then_some(Slot::DiscordCoverServer)),
         ]
     }
 
-    /// The address of the cover server covers are uploaded to, kept as it is typed. An empty
-    /// field means the official one.
+    pub(super) fn discord_cover_official_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.settings.read(cx).discord_cover_official();
+        self.row(
+            t!("settings-discord-cover-official"),
+            Switch::new("discord-cover-official", on)
+                .name(t!("settings-discord-cover-official"))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.settings.update(cx, |settings, cx| {
+                        settings.set_discord_cover_official(!on, cx)
+                    });
+                    // turning the official server off is asking for an address, so the field
+                    // that takes it gets the keys
+                    if on {
+                        this.cover_server
+                            .update(cx, |input, cx| input.focus(window, cx));
+                    }
+                }))
+                .into_any_element(),
+        )
+    }
+
+    /// The address of the listener's own cover server, kept as it is typed.
     pub(super) fn discord_cover_server_row(&self, cx: &App) -> AnyElement {
         self.row(
-            t!("settings-discord-cover-server"),
+            t!("common-server-address"),
             Form::new("settings-discord-cover-server-form")
                 .w(Picker::WIDE)
                 .field(Field::new(&self.cover_server, cx))

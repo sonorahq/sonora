@@ -155,7 +155,8 @@ enum Slot {
     Discord,
     /// The status's choices the card cannot show, as chips under it.
     DiscordOptions,
-    /// The cover server uploads go to instead of the official one.
+    DiscordCoverOfficial,
+    /// The listener's own cover server, used while the official one is off.
     DiscordCoverServer,
     /// Every scrobbling service, as cards.
     Scrobbles,
@@ -316,7 +317,7 @@ pub struct SettingsView {
     connect_name: Entity<Input>,
     /// The address of the listener's own Sonora Sessions server.
     sessions_server: Entity<Input>,
-    /// The address of the cover server the Discord status uploads to, empty for the official one.
+    /// The address of the listener's own cover server for the Discord status.
     cover_server: Entity<Input>,
     /// The service whose link dialog is open, by slug.
     scrobble_prompt: Option<&'static str>,
@@ -1334,10 +1335,11 @@ impl SettingsView {
                 .join(" ")
                 .into(),
             ),
-            Slot::DiscordCoverServer => (
-                t!("settings-discord-cover-server"),
-                t!("settings-discord-cover-server-detail"),
+            Slot::DiscordCoverOfficial => (
+                t!("settings-discord-cover-official"),
+                SharedString::default(),
             ),
+            Slot::DiscordCoverServer => (t!("common-server-address"), SharedString::default()),
             Slot::Scrobbles => self.scrobbles_meta(cx),
             Slot::ScrobbleProvider => self.scrobble_provider_meta(cx)?,
             Slot::Keybind(index) => self.keybind_meta(index, cx)?,
@@ -1449,6 +1451,7 @@ impl SettingsView {
             Slot::SessionsServer => self.sessions_server_row(cx),
             Slot::Discord => self.discord_card(window, cx),
             Slot::DiscordOptions => self.discord_options(cx),
+            Slot::DiscordCoverOfficial => self.discord_cover_official_row(cx),
             Slot::DiscordCoverServer => self.discord_cover_server_row(cx),
             Slot::Scrobbles => div().into_any_element(),
             Slot::ScrobbleProvider => self.scrobble_provider_row(cx),

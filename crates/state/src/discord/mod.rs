@@ -132,7 +132,7 @@ struct Discord {
     found: HashMap<ArtworkQuery, Option<String>>,
     /// The query whose search failed last, which counts as a miss until another search starts.
     failed: Option<ArtworkQuery>,
-    /// Covers uploaded from the provider's own art, by album, with when they went up.
+    /// Covers uploaded from the provider's own art, by server and album, with when they went up.
     uploaded: HashMap<String, (String, Instant)>,
     /// The album whose upload failed last, which falls back to the search until another upload
     /// starts.
@@ -161,7 +161,7 @@ enum Wanted {
 struct Upload {
     key: String,
     source: String,
-    /// The cover server as typed in the settings, empty for the official one.
+    /// The listener's own cover server as typed in the settings, empty for the official one.
     server: String,
 }
 
@@ -437,7 +437,14 @@ impl Discord {
                     .iter()
                     .any(|scheme| source.starts_with(scheme))
             })?;
-        let key = track.album_id.clone().unwrap_or_else(|| source.clone());
+        let settings = self.settings.read(cx);
+        let server = match settings.discord_cover_official() {
+            true => String::new(),
+            false => settings.discord_cover_server().to_owned(),
+        };
+        // an upload belongs to the server that took it, so another server uploads afresh
+        let album = track.album_id.as_deref().unwrap_or(&source);
+        let key = format!("{server}\n{album}");
         if let Some((url, at)) = self.uploaded.get(&key)
             && at.elapsed() < UPLOAD_FRESH
         {
@@ -446,7 +453,6 @@ impl Discord {
         if self.upload_failed.as_ref() == Some(&key) {
             return None;
         }
-        let server = self.settings.read(cx).discord_cover_server().to_owned();
         self.wanted = Some(Wanted::Upload(Upload {
             key,
             source,
