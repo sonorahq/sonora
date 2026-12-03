@@ -27,7 +27,7 @@ use crate::shared::menus::{album_menu, playlist_menu};
 use crate::shared::trouble;
 
 use crate::chrome::tools::{self, Sliders};
-use crate::chrome::{Chrome, Searchable, Toolbar, Tooled};
+use crate::chrome::{Chrome, Searchable, Tool, Toolbar, Tooled};
 use crate::shared::album_grid::CardGrid;
 use crate::shared::blend::Joined;
 use crate::shared::cards;
@@ -1004,7 +1004,7 @@ impl Tooled for DetailView {
         self.toolbar.clone()
     }
 
-    fn tools(&self, cx: &App) -> Vec<AnyElement> {
+    fn tools(&self, cx: &App) -> Vec<Tool> {
         let sifted = self.me.clone();
         let sorted = self.me.clone();
 

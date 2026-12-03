@@ -8,7 +8,7 @@ use i18n::t;
 use state::{AppSettings, GenreDetails, Playback, Sonora};
 use ui::{ActiveTheme as _, Mode, Popovers, Scrollbar, Scroller, Skeleton, Text, vacant};
 
-use crate::chrome::{Chrome, Toolbar, Tooled, tools};
+use crate::chrome::{Chrome, Tool, Toolbar, Tooled, tools};
 use crate::shared::cells;
 use crate::shared::shelves::{self, Shelves};
 use crate::shared::trouble;
@@ -81,15 +81,16 @@ impl Tooled for GenreView {
         self.toolbar.clone()
     }
 
-    fn tools(&self, cx: &App) -> Vec<AnyElement> {
+    fn tools(&self, cx: &App) -> Vec<Tool> {
         let viewed = self.me.clone();
 
-        if category_directory(&self.detail.read(cx).sections()).is_some() {
-            return Vec::new();
-        }
-        vec![tools::views(&self.popovers, self.mode, move |mode, cx| {
-            viewed.update(cx, |view, cx| view.set_mode(mode, cx)).ok();
-        })]
+        let directory = category_directory(&self.detail.read(cx).sections()).is_some();
+        vec![
+            tools::views(&self.popovers, self.mode, move |mode, cx| {
+                viewed.update(cx, |view, cx| view.set_mode(mode, cx)).ok();
+            })
+            .shown(!directory),
+        ]
     }
 }
 
