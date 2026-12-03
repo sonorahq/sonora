@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::fs::{self, FileTimes, OpenOptions};
 use std::future::Future;
 use std::io::{Read as _, Write as _};
@@ -100,15 +101,15 @@ impl HttpClient for Client {
 
             let (status, bytes) = match cacheable {
                 true => {
-                    let uri = parts.uri.to_string();
+                    let key = flight_key(&parts);
                     let flight = {
                         let mut waiting = lock(&flights);
-                        match waiting.get(&uri) {
+                        match waiting.get(&key) {
                             Some(flight) => flight.clone(),
                             None => {
                                 let landing = Landing {
                                     flights: flights.clone(),
-                                    uri: uri.clone(),
+                                    key: key.clone(),
                                 };
                                 let task =
                                     handle.spawn(cached(client, parts, body, cache, landing));
@@ -120,7 +121,7 @@ impl HttpClient for Client {
                                 }
                                 .boxed()
                                 .shared();
-                                waiting.insert(uri, flight.clone());
+                                waiting.insert(key, flight.clone());
                                 flight
                             }
                         }
@@ -144,16 +145,16 @@ impl HttpClient for Client {
 }
 
 /// Takes a finished GET out of the flights once its image is on disk, or as soon as it fails or
-/// is dropped, so the next request for the url reads the disk cache or tries again. Until then a
-/// request for the url shares the bytes this one already holds.
+/// is dropped, so the next request for the url reads the disk cache or tries again. Until then an
+/// identical request shares the bytes this one already holds.
 struct Landing {
     flights: Flights,
-    uri: String,
+    key: String,
 }
 
 impl Drop for Landing {
     fn drop(&mut self) {
-        lock(&self.flights).remove(&self.uri);
+        lock(&self.flights).remove(&self.key);
     }
 }
 
@@ -166,7 +167,7 @@ async fn cached(
     cache: Option<Arc<DiskCache>>,
     landing: Landing,
 ) -> Result<(StatusCode, Bytes)> {
-    let uri = landing.uri.clone();
+    let uri = parts.uri.to_string();
     if let Some(cache) = cache.clone() {
         let read = uri.clone();
         let stored = tokio::task::spawn_blocking(move || cache.get(&read))
@@ -248,6 +249,9 @@ struct DiskCache {
 struct Ledger {
     bytes: Option<u64>,
     swept: Instant,
+    /// What writes have added since the sweep under way began counting the folder, which its
+    /// count may have missed. `None` while no sweep is counting.
+    landed: Option<u64>,
 }
 
 impl DiskCache {
@@ -261,6 +265,7 @@ impl DiskCache {
             ledger: Mutex::new(Ledger {
                 bytes: None,
                 swept: Instant::now(),
+                landed: None,
             }),
             sweeping: Mutex::new(()),
         })
@@ -318,6 +323,9 @@ impl DiskCache {
                     .saturating_sub(previous)
                     .saturating_add(bytes.len() as u64)
             });
+            if let Some(landed) = &mut ledger.landed {
+                *landed = landed.saturating_add(bytes.len() as u64);
+            }
             ledger.bytes.is_none_or(|total| total > self.max_bytes)
                 || ledger.swept.elapsed() >= CACHE_SWEEP
         };
@@ -328,13 +336,23 @@ impl DiskCache {
 
     /// Drops every expired image and, once the cache holds more than `max_bytes`, the least
     /// recently used ones down to `low_bytes`, then counts what is left. A sweep already under
-    /// way makes this one return at once.
-    fn sweep(&self) -> Option<()> {
+    /// way makes this one return at once. Writes that land meanwhile are added on top of the
+    /// count, since it may have passed their files: the total can then overstate the folder by
+    /// what they wrote, which only brings the next sweep sooner, but never understate it.
+    fn sweep(&self) {
         let _sweeping = match self.sweeping.try_lock() {
             Ok(guard) => guard,
             Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
-            Err(TryLockError::WouldBlock) => return Some(()),
+            Err(TryLockError::WouldBlock) => return,
         };
+        lock(&self.ledger).landed = Some(0);
+        let kept = self.scan();
+        self.settle(kept);
+    }
+
+    /// Expires and evicts as [`Self::sweep`] says, and returns the bytes left on disk, or
+    /// `None` when the folder cannot be read.
+    fn scan(&self) -> Option<u64> {
         let now = SystemTime::now();
         let mut entries = Vec::new();
         for item in fs::read_dir(&self.root).ok()?.flatten() {
@@ -365,10 +383,18 @@ impl DiskCache {
                 }
             }
         }
+        Some(bytes)
+    }
+
+    /// Ends a sweep's count: the total becomes the bytes it `kept` plus what landed while it
+    /// counted. A sweep that could not read the folder leaves the total as it was.
+    fn settle(&self, kept: Option<u64>) {
         let mut ledger = lock(&self.ledger);
-        ledger.bytes = Some(bytes);
-        ledger.swept = Instant::now();
-        Some(())
+        let landed = ledger.landed.take().unwrap_or(0);
+        if let Some(kept) = kept {
+            ledger.bytes = Some(kept.saturating_add(landed));
+            ledger.swept = Instant::now();
+        }
     }
 
     fn path(&self, url: &str) -> PathBuf {
@@ -396,6 +422,17 @@ fn touch(path: &Path) {
         file.set_times(FileTimes::new().set_accessed(now).set_modified(now))
             .ok();
     }
+}
+
+/// What two cacheable GETs must have in common to share one flight: the url and every header,
+/// so a request that asks for another representation, through `Accept` or anything else, sends
+/// its own.
+fn flight_key(parts: &Parts) -> String {
+    let mut key = parts.uri.to_string();
+    for (name, value) in &parts.headers {
+        write!(key, "\n{name}: {}", value.as_bytes().escape_ascii()).ok();
+    }
+    key
 }
 
 fn key(url: &str) -> String {
@@ -428,6 +465,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use futures::AsyncReadExt as _;
+    use gpui::http_client::http::header::ACCEPT;
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     use tokio::net::TcpListener;
 
@@ -554,6 +592,26 @@ mod tests {
     }
 
     #[test]
+    fn counts_a_write_that_lands_after_a_sweep_counted_the_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let cache =
+            DiskCache::new(root.path().to_path_buf(), 64, Duration::from_secs(600)).unwrap();
+        cache.put("kept", b"image");
+
+        // The steps of one sweep, with a write landing after its count and before its total.
+        lock(&cache.ledger).landed = Some(0);
+        let kept = cache.scan();
+        cache.put("written", b"other");
+        cache.settle(kept);
+
+        assert_eq!(kept, Some(5));
+        assert_eq!(lock(&cache.ledger).bytes, Some(10));
+        assert_eq!(lock(&cache.ledger).landed, None);
+        cache.sweep();
+        assert_eq!(lock(&cache.ledger).bytes, Some(10));
+    }
+
+    #[test]
     fn serves_many_readers_and_writers_at_once() {
         let root = tempfile::tempdir().unwrap();
         let cache = Arc::new(
@@ -656,5 +714,34 @@ mod tests {
         });
         assert_eq!(again, StatusCode::OK);
         assert_eq!(served.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn sends_its_own_request_for_another_representation() {
+        rustls::crypto::ring::default_provider()
+            .install_default()
+            .ok();
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let served = Arc::new(AtomicUsize::new(0));
+        let url = runtime.block_on(slow_image_server(served.clone()));
+        let client = Arc::new(Client::with_cache(runtime.handle().clone(), None));
+
+        runtime.block_on(async {
+            let requests = ["image/png", "application/json", "image/png"].map(|accept| {
+                let request = Request::get(url.clone())
+                    .header(ACCEPT, accept)
+                    .body(AsyncBody::empty())
+                    .unwrap();
+                client.send(request)
+            });
+            for response in futures::future::join_all(requests).await {
+                assert_eq!(response.unwrap().status(), StatusCode::OK);
+            }
+        });
+
+        assert_eq!(served.load(Ordering::SeqCst), 2);
     }
 }
