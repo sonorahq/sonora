@@ -198,3 +198,21 @@ tags-composer = Komponist
 tags-publisher = Label
 tags-isrc = ISRC
 tags-comment = Kommentar
+
+# New releases
+releases-eyebrow = Von Künstlern, denen du folgst
+releases-checking = Prüfe { $done } von { $total } Künstlern
+releases-filters = Veröffentlichungsarten
+releases-filter-albums = Alben
+releases-filter-singles = Singles und EPs
+releases-filter-compilations = Kompilationen
+releases-filter-appears-on = Enthalten auf
+releases-empty = Keine Veröffentlichungen deiner Künstler in diesem Zeitraum.
+releases-no-artists = Folge Künstlern, um ihre Neuerscheinungen hier zu sehen.
+releases-filtered = Keine Veröffentlichungen dieser Arten.
+releases-not-loaded = Die Neuerscheinungen konnten nicht geladen werden.
+releases-load-more = Mehr laden
+releases-unsupported = Dieser Dienst unterstützt Neuerscheinungen noch nicht.
+releases-guest = Neuerscheinungen gibt es im Gastmodus nicht. Ohne angemeldetes Konto sieht Sonora nicht, welchen Künstlern du folgst.
+releases-offline = Verbinde dich wieder, um die Neuerscheinungen fertig zu laden.
+releases-incomplete = Die Veröffentlichungen einiger Künstler konnten nicht geladen werden.
