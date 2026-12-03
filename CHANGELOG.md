@@ -59,6 +59,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Songs played from YouTube Music show up in your YouTube Music history and count towards your Recap.
 - YouTube Music goes through a SOCKS proxy set in `ALL_PROXY`, `HTTPS_PROXY` or `HTTP_PROXY` too, instead of failing to load.
 - An internet radio station plays for as long as you listen, where it used to stop after a few hours.
+- A song paused in its last seconds with nothing queued after it plays on when you resume it, instead of staying stuck.
 
 ## [0.51.1] - 2026-12-01
 

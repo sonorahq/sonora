@@ -1442,7 +1442,9 @@ fn audio_loop<F: Fetch>(
                     paced.pause();
                 }
                 Job::Resume => {
-                    playing = current.is_some();
+                    // A track whose decoder is done still has its end queued, which a pause in
+                    // its last seconds holds, so it plays on until the join is heard.
+                    playing = current.is_some() || joining.is_some();
                     if playing && paced.play().is_err() {
                         return;
                     }
