@@ -3,8 +3,9 @@
 //! status the way `state::discord` would send it for a track from listening history. It is also
 //! where those settings change: the status name opens a menu of names, and the provider badge
 //! and the buttons turn on and off where they stand, drawn as dashed outlines with a plus while
-//! off, and a button that is on carries a cross. Screen readers hear it as a named group of its
-//! text lines, the name's picker and a toggle button for the badge and for each button.
+//! off, and a button that is on carries a cross while it can be changed. Screen readers hear it
+//! as a named group of its text lines, the name's picker and, while the card can be changed, a
+//! toggle button for the badge and for each button.
 
 use std::cell::Cell;
 use std::time::{Duration, Instant};
