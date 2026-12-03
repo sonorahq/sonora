@@ -632,10 +632,12 @@ impl Desk {
 
     /// Takes the song Soloist already plays as `want`, without starting it again.
     fn keep(&mut self, mut want: Want, duration: Option<Duration>) {
-        // the queue Soloist reported belongs to the song before, so it is read again
+        // the queue Soloist reported belongs to the song before, so it is read again, and the
+        // answer to a reorder made for that song no longer counts
         self.queue = None;
         self.suspect = None;
         self.requeued = None;
+        self.requeue_serial += 1;
         let asked = want.at;
         let heard = self.heard_at().unwrap_or(asked);
         want.at = heard;

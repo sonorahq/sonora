@@ -390,14 +390,16 @@ impl Remote {
         );
         let within = self.within.lock().unwrap().take();
         let lineup = self.lineup.lock().unwrap().clone();
-        self.send(Order::Load {
-            id: track_id.clone(),
-            at,
-            playing,
-            within,
-            lineup,
-        });
-        Ok(())
+        // a load no thread takes would stay loading for good, so it fails instead
+        self.orders
+            .send(Order::Load {
+                id: track_id.clone(),
+                at,
+                playing,
+                within,
+                lineup,
+            })
+            .map_err(|_| anyhow!("soloist has stopped"))
     }
 }
 
