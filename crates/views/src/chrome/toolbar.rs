@@ -208,7 +208,16 @@ impl Render for Toolbar {
             })
             .collect::<Vec<_>>();
         let field = self.apply.is_some().then(|| {
-            let field = div().flex().w(WIDEST).min_w_0().child(self.input.clone());
+            let field = div()
+                .flex()
+                .relative()
+                .w(WIDEST)
+                .min_w_0()
+                .child(self.input.clone())
+                // A closing field takes no click, which would hand it focus as it goes.
+                .when(!self.open, |this| {
+                    this.child(div().absolute().inset_0().occlude())
+                });
             self.slots
                 .sized(FIELD, self.open, WIDEST, field, window, cx)
         });
