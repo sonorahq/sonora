@@ -12,6 +12,10 @@ use storage::Database;
 
 use crate::{Io, Outcome, Session, SessionEvent, Sonora, Toast, Toasts, join, settled};
 
+/// The logos kept under one account's keys, found by a range over the primary key.
+const SCOPED_COVERS: &str =
+    "SELECT station, cover FROM radio_station_covers WHERE station >= ?1 AND station < ?2";
+
 /// Who keeps a station: Sonora itself, in its own database, or the server of the account in use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Keeper {
@@ -215,7 +219,10 @@ impl RadioStations {
                     let changed = join(io.spawn(async move {
                         client.edit_radio_station(&id, &draft).await?;
                         let key = cover_key(&scope, &id);
-                        keep_cover(&open(&database)?, &key, draft.cover.as_deref())
+                        blocking(move || {
+                            keep_cover(&open(&database)?, &key, draft.cover.as_deref())
+                        })
+                        .await
                     }))
                     .await;
                     this.update(cx, |this, cx| {
@@ -255,7 +262,8 @@ impl RadioStations {
                 cx.spawn(async move |this, cx| {
                     let removed = join(io.spawn(async move {
                         client.remove_radio_station(&id).await?;
-                        keep_cover(&open(&database)?, &cover_key(&scope, &id), None)
+                        let key = cover_key(&scope, &id);
+                        blocking(move || keep_cover(&open(&database)?, &key, None)).await
                     }))
                     .await;
                     this.update(cx, |this, cx| {
@@ -358,11 +366,7 @@ impl RadioStations {
                     .collect();
                 self.own.extend(added.iter().cloned());
                 self.relist(cx);
-                self.write(cx, move |connection| {
-                    added
-                        .iter()
-                        .try_for_each(|station| save(connection, station))
-                });
+                self.write(cx, move |connection| save_all(connection, &added));
             }
             Some((client, scope)) => {
                 let known: Vec<String> = self.server.iter().map(|kept| kept.id.clone()).collect();
@@ -374,17 +378,32 @@ impl RadioStations {
                             client.add_radio_station(draft).await?;
                         }
                         let listed = client.radio_stations().await?;
-                        let connection = open(&database)?;
-                        for station in listed.iter().filter(|kept| !known.contains(&kept.id)) {
-                            let cover = drafts
-                                .iter()
-                                .find(|draft| draft.address == station.address)
-                                .and_then(|draft| draft.cover.as_deref());
-                            if cover.is_some() {
-                                keep_cover(&connection, &cover_key(&scope, &station.id), cover)?;
-                            }
+                        let covers: Vec<(String, String)> = listed
+                            .iter()
+                            .filter(|kept| !known.contains(&kept.id))
+                            .filter_map(|station| {
+                                let cover = drafts
+                                    .iter()
+                                    .find(|draft| draft.address == station.address)?
+                                    .cover
+                                    .clone()?;
+                                Some((cover_key(&scope, &station.id), cover))
+                            })
+                            .collect();
+                        if covers.is_empty() {
+                            return anyhow::Ok(());
                         }
-                        anyhow::Ok(())
+                        blocking(move || {
+                            let connection = open(&database)?;
+                            let transaction = connection.unchecked_transaction()?;
+                            for (key, cover) in &covers {
+                                keep_cover(&transaction, key, Some(cover))?;
+                            }
+                            transaction
+                                .commit()
+                                .context("cannot keep the station logos")
+                        })
+                        .await
                     }))
                     .await;
                     this.update(cx, |this, cx| {
@@ -469,10 +488,7 @@ impl RadioStations {
                 match settled(loaded, cx) {
                     Ok(mut stations) => {
                         for station in &mut stations {
-                            station.cover = covers
-                                .iter()
-                                .find(|(id, _)| *id == station.id)
-                                .map(|(_, cover)| cover.clone());
+                            station.cover = covers.get(&station.id).cloned();
                         }
                         this.server = stations;
                     }
@@ -599,6 +615,17 @@ fn save_order(connection: &Connection, order: &[(String, i64)]) -> Result<()> {
         .context("cannot keep the order of the radio stations")
 }
 
+/// Writes every station of `stations` in one transaction, so an import lands whole or not at all.
+fn save_all(connection: &Connection, stations: &[RadioStation]) -> Result<()> {
+    let transaction = connection.unchecked_transaction()?;
+    for station in stations {
+        save(&transaction, station)?;
+    }
+    transaction
+        .commit()
+        .context("cannot save the radio stations")
+}
+
 /// Writes `station`, keeping the time it was first added.
 fn save(connection: &Connection, station: &RadioStation) -> Result<()> {
     connection
@@ -648,14 +675,14 @@ fn keep_cover(connection: &Connection, key: &str, cover: Option<&str>) -> Result
 }
 
 /// The logos kept for the stations of the account `scope`, by station id.
-fn covers(database: &Database, scope: &str) -> Result<Vec<(String, String)>> {
+fn covers(database: &Database, scope: &str) -> Result<HashMap<String, String>> {
     let connection = open(database)?;
-    let prefix = format!("{scope}:");
-    let mut statement = connection.prepare(
-        "SELECT station, cover FROM radio_station_covers WHERE substr(station, 1, ?2) = ?1",
-    )?;
+    let prefix = cover_key(scope, "");
+    // every key of the scope sorts from `scope:` up to just before `scope;`
+    let past = format!("{scope};");
+    let mut statement = connection.prepare(SCOPED_COVERS)?;
     let covers = statement
-        .query_map(params![prefix, prefix.len() as i64], |row| {
+        .query_map(params![prefix, past], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })?
         .filter_map(|row| {
@@ -664,6 +691,15 @@ fn covers(database: &Database, scope: &str) -> Result<Vec<(String, String)>> {
         })
         .collect();
     Ok(covers)
+}
+
+/// Runs a database call off the async workers.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .context("the radio station task failed")?
 }
 
 /// The time in seconds since the Unix epoch, which orders stations by when they were added.
@@ -676,4 +712,80 @@ fn now() -> i64 {
 /// What the logo of the server's station `id` is kept under, for the account `scope`.
 fn cover_key(scope: &str, id: &str) -> String {
     format!("{scope}:{id}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn station(id: &str, name: &str) -> RadioStation {
+        RadioStation {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            address: format!("https://radio.example/{id}"),
+            homepage: None,
+            cover: None,
+        }
+    }
+
+    #[test]
+    fn an_import_is_saved_whole_or_not_at_all() {
+        let dir = tempfile::tempdir().unwrap();
+        let database = Database::at(dir.path().join("state.sqlite"));
+        let connection = open(&database).unwrap();
+        save_all(&connection, &[station("a", "One"), station("b", "Two")]).unwrap();
+        assert_eq!(read(&database).unwrap().len(), 2);
+
+        connection
+            .execute_batch(
+                "CREATE TRIGGER refuse BEFORE INSERT ON radio_stations WHEN NEW.name = 'Bad'
+                 BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+            )
+            .unwrap();
+        let failed = save_all(&connection, &[station("c", "Three"), station("d", "Bad")]);
+        assert!(failed.is_err());
+        let ids: Vec<String> = read(&database)
+            .unwrap()
+            .into_iter()
+            .map(|station| station.id)
+            .collect();
+        assert_eq!(ids, ["a", "b"]);
+    }
+
+    #[test]
+    fn an_accounts_logos_are_found_through_the_key_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let database = Database::at(dir.path().join("state.sqlite"));
+        let connection = open(&database).unwrap();
+        for (key, cover) in [
+            ("navidrome:1", "one.png"),
+            ("navidrome:2", "two.png"),
+            ("navidrome2:3", "other.png"),
+            ("navidrom:4", "near.png"),
+        ] {
+            keep_cover(&connection, key, Some(cover)).unwrap();
+        }
+
+        let found = covers(&database, "navidrome").unwrap();
+        assert_eq!(
+            found,
+            HashMap::from([
+                ("1".to_owned(), "one.png".to_owned()),
+                ("2".to_owned(), "two.png".to_owned()),
+            ])
+        );
+
+        let plan: Vec<String> = connection
+            .prepare(&format!("EXPLAIN QUERY PLAN {SCOPED_COVERS}"))
+            .unwrap()
+            .query_map(params!["navidrome:", "navidrome;"], |row| row.get(3))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let plan = plan.join("\n");
+        assert!(
+            plan.contains("SEARCH radio_station_covers USING INDEX"),
+            "{plan}"
+        );
+    }
 }

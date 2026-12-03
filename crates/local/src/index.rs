@@ -238,15 +238,10 @@ impl Index {
         let connection = self.cache.open()?;
         let mut remembered = Remembered::default();
 
-        // Old rows lack the fields only a fresh tag probe can supply. Retain their paths.
+        // Each row is parsed once, in `parse`, which also turns away the old rows that lack the
+        // fields only a fresh tag probe can supply. Their paths are kept.
         let mut files = connection
-            .prepare(
-                "SELECT path, parent, mtime, size,
-                    CASE WHEN json_valid(track) THEN
-                        CASE WHEN json_type(track, '$.track.moods') = 'array' THEN track END
-                    END
-                 FROM local_files",
-            )
+            .prepare("SELECT path, parent, mtime, size, track FROM local_files")
             .context("cannot read the file index")?;
         let rows = files
             .query_map([], |row| {
@@ -469,22 +464,25 @@ fn write_folders(connection: &Connection, folders: &[(PathBuf, Seen)]) -> Result
 /// parses keeps its path with no tags, so its folder still lists it and the file is read again.
 type Parsed = (String, String, i64, i64, Option<Tagged>);
 
-fn parse(rows: Vec<(String, String, i64, i64, Option<String>)>) -> Vec<Parsed> {
+fn parse(mut rows: Vec<(String, String, i64, i64, Option<String>)>) -> Vec<Parsed> {
     let threads = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
     let chunk = rows.len().div_ceil(threads).max(1);
 
     std::thread::scope(|scope| {
         let mut workers = Vec::new();
-        for chunk in rows.chunks(chunk) {
+        for chunk in rows.chunks_mut(chunk) {
             workers.push(scope.spawn(|| {
                 chunk
-                    .iter()
+                    .iter_mut()
                     .map(|(path, parent, mtime, size, track)| {
-                        let tagged = track
-                            .as_deref()
-                            .and_then(|track| serde_json::from_str::<Tagged>(track).ok())
-                            .map(Tagged::restored);
-                        (path.clone(), parent.clone(), *mtime, *size, tagged)
+                        let tagged = track.as_deref().and_then(tagged).map(Tagged::restored);
+                        (
+                            std::mem::take(path),
+                            std::mem::take(parent),
+                            *mtime,
+                            *size,
+                            tagged,
+                        )
                     })
                     .collect::<Vec<_>>()
             }));
@@ -496,6 +494,16 @@ fn parse(rows: Vec<(String, String, i64, i64, Option<String>)>) -> Vec<Parsed> {
             .flatten()
             .collect()
     })
+}
+
+/// A stored row as tags, or `None` when it does not parse or comes from before tracks carried
+/// moods. Every row this build writes holds `"moods":[`, since serde writes json without
+/// spaces and a quote inside a string is escaped, so only the key itself can spell it.
+fn tagged(track: &str) -> Option<Tagged> {
+    if !track.contains("\"moods\":[") {
+        return None;
+    }
+    serde_json::from_str(track).ok()
 }
 
 fn parent(path: &Path) -> &Path {

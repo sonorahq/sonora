@@ -1,8 +1,8 @@
 //! Playback for files on disk: what [`engine`] needs that is local's own.
 //!
-//! A track id names a file, so a load only reads its header for the length and its tags for the
-//! ReplayGain, and a decoder opens over the file itself. The threads, the queue, the preload, the
-//! gapless join and the loudness gain are the engine's.
+//! A track id names a file, so a load opens a decoder over it for the length and reads its tags
+//! for the ReplayGain, and the first open plays from that decoder. The threads, the queue, the
+//! preload, the gapless join and the loudness gain are the engine's.
 //!
 //! Internet radio stations play through this engine too, whatever the provider, since they
 //! belong to no account. A station id carries the address of its stream, which
@@ -11,7 +11,7 @@
 use std::fs::File;
 use std::io::{self, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail};
@@ -33,7 +33,13 @@ pub struct Loaded {
     loudness: Option<Loudness>,
     encoding: Option<Encoding>,
     tuned: Option<Tuned>,
+    /// The decoder the load built to learn the length, which the first open takes, so starting
+    /// the track opens and probes nothing on the audio thread. Later opens build their own.
+    decoder: Arc<Mutex<Option<Decoder>>>,
 }
+
+/// A decoder over a local file.
+type Decoder = rodio::Decoder<'static, Media>;
 
 /// Starts the engine that plays files and radio stations, which needs no sign-in.
 pub fn factory() -> Arc<dyn PlaybackFactory> {
@@ -63,18 +69,20 @@ impl Fetch for Local {
                     loudness: None,
                     encoding: None,
                     tuned: Some(tuned),
+                    decoder: Arc::default(),
                 });
             }
             TrackId::Provider(_) => bail!("the local engine plays only files and stations"),
         };
         tokio::task::spawn_blocking(move || {
-            let length = decode(&path)?.total_duration();
+            let decoder = decode(&path)?;
             let tagged = tags::tagged(&path);
             Ok(Loaded {
-                length,
+                length: decoder.total_duration(),
                 loudness: tagged.as_ref().and_then(tags::loudness),
                 encoding: tagged.as_ref().and_then(tags::encoding),
                 tuned: None,
+                decoder: Arc::new(Mutex::new(Some(decoder))),
             })
         })
         .await
@@ -107,7 +115,12 @@ impl Fetch for Local {
                 .ok();
         }
         let path = id.local()?;
-        let mut decoder = match decode(path) {
+        let loaded = loaded
+            .decoder
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        let mut decoder = match loaded.map_or_else(|| decode(path), Ok) {
             Ok(decoder) => decoder,
             Err(error) => {
                 log::warn!("playback: cannot decode the local track {id}: {error:#}");
@@ -147,17 +160,17 @@ impl Seek for Audio {
     }
 }
 
-/// Opens a local file and builds its decoder.
-fn decode(path: &Path) -> Result<rodio::Decoder<'static, Media>> {
+/// Opens a local file and builds its decoder, reading the tag in front of the audio and the
+/// first frame through the same open file.
+fn decode(path: &Path) -> Result<Decoder> {
     let mut file =
         std::fs::File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
     let length = file.metadata().ok().map(|meta| meta.len());
 
-    let skip = wire::id3v2_end(path);
-    if skip > 0 {
-        let _ = file.seek(SeekFrom::Start(skip));
-    }
-    let gapless = !wire::has_lying_xing_frame_count(path, skip);
+    let skip = wire::id3v2_end_in(&mut file, path);
+    let gapless = !wire::has_lying_xing_frame_count(&mut file, skip);
+    file.seek(SeekFrom::Start(skip))
+        .with_context(|| format!("cannot read {}", path.display()))?;
     let reader = BufReader::new(Audio { file, skip });
 
     let mut builder = rodio::Decoder::builder()

@@ -1,8 +1,8 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 
 use anyhow::{Context as _, Result, bail};
 use futures::AsyncReadExt as _;
@@ -22,6 +22,19 @@ const COLUMNS: u32 = 2;
 /// all of them at once, and each decode briefly holds a full-size cover. Fetches wait outside
 /// it, so one stalled download does not hold up every other playlist.
 static BUILDS: Semaphore = Semaphore::const_new(1);
+
+/// The names of the mosaics in the cache folder, listed once and kept up to date as mosaics are
+/// written and dropped, so a list asking for every playlist's mosaic on each change touches no
+/// disk on the main thread after the first time.
+static ON_DISK: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| {
+    let names = fs::read_dir(folder())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .collect();
+    Mutex::new(names)
+});
 
 /// In-flight mosaic work keyed by the playlist it serves.
 pub(crate) type Tasks = HashMap<String, Rc<Task<()>>>;
@@ -127,12 +140,24 @@ pub(crate) fn paint<E: 'static>(
     })
 }
 
-fn path(id: &str, stamp: u32) -> PathBuf {
+fn folder() -> PathBuf {
     dirs::cache_dir()
         .unwrap_or_else(|| PathBuf::from("."))
         .join("sonora")
         .join("mosaics")
-        .join(format!("{}-{stamp}.png", sanitised(id)))
+}
+
+fn path(id: &str, stamp: u32) -> PathBuf {
+    folder().join(name(id, stamp))
+}
+
+fn name(id: &str, stamp: u32) -> String {
+    format!("{}-{stamp}.png", sanitised(id))
+}
+
+/// The mosaics known to be on disk, which only this module writes or drops.
+fn on_disk() -> MutexGuard<'static, HashSet<String>> {
+    ON_DISK.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn sanitised(id: &str) -> String {
@@ -149,8 +174,10 @@ fn located(path: &Path) -> String {
 }
 
 pub(crate) fn cached(id: &str, stamp: u32) -> Option<String> {
-    let path = path(id, stamp);
-    path.is_file().then(|| located(&path))
+    let name = name(id, stamp);
+    on_disk()
+        .contains(&name)
+        .then(|| located(&folder().join(name)))
 }
 
 pub(crate) async fn build(
@@ -178,6 +205,9 @@ pub(crate) async fn build(
         canvas
             .save_with_format(&path, ImageFormat::Png)
             .context("cannot write the mosaic")?;
+        if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
+            on_disk().insert(name.to_owned());
+        }
         forget_older(&path);
 
         Ok(located(&path))
@@ -187,22 +217,27 @@ pub(crate) async fn build(
 
 /// Decodes a cover and cuts it down to one tile, so the full-size frame is gone before the
 /// next cover is fetched.
-fn tile(bytes: &[u8]) -> Result<DynamicImage> {
+fn tile(bytes: &[u8]) -> Result<RgbaImage> {
     let cover = image::load_from_memory(bytes).context("cannot decode a cover")?;
 
-    Ok(cover.resize_to_fill(TILE, TILE, FilterType::Triangle))
+    Ok(fill(cover))
 }
 
-fn compose(tiles: &[DynamicImage]) -> RgbaImage {
+/// A cover cropped and scaled to fill one tile.
+fn fill(cover: DynamicImage) -> RgbaImage {
+    cover
+        .resize_to_fill(TILE, TILE, FilterType::Triangle)
+        .into_rgba8()
+}
+
+/// Lays the tiles, each already [`TILE`] square, out two by two.
+fn compose(tiles: &[RgbaImage]) -> RgbaImage {
     let mut canvas = RgbaImage::new(SIDE, SIDE);
     for (index, tile) in tiles.iter().take(TILES).enumerate() {
         let slot = index as u32;
-        let tile = tile
-            .resize_to_fill(TILE, TILE, FilterType::Triangle)
-            .to_rgba8();
         image::imageops::replace(
             &mut canvas,
-            &tile,
+            tile,
             i64::from(slot % COLUMNS * TILE),
             i64::from(slot / COLUMNS * TILE),
         );
@@ -244,8 +279,12 @@ fn forget_older(kept: &Path) {
         return;
     };
     for path in entries.flatten().map(|entry| entry.path()) {
-        if path != kept && playlist(&path).as_deref() == Some(id.as_str()) {
-            fs::remove_file(path).ok();
+        if path != kept
+            && playlist(&path).as_deref() == Some(id.as_str())
+            && fs::remove_file(&path).is_ok()
+            && let Some(name) = path.file_name().and_then(|name| name.to_str())
+        {
+            on_disk().remove(name);
         }
     }
 }
@@ -274,10 +313,10 @@ mod tests {
 
     fn quarters() -> RgbaImage {
         compose(&[
-            solid(255, 0, 0),
-            solid(0, 255, 0),
-            solid(0, 0, 255),
-            solid(255, 255, 0),
+            fill(solid(255, 0, 0)),
+            fill(solid(0, 255, 0)),
+            fill(solid(0, 0, 255)),
+            fill(solid(255, 255, 0)),
         ])
     }
 
