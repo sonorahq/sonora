@@ -4,9 +4,9 @@ use std::rc::Rc;
 use gpui::accesskit::{Role, Toggled};
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Entity, FontWeight, Pixels, Point, Render, ScrollEvent,
-    ScrollHandle, SharedString, WeakEntity, Window, div, linear_color_stop, linear_gradient, point,
-    px, relative,
+    AnyElement, App, ClickEvent, Context, Div, Entity, FontWeight, Pixels, Point, Render,
+    ScrollEvent, ScrollHandle, SharedString, WeakEntity, Window, div, linear_color_stop,
+    linear_gradient, point, px, relative,
 };
 
 use crate::chrome::Chrome;
@@ -72,20 +72,28 @@ const BANNER_SLACK: f32 = 0.06;
 /// The blurs the banner steps through on its way down, each with the share of the stretch from
 /// the hero's top to the banner's bottom at which it has fully taken over from the one above.
 /// Everything above the hero stays sharp, wherever the page width puts it, and the blur grows
-/// slowly at first so it has no visible start.
-const BANNER_BLURS: [(f32, Pixels); 7] = [
-    (0.25, px(1.)),
-    (0.375, px(2.5)),
-    (0.5, px(4.5)),
-    (0.625, px(7.5)),
-    (0.75, px(11.5)),
-    (0.875, px(17.)),
-    (1., px(24.)),
-];
+/// slowly at first so it has no visible start. Each step costs a blur pass on every frame the
+/// banner shows, and under the shade and the fade a finer ladder, or a wider blur at the bottom,
+/// looks no different.
+const BANNER_BLURS: [(f32, Pixels); 3] = [(0.25, px(1.)), (0.45, px(4.5)), (0.7, px(11.))];
+/// How far every copy of the banner picture reaches past the box, which also sets how the
+/// picture is framed. It is well over twice the widest blur, so no blur pulls in the
+/// transparent edge.
+const BANNER_BLEED: Pixels = px(48.);
 /// How far above its own mark each banner blur starts fading in, as a share of the same
-/// stretch. It is longer than the gap between marks, so each blur is still fading in when the
-/// next starts.
+/// stretch. It is about as long as the gap between marks, so the blurs cross-fade with no step.
 const BANNER_RAMP: f32 = 0.25;
+/// How far past the next blur's mark each banner blur still reaches, fading out, as a share of
+/// the same stretch. The next blur covers it from its mark on, so it is drawn no further, and
+/// the fade hides its end where the next one is see-through, along the picture's faded sides.
+const BANNER_OVERLAP: f32 = 0.125;
+/// How much of a banner blur's radius each step of shrinking stands in for. A wide blur keeps no
+/// detail a smaller copy would lose, so it is worked out on a copy drawn that many times smaller
+/// and stretched back over its place, which leaves its passes a fraction of the pixels.
+const BANNER_SHRINK: Pixels = px(5.);
+/// How far the renderer grows a blurred layer past its bounds, as a multiple of the blur. The
+/// layer's fades are measured from those grown bounds.
+const BLUR_REACH: f32 = 3.;
 /// How much of the page colour lies over the whole banner, so it sits back behind the page.
 const BANNER_DIM: f32 = 0.3;
 /// The shade that deepens toward the banner's bottom on top of `BANNER_DIM`: where it starts, as
@@ -443,6 +451,8 @@ impl ArtistView {
     /// Without a banner the portrait stands in, blurred to a wash of its colours so it does not
     /// repeat the cover beside it. None when the artist has neither, or has only a portrait
     /// while blurs are off.
+    /// Every blur runs again on each frame the banner shows, scrolling included, so each covers
+    /// only the stretch where it shows and the wide ones work on a smaller copy.
     fn banner(
         &self,
         inset: Pixels,
@@ -475,9 +485,9 @@ impl ArtistView {
                 ),
                 linear_color_stop(theme.background.opacity(BANNER_SHADE), 1.),
             )));
-        // Every copy reaches past the box by twice the widest blur, so no blur pulls in the
+        // Every copy reaches past the box by twice its blur or more, so no blur pulls in the
         // transparent edge, and they all share one geometry so they line up.
-        let bleed = wash.unwrap_or(BANNER_BLURS[BANNER_BLURS.len() - 1].1) * 2.;
+        let bleed = wash.map_or(BANNER_BLEED, |wash| wash * 2.);
         let natural = width / BANNER_ASPECT;
         let tall = match wash {
             Some(_) => natural,
@@ -489,46 +499,98 @@ impl ArtistView {
         // the point where the picture stops filling it does not flick the fade on and off.
         let side = bleed + ((width - across) / 2.).min(across * BANNER_SIDE_FADE);
         let lifted = (tall - height) * BANNER_ANCHOR;
-        // The same picture lies under the banner across the whole box, washed out like a missing
-        // banner's portrait, so a picture narrower than the page has its colours either side.
-        let spread = BANNER_WASH * 2.;
-        let backdrop = Artwork::new(Some(url.clone()))
-            .size(width + spread * 2.)
-            .wide(height + spread * 2.)
-            .overlay()
-            .absolute()
-            .left(relative(0.5))
-            .ml(-(width / 2. + spread))
-            .top(-spread)
-            .blur(BANNER_WASH);
-        let picture = |top: Pixels| {
+        // A picture as wide as the box fades only past the box's edges, so it fades nowhere and
+        // nothing under it shows.
+        let fills = across >= width;
+        // The picture drawn `scale` times smaller, for a layer whose top left corner lies at the
+        // picture's left edge, `top` below the box's top.
+        let copy = |scale: f32, top: Pixels| {
             Artwork::new(Some(url.clone()))
-                .size(across + bleed * 2.)
-                .wide(tall + bleed * 2.)
+                .size((across + bleed * 2.) / scale)
+                .wide((tall + bleed * 2.) / scale)
                 .overlay()
                 .absolute()
-                .left(relative(0.5))
-                .ml(-(across / 2. + bleed))
-                .top(-top - lifted - bleed)
-                .fade_sides(side, side)
+                .top((-top - lifted - bleed) / scale)
         };
-        let below = height - hero;
-        let steps = BANNER_BLURS.iter().map(|&(mark, blur)| {
-            let top = hero + below * (mark - BANNER_RAMP);
+        let picture = copy(1., Pixels::ZERO)
+            .left(relative(0.5))
+            .ml(-(across / 2. + bleed))
+            .when(!fills, |this| this.fade_sides(side, side));
+        // A picture washed out over the whole box, `size` by `tall` and centred across it, with
+        // its top `top` below the box's. The wash keeps nothing but colours, so it is worked out
+        // on a copy of the box drawn small. That copy is clipped to the box's shape, so the wash
+        // still thins out along the box's edges as it always has.
+        let washed = |size: Pixels, tall: Pixels, top: Pixels| {
+            let scale = shrink(BANNER_WASH);
             div()
                 .absolute()
-                .left_0()
-                .right_0()
-                .top(top)
-                .bottom_0()
+                .left(relative((1. - 1. / scale) / 2.))
+                .top(height * (1. - 1. / scale))
+                .w(relative(1. / scale))
+                .h(height / scale)
                 .overflow_hidden()
-                .fade_edges(below * BANNER_RAMP, Pixels::ZERO)
-                .child(picture(top).blur(blur))
-        });
+                .blur(BANNER_WASH / scale)
+                .map(|this| stretched(this, scale))
+                .child(
+                    Artwork::new(Some(url.clone()))
+                        .size(size / scale)
+                        .wide(tall / scale)
+                        .overlay()
+                        .absolute()
+                        .left(relative(0.5))
+                        .ml(-size / 2. / scale)
+                        .top(top / scale),
+                )
+        };
+        let below = height - hero;
+        let steps = BANNER_BLURS
+            .iter()
+            .enumerate()
+            .map(|(index, &(mark, blur))| {
+                let start = hero + below * (mark - BANNER_RAMP);
+                let (end, out) = match BANNER_BLURS.get(index + 1) {
+                    Some(&(next, _)) => (
+                        hero + below * (next + BANNER_OVERLAP),
+                        below * BANNER_OVERLAP,
+                    ),
+                    None => (height, Pixels::ZERO),
+                };
+                // The renderer grows the layer by the blur's reach and fades it from there, so the
+                // layer sits that far inside the stretch. Every stretch is longer than twice its
+                // blur's reach, so the layer, and the small copy at its bottom, stay inside the
+                // box, which would clip them.
+                let reach = blur * BLUR_REACH;
+                let span = (end - start - reach * 2.).max(px(1.));
+                let wide = across + bleed * 2.;
+                let scale = shrink(blur);
+                div()
+                    .absolute()
+                    .left(relative(0.5))
+                    .ml(-wide / 2. / scale)
+                    .top(start + reach + span * (1. - 1. / scale))
+                    .w(wide / scale)
+                    .h(span / scale)
+                    .blur(blur / scale)
+                    .fade_edges(below * BANNER_RAMP / scale, out / scale)
+                    .when(!fills, |this| this.fade_sides(side / scale, side / scale))
+                    .map(|this| stretched(this, scale))
+                    // Only what the blur reads is drawn into the layer.
+                    .child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .right_0()
+                            .top(-reach * 2. / scale)
+                            .h((span + reach * 4.) / scale)
+                            .overflow_hidden()
+                            .child(copy(scale, start - reach)),
+                    )
+            });
 
         // The box meets the sheet's top corners, and the frame that rounds them only paints over
         // the page, which a see-through window cannot hide. The box takes their curve itself.
         let corners = crate::chrome::Chrome::sheet_corners(cx);
+        let spread = BANNER_WASH * 2.;
         Some(
             div()
                 .absolute()
@@ -542,10 +604,19 @@ impl ArtistView {
                 .clip_corners()
                 .fade_edges(Pixels::ZERO, below)
                 .map(|this| match wash {
-                    Some(wash) => this.child(picture(Pixels::ZERO).blur(wash)),
+                    Some(_) => this.child(washed(
+                        across + bleed * 2.,
+                        tall + bleed * 2.,
+                        -lifted - bleed,
+                    )),
+                    // The same picture lies under the banner across the whole box, washed out
+                    // like a missing banner's portrait, so a picture narrower than the page has
+                    // its colours either side.
                     None => this
-                        .when(effects(), |this| this.child(backdrop))
-                        .child(picture(Pixels::ZERO))
+                        .when(effects() && !fills, |this| {
+                            this.child(washed(width + spread * 2., height + spread * 2., -spread))
+                        })
+                        .child(picture)
                         .when(effects(), |this| this.children(steps)),
                 })
                 .child(shade)
@@ -1457,5 +1528,20 @@ fn chevron(expanded: bool) -> &'static str {
     match expanded {
         true => "icons/chevron-up.svg",
         false => "icons/chevron-down.svg",
+    }
+}
+
+/// How many times smaller a banner blur of `blur` is worked out, see `BANNER_SHRINK`.
+fn shrink(blur: Pixels) -> f32 {
+    (blur / BANNER_SHRINK).floor().max(1.)
+}
+
+/// Stretches a banner layer drawn `scale` times smaller back over its place. It grows from its
+/// bottom centre, where the small copy lies, since the renderer blurs only what is on screen
+/// and the banner leaves the screen by its top.
+fn stretched(layer: Div, scale: f32) -> Div {
+    match scale > 1. {
+        true => layer.layer_scale(scale).layer_scale_origin(point(0.5, 1.)),
+        false => layer,
     }
 }
