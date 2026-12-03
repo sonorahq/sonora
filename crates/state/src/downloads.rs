@@ -205,8 +205,7 @@ pub struct Downloads {
     tracks: HashMap<String, Entry>,
     sets: HashMap<(Collection, String), Set>,
     /// The songs picked one by one this run while they are still to download, so the list of
-    /// running downloads can name them. A song leaves once it is in or taken off, or when the
-    /// next provider's list does not owe it.
+    /// running downloads can name them. A song leaves once it is in or taken off.
     songs: HashMap<String, Track>,
     queue: VecDeque<String>,
     /// The downloads under way, each with how far it has got.
@@ -634,7 +633,10 @@ impl Downloads {
         let tracks: Vec<Track> = tracks.into_iter().filter(downloadable).collect();
         for track in &tracks {
             self.enlist(track, true);
-            if let Some(id) = track.provider_id().map(str::to_owned) {
+            // a song already in never finishes again, so its name would stay for good
+            if let Some(id) = track.provider_id().map(str::to_owned)
+                && self.tracks.get(&id).is_some_and(|entry| !entry.done)
+            {
                 self.songs.insert(id, track.clone());
             }
         }
@@ -1461,13 +1463,6 @@ impl Downloads {
                     }
                     Err(error) => log::warn!("downloads: cannot read the list: {error:#}"),
                 }
-                // the names outlive a sign-out, and keep only the songs this provider still owes
-                let tracks = &this.tracks;
-                this.songs.retain(|id, _| {
-                    tracks
-                        .get(id)
-                        .is_some_and(|entry| entry.single && !entry.done)
-                });
                 this.unsealed = this.session.read(cx).capabilities().plain_downloads;
                 this.unseal(cx);
                 this.pump(cx);
@@ -1480,7 +1475,7 @@ impl Downloads {
     }
 
     /// Forgets the lists of the provider that was up. The names of songs picked one by one stay,
-    /// since the list read at the next sign-in names only their ids; that read drops the rest.
+    /// since the list read when that provider is back names only their ids.
     fn clear(&mut self, cx: &mut Context<Self>) {
         self.provider = None;
         self.tracks.clear();
