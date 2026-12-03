@@ -160,10 +160,12 @@ impl Ambient {
     }
 
     /// Lands the colours on the theme's outright the next time the field draws, for a field that
-    /// comes into view, so entering fullscreen never washes in from whatever played before.
+    /// comes into view, so entering fullscreen never washes in from whatever played before. The
+    /// drift picks up where it stood when the field was last drawn, whatever time passed unseen.
     pub(crate) fn enter(&mut self) {
         self.painted = None;
         self.still = false;
+        self.drifted = None;
     }
 
     /// Draws the field again when playback starts or stops, which starts or stops its drift.
