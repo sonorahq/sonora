@@ -28,6 +28,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On a computer without a graphics card, such as a server you reach over remote desktop, scrolling and animations run about 30% smoother.
 - On a computer without a graphics card, scrolling with blur turned on runs another 17% smoother and takes about a fifth less CPU.
 - With Apple Music, Home shows every shelf Apple made for you instead of the first twelve, your Replay playlists and moods among them.
+- The Discord status shows covers from local files and your own server again, uploaded to Sonora's own cover server. Turn off "Use the official cover server" in the Discord settings to upload to one you run yourself.
 - With Soloist, Sonora's own queue decides what plays next, so skips, shuffle, repeat and queue edits behave the same as without it, and other Spotify apps show that queue and can change it.
 - With Soloist, Spotify songs offer no download, since Soloist cannot keep them.
 - With Soloist on Linux, pause and resume stop and start the song at once instead of fading.
@@ -353,7 +354,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Name your Discord status after the album artist under Settings, Discord, Status name.
 - Hover a cut-off track title in the player bar to read it in full.
 - YouTube Music artist pages list the artist's music videos after their popular songs, and song search finds music videos too.
-- Show a local file's own cover on the Discord status, uploaded for 3 hours to uguu.se like Subsonic covers. Turn it off under Settings, Discord.
+- Show a local file's own cover on the Discord status, uploaded for 3 hours like Subsonic covers. Turn it off under Settings, Discord.
 - Pin your liked songs to the sidebar by right-clicking or dragging the cover on their page, and a Liked Songs pin on Spotify shows up there too.
 - Show the time left in the song instead of its length in the player bar, under Settings, Player bar.
 - `sonora queue` prints what played, what plays and what follows, and `sonora queue --json` gives the same queue to a script, without changing playback.
@@ -453,7 +454,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- Show your Subsonic server's own cover on the Discord status, uploaded for 3 hours to uguu.se. Turn it off under Settings, Discord.
+- Show your Subsonic server's own cover on the Discord status, uploaded for 3 hours. Turn it off under Settings, Discord.
 - Open music links from the search field or send browser pages to Sonora with a bookmark.
 - Open YouTube handle links on their artist pages.
 - Preview music links in search suggestions and search by their titles or artist names.

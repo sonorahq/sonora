@@ -27,8 +27,8 @@ const MAX_IMAGE_UTF16_UNITS: usize = 300;
 const MUSIC: &str = "Music";
 /// Where the Sonora button sends a friend who presses it.
 const SONORA_URL: &str = "https://sonorahq.org";
-/// How long an uploaded cover is shown before it is uploaded again. Uguu keeps it for three
-/// hours, so a status that runs longer never points at a picture that has gone.
+/// How long an uploaded cover is shown before it is uploaded again. The cover server keeps it for
+/// three hours, so a status that runs longer never points at a picture that has gone.
 const UPLOAD_FRESH: Duration = Duration::from_secs(150 * 60);
 
 struct Attached {
@@ -132,7 +132,7 @@ struct Discord {
     found: HashMap<ArtworkQuery, Option<String>>,
     /// The query whose search failed last, which counts as a miss until another search starts.
     failed: Option<ArtworkQuery>,
-    /// Covers uploaded from the provider's own art, by album, with when they went up.
+    /// Covers uploaded from the provider's own art, by server and album, with when they went up.
     uploaded: HashMap<String, (String, Instant)>,
     /// The album whose upload failed last, which falls back to the search until another upload
     /// starts.
@@ -161,6 +161,8 @@ enum Wanted {
 struct Upload {
     key: String,
     source: String,
+    /// The listener's own cover server as typed in the settings, empty for the official one.
+    server: String,
 }
 
 impl Discord {
@@ -266,7 +268,9 @@ impl Discord {
             }),
             Wanted::Upload(upload) => cx.spawn(async move |this, cx| {
                 let source = upload.source.clone();
-                let uploaded = join(io.spawn(async move { search.upload(&source).await })).await;
+                let server = upload.server.clone();
+                let uploaded =
+                    join(io.spawn(async move { search.upload(&source, &server).await })).await;
 
                 this.update(cx, |this, cx| {
                     this.lookup = None;
@@ -433,7 +437,17 @@ impl Discord {
                     .iter()
                     .any(|scheme| source.starts_with(scheme))
             })?;
-        let key = track.album_id.clone().unwrap_or_else(|| source.clone());
+        let settings = self.settings.read(cx);
+        let server = match settings.discord_cover_official() {
+            true => String::new(),
+            // with the official server off and no address saved, no cover leaves the machine
+            false => Some(settings.discord_cover_server().trim())
+                .filter(|server| !server.is_empty())?
+                .to_owned(),
+        };
+        // an upload belongs to the server that took it, so another server uploads afresh
+        let album = track.album_id.as_deref().unwrap_or(&source);
+        let key = format!("{server}\n{album}");
         if let Some((url, at)) = self.uploaded.get(&key)
             && at.elapsed() < UPLOAD_FRESH
         {
@@ -442,7 +456,11 @@ impl Discord {
         if self.upload_failed.as_ref() == Some(&key) {
             return None;
         }
-        self.wanted = Some(Wanted::Upload(Upload { key, source }));
+        self.wanted = Some(Wanted::Upload(Upload {
+            key,
+            source,
+            server,
+        }));
         Some(None)
     }
 }

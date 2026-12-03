@@ -23,8 +23,9 @@ const MUSICBRAINZ_RESULTS: &str = "5";
 /// The lowest score MusicBrainz may give a release group for its art to be trusted.
 const MUSICBRAINZ_SCORE: u32 = 90;
 const COVER_ART: &str = "https://coverartarchive.org/release-group";
-/// Uguu, a temporary host: anonymous uploads served as plain images, gone after three hours.
-const UGUU: &str = "https://uguu.se/upload";
+/// Sonora's own cover server, which keeps an upload for three hours and takes it the way Uguu
+/// does, so any Uguu instance can stand in for it.
+const OFFICIAL_SERVER: &str = "https://covers.sonorahq.org/upload";
 /// The scheme the local provider gives its covers, folder art and pictures extracted from tags.
 const FILE_URL: &str = "file://";
 /// How long the fetch of a provider's cover, or its upload, may take before it counts as failed
@@ -97,7 +98,7 @@ impl Source {
     const ALL: [Self; 3] = [Self::Deezer, Self::Itunes, Self::MusicBrainz];
 }
 
-/// Uguu's answer to an upload.
+/// A cover server's answer to an upload, in Uguu's shape.
 #[derive(Deserialize)]
 struct Uploaded {
     success: bool,
@@ -342,10 +343,12 @@ impl ArtworkSearch {
     }
 
     /// Reads the picture at `source`, a provider's own cover url or a local file's `file://` one,
-    /// and uploads it to Uguu for three hours, answering the public url there. Only the
-    /// re-encoded picture leaves the machine, never `source`, which for a self-hosted server
-    /// carries the credentials that fetch it.
-    pub async fn upload(&self, source: &str) -> Result<String> {
+    /// and uploads it to the cover server at `server` for three hours, answering the public url
+    /// there. An empty `server` means the official one. Only the re-encoded picture leaves the
+    /// machine, never `source`, which for a self-hosted server carries the credentials that
+    /// fetch it.
+    pub async fn upload(&self, source: &str, server: &str) -> Result<String> {
+        let server = upload_url(server).context("cannot read the cover server address")?;
         let picture = match source.strip_prefix(FILE_URL) {
             Some(path) => {
                 let path = path.to_owned();
@@ -368,7 +371,7 @@ impl ArtworkSearch {
 
         let answer: Uploaded = self
             .http
-            .post(UGUU)
+            .post(server)
             .timeout(UPLOAD_TIMEOUT)
             .header(reqwest::header::USER_AGENT, AGENT)
             .header(
@@ -378,19 +381,19 @@ impl ArtworkSearch {
             .body(body)
             .send()
             .await
-            .context("cannot reach uguu")?
+            .context("cannot reach the cover server")?
             .error_for_status()
-            .context("cannot upload the cover to uguu")?
+            .context("cannot upload the cover")?
             .json()
             .await
-            .context("cannot read the uguu answer")?;
+            .context("cannot read the answer of the cover server")?;
         let url = answer
             .files
             .into_iter()
             .next()
             .map(|file| file.url)
             .filter(|url| answer.success && url.starts_with("https://"));
-        url.context("uguu answered without a url")
+        url.context("the cover server answered without a url")
     }
 
     /// The bytes behind a provider's cover url. Every error drops the url, so the credentials in
@@ -554,4 +557,26 @@ fn compared(text: &str) -> String {
         .map(str::to_lowercase)
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// The upload address of the cover server typed as `server`. Empty means the official one, a bare
+/// host is taken as https, and an address without a path gets Uguu's `/upload`.
+fn upload_url(server: &str) -> Option<reqwest::Url> {
+    let server = server.trim();
+    if server.is_empty() {
+        return reqwest::Url::parse(OFFICIAL_SERVER).ok();
+    }
+    let written = match server.contains("://") {
+        true => server.to_owned(),
+        false => format!("https://{server}"),
+    };
+    let mut url = reqwest::Url::parse(&written).ok()?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return None;
+    }
+    url.host_str()?;
+    if url.path().is_empty() || url.path() == "/" {
+        url.set_path("/upload");
+    }
+    Some(url)
 }
