@@ -518,7 +518,7 @@ settings-team = Tim
 settings-role-lead-maintainer = Pemelihara Utama
 settings-role-maintainer = Pemelihara
 settings-role-contributor = Kontributor
-settings-notice = Hak cipta © 2026 Sonora Contributors. Sonora hadir tanpa jaminan apa pun. Ini adalah perangkat lunak bebas, dan Anda dipersilakan untuk mendistribusikannya kembali sesuai dengan ketentuan GNU General Public License versi 3 atau yang lebih baru. Sonora bersifat tidak resmi dan tidak berafiliasi dengan Spotify AB.
+settings-notice = Hak cipta © 2026 Sonora Contributors. Sonora hadir tanpa jaminan apa pun. Ini adalah perangkat lunak bebas, dan Anda dipersilakan untuk mendistribusikannya kembali sesuai dengan ketentuan GNU General Public License versi 3 atau yang lebih baru. Sonora adalah klien tidak resmi.
 
 # themes
 theme-system = Sistem

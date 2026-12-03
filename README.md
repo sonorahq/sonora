@@ -259,8 +259,7 @@ Copyright (C) 2026 Sonora Contributors.
 Sonora is free software, released under the [GNU General Public License version
 3 or later](COPYING).
 
-Sonora is an unofficial client and is not affiliated with, endorsed by, or
-sponsored by Spotify AB.
+Sonora is an unofficial client.
 
 The binary also embeds the [Inter](https://github.com/rsms/inter) typeface (SIL
 Open Font License 1.1) and four interchangeable icon sets:

@@ -519,7 +519,7 @@ settings-team = Ekip
 settings-role-lead-maintainer = Baş Bakımcı
 settings-role-maintainer = Bakımcı
 settings-role-contributor = Katkıda Bulunan
-settings-notice = Copyright © 2026 Sonora Contributors. Sonora kesinlikle hiçbir garanti vermez. Bu özgür bir yazılımdır ve GNU Genel Kamu Lisansı sürüm 3 ya da sonrasının koşulları altında yeniden dağıtabilirsin. Sonora resmi değildir ve Spotify AB ile bağlantısı yoktur.
+settings-notice = Copyright © 2026 Sonora Contributors. Sonora kesinlikle hiçbir garanti vermez. Bu özgür bir yazılımdır ve GNU Genel Kamu Lisansı sürüm 3 ya da sonrasının koşulları altında yeniden dağıtabilirsin. Sonora resmi olmayan bir istemcidir.
 
 # themes
 theme-system = Sistem

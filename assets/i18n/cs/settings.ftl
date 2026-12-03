@@ -525,7 +525,7 @@ settings-team = Tým
 settings-role-lead-maintainer = Hlavní správce
 settings-role-maintainer = Správce
 settings-role-contributor = Přispěvatel
-settings-notice = Copyright © 2026 Přispěvatelé projektu Sonora. Sonora je poskytována bez jakýchkoli záruk. Jde o svobodný software a můžeš ji šířit za podmínek GNU General Public License verze 3 nebo novější. Sonora není oficiální a není spojena se Spotify AB.
+settings-notice = Copyright © 2026 Přispěvatelé projektu Sonora. Sonora je poskytována bez jakýchkoli záruk. Jde o svobodný software a můžeš ji šířit za podmínek GNU General Public License verze 3 nebo novější. Sonora je neoficiální klient.
 
 # themes
 theme-system = Podle systému
