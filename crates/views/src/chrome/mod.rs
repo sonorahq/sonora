@@ -223,6 +223,16 @@ impl Chrome {
         Self::get(cx).player_bottom
     }
 
+    /// How much of a sidebar's foot the player bar covers: what it covers of a page when it runs
+    /// under the sidebar, nothing while it stands as an island clear of it.
+    pub fn sidebar_bottom(cx: &App) -> Pixels {
+        let chrome = Self::get(cx);
+        match chrome.island_clear {
+            true => Pixels::ZERO,
+            false => chrome.player_bottom,
+        }
+    }
+
     /// How far above a page's foot its scrollbar ends: clear of a translucent player bar, or of
     /// the sheet's rounded bottom corner where the page stops above an opaque one.
     pub fn track_bottom(cx: &App) -> Pixels {

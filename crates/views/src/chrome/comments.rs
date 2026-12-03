@@ -186,10 +186,11 @@ impl Comments {
             .flex_none()
             .flex_col()
             .gap_1()
-            .px_4()
-            .pt_2()
-            // it sits at the foot of the panel, clear of the player bar that runs under it
-            .pb(Chrome::bottom(cx) + theme.metrics.pad)
+            // as far from the sides as from the line above it and the foot below
+            .px(theme.metrics.pad)
+            .pt(theme.metrics.pad)
+            // it sits at the very foot of the panel, clear of a player bar that runs under it
+            .pb(Chrome::sidebar_bottom(cx) + theme.metrics.pad)
             .border_t_1()
             .border_color(theme.border)
             .children(replying)
@@ -326,6 +327,9 @@ impl CommentList {
             cx.notify();
         })
         .detach();
+        // its foot follows the player bar, which moves as the window resizes
+        let chrome = Chrome::entity(cx);
+        cx.observe(&chrome, |_, _, cx| cx.notify()).detach();
         Self {
             scrollbar: cx.new(|_| Scrollbar::new(ScrollHandle::new()).watching(me)),
             playback: Sonora::global(cx).playback.clone(),
@@ -388,7 +392,7 @@ impl Render for CommentList {
             .bottom_inset(match offers.replies {
                 // the field under the list keeps it clear of the player bar
                 true => Pixels::ZERO,
-                false => Chrome::bottom(cx),
+                false => Chrome::sidebar_bottom(cx),
             })
             .child(
                 div()
@@ -940,7 +944,7 @@ impl Render for Pops {
         // over the field the listener writes in, or over the player bar where there is none
         let below = match Sonora::global(cx).comments.read(cx).can_write(cx) {
             true => Pixels::ZERO,
-            false => Chrome::bottom(cx),
+            false => Chrome::sidebar_bottom(cx),
         };
         let still = cx.reduce_motion();
         let now = Instant::now();
