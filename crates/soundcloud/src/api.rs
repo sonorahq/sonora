@@ -6,6 +6,7 @@
 //! albums and playlists share their ids, and an album is saved by liking it.
 
 use std::collections::{HashMap, HashSet};
+use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail};
 use async_trait::async_trait;
@@ -158,15 +159,24 @@ impl MusicApi for SoundCloudClient {
     }
 
     async fn comments(&self, track_id: &str) -> Result<Pages<Comment>> {
-        Ok(self.paged(
-            format!("tracks/{}/comments", numeric(track_id)?),
-            vec![
-                ("threaded", "0".to_owned()),
-                ("filter_replies", "0".to_owned()),
-                ("sort", "newest".to_owned()),
-            ],
-            wire::comments,
-        ))
+        Ok(self.comment_pages(numeric(track_id)?))
+    }
+
+    async fn set_comment_liked(&self, track_id: &str, comment_id: &str, liked: bool) -> Result<()> {
+        self.like_comment(numeric(track_id)?, comment_id, liked)
+            .await
+            .context("cannot change the comment's like")
+    }
+
+    async fn post_comment(
+        &self,
+        track_id: &str,
+        body: &str,
+        at: Duration,
+        reply_to: Option<&Comment>,
+    ) -> Result<Comment> {
+        self.write_comment(numeric(track_id)?, body, at, reply_to)
+            .await
     }
 
     async fn artist(&self, artist_id: &str) -> Result<Artist> {

@@ -97,6 +97,7 @@ MAP = {
     "rotate-ccw-clock": ("clock-rotate-right", "history-linear", "history-line"),
     "scissors": ("scissor", "scissors-linear", "scissors-line"),
     "search": ("search", "magnifier-linear", "search-line"),
+    "send": ("send", "plain-linear", "send-plane-line"),
     "settings": ("settings", "settings-linear", "settings-3-line"),
     "shuffle": ("shuffle", "shuffle-linear", "shuffle-line"),
     "skip-back": ("skip-prev", "skip-previous-linear", "skip-back-line"),

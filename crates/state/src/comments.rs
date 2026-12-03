@@ -1,7 +1,10 @@
 //! The comments on the song playing, for the Comments panel of the right sidebar. They load only
 //! while the panel is open, a page at a time, and the ones left at a moment of the song are kept
-//! in the song's order as well, for the panel to pop up as playback passes them.
+//! in the song's order as well, for the panel to pop up as playback passes them. Replies sit in
+//! threads under the comment they answer, and the listener can like comments and write their own
+//! where the provider lets them.
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use gpui::{App, Context, Entity, Task};
@@ -22,6 +25,20 @@ pub enum CommentsState {
     Failed(String),
 }
 
+/// The replies under one comment.
+#[derive(Default)]
+struct Thread {
+    /// The replies read so far, oldest first.
+    replies: Vec<Comment>,
+    open: bool,
+    /// Whether the provider that reads replies apart was asked for these yet.
+    asked: bool,
+    /// The rest of the replies read apart, when there are more. It is taken while a page is read.
+    pages: Option<Pages<Comment>>,
+    reading: bool,
+    task: Option<Task<()>>,
+}
+
 pub struct Comments {
     playback: Entity<Playback>,
     session: Entity<Session>,
@@ -31,8 +48,10 @@ pub struct Comments {
     /// The song the comments belong to.
     track: Option<TrackId>,
     state: CommentsState,
-    /// Every comment read so far, newest first.
+    /// Every comment read so far that answers none, in the order the provider ranks them.
     comments: Vec<Comment>,
+    /// The replies, by the comment they answer.
+    threads: HashMap<String, Thread>,
     /// The ones left at a moment of the song, in the song's order.
     timed: Vec<Comment>,
     /// The rest of the listing, when it has more pages. It is taken while a page is read.
@@ -40,6 +59,13 @@ pub struct Comments {
     /// Whether a page beyond the first is being read.
     reading: bool,
     task: Option<Task<()>>,
+    /// Whether a comment the listener wrote is on its way, and why the last one failed.
+    posting: bool,
+    refused: Option<String>,
+    /// How many comments the listener has written, so the field that wrote one can empty.
+    posted: usize,
+    /// Likes and comments on their way to the provider.
+    writes: Vec<Task<()>>,
 }
 
 impl Comments {
@@ -68,10 +94,15 @@ impl Comments {
             track: None,
             state: CommentsState::Idle,
             comments: Vec::new(),
+            threads: HashMap::new(),
             timed: Vec::new(),
             pages: None,
             reading: false,
             task: None,
+            posting: false,
+            refused: None,
+            posted: 0,
+            writes: Vec::new(),
         }
     }
 
@@ -89,9 +120,65 @@ impl Comments {
         self.wanted
     }
 
-    /// Every comment read so far, newest first.
+    /// Every comment read so far that answers none, in the order the provider ranks them.
     pub fn comments(&self) -> &[Comment] {
         &self.comments
+    }
+
+    /// The replies to `comment` read so far, oldest first.
+    pub fn replies(&self, comment: &str) -> &[Comment] {
+        self.threads
+            .get(comment)
+            .map_or(&[], |thread| thread.replies.as_slice())
+    }
+
+    /// How many replies `comment` has, as far as anyone can tell yet.
+    pub fn reply_count(&self, comment: &Comment) -> usize {
+        comment.reply_count.max(self.replies(&comment.id).len())
+    }
+
+    /// Whether the replies to `comment` show.
+    pub fn thread_open(&self, comment: &str) -> bool {
+        self.threads.get(comment).is_some_and(|thread| thread.open)
+    }
+
+    /// Whether replies to `comment` are on their way.
+    pub fn thread_reading(&self, comment: &str) -> bool {
+        self.threads
+            .get(comment)
+            .is_some_and(|thread| thread.reading)
+    }
+
+    /// Whether `comment` has replies its provider has not answered yet.
+    pub fn thread_has_more(&self, comment: &Comment) -> bool {
+        self.threads.get(&comment.id).is_some_and(|thread| {
+            thread.pages.is_some() && thread.replies.len() < comment.reply_count
+        })
+    }
+
+    /// Whether the listener can like comments on the song playing.
+    pub fn can_like(&self, cx: &App) -> bool {
+        self.capabilities(cx).comment_likes
+    }
+
+    /// Whether the listener can write comments on the song playing.
+    pub fn can_write(&self, cx: &App) -> bool {
+        self.capabilities(cx).comment_writing
+    }
+
+    /// Whether a comment the listener wrote is on its way.
+    pub fn posting(&self) -> bool {
+        self.posting
+    }
+
+    /// Why the comment the listener wrote last did not go through.
+    pub fn refused(&self) -> Option<&str> {
+        self.refused.as_deref()
+    }
+
+    /// How many comments the listener has written while the app runs.
+    pub fn posted(&self) -> usize {
+        self.posted
     }
 
     /// The comments left at a moment of the song, in the song's order.
@@ -164,6 +251,117 @@ impl Comments {
         cx.notify();
     }
 
+    /// Shows or hides the replies to `comment`. Showing them the first time asks a provider
+    /// that reads replies apart for them.
+    pub fn toggle_thread(&mut self, comment: &Comment, cx: &mut Context<Self>) {
+        let thread = self.threads.entry(comment.id.clone()).or_default();
+        thread.open = !thread.open;
+        let first = thread.open && !thread.asked;
+        if let (true, Some(from)) = (first, comment.thread.clone()) {
+            thread.asked = true;
+            self.read_replies(comment.id.clone(), Some(from), cx);
+        }
+        cx.notify();
+    }
+
+    /// Reads the next page of the replies to `comment`.
+    pub fn more_replies(&mut self, comment: &str, cx: &mut Context<Self>) {
+        if self.thread_reading(comment) {
+            return;
+        }
+        self.read_replies(comment.to_owned(), None, cx);
+    }
+
+    /// Likes `comment`, or takes the like back, at once on screen and then with the provider,
+    /// which puts it back as it was when it refuses.
+    pub fn like(&mut self, comment: &str, cx: &mut Context<Self>) {
+        let Some((track, client)) = self.target(cx) else {
+            return;
+        };
+        let Some(held) = self.find(comment) else {
+            return;
+        };
+        let liked = !held.liked;
+        held.liked = liked;
+        held.likes = Some(match liked {
+            true => held.likes.unwrap_or(0) + 1,
+            false => held.likes.unwrap_or(1).saturating_sub(1),
+        });
+        cx.notify();
+        let id = comment.to_owned();
+        let asked = id.clone();
+        let write = self
+            .io
+            .spawn(async move { client.set_comment_liked(&track, &asked, liked).await });
+        let held = self.track.clone();
+        self.writes.retain(|task| !task.is_ready());
+        self.writes.push(cx.spawn(async move |this, cx| {
+            let done = join(write).await;
+            this.update(cx, |this, cx| {
+                let Err(error) = done else {
+                    return;
+                };
+                log::warn!("comments: cannot change a like: {error:#}");
+                if this.track != held {
+                    return;
+                }
+                if let Some(comment) = this.find(&id) {
+                    comment.liked = !liked;
+                    comment.likes = comment.likes.map(|likes| match liked {
+                        true => likes.saturating_sub(1),
+                        false => likes + 1,
+                    });
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    /// Writes `body` on the song playing at the moment it is at, or as a reply to `reply_to`.
+    pub fn post(&mut self, body: &str, reply_to: Option<&Comment>, cx: &mut Context<Self>) {
+        let body = body.trim().to_owned();
+        if body.is_empty() || self.posting {
+            return;
+        }
+        let Some((track, client)) = self.target(cx) else {
+            return;
+        };
+        let at = self.playback.read(cx).live_position();
+        let parent = reply_to.cloned();
+        self.posting = true;
+        self.refused = None;
+        cx.notify();
+        let write = self.io.spawn(async move {
+            client
+                .post_comment(&track, &body, at, parent.as_ref())
+                .await
+        });
+        let held = self.track.clone();
+        self.writes.retain(|task| !task.is_ready());
+        self.writes.push(cx.spawn(async move |this, cx| {
+            let done = join(write).await;
+            this.update(cx, |this, cx| {
+                if this.track != held {
+                    return;
+                }
+                this.posting = false;
+                match crate::settled(done, cx) {
+                    Ok(comment) => {
+                        this.posted += 1;
+                        this.place(comment);
+                    }
+                    Err(reason) => {
+                        log::warn!("comments: cannot write a comment: {reason}");
+                        this.refused = Some(reason);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
     /// Follows the song playing: a new one drops the comments of the last, and the panel being
     /// open loads the new one's.
     fn follow(&mut self, cx: &mut Context<Self>) {
@@ -230,13 +428,122 @@ impl Comments {
         cx.notify();
     }
 
-    /// Adds a page to what was read, keeping the timed ones in the song's order.
+    /// Adds a page to what was read: a reply to its thread, any other comment to the list, and
+    /// the timed ones among those to the song's order as well.
     fn take(&mut self, page: Vec<Comment>) {
-        let timed = page.iter().filter(|comment| comment.at.is_some()).cloned();
-        self.timed.extend(timed);
+        for comment in page {
+            match comment.parent.clone() {
+                Some(parent) => self
+                    .threads
+                    .entry(parent)
+                    .or_default()
+                    .replies
+                    .push(comment),
+                None => {
+                    if comment.at.is_some() {
+                        self.timed.push(comment.clone());
+                    }
+                    self.comments.push(comment);
+                }
+            }
+        }
         self.timed
             .sort_by_key(|comment| comment.at.unwrap_or(Duration::ZERO));
-        self.comments.extend(page);
+    }
+
+    /// Puts a comment the listener wrote where it belongs: a reply at the end of its thread,
+    /// which opens, any other comment first.
+    fn place(&mut self, comment: Comment) {
+        let Some(parent) = comment.parent.clone() else {
+            if let Some(at) = comment.at {
+                let spot = self
+                    .timed
+                    .partition_point(|held| held.at.unwrap_or_default() <= at);
+                self.timed.insert(spot, comment.clone());
+            }
+            self.comments.insert(0, comment);
+            return;
+        };
+        let thread = self.threads.entry(parent).or_default();
+        thread.open = true;
+        thread.replies.push(comment);
+    }
+
+    /// Reads a page of replies to `comment`: the first from `from`, or the next of those already
+    /// asked for.
+    fn read_replies(&mut self, comment: String, from: Option<String>, cx: &mut Context<Self>) {
+        let Some((track, client)) = self.target(cx) else {
+            return;
+        };
+        let thread = self.threads.entry(comment.clone()).or_default();
+        let pages = thread.pages.take();
+        if from.is_none() && pages.is_none() {
+            return;
+        }
+        thread.reading = true;
+        let read = self.io.spawn(async move {
+            let mut pages = match (pages, from) {
+                (Some(pages), _) => pages,
+                (None, Some(from)) => client.comment_replies(&track, &from).await?,
+                (None, None) => anyhow::bail!("no replies to read"),
+            };
+            let page = pages.recv().await.transpose()?;
+            Ok((pages, page))
+        });
+        let held = self.track.clone();
+        thread.task = Some(cx.spawn(async move |this, cx| {
+            let read = join(read).await;
+            this.update(cx, |this, cx| {
+                if this.track != held {
+                    return;
+                }
+                let Some(thread) = this.threads.get_mut(&comment) else {
+                    return;
+                };
+                thread.reading = false;
+                match read {
+                    Ok((pages, Some(page))) if !page.items.is_empty() => {
+                        thread.replies.extend(page.items);
+                        thread.pages = Some(pages);
+                    }
+                    // the replies ended
+                    Ok(_) => {}
+                    Err(error) => log::warn!("comments: cannot read replies: {error:#}"),
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
+    /// The comment `id`, among the comments or the replies.
+    fn find(&mut self, id: &str) -> Option<&mut Comment> {
+        if let Some(comment) = self.comments.iter_mut().find(|comment| comment.id == id) {
+            return Some(comment);
+        }
+        self.threads
+            .values_mut()
+            .flat_map(|thread| thread.replies.iter_mut())
+            .find(|comment| comment.id == id)
+    }
+
+    /// The provider's id of the song playing and the client that keeps its comments.
+    fn target(&self, cx: &App) -> Option<(String, std::sync::Arc<dyn music::MusicApi>)> {
+        let track = self.track.as_ref()?;
+        let client = self.session.read(cx).client_of(Shelf::of_track(track))?;
+        Some((track.provider()?.to_owned(), client))
+    }
+
+    /// What the provider of the song playing can do.
+    fn capabilities(&self, cx: &App) -> music::Capabilities {
+        match &self.track {
+            Some(track) => self
+                .session
+                .read(cx)
+                .capabilities_of(Shelf::of_track(track)),
+            None => music::Capabilities::NONE,
+        }
     }
 
     fn supports(&self, track: &TrackId, cx: &App) -> bool {
@@ -252,7 +559,10 @@ impl Comments {
     fn forget(&mut self) {
         self.state = CommentsState::Idle;
         self.comments.clear();
+        self.threads.clear();
         self.timed.clear();
+        self.posting = false;
+        self.refused = None;
         self.pages = None;
         self.reading = false;
         self.task = None;

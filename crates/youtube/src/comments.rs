@@ -25,7 +25,18 @@ pub(crate) async fn comments(api: Arc<YtMusic>, video: String) -> Result<Pages<C
     let watch = api
         .execute("next", Client::Web, json!({ "videoId": video }))
         .await?;
-    let first = section(&watch);
+    Ok(pages(api, section(&watch), video))
+}
+
+/// The replies to a comment on `video`, oldest first. `thread` is the continuation the comment
+/// carried.
+pub(crate) fn replies(api: Arc<YtMusic>, video: String, thread: String) -> Pages<Comment> {
+    pages(api, Some(thread), video)
+}
+
+/// A listing of comments or replies from the continuation `first` on, each page asking for the
+/// next with the continuation the one before it ended on.
+fn pages(api: Arc<YtMusic>, first: Option<String>, video: String) -> Pages<Comment> {
     let (sink, pages) = tokio::sync::mpsc::channel(AHEAD);
     tokio::spawn(async move {
         let mut token = first;
@@ -50,7 +61,7 @@ pub(crate) async fn comments(api: Arc<YtMusic>, video: String) -> Result<Pages<C
             }
         }
     });
-    Ok(pages)
+    pages
 }
 
 /// The continuation that opens the comments of a watch page, when they are on.
@@ -92,7 +103,8 @@ fn items(page: &Value) -> Vec<&Value> {
 }
 
 /// The comments of a page in the order it lists them. A row names its comment by key, and the
-/// page's entity updates carry what the comment says.
+/// page's entity updates carry what the comment says. A comment's row also carries the
+/// continuation of its replies, and a page of replies lists them bare.
 fn read(page: &Value, video: &str) -> Vec<Comment> {
     let entities: HashMap<&str, &Value> =
         rows(&page["frameworkUpdates"]["entityBatchUpdate"]["mutations"])
@@ -107,11 +119,20 @@ fn read(page: &Value, video: &str) -> Vec<Comment> {
     items(page)
         .into_iter()
         .filter_map(|row| {
-            row["commentThreadRenderer"]["commentViewModel"]["commentViewModel"]["commentKey"]
-                .as_str()
+            let thread = &row["commentThreadRenderer"];
+            let model = match thread.is_object() {
+                true => &thread["commentViewModel"]["commentViewModel"],
+                false => &row["commentViewModel"],
+            };
+            let mut comment = comment(entities.get(model["commentKey"].as_str()?)?, video)?;
+            comment.thread = rows(&thread["replies"]["commentRepliesRenderer"]["contents"])
+                .into_iter()
+                .find_map(token);
+            if comment.thread.is_none() {
+                comment.reply_count = 0;
+            }
+            Some(comment)
         })
-        .filter_map(|key| entities.get(key))
-        .filter_map(|entity| comment(entity, video))
         .collect()
 }
 
@@ -124,6 +145,7 @@ fn comment(entity: &Value, video: &str) -> Option<Comment> {
         return None;
     }
     let author = &entity["author"];
+    let toolbar = &entity["toolbar"];
     Some(Comment {
         id: properties["commentId"].as_str()?.to_owned(),
         author: Contributor {
@@ -137,7 +159,33 @@ fn comment(entity: &Value, video: &str) -> Option<Comment> {
         body: body.to_owned(),
         at: moment(content, video),
         posted: properties["publishedTime"].as_str().and_then(posted),
+        likes: Some(
+            toolbar["likeCountNotliked"]
+                .as_str()
+                .and_then(count)
+                .unwrap_or(0),
+        ),
+        reply_count: toolbar["replyCount"]
+            .as_str()
+            .and_then(count)
+            .and_then(|count| usize::try_from(count).ok())
+            .unwrap_or(0),
+        ..Comment::default()
     })
+}
+
+/// A count as YouTube shortens it, such as "16", "8.1K" or "1.2M". It is as rough as what was
+/// shown, which is all anyone sees of it.
+fn count(shown: &str) -> Option<u64> {
+    let shown = shown.trim();
+    let (number, scale) = match shown.chars().last()? {
+        'K' => (&shown[..shown.len() - 1], 1_000.),
+        'M' => (&shown[..shown.len() - 1], 1_000_000.),
+        'B' => (&shown[..shown.len() - 1], 1_000_000_000.),
+        _ => (shown, 1.),
+    };
+    let number: f64 = number.replace(',', "").parse().ok()?;
+    Some((number * scale).round() as u64)
 }
 
 /// The first moment of its own video a comment links to.

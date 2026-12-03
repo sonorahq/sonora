@@ -4,6 +4,7 @@
 mod api;
 mod auth;
 mod client;
+mod comments;
 mod hls;
 mod license;
 mod links;
@@ -94,6 +95,8 @@ fn session(client: SoundCloudClient, profile: music::UserProfile) -> ProviderSes
             // a link is the item's permalink, which only api-v2 knows
             server_shares: true,
             comments: true,
+            comment_likes: true,
+            comment_writing: true,
             profiles: true,
             qualities: playback::QUALITIES,
             ..Capabilities::NONE

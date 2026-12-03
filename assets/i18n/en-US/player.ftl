@@ -101,6 +101,28 @@ comments-loading = Loading more comments…
 comments-row = { $name }: { $text }
 comments-row-at = { $name } at { $time }: { $text }
 comments-play-from = Play from { $time }
+comments-reply = Reply
+comments-replies = { $count ->
+    [one] { $count } reply
+   *[other] { $count } replies
+}
+comments-replies-hide = Hide replies
+comments-replies-more = More replies
+comments-loading-replies = Loading replies…
+comments-like = Like
+comments-unlike = Remove like
+comments-likes = { $count ->
+    [one] { $count } like
+   *[other] { $count } likes
+}
+comments-count-thousands = { $value }K
+comments-count-millions = { $value }M
+comments-write-hint = Write a comment
+comments-reply-hint = Write a reply
+comments-replying = Replying to { $name }
+comments-reply-cancel = Cancel the reply
+comments-send = Send
+comments-post-failed = Could not post the comment
 comments-age-minutes = { $count ->
     [one] A minute ago
    *[other] { $count } minutes ago

@@ -102,6 +102,30 @@ comments-loading = Загружаем ещё комментарии…
 comments-row = { $name }: { $text }
 comments-row-at = { $name } на { $time }: { $text }
 comments-play-from = Включить с { $time }
+comments-reply = Ответить
+comments-replies = { $count ->
+    [one] { $count } ответ
+    [few] { $count } ответа
+   *[other] { $count } ответов
+}
+comments-replies-hide = Скрыть ответы
+comments-replies-more = Ещё ответы
+comments-loading-replies = Загружаем ответы…
+comments-like = Нравится
+comments-unlike = Убрать лайк
+comments-likes = { $count ->
+    [one] { $count } лайк
+    [few] { $count } лайка
+   *[other] { $count } лайков
+}
+comments-count-thousands = { $value } тыс.
+comments-count-millions = { $value } млн
+comments-write-hint = Написать комментарий
+comments-reply-hint = Написать ответ
+comments-replying = Ответ для { $name }
+comments-reply-cancel = Отменить ответ
+comments-send = Отправить
+comments-post-failed = Не удалось отправить комментарий
 comments-age-minutes = { $count ->
     [one] { $count } минуту назад
     [few] { $count } минуты назад
