@@ -385,7 +385,7 @@ impl Lyrics {
     /// ranking made ahead for it shows at once. Otherwise it is ranked off the main thread, since
     /// reshaping and romanizing a sheet can take milliseconds, and reads as loading meanwhile.
     fn show(&mut self, id: &str, found: &Found, query: &LyricsQuery, cx: &mut Context<Self>) {
-        let ranking = self.ranking(query.clone(), cx);
+        let ranking = self.ranking(query.clone());
         if let Some(shown) = found
             .shown
             .as_ref()
@@ -427,7 +427,7 @@ impl Lyrics {
     /// Ranks the answer held for `id` off the main thread and keeps the ranking with it, so the
     /// track shows its lyrics the moment it starts, whether it comes up next or is played again.
     fn prepare(&mut self, id: &str, query: &LyricsQuery, cx: &mut Context<Self>) {
-        let ranking = self.ranking(query.clone(), cx);
+        let ranking = self.ranking(query.clone());
         let Some((_, found)) = self.recent.iter().find(|(held, _)| held == id) else {
             return;
         };
@@ -470,16 +470,31 @@ impl Lyrics {
         }
     }
 
-    /// What a ranking for the screen is made with now, for `query`.
-    fn ranking(&self, query: LyricsQuery, cx: &App) -> Ranking {
-        let settings = self.settings.read(cx);
+    /// What a ranking for the screen is made with now, for `query`: the settings this entity
+    /// follows, which its settings observer keeps current.
+    fn ranking(&self, query: LyricsQuery) -> Ranking {
         Ranking {
             query,
-            enabled: settings.lyrics_providers().to_vec(),
-            priority: settings.lyrics_provider_priority(),
-            worded_first: settings.lyrics_word_synced_first(),
-            scripts: scripts_of(settings),
+            enabled: self.enabled_providers.clone(),
+            priority: self.priority.clone(),
+            worded_first: self.worded_first,
+            scripts: self.scripts,
         }
+    }
+
+    /// Whether `ranking` is what [`Self::ranking`] makes now for `track` under `id`, compared
+    /// field by field instead of built.
+    fn ranks_now(&self, ranking: &Ranking, track: &Track, id: &str, cx: &App) -> bool {
+        ranking.enabled == self.enabled_providers
+            && ranking.priority == self.priority
+            && ranking.worded_first == self.worded_first
+            && ranking.scripts == self.scripts
+            && asks(
+                &ranking.query,
+                track,
+                self.session.read(cx).slug_for(id),
+                id,
+            )
     }
 
     /// Romanizes the sheets on screen again when they were ranked for fewer scripts than the
@@ -547,13 +562,15 @@ impl Lyrics {
         self.recent.iter().any(|(held, _)| held == id)
     }
 
-    /// Holds `found` in memory as the newest answer, letting the oldest go past `RECENT`.
-    fn hold(&mut self, id: String, mut found: Found) {
+    /// Holds `found` in memory as the newest answer, letting the oldest go past `RECENT`, and
+    /// returns the stamp it is held under.
+    fn hold(&mut self, id: String, mut found: Found) -> u64 {
         self.stamp += 1;
         found.stamp = self.stamp;
         self.recent.retain(|(held, _)| *held != id);
         self.recent.push_front((id, found));
         self.recent.truncate(RECENT);
+        self.stamp
     }
 
     /// Reads the answer stored for `id` off the main thread.
@@ -716,7 +733,7 @@ impl Lyrics {
     }
 
     /// Whether the track coming up is already being looked up, or held and ranked for the
-    /// screen, or there is none, told without copying it. Like [`Self::still_following`], only
+    /// screen as it would be ranked now, or there is none, told without copying it. Like [`Self::still_following`], only
     /// this app's own queue is read in place.
     fn ahead_settled(&self, cx: &App) -> bool {
         if self.playback.read(cx).steered(cx).is_some() {
@@ -731,7 +748,10 @@ impl Lyrics {
         self.ahead_of.as_deref().is_some_and(|ahead| *id == *ahead)
             || self.recent.iter().any(|(held, found)| {
                 *id == **held
-                    && (found.shown.is_some()
+                    && (found
+                        .shown
+                        .as_ref()
+                        .is_some_and(|shown| self.ranks_now(&shown.ranking, track, held, cx))
                         || self.reads_file(held, cx)
                         || self
                             .preparing
@@ -751,17 +771,20 @@ impl Lyrics {
         let remembered = self.recall(&id);
         let stored = remembered.is_none().then(|| self.stored(&id, &track, cx));
         let query = self.query(&track, &id, cx);
-        let ranking = Arc::new(self.ranking(query.clone(), cx));
+        let ranking = Arc::new(self.ranking(query.clone()));
         let io = self.io.clone();
         cx.spawn(async move |this, cx| {
             let cached = match stored {
                 Some(stored) => stored.await,
                 None => remembered,
             };
-            if let Some(found) = &cached {
-                let held = found.clone();
-                let id = id.clone();
-                this.update(cx, |this, _| this.hold(id, held)).ok();
+            let mut cached = cached;
+            if let Some(found) = cached.as_mut() {
+                let (held, id) = (found.clone(), id.clone());
+                // the copy shown below has to carry the stamp, so its ranking is kept with it
+                if let Ok(stamp) = this.update(cx, |this, _| this.hold(id, held)) {
+                    found.stamp = stamp;
+                }
             }
             let cached = cached.unwrap_or_default();
             let providers = cached.pending(asked, &query, &enabled);
