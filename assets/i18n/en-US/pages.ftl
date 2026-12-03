@@ -136,6 +136,7 @@ search-open-link = Open link in Sonora
 search-recent = Recent searches
 search-forget = Remove from history
 genre-empty = Nothing to show here yet
+genre-featured = Featured
 search-best-match = Best match
 search-no-matches = No matches
 search-results = Results

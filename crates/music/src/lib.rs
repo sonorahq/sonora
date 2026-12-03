@@ -33,11 +33,12 @@ use async_trait::async_trait;
 use jiff::{civil::Date, fmt::temporal::DateTimeParser};
 
 pub use calendar::ReleaseDate;
+pub use models::NEW_FEED;
 pub use models::SearchPart;
 pub use models::{
     Album, AlbumCatalogue, AlbumDetail, Arrival, Artist, ArtistCatalogue, ArtistProfile, ArtistRef,
-    Contributor, CoverSize, Credit, Found, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed,
-    ImportedPlaylist, Lyrics, LyricsHit, LyricsLane, LyricsLine, LyricsQuery, LyricsWord,
+    Contributor, CoverSize, Credit, Featured, Found, Genre, GenreDetail, GenreItem, GenreSection,
+    HomeFeed, ImportedPlaylist, Lyrics, LyricsHit, LyricsLane, LyricsLine, LyricsQuery, LyricsWord,
     PinOutcome, PinTarget, PinTargetKind, Playlist, PlaylistDetail, RadioStation, ReleaseType,
     RomanizedText, SavedArtist, ScanDepth, ScanReport, StationDraft, Track, TrackKey, TrackTags,
     UserDetail, UserProfile, Voice, WritingSystem,
@@ -1235,6 +1236,9 @@ pub struct Capabilities {
     /// `MusicApi::server_share`, for an item `MusicApi::share_url` has no link for. Off when
     /// the server has sharing turned off, so Copy link stays disabled there.
     pub server_shares: bool,
+    /// The provider has a page of what is new, opened as the genre `NEW_FEED`, and the
+    /// sidebar offers a way to it.
+    pub new_feed: bool,
 }
 
 impl Capabilities {
@@ -1263,6 +1267,7 @@ impl Capabilities {
         playlist_arrival: None,
         playlist_visibility: true,
         server_shares: false,
+        new_feed: false,
     };
 
     /// Nothing beyond listing and playing.
@@ -1287,6 +1292,7 @@ impl Capabilities {
         playlist_arrival: None,
         playlist_visibility: false,
         server_shares: false,
+        new_feed: false,
     };
 }
 

@@ -1707,6 +1707,7 @@ impl MusicApi for TidalClient {
         let user_id = self.user_id().await;
         Ok(GenreDetail {
             name: wire::text(&about, "name").unwrap_or(genre_id).to_owned(),
+            featured: Vec::new(),
             sections: genre_sections(genre_id, playlists, albums, tracks, &user_id),
         })
     }
@@ -1740,6 +1741,7 @@ impl TidalClient {
         let user_id = self.user_id().await;
         Ok(GenreDetail {
             name: wire::text(&page, "title").unwrap_or(page_id).to_owned(),
+            featured: Vec::new(),
             sections: wire::page_sections(&page, &user_id),
         })
     }

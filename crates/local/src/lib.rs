@@ -125,6 +125,7 @@ impl LocalProvider {
                 playlist_arrival: Some(Arrival::OldestFirst),
                 playlist_visibility: true,
                 server_shares: false,
+                new_feed: false,
             },
         })
     }

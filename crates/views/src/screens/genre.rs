@@ -6,14 +6,19 @@ use gpui::{
 };
 use i18n::t;
 use state::{AppSettings, GenreDetails, Playback, Sonora};
+use std::rc::Rc;
 use ui::{ActiveTheme as _, Mode, Popovers, Scrollbar, Scroller, Skeleton, Text, vacant};
 
 use crate::chrome::{Chrome, Tool, Toolbar, Tooled, tools};
+use crate::shared::cards;
 use crate::shared::cells;
-use crate::shared::shelves::{self, Shelves};
+use crate::shared::shelves::{self, Rail, RailSpec, Shelves};
 use crate::shared::trouble;
 use music::{Genre, GenreItem, GenreSection};
 
+/// The most shelves a New page can have and still show each of them whole. Past that the page
+/// is long enough already, and its shelves scroll sideways like any other's.
+const SPARSE: usize = 2;
 /// How wide the title skeleton reaches while the genre name is on its way.
 const TITLE_SKELETON: Pixels = px(240.);
 const STEADY: Pixels = px(0.5);
@@ -23,6 +28,9 @@ pub(crate) struct GenreView {
     detail: Entity<GenreDetails>,
     settings: Entity<AppSettings>,
     shelves: Entity<Shelves>,
+    playback: Entity<Playback>,
+    /// The rail of the picks a page leads with, above its shelves.
+    featured: Rail,
     scrollbar: Entity<Scrollbar>,
     toolbar: Entity<Toolbar>,
     popovers: Popovers,
@@ -59,6 +67,8 @@ impl GenreView {
             detail,
             settings,
             shelves,
+            playback,
+            featured: Rail::new(id),
             scrollbar: cx.new(|_| Scrollbar::new(ScrollHandle::new()).watching(id)),
             toolbar,
             popovers: Popovers::default(),
@@ -95,6 +105,54 @@ impl Tooled for GenreView {
 }
 
 impl GenreView {
+    /// The picks the page leads with, as one rail of larger cards that each wear the
+    /// provider's badge over their title. Nothing on a page that leads with nothing.
+    fn featured(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let count = self.detail.read(cx).featured().len();
+        if count == 0 {
+            return None;
+        }
+        let (tile, columns) = shelves::featured_layout(self.width, window);
+        self.featured.sync();
+        let weak = cx.entity().downgrade();
+        let notify: Rc<dyn Fn(&mut App)> = Rc::new(move |cx: &mut App| {
+            weak.update(cx, |_, cx| cx.notify()).ok();
+        });
+        let drawn = self.me.clone();
+
+        Some(self.featured.render(
+            RailSpec {
+                tag: "genre-featured",
+                place: 0,
+                title: t!("genre-featured"),
+                count,
+                tile,
+                columns,
+                eyebrow: true,
+            },
+            window,
+            cx,
+            &notify,
+            move |position, _, cx| {
+                let Some(view) = drawn.upgrade() else {
+                    return div().into_any_element();
+                };
+                let held = view.read(cx);
+                let Some(pick) = held.detail.read(cx).featured().get(position) else {
+                    return div().into_any_element();
+                };
+                let id = SharedString::from(format!("genre-featured-{position}"));
+                cards::item_card(id, &pick.item, &held.playback, cx)
+                    .eyebrow(pick.badge.clone())
+                    .tile(tile)
+                    .flat()
+                    .aria_position_in_set(position + 1)
+                    .aria_size_of_set(count)
+                    .into_any_element()
+            },
+        ))
+    }
+
     /// The page a genre that did not load shows instead of its shelves. Opening the same genre
     /// again is the retry, since a failed load leaves the page empty.
     fn failure(&self, cx: &Context<Self>) -> Option<AnyElement> {
@@ -142,12 +200,15 @@ impl Render for GenreView {
             self.width = room;
         }
 
+        let featured = self.featured(window, cx);
         let detail = self.detail.read(cx);
         let loading = detail.is_loading();
         let title = detail.name().map(str::to_owned);
         let sections = detail.sections();
-        let empty = !loading && sections.is_empty();
+        let empty = !loading && sections.is_empty() && detail.featured().is_empty();
         let (mode, width) = (self.mode, self.width);
+        // A provider whose New page is only a shelf or two shows what they hold in full.
+        let whole = detail.id() == Some(music::NEW_FEED) && sections.len() <= SPARSE;
         let shelves = match category_directory(&sections) {
             Some(categories) => vec![shelves::categories(
                 "genre-directory",
@@ -159,7 +220,10 @@ impl Render for GenreView {
                 .shelves
                 .update(cx, |shelves, cx| match loading && sections.is_empty() {
                     true => shelves.pending(width, window, cx),
-                    false => vec![shelves.render(sections, mode, width, window, cx)],
+                    false => {
+                        shelves.whole(whole);
+                        vec![shelves.render(sections, mode, width, window, cx)]
+                    }
                 }),
         };
 
@@ -187,7 +251,9 @@ impl Render for GenreView {
                                 )
                             })
                             .when_some(title, |this, title| {
-                                let name = SharedString::from(title);
+                                // A provider names its New page by a Fluent key, and any
+                                // other genre by its own name, which stays as it is.
+                                let name = i18n::translate(&title);
                                 this.child(
                                     div()
                                         .id("genre-title")
@@ -209,6 +275,7 @@ impl Render for GenreView {
                                         .child(vacant(label, cx)),
                                 )
                             })
+                            .children(featured)
                             .children(shelves),
                     ),
             )

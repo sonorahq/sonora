@@ -425,6 +425,11 @@ pub struct Genre {
     pub cover: Option<String>,
 }
 
+/// The genre id that names the provider's page of what is new, its editors' shelves of fresh
+/// releases and updated playlists. It opens through `MusicApi::genre` like any genre, for a
+/// provider whose capabilities offer `new_feed`.
+pub const NEW_FEED: &str = "new";
+
 /// One card of a browse shelf. A provider's home and genre pages mix whatever the shelf holds,
 /// so a track or an artist sits beside albums and playlists in the same row.
 #[derive(Clone, Debug, PartialEq)]
@@ -490,9 +495,20 @@ pub struct HomeFeed {
     pub sections: Vec<GenreSection>,
 }
 
+/// One pick a provider's editors put at the top of a page, with the few words they file it
+/// under, such as "New album" or "Updated playlist", in the provider's own language.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Featured {
+    pub badge: String,
+    pub item: GenreItem,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GenreDetail {
     pub name: String,
+    /// What the editors lead the page with, drawn larger above its shelves. Empty on a page
+    /// that leads with nothing.
+    pub featured: Vec<Featured>,
     pub sections: Vec<GenreSection>,
 }
 

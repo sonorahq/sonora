@@ -1233,6 +1233,80 @@ impl AppleClient {
         }
     }
 
+    /// The page the web player calls New: the picks of the carousel at its top, then the
+    /// editors' shelves of new releases, new songs and updated playlists for the storefront. A
+    /// shelf with nothing Sonora can show is left out.
+    async fn new_feed(&self) -> Result<GenreDetail> {
+        let path = format!(
+            "/editorial/{}/groupings",
+            escape::component(&self.storefront)
+        );
+        let body = self
+            .get(
+                &path,
+                &[
+                    ("name", "music"),
+                    ("platform", "web"),
+                    ("art[url]", "f"),
+                    ("include[albums]", "artists"),
+                    ("include[songs]", "artists,albums"),
+                ],
+            )
+            .await?;
+        let answered: wire::Answer = wire::answer(&body);
+        let shelves = answered
+            .data
+            .first()
+            .and_then(|grouping| grouping.relationships.tabs.rows().first())
+            .map(|tab| tab.relationships.children.rows())
+            .unwrap_or_default();
+        let sections = shelves
+            .iter()
+            .filter_map(|shelf| {
+                let title = wire::text(&shelf.attributes.as_ref()?.name)?;
+                let items: Vec<GenreItem> = shelf
+                    .relationships
+                    .contents
+                    .rows()
+                    .iter()
+                    .filter_map(|row| match row.kind.as_str() {
+                        Some("albums") => wire::album(row).map(GenreItem::Album),
+                        Some("playlists") => wire::playlist(row).map(GenreItem::Playlist),
+                        Some("songs") => wire::song(row, &self.root_genre).map(GenreItem::Track),
+                        _ => None,
+                    })
+                    .collect();
+                (!items.is_empty()).then_some(GenreSection { title, items })
+            })
+            .collect::<Vec<_>>();
+        // The carousel at the top is a shelf of shelves: each of its children names one pick
+        // and the badge over it. A pick Sonora cannot open, such as a link, is left out.
+        let featured = shelves
+            .iter()
+            .flat_map(|shelf| shelf.relationships.children.rows())
+            .filter_map(|pick| {
+                let badge = wire::text(&pick.attributes.as_ref()?.design_badge)?;
+                let row = pick.relationships.contents.rows().first()?;
+                let item = match row.kind.as_str() {
+                    Some("albums") => wire::album(row).map(GenreItem::Album),
+                    Some("playlists") => wire::playlist(row).map(GenreItem::Playlist),
+                    _ => None,
+                }?;
+                Some(music::Featured { badge, item })
+            })
+            .collect::<Vec<_>>();
+        log::debug!(
+            "apple: the new page has {} picks and {} shelves",
+            featured.len(),
+            sections.len()
+        );
+        Ok(GenreDetail {
+            name: "nav-new".to_owned(),
+            featured,
+            sections,
+        })
+    }
+
     /// Charts for the whole storefront or one genre, as sections a page can draw.
     async fn charts(&self, genre: Option<&str>) -> Result<Vec<GenreSection>> {
         let limit = "12";
@@ -2376,6 +2450,9 @@ impl MusicApi for AppleClient {
     }
 
     async fn genre(&self, genre_id: &str) -> Result<GenreDetail> {
+        if genre_id == music::NEW_FEED {
+            return self.new_feed().await;
+        }
         let body = self
             .get(
                 &self.catalog(&format!("/genres/{}", escape::component(genre_id))),
@@ -2391,6 +2468,7 @@ impl MusicApi for AppleClient {
             .to_owned();
         Ok(GenreDetail {
             name,
+            featured: Vec::new(),
             sections: self.charts(Some(genre_id)).await?,
         })
     }

@@ -33,6 +33,9 @@ impl LibraryTab {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NavEntry {
     Home,
+    /// The provider's page of what its editors picked as new, labelled Editors' Picks and shown
+    /// only where the provider has one.
+    New,
     Search,
     Songs,
     Albums,
@@ -46,9 +49,10 @@ pub enum NavEntry {
 }
 
 impl NavEntry {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Home,
         Self::Search,
+        Self::New,
         Self::Releases,
         Self::History,
         Self::Settings,
@@ -63,6 +67,7 @@ impl NavEntry {
     pub fn id(self) -> &'static str {
         match self {
             Self::Home => "home",
+            Self::New => "new",
             Self::Search => "search",
             Self::Songs => "songs",
             Self::Albums => "albums",
@@ -79,6 +84,7 @@ impl NavEntry {
     pub fn key(self) -> &'static str {
         match self {
             Self::Home => "nav-home",
+            Self::New => "nav-new",
             Self::Search => "nav-search",
             Self::Songs => "nav-songs",
             Self::Albums => "nav-albums",

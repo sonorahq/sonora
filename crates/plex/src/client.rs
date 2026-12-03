@@ -1426,6 +1426,7 @@ impl MusicApi for PlexClient {
             .map(|item| GenreItem::Album(self.album(item)))
             .collect();
         Ok(GenreDetail {
+            featured: Vec::new(),
             sections: match items.is_empty() {
                 true => Vec::new(),
                 false => vec![GenreSection {

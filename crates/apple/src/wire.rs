@@ -167,6 +167,8 @@ pub struct Attributes<'a> {
     pub artist_name: Leaf<'a>,
     pub album_name: Leaf<'a>,
     pub curator_name: Leaf<'a>,
+    /// The few words over a pick in an editorial carousel, such as "NEW ALBUM".
+    pub design_badge: Leaf<'a>,
     pub content_rating: Leaf<'a>,
     pub release_date: Leaf<'a>,
     pub record_label: Leaf<'a>,
@@ -288,6 +290,12 @@ pub struct Relationships<'a> {
     pub tracks: Relation<'a>,
     #[serde(deserialize_with = "loose")]
     pub contents: Relation<'a>,
+    /// The tabs of an editorial grouping, the page the web player's New is drawn from.
+    #[serde(deserialize_with = "loose")]
+    pub tabs: Relation<'a>,
+    /// The shelves of an editorial tab.
+    #[serde(deserialize_with = "loose")]
+    pub children: Relation<'a>,
     #[serde(rename = "audio-analysis", deserialize_with = "loose")]
     pub audio_analysis: Relation<'a>,
 }

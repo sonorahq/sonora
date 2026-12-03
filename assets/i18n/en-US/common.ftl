@@ -57,6 +57,7 @@ runtime-hours = { $hours }h { $minutes }m
 nav-history = Recents
 nav-releases = New Releases
 nav-home = Home
+nav-new = Editors' Picks
 nav-search = Search
 nav-library = Your Library
 sidebar-library = Library
