@@ -1174,6 +1174,12 @@ impl Root {
             }
         };
 
+        if let Some(toolbar) = toolbar
+            .as_ref()
+            .filter(|toolbar| self.toolbar.as_ref() != Some(toolbar))
+        {
+            toolbar.update(cx, |toolbar, cx| toolbar.rest(cx));
+        }
         self.toolbar = toolbar;
 
         self.shells.workspace.update(cx, |workspace, cx| {

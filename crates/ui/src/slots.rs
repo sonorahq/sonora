@@ -93,6 +93,12 @@ impl Slots {
         self.drawn = true;
     }
 
+    /// Puts every control straight where it belongs on the next frame, for a row that comes
+    /// back into view after it was away and changed meanwhile.
+    pub fn rest(&mut self) {
+        self.drawn = false;
+    }
+
     fn place(
         &mut self,
         key: SharedString,
@@ -108,12 +114,12 @@ impl Slots {
         };
         let drawn = self.drawn;
         let slot = self.slots.entry(key).or_insert_with(|| Slot {
-            level: Sprung::at(match drawn {
-                true => 0.,
-                false => target,
-            }),
+            level: Sprung::at(0.),
             width: Rc::default(),
         });
+        if !drawn {
+            slot.level.jump(target);
+        }
         let level = slot
             .level
             .follow(target, Springs::RESIZE, REST, window, cx)
@@ -121,7 +127,9 @@ impl Slots {
         if !shown && level <= 0. {
             return None;
         }
-        if level >= 1. {
+        // A control that starts to leave is drawn at full width for one more frame, so its slot
+        // knows how wide it is before folding.
+        if shown && level >= 1. {
             return Some(element);
         }
 
@@ -147,12 +155,14 @@ impl Slots {
         Some(
             div()
                 .flex()
-                .flex_none()
                 .map(|this| match natural {
-                    Some(_) => this.justify_end().overflow_hidden(),
-                    None => this.justify_center(),
+                    Some(_) => this.min_w_0().justify_end().overflow_hidden(),
+                    None => this.flex_none().justify_center(),
                 })
-                .w(width * level)
+                // A control too faint to see is clipped to its slot, so it takes no click or hover
+                // meant for a neighbour.
+                .when(level <= CLEAR, |this| this.overflow_hidden())
+                .when(level < 1., |this| this.w(width * level))
                 .ml(rems(-self.gap.0 * (1. - level)))
                 .opacity(((level - CLEAR) / (1. - CLEAR)).clamp(0., 1.))
                 .child(inner)

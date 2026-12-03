@@ -150,6 +150,13 @@ impl Toolbar {
         cx.notify();
     }
 
+    /// Shows the tools straight where they belong on the next frame, for a page that comes
+    /// back into view, so tools it gained or lost while away do not slide.
+    pub fn rest(&mut self, cx: &mut Context<Self>) {
+        self.slots.rest();
+        cx.notify();
+    }
+
     pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.apply.is_none() {
             return;
