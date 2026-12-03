@@ -170,6 +170,12 @@ pub trait MusicApi: Send + Sync {
 
     fn share_url(&self, kind: MediaKind, id: &str) -> Option<String>;
 
+    /// The software behind a self-hosted server, when it says, such as `"navidrome"`. `None` for
+    /// a streaming service and for a server that has not been asked or would not say.
+    fn server_kind(&self) -> Option<&'static str> {
+        None
+    }
+
     /// A public link to `id` that the provider's server keeps, reusing one it already made for
     /// the same item or asking for a new one. Only a provider whose capabilities list
     /// `server_shares` answers, and callers ask only when `share_url` has no link.
@@ -771,7 +777,7 @@ pub struct Offer {
 }
 
 /// What a stream or a file is encoded as: a lossless encoding with its bit depth, a lossy one
-/// with its bit rate in kilobits a second.
+/// with its bit rate in kilobits a second. A bit rate of zero means the server did not say.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Encoding {
     /// FLAC at this bit depth and sample rate in hertz.
@@ -807,8 +813,11 @@ pub enum Encoding {
 /// decoding it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TrackSignal {
-    /// How the provider encodes it, when it says.
+    /// How the stream Sonora decodes is encoded, when the provider says.
     pub encoding: Option<Encoding>,
+    /// How the file the server keeps is encoded, when the server converted it into `encoding`
+    /// before sending it. `None` for a stream that is the file itself.
+    pub converted_from: Option<Encoding>,
     /// The rate and channel count it decodes to, before Sonora resamples it to the device's.
     pub rate: u32,
     pub channels: u16,

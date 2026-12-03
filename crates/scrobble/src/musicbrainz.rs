@@ -42,8 +42,12 @@ const REMEMBERED: usize = 32;
 pub struct Identity {
     pub recording: String,
     pub release: Option<String>,
+    /// The release group of `release`.
+    pub release_group: Option<String>,
     /// The id of the credited artist whose name is the play's artist.
     pub artist: Option<String>,
+    /// The ids of every artist the recording credits, in the order it credits them.
+    pub credited: Vec<String>,
     pub isrc: Option<String>,
 }
 
@@ -134,10 +138,18 @@ struct Release {
     id: String,
     title: String,
     status: Option<String>,
+    /// The release group, which a search lists and a browse lists when asked to.
+    #[serde(rename = "release-group")]
+    group: Option<Group>,
     /// What the Cover Art Archive holds for the release. Only a release lookup or browse says, a
     /// search leaves it out.
     #[serde(rename = "cover-art-archive")]
     art: Option<Art>,
+}
+
+#[derive(Deserialize)]
+struct Group {
+    id: String,
 }
 
 #[derive(Deserialize)]
@@ -223,6 +235,7 @@ async fn releases(recording: &str) -> Result<Vec<Release>> {
         RELEASES,
         &[
             ("recording", recording),
+            ("inc", "release-groups"),
             ("fmt", "json"),
             ("limit", RELEASE_RESULTS),
         ],
@@ -305,7 +318,15 @@ async fn identity(recording: &Recording, play: &Play) -> Identity {
     };
     Identity {
         recording: recording.id.clone(),
-        release,
+        release: release.map(|release| release.id.clone()),
+        release_group: release
+            .and_then(|release| release.group.as_ref())
+            .map(|group| group.id.clone()),
+        credited: recording
+            .credit
+            .iter()
+            .map(|credit| credit.artist.id.clone())
+            .collect(),
         artist: recording
             .credit
             .iter()
@@ -323,7 +344,7 @@ async fn identity(recording: &Recording, play: &Play) -> Identity {
 /// which only lists another release under a translated title and seldom has art, comes last.
 /// Otherwise the play's own album comes first, then a release with front art, then an official
 /// one over a bootleg, and among equals the first MusicBrainz listed.
-fn best_release(releases: &[Release], play: &Play) -> Option<String> {
+fn best_release<'a>(releases: &'a [Release], play: &Play) -> Option<&'a Release> {
     let album = play.release().map(fold);
     let rank = |release: &Release| {
         (
@@ -333,11 +354,7 @@ fn best_release(releases: &[Release], play: &Play) -> Option<String> {
             release.status.as_deref() == Some("Official"),
         )
     };
-    releases
-        .iter()
-        .rev()
-        .max_by_key(|release| rank(release))
-        .map(|release| release.id.clone())
+    releases.iter().rev().max_by_key(|release| rank(release))
 }
 
 /// The titles a recording of the play may carry in MusicBrainz, folded: the title as the provider

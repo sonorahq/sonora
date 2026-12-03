@@ -9,11 +9,13 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant, SystemTime};
 
+use anyhow::Context as _;
 use futures::future::join_all;
 use gpui::{App, Context, Entity, SharedString, Task};
 use logic::live::ListenMode;
-use music::{MusicApi, Report, Track, TrackId};
-use scrobble::{self, Account, KeyRefused, Link, Play, Secret, Service};
+use music::{MediaKind, MusicApi, Report, Track, TrackId, TrackSignal};
+use rusqlite::OptionalExtension as _;
+use scrobble::{self, Account, Audio, Details, KeyRefused, Link, Play, Provider, Secret, Service};
 use std::sync::Arc;
 use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
@@ -22,8 +24,8 @@ use storage::Database;
 
 use crate::playback::{PlaybackEvent, SoloistPlay};
 use crate::{
-    AppSettings, Io, Network, Outcome, Playback, PlaybackState, Reconnected, Session, Toast,
-    Toasts, join,
+    AppSettings, Io, Network, Outcome, Outputs, Playback, PlaybackState, Reconnected, Session,
+    Toast, Toasts, join,
 };
 use backlog::{Backlog, Submit};
 
@@ -38,6 +40,10 @@ const KEY_REFUSED: &str = "settings-scrobble-key-refused";
 const BEAT: Duration = Duration::from_secs(10);
 /// How far Soloist's clock has to move from where it should be before it reads as a seek.
 const JUMP: Duration = Duration::from_secs(2);
+/// The `app_state` key of the id this install sends as its `machine_id`.
+const MACHINE_KEY: &str = "scrobble_machine_id";
+/// The server kind a Navidrome reports through `MusicApi::server_kind`.
+const NAVIDROME: &str = "navidrome";
 
 /// One state report on its way to the provider that served the track.
 type Reported = (Arc<dyn MusicApi>, String, Report, Duration);
@@ -48,6 +54,8 @@ type Told = (Account, Now);
 enum Now {
     /// This play, at this position.
     Playing(Play, Duration),
+    /// This play, held at this position, for a service that hears the details of a play.
+    Paused(Play, Duration),
     /// Nothing, after a pause or the end of playback.
     Stopped,
 }
@@ -79,6 +87,8 @@ pub struct ScrobbleRow {
     account: Account,
     /// Whether settings leave this service switched on.
     enabled: bool,
+    /// Whether the user asked this service to hear the playback details of each listen.
+    details: bool,
     state: ScrobbleState,
     /// Whether the current play has already gone to this service. Per row, so one service being
     /// down never costs another its listen.
@@ -127,6 +137,17 @@ impl ScrobbleRow {
         self.enabled
     }
 
+    /// Whether the service can hear the playback details of each listen, so settings offer the
+    /// switch for them.
+    pub fn takes_details(&self) -> bool {
+        self.service.takes_details()
+    }
+
+    /// Whether the service hears the playback details of each listen.
+    pub fn details(&self) -> bool {
+        self.details
+    }
+
     /// The stored account, which the link dialog fills its fields from.
     pub fn account(&self) -> &Account {
         &self.account
@@ -139,8 +160,16 @@ impl ScrobbleRow {
 
     /// Queues what the service should show as playing.
     fn tell(&mut self, now: Now) {
-        self.shown = matches!(now, Now::Playing(..));
+        self.shown = matches!(now, Now::Playing(..) | Now::Paused(..));
         self.now.send((self.account.clone(), now)).ok();
+    }
+
+    /// The play as this service hears it: with `details` when the user asked for them, and
+    /// without any otherwise.
+    fn spell(&self, play: &Play, details: &Details) -> Play {
+        let mut play = play.clone();
+        play.details = (self.details && self.service.takes_details()).then(|| details.clone());
+        play
     }
 
     /// Takes back a status this service still shows.
@@ -170,9 +199,16 @@ pub struct Scrobbling {
     playback: Entity<Playback>,
     session: Entity<Session>,
     settings: Entity<AppSettings>,
+    outputs: Entity<Outputs>,
     io: Io,
     rows: Vec<ScrobbleRow>,
     play: Option<Play>,
+    /// What only the player knows about the current play, which only the services the user
+    /// asked for hear. The sound part is filled once the engine has opened the track.
+    details: Details,
+    /// The id this install sends as `machine_id`, made once and kept in `app_state`. Empty
+    /// until it has been read.
+    machine: String,
     current: Option<TrackId>,
     started: SystemTime,
     /// How long the current play has played in the stretches that already ended. Seeks add
@@ -195,6 +231,8 @@ pub struct Scrobbling {
     /// Applies what the services' answers say about the stored key. The row tasks hold the
     /// senders, so it runs as long as they do.
     _hearing: Task<()>,
+    /// Reads the machine id, or makes and keeps one on the first run.
+    _machine: Task<()>,
     link: Option<Task<()>>,
     waiting: Option<AbortHandle>,
 }
@@ -204,11 +242,12 @@ impl Scrobbling {
         playback: Entity<Playback>,
         session: Entity<Session>,
         settings: Entity<AppSettings>,
+        outputs: Entity<Outputs>,
         network: &Entity<Network>,
         database: Database,
-        io: Io,
         cx: &mut Context<Self>,
     ) -> Self {
+        let io = Io::global(cx);
         // the network coming back is the likeliest moment for waiting listens to get through
         cx.subscribe(network, |this, _, _: &Reconnected, _| {
             this.rows.iter_mut().for_each(|row| row.hand(true))
@@ -236,6 +275,29 @@ impl Scrobbling {
             }
         });
 
+        let reading = io.spawn({
+            let database = database.clone();
+            async move {
+                tokio::task::spawn_blocking(move || machine_id(&database))
+                    .await
+                    .context("cannot read the machine id")?
+            }
+        });
+        let machine = cx.spawn(async move |this, cx| {
+            let machine = match join(reading).await {
+                Ok(machine) => machine,
+                Err(error) => {
+                    log::warn!("scrobble: cannot read the machine id: {error:#}");
+                    return;
+                }
+            };
+            this.update(cx, |this, _| {
+                this.details.machine.clone_from(&machine);
+                this.machine = machine;
+            })
+            .ok();
+        });
+
         let backlog = Backlog::new(database);
         let rows = scrobble::services()
             .into_iter()
@@ -251,6 +313,7 @@ impl Scrobbling {
                 service,
                 account: Account::default(),
                 enabled: true,
+                details: false,
                 state: ScrobbleState::Off,
                 sent: false,
                 refused: false,
@@ -262,9 +325,12 @@ impl Scrobbling {
             playback,
             session,
             settings,
+            outputs,
             io: io.clone(),
             rows,
             play: None,
+            details: Details::default(),
+            machine: String::new(),
             current: None,
             started: SystemTime::now(),
             listened: Duration::ZERO,
@@ -275,6 +341,7 @@ impl Scrobbling {
             soloist: None,
             reports: send_reports(&io),
             _hearing: hearing,
+            _machine: machine,
             link: None,
             waiting: None,
         };
@@ -294,6 +361,18 @@ impl Scrobbling {
             .find(|row| row.id() == service)
             .map(|row| row.account.clone())
             .unwrap_or_default()
+    }
+
+    /// Turns the playback details on or off for one service, and tells it what plays again so
+    /// its now-playing report follows at once.
+    pub fn set_details(&mut self, service: &str, enabled: bool, cx: &mut Context<Self>) {
+        self.settings.update(cx, |settings, cx| {
+            settings.set_scrobbling_details(service, enabled, cx)
+        });
+        self.rebuild(cx);
+        if self.play.is_some() && self.since.is_some() {
+            self.show(cx);
+        }
     }
 
     /// Turns submissions to one service on or off. The link survives either way, and a service
@@ -433,6 +512,7 @@ impl Scrobbling {
 
         for row in &mut self.rows {
             row.enabled = settings.scrobbling_on(row.id());
+            row.details = settings.scrobbling_details(row.id());
             row.hand(false);
             if row.linking() {
                 continue;
@@ -504,7 +584,11 @@ impl Scrobbling {
                 row.sent = false;
             }
         }
-        self.play = played(&track, self.started);
+        self.play = played(&track, self.started).map(|play| Play {
+            provider: self.provider_of(&track, cx),
+            ..play
+        });
+        self.details = self.describe(&track, cx);
         self.position = position;
         self.listening(true);
         self.report(Report::Playing, cx);
@@ -517,10 +601,113 @@ impl Scrobbling {
         let muted = self.muted(cx);
         for row in &mut self.rows {
             match (&self.play, muted || !row.live()) {
-                (Some(play), false) => row.tell(Now::Playing(play.clone(), self.position)),
+                (Some(play), false) => {
+                    let play = row.spell(play, &self.details);
+                    row.tell(Now::Playing(play, self.position))
+                }
                 _ => row.hide(),
             }
         }
+    }
+
+    /// Holds the current play at the last position heard on the services that hear its details,
+    /// and takes it back from the rest.
+    fn hold(&mut self, cx: &App) {
+        let muted = self.muted(cx);
+        for row in &mut self.rows {
+            match (&self.play, muted || !row.live() || !row.details) {
+                (Some(play), false) if row.shown && row.service.takes_details() => {
+                    let play = row.spell(play, &self.details);
+                    row.tell(Now::Paused(play, self.position))
+                }
+                _ => row.hide(),
+            }
+        }
+    }
+
+    /// What only the player knows about `track` as it starts: the install, why the track came
+    /// up and which Navidrome song it is. The sound is filled in by [`Self::hear`] once the
+    /// engine has opened it.
+    fn describe(&self, track: &Track, cx: &App) -> Details {
+        let playback = self.playback.read(cx);
+        let navidrome = track
+            .id
+            .as_ref()
+            .and_then(TrackId::provider)
+            .filter(|_| {
+                self.session
+                    .read(cx)
+                    .client()
+                    .is_some_and(|client| client.server_kind() == Some(NAVIDROME))
+            })
+            .map(str::to_owned);
+        let mut details = Details {
+            machine: self.machine.clone(),
+            shuffle: self.settings.read(cx).shuffle(),
+            queue: playback
+                .origin(cx)
+                .and_then(|origin| origin.name.as_ref())
+                .map(|name| name.to_string())
+                .filter(|name| !name.is_empty()),
+            navidrome,
+            ..Details::default()
+        };
+        self.hear(&mut details, cx);
+        details
+    }
+
+    /// Fills in what Sonora's engine reported about the current track's sound and the device it
+    /// plays on. Nothing is filled while no engine of Sonora's plays it, and no device when the
+    /// engine plays to the system's output by itself. Whether anything was added comes back.
+    fn hear(&self, details: &mut Details, cx: &App) -> bool {
+        if details.audio.is_some() {
+            return false;
+        }
+        let playback = self.playback.read(cx);
+        let Some(Some(signal)) = playback.track_signal() else {
+            return false;
+        };
+        details.audio = Some(audio(signal));
+        details.output = (!signal.direct)
+            .then(|| {
+                self.outputs
+                    .read(cx)
+                    .current()
+                    .map(|device| device.name.clone())
+            })
+            .flatten()
+            .filter(|name| !name.is_empty());
+        true
+    }
+
+    /// The service `track` plays from: its domain, name and public link for a streaming service,
+    /// and only its name for a server the user runs, whose address stays private. A file of the
+    /// music folder has none.
+    fn provider_of(&self, track: &Track, cx: &App) -> Option<Provider> {
+        let id = track.id.as_ref()?.provider()?;
+        let session = self.session.read(cx);
+        let slug = session.provider_slug()?;
+        let client = session.client();
+        let domain = match music::credentials::kind(slug) {
+            "spotify" => Some("spotify.com"),
+            "tidal" => Some("tidal.com"),
+            "deezer" => Some("deezer.com"),
+            "apple" => Some("music.apple.com"),
+            "youtube" => Some("music.youtube.com"),
+            _ => None,
+        };
+        let name = match client.as_ref().and_then(|client| client.server_kind()) {
+            Some(NAVIDROME) => "Navidrome",
+            _ => session.provider_name()?,
+        };
+        let url = domain
+            .and(client)
+            .and_then(|client| client.share_url(MediaKind::Track, id));
+        Some(Provider {
+            domain: domain.map(str::to_owned),
+            name: name.to_owned(),
+            url,
+        })
     }
 
     /// Reports a pause or a landed seek to the provider, for the track `begin` saw start. A
@@ -540,7 +727,7 @@ impl Scrobbling {
             }
             false => {
                 self.report(Report::Paused, cx);
-                self.rows.iter_mut().for_each(ScrobbleRow::hide);
+                self.hold(cx);
             }
         }
     }
@@ -551,6 +738,7 @@ impl Scrobbling {
     fn end(&mut self, cx: &mut Context<Self>) {
         self.report(Report::Stopped, cx);
         self.play = None;
+        self.details = Details::default();
         self.current = None;
         self.reported = false;
         self.listened = Duration::ZERO;
@@ -620,6 +808,20 @@ impl Scrobbling {
         if playing && self.told.elapsed() >= BEAT {
             self.report(Report::Progress, cx);
         }
+        // the engine reports the sound a moment after the track starts, so a service that hears
+        // the details is told again once it is known
+        let mut details = std::mem::take(&mut self.details);
+        let heard = self.play.is_some() && self.hear(&mut details, cx);
+        self.details = details;
+        if heard
+            && playing
+            && let Some(play) = self.play.as_ref()
+        {
+            for row in self.rows.iter_mut().filter(|row| row.shown && row.details) {
+                let play = row.spell(play, &self.details);
+                row.tell(Now::Playing(play, self.position));
+            }
+        }
         let played = self.time_listened();
         let Some(play) = self.play.as_ref() else {
             return;
@@ -646,7 +848,8 @@ impl Scrobbling {
                 continue;
             }
             row.sent = true;
-            row.submit.play(row.account.clone(), play.clone());
+            row.submit
+                .play(row.account.clone(), row.spell(play, &self.details));
         }
     }
 
@@ -780,7 +983,67 @@ fn played(track: &Track, at: SystemTime) -> Option<Play> {
         duration: track.duration,
         at,
         isrc: track.isrc.clone().filter(|isrc| !isrc.is_empty()),
+        track_number: Some(track.track_number).filter(|number| *number > 0),
+        provider: None,
+        details: None,
     })
+}
+
+/// What a track's sound was, from what the engine reported. The file's figures stand for a
+/// stream that is the file, and only what its encoding says of itself for one a server
+/// converted, since the rate and channels Sonora decodes are then the conversion's.
+fn audio(signal: &TrackSignal) -> Audio {
+    match signal.converted_from {
+        Some(file) => Audio {
+            source: Some(file),
+            rate: None,
+            channels: None,
+            delivered: signal.encoding,
+        },
+        None => Audio {
+            source: signal.encoding,
+            rate: Some(signal.rate),
+            channels: Some(signal.channels),
+            delivered: None,
+        },
+    }
+}
+
+/// The id this install sends as its `machine_id`, made the first time it is asked for and kept
+/// in `app_state` from then on. It is random, so it names no machine and no person.
+fn machine_id(database: &Database) -> anyhow::Result<String> {
+    let connection = database.open()?;
+    let kept: Option<String> = connection
+        .query_row(
+            "SELECT value FROM app_state WHERE key = ?1",
+            [MACHINE_KEY],
+            |row| row.get(0),
+        )
+        .optional()
+        .context("cannot read the machine id")?;
+    if let Some(kept) = kept.filter(|kept| !kept.is_empty()) {
+        return Ok(kept);
+    }
+    let made = format!(
+        "sonora:{:016x}{:016x}",
+        fastrand::u64(..),
+        fastrand::u64(..)
+    );
+    connection
+        .execute(
+            "INSERT INTO app_state (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO NOTHING",
+            [MACHINE_KEY, made.as_str()],
+        )
+        .context("cannot keep the machine id")?;
+    // another writer may have kept one first, and that one wins
+    connection
+        .query_row(
+            "SELECT value FROM app_state WHERE key = ?1",
+            [MACHINE_KEY],
+            |row| row.get(0),
+        )
+        .context("cannot read the machine id back")
 }
 
 /// Starts the task that sends state reports in the order they were queued. Before each one goes
@@ -841,6 +1104,7 @@ fn tell(
                 Now::Playing(play, position) => {
                     service.now_playing(&account, play, *position).await
                 }
+                Now::Paused(play, position) => service.paused(&account, play, *position).await,
                 Now::Stopped => service.stopped(&account).await,
             };
             if let Err(error) = &answer {

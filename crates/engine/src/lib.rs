@@ -112,8 +112,14 @@ pub trait Fetch: Send + Sync + 'static {
         None
     }
 
-    /// How the track is encoded, when the fetch learned it. The signal path shows it.
+    /// How the stream is encoded, when the fetch learned it. The signal path shows it.
     fn encoding(&self, _loaded: &Self::Loaded) -> Option<Encoding> {
+        None
+    }
+
+    /// How the file the server keeps is encoded, when the server converted it into what
+    /// [`Fetch::encoding`] reports before sending it. `None` for a stream that is the file.
+    fn converted_from(&self, _loaded: &Self::Loaded) -> Option<Encoding> {
         None
     }
 
@@ -1146,6 +1152,7 @@ impl<F: Fetch> Playing<F> {
     fn announce(&self, fetch: &F, normalise: bool, events: &UnboundedSender<PlaybackEvent>) {
         let track = TrackSignal {
             encoding: fetch.encoding(&self.loaded),
+            converted_from: fetch.converted_from(&self.loaded),
             rate: self.rate,
             channels: self.channels,
             normalisation: match normalise {

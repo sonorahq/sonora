@@ -43,6 +43,10 @@ pub fn track(song: Child, cover: Option<String>) -> Track {
         tags: song.groupings.unwrap_or_default(),
         moods: song.moods.unwrap_or_default(),
         bpm: song.bpm.filter(|bpm| *bpm > 0).map(|bpm| bpm as f32),
+        // only an OpenSubsonic server lists them, and scrobbling finds the recording by the first
+        isrc: song
+            .isrc
+            .and_then(|codes| codes.into_iter().find(|code| !code.trim().is_empty())),
         ..Track::default()
     }
 }

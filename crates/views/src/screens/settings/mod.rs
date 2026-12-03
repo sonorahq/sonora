@@ -158,6 +158,8 @@ enum Slot {
     /// Every scrobbling service, as cards.
     Scrobbles,
     ScrobbleProvider,
+    /// The switch for the playback details of the scrobbling service at this index.
+    ScrobbleDetails(usize),
     /// The shortcut at this place in `input::shortcuts`.
     Keybind(usize),
     KeybindsReset,
@@ -1319,6 +1321,7 @@ impl SettingsView {
             ),
             Slot::Scrobbles => self.scrobbles_meta(cx),
             Slot::ScrobbleProvider => self.scrobble_provider_meta(cx)?,
+            Slot::ScrobbleDetails(index) => self.scrobble_details_meta(index, cx)?,
             Slot::Keybind(index) => self.keybind_meta(index, cx)?,
             Slot::KeybindsReset => (t!("keybinds-reset-all"), SharedString::default()),
             Slot::Version => (t!("settings-version"), t!("settings-version-detail")),
@@ -1430,6 +1433,7 @@ impl SettingsView {
             Slot::DiscordOptions => self.discord_options(cx),
             Slot::Scrobbles => div().into_any_element(),
             Slot::ScrobbleProvider => self.scrobble_provider_row(cx),
+            Slot::ScrobbleDetails(index) => self.scrobble_details_row(index, cx),
             Slot::Keybind(index) => self.keybind_row(index, cx),
             Slot::KeybindsReset => self.keybinds_reset_row(cx),
             Slot::Version => self.version_row(window, cx),

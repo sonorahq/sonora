@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
-use music::credentials;
+use music::{Encoding, credentials};
 use serde::{Deserialize, Serialize};
 
 mod audioscrobbler;
@@ -95,6 +95,71 @@ pub struct Play {
     /// The recording's ISRC, when the provider knows it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub isrc: Option<String>,
+    /// The track's number on its disc, when the provider knows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub track_number: Option<u32>,
+    /// The service the track was played from, when it was not a file of the music folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<Provider>,
+    /// What only the player knows about the listen. It is filled only for a service that
+    /// [takes details](Service::takes_details) and whose user turned them on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub details: Option<Details>,
+}
+
+/// The service a listen was played from.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Provider {
+    /// The service's own domain, such as `spotify.com`. Only a public streaming service has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub domain: Option<String>,
+    /// The name the service goes by, such as `Spotify` or `Navidrome`.
+    pub name: String,
+    /// A public link to the track on the service, which only a public streaming service gives.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+}
+
+/// What only the player knows about a listen: how the sound reached the listener and why the
+/// track came up. Every part is optional, and a missing one is left out rather than guessed.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Details {
+    /// What Sonora decoded, when its own engine played the track.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audio: Option<Audio>,
+    /// A random id this install made once, never the machine's name.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub machine: String,
+    /// The name of the output device the sound played through, when Sonora chose it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
+    /// Whether shuffle picked the track.
+    pub shuffle: bool,
+    /// The name of the album, playlist or radio the queue was filled from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub queue: Option<String>,
+    /// The track's id on the Navidrome server that played it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub navidrome: Option<String>,
+}
+
+/// How a played track was encoded.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Audio {
+    /// The file's encoding, or the stream's for a service that streams no file of its own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<Encoding>,
+    /// The source's sample rate in hertz.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rate: Option<u32>,
+    /// The source's channel count.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub channels: Option<u16>,
+    /// What the server converted the source into before sending it. `None` for a direct play.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delivered: Option<Encoding>,
 }
 
 impl Play {
@@ -228,6 +293,19 @@ pub trait Service: Send + Sync {
     async fn now_playing(&self, account: &Account, play: &Play, position: Duration) -> Result<()> {
         let _ = (account, play, position);
         Ok(())
+    }
+
+    /// Tells the service the play is paused at `position`. A service with no paused state of its
+    /// own keeps the default, which takes the now-playing report back as [`Service::stopped`].
+    async fn paused(&self, account: &Account, play: &Play, position: Duration) -> Result<()> {
+        let _ = (play, position);
+        self.stopped(account).await
+    }
+
+    /// Whether the service can carry a play's [`Details`]. The user turns them on per service,
+    /// and a service that keeps the default never sees them.
+    fn takes_details(&self) -> bool {
+        false
     }
 
     /// Takes back the last `now_playing` after a pause, the end of playback or a quit. A service

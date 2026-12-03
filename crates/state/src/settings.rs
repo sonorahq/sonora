@@ -537,6 +537,11 @@ struct Values {
     /// Linked scrobbling services, by slug, that the user switched off. Their link stays.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     scrobbling_off: BTreeSet<String>,
+    /// Scrobbling services, by slug, that the user asked to also hear the playback details: the
+    /// audio format, the output device, shuffle and the play position. Off unless listed, so a
+    /// public service never hears a device name unasked.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    scrobbling_details: BTreeSet<String>,
     /// Providers, by slug, whose plays stay out of the linked scrobbling services. Some of them
     /// scrobble to Last.fm on their own, and with both on every listen is counted twice.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
@@ -871,6 +876,7 @@ impl Default for Values {
             silenced_requirements: Vec::new(),
             legacy_scrobbling: BTreeMap::new(),
             scrobbling_off: BTreeSet::new(),
+            scrobbling_details: BTreeSet::new(),
             unscrobbled: BTreeSet::new(),
             keybinds: BTreeMap::new(),
             appearance: Appearance::default(),
@@ -1515,6 +1521,11 @@ impl AppSettings {
     /// Whether listens go to the scrobbling service with this slug once it is linked.
     pub fn scrobbling_on(&self, service: &str) -> bool {
         !self.values.scrobbling_off.contains(service)
+    }
+
+    /// Whether the scrobbling service with this slug hears the playback details of each listen.
+    pub fn scrobbling_details(&self, service: &str) -> bool {
+        self.values.scrobbling_details.contains(service)
     }
 
     /// The scrobbling accounts an older Sonora left in `settings.json`, keyed by service slug.
@@ -2223,6 +2234,17 @@ impl AppSettings {
             false => self.values.unscrobbled.insert(provider.to_owned()),
         };
         self.schedule_save(cx);
+    }
+
+    /// Turns the playback details on or off for one scrobbling service.
+    pub fn set_scrobbling_details(&mut self, service: &str, enabled: bool, cx: &mut Context<Self>) {
+        let changed = match enabled {
+            true => self.values.scrobbling_details.insert(service.to_owned()),
+            false => self.values.scrobbling_details.remove(service),
+        };
+        if changed {
+            self.schedule_save(cx);
+        }
     }
 
     /// Turns submissions to one scrobbling service on or off, leaving its link alone.

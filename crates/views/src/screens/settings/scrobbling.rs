@@ -18,13 +18,24 @@ struct Field {
 
 impl SettingsView {
     /// One card per scrobbling service, in the order the `scrobble` crate lists them, then the
-    /// switch for the active provider's plays when a provider is signed in.
+    /// switch for the active provider's plays when a provider is signed in, then the playback
+    /// details switch of each linked service that takes them.
     pub(super) fn scrobbling_groups(&self, cx: &App) -> Vec<Group> {
         let provider = self.session.read(cx).provider_slug().is_some();
+        let details = self
+            .scrobbling
+            .read(cx)
+            .rows()
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| row.linked() && row.takes_details())
+            .map(|(index, _)| Slot::ScrobbleDetails(index))
+            .collect::<Vec<_>>();
         vec![
             Group::untitled()
                 .cards(Slot::Scrobbles)
-                .rows(provider.then_some(Slot::ScrobbleProvider)),
+                .rows(provider.then_some(Slot::ScrobbleProvider))
+                .rows(details),
         ]
     }
 
@@ -67,6 +78,46 @@ impl SettingsView {
                         .update(cx, |settings, cx| settings.set_scrobbles(slug, !on, cx));
                 }))
                 .into_any_element(),
+        )
+    }
+
+    /// The playback details switch's label and explanation, named after the service at `index`.
+    pub(super) fn scrobble_details_meta(
+        &self,
+        index: usize,
+        cx: &App,
+    ) -> Option<(SharedString, SharedString)> {
+        let rows = self.scrobbling.read(cx).rows();
+        let service = rows.get(index)?.id();
+        let name = i18n::lookup(&format!("settings-{service}"), None);
+        Some((
+            t!("settings-scrobble-details", service = name.as_ref()),
+            t!("settings-scrobble-details-detail"),
+        ))
+    }
+
+    /// The switch that adds the audio format, output device, shuffle and play position to every
+    /// listen sent to the service at `index`, for a server such as Tapedeck that reads them.
+    pub(super) fn scrobble_details_row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+        let Some((label, _)) = self.scrobble_details_meta(index, cx) else {
+            return div().into_any_element();
+        };
+        let row = &self.scrobbling.read(cx).rows()[index];
+        let (service, on) = (row.id(), row.details());
+
+        self.row(
+            label.clone(),
+            Switch::new(
+                SharedString::from(format!("scrobble-details-{service}")),
+                on,
+            )
+            .name(label)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.scrobbling.update(cx, |scrobbling, cx| {
+                    scrobbling.set_details(service, !on, cx)
+                });
+            }))
+            .into_any_element(),
         )
     }
 

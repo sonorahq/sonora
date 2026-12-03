@@ -23,6 +23,7 @@ use opensubsonic::{
     AlbumListOptions, Auth, Client, RandomSongsOptions, Search3Options, StreamOptions,
     UpdatePlaylistOptions,
 };
+use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, OnceCell};
 use tokio::task::JoinSet;
 
@@ -148,6 +149,25 @@ pub struct Details {
     pub loudness: Option<Loudness>,
     /// The artist and title, which a plain download's file is named after.
     pub label: Option<String>,
+    /// How the server keeps the track's file.
+    pub file: Kept,
+}
+
+/// How a server keeps a track's file, as `getSong` describes it. Any of it may be missing,
+/// since a plain Subsonic server reports less than an OpenSubsonic one.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Kept {
+    /// The file's extension, such as `flac` or `mp3`.
+    pub suffix: Option<String>,
+    /// The file's MIME type.
+    pub content_type: Option<String>,
+    /// The bit rate in kilobits a second.
+    pub kbps: Option<u32>,
+    /// The bits per sample, which only a lossless file has.
+    pub depth: Option<u8>,
+    /// The sample rate in hertz.
+    pub rate: Option<u32>,
 }
 
 /// The ids a paged listing already holds, so a repeat page tells it apart from fresh rows. Some
@@ -862,6 +882,15 @@ impl MusicApi for SubsonicClient {
 
     fn share_url(&self, _kind: MediaKind, _id: &str) -> Option<String> {
         None
+    }
+
+    /// Navidrome, once the sign-in has asked what the server is. Every sign-in asks, to learn
+    /// what the server can do.
+    fn server_kind(&self) -> Option<&'static str> {
+        self.navidrome
+            .get()
+            .is_some_and(Option::is_some)
+            .then_some("navidrome")
     }
 
     /// A share link from Navidrome, the one already made for `id` when there is one.
@@ -2109,10 +2138,21 @@ impl SubsonicClient {
             Some(artist) if !artist.is_empty() => format!("{artist} - {}", song.title.trim()),
             _ => song.title.trim().to_owned(),
         };
+        let positive = |value: Option<i32>| value.and_then(|value| u32::try_from(value).ok());
+        let file = Kept {
+            suffix: song.suffix.filter(|suffix| !suffix.is_empty()),
+            content_type: song.content_type.filter(|kind| !kind.is_empty()),
+            kbps: positive(song.bit_rate).filter(|kbps| *kbps > 0),
+            depth: positive(song.bit_depth)
+                .and_then(|depth| u8::try_from(depth).ok())
+                .filter(|depth| *depth > 0),
+            rate: positive(song.sampling_rate).filter(|rate| *rate > 0),
+        };
         Details {
             duration,
             loudness,
             label: Some(label),
+            file,
         }
     }
 }

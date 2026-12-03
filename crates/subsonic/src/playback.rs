@@ -15,7 +15,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 use engine::{self, Fetch, Loudness};
 use music::vault::{Recording, Shelf};
-use music::{Ask, PlaybackFactory, TrackId, Transcode};
+use music::{Ask, Codec, Encoding, PlaybackFactory, TrackId, Transcode};
 use serde::{Deserialize, Serialize};
 use sound::aac::Aac;
 use sound::decode::{Decoded, Media};
@@ -23,7 +23,11 @@ use sound::mp4::{Input, Prepared, Remote};
 use sound::ranged;
 use sound::stream::{Plain, Stream};
 
-use crate::client::{Details, SubsonicClient};
+use crate::client::{Details, Kept, SubsonicClient};
+
+/// The bit rate in kilobits a second at or above which an MP4 file is Apple Lossless rather
+/// than AAC, which tops out well below it.
+const LOSSLESS_KBPS: u32 = 500;
 
 /// A track downloading, and what the server says about its length and loudness.
 #[derive(Clone)]
@@ -34,6 +38,10 @@ pub struct Loaded {
     /// What a seek past the download fetches the file through. Only an original file the server
     /// sends with a length and answers ranges for has one, and a kept track is whole without it.
     file: Option<Arc<ranged::File>>,
+    /// The MIME type the server sent the stream as, which tells a converted stream from the file.
+    sent: Option<String>,
+    /// The conversion Sonora asked for.
+    transcode: Transcode,
 }
 
 /// Starts the playback engine for a session, signed in or offline.
@@ -64,16 +72,34 @@ struct Facts {
     duration_ms: Option<u64>,
     lufs: Option<f32>,
     peak: Option<f32>,
+    #[serde(default)]
+    file: Kept,
+    #[serde(default)]
+    sent: Option<String>,
 }
 
-impl From<Details> for Facts {
-    fn from(details: Details) -> Self {
+impl Facts {
+    fn of(details: Details, sent: Option<String>) -> Self {
         Self {
             duration_ms: details.duration.map(|duration| duration.as_millis() as u64),
             lufs: details.loudness.map(|loudness| loudness.lufs),
             peak: details.loudness.and_then(|loudness| loudness.peak),
+            file: details.file,
+            sent,
         }
     }
+}
+
+/// A codec as far as telling a converted stream from the file goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Flac,
+    Alac,
+    Pcm,
+    Aac,
+    Vorbis,
+    Mp3,
+    Opus,
 }
 
 impl Subsonic {
@@ -102,19 +128,25 @@ impl Subsonic {
             .ok()?;
         let prepared = Prepared::load(&mut stream, None).await.ok()?;
         log::debug!("playback: {id} started from the vault");
-        let details = facts.map_or_else(Details::default, |facts| Details {
-            duration: facts.duration_ms.map(Duration::from_millis),
-            loudness: facts.lufs.map(|lufs| Loudness {
-                lufs,
-                peak: facts.peak,
-            }),
-            label: None,
+        let (details, sent) = facts.map_or_else(Default::default, |facts| {
+            let details = Details {
+                duration: facts.duration_ms.map(Duration::from_millis),
+                loudness: facts.lufs.map(|lufs| Loudness {
+                    lufs,
+                    peak: facts.peak,
+                }),
+                label: None,
+                file: facts.file,
+            };
+            (details, facts.sent)
         });
         Some(Loaded {
             stream,
             details,
             prepared,
             file: None,
+            sent,
+            transcode,
         })
     }
 }
@@ -148,14 +180,23 @@ impl Fetch for Subsonic {
                     false => &self.client.http,
                 };
                 let response = self.client.open_stream(http, id, ask.transcode).await?;
+                let sent = response
+                    .headers()
+                    .get(reqwest::header::CONTENT_TYPE)
+                    .and_then(|value| value.to_str().ok())
+                    .map(str::to_owned);
                 let total = response.content_length();
                 let remote = Remote::new(&response);
                 let seekable = original && ranged::ranges(&response);
                 let body = match &self.shelf {
                     Some(shelf) => {
                         let told = told.clone();
+                        let sent = sent.clone();
                         let facts = move || {
-                            let facts = told.get().cloned().map(Facts::from);
+                            let facts = told
+                                .get()
+                                .cloned()
+                                .map(|details| Facts::of(details, sent.clone()));
                             serde_json::to_vec(&facts).ok()
                         };
                         shelf.keep(id, &self.variant(ask.transcode), facts, response)
@@ -171,7 +212,7 @@ impl Fetch for Subsonic {
                 let file = remote
                     .filter(|_| seekable)
                     .and_then(|remote| remote.file("subsonic", id, self.media.clone(), &stream));
-                anyhow::Ok((stream, prepared, file))
+                anyhow::Ok((stream, prepared, file, sent))
             },
             async {
                 let details = self.client.details(id).await;
@@ -179,12 +220,14 @@ impl Fetch for Subsonic {
                 details
             },
         );
-        let (stream, prepared, file) = stream?;
+        let (stream, prepared, file, sent) = stream?;
         Ok(Loaded {
             stream,
             details,
             prepared,
             file,
+            sent,
+            transcode: ask.transcode,
         })
     }
 
@@ -199,6 +242,24 @@ impl Fetch for Subsonic {
 
     fn loudness(&self, loaded: &Loaded) -> Option<Loudness> {
         loaded.details.loudness
+    }
+
+    fn encoding(&self, loaded: &Loaded) -> Option<Encoding> {
+        encodings(
+            &loaded.details.file,
+            loaded.sent.as_deref(),
+            loaded.transcode,
+        )
+        .0
+    }
+
+    fn converted_from(&self, loaded: &Loaded) -> Option<Encoding> {
+        encodings(
+            &loaded.details.file,
+            loaded.sent.as_deref(),
+            loaded.transcode,
+        )
+        .1
     }
 
     async fn downloaded(&self, loaded: &Loaded) {
@@ -266,5 +327,119 @@ impl Fetch for Subsonic {
     /// every seek starts a fresh one that knows the length if the download has ended by then.
     fn reopen_to_seek(&self) -> bool {
         true
+    }
+}
+
+/// What the stream Sonora decodes is encoded as, and what the file the server keeps is encoded
+/// as when the server converted it on the way. A stream of another codec than the file, or of
+/// the same lossy codec at a lower bit rate than the file's, is a converted one. `sent` is the
+/// MIME type the stream came as, which an Ogg or MP4 container leaves ambiguous, so the codec
+/// asked for or the file's own settles it.
+fn encodings(
+    file: &Kept,
+    sent: Option<&str>,
+    transcode: Transcode,
+) -> (Option<Encoding>, Option<Encoding>) {
+    let kept = file_kind(file);
+    let asked = transcode.codec.map(|codec| match codec {
+        Codec::Mp3 => Kind::Mp3,
+        Codec::Opus => Kind::Opus,
+        Codec::Aac => Kind::Aac,
+    });
+    let streamed = sent
+        .map(mime_kinds)
+        .and_then(|kinds| {
+            [asked, kept]
+                .into_iter()
+                .flatten()
+                .find(|kind| kinds.contains(kind))
+                .or_else(|| kinds.first().copied())
+        })
+        .or(asked);
+    let original = kept.map(|kind| encoding(kind, file.kbps, file));
+    let converted = match (kept, streamed) {
+        (Some(kept), Some(streamed)) if kept != streamed => Some(streamed),
+        (Some(kept), Some(_)) => transcode
+            .bitrate
+            .zip(file.kbps)
+            .filter(|(asked, own)| !lossless(kept) && asked < own)
+            .map(|_| kept),
+        _ => None,
+    };
+    match converted {
+        Some(streamed) => {
+            let delivered = encoding(streamed, transcode.bitrate, &Kept::default());
+            (Some(delivered), original)
+        }
+        None => (original, None),
+    }
+}
+
+/// The codec of a file, by its extension and then by its MIME type. An MP4 file holds Apple
+/// Lossless or AAC, and servers report a bit depth for both, so its bit rate tells them apart:
+/// AAC never comes near [`LOSSLESS_KBPS`]. An MP4 file of unknown bit rate stays unknown.
+fn file_kind(file: &Kept) -> Option<Kind> {
+    let mp4 = || match file.kbps? >= LOSSLESS_KBPS {
+        true => Some(Kind::Alac),
+        false => Some(Kind::Aac),
+    };
+    if let Some(suffix) = file.suffix.as_deref() {
+        return match suffix.to_ascii_lowercase().as_str() {
+            "flac" => Some(Kind::Flac),
+            "alac" => Some(Kind::Alac),
+            "m4a" | "m4b" | "mp4" => mp4(),
+            "aac" => Some(Kind::Aac),
+            "wav" | "wave" | "aif" | "aiff" | "aifc" => Some(Kind::Pcm),
+            "mp3" => Some(Kind::Mp3),
+            "ogg" | "oga" => Some(Kind::Vorbis),
+            "opus" => Some(Kind::Opus),
+            _ => None,
+        };
+    }
+    match mime_kinds(file.content_type.as_deref()?) {
+        [Kind::Aac, Kind::Alac] => mp4(),
+        kinds => kinds.first().copied(),
+    }
+}
+
+/// The codecs a MIME type may carry, the likelier first. A container type such as Ogg or MP4
+/// names more than one, unless its `codecs` parameter says which. A server that converts into
+/// Ogg sends Opus unless told otherwise, as Navidrome does, so Opus comes first there.
+fn mime_kinds(mime: &str) -> &'static [Kind] {
+    let mime = mime.to_ascii_lowercase();
+    let mut parts = mime.split(';').map(str::trim);
+    let base = parts.next().unwrap_or_default();
+    let opus = parts.any(|part| part.contains("opus"));
+    match base {
+        "audio/flac" | "audio/x-flac" => &[Kind::Flac],
+        "audio/mpeg" | "audio/mp3" | "audio/mpeg3" | "audio/x-mpeg" => &[Kind::Mp3],
+        "audio/opus" => &[Kind::Opus],
+        "audio/ogg" | "application/ogg" | "audio/x-ogg" if opus => &[Kind::Opus],
+        "audio/ogg" | "application/ogg" | "audio/x-ogg" => &[Kind::Opus, Kind::Vorbis],
+        "audio/aac" | "audio/aacp" | "audio/x-aac" => &[Kind::Aac],
+        "audio/mp4" | "audio/m4a" | "audio/x-m4a" => &[Kind::Aac, Kind::Alac],
+        "audio/wav" | "audio/x-wav" | "audio/wave" | "audio/aiff" | "audio/x-aiff" => &[Kind::Pcm],
+        _ => &[],
+    }
+}
+
+fn lossless(kind: Kind) -> bool {
+    matches!(kind, Kind::Flac | Kind::Alac | Kind::Pcm)
+}
+
+/// A codec with what is known of its figures. A lossless one with no known bit depth, or a FLAC
+/// with no known sample rate, cannot be spelled and reads as [`Encoding::Other`]. A lossy one
+/// with no known bit rate carries zero.
+fn encoding(kind: Kind, kbps: Option<u32>, file: &Kept) -> Encoding {
+    let kbps = kbps.unwrap_or(0);
+    match (kind, file.depth, file.rate) {
+        (Kind::Flac, Some(depth), Some(rate)) => Encoding::Flac { depth, rate },
+        (Kind::Alac, Some(depth), _) => Encoding::Alac { depth },
+        (Kind::Pcm, Some(depth), _) => Encoding::Pcm { depth },
+        (Kind::Flac | Kind::Alac | Kind::Pcm, ..) => Encoding::Other,
+        (Kind::Aac, ..) => Encoding::Aac { kbps },
+        (Kind::Vorbis, ..) => Encoding::Vorbis { kbps },
+        (Kind::Mp3, ..) => Encoding::Mp3 { kbps },
+        (Kind::Opus, ..) => Encoding::Opus { kbps },
     }
 }
