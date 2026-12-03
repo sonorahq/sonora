@@ -18,7 +18,7 @@ use crate::{
 };
 
 /// How many upcoming tracks Connect reports, few enough not to overload Spotify's web player.
-const UPCOMING: usize = 80;
+pub(crate) const UPCOMING: usize = 80;
 /// How many played tracks Connect reports. The local queue keeps a longer history of its own.
 const PREVIOUS: usize = 10;
 /// Resolving a queue should not fan out into a request for every track at once.
@@ -175,8 +175,6 @@ pub struct Devices {
     io: Io,
     link: Option<Arc<Connect>>,
     mode: Mode,
-    /// The last transport intent sent to Soloist before it reported a current track.
-    local_intent: Option<bool>,
     /// The name last handed to the link.
     named: Option<Naming>,
     roster: Roster,
@@ -274,7 +272,6 @@ impl Devices {
             io,
             link: None,
             mode: Mode::Off,
-            local_intent: None,
             named: None,
             roster: Roster::default(),
             jam: None,
@@ -579,9 +576,29 @@ impl Devices {
         }
     }
 
-    /// The independently registered player on this computer, when one is available.
-    pub fn local_device(&self) -> Option<&Device> {
-        self.roster.local.as_ref()
+    /// Whether this app follows the account's devices without being one of them, as it does
+    /// while Soloist plays for it.
+    pub fn observes(&self) -> bool {
+        self.mode == Mode::Observe
+    }
+
+    /// Brings what the other device plays into this app, which then plays it through Soloist.
+    /// Soloist is never offered as a device, so this stands in for a transfer to it.
+    pub fn take_back(&mut self, cx: &mut Context<Self>) {
+        let Some(remote) = self.steered() else {
+            return;
+        };
+        if remote.state.playing {
+            self.control(&remote.device.id, Command::Pause);
+        }
+        self.start(
+            Start {
+                state: remote.state,
+                preserve_queue: true,
+                restart: true,
+            },
+            cx,
+        );
     }
 
     /// Whether Sonora itself is registered as a transfer target.
@@ -606,14 +623,45 @@ impl Devices {
         let Some(link) = self.link.clone() else {
             return;
         };
-        // a song that was loaded and never played is not reported, so picking a device counts as
-        // taking it, which reports it ahead of the transfer that carries it there. With nothing
-        // loaded there is nothing to take, and the device picked is where what comes next plays.
-        if self.elsewhere().is_none() && !self.claimed && self.queue.read(cx).current().is_some() {
-            self.claimed = true;
-            self.publish(cx);
+        match self.mode {
+            // Soloist plays for this app, or nothing plays. A transfer from Soloist would carry
+            // only what Soloist holds, so the device starts this app's queue and this app pauses.
+            Mode::Observe if self.elsewhere().is_none() => {
+                if let Some(mut state) = self.snapshot(cx) {
+                    // the device knows the song by its uri alone, and a song queued by hand has
+                    // no place in the collection, so it starts on its own
+                    if let Some(track) = &mut state.track {
+                        track.uid.clear();
+                        if track.queued {
+                            state.context = None;
+                            state.index = None;
+                        }
+                    }
+                    let start = Start {
+                        state: Arc::new(state),
+                        preserve_queue: true,
+                        restart: true,
+                    };
+                    self.here(cx, |playback, cx| playback.pause(cx));
+                    link.send(Request::Control(device.to_owned(), Command::Start(start)));
+                }
+            }
+            _ => {
+                // a song that was loaded and never played is not reported, so picking a device
+                // counts as taking it, which reports it ahead of the transfer that carries it
+                // there. With nothing loaded there is nothing to take, and the device picked is
+                // where what comes next plays.
+                if self.mode == Mode::Publish
+                    && self.elsewhere().is_none()
+                    && !self.claimed
+                    && self.queue.read(cx).current().is_some()
+                {
+                    self.claimed = true;
+                    self.publish(cx);
+                }
+                link.send(Request::Transfer(device.to_owned()));
+            }
         }
-        link.send(Request::Transfer(device.to_owned()));
         let limit = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(CONNECT_LIMIT).await;
             this.update(cx, |this, cx| {
@@ -642,42 +690,6 @@ impl Devices {
         if let Some(link) = &self.link {
             link.send(Request::Control(device.to_owned(), command));
         }
-    }
-
-    /// Routes playback to the configured external engine, even while it registers.
-    pub(crate) fn controls_local_device(&self) -> bool {
-        self.mode == Mode::Observe
-    }
-
-    /// Whether pending playback should begin when Soloist becomes ready.
-    pub(crate) fn local_playing_intent(&self) -> Option<bool> {
-        self.local_intent
-    }
-
-    /// Sends a command to Soloist and remembers its transport intent until a track is reported.
-    pub(crate) fn control_local_device(&mut self, command: Command) {
-        if let Some(link) = &self.link {
-            self.local_intent = match &command {
-                Command::Start(start) => Some(start.state.playing),
-                Command::Play => Some(true),
-                Command::Pause => Some(false),
-                _ => self.local_intent,
-            };
-            link.send(Request::ControlLocal(command));
-        }
-    }
-
-    /// Captures the active Soloist queue before its daemon stops.
-    pub(crate) fn local_device_playback(&self) -> Option<Start> {
-        let remote = self.steered()?;
-        if self.roster.local.as_ref()?.id != remote.device.id || remote.state.track.is_none() {
-            return None;
-        }
-        Some(Start {
-            state: remote.state,
-            preserve_queue: true,
-            restart: true,
-        })
     }
 
     /// Changes the device's volume and shows the requested level until its next report arrives.
@@ -1050,7 +1062,6 @@ impl Devices {
     fn reset(&mut self, link: Option<Arc<Connect>>) {
         self.link = link;
         self.mode = Mode::Off;
-        self.local_intent = None;
         self.named = None;
         self.roster = Roster::default();
         self.jam = None;
@@ -1077,7 +1088,8 @@ impl Devices {
         self.held_shift = None;
     }
 
-    /// Follows the device network, with Soloist handling local device registration when active.
+    /// Follows the device network. While Soloist plays for this app the app only observes it,
+    /// since Soloist is the account's device on this computer.
     pub(crate) fn apply(&mut self, cx: &mut Context<Self>) {
         let Some(link) = self.link.clone() else {
             return;
@@ -1123,7 +1135,6 @@ impl Devices {
         }
         self.sent = None;
         self.mode = wanted;
-        self.local_intent = None;
         link.send(Request::Mode(wanted));
         if wanted == Mode::Publish {
             self.publish(cx);
@@ -1255,12 +1266,14 @@ impl Devices {
                         before.state.playing && before.device.id == now.device.id
                     })
             });
-        if let (Some(local), Some(remote)) = (&roster.local, &roster.elsewhere)
-            && local.id == remote.device.id
-            && remote.state.track.is_some()
-        {
-            self.local_intent = None;
-        }
+        // while observing, another device taking playback, even paused, is what takes it back
+        let switched = self.mode == Mode::Observe
+            && roster.elsewhere.as_ref().is_some_and(|now| {
+                self.roster
+                    .elsewhere
+                    .as_ref()
+                    .is_none_or(|before| before.device.id != now.device.id)
+            });
         self.roster = roster;
         let taken = match (&self.connecting, &self.roster.elsewhere) {
             (Some(connecting), Some(elsewhere)) => {
@@ -1277,9 +1290,13 @@ impl Devices {
                 playback.reported_steered_volume(&device, level)
             });
         }
-        // playback taken for a local file is never reported, so the network never releases it,
-        // and another device starting to play is what takes it back
-        if started && self.claimed && self.playback.read(cx).local_active() {
+        // playback taken for a local file, or for Soloist while observing, is never reported, so
+        // the network never releases it, and another device starting to play is what takes it
+        // back
+        if (started || switched)
+            && self.claimed
+            && (self.mode == Mode::Observe || self.playback.read(cx).local_active())
+        {
             self.claimed = false;
             self.here(cx, |playback, cx| playback.pause(cx));
         }
@@ -1444,7 +1461,7 @@ impl Devices {
     }
 
     /// Carries out what another device asked of this one.
-    fn run(&mut self, command: Command, cx: &mut Context<Self>) {
+    pub(crate) fn run(&mut self, command: Command, cx: &mut Context<Self>) {
         match command {
             Command::Play => self.here(cx, |playback, cx| playback.resume(cx)),
             Command::Pause => self.here(cx, |playback, cx| playback.pause(cx)),
@@ -1540,22 +1557,33 @@ impl Devices {
             return;
         };
         // the edit was made on the last report, and one made on an older queue would undo what
-        // changed here since, so it gives way to the report of what this queue holds now
-        if !self
+        // changed here since, so it gives way to the report of what this queue holds now. An
+        // observing app reports nothing, and its edits come from the engine that plays its queue.
+        let reported = self
             .sent
             .as_deref()
-            .is_some_and(|sent| sent.same_queue(&state))
-        {
+            .is_some_and(|sent| sent.same_queue(&state));
+        if !reported && !self.observes() {
             log::debug!("connect: dropping a queue edit made on an older report");
             self.sent = None;
             self.publish(cx);
             return;
         }
-        self.start(
+        // the engine that plays an observing app's queue knows its songs only up to the first one
+        // it cannot play, so its edit stands for those and everything after them stays in place
+        let upcoming_reach = match self.observes() {
+            true => lined_up(self.queue.read(cx)),
+            false => UPCOMING,
+        };
+        self.change(
             Start {
                 state: Arc::new(Snapshot { upcoming, ..state }),
                 preserve_queue: true,
                 restart: false,
+            },
+            Reach::Reported {
+                past: PREVIOUS,
+                upcoming: upcoming_reach,
             },
             cx,
         );
@@ -1578,6 +1606,19 @@ impl Devices {
     /// here while it loaded: a handover gives way to any change, and an edit to one that moved the
     /// songs the report showed. Songs already in the queue are not read from the provider again.
     pub(crate) fn start(&mut self, start: Start, cx: &mut Context<Self>) {
+        let reach = match start.restart {
+            true => Reach::Handed,
+            false => Reach::Reported {
+                past: PREVIOUS,
+                upcoming: UPCOMING,
+            },
+        };
+        self.change(start, reach, cx);
+    }
+
+    /// Carries out [`Devices::start`], with `reach` saying how much of this queue the change
+    /// stands for.
+    fn change(&mut self, start: Start, reach: Reach, cx: &mut Context<Self>) {
         let Some(client) = self.session.read(cx).client() else {
             return;
         };
@@ -1585,13 +1626,6 @@ impl Devices {
         let capabilities = self.session.read(cx).capabilities();
         let state = start.state.clone();
         let restart = start.restart;
-        let reach = match restart {
-            true => Reach::Handed,
-            false => Reach::Reported {
-                past: PREVIOUS,
-                upcoming: UPCOMING,
-            },
-        };
         let revision = self.queue.read(cx).revision();
         let shown = self.snapshot(cx);
         let known = self.known_tracks(cx);
@@ -1805,6 +1839,16 @@ impl Devices {
             ));
         }
     }
+}
+
+/// How many of the queue's next songs the engine playing them is told of: those before the first
+/// one the provider cannot play, such as a local file, and at most [`UPCOMING`].
+pub(crate) fn lined_up(queue: &Queue) -> usize {
+    queue
+        .upcoming()
+        .take_while(|track| track.id.as_ref().is_some_and(|id| id.provider().is_some()))
+        .count()
+        .min(UPCOMING)
 }
 
 /// The collection a track was queued from, as the device network names it. `None` for one it has

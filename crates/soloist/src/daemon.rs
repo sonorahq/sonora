@@ -28,6 +28,12 @@ const RELEASE: Duration = Duration::from_secs(2);
 /// Polling interval after signalling a stale process.
 const RELEASE_POLL: Duration = Duration::from_millis(100);
 
+/// A PipeWire socket name nothing listens on. Soloist's PipeWire output fades every pause and
+/// resume, so Soloist is pointed here and falls back to its PulseAudio output, which cuts and
+/// starts cleanly and reaches PipeWire through its PulseAudio server.
+#[cfg(target_os = "linux")]
+const NO_PIPEWIRE: &str = "sonora-soloist-uses-pulseaudio";
+
 /// Allows only one Soloist launch or pairing to use the data folder at a time.
 pub(super) static RUNNING: Mutex<()> = Mutex::const_new(());
 
@@ -51,6 +57,8 @@ pub(super) fn launch(key: &str, data: &Path, flags: &[&OsStr]) -> Result<Daemon>
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    #[cfg(target_os = "linux")]
+    command.env("PIPEWIRE_REMOTE", NO_PIPEWIRE);
     tie(&mut command);
     let mut child = command
         .spawn()

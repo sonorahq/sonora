@@ -1,8 +1,9 @@
-//! Installs and pairs Spotify's standalone player, controlled through Connect.
+//! Installs and pairs Spotify's standalone player, and plays through its local WebSocket.
 
 mod archive;
 mod binary;
 mod daemon;
+mod desk;
 mod pair;
 mod player;
 mod prefs;
@@ -16,6 +17,7 @@ use music::{Encoding, Offer, Quality, credentials};
 
 pub use binary::{Build, fetch, installed};
 pub use daemon::stopped;
+pub use desk::{Bridge, Queued};
 pub use pair::{Trouble, pair};
 pub use player::start;
 

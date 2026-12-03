@@ -1,29 +1,52 @@
-//! Runs the paired Soloist daemon. Spotify Connect handles playback commands and state.
+//! Runs the paired Soloist daemon and plays through its local WebSocket. Sonora's queue picks
+//! every song. [`super::desk`] decides what Soloist hears, and this module keeps the daemon, the
+//! connection and the Connect starts going.
 
 use std::ffi::OsStr;
-use std::path::Path;
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use tokio::sync::oneshot;
+use anyhow::{Result, anyhow, ensure};
+use futures::{SinkExt as _, StreamExt as _};
+use tokio::net::TcpStream;
+use tokio::sync::{mpsc, oneshot, watch};
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 use super::daemon::{Daemon, RUNNING, launch};
+use super::desk::{Bridge, Desk, Launch, Order, Requeue};
 use super::{binary, data, key, prefs, recheck};
-use music::{PlaybackConfig, PlaybackEvent, PlaybackEvents};
+use music::connect::{Collection, QueuedTrack, Repeat};
+use music::{PlaybackConfig, PlaybackEvent, PlaybackEvents, Player, TrackId};
 
-/// Starts Soloist and stops it when the engine is dropped.
+/// How often the port file is looked for while the daemon starts.
+const CONNECT_POLL: Duration = Duration::from_millis(250);
+/// The file Soloist writes its WebSocket port to inside the data folder.
+const PORT_FILE: &str = "ws.port";
+
+type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+type Opening = Pin<Box<dyn Future<Output = Socket> + Send>>;
+
+/// Starts Soloist and stops it when the player is dropped. `bridge` starts songs inside their
+/// album or playlist through the provider's Connect session.
 pub fn start(
     username: &str,
     config: &PlaybackConfig,
-) -> (oneshot::Sender<()>, Box<dyn PlaybackEvents>) {
+    bridge: Arc<dyn Bridge>,
+) -> (Box<dyn Player>, Box<dyn PlaybackEvents>) {
     let (stop, stopped) = oneshot::channel();
-    let (failure, failed) = oneshot::channel();
+    let (orders, ordered) = mpsc::unbounded_channel();
+    let (events, heard) = mpsc::unbounded_channel();
     let username = username.to_owned();
     let normalisation = config.tuning.normalisation;
     let gapless = config.tuning.gapless;
     let quality = config.tuning.ask.quality;
-    let volume = (config.gain.clamp(0.0, 1.0).cbrt() * 100.0)
-        .round()
-        .to_string();
+    let interval = config.position_interval;
+    let volume = level(config.gain);
     let thread = std::thread::Builder::new()
         .name("soloist".into())
         .spawn(move || {
@@ -43,21 +66,41 @@ pub fn start(
                 };
                 let Some(key) = key().filter(|_| super::set_up_for(&username)) else {
                     recheck();
-                    failure.send(PlaybackEvent::Refused).ok();
+                    events.send(PlaybackEvent::Refused).ok();
                     return;
                 };
                 let data = data();
                 if let Err(error) = prefs::write(&data, normalisation, gapless, quality) {
                     log::warn!("soloist: cannot write the audio settings: {error:#}");
                 }
-                let flags = ["--cache-size", "512", "--initial-volume", &volume].map(OsStr::new);
+                let desk = Desk::new(events.clone(), bridge.clone(), volume);
+                let volume = volume.to_string();
+                let flags = [
+                    "--cache-size",
+                    "512",
+                    "--initial-volume",
+                    &volume,
+                    "--ws",
+                    "127.0.0.1:0",
+                ]
+                .map(OsStr::new);
                 let mut child = None;
-                tokio::select! {
-                    biased;
-                    _ = &mut stopped => {}
-                    () = supervise(&key, &data, &flags, &mut child) => {
-                        failure.send(PlaybackEvent::Refused).ok();
-                    }
+                let refused = drive(
+                    Supervised {
+                        key: &key,
+                        data: &data,
+                        flags: &flags,
+                        child: &mut child,
+                    },
+                    desk,
+                    bridge,
+                    ordered,
+                    stopped,
+                    interval,
+                )
+                .await;
+                if refused {
+                    events.send(PlaybackEvent::Refused).ok();
                 }
                 if let Some(mut child) = child {
                     child.stop().await;
@@ -67,25 +110,170 @@ pub fn start(
     if let Err(error) = thread {
         log::error!("soloist: cannot start its thread: {error}");
     }
-    (stop, Box::new(Events(Some(failed))))
+    let player = Remote {
+        orders,
+        within: Mutex::default(),
+        lineup: Mutex::default(),
+        _stop: stop,
+    };
+    (Box::new(player), Box::new(Events(heard)))
 }
 
-/// Retries recoverable failures. Only consecutive login refusals end supervision.
-async fn supervise(api_key: &str, data: &Path, flags: &[&OsStr], child: &mut Option<Daemon>) {
+/// What the supervisor needs to keep a daemon running.
+struct Supervised<'a> {
+    key: &'a str,
+    data: &'a Path,
+    flags: &'a [&'a OsStr],
+    child: &'a mut Option<Daemon>,
+}
+
+/// Keeps the daemon running and talks to each one it starts until the player is dropped. Says
+/// whether it stopped because Soloist can no longer sign in.
+async fn drive(
+    supervised: Supervised<'_>,
+    mut desk: Desk,
+    bridge: Arc<dyn Bridge>,
+    mut orders: mpsc::UnboundedReceiver<Order>,
+    mut stopped: oneshot::Receiver<()>,
+    interval: Duration,
+) -> bool {
+    let data = supervised.data.to_owned();
+    let (launched, mut launches) = watch::channel(0u64);
+    let supervision = supervise(supervised, &launched);
+    tokio::pin!(supervision);
+    let mut socket: Option<Socket> = None;
+    let mut opening: Option<Opening> = None;
+    let (answers, mut answered) = mpsc::unbounded_channel();
+    let (reorders, mut reordered) = mpsc::unbounded_channel();
+    let started = Arc::new(AtomicU64::new(0));
+    let writes = write(bridge, started.clone(), answers, reorders);
+    let mut ticks = tokio::time::interval(interval);
+    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        tokio::select! {
+            biased;
+            _ = &mut stopped => return false,
+            () = &mut supervision => return true,
+            Ok(()) = launches.changed() => {
+                socket = None;
+                desk.lost();
+                opening = Some(Box::pin(open(data.clone())));
+            }
+            opened = opened(&mut opening) => {
+                opening = None;
+                socket = Some(opened);
+            }
+            message = read(&mut socket) => match message {
+                Some(text) => desk.message(&text),
+                None => {
+                    log::debug!("soloist: the websocket closed");
+                    socket = None;
+                    desk.lost();
+                    opening = Some(Box::pin(open(data.clone())));
+                }
+            },
+            Some(order) = orders.recv() => desk.order(order),
+            Some((serial, result)) = answered.recv() => desk.launched(serial, result),
+            Some((serial, result)) = reordered.recv() => desk.requeued(serial, result),
+            _ = ticks.tick() => desk.tick(),
+        }
+        for launch in std::mem::take(&mut desk.launches) {
+            started.store(launch.serial, Ordering::Relaxed);
+            writes.send(Write::Start(launch)).ok();
+        }
+        for requeue in std::mem::take(&mut desk.requeues) {
+            writes.send(Write::Requeue(requeue)).ok();
+        }
+        let Some(open) = &mut socket else {
+            desk.outbox.clear();
+            continue;
+        };
+        for command in std::mem::take(&mut desk.outbox) {
+            if let Err(error) = open.send(Message::text(command.to_string())).await {
+                log::debug!("soloist: cannot send a command: {error}");
+                socket = None;
+                desk.lost();
+                opening = Some(Box::pin(open_later(data.clone())));
+                break;
+            }
+        }
+    }
+}
+
+/// A Connect request to the paired device.
+enum Write {
+    Start(Launch),
+    Requeue(Requeue),
+}
+
+/// Sends Connect requests one at a time, so a reorder never lands after a start that came later,
+/// and drops a reorder made before the latest start, which would undo that start's queue.
+/// Answers go back numbered as the desk numbered them.
+fn write(
+    bridge: Arc<dyn Bridge>,
+    started: Arc<AtomicU64>,
+    answers: mpsc::UnboundedSender<(u64, Result<()>)>,
+    reorders: mpsc::UnboundedSender<(u64, Result<()>)>,
+) -> mpsc::UnboundedSender<Write> {
+    let (writes, mut writing) = mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        while let Some(write) = writing.recv().await {
+            let device = super::device_id().ok_or_else(|| anyhow!("soloist has no device id yet"));
+            match write {
+                Write::Start(Launch { serial, start }) => {
+                    let result = match device {
+                        Ok(device) => bridge.start(device, start).await,
+                        Err(error) => Err(error),
+                    };
+                    answers.send((serial, result)).ok();
+                }
+                Write::Requeue(requeue) if requeue.after < started.load(Ordering::Relaxed) => {}
+                Write::Requeue(Requeue {
+                    serial,
+                    previous,
+                    next,
+                    ..
+                }) => {
+                    let result = match device {
+                        Ok(device) => bridge.requeue(device, previous, next).await,
+                        Err(error) => Err(error),
+                    };
+                    reorders.send((serial, result)).ok();
+                }
+            }
+        }
+    });
+    writes
+}
+
+/// Retries recoverable failures. Only consecutive login refusals end supervision. Every daemon it
+/// starts moves `launched` on, so the connection is opened afresh.
+async fn supervise(supervised: Supervised<'_>, launched: &watch::Sender<u64>) {
     const RETRY_FIRST: Duration = Duration::from_secs(5);
     const RETRY_LAST: Duration = Duration::from_secs(60);
 
+    let Supervised {
+        key: api_key,
+        data,
+        flags,
+        child,
+    } = supervised;
     let mut delay = RETRY_FIRST;
     let mut refreshed = false;
     let mut refused_before = false;
     loop {
         let started = Instant::now();
+        // a port left by an earlier run would point the connection at nothing
+        std::fs::remove_file(data.join(PORT_FILE)).ok();
         let exit = match launch(api_key, data, flags) {
-            Ok(daemon) => child
-                .insert(daemon)
-                .wait(|_| {})
-                .await
-                .map_err(anyhow::Error::from),
+            Ok(daemon) => {
+                launched.send_modify(|launches| *launches += 1);
+                child
+                    .insert(daemon)
+                    .wait(|_| {})
+                    .await
+                    .map_err(anyhow::Error::from)
+            }
             Err(error) => Err(error),
         };
         if started.elapsed() >= RETRY_LAST {
@@ -124,11 +312,147 @@ async fn supervise(api_key: &str, data: &Path, flags: &[&OsStr], child: &mut Opt
     }
 }
 
-struct Events(Option<oneshot::Receiver<PlaybackEvent>>);
+/// Connects to the daemon's WebSocket once it has written its port, retrying until it answers.
+async fn open(data: PathBuf) -> Socket {
+    loop {
+        if let Some(port) = port(&data) {
+            match tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}")).await {
+                Ok((socket, _)) => return socket,
+                Err(error) => log::debug!("soloist: cannot connect to the websocket: {error}"),
+            }
+        }
+        tokio::time::sleep(CONNECT_POLL).await;
+    }
+}
+
+/// Connects again after a pause, for a connection that just failed while the daemon runs.
+async fn open_later(data: PathBuf) -> Socket {
+    tokio::time::sleep(CONNECT_POLL).await;
+    open(data).await
+}
+
+fn port(data: &Path) -> Option<u16> {
+    std::fs::read_to_string(data.join(PORT_FILE))
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
+}
+
+/// Waits for the connection under way, or forever when none is.
+async fn opened(opening: &mut Option<Opening>) -> Socket {
+    match opening {
+        Some(opening) => opening.await,
+        None => std::future::pending().await,
+    }
+}
+
+/// The next text message, `None` once the connection is gone, or never while there is none.
+async fn read(socket: &mut Option<Socket>) -> Option<String> {
+    let Some(socket) = socket else {
+        return std::future::pending().await;
+    };
+    loop {
+        match socket.next().await? {
+            Ok(Message::Text(text)) => return Some(text.as_str().to_owned()),
+            Ok(Message::Close(_)) | Err(_) => return None,
+            Ok(_) => {}
+        }
+    }
+}
+
+/// Soloist's volume, from 0 to 100, for a linear gain.
+fn level(gain: f32) -> u8 {
+    (gain.clamp(0.0, 1.0).cbrt() * 100.0).round() as u8
+}
+
+/// The player Sonora drives. Each call becomes an order for the Soloist thread, and dropping it
+/// stops the daemon.
+struct Remote {
+    orders: mpsc::UnboundedSender<Order>,
+    /// The collection the next load plays inside, as [`Player::within`] last named it.
+    within: Mutex<Option<Collection>>,
+    /// What the queue plays after the current track, as [`Player::lineup`] last named it.
+    lineup: Mutex<Vec<QueuedTrack>>,
+    _stop: oneshot::Sender<()>,
+}
+
+impl Remote {
+    fn send(&self, order: Order) {
+        self.orders.send(order).ok();
+    }
+
+    fn load(&self, track_id: &TrackId, at: Duration, playing: bool) -> Result<()> {
+        let id = track_id.require_provider()?;
+        ensure!(
+            id.len() == 22 && id.bytes().all(|byte| byte.is_ascii_alphanumeric()),
+            "invalid Spotify track ID"
+        );
+        let within = self.within.lock().unwrap().take();
+        let lineup = self.lineup.lock().unwrap().clone();
+        self.send(Order::Load {
+            id: track_id.clone(),
+            at,
+            playing,
+            within,
+            lineup,
+        });
+        Ok(())
+    }
+}
+
+impl Player for Remote {
+    fn load(&self, track_id: &TrackId, at: Duration, _seamless: bool) -> Result<()> {
+        Remote::load(self, track_id, at, true)
+    }
+
+    fn load_paused_at(&self, track_id: &TrackId, at: Duration) -> Result<()> {
+        Remote::load(self, track_id, at, false)
+    }
+
+    fn preload(&self, _track_id: &TrackId, _segue: bool) -> Result<()> {
+        Ok(())
+    }
+
+    fn within(&self, collection: Option<&Collection>) {
+        *self.within.lock().unwrap() = collection.cloned();
+    }
+
+    fn lineup(&self, upcoming: Vec<QueuedTrack>) {
+        *self.lineup.lock().unwrap() = upcoming.clone();
+        self.send(Order::Lineup(upcoming));
+    }
+
+    fn repeat(&self, mode: Repeat) {
+        self.send(Order::Repeat(mode));
+    }
+
+    fn play(&self) {
+        self.send(Order::Play);
+    }
+
+    fn pause(&self) {
+        self.send(Order::Pause);
+    }
+
+    fn stop(&self) {
+        self.send(Order::Stop);
+    }
+
+    fn seek(&self, position: Duration) {
+        self.send(Order::Seek(position));
+    }
+
+    fn set_gain(&self, gain: f32) {
+        self.send(Order::Volume(level(gain)));
+    }
+}
+
+struct Events(mpsc::UnboundedReceiver<PlaybackEvent>);
 
 #[async_trait::async_trait]
 impl PlaybackEvents for Events {
     async fn next(&mut self) -> Option<PlaybackEvent> {
-        self.0.take()?.await.ok()
+        self.0.recv().await
     }
 }

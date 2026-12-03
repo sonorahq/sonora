@@ -23,7 +23,7 @@ use tokio::sync::watch;
 use engine::{self, Fetch, Loudness};
 use music::Quality;
 use music::vault::{Recording, Shelf};
-use music::{Ask, Encoding, Fraction, PlaybackFactory, TrackId};
+use music::{Ask, Encoding, PlaybackFactory, TrackId};
 use sound::decode::{Decoded, Media as Decodable};
 use sound::ranged::{self, Address, Reach, Resuming, Span};
 use sound::stream::{Body, Source, Stream};
@@ -570,45 +570,6 @@ impl Seek for Media {
         self.position = position;
         Ok(position)
     }
-}
-
-/// Fetches Spotify media directly and seals it in the existing download format.
-pub(super) async fn download(
-    session: &Session,
-    shelf: &Shelf,
-    id: &str,
-    quality: Quality,
-    progress: Fraction,
-) -> Result<()> {
-    shelf.settle().await;
-    if shelf.holds(id) || shelf.pin_cached(id, variant(quality)).await {
-        progress.set(1.0);
-        return Ok(());
-    }
-
-    let mut media = resolve_media(session, id, quality).await?;
-    media.fetch_key(session).await?;
-    let (mut response, _) = open_file(session, &media.facts.file_id).await?;
-    let total = response
-        .total()
-        .context("Spotify CDN did not say how long the file is")?;
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await? {
-        bytes.extend_from_slice(&chunk);
-        progress.set((bytes.len() as f32 / total as f32).min(0.99));
-    }
-    anyhow::ensure!(
-        bytes.len() > VORBIS_HEADER_LEN as usize && bytes.len() as u64 == total,
-        "Spotify download is incomplete"
-    );
-    let facts = serde_json::to_vec(&media.facts)?;
-    let shelf = shelf.clone();
-    let id = id.to_owned();
-    tokio::task::spawn_blocking(move || shelf.pin(&id, facts, &bytes))
-        .await
-        .context("the download stopped")??;
-    progress.set(1.0);
-    Ok(())
 }
 
 /// The selected file and the identity needed to request its authorized audio key.

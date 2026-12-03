@@ -936,6 +936,10 @@ pub enum PlaybackEvent {
     Throttled {
         id: Option<TrackId>,
     },
+    /// Another app of the service asked this engine for `command`, which the app carries out
+    /// as it does a command that reaches it over Connect. A start names the track the engine
+    /// already plays, which it keeps playing once the queue loads it.
+    Commanded(connect::Command),
     Refused,
     Gated,
     /// The provider refuses the network the app connects from, so no track will load until the
@@ -998,6 +1002,15 @@ pub trait Player: Send + Sync {
     /// the queue follows that collection's own order. An engine whose service shows its queue
     /// to the account's other devices plays the track there so they see what comes next.
     fn within(&self, _collection: Option<&connect::Collection>) {}
+
+    /// Names the provider's songs the queue plays after the current track, in its own order, for
+    /// an engine whose service shows them to the account's other apps. It comes ahead of every
+    /// load and again whenever the queue changes, often with the same songs.
+    fn lineup(&self, _upcoming: Vec<connect::QueuedTrack>) {}
+
+    /// Tells the engine how the queue repeats, for an engine whose service shows that to the
+    /// account's other apps. The queue still decides what plays.
+    fn repeat(&self, _mode: connect::Repeat) {}
     fn play(&self);
     fn pause(&self);
     /// Drops the track and everything fetched for it, as stopping a radio station does. Play
@@ -1100,6 +1113,12 @@ pub trait PlaybackFactory: Send + Sync {
     /// use can change while the account stays signed in.
     fn qualities(&self) -> Option<&'static [Offer]> {
         None
+    }
+
+    /// Whether the next engine can download, on top of what the provider signed in with. A
+    /// provider with a second way to play that keeps no downloads answers no while it is in use.
+    fn downloads(&self) -> bool {
+        true
     }
 }
 

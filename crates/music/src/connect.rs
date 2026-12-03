@@ -216,8 +216,6 @@ pub struct Elsewhere {
 /// Available devices and the playback Sonora is observing.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Roster {
-    /// A local player that registers independently of Sonora.
-    pub local: Option<Device>,
     pub devices: Vec<Device>,
     pub elsewhere: Option<Elsewhere>,
 }
@@ -305,8 +303,6 @@ pub enum Request {
     Publish(Option<std::sync::Arc<Snapshot>>),
     Transfer(String),
     Control(String, Command),
-    /// Controls the separately registered player on this computer.
-    ControlLocal(Command),
     /// Advances within the remote queue to a specific occurrence.
     Jump {
         device: String,
