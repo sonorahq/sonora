@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
@@ -15,7 +17,9 @@ use crate::chrome::{Searchable, Tool, Toolbar, Tooled};
 use crate::shared::blend::Joined;
 use crate::shared::hero::{HeroMetaStrip, PageHero};
 use crate::shared::page;
-use crate::shared::tracks::{HISTORY_COLUMNS, TrackSource, Tracks, drop_picked};
+use crate::shared::tracks::{
+    HISTORY_COLUMNS, PlaybackStatus, TrackSource, Tracks, drop_picked, playback_status,
+};
 
 struct HistoryTracks(Entity<History>);
 
@@ -32,6 +36,10 @@ impl Tracks for HistoryTracks {
 pub(crate) struct HistoryView {
     history: Entity<History>,
     playback: Entity<Playback>,
+    playback_status: PlaybackStatus,
+    /// How many plays the history holds and how long they run together, counted when it
+    /// changes rather than on every frame.
+    totals: (usize, Duration),
     width: Pixels,
     scrollbar: Entity<Scrollbar>,
     table: Entity<TableState<TrackSource>>,
@@ -67,12 +75,19 @@ impl HistoryView {
 
         let chrome = crate::chrome::Chrome::entity(cx);
         cx.observe(&chrome, |_, _, cx| cx.notify()).detach();
-        cx.observe(&history, |this, _, cx| {
+        cx.observe(&history, |this, history, cx| {
+            this.totals = totals(history.read(cx));
             this.table.rebuild(cx);
             cx.notify();
         })
         .detach();
-        cx.observe(&playback, |this, _, cx| {
+        let current_playback = playback_status(&playback, cx);
+        cx.observe(&playback, |this, playback, cx| {
+            let current = playback_status(&playback, cx);
+            if this.playback_status == current {
+                return;
+            }
+            this.playback_status = current;
             this.table.refresh(cx);
             cx.notify();
         })
@@ -97,8 +112,10 @@ impl HistoryView {
 
         let toolbar = Toolbar::searchable(&cx.entity(), cx);
         Self {
+            totals: totals(history.read(cx)),
             history,
             playback,
+            playback_status: current_playback,
             width,
             scrollbar,
             table,
@@ -123,12 +140,7 @@ impl HistoryView {
     }
 
     fn header(&self, cx: &mut Context<Self>) -> AnyElement {
-        let (count, duration) = {
-            let history = self.history.read(cx);
-            let tracks = history.tracks();
-            let duration: std::time::Duration = tracks.iter().map(|track| track.duration).sum();
-            (tracks.len(), duration)
-        };
+        let (count, duration) = self.totals;
         let mut strip = HeroMetaStrip::new().text(t!("count-songs", count = count));
         if !duration.is_zero() {
             strip = strip.text(runtime(duration));
@@ -245,4 +257,13 @@ impl Tooled for HistoryView {
     fn tools(&self, _cx: &App) -> Vec<Tool> {
         Vec::new()
     }
+}
+
+/// How many plays `history` holds and their running time together.
+fn totals(history: &History) -> (usize, Duration) {
+    let tracks = history.tracks();
+    (
+        tracks.len(),
+        tracks.iter().map(|track| track.duration).sum(),
+    )
 }

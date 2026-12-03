@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::panic::Location;
 use std::rc::Rc;
 use std::time::Duration;
@@ -10,10 +11,13 @@ use gpui::{
     MouseDownEvent, Pixels, SharedString, Stateful, StyledText, Task, Window, div, px, relative,
     rems, svg,
 };
-use i18n::t;
-use music::{ArtistRef, Contributor, SavedArtist};
+use i18n::{Language, t};
+use jiff::Timestamp;
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
+use music::{ArtistRef, Contributor, SavedArtist, TrackId};
 use router::{Destination, Link as _, navigate};
-use state::{Playback, Sonora};
+use state::{Origin, Playback, Sonora};
 use ui::{
     ActiveTheme as _, Artwork, Avatar, Badge, Cell, InlineLink, InlineLinks, Pin, PinKind,
     Pinnable, ROW_GROUP, STACKED_LEADING, Tails as _, Text, Theme, clock, tabular,
@@ -22,6 +26,7 @@ use ui::{
 use crate::chrome::Chrome;
 use crate::shared::hero::release_date_label;
 use crate::shared::menus::{CardMenu, Item};
+use crate::shared::tracks::{PlaybackStatus, playback_status};
 
 const PLAY: &str = "icons/play.svg";
 const PLAYING: &str = "icons/music-2.svg";
@@ -29,6 +34,10 @@ const PAUSE: &str = "icons/pause.svg";
 const UNAVAILABLE: &str = "icons/play-off.svg";
 const HOVER_PRELOAD_DELAY: Duration = Duration::from_millis(200);
 const PERSON: &str = "icons/user.svg";
+/// How many worded dates the date cells keep before they start over, far more than a list
+/// shows at once.
+const KEPT_STAMPS: usize = 4096;
+const SECONDS_PER_DAY: i64 = 86_400;
 
 pub(crate) type Tap = Box<dyn Fn(&mut App)>;
 
@@ -38,6 +47,135 @@ pub(crate) const DATE: Pixels = px(112.);
 pub(crate) const YEAR: Pixels = px(64.);
 pub(crate) const HIT: Pixels = px(18.);
 pub(crate) const FACE: Pixels = px(20.);
+
+thread_local! {
+    /// The date labels already worded, so a list redrawn every frame formats each date once.
+    static STAMPS: RefCell<Stamps> = RefCell::new(Stamps::default());
+}
+
+/// What a page draws of `Playback`: the current track and whether it plays as rows show it,
+/// the same for this device alone as track and station cards and the hero's Play show it, and
+/// which of the page's collections read as playing on their cards. A page keeps the last one and
+/// redraws only when it changes, so a volume step or a buffering report leaves it be.
+#[derive(Clone, Default, PartialEq)]
+pub(crate) struct Showing {
+    status: PlaybackStatus,
+    local: (Option<TrackId>, Option<bool>),
+    /// The collections of the page whose play buttons show pause, which are the playing one and
+    /// the one a press waits on.
+    engaged: Vec<Origin>,
+}
+
+/// The labels of the date cells. They are worded for one language and start over when another
+/// is picked, so a switch never leaves a list in the old one.
+#[derive(Default)]
+struct Stamps {
+    language: Option<Language>,
+    /// Calendar dates by the UTC day they fall on.
+    days: HashMap<i64, SharedString>,
+    /// When a play an hour or more ago happened, by its second, worded against `today`.
+    relative: HashMap<i64, SharedString>,
+    /// The minute `zone` and `today` were read in. They are read again once it passes, which
+    /// also lands on every local midnight.
+    minute: Option<i64>,
+    zone: Option<TimeZone>,
+    today: Option<Date>,
+}
+
+impl Showing {
+    /// What `playback` shows now, with `origins` the collections whose cards the page draws.
+    pub(crate) fn of<'a>(
+        playback: &Entity<Playback>,
+        origins: impl IntoIterator<Item = &'a Origin>,
+        cx: &App,
+    ) -> Self {
+        let status = playback_status(playback, cx);
+        let playback = playback.read(cx);
+        let local = (
+            playback.track().and_then(|track| track.id.clone()),
+            playback.control(),
+        );
+        let engaged = origins
+            .into_iter()
+            .filter(|origin| playback.engaged(origin, cx))
+            .cloned()
+            .collect();
+
+        Self {
+            status,
+            local,
+            engaged,
+        }
+    }
+}
+
+impl Stamps {
+    /// Starts over when the labels were worded in another language.
+    fn speak(&mut self, language: Language) {
+        if self.language == Some(language) {
+            return;
+        }
+        self.language = Some(language);
+        self.days.clear();
+        self.relative.clear();
+    }
+
+    fn day(&mut self, seconds: i64, language: Language) -> SharedString {
+        self.speak(language);
+        let day = seconds.div_euclid(SECONDS_PER_DAY);
+        if let Some(label) = self.days.get(&day) {
+            return label.clone();
+        }
+        let label = worded_day(seconds);
+        keep(&mut self.days, day, label.clone());
+        label
+    }
+
+    /// `stamp` as seen at `now`. `zone` is asked for the local time zone once a minute.
+    fn relative(
+        &mut self,
+        stamp: Timestamp,
+        now: Timestamp,
+        language: Language,
+        zone: impl FnOnce() -> TimeZone,
+    ) -> SharedString {
+        self.speak(language);
+        let minutes = (now.as_second() - stamp.as_second()) / 60;
+        match minutes {
+            ..=0 => return t!("date-just-now"),
+            1 => return t!("date-minute-ago"),
+            2..=59 => return t!("date-minutes-ago", count = minutes),
+            _ => {}
+        }
+        let (zone, today) = self.settle(now, zone);
+        if let Some(label) = self.relative.get(&stamp.as_second()) {
+            return label.clone();
+        }
+        let label = worded_relative(stamp, zone, today);
+        keep(&mut self.relative, stamp.as_second(), label.clone());
+        label
+    }
+
+    /// The local time zone and day at `now`, read again in each new minute. A change of either
+    /// drops the relative labels, which name the day they were worded on.
+    fn settle(&mut self, now: Timestamp, zone: impl FnOnce() -> TimeZone) -> (TimeZone, Date) {
+        let minute = now.as_second().div_euclid(60);
+        if let (Some(zone), Some(today)) = (&self.zone, self.today)
+            && self.minute == Some(minute)
+        {
+            return (zone.clone(), today);
+        }
+        let zone = zone();
+        let today = now.to_zoned_datetime(zone.clone()).date();
+        if self.zone.as_ref() != Some(&zone) || self.today != Some(today) {
+            self.relative.clear();
+        }
+        self.minute = Some(minute);
+        self.zone = Some(zone.clone());
+        self.today = Some(today);
+        (zone, today)
+    }
+}
 
 pub(crate) fn glyph(theme: &Theme) -> Pixels {
     px((theme.metrics.row / px(1.) * 0.23).round())
@@ -421,40 +559,23 @@ fn said(frame: Div, id: impl Into<ElementId>, value: SharedString) -> AnyElement
     }
 }
 
+/// A date as a list's date column shows it, the day it fell on in UTC.
 pub(crate) fn stamp(seconds: Option<i64>) -> SharedString {
-    seconds
-        .and_then(|seconds| jiff::Timestamp::new(seconds, 0).ok())
-        .and_then(|stamp| music::ReleaseDate::parse(&stamp.strftime("%Y-%m-%d").to_string()))
-        .map(release_date_label)
-        .unwrap_or_default()
-}
-
-pub(crate) fn relative_stamp(seconds: Option<i64>) -> SharedString {
-    let Some(stamp) = seconds.and_then(|seconds| jiff::Timestamp::new(seconds, 0).ok()) else {
+    let Some(seconds) = seconds.filter(|seconds| Timestamp::new(*seconds, 0).is_ok()) else {
         return SharedString::default();
     };
-    let zone = jiff::tz::TimeZone::system();
-    let now = jiff::Timestamp::now();
-    let played = stamp.to_zoned_datetime(zone.clone());
-    let today = now.to_zoned_datetime(zone).date();
-    let minutes = (now.as_second() - stamp.as_second()) / 60;
-    let time = played.strftime("%H:%M").to_string();
+    STAMPS.with_borrow_mut(|stamps| stamps.day(seconds, i18n::language()))
+}
 
-    match (minutes, played.date()) {
-        (..=0, _) => t!("date-just-now"),
-        (1, _) => t!("date-minute-ago"),
-        (..=59, _) => t!("date-minutes-ago", count = minutes),
-        (_, day) if day == today => t!("date-today", time = &time),
-        (_, day) if today.yesterday().is_ok_and(|past| past == day) => {
-            t!("date-yesterday", time = &time)
-        }
-        _ => {
-            let stamp = played.strftime("%Y-%m-%d").to_string();
-            let date =
-                music::ReleaseDate::parse(&stamp).map_or_else(|| stamp.into(), release_date_label);
-            t!("date-time", date = &date, time = &time)
-        }
-    }
+/// When a play happened, as the history shows it: minutes ago within the hour, then today,
+/// yesterday or the date, with the local time.
+pub(crate) fn relative_stamp(seconds: Option<i64>) -> SharedString {
+    let Some(stamp) = seconds.and_then(|seconds| Timestamp::new(seconds, 0).ok()) else {
+        return SharedString::default();
+    };
+    STAMPS.with_borrow_mut(|stamps| {
+        stamps.relative(stamp, Timestamp::now(), i18n::language(), TimeZone::system)
+    })
 }
 
 pub(crate) fn count(value: u64) -> SharedString {
@@ -645,14 +766,128 @@ pub(crate) fn content_width(window: &Window, inset: Pixels, cx: &App) -> Pixels 
     (Chrome::page(window, cx) - inset).max(ui::MIN_CONTENT)
 }
 
+/// Keeps `label` under `key`, starting over once the map holds `KEPT_STAMPS`.
+fn keep(labels: &mut HashMap<i64, SharedString>, key: i64, label: SharedString) {
+    if labels.len() >= KEPT_STAMPS {
+        labels.clear();
+    }
+    labels.insert(key, label);
+}
+
+fn worded_day(seconds: i64) -> SharedString {
+    Timestamp::new(seconds, 0)
+        .ok()
+        .and_then(|stamp| music::ReleaseDate::parse(&stamp.strftime("%Y-%m-%d").to_string()))
+        .map(release_date_label)
+        .unwrap_or_default()
+}
+
+fn worded_relative(stamp: Timestamp, zone: TimeZone, today: Date) -> SharedString {
+    let played = stamp.to_zoned_datetime(zone);
+    let time = played.strftime("%H:%M").to_string();
+
+    match played.date() {
+        day if day == today => t!("date-today", time = &time),
+        day if today.yesterday().is_ok_and(|past| past == day) => {
+            t!("date-yesterday", time = &time)
+        }
+        _ => {
+            let stamp = played.strftime("%Y-%m-%d").to_string();
+            let date =
+                music::ReleaseDate::parse(&stamp).map_or_else(|| stamp.into(), release_date_label);
+            t!("date-time", date = &date, time = &time)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::count;
+    use gpui::SharedString;
+    use i18n::{Language, t};
+    use jiff::Timestamp;
+    use jiff::tz::TimeZone;
+
+    use super::{Stamps, count, worded_day};
+
+    /// 2026-03-14 10:00:00 UTC.
+    const MORNING: i64 = 1_773_482_400;
+
+    fn at(seconds: i64) -> Timestamp {
+        Timestamp::new(seconds, 0).unwrap()
+    }
 
     #[test]
     fn groups_count() {
         assert_eq!(count(999), "999");
         assert_eq!(count(1_234), "1,234");
         assert_eq!(count(12_345_678), "12,345,678");
+    }
+
+    #[test]
+    fn a_day_is_worded_once_and_again_in_another_language() {
+        let mut stamps = Stamps::default();
+        let worded = stamps.day(MORNING, Language::English);
+        assert_eq!(worded, worded_day(MORNING));
+        stamps.days.insert(
+            MORNING.div_euclid(super::SECONDS_PER_DAY),
+            SharedString::from("kept"),
+        );
+        // the same day is read from what was kept, whatever second of it
+        assert_eq!(stamps.day(MORNING + 3_600, Language::English), "kept");
+        // a switch of language words it again rather than show the old words
+        assert_eq!(stamps.day(MORNING, Language::German), worded_day(MORNING));
+    }
+
+    #[test]
+    fn a_play_within_the_hour_counts_minutes() {
+        let mut stamps = Stamps::default();
+        let now = at(MORNING + 5 * 60 + 20);
+        assert_eq!(
+            stamps.relative(at(MORNING), now, Language::English, || TimeZone::UTC),
+            t!("date-minutes-ago", count = 5_i64)
+        );
+        assert_eq!(
+            stamps.relative(at(MORNING), at(MORNING + 30), Language::English, || {
+                TimeZone::UTC
+            }),
+            t!("date-just-now")
+        );
+        assert!(stamps.relative.is_empty());
+    }
+
+    #[test]
+    fn a_kept_label_follows_midnight_and_the_time_zone() {
+        let mut stamps = Stamps::default();
+        let utc = || TimeZone::UTC;
+        let afternoon = at(MORNING + 5 * 3_600);
+        let today = t!("date-today", time = "10:00");
+        assert_eq!(
+            stamps.relative(at(MORNING), afternoon, Language::English, utc),
+            today
+        );
+        assert_eq!(stamps.relative.len(), 1);
+        // a later minute of the same day reads the kept label
+        let evening = at(MORNING + 9 * 3_600);
+        assert_eq!(
+            stamps.relative(at(MORNING), evening, Language::English, utc),
+            today
+        );
+        // past midnight the same play happened yesterday
+        let after_midnight = at(MORNING + 14 * 3_600 + 30);
+        assert_eq!(
+            stamps.relative(at(MORNING), after_midnight, Language::English, utc),
+            t!("date-yesterday", time = "10:00")
+        );
+        // three hours east of UTC it played at 13:00, still on the day before
+        let east = || TimeZone::fixed(jiff::tz::offset(3));
+        assert_eq!(
+            stamps.relative(
+                at(MORNING),
+                at(MORNING + 15 * 3_600),
+                Language::English,
+                east
+            ),
+            t!("date-yesterday", time = "13:00")
+        );
     }
 }

@@ -5,14 +5,16 @@ use gpui::{
     SharedString, WeakEntity, Window, div, px,
 };
 
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::rc::Rc;
+use std::time::Duration;
 
 use i18n::t;
 use music::{Album, AlbumDetail, Arrival, Playlist, ReleaseType, Track};
 use router::{Destination, navigate};
 use state::{
-    AppSettings, Collection, Detail, DownloadsChanged, LibraryEvent, Origin, Outcome, Playback,
-    Progress, Reorder, Shelf, Sonora, Toasts,
+    AppSettings, Collection, Detail, Downloads, DownloadsChanged, LibraryEvent, Origin, Outcome,
+    Playback, Progress, Reorder, Shelf, Sonora, Toasts,
 };
 use ui::{
     ActiveTheme as _, ArrowRing, Button, InlineLink, InlineLinks, Menu, Picker, Popovers, Popup,
@@ -94,6 +96,11 @@ pub(crate) struct DetailView {
     detail: Entity<Detail>,
     playback: Entity<Playback>,
     playback_status: PlaybackStatus,
+    /// How long the page's tracks run together, summed when the page changes rather than on
+    /// every frame.
+    runtime: Duration,
+    /// Where the page's own download stands, which is all the page itself draws of downloads.
+    download: Option<(Option<Progress>, u32)>,
     width: Pixels,
     scrollbar: Entity<Scrollbar>,
     table: Entity<TableState<TrackSource>>,
@@ -131,7 +138,7 @@ impl DetailView {
         let scrollbar = cx.new(|_| Scrollbar::new(ScrollHandle::new()).watching(id));
         let table = cx.new(|cx| {
             let playlist_scrollbar = cx.new(|_| Scrollbar::inset().watching(id));
-            crate::shared::tracks::follow_downloads(cx);
+            follow_marks(&detail, cx);
             let source = TrackSource::new(
                 columns,
                 DetailTracks(detail.clone()),
@@ -173,6 +180,9 @@ impl DetailView {
         });
 
         cx.observe(&detail, |this, detail, cx| {
+            this.runtime = runtime_of(detail.read(cx));
+            let downloads = Sonora::global(cx).downloads.read(cx);
+            this.download = page_download(detail.read(cx), downloads);
             let shown = detail.read(cx).id().map(str::to_owned);
             if this.shown != shown {
                 this.shown = shown;
@@ -235,10 +245,18 @@ impl DetailView {
             .detach();
         }
 
-        // Progress only redraws the download button. A filtered table rebuilds when what it
-        // shows may have changed, since a rebuild drops the open menu and the selection.
+        // Progress only redraws the download button, and only the page's own. A filtered table
+        // rebuilds when what it shows may have changed, since a rebuild drops the open menu and
+        // the selection.
         let downloads = Sonora::global(cx).downloads.clone();
-        cx.observe(&downloads, |_, _, cx| cx.notify()).detach();
+        cx.observe(&downloads, |this, downloads, cx| {
+            let download = page_download(this.detail.read(cx), downloads.read(cx));
+            if this.download != download {
+                this.download = download;
+                cx.notify();
+            }
+        })
+        .detach();
         cx.subscribe(&downloads, |this, _, _: &DownloadsChanged, cx| {
             if this.table.narrowed(cx) {
                 this.rebuild(cx);
@@ -294,6 +312,8 @@ impl DetailView {
         let toolbar = Toolbar::searchable(&me, cx);
 
         let mut view = Self {
+            runtime: runtime_of(detail.read(cx)),
+            download: page_download(detail.read(cx), downloads.read(cx)),
             detail,
             playback,
             playback_status: current_playback,
@@ -438,8 +458,7 @@ impl DetailView {
         let release_date = header.and_then(|header| header.release_date);
         let owner_name = header.and_then(|header| header.owner_name.clone());
         let track_count = header.map(|header| header.track_count).unwrap_or(0);
-        let listed = self.detail.read(cx).tracks();
-        let duration: std::time::Duration = listed.iter().map(|track| track.duration).sum();
+        let duration = self.runtime;
         let eyebrow = match kind {
             Collection::Playlist => t!("kind-playlist"),
             Collection::Album => i18n::lookup(cards::release_key(release), None),
@@ -1028,4 +1047,53 @@ impl Tooled for DetailView {
             ),
         ]
     }
+}
+
+/// How long the tracks of `detail` run together.
+fn runtime_of(detail: &Detail) -> Duration {
+    detail.tracks().iter().map(|track| track.duration).sum()
+}
+
+/// Where the download of the page `detail` shows stands, and how much of it is in, as the
+/// download button draws it. `None` for a page with nothing open.
+fn page_download(detail: &Detail, downloads: &Downloads) -> Option<(Option<Progress>, u32)> {
+    let id = detail.id()?;
+    let kind = detail.kind()?;
+    Some((downloads.set(kind, id), downloads.share(kind, id).to_bits()))
+}
+
+/// Redraws a page's table when the download marks on its rows move. A download of anything
+/// the page does not list leaves it be, where `tracks::follow_downloads` redraws on every one.
+fn follow_marks<T: 'static>(detail: &Entity<Detail>, cx: &mut Context<T>) {
+    let downloads = Sonora::global(cx).downloads.clone();
+    let detail = detail.clone();
+    let mut drawn = marks(detail.read(cx), downloads.read(cx));
+    cx.observe(&downloads, move |_, downloads, cx| {
+        let now = marks(detail.read(cx), downloads.read(cx));
+        if drawn != now {
+            drawn = now;
+            cx.notify();
+        }
+    })
+    .detach();
+}
+
+/// A digest of the download marks the rows of `detail` carry, with the page they belong to.
+fn marks(detail: &Detail, downloads: &Downloads) -> u64 {
+    let mut digest = DefaultHasher::new();
+    detail.id().hash(&mut digest);
+    detail.tracks().len().hash(&mut digest);
+    for (row, track) in detail.tracks().iter().enumerate() {
+        let Some(id) = track.provider_id() else {
+            continue;
+        };
+        let Some(progress) = downloads.track(id) else {
+            continue;
+        };
+        (row, progress as u8).hash(&mut digest);
+        if progress == Progress::Running {
+            downloads.fraction(id).map(f32::to_bits).hash(&mut digest);
+        }
+    }
+    digest.finish()
 }

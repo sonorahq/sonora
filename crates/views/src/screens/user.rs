@@ -4,13 +4,13 @@ use gpui::{
     AnyElement, Context, Entity, Pixels, Render, ScrollHandle, SharedString, Window, div, px,
 };
 use i18n::t;
-use state::{Playback, Profile};
+use state::{Origin, Playback, Profile};
 use ui::{ActiveTheme as _, Card, Scrollbar, Scroller, heading, vacant};
 
 use crate::chrome::Chrome;
 use crate::shared::album_grid::CardGrid;
 use crate::shared::cards;
-use crate::shared::cells;
+use crate::shared::cells::{self, Showing};
 use crate::shared::hero::{HeroMetaStrip, PageHero};
 use crate::shared::trouble;
 
@@ -21,6 +21,10 @@ const STEADY: Pixels = px(0.5);
 pub(crate) struct UserView {
     profile: Entity<Profile>,
     playback: Entity<Playback>,
+    /// The playlists the cards play, listed again when the profile changes.
+    origins: Vec<Origin>,
+    /// What the cards last drew of playback.
+    showing: Showing,
     scrollbar: Entity<Scrollbar>,
     width: Pixels,
 }
@@ -33,20 +37,32 @@ impl UserView {
     ) -> Self {
         let id = cx.entity_id();
 
-        cx.observe(&profile, |this, _, cx| {
+        cx.observe(&profile, |this, profile, cx| {
             this.scrollbar
                 .read(cx)
                 .scroll()
                 .set_offset(gpui::Point::default());
+            this.origins = origins(profile.read(cx));
+            this.showing = Showing::of(&this.playback, &this.origins, cx);
             cx.notify();
         })
         .detach();
-        cx.observe(&playback, |_, _, cx| cx.notify()).detach();
+        cx.observe(&playback, |this, playback, cx| {
+            let current = Showing::of(&playback, &this.origins, cx);
+            if this.showing != current {
+                this.showing = current;
+                cx.notify();
+            }
+        })
+        .detach();
 
         let chrome = Chrome::entity(cx);
         cx.observe(&chrome, |_, _, cx| cx.notify()).detach();
 
+        let origins = origins(profile.read(cx));
         Self {
+            showing: Showing::of(&playback, &origins, cx),
+            origins,
             profile,
             playback,
             scrollbar: cx.new(|_| Scrollbar::new(ScrollHandle::new()).watching(id)),
@@ -218,4 +234,13 @@ impl Render for UserView {
             )
             .into_any_element()
     }
+}
+
+/// The playlists of `profile` as the collections their cards play.
+fn origins(profile: &Profile) -> Vec<Origin> {
+    profile
+        .playlists()
+        .iter()
+        .map(|playlist| Origin::playlist(playlist.id.clone()))
+        .collect()
 }

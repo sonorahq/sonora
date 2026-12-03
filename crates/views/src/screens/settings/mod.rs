@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::collections::HashSet;
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::time::{Duration, Instant};
 
 use gpui::accesskit::Role;
@@ -11,7 +12,7 @@ use gpui::{
 };
 use i18n::{Language, t};
 use input::{CHECKLIST_CONTEXT, SEARCH_CONTEXT};
-use music::SignInPrompt;
+use music::{Quality, SignInPrompt, Transcode};
 use router::{Destination, SettingsPage, SettingsTab, navigate};
 use state::{
     AppSettings, Contributors, Drm, Equalizer, Io, Outputs, Playback, Scan, Scrobbling, Session,
@@ -245,9 +246,30 @@ impl Group {
     }
 }
 
+/// Everything the settings pages draw from `Playback`. A notify that changes none of it, such
+/// as a volume step or a buffering report, leaves them be. A row or a preview that reads more of
+/// Playback adds it here.
+#[derive(PartialEq)]
+struct Drawn {
+    normalisation: bool,
+    gapless: bool,
+    keep_tracks: bool,
+    cache_gb: u32,
+    quality: Quality,
+    transcode: Transcode,
+    sleep: Option<Sleep>,
+    usage: Option<(u64, u64)>,
+    /// Whether the previews show their track paused.
+    paused: bool,
+    /// A digest of what the previews show of the track playing.
+    track: Option<u64>,
+}
+
 pub struct SettingsView {
     session: Entity<Session>,
     playback: Entity<Playback>,
+    /// What the pages last drew of playback.
+    drawn: Drawn,
     /// Measures the cache and the downloads again every so often while the storage section's
     /// tab is on screen, since tracks are kept and evicted as they play. None on every other page.
     storage: Option<Task<()>>,
@@ -373,6 +395,39 @@ pub struct SettingsView {
     update_spin: RefCell<Spin>,
 }
 
+impl Drawn {
+    fn of(playback: &Playback) -> Self {
+        let track = playback.track().map(|track| {
+            let mut digest = DefaultHasher::new();
+            (
+                &track.id,
+                &track.name,
+                &track.artists,
+                &track.album_artist,
+                &track.album,
+                &track.album_id,
+                &track.cover,
+                track.duration,
+            )
+                .hash(&mut digest);
+            digest.finish()
+        });
+
+        Self {
+            normalisation: playback.normalisation(),
+            gapless: playback.gapless(),
+            keep_tracks: playback.keep_tracks(),
+            cache_gb: playback.cache_gb(),
+            quality: playback.quality(),
+            transcode: playback.transcode(),
+            sleep: playback.sleep(),
+            usage: playback.usage(),
+            paused: track.is_some() && !playback.wants_playing(),
+            track,
+        }
+    }
+}
+
 impl SettingsView {
     pub fn new(
         session: Entity<Session>,
@@ -415,7 +470,14 @@ impl SettingsView {
             this.remeasure(cx);
         })
         .detach();
-        cx.observe(&playback, |_, _, cx| cx.notify()).detach();
+        cx.observe(&playback, |this, playback, cx| {
+            let drawn = Drawn::of(playback.read(cx));
+            if this.drawn != drawn {
+                this.drawn = drawn;
+                cx.notify();
+            }
+        })
+        .detach();
         playback.update(cx, |playback, cx| playback.measure_storage(cx));
         let trail = router::trail(cx);
         cx.observe(&trail, |this, _, cx| this.poll_storage(cx))
@@ -517,6 +579,7 @@ impl SettingsView {
             contributors,
             update_spin: RefCell::default(),
             storage: None,
+            drawn: Drawn::of(playback.read(cx)),
             playback,
             drm,
             soloist,

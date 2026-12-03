@@ -7,8 +7,8 @@ use gpui::{
 };
 use std::rc::Rc;
 
-use music::{GenreItem, GenreSection};
-use state::Playback;
+use music::{Genre, GenreItem, GenreSection};
+use state::{Origin, Playback};
 use ui::{
     ActiveTheme as _, Button, Card, Deck, Glide, Hold, Mode, Skeleton, Text, heading, snapped,
 };
@@ -28,11 +28,51 @@ const HEADING_GAP: Pixels = px(12.);
 const LEADING: f32 = 1.4;
 const HEADING: Pixels = px(140.);
 
+/// A See all directory: a page whose sections hold only subcategories, with the cover each
+/// tile shows. A cover two tiles share stands for neither, so it is left off both. It is worked
+/// out once per load rather than on every frame.
+pub(crate) struct Directory {
+    genres: Vec<Genre>,
+    covers: Vec<Option<String>>,
+}
+
 pub(crate) struct Shelves {
     id: &'static str,
     host: EntityId,
     playback: Entity<Playback>,
     rails: Vec<(ScrollHandle, Glide)>,
+}
+
+impl Directory {
+    /// The directory `sections` make, or `None` when they hold anything but genres.
+    pub(crate) fn of(sections: &[GenreSection]) -> Option<Self> {
+        if sections.is_empty() {
+            return None;
+        }
+        let genres: Vec<Genre> = sections
+            .iter()
+            .flat_map(|section| &section.items)
+            .map(|item| match item {
+                GenreItem::Genre(genre) => Some(genre.clone()),
+                _ => None,
+            })
+            .collect::<Option<_>>()?;
+        let mut shared = std::collections::HashMap::new();
+        for cover in genres.iter().filter_map(|genre| genre.cover.as_deref()) {
+            *shared.entry(cover).or_insert(0) += 1;
+        }
+        let covers = genres
+            .iter()
+            .map(|genre| {
+                genre
+                    .cover
+                    .clone()
+                    .filter(|cover| shared[cover.as_str()] == 1)
+            })
+            .collect();
+
+        Some(Self { genres, covers })
+    }
 }
 
 impl Shelves {
@@ -425,15 +465,12 @@ pub(crate) fn category_height(cx: &App) -> Pixels {
 }
 
 /// Displays the ordered cards of a Browse shelf or directory in a responsive grid.
-pub(crate) fn categories(id: &str, genres: &[music::Genre], width: Pixels, cx: &App) -> AnyElement {
+pub(crate) fn categories(id: &str, directory: &Directory, width: Pixels, cx: &App) -> AnyElement {
     let theme = *cx.theme();
     let gap = theme.metrics.pad;
     let columns = lanes(width);
     let tile = (width - gap * columns.saturating_sub(1) as f32) / columns as f32;
-    let mut covers = std::collections::HashMap::new();
-    for cover in genres.iter().filter_map(|genre| genre.cover.as_deref()) {
-        *covers.entry(cover).or_insert(0) += 1;
-    }
+    let genres = &directory.genres;
     div()
         .flex()
         .flex_col()
@@ -452,7 +489,7 @@ pub(crate) fn categories(id: &str, genres: &[music::Genre], width: Pixels, cx: &
                             let index = row * columns + column;
                             tint.h = (tint.h + (index % 5) as f32 * 0.13).fract();
                             let tint = theme.accent(tint);
-                            let cover = genre.cover.clone().filter(|url| covers[url.as_str()] == 1);
+                            let cover = directory.covers[index].clone();
 
                             cards::genre_card(
                                 SharedString::from(format!("{id}-category-{}", genre.id)),
@@ -483,6 +520,21 @@ pub(crate) fn categories(id: &str, genres: &[music::Genre], width: Pixels, cx: &
                 }),
         )
         .into_any_element()
+}
+
+/// The collections the cards of `sections` play, which are what a page of shelves shows of
+/// playback besides the current track.
+pub(crate) fn origins(sections: &[GenreSection]) -> Vec<Origin> {
+    sections
+        .iter()
+        .flat_map(|section| &section.items)
+        .filter_map(|item| match item {
+            GenreItem::Album(album) => Some(Origin::album(album.id.clone())),
+            GenreItem::Playlist(playlist) => Some(Origin::playlist(playlist.id.clone())),
+            GenreItem::Artist(artist) => Some(Origin::artist(artist.id.clone())),
+            GenreItem::Genre(_) | GenreItem::Track(_) => None,
+        })
+        .collect()
 }
 
 /// How many columns a grid of genre plates `width` wide lays out.
@@ -811,4 +863,59 @@ fn shelf_heading(id: impl Into<ElementId>, title: SharedString, cx: &App) -> Sta
         .role(Role::Heading)
         .aria_level(2)
         .aria_label(title)
+}
+
+#[cfg(test)]
+mod tests {
+    use music::{Album, Genre, GenreItem, GenreSection, Track};
+    use state::Origin;
+
+    use super::{Directory, origins};
+
+    fn genre(id: &str, cover: Option<&str>) -> GenreItem {
+        GenreItem::Genre(Genre {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            cover: cover.map(str::to_owned),
+        })
+    }
+
+    fn section(items: Vec<GenreItem>) -> GenreSection {
+        GenreSection {
+            title: String::new(),
+            items,
+        }
+    }
+
+    #[test]
+    fn a_directory_drops_the_covers_its_tiles_share() {
+        let sections = [
+            section(vec![genre("pop", Some("same")), genre("rock", Some("own"))]),
+            section(vec![genre("jazz", Some("same")), genre("folk", None)]),
+        ];
+        let directory = Directory::of(&sections).unwrap();
+
+        assert_eq!(directory.genres.len(), 4);
+        assert_eq!(directory.covers, [None, Some("own".to_owned()), None, None]);
+    }
+
+    #[test]
+    fn a_shelf_of_anything_but_genres_is_no_directory() {
+        let album = GenreItem::Album(Album::default());
+        assert!(Directory::of(&[section(vec![genre("pop", None), album])]).is_none());
+        assert!(Directory::of(&[]).is_none());
+    }
+
+    #[test]
+    fn only_collections_play_from_a_shelf() {
+        let sections = [section(vec![
+            GenreItem::Album(Album {
+                id: "album".to_owned(),
+                ..Default::default()
+            }),
+            genre("pop", None),
+            GenreItem::Track(Track::default()),
+        ])];
+        assert_eq!(origins(&sections), [Origin::album("album")]);
+    }
 }

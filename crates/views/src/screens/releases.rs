@@ -9,14 +9,15 @@ use gpui::{
 };
 use i18n::t;
 use state::{
-    NewRelease, Playback, ReleaseDay, ReleaseKind, Releases, ReleasesState, Sonora, release_days,
+    NewRelease, Origin, Playback, ReleaseDay, ReleaseKind, Releases, ReleasesState, Sonora,
+    release_days,
 };
 use ui::{ActiveTheme as _, Button, Card, Deck, Scrollbar, Scroller, Text, Vacancy, snapped};
 
 use crate::chrome::Chrome;
 use crate::shared::album_grid::CardGrid;
 use crate::shared::cards;
-use crate::shared::cells;
+use crate::shared::cells::{self, Showing};
 use crate::shared::hero::{HeroMetaStrip, PageHero, release_date_label};
 use crate::shared::trouble;
 
@@ -32,16 +33,63 @@ enum Row {
     Cards { day: usize, start: usize },
 }
 
+/// The feed worked out for one list of releases and one choice of kinds, which a frame that
+/// changes neither reuses rather than grouping every release by day again.
+struct Feed {
+    releases: Rc<Vec<NewRelease>>,
+    kinds: HashSet<ReleaseKind>,
+    days: Rc<Vec<ReleaseDay>>,
+    /// How many releases the days hold together.
+    count: usize,
+    /// The albums the cards play, so a playback change none of them shows redraws nothing.
+    origins: Vec<Origin>,
+    layout: Option<Layout>,
+}
+
+/// The rows of the feed for one grid: what each row holds and how tall it stands.
+struct Layout {
+    columns: usize,
+    tile: Pixels,
+    heading: Pixels,
+    rows: Rc<Vec<Row>>,
+    heights: Vec<Pixels>,
+}
+
 /// The releases of the followed artists, newest day first, each day a heading over a grid of
 /// its releases. Pills above the feed pick the kinds of release it shows.
 pub(crate) struct ReleasesView {
     releases: Entity<Releases>,
     playback: Entity<Playback>,
+    /// What the cards last drew of playback.
+    showing: Showing,
+    feed: Option<Feed>,
     scrollbar: Entity<Scrollbar>,
     /// The kinds the feed shows. Appearances start hidden, since a busy guest would bury the
     /// artists' own releases.
     kinds: HashSet<ReleaseKind>,
     width: Pixels,
+}
+
+impl Feed {
+    /// `releases` grouped by day, keeping the `kinds` shown.
+    fn of(releases: Rc<Vec<NewRelease>>, kinds: &HashSet<ReleaseKind>) -> Self {
+        let days = release_days(&releases, kinds);
+        let seats = days.iter().flat_map(|day| &day.releases);
+        let origins = seats
+            .clone()
+            .filter_map(|seat| releases.get(*seat))
+            .map(|release| Origin::album(release.album.id.clone()))
+            .collect();
+
+        Self {
+            count: seats.count(),
+            days: Rc::new(days),
+            origins,
+            kinds: kinds.clone(),
+            releases,
+            layout: None,
+        }
+    }
 }
 
 impl ReleasesView {
@@ -50,15 +98,28 @@ impl ReleasesView {
         playback: Entity<Playback>,
         cx: &mut Context<Self>,
     ) -> Self {
-        cx.observe(&releases, |_, _, cx| cx.notify()).detach();
-        cx.observe(&playback, |_, _, cx| cx.notify()).detach();
+        cx.observe(&releases, |this, _, cx| {
+            this.rewatch(cx);
+            cx.notify();
+        })
+        .detach();
+        cx.observe(&playback, |this, playback, cx| {
+            let current = Showing::of(&playback, &this.feed(cx).origins, cx);
+            if this.showing != current {
+                this.showing = current;
+                cx.notify();
+            }
+        })
+        .detach();
         let chrome = Chrome::entity(cx);
         cx.observe(&chrome, |_, _, cx| cx.notify()).detach();
         let id = cx.entity_id();
 
-        Self {
+        let mut view = Self {
             releases,
             playback,
+            showing: Showing::default(),
+            feed: None,
             scrollbar: cx.new(|_| Scrollbar::new(ScrollHandle::new()).watching(id)),
             kinds: [
                 ReleaseKind::Album,
@@ -68,7 +129,15 @@ impl ReleasesView {
             .into_iter()
             .collect(),
             width: Pixels::ZERO,
-        }
+        };
+        view.rewatch(cx);
+        view
+    }
+
+    /// Takes what the cards show of playback now as drawn, once the cards themselves changed.
+    fn rewatch(&mut self, cx: &App) {
+        let playback = self.playback.clone();
+        self.showing = Showing::of(&playback, &self.feed(cx).origins, cx);
     }
 
     /// Fetches the feed unless it is loaded or loading.
@@ -85,7 +154,19 @@ impl ReleasesView {
                     .update(cx, |releases, cx| releases.show_appearances(cx));
             }
         }
+        self.rewatch(cx);
         cx.notify();
+    }
+
+    /// The feed for the releases and kinds as they are now, grouped again only once either
+    /// changed.
+    fn feed(&mut self, cx: &App) -> &mut Feed {
+        let releases = self.releases.read(cx).releases();
+        let feed = match self.feed.take() {
+            Some(feed) if Rc::ptr_eq(&feed.releases, &releases) && feed.kinds == self.kinds => feed,
+            _ => Feed::of(releases, &self.kinds),
+        };
+        self.feed.insert(feed)
     }
 
     /// The page hero, counting the `count` releases the chosen kinds show.
@@ -204,40 +285,31 @@ impl ReleasesView {
 
     /// The feed: each day's heading, then its releases a grid row at a time. Only the rows on
     /// screen are built, so hundreds of followed artists scroll as lightly as one.
-    fn feed(
-        &self,
-        releases: Rc<Vec<NewRelease>>,
-        days: Rc<Vec<ReleaseDay>>,
-        window: &Window,
-        cx: &App,
-    ) -> AnyElement {
+    fn deck(&mut self, window: &Window, cx: &App) -> AnyElement {
         let grid = CardGrid::layout(self.width, window);
         let columns = grid.columns.max(1);
         let card = grid.card;
         let tile = Card::tile_height(card, window, cx);
         let heading = snapped(window.rem_size() * 3., window);
         let gap = snapped(window.rem_size() * 1.5, window);
-
-        let mut rows = Vec::new();
-        for (index, day) in days.iter().enumerate() {
-            rows.push(Row::Day(index));
-            rows.extend(
-                (0..day.releases.len())
-                    .step_by(columns)
-                    .map(|start| Row::Cards { day: index, start }),
-            );
-        }
-        let heights: Vec<Pixels> = rows
-            .iter()
-            .map(|row| match row {
-                Row::Day(_) => heading,
-                Row::Cards { .. } => tile,
-            })
-            .collect();
         let playback = self.playback.clone();
 
+        let feed = self.feed(cx);
+        let releases = feed.releases.clone();
+        let days = feed.days.clone();
+        let fits = feed.layout.as_ref().is_some_and(|layout| {
+            layout.columns == columns && layout.tile == tile && layout.heading == heading
+        });
+        if !fits {
+            feed.layout = Some(lay_out(&days, columns, tile, heading));
+        }
+        let Some(layout) = feed.layout.as_ref() else {
+            return div().into_any_element();
+        };
+        let rows = layout.rows.clone();
+
         Deck::new("releases-deck")
-            .rows(heights)
+            .rows(layout.heights.iter().copied())
             .gap(gap)
             .draw(move |index, _, cx| {
                 let Some(row) = rows.get(index).copied() else {
@@ -280,18 +352,18 @@ impl Render for ReleasesView {
             self.width = room;
         }
 
-        let feed = self.releases.read(cx);
-        let releases = feed.releases();
-        let loading = feed.is_loading();
-        let load_more = feed.can_load_more();
-        let supported = feed.state() != ReleasesState::Unsupported;
-        let days = Rc::new(release_days(&releases, &self.kinds));
-        let shown = days.len();
-        let count = days.iter().map(|day| day.releases.len()).sum();
+        let state = self.releases.read(cx);
+        let loading = state.is_loading();
+        let load_more = state.can_load_more();
+        let supported = state.state() != ReleasesState::Unsupported;
+        let (shown, count) = {
+            let feed = self.feed(cx);
+            (feed.days.len(), feed.count)
+        };
         let body = match (shown, loading) {
             (0, true) => Some(self.pending(window)),
             (0, false) => None,
-            _ => Some(self.feed(releases, days, window, cx)),
+            _ => Some(self.deck(window, cx)),
         };
         let note = self.note(shown, cx);
 
@@ -320,6 +392,35 @@ impl Render for ReleasesView {
                         )
                     }),
             )
+    }
+}
+
+/// The rows of `days` on a grid of `columns`: each day's heading, then its cards a row at a
+/// time, with the height each row stands.
+fn lay_out(days: &[ReleaseDay], columns: usize, tile: Pixels, heading: Pixels) -> Layout {
+    let mut rows = Vec::new();
+    for (index, day) in days.iter().enumerate() {
+        rows.push(Row::Day(index));
+        rows.extend(
+            (0..day.releases.len())
+                .step_by(columns)
+                .map(|start| Row::Cards { day: index, start }),
+        );
+    }
+    let heights = rows
+        .iter()
+        .map(|row| match row {
+            Row::Day(_) => heading,
+            Row::Cards { .. } => tile,
+        })
+        .collect();
+
+    Layout {
+        columns,
+        tile,
+        heading,
+        rows: Rc::new(rows),
+        heights,
     }
 }
 
@@ -358,5 +459,75 @@ fn filter_label(kind: ReleaseKind) -> SharedString {
         ReleaseKind::Single => t!("releases-filter-singles"),
         ReleaseKind::Compilation => t!("releases-filter-compilations"),
         ReleaseKind::AppearsOn => t!("releases-filter-appears-on"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+    use std::rc::Rc;
+
+    use gpui::px;
+    use music::{Album, ReleaseDate};
+    use state::{NewRelease, Origin, ReleaseKind};
+
+    use super::{Feed, Row, lay_out};
+
+    fn release(id: &str, kind: ReleaseKind, day: i32) -> NewRelease {
+        NewRelease {
+            album: Album {
+                id: id.to_owned(),
+                ..Default::default()
+            },
+            kind,
+            day: ReleaseDate::from_parts(2026, 3, day).unwrap(),
+        }
+    }
+
+    #[test]
+    fn a_feed_keeps_the_kinds_shown_and_the_albums_their_cards_play() {
+        let releases = Rc::new(vec![
+            release("a", ReleaseKind::Album, 14),
+            release("b", ReleaseKind::AppearsOn, 14),
+            release("c", ReleaseKind::Single, 14),
+            release("d", ReleaseKind::Album, 13),
+        ]);
+        let kinds: HashSet<_> = [ReleaseKind::Album, ReleaseKind::Single].into();
+        let feed = Feed::of(releases, &kinds);
+
+        assert_eq!(feed.count, 3);
+        assert_eq!(feed.days.len(), 2);
+        assert_eq!(
+            feed.origins,
+            ["a", "c", "d"].map(Origin::album).to_vec(),
+            "an appearance left out of the feed plays from no card"
+        );
+    }
+
+    #[test]
+    fn a_layout_heads_each_day_and_rows_its_cards() {
+        let releases = Rc::new(vec![
+            release("a", ReleaseKind::Album, 14),
+            release("b", ReleaseKind::Album, 14),
+            release("c", ReleaseKind::Album, 14),
+            release("d", ReleaseKind::Album, 13),
+        ]);
+        let feed = Feed::of(releases, &[ReleaseKind::Album].into());
+        let (tile, heading) = (px(200.), px(40.));
+        let layout = lay_out(&feed.days, 2, tile, heading);
+
+        let rows: Vec<String> = layout
+            .rows
+            .iter()
+            .map(|row| match row {
+                Row::Day(day) => format!("day {day}"),
+                Row::Cards { day, start } => format!("cards {day}:{start}"),
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            ["day 0", "cards 0:0", "cards 0:2", "day 1", "cards 1:0"]
+        );
+        assert_eq!(layout.heights, [heading, tile, tile, heading, tile]);
     }
 }

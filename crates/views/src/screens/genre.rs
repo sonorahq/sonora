@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
@@ -5,14 +7,14 @@ use gpui::{
     WeakEntity, Window, div, px,
 };
 use i18n::t;
-use state::{AppSettings, GenreDetails, Playback, Sonora};
+use state::{AppSettings, GenreDetails, Origin, Playback, Sonora};
 use ui::{ActiveTheme as _, Mode, Popovers, Scrollbar, Scroller, Skeleton, Text, vacant};
 
 use crate::chrome::{Chrome, Tool, Toolbar, Tooled, tools};
-use crate::shared::cells;
-use crate::shared::shelves::{self, Shelves};
+use crate::shared::cells::{self, Showing};
+use crate::shared::shelves::{self, Directory, Shelves};
 use crate::shared::trouble;
-use music::{Genre, GenreItem, GenreSection};
+use music::GenreSection;
 
 /// How wide the title skeleton reaches while the genre name is on its way.
 const TITLE_SKELETON: Pixels = px(240.);
@@ -21,6 +23,15 @@ const SECTION: &str = "genre";
 
 pub(crate) struct GenreView {
     detail: Entity<GenreDetails>,
+    playback: Entity<Playback>,
+    /// What the cards last drew of playback.
+    showing: Showing,
+    /// The sections the directory and the origins below were worked out from.
+    sections: Rc<Vec<GenreSection>>,
+    /// The sections as a See all directory, when they hold only subcategories.
+    directory: Option<Rc<Directory>>,
+    /// The collections the cards play.
+    origins: Vec<Origin>,
     settings: Entity<AppSettings>,
     shelves: Entity<Shelves>,
     scrollbar: Entity<Scrollbar>,
@@ -44,10 +55,19 @@ impl GenreView {
 
         cx.observe(&detail, |this, _, cx| {
             this.shelves.update(cx, |shelves, _| shelves.reset());
+            this.sift(cx);
             cx.notify();
         })
         .detach();
-        cx.observe(&playback, |_, _, cx| cx.notify()).detach();
+        cx.observe(&playback, |this, playback, cx| {
+            this.sift(cx);
+            let current = Showing::of(&playback, &this.origins, cx);
+            if this.showing != current {
+                this.showing = current;
+                cx.notify();
+            }
+        })
+        .detach();
         cx.observe(&shelves, |_, _, cx| cx.notify()).detach();
         let chrome = Chrome::entity(cx);
         cx.observe(&chrome, |_, _, cx| cx.notify()).detach();
@@ -55,8 +75,13 @@ impl GenreView {
         let me = cx.entity();
         let toolbar = Toolbar::tooled(&me, cx);
 
-        Self {
+        let mut view = Self {
             detail,
+            showing: Showing::default(),
+            playback,
+            sections: Rc::default(),
+            directory: None,
+            origins: Vec::new(),
             settings,
             shelves,
             scrollbar: cx.new(|_| Scrollbar::new(ScrollHandle::new()).watching(id)),
@@ -65,7 +90,21 @@ impl GenreView {
             mode,
             width: Pixels::ZERO,
             me: me.downgrade(),
+        };
+        view.sift(cx);
+        view
+    }
+
+    /// Works out the directory and the cards' origins again once the sections are new.
+    fn sift(&mut self, cx: &App) {
+        let sections = self.detail.read(cx).sections();
+        if Rc::ptr_eq(&sections, &self.sections) {
+            return;
         }
+        self.directory = Directory::of(&sections).map(Rc::new);
+        self.origins = shelves::origins(&sections);
+        self.showing = Showing::of(&self.playback, &self.origins, cx);
+        self.sections = sections;
     }
 
     fn set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
@@ -81,10 +120,10 @@ impl Tooled for GenreView {
         self.toolbar.clone()
     }
 
-    fn tools(&self, cx: &App) -> Vec<Tool> {
+    fn tools(&self, _cx: &App) -> Vec<Tool> {
         let viewed = self.me.clone();
 
-        let directory = category_directory(&self.detail.read(cx).sections()).is_some();
+        let directory = self.directory.is_some();
         vec![
             tools::views(&self.popovers, self.mode, move |mode, cx| {
                 viewed.update(cx, |view, cx| view.set_mode(mode, cx)).ok();
@@ -142,19 +181,15 @@ impl Render for GenreView {
             self.width = room;
         }
 
+        self.sift(cx);
         let detail = self.detail.read(cx);
         let loading = detail.is_loading();
         let title = detail.name().map(str::to_owned);
-        let sections = detail.sections();
+        let sections = self.sections.clone();
         let empty = !loading && sections.is_empty();
         let (mode, width) = (self.mode, self.width);
-        let shelves = match category_directory(&sections) {
-            Some(categories) => vec![shelves::categories(
-                "genre-directory",
-                &categories,
-                width,
-                cx,
-            )],
+        let shelves = match &self.directory {
+            Some(directory) => vec![shelves::categories("genre-directory", directory, width, cx)],
             None => self
                 .shelves
                 .update(cx, |shelves, cx| match loading && sections.is_empty() {
@@ -214,19 +249,4 @@ impl Render for GenreView {
             )
             .into_any_element()
     }
-}
-
-/// A directory from See all contains only subcategories, which are easier to scan together.
-fn category_directory(sections: &[GenreSection]) -> Option<Vec<Genre>> {
-    if sections.is_empty() {
-        return None;
-    }
-    sections
-        .iter()
-        .flat_map(|section| &section.items)
-        .map(|item| match item {
-            GenreItem::Genre(genre) => Some(genre.clone()),
-            _ => None,
-        })
-        .collect()
 }

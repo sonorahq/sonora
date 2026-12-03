@@ -14,7 +14,7 @@ use ui::{
 };
 
 use crate::shared::about::{AboutArtist, about_modal};
-use crate::shared::cells;
+use crate::shared::cells::{self, Showing};
 use crate::shared::cover_viewer::CoverViewer;
 use crate::shared::hero::{
     HeroMetaStrip, HeroPlayButton, PageHero, copyright_notice, release_date_label,
@@ -32,6 +32,8 @@ const FACT_SKELETON: Pixels = px(120.);
 pub(crate) struct SongView {
     detail: Entity<SongDetail>,
     playback: Entity<Playback>,
+    /// What the Play button last drew of playback.
+    showing: Showing,
     scrollbar: Entity<Scrollbar>,
     about_bar: Entity<Scrollbar>,
     about_open: bool,
@@ -77,7 +79,14 @@ impl SongView {
         })
         .detach();
         cx.observe(&detail, |_, _, cx| cx.notify()).detach();
-        cx.observe(&playback, |_, _, cx| cx.notify()).detach();
+        cx.observe(&playback, |this, playback, cx| {
+            let current = Showing::of(&playback, [], cx);
+            if this.showing != current {
+                this.showing = current;
+                cx.notify();
+            }
+        })
+        .detach();
         let library = Sonora::global(cx).library.clone();
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
         let settings = Sonora::global(cx).settings.clone();
@@ -92,6 +101,7 @@ impl SongView {
 
         Self {
             detail,
+            showing: Showing::of(&playback, [], cx),
             playback,
             scrollbar: cx.new(|_| Scrollbar::new(gpui::ScrollHandle::new()).watching(me)),
             about_bar: cx.new(|_| Scrollbar::new(gpui::ScrollHandle::new()).watching(me)),

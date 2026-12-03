@@ -19,7 +19,7 @@ use crate::chrome::{Chrome, Searchable, Tool, Toolbar, Tooled, tools};
 use crate::shared::album_grid::CardGrid;
 use crate::shared::blend::Joined;
 use crate::shared::cards::track_status;
-use crate::shared::cells;
+use crate::shared::cells::{self, Showing};
 use crate::shared::hero::{HeroMetaStrip, PageHero};
 use crate::shared::page;
 use crate::shared::pins::Pinned as _;
@@ -58,6 +58,9 @@ impl Tracks for StationTracks {
 pub(crate) struct RadioView {
     stations: Entity<RadioStations>,
     playback: Entity<Playback>,
+    /// What the cards and rows last drew of playback, so a change they do not show leaves the
+    /// page be.
+    showing: Showing,
     scrollbar: Entity<Scrollbar>,
     /// The list, as the track table every song list uses.
     table: Entity<TableState<TrackSource>>,
@@ -65,6 +68,10 @@ pub(crate) struct RadioView {
     toolbar: Entity<Toolbar>,
     popovers: Popovers,
     query: String,
+    /// The stations the filter lets through, in order, and the same as the tracks they queue.
+    /// Both are sifted again when the stations or the filter change, not on every frame.
+    shown: Rc<Vec<Listed>>,
+    dial: Dial,
     /// The station whose menu is open and where the pointer opened it.
     menu: Option<(Listed, Point<Pixels>)>,
     /// Where the page's own menu was opened, on the space around the stations.
@@ -100,11 +107,18 @@ impl RadioView {
         });
 
         cx.observe(&stations, |this, _, cx| {
+            this.sift(cx);
             this.table.rebuild(cx);
             cx.notify();
         })
         .detach();
-        cx.observe(&playback, |this, _, cx| {
+        let showing = Showing::of(&playback, [], cx);
+        cx.observe(&playback, |this, playback, cx| {
+            let current = Showing::of(&playback, [], cx);
+            if this.showing == current {
+                return;
+            }
+            this.showing = current;
             this.table.refresh(cx);
             cx.notify();
         })
@@ -134,20 +148,25 @@ impl RadioView {
         })
         .detach();
 
-        Self {
+        let mut view = Self {
             stations,
             playback,
+            showing,
             scrollbar,
             table,
             width,
             toolbar: Toolbar::searchable(&cx.entity(), cx),
             popovers: Popovers::default(),
             query: String::new(),
+            shown: Rc::default(),
+            dial: Rc::default(),
             menu: None,
             background: None,
             dragging: None,
             me: cx.weak_entity(),
-        }
+        };
+        view.sift(cx);
+        view
     }
 
     /// Reads the stations again, for Refresh.
@@ -175,10 +194,12 @@ impl RadioView {
         cx.notify();
     }
 
-    /// The stations whose name or address holds what the toolbar's filter holds.
-    fn shown(&self, cx: &App) -> Vec<Listed> {
+    /// Keeps the stations whose name or address holds what the toolbar's filter holds, and
+    /// the tracks they queue.
+    fn sift(&mut self, cx: &App) {
         let query = self.query.trim().to_lowercase();
-        self.stations
+        let shown: Vec<Listed> = self
+            .stations
             .read(cx)
             .stations()
             .iter()
@@ -188,7 +209,9 @@ impl RadioView {
                     || listed.station.address.to_lowercase().contains(&query)
             })
             .cloned()
-            .collect()
+            .collect();
+        self.dial = dial_of(&shown);
+        self.shown = Rc::new(shown);
     }
 
     /// The page's hero, with New station and, once there are stations, Export beside it.
@@ -410,15 +433,16 @@ impl Render for RadioView {
         if !cx.has_active_drag() {
             self.dragging = None;
         }
-        let mut shown = self.shown(cx);
-        if let Some((from, to)) = self.dragging
-            && from < shown.len()
-            && to < shown.len()
-        {
-            let moved = shown.remove(from);
-            shown.insert(to, moved);
-        }
-        let dial: Dial = Rc::new(shown.iter().map(|listed| listed.station.track()).collect());
+        let (shown, dial) = match self.dragging {
+            Some((from, to)) if from < self.shown.len() && to < self.shown.len() => {
+                let mut shown = self.shown.to_vec();
+                let moved = shown.remove(from);
+                shown.insert(to, moved);
+                let dial = dial_of(&shown);
+                (Rc::new(shown), dial)
+            }
+            _ => (self.shown.clone(), self.dial.clone()),
+        };
         let note = self.note(shown.len(), cx);
         let stations = match self.mode(cx) {
             Mode::Grid => self.cards(&shown, &dial, moving, window, cx),
@@ -473,6 +497,7 @@ impl Render for RadioView {
 impl Searchable for RadioView {
     fn search(&mut self, query: &str, cx: &mut Context<Self>) {
         self.query = query.to_owned();
+        self.sift(cx);
         self.table.set_query(query, cx);
         cx.notify();
     }
@@ -527,6 +552,11 @@ fn page_menu(cx: &App) -> Menu {
                 .icon("icons/upload.svg")
                 .on_click(|_, _, cx| export(cx))
         }))
+}
+
+/// The tracks `shown` queues, in order.
+fn dial_of(shown: &[Listed]) -> Dial {
+    Rc::new(shown.iter().map(|listed| listed.station.track()).collect())
 }
 
 /// Tunes in to the station at `index` with every station of `dial` queued around it, so next

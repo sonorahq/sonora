@@ -1,7 +1,10 @@
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, ClipboardItem, Entity, Pixels, SharedString, Window, div, px};
+use gpui::{
+    App, ClickEvent, ClipboardItem, Entity, Pixels, SharedString, Subscription, Window, div, px,
+};
 use i18n::t;
 use music::{Album, GenreItem, MediaKind, Playlist, RadioSeed, SavedArtist, Track, TrackId};
 use router::{Destination, navigate};
@@ -89,19 +92,56 @@ pub(crate) struct ItemMenu {
     artist_submenu: SubmenuState,
     playlist_scrollbar: Entity<Scrollbar>,
     playlist_search: MenuSearch,
+    /// The Save to rows last worked out, which a menu built again while the library stands
+    /// still reuses.
+    save_rows: Rc<RefCell<Option<SaveRows>>>,
+    /// How many times the library changed, which the kept rows are checked against.
+    library_changes: Rc<Cell<u64>>,
+    _library: Rc<Subscription>,
+}
+
+/// The Save to rows of one selection on one shelf. Testing each playlist against each named
+/// track costs playlists times tracks, so it happens once per change of the library rather than
+/// on every frame and keystroke the menu is open for.
+struct SaveRows {
+    changes: u64,
+    shelf: Shelf,
+    addition: Addition,
+    /// The tracks the selection names, shared by every row's press.
+    ids: Rc<Vec<TrackId>>,
+    rows: Rc<Vec<SaveRow>>,
+}
+
+/// One playlist a selection can go into.
+struct SaveRow {
+    id: String,
+    name: SharedString,
+    /// The name lowercased, as the submenu's search compares it.
+    folded: String,
+    cover: Option<String>,
+    /// Whether the playlist already holds every named track.
+    held: bool,
 }
 
 impl ItemMenu {
     pub fn new(playlist_scrollbar: Entity<Scrollbar>, cx: &mut App) -> Self {
+        let library_changes = Rc::new(Cell::new(0));
+        let library = Sonora::global(cx).library.clone();
+        let changes = library_changes.clone();
+        let subscription = cx.observe(&library, move |_, _| changes.set(changes.get() + 1));
         Self {
             playlist_submenu: SubmenuState::default(),
             artist_submenu: SubmenuState::default(),
             playlist_scrollbar,
             playlist_search: MenuSearch::new("menu-search-playlists", cx),
+            save_rows: Rc::default(),
+            library_changes,
+            _library: Rc::new(subscription),
         }
     }
 
     pub fn reset(&self, cx: &App) {
+        self.save_rows.take();
         self.playlist_submenu.reset();
         self.playlist_search.reset();
         self.artist_submenu.reset();
@@ -210,18 +250,7 @@ impl ItemMenu {
         cx: &App,
     ) -> Menu {
         let library = Sonora::global(cx).library.clone();
-        let playlists: Vec<Playlist> = library
-            .read(cx)
-            .state(shelf)
-            .playlists()
-            .iter()
-            .filter(|playlist| playlist.takes_tracks())
-            .cloned()
-            .collect();
-        let ids = match &addition {
-            Addition::Tracks(ids) => ids.clone(),
-            Addition::Album(_) => Vec::new(),
-        };
+        let (ids, rows) = self.save_rows(&addition, shelf, cx);
         let album = matches!(addition, Addition::Album(_));
         let created = addition.clone();
         let new_playlist = MenuItem::new("new-playlist", t!("menu-new-playlist"))
@@ -236,7 +265,7 @@ impl ItemMenu {
                     cx,
                 );
             });
-        if playlists.is_empty() {
+        if rows.is_empty() {
             Menu::new("playlist-submenu")
                 .w(gpui::px(220.))
                 .items(lead)
@@ -246,9 +275,9 @@ impl ItemMenu {
         } else {
             let query = self.playlist_search.query(cx);
             let searching = !query.is_empty();
-            let found: Vec<Playlist> = playlists
-                .into_iter()
-                .filter(|playlist| playlist.name.to_lowercase().contains(&query))
+            let found: Vec<&SaveRow> = rows
+                .iter()
+                .filter(|row| row.folded.contains(&query))
                 .collect();
             let unmatched = found.is_empty();
             Menu::new("playlist-submenu")
@@ -266,23 +295,20 @@ impl ItemMenu {
                         MenuItem::new("no-matching-playlists", t!("search-no-matches")).disabled(),
                     )
                 })
-                .items(found.into_iter().map(|playlist| {
-                    let held = !ids.is_empty()
-                        && ids
-                            .iter()
-                            .all(|id| library.read(cx).holds(&playlist.id, id).unwrap_or(false));
-                    let item =
-                        MenuItem::new(format!("playlist-{}", playlist.id), playlist.name.clone())
-                            .artwork(playlist.cover.clone())
-                            .checked(held)
-                            .when(!album, MenuItem::stays_open);
+                .items(found.into_iter().map(|row| {
+                    let held = row.held;
+                    let playlist = row.id.clone();
+                    let item = MenuItem::new(format!("playlist-{playlist}"), row.name.clone())
+                        .artwork(row.cover.clone())
+                        .checked(held)
+                        .when(!album, MenuItem::stays_open);
                     if album {
                         let library = library.clone();
                         let addition = addition.clone();
                         return item.on_click(move |_, _, cx| {
                             library.update(cx, |library, cx| {
                                 library.add_tracks_to_playlist(
-                                    playlist.id.clone(),
+                                    playlist.clone(),
                                     addition.clone(),
                                     cx,
                                 )
@@ -298,8 +324,8 @@ impl ItemMenu {
                                 if held {
                                     library.update(cx, |library, cx| {
                                         library.remove_tracks_from_playlist(
-                                            playlist.id.clone(),
-                                            track_ids.clone(),
+                                            playlist.clone(),
+                                            track_ids.to_vec(),
                                             cx,
                                         )
                                     });
@@ -308,7 +334,7 @@ impl ItemMenu {
                                 let missing: Vec<TrackId> = track_ids
                                     .iter()
                                     .filter(|id| {
-                                        !library.read(cx).holds(&playlist.id, id).unwrap_or(false)
+                                        !library.read(cx).holds(&playlist, id).unwrap_or(false)
                                     })
                                     .cloned()
                                     .collect();
@@ -317,7 +343,7 @@ impl ItemMenu {
                                 }
                                 library.update(cx, |library, cx| {
                                     library.add_tracks_to_playlist(
-                                        playlist.id.clone(),
+                                        playlist.clone(),
                                         Addition::Tracks(missing),
                                         cx,
                                     )
@@ -327,6 +353,57 @@ impl ItemMenu {
                     }
                 }))
         }
+    }
+
+    /// The tracks `addition` names and the playlists on `shelf` it can go into, worked out
+    /// again only once the library changed or another selection asks.
+    fn save_rows(
+        &self,
+        addition: &Addition,
+        shelf: Shelf,
+        cx: &App,
+    ) -> (Rc<Vec<TrackId>>, Rc<Vec<SaveRow>>) {
+        let changes = self.library_changes.get();
+        let mut kept = self.save_rows.borrow_mut();
+        if let Some(rows) = kept.as_ref()
+            && rows.changes == changes
+            && rows.shelf == shelf
+            && same_addition(&rows.addition, addition)
+        {
+            return (rows.ids.clone(), rows.rows.clone());
+        }
+
+        let ids = match addition {
+            Addition::Tracks(ids) => ids.clone(),
+            Addition::Album(_) => Vec::new(),
+        };
+        let library = Sonora::global(cx).library.read(cx);
+        let rows: Vec<SaveRow> = library
+            .state(shelf)
+            .playlists()
+            .iter()
+            .filter(|playlist| playlist.takes_tracks())
+            .map(|playlist| SaveRow {
+                id: playlist.id.clone(),
+                name: SharedString::from(playlist.name.clone()),
+                folded: playlist.name.to_lowercase(),
+                cover: playlist.cover.clone(),
+                held: !ids.is_empty()
+                    && ids
+                        .iter()
+                        .all(|id| library.holds(&playlist.id, id).unwrap_or(false)),
+            })
+            .collect();
+        let saved = SaveRows {
+            changes,
+            shelf,
+            addition: addition.clone(),
+            ids: Rc::new(ids),
+            rows: Rc::new(rows),
+        };
+        let shared = (saved.ids.clone(), saved.rows.clone());
+        *kept = Some(saved);
+        shared
     }
 
     fn build(
@@ -1644,4 +1721,13 @@ pub(crate) fn new_playlist_menu(
 enum Saved {
     Album(Album),
     Playlist(Playlist),
+}
+
+/// Whether two additions name the same tracks or the same album.
+fn same_addition(left: &Addition, right: &Addition) -> bool {
+    match (left, right) {
+        (Addition::Tracks(left), Addition::Tracks(right)) => left == right,
+        (Addition::Album(left), Addition::Album(right)) => left == right,
+        _ => false,
+    }
 }

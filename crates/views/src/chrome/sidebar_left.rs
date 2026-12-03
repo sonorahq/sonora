@@ -22,6 +22,7 @@ use router::{
 use state::{AppSettings, Leaving, Library, Origin, PinSort, Pins, Playback, Shelf, Sonora};
 
 use crate::shared::cards::track_status;
+use crate::shared::cells::Showing;
 use crate::shared::menus::{ItemMenu, item_menu};
 use crate::shared::nav::{any_stations, entry_offered, entry_present, nav_icon, nav_row};
 use crate::shared::pins::leaving;
@@ -91,6 +92,14 @@ const BAR_INSET: Pixels = px(2.);
 /// the regular `ui::Button`.
 const ROW_INSET: Pixels = px(12.);
 
+/// The pins the sidebar lists, as the collections their play buttons start. They are listed
+/// again only when `Pins` lays its entries out anew.
+struct Played {
+    pinned: Rc<Vec<Pin>>,
+    rest: Option<Rc<Vec<Pin>>>,
+    origins: Vec<Origin>,
+}
+
 pub(crate) struct SidebarLeft {
     settings: Entity<AppSettings>,
     trail: Entity<Navigation>,
@@ -119,6 +128,9 @@ pub(crate) struct SidebarLeft {
     /// The playlist a dragged song is held over, which takes the song instead of a new pin.
     drop_into: Option<Pin>,
     playback: Entity<Playback>,
+    /// What the pins last drew of playback, so a change none of them shows leaves the sidebar be.
+    showing: Showing,
+    played: Option<Played>,
     pins: Entity<Pins>,
     library: Entity<Library>,
     track_menu: ItemMenu,
@@ -134,8 +146,19 @@ impl SidebarLeft {
         let pins = Sonora::global(cx).pins.clone();
         let library = Sonora::global(cx).library.clone();
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
-        cx.observe(&pins, |_, _, cx| cx.notify()).detach();
-        cx.observe(&playback, |_, _, cx| cx.notify()).detach();
+        cx.observe(&pins, |this, _, cx| {
+            this.rewatch(cx);
+            cx.notify();
+        })
+        .detach();
+        cx.observe(&playback, |this, playback, cx| {
+            let current = Showing::of(&playback, &this.played(cx).origins, cx);
+            if this.showing != current {
+                this.showing = current;
+                cx.notify();
+            }
+        })
+        .detach();
         let stations = Sonora::global(cx).radio_stations.clone();
         cx.observe(&stations, |_, _, cx| cx.notify()).detach();
         let session = Sonora::global(cx).session.clone();
@@ -164,7 +187,7 @@ impl SidebarLeft {
         })
         .detach();
 
-        Self {
+        let mut sidebar = Self {
             settings,
             trail,
             width,
@@ -183,13 +206,56 @@ impl SidebarLeft {
             drop_gap: None,
             drop_into: None,
             playback,
+            showing: Showing::default(),
+            played: None,
             pins,
             library,
             track_menu: ItemMenu::new(playlist_scrollbar, cx),
             context_menu: None,
             scrollbar,
             popovers: ui::Popovers::default(),
-        }
+        };
+        sidebar.rewatch(cx);
+        sidebar
+    }
+
+    /// Takes what the pins show of playback now as drawn, once the pins themselves changed.
+    fn rewatch(&mut self, cx: &App) {
+        let playback = self.playback.clone();
+        self.showing = Showing::of(&playback, &self.played(cx).origins, cx);
+    }
+
+    /// The pins as they are laid out now, listed again only once `Pins` laid them out anew.
+    fn played(&mut self, cx: &App) -> &Played {
+        let pins = self.pins.read(cx);
+        let pinned = pins.entries(cx);
+        let rest = self
+            .settings
+            .read(cx)
+            .sidebar_full_library()
+            .then(|| pins.library(cx));
+        let played = match self.played.take() {
+            Some(played)
+                if Rc::ptr_eq(&played.pinned, &pinned)
+                    && match (&played.rest, &rest) {
+                        (Some(before), Some(now)) => Rc::ptr_eq(before, now),
+                        (None, None) => true,
+                        _ => false,
+                    } =>
+            {
+                played
+            }
+            _ => Played {
+                origins: pinned
+                    .iter()
+                    .chain(rest.iter().flat_map(|rest| rest.iter()))
+                    .map(Origin::from)
+                    .collect(),
+                pinned,
+                rest,
+            },
+        };
+        self.played.insert(played)
     }
 
     fn dismiss_menu(&mut self, cx: &mut Context<Self>) {
