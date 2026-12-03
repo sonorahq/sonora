@@ -157,7 +157,7 @@ fn chinese(text: &str) -> String {
         {
             romanized.push(' ');
         }
-        after_break = (punctuation || "”’".contains(letter))
+        after_break = (punctuation || letter == '”' || (after_break && letter == '’'))
             && written
                 .chars()
                 .next_back()
