@@ -562,7 +562,8 @@ impl Shelf {
         }
     }
 
-    fn is_wanted(&self, id: &str) -> bool {
+    /// Whether track `id` is being downloaded, so what arrives for it goes to the downloads.
+    pub fn is_wanted(&self, id: &str) -> bool {
         self.vault
             .wanted()
             .contains_key(&(self.provider, id.to_owned()))
