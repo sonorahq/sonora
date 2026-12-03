@@ -35,19 +35,19 @@ const PINS: &str = "sidebar-pins";
 const LIBRARY_ROWS: usize = 6;
 
 /// The sidebar's navigation rows in order: the entry that can hide each, its icon and where it goes.
-/// New follows Home where the provider has such a page, and opens it as the genre that names it.
-/// New Releases, Recents and Settings sit under Search, and the four library rows after them each
+/// The editors' picks follow Search where the provider has such a page, and open it as the genre
+/// that names it. New Releases, Recents and Settings sit under them, and the four library rows after them each
 /// open one page of the merged streaming and local library. Settings lives in the account menu of
 /// the title bar and shows here only when added. It opens on the settings page last visited
 /// rather than on the one named here. Radio closes the library group.
 pub(crate) const NAV: [(NavEntry, &str, Destination); 11] = [
     (NavEntry::Home, "icons/house.svg", Destination::Home),
+    (NavEntry::Search, "icons/search.svg", Destination::Search),
     (
         NavEntry::New,
         "icons/sparkles.svg",
         Destination::Genre(SharedString::new_static(music::NEW_FEED)),
     ),
-    (NavEntry::Search, "icons/search.svg", Destination::Search),
     (NavEntry::Releases, "icons/bell.svg", Destination::Releases),
     (
         NavEntry::History,

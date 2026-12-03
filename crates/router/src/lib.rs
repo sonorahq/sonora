@@ -33,7 +33,8 @@ impl LibraryTab {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NavEntry {
     Home,
-    /// The provider's page of what is new, shown only where the provider has one.
+    /// The provider's page of what its editors picked as new, labelled Editors' Picks and shown
+    /// only where the provider has one.
     New,
     Search,
     Songs,
@@ -50,8 +51,8 @@ pub enum NavEntry {
 impl NavEntry {
     pub const ALL: [Self; 12] = [
         Self::Home,
-        Self::New,
         Self::Search,
+        Self::New,
         Self::Releases,
         Self::History,
         Self::Settings,

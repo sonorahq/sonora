@@ -9,7 +9,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- With Apple Music and Spotify, a New page in the sidebar shows what the service's editors picked as new: fresh albums, new songs and updated playlists, with Apple's featured picks in a larger row at the top.
+- With Apple Music and Spotify, Editors' Picks in the sidebar shows what the service's editors picked as new: fresh albums, new songs and updated playlists, with Apple's featured picks in a larger row at the top.
 - See new releases from artists you follow on Spotify and Apple Music, with release type filters and six months of history at a time.
 - On Navidrome, Copy link on a song, album, artist or playlist copies a public share link, the same one each time until it expires, unless the server has sharing turned off.
 - Sort songs, albums and artists in random order from the Sort menu, and refresh the page to shuffle them again.
