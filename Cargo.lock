@@ -10039,13 +10039,14 @@ dependencies = [
 [[package]]
 name = "ytmusic"
 version = "0.1.0"
-source = "git+https://github.com/sonorahq/ytmusic-rs?rev=22ee5d4#22ee5d4ec1c4d7ad03760c05351bc039c57934a2"
+source = "git+https://github.com/sonorahq/ytmusic-rs?rev=a7ce546#a7ce5469f1bad5f2a3b9c430810f8e3bee0e687d"
 dependencies = [
  "anyhow",
  "async-trait",
  "base64 0.22.1",
  "bytes",
  "cookie_store",
+ "hyper-util",
  "log",
  "rand 0.9.5",
  "regex-lite",
