@@ -6,6 +6,7 @@ use gpui::{
     Window, div, ease_in_out, svg,
 };
 
+use crate::motion;
 use crate::theme::ActiveTheme as _;
 
 const PULSE: Duration = Duration::from_millis(1400);
@@ -67,19 +68,23 @@ impl RenderOnce for Skeleton {
         );
         skeleton.style().refine(&overrides);
 
-        skeleton.with_animation(
-            "skeleton",
-            // Synced steps keep every skeleton on one clock, so a page full of them wakes once
-            // per step rather than once for each.
-            Animation::new(PULSE)
-                .repeat_synced()
-                .with_steps((PULSE.as_secs_f32() * PULSE_RATE).round() as usize)
-                .with_easing(ease_in_out),
-            |this, delta| {
-                let fade = 1. - (delta * std::f32::consts::TAU).cos().abs() * 0.5;
-                this.opacity(0.4 + fade * 0.3)
-            },
-        )
+        // With motion reduced the skeleton stands still where the pulse starts, and asks for no
+        // frames at all.
+        match motion::animates(cx) {
+            true => skeleton
+                .with_animation(
+                    "skeleton",
+                    // Synced steps keep every skeleton on one clock, so a page full of them wakes
+                    // once per step rather than once for each.
+                    Animation::new(PULSE)
+                        .repeat_synced()
+                        .with_steps((PULSE.as_secs_f32() * PULSE_RATE).round() as usize)
+                        .with_easing(ease_in_out),
+                    |this, delta| this.opacity(pulse(delta)),
+                )
+                .into_any_element(),
+            false => skeleton.opacity(pulse(0.)).into_any_element(),
+        }
     }
 }
 
@@ -162,4 +167,10 @@ impl RenderOnce for Initials {
         initials.style().refine(&overrides);
         initials
     }
+}
+
+/// How opaque a skeleton stands `delta` of the way through its pulse.
+fn pulse(delta: f32) -> f32 {
+    let fade = 1. - (delta * std::f32::consts::TAU).cos().abs() * 0.5;
+    0.4 + fade * 0.3
 }

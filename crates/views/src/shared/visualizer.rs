@@ -27,6 +27,8 @@ const HEARTBEAT: Duration = Duration::from_millis(500);
 /// How close a drawn level has to come to its target to be put on it, so a paused track comes
 /// to rest instead of easing towards zero forever.
 const REST: f32 = 1e-3;
+/// A spectrum fully in view and going nowhere.
+const SHOWN: SpringState = at(1.);
 
 /// Holds the eased levels and the next timed update without keeping its view alive.
 #[derive(Default)]
@@ -35,6 +37,10 @@ struct State {
     spectrum: Spectrum,
     listening: Option<Listening>,
     armed: bool,
+    /// Whether what the spectrum shows plays, which is the only time its levels can move.
+    playing: bool,
+    /// Whether the updates stopped over a paused spectrum that fell flat, until playback moves.
+    resting: bool,
     /// The last render that asked for this visualizer, shown or hidden.
     seen: Option<Instant>,
     visible: bool,
@@ -73,31 +79,52 @@ impl VisualizerDrive {
     }
 
     /// Marks the visualizer as on screen in `watch` and starts stepping it if it is not
-    /// already. Call it from every render that draws the visualizer.
-    pub fn show(&self, watch: EntityId, spectrum: Spectrum, window: &mut Window) {
+    /// already. Call it from every render that draws the visualizer, saying whether what it
+    /// shows `playing`. A paused spectrum that has fallen flat stays as it is drawn, with no
+    /// updates at all, until a render says it plays again.
+    pub fn show(&self, watch: EntityId, spectrum: Spectrum, playing: bool, window: &mut Window) {
         let mut state = self.state.borrow_mut();
         state.visible = true;
+        state.playing = playing;
         state.seen = Some(Instant::now());
+        if state.resting && !playing {
+            return;
+        }
+        state.resting = false;
         state.listening = Some(spectrum.listen());
         state.spectrum = spectrum;
         if state.armed {
             return;
         }
-        state.armed = true;
-        state.beat = None;
-        state.drawn = None;
         drop(state);
-
-        let drive = self.clone();
-        window.on_next_frame(move |window, cx| drive.step(watch, window, cx));
+        self.arm(watch, window);
     }
 
     /// Sends the spectrum sinking out of view. The updates go on until it has sunk, so call it
     /// from every render that leaves the visualizer out.
-    pub fn hide(&self) {
+    pub fn hide(&self, watch: EntityId, window: &mut Window) {
         let mut state = self.state.borrow_mut();
         state.visible = false;
         state.seen = Some(Instant::now());
+        // A spectrum whose updates stopped while in view still has its sink to run.
+        state.resting = false;
+        if state.armed || state.presence == HIDDEN {
+            return;
+        }
+        drop(state);
+        self.arm(watch, window);
+    }
+
+    /// Starts the updates from the next frame.
+    fn arm(&self, watch: EntityId, window: &mut Window) {
+        {
+            let mut state = self.state.borrow_mut();
+            state.armed = true;
+            state.beat = None;
+            state.drawn = None;
+        }
+        let drive = self.clone();
+        window.on_next_frame(move |window, cx| drive.step(watch, window, cx));
     }
 
     /// Samples the analyzer, moves the spectrum in or out of view and schedules the next update
@@ -115,6 +142,16 @@ impl VisualizerDrive {
                 state.listening = None;
                 state.pacing = None;
                 state.presence = HIDDEN;
+                return;
+            }
+            // Frames the window does not show are never drawn, so the updates stop until it
+            // shows again. The owner is left to draw once more then, which starts them again.
+            if !window.is_visible() {
+                state.armed = false;
+                state.listening = None;
+                state.pacing = None;
+                drop(state);
+                cx.notify(watch);
                 return;
             }
             let since = state
@@ -155,6 +192,24 @@ impl VisualizerDrive {
             };
             let left = ease(&mut state.shown.left, spectrum.left(), rate);
             let right = ease(&mut state.shown.right, spectrum.right(), rate);
+            // Paused, with every bar fallen flat and the spectrum fully in view, nothing can move
+            // until playback does, so the updates stop rather than ticking over a still picture.
+            let flat = |bands: &[f32]| bands.iter().all(|band| *band <= REST);
+            if state.visible
+                && !state.playing
+                && !left
+                && !right
+                && state.presence == SHOWN
+                && before == SHOWN
+                && flat(&state.shown.left)
+                && flat(&state.shown.right)
+            {
+                state.armed = false;
+                state.resting = true;
+                state.listening = None;
+                state.pacing = None;
+                return;
+            }
             let redraw = left
                 || right
                 || state.presence != before

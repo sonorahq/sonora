@@ -17,7 +17,7 @@ use std::time::Instant;
 
 use gpui::prelude::*;
 use gpui::{App, Context, EventEmitter, Hsla, Pixels, Render, Rgba, Task, Window, div, px};
-use state::Sonora;
+use state::{PlaybackState, Sonora};
 use ui::{ActiveTheme as _, CoverPalette, Theme};
 
 use crate::shared::adaptive;
@@ -50,7 +50,16 @@ const SETTLED: f32 = 1. / 255.;
 /// The flowing colour field. One sits behind the whole window in fullscreen, and a preview can
 /// hold another of its own made with `Ambient::framed`.
 pub(crate) struct Ambient {
-    started: Instant,
+    /// How far the drift has run, in seconds. It only moves while the field drifts, so a field
+    /// that stood still picks up from where it stopped.
+    drift: f32,
+    /// When the drift last moved on, `None` while the field stands still.
+    drifted: Option<Instant>,
+    /// Whether what fullscreen shows plays, the only time the field behind the window drifts.
+    playing: bool,
+    /// Whether the last frame asked for no next one, the field standing still on screen. The
+    /// time until the next frame then says nothing about the wash, which picks up from there.
+    still: bool,
     stepped: Instant,
     painted: Option<[Hsla; COLORS]>,
     /// Whether the painted colours are still easing toward the theme's, which keeps the faster
@@ -80,11 +89,20 @@ impl Ambient {
         // Turning the drift back on has no frame of its own to land in: with
         // motion off nothing asks for one.
         cx.observe(&settings, |_, _, cx| cx.notify()).detach();
+        // Neither has playback starting again after a pause, which the drift stood still for.
+        let playback = Sonora::global(cx).playback.clone();
+        cx.observe(&playback, |this, _, cx| this.follow_playback(cx))
+            .detach();
+        let devices = Sonora::global(cx).devices.clone();
+        cx.observe(&devices, |this, _, cx| this.follow_playback(cx))
+            .detach();
 
-        let now = Instant::now();
         Self {
-            started: now,
-            stepped: now,
+            drift: 0.,
+            drifted: None,
+            playing: playing(cx),
+            still: false,
+            stepped: Instant::now(),
             painted: None,
             washing: false,
             pacing: None,
@@ -141,6 +159,38 @@ impl Ambient {
         }
     }
 
+    /// Lands the colours on the theme's outright the next time the field draws, for a field that
+    /// comes into view, so entering fullscreen never washes in from whatever played before.
+    pub(crate) fn enter(&mut self) {
+        self.painted = None;
+        self.still = false;
+    }
+
+    /// Draws the field again when playback starts or stops, which starts or stops its drift.
+    fn follow_playback(&mut self, cx: &mut Context<Self>) {
+        let playing = playing(cx);
+        if self.playing != playing {
+            self.playing = playing;
+            cx.notify();
+        }
+    }
+
+    /// Moves the drift on by the time since it last moved while it drifts, and holds it where
+    /// it is while it does not.
+    fn drift(&mut self, drifting: bool) -> f32 {
+        let now = Instant::now();
+        match drifting {
+            true => {
+                if let Some(drifted) = self.drifted {
+                    self.drift += now.duration_since(drifted).as_secs_f32();
+                }
+                self.drifted = Some(now);
+            }
+            false => self.drifted = None,
+        }
+        self.drift
+    }
+
     /// Schedules the next drift update without keeping display callbacks pending between updates.
     /// It comes at the wash's pace while the colours still ease and at the drift's once they
     /// settle, so `wash` has to run first in a frame.
@@ -178,7 +228,10 @@ impl Ambient {
     /// there are no frames to ease over, so the target is taken as it is.
     fn wash(&mut self, target: [Hsla; COLORS], animates: bool) -> [Hsla; COLORS] {
         let now = Instant::now();
-        let step = now.duration_since(self.stepped).as_secs_f32();
+        let step = match std::mem::take(&mut self.still) {
+            true => 0.,
+            false => now.duration_since(self.stepped).as_secs_f32(),
+        };
         self.stepped = now;
 
         let painted = match self.painted {
@@ -267,10 +320,17 @@ impl Render for Ambient {
         let animates =
             ui::motion::animates(cx) && Sonora::global(cx).settings.read(cx).ambient_motion();
         let colors = self.wash(Self::colors(&theme), animates);
+        // The field behind the window drifts only while something plays, so a paused player
+        // stands still and draws nothing until the music moves again. A cover change still
+        // washes in. A preview drifts whatever plays, to show what the setting does.
+        let drifting = animates && (self.playing || self.framed.is_some());
         let elapsed = match animates {
             true => {
-                self.pace(window, cx);
-                self.started.elapsed().as_secs_f32()
+                match drifting || self.washing {
+                    true => self.pace(window, cx),
+                    false => self.still = true,
+                }
+                self.drift(drifting)
             }
             false => 0.,
         };
@@ -344,6 +404,18 @@ impl Render for Ambient {
                     )
                 }
             })
+    }
+}
+
+/// Whether what fullscreen shows plays, here or on the device that has playback.
+fn playing(cx: &App) -> bool {
+    let playback = Sonora::global(cx).playback.read(cx);
+    match playback.steered(cx) {
+        Some(elsewhere) => elsewhere.state.playing,
+        None => matches!(
+            playback.state(),
+            PlaybackState::Playing | PlaybackState::Loading
+        ),
     }
 }
 

@@ -475,12 +475,30 @@ impl<S: TableSource> TableDelegate<S> {
         self.selected
     }
 
+    /// The marked rows in the order the table shows them, or the caret's row when none is
+    /// marked. One walk down the shown rows puts them in order, so a select-all of a long list
+    /// costs as much as the list. A marked row the table does not show comes last.
     pub fn picked(&self) -> Vec<usize> {
-        let mut rows: Vec<usize> = self.marked.iter().copied().collect();
-        if rows.is_empty() {
+        if self.marked.is_empty() {
             return self.selected.into_iter().collect();
         }
-        rows.sort_by_key(|row| self.display_of(*row).unwrap_or(usize::MAX));
+        let mut rows: Vec<usize> = self
+            .order
+            .iter()
+            .copied()
+            .filter(|row| self.marked.contains(row))
+            .collect();
+        if rows.len() < self.marked.len() {
+            let shown: HashSet<usize> = rows.iter().copied().collect();
+            let mut unshown: Vec<usize> = self
+                .marked
+                .iter()
+                .copied()
+                .filter(|row| !shown.contains(row))
+                .collect();
+            unshown.sort_unstable();
+            rows.extend(unshown);
+        }
         rows
     }
 
@@ -803,14 +821,13 @@ impl<S: TableSource> TableDelegate<S> {
         self.prune_selection();
     }
 
+    /// Drops the marks on rows the table no longer shows, in one walk over the shown rows
+    /// rather than a search of them for every mark.
     fn prune_selection(&mut self) {
-        let visible: HashSet<usize> = self
-            .marked
-            .iter()
-            .copied()
-            .filter(|row| self.display_of(*row).is_some())
-            .collect();
-        self.marked = visible;
+        if !self.marked.is_empty() {
+            let shown: HashSet<usize> = self.order.iter().copied().collect();
+            self.marked.retain(|row| shown.contains(row));
+        }
         if self.selected.is_some_and(|row| !self.marked.contains(&row)) {
             self.selected = self.marked.iter().copied().next();
         }
@@ -2824,5 +2841,89 @@ impl<S: TableSource> Listing for Entity<TableState<S>> {
 
     fn remove(&self, cx: &mut App) {
         self.update(cx, |table, cx| table.fire_remove(cx));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use gpui::{AnyElement, App, IntoElement as _, TestAppContext, div, px};
+
+    use super::{Cell, ColumnSpec, Sort, Sorting, TableDelegate, TableSource};
+    use crate::theme::Theme;
+
+    /// More rows than any library holds, so a pass that searches the rows once per mark takes
+    /// seconds where a single walk takes milliseconds.
+    const ROWS: usize = 50_000;
+    /// How long one selection pass over every row may take, far above a single walk in a debug
+    /// build and far below a search per mark.
+    const BUDGET: Duration = Duration::from_secs(1);
+    const COLUMNS: &[ColumnSpec<()>] = &[ColumnSpec::filling(())];
+
+    /// A long list that takes several rows at once, sorts by row number and, while searched,
+    /// shows only its even rows.
+    struct Rows;
+
+    impl TableSource for Rows {
+        type Field = ();
+
+        fn columns(&self) -> &'static [ColumnSpec<()>] {
+            COLUMNS
+        }
+
+        fn rows(&self, _: &App) -> usize {
+            ROWS
+        }
+
+        fn cell(&self, _: Cell<()>, _: &mut App) -> AnyElement {
+            div().into_any_element()
+        }
+
+        fn picking(&self) -> bool {
+            true
+        }
+
+        fn matches(&self, row: usize, _: &str, _: &App) -> bool {
+            row.is_multiple_of(2)
+        }
+    }
+
+    /// Runs `pass` and fails when it takes longer than `BUDGET`.
+    fn timed<T>(name: &str, pass: impl FnOnce() -> T) -> T {
+        let started = Instant::now();
+        let out = pass();
+        let took = started.elapsed();
+        assert!(took < BUDGET, "{name} took {took:?} over {ROWS} rows");
+        out
+    }
+
+    #[gpui::test]
+    fn select_all_stays_linear_in_the_rows(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            cx.set_global(Theme::dark());
+            let mut table = TableDelegate::new(Rows, px(800.), cx);
+            table.set_sorting(
+                Some(Sorting {
+                    column: String::new(),
+                    order: Sort::Descending,
+                }),
+                cx,
+            );
+
+            assert!(timed("pick_every", || table.pick_every()));
+            let picked = timed("picked", || table.picked());
+            assert_eq!(picked, (0..ROWS).rev().collect::<Vec<_>>());
+
+            timed("prune_selection", || table.set_query("even", cx));
+            let picked = timed("picked", || table.picked());
+            assert_eq!(
+                picked,
+                (0..ROWS)
+                    .rev()
+                    .filter(|row| row.is_multiple_of(2))
+                    .collect::<Vec<_>>()
+            );
+        });
     }
 }
