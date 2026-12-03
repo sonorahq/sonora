@@ -137,6 +137,7 @@ moka = { version = "0.12", features = ["future", "sync"] }
 mpris-server = "0.10"
 notify = "9.0"
 open = "5.4"
+pinyin = { version = "0.11", default-features = false, features = ["with_tone"] }
 block2 = "0.6"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = [
