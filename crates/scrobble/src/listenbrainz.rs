@@ -205,8 +205,10 @@ async fn submit(account: &Account, kind: &str, payload: &[Listen<'_>]) -> Result
 
 /// Builds one listen. `now` is where a now-playing report stands, which a finished listen has
 /// none of, and a now-playing report carries no start time. `identity` is what MusicBrainz knows
-/// the play as, which lets a server link the listen without matching its names.
+/// the play as, which lets a server link the listen without matching its names. Its release
+/// goes along only when it is the album the listen names.
 fn listen<'a>(play: &'a Play, identity: Option<&Identity>, now: Option<Now>) -> Listen<'a> {
+    let named = identity.filter(|found| found.named);
     let provider = play.provider.as_ref();
     let spotify = provider
         .filter(|provider| provider.domain.as_deref() == Some(SPOTIFY))
@@ -226,8 +228,8 @@ fn listen<'a>(play: &'a Play, identity: Option<&Identity>, now: Option<Now>) -> 
                 submission_client: CLIENT,
                 submission_client_version: VERSION,
                 recording_mbid: identity.map(|found| found.recording.clone()),
-                release_mbid: identity.and_then(|found| found.release.clone()),
-                release_group_mbid: identity.and_then(|found| found.release_group.clone()),
+                release_mbid: named.and_then(|found| found.release.clone()),
+                release_group_mbid: named.and_then(|found| found.release_group.clone()),
                 artist_mbids: identity
                     .map(|found| found.credited.clone())
                     .filter(|ids| !ids.is_empty()),

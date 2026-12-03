@@ -44,6 +44,9 @@ pub struct Identity {
     pub release: Option<String>,
     /// The release group of `release`.
     pub release_group: Option<String>,
+    /// Whether `release` is the album the play names, or the play names none. A release chosen
+    /// for its art alone belongs to another album, so it must not be sent beside the play's own.
+    pub named: bool,
     /// The id of the credited artist whose name is the play's artist.
     pub artist: Option<String>,
     /// The ids of every artist the recording credits, in the order it credits them.
@@ -322,8 +325,11 @@ async fn identity(recording: &Recording, play: &Play) -> Identity {
         true => best_release(&recording.releases, play),
         false => best_release(&listed, play),
     };
+    let album = play.release().map(fold);
     Identity {
         recording: recording.id.clone(),
+        named: album
+            .is_none_or(|album| release.is_some_and(|release| fold(&release.title) == album)),
         release: release.map(|release| release.id.clone()),
         release_group: release
             .and_then(|release| release.group.as_ref())
