@@ -1609,11 +1609,7 @@ pub trait MusicProvider: Send + Sync {
     /// Makes an unauthenticated reachability check using the provider's transport.
     fn network_probe(&self) -> Option<futures::future::BoxFuture<'static, bool>> {
         let host = self.reach()?;
-        Some(Box::pin(async move {
-            tokio::net::TcpStream::connect((host.as_str(), 443))
-                .await
-                .is_ok()
-        }))
+        Some(Box::pin(async move { net::reachable(&host, 443).await }))
     }
     /// What a status calls this provider after "listening to". A service answers with its own
     /// name; one that is only the user's own files says what the files are instead.

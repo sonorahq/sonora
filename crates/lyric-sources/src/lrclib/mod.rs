@@ -15,12 +15,12 @@ const AGENT: &str = concat!(
 );
 
 pub struct LrcLib {
-    http: reqwest::Client,
+    http: net::Http,
 }
 
 impl LrcLib {
     /// Sends every request through `http`, which the app shares between its lyrics sources.
-    pub fn new(http: reqwest::Client) -> Self {
+    pub fn new(http: net::Http) -> Self {
         Self { http }
     }
 }

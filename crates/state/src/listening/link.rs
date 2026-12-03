@@ -68,7 +68,7 @@ async fn run(
     mut outgoing: UnboundedReceiver<Request>,
     heard: UnboundedSender<Heard>,
 ) {
-    let socket = match tokio::time::timeout(CONNECT, tokio_tungstenite::connect_async(&url)).await {
+    let socket = match tokio::time::timeout(CONNECT, net::websocket(&url)).await {
         Ok(Ok((socket, _))) => socket,
         Ok(Err(error)) => {
             log::warn!("listening: cannot reach {url}: {error}");

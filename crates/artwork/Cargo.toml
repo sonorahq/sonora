@@ -9,6 +9,7 @@ anyhow.workspace = true
 fastrand.workspace = true
 log.workspace = true
 music.workspace = true
+net.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true

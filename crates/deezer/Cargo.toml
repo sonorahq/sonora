@@ -15,6 +15,7 @@ futures.workspace = true
 log.workspace = true
 md-5.workspace = true
 music.workspace = true
+net.workspace = true
 reqwest.workspace = true
 rodio.workspace = true
 serde.workspace = true

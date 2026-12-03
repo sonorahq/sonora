@@ -37,7 +37,7 @@ pub(crate) fn socket(typed: &str) -> Option<Url> {
 }
 
 /// Asks the server behind `socket` whether it is up, by its `/health` over plain HTTP.
-pub(crate) async fn check(http: reqwest::Client, socket: Url) -> Result<()> {
+pub(crate) async fn check(http: net::Http, socket: Url) -> Result<()> {
     let mut health = socket;
     let scheme = match health.scheme() {
         "ws" => "http",

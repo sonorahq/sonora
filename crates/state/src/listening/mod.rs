@@ -127,7 +127,7 @@ pub struct Listening {
     code_shown: bool,
     join_shown: bool,
     settings: Entity<AppSettings>,
-    http: reqwest::Client,
+    http: net::Http,
     /// The health check of a server the listener asked to save.
     saving: Option<Task<()>>,
     /// This app's own copies of session tracks from a provider whose artwork is private, read by

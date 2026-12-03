@@ -30,6 +30,7 @@ logic = { path = "crates/logic" }
 lyric-sources = { path = "crates/lyric-sources" }
 lyrics = { path = "crates/lyrics" }
 music = { path = "crates/music" }
+net = { path = "crates/net" }
 plex = { path = "crates/plex" }
 router = { path = "crates/router" }
 scrobble = { path = "crates/scrobble" }

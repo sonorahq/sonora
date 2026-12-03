@@ -159,7 +159,7 @@ pub async fn authenticate(
     device: &str,
     device_id: &str,
 ) -> Result<Credentials> {
-    let response = reqwest::Client::new()
+    let response = net::client()
         .post(format!("{server}/Users/AuthenticateByName"))
         .header(AUTHORIZATION, auth::header(device, device_id, None))
         .json(&serde_json::json!({ "Username": username, "Pw": password }))
@@ -209,7 +209,7 @@ pub(crate) fn account(
 /// The name the server at `server` goes by, from the public part of its system info that any
 /// client may read. `None` when it cannot be asked or names nothing.
 pub async fn server_name(server: &str) -> Option<String> {
-    let answer: serde_json::Value = reqwest::Client::new()
+    let answer: serde_json::Value = net::client()
         .get(format!("{server}/System/Info/Public"))
         .timeout(SERVER_NAME_WAIT)
         .send()
@@ -229,7 +229,7 @@ impl JellyfinClient {
     pub fn new(credentials: &Credentials) -> Self {
         let server = credentials.server.trim_end_matches('/').to_owned();
         Self {
-            http: reqwest::Client::new(),
+            http: net::client(),
             covers: Covers::new(&server),
             session: Session::default(),
             device_id: credentials.device_id.clone(),

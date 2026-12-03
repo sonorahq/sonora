@@ -19,10 +19,12 @@ use rustls_platform_verifier::Verifier;
 static CONFIG: LazyLock<Option<ClientConfig>> = LazyLock::new(config);
 
 /// The plain client behind [`client`].
-static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
-    preconfigure(reqwest::Client::builder())
-        .build()
-        .unwrap_or_default()
+static CLIENT: LazyLock<net::Http> = LazyLock::new(|| {
+    net::Http::new(|| {
+        preconfigure(net::proxied(reqwest::Client::builder()))
+            .build()
+            .unwrap_or_else(|_| net::client())
+    })
 });
 
 /// The platform verifier, made the first time a handshake needs it.
@@ -31,9 +33,10 @@ struct Roots {
     verifier: OnceLock<Result<Verifier, rustls::Error>>,
 }
 
-/// A client with reqwest's defaults and the shared verifier. Clones share one connection pool,
-/// so a caller that wants its own timeout sets it on each request.
-pub fn client() -> reqwest::Client {
+/// A client with reqwest's defaults and the shared verifier, built again once the proxy changes.
+/// Clones share one connection pool, so a caller that wants its own timeout sets it on each
+/// request.
+pub fn client() -> net::Http {
     CLIENT.clone()
 }
 

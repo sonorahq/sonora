@@ -21,7 +21,8 @@ type Identity = (String, String, String);
 /// Asks the connected Subsonic server for the lyrics of one of its tracks. Any other track, or no
 /// stored sign-in, gets no answer.
 pub struct SubsonicLyrics {
-    client: Mutex<Option<(Identity, SubsonicClient)>>,
+    /// The client last made, with the sign-in and the [`net::generation`] it was made for.
+    client: Mutex<Option<(Identity, u64, SubsonicClient)>>,
 }
 
 impl SubsonicLyrics {
@@ -31,19 +32,22 @@ impl SubsonicLyrics {
         }
     }
 
-    /// A client for the sign-in of the account `slug`, kept until the credentials change. This
-    /// provider has no session handle, so it reads the same file the session was restored from.
+    /// A client for the sign-in of the account `slug`, kept until the credentials or the proxy
+    /// change. This provider has no session handle, so it reads the same file the session was
+    /// restored from.
     fn client(&self, slug: &str) -> Result<Option<SubsonicClient>> {
         let Some(stored) = auth::load(slug) else {
             return Ok(None);
         };
         let identity = identity(&stored);
+        let route = net::generation();
         let mut held = self
             .client
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some((known, client)) = held.as_ref()
+        if let Some((known, made, client)) = held.as_ref()
             && *known == identity
+            && *made == route
         {
             return Ok(Some(client.clone()));
         }
@@ -58,7 +62,7 @@ impl SubsonicLyrics {
             &signature,
             stored.libraries.iter().map(|library| library.id).collect(),
         )?;
-        *held = Some((identity, client.clone()));
+        *held = Some((identity, route, client.clone()));
         Ok(Some(client))
     }
 }

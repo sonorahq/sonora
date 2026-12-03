@@ -73,7 +73,7 @@ pub struct Usage {
     logged_in: bool,
     consented: bool,
     store: Store,
-    http: reqwest::Client,
+    http: net::Http,
     io: Io,
     load: Option<Task<()>>,
     task: Option<Task<()>>,
@@ -200,7 +200,7 @@ impl Usage {
     }
 }
 
-async fn send(http: &reqwest::Client) -> Result<()> {
+async fn send(http: &net::Http) -> Result<()> {
     http.post(ENDPOINT)
         .header(reqwest::header::USER_AGENT, AGENT)
         .timeout(PATIENCE)

@@ -42,13 +42,15 @@ const ICY_EVERY: &str = "icy-metaint";
 
 /// The client every station is reached through. A station is somebody else's server, so it is
 /// sent no credentials and no cookies.
-static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
-    reqwest::Client::builder()
-        .connect_timeout(CONNECT)
-        .read_timeout(SILENT)
-        .user_agent(concat!("Sonora/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .unwrap_or_default()
+static HTTP: LazyLock<net::Http> = LazyLock::new(|| {
+    net::Http::new(|| {
+        net::proxied(reqwest::Client::builder())
+            .connect_timeout(CONNECT)
+            .read_timeout(SILENT)
+            .user_agent(concat!("Sonora/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .unwrap_or_else(|_| net::client())
+    })
 });
 
 /// A station tuned in to: its stream as it arrives, the media type it was labelled with, and

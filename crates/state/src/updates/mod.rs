@@ -145,7 +145,7 @@ pub enum UpdateState {
 pub struct Updates {
     state: UpdateState,
     settings: Entity<AppSettings>,
-    http: reqwest::Client,
+    http: net::Http,
     io: Io,
     task: Option<Task<()>>,
     /// The channel chosen in settings when Sonora last looked, so a different choice looks again.
@@ -594,7 +594,7 @@ struct Asset {
 }
 
 /// The newest build on `channel`, or `None` when the running build should stay.
-async fn latest(http: &reqwest::Client, channel: Channel) -> Result<Option<Release>> {
+async fn latest(http: &net::Http, channel: Channel) -> Result<Option<Release>> {
     let published: Published = http
         .get(channel.url())
         .header("User-Agent", AGENT)
@@ -654,7 +654,7 @@ fn forget(io: &Io) {
 /// launch put in place without it starting is refused, so the card offers it instead.
 /// One stage runs at a time, and a clear waits for it, since a look a change in settings
 /// abandoned keeps running on tokio and prepares into the same place beside the running copy.
-async fn stage(http: &reqwest::Client, release: &Release, channel: Channel) -> Result<Staged> {
+async fn stage(http: &net::Http, release: &Release, channel: Channel) -> Result<Staged> {
     let _staging = STAGING.lock().await;
     let earlier = tokio::task::spawn_blocking(Staged::read).await?;
     if let Some(earlier) =
@@ -695,7 +695,7 @@ async fn stage(http: &reqwest::Client, release: &Release, channel: Channel) -> R
 /// matches the one the release lists. The file is deleted when the returned path is dropped. How far it has got goes into `progress` in
 /// [`PROGRESS_STEPS`] whenever the server says how large the asset is.
 async fn download(
-    http: &reqwest::Client,
+    http: &net::Http,
     package: &Asset,
     sums: &str,
     version: &str,

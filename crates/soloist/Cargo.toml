@@ -12,6 +12,7 @@ flate2.workspace = true
 futures.workspace = true
 log.workspace = true
 music.workspace = true
+net.workspace = true
 percent-encoding.workspace = true
 reqwest.workspace = true
 serde.workspace = true
