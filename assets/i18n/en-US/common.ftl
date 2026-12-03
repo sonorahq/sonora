@@ -193,6 +193,7 @@ kind-artist = Artist
 kind-album = Album
 kind-playlist = Playlist
 kind-station = Radio station
+kind-provider-station = Station
 
 # song languages
 language-ar = Arabic

@@ -475,6 +475,12 @@ impl Origin {
     ) -> Result<(Vec<Track>, Option<String>)> {
         let tracks = match self.whence {
             Whence::Album => client.album_tracks(&self.id).await?,
+            // A playlist that never ends is a station, and plays on like one.
+            Whence::Playlist if client.endless(&self.id) => {
+                let (mut tracks, next) = self.station(client, capabilities, None).await?;
+                tracks.retain(|track| track.playable);
+                return Ok((tracks, next));
+            }
             Whence::Playlist => client.playlist_tracks(&self.id).await?,
             Whence::Artist => client.artist_tracks(&self.id).await?,
             Whence::Saved => client.saved_tracks().await?,
@@ -495,8 +501,9 @@ impl Origin {
     }
 
     /// The stretch of the station this origin names, from its start or from the continuation
-    /// `from`. Only a radio is a station. `capabilities` decide whether a collection's radio comes
-    /// from the provider or is blended from track radios.
+    /// `from`. Only a radio, or a playlist the provider never ends, is a station. `capabilities`
+    /// decide whether a collection's radio comes from the provider or is blended from track
+    /// radios.
     async fn station(
         &self,
         client: &dyn MusicApi,
@@ -507,6 +514,11 @@ impl Origin {
             Whence::CollectionRadio(seed) => {
                 let native = capabilities.collection_radio.contains(&seed);
                 station::collection_radio(client, seed, &self.id, native, from).await
+            }
+            Whence::Playlist => {
+                client
+                    .collection_radio(RadioSeed::Playlist, &self.id, from)
+                    .await
             }
             _ => client.track_radio(&self.id, from).await,
         }
@@ -1370,7 +1382,8 @@ impl Playback {
         }));
     }
 
-    /// Replaces the queue with `tracks` and plays the one at `index`.
+    /// Replaces the queue with `tracks` and plays the one at `index`. Tracks from a playlist the
+    /// provider never ends play on as its station once they run low.
     pub fn start(
         &mut self,
         tracks: Vec<Track>,
@@ -1379,11 +1392,42 @@ impl Playback {
         cx: &mut Context<Self>,
     ) {
         self.fetch = None;
-        self.begin(tracks, index, origin, cx);
+        let station = origin
+            .as_ref()
+            .and_then(|origin| self.endless_station(origin, cx));
+        if self.begin(tracks, index, origin, cx) {
+            self.station = station;
+            self.note_station(cx);
+        }
+    }
+
+    /// Tells the queue which endless station it is kept going from, so the saved queue brings
+    /// it back on the next launch. Any other station is not saved, since its continuation
+    /// does not outlast the launch.
+    fn note_station(&mut self, cx: &mut Context<Self>) {
+        let endless = self
+            .station
+            .as_ref()
+            .map(|station| station.origin.clone())
+            .filter(|origin| self.endless_station(origin, cx).is_some());
+        self.queue.update(cx, |queue, cx| queue.follow(endless, cx));
+    }
+
+    /// The station a playlist the provider never ends goes on as, continued from its own id
+    /// as `MusicApi::endless` promises.
+    fn endless_station(&self, origin: &Origin, cx: &Context<Self>) -> Option<Station> {
+        if origin.whence != Whence::Playlist {
+            return None;
+        }
+        let client = self.client_for(Shelf::of(&origin.id), cx)?;
+        client
+            .endless(&origin.id)
+            .then(|| Station::of(origin.clone(), origin.id.clone()))
     }
 
     /// Replaces the queue with `tracks` and plays the one at `index` here from `at`, as another
-    /// device handed it over. A seek after `start` would be lost while the track loads.
+    /// device handed it over. A seek after `start` would be lost while the track loads. A
+    /// station handed over plays on here as it did there.
     pub(crate) fn start_at(
         &mut self,
         tracks: Vec<Track>,
@@ -1393,13 +1437,18 @@ impl Playback {
         cx: &mut Context<Self>,
     ) {
         self.fetch = None;
+        let station = origin
+            .as_ref()
+            .and_then(|origin| self.endless_station(origin, cx));
         let Some(track) = self
             .queue
             .update(cx, |queue, cx| queue.start(tracks, index, origin, cx))
         else {
             return;
         };
-        self.leave_station();
+        self.leave_station(cx);
+        self.station = station;
+        self.note_station(cx);
         self.load_from(&track, at, Start::Pick, cx);
     }
 
@@ -1476,6 +1525,7 @@ impl Playback {
             move |this, loaded, cx| match loaded {
                 Ok((tracks, next)) if this.origin(cx) == Some(&origin) => {
                     this.station = next.map(|next| Station::of(origin.clone(), next));
+                    this.note_station(cx);
                     this.queue
                         .update(cx, |queue, cx| queue.extend_context(tracks, origin, cx));
                 }
@@ -1860,19 +1910,26 @@ impl Playback {
         self.enqueue = Some(Io::global(cx).load(
             async move {
                 match from {
-                    Some(origin) => origin
-                        .load(&*client, capabilities)
-                        .await
-                        .map(|(tracks, _)| tracks),
-                    None => client.track(&id).await.map(|track| vec![track]),
+                    Some(origin) => origin.load(&*client, capabilities).await,
+                    None => client.track(&id).await.map(|track| (vec![track], None)),
                 }
             },
             move |this, loaded, cx| {
                 this.enqueue = None;
                 match loaded {
-                    Ok(tracks) => {
+                    Ok((tracks, next)) => {
                         let count = tracks.len();
-                        let placed = this.place(tracks, origin, placement, cx);
+                        let starts = this.queue.read(cx).current().is_none();
+                        let placed = this.place(tracks, origin.clone(), placement, cx);
+                        // Placed into an empty queue, a station starts it and plays on, as
+                        // it would from its Play button. Placed behind other tracks, it is
+                        // only the stretch it brought.
+                        if let (true, Some(origin), Some(next)) = (starts, origin, next)
+                            && this.origin(cx) == Some(&origin)
+                        {
+                            this.station = Some(Station::of(origin, next));
+                            this.note_station(cx);
+                        }
                         if let Some(key) = placed.and_then(|placed| placed.toast(source)) {
                             Toasts::post(Toast::new(Outcome::Done, key).count(count), cx);
                         }
@@ -2053,21 +2110,24 @@ impl Playback {
         let station = next.map(|next| Station::of(origin.clone(), next));
         if self.begin(tracks, index, Some(origin), cx) {
             self.station = station;
+            self.note_station(cx);
         }
     }
 
     /// Drops the station the queue was playing, continuation and fetch alike, once the queue
     /// is something else.
-    fn leave_station(&mut self) {
+    fn leave_station(&mut self, cx: &mut Context<Self>) {
         self.station = None;
+        self.note_station(cx);
         self.topping = None;
         self.dry = 0;
     }
 
     /// Hands a fetched collection to the queue, every track tagged with `origin`, and plays the
     /// chosen one. While another device has playback it starts the track there instead and leaves
-    /// the queue alone, which is when this returns `false`. A chosen track that cannot play here
-    /// while the network is gone leaves the queue alone too, and says why.
+    /// the queue alone. A chosen track that cannot play here
+    /// while the network is gone leaves the queue alone too, and says why, and so does a start
+    /// with no track at `index`. Each of them returns `false`.
     fn begin(
         &mut self,
         tracks: Vec<Track>,
@@ -2090,9 +2150,9 @@ impl Playback {
             .queue
             .update(cx, |queue, cx| queue.start(tracks, index, origin, cx))
         else {
-            return true;
+            return false;
         };
-        self.leave_station();
+        self.leave_station(cx);
         self.play(&track, cx);
         true
     }
@@ -2293,6 +2353,7 @@ impl Playback {
                         this.station = next
                             .filter(|_| !station::ran_dry(this.dry))
                             .map(|next| Station::of(station.origin.clone(), next));
+                        this.note_station(cx);
                         let idle = this.track.is_none() && !this.queue.read(cx).has_next();
                         this.queue.update(cx, |queue, cx| {
                             queue.extend_context(tracks, station.origin.clone(), cx)
@@ -2303,6 +2364,7 @@ impl Playback {
                     }
                     Err(error) => {
                         this.station = None;
+                        this.note_station(cx);
                         log::warn!("playback: cannot continue the station: {error:#}");
                     }
                 }
@@ -2554,7 +2616,7 @@ impl Playback {
                     this.queue.update(cx, |queue, cx| {
                         queue.insert(tracks, Some(origin), QueuePlacement::End, cx)
                     });
-                    this.leave_station();
+                    this.leave_station(cx);
                     this.follow_queue(Start::Segue, cx);
                 }
                 Ok(_) => {
@@ -2584,7 +2646,7 @@ impl Playback {
             let suggested = self.queue.read(cx).next_is_suggested();
             let track = self.queue.update(cx, |queue, cx| queue.next(cx))?;
             if suggested {
-                self.leave_station();
+                self.leave_station(cx);
             }
             if track.playable {
                 return Some(track);
@@ -2753,7 +2815,7 @@ impl Playback {
             .update(cx, |queue, cx| queue.select(position, cx));
         let Some(track) = track else { return };
         if suggested {
-            self.leave_station();
+            self.leave_station(cx);
         }
         self.load_after(&track, Start::Pick, cx);
     }
@@ -2770,7 +2832,7 @@ impl Playback {
             .update(cx, |queue, cx| queue.select(position, cx));
         let Some(track) = track else { return };
         if suggested {
-            self.leave_station();
+            self.leave_station(cx);
         }
         self.load_from(&track, at, Start::Pick, cx);
     }
@@ -2882,6 +2944,10 @@ impl Playback {
         let Some(track) = self.queue.update(cx, |queue, cx| queue.revive(resume, cx)) else {
             return;
         };
+        // The saved queue keeps no continuation, but an endless station needs none to go on:
+        // it continues from its own id, so the queue's note of it is enough to follow it again.
+        let followed = self.queue.read(cx).following().cloned();
+        self.station = followed.and_then(|origin| self.endless_station(&origin, cx));
         self.track = Some(track);
         self.state = PlaybackState::Paused;
         self.position = at;
@@ -4179,7 +4245,7 @@ impl Playback {
             self.enqueue = None;
             self.suggest = None;
             self.seeded = None;
-            self.leave_station();
+            self.leave_station(cx);
             self.preloaded = None;
             self.skipped = None;
             self.blocked_until = None;

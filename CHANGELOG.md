@@ -50,6 +50,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Apple Music stations play in Sonora and keep going with new songs from the station for as long as you listen. Apple's Stations for You and your recently played stations show on Home, a click plays a station right away, station links open too, and a station can be pinned to the sidebar.
 - Lyrics files exported from Apple Music with `v1:` and `v2:` singer tags and `[bg: …]` lines show their duets and background vocals.
 - Use Sonora in Catalan by choosing Català under Settings → General → Language.
 - Use Sonora in Persian by choosing فارسی under Settings → General → Language.
