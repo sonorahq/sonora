@@ -440,7 +440,10 @@ impl Discord {
         let settings = self.settings.read(cx);
         let server = match settings.discord_cover_official() {
             true => String::new(),
-            false => settings.discord_cover_server().to_owned(),
+            // with the official server off and no address saved, no cover leaves the machine
+            false => Some(settings.discord_cover_server().trim())
+                .filter(|server| !server.is_empty())?
+                .to_owned(),
         };
         // an upload belongs to the server that took it, so another server uploads afresh
         let album = track.album_id.as_deref().unwrap_or(&source);
