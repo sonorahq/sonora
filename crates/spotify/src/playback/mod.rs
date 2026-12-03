@@ -2,19 +2,15 @@ mod media;
 
 pub(super) use media::offline;
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{Result, anyhow};
 use futures::future::BoxFuture;
-use tokio::sync::oneshot;
 
-use music::connect::{Collection, Command, Connect, QueuedTrack, Request, Snapshot, Start};
-use music::{
-    Encoding, Fraction, Offer, PlaybackConfig, PlaybackEvents, PlaybackFactory, Player, Quality,
-    TrackId,
-};
+use music::connect::{Collection, Start};
+use music::{Encoding, Offer, PlaybackConfig, PlaybackEvents, PlaybackFactory, Player, Quality};
 
+use super::connect;
 use super::session::Session;
 
 /// Initial interval for adaptive Spotify download pacing.
@@ -37,138 +33,95 @@ const fn vorbis(quality: Quality, kbps: u32) -> Offer {
 /// Chooses Sonora audio playback or the paired Soloist player.
 pub struct Factory {
     session: Session,
-    connect: Arc<Connect>,
+    /// The runtime Connect commands to Soloist run on, which outlives every Soloist thread.
+    runtime: Option<tokio::runtime::Handle>,
 }
 
 impl Factory {
-    pub fn new(session: Session, connect: Arc<Connect>) -> Self {
-        Self { session, connect }
+    /// Builds the factory. Called on the I/O runtime, which Connect starts for Soloist reuse.
+    pub fn new(session: Session) -> Self {
+        Self {
+            session,
+            runtime: tokio::runtime::Handle::try_current().ok(),
+        }
+    }
+
+    fn soloist(&self) -> bool {
+        soloist::ready_for(self.session.username())
     }
 }
 
 impl PlaybackFactory for Factory {
     fn start(&self, config: PlaybackConfig) -> (Box<dyn Player>, Box<dyn PlaybackEvents>) {
+        if self.soloist() {
+            let bridge = Arc::new(Bridge {
+                session: self.session.clone(),
+                runtime: self.runtime.clone(),
+            });
+            return soloist::start(self.session.username(), &config, bridge);
+        }
         let audio = media::Audio {
             shelf: config.vault.as_ref().map(|vault| vault.shelf("spotify")),
             session: Some(self.session.clone()),
         };
-        if soloist::ready_for(self.session.username()) {
-            let (daemon, events) = soloist::start(self.session.username(), &config);
-            return (
-                Box::new(Official {
-                    _daemon: daemon,
-                    connect: self.connect.clone(),
-                    context: Mutex::default(),
-                    audio,
-                    quality: config.tuning.ask.quality,
-                }),
-                events,
-            );
-        }
         engine::start(audio, config)
     }
 
     fn qualities(&self) -> Option<&'static [Offer]> {
-        soloist::ready_for(self.session.username()).then_some(soloist::QUALITIES)
+        self.soloist().then_some(soloist::QUALITIES)
+    }
+
+    fn downloads(&self) -> bool {
+        !self.soloist()
     }
 }
 
-/// Owns the daemon and handles engine restores until the Connect roster takes over.
-struct Official {
-    _daemon: oneshot::Sender<()>,
-    connect: Arc<Connect>,
-    context: Mutex<Option<Collection>>,
-    audio: media::Audio,
-    /// The level a download is fetched at.
-    quality: Quality,
+/// Starts Soloist inside an album or playlist through this account's Connect session.
+struct Bridge {
+    session: Session,
+    runtime: Option<tokio::runtime::Handle>,
 }
 
-impl Official {
-    fn command(&self, command: Command) {
-        self.connect.send(Request::ControlLocal(command));
-    }
-
-    fn select(&self, id: &str, at: Duration, playing: bool) -> Result<()> {
-        anyhow::ensure!(
-            id.len() == 22 && id.bytes().all(|byte| byte.is_ascii_alphanumeric()),
-            "invalid Spotify track ID"
-        );
-        let state = Snapshot {
-            context: self.context.lock().unwrap().take(),
-            track: Some(QueuedTrack::new(id.to_owned(), false)),
-            position: at,
-            playing,
-            ..Default::default()
-        };
-        self.command(Command::Start(Start {
-            state: Arc::new(state),
-            restart: true,
-            ..Default::default()
-        }));
-        Ok(())
-    }
-}
-
-impl Player for Official {
-    fn download(&self, track_id: &TrackId, progress: Fraction) -> BoxFuture<'static, Result<()>> {
-        let (Some(session), Some(shelf)) = (self.audio.session.clone(), self.audio.shelf.clone())
-        else {
-            return Box::pin(async { Err(anyhow!("spotify keeps no downloads here")) });
-        };
-        let Some(id) = track_id.provider().map(str::to_owned) else {
-            return Box::pin(async { Err(anyhow!("a file or a station is no Spotify song")) });
-        };
-        let quality = self.quality;
-        Box::pin(async move { media::download(&session, &shelf, &id, quality, progress).await })
-    }
-
-    fn downloaded(&self, track_id: &TrackId) -> bool {
-        self.audio
-            .shelf
-            .as_ref()
-            .zip(track_id.provider())
-            .is_some_and(|(shelf, id)| shelf.holds(id))
-    }
-
-    fn plays_offline(&self, _track_id: &TrackId) -> bool {
-        false
-    }
-
-    fn discard(&self, track_id: &TrackId) {
-        if let (Some(shelf), Some(id)) = (&self.audio.shelf, track_id.provider()) {
-            shelf.discard(id);
+impl Bridge {
+    /// Runs a Connect request on the I/O runtime the session's connections live on.
+    fn spawn(
+        &self,
+        request: impl Future<Output = anyhow::Result<()>> + Send + 'static,
+    ) -> BoxFuture<'static, anyhow::Result<()>> {
+        match &self.runtime {
+            Some(runtime) => {
+                let task = runtime.spawn(request);
+                Box::pin(async move { task.await? })
+            }
+            None => Box::pin(request),
         }
     }
+}
 
-    fn load(&self, track_id: &TrackId, at: Duration, _seamless: bool) -> Result<()> {
-        self.select(track_id.require_provider()?, at, true)
+impl soloist::Bridge for Bridge {
+    fn start(&self, device: String, start: Start) -> BoxFuture<'static, anyhow::Result<()>> {
+        let session = self.session.clone();
+        self.spawn(async move { connect::start_on(&session, &device, &start).await })
     }
 
-    fn load_paused_at(&self, track_id: &TrackId, at: Duration) -> Result<()> {
-        self.select(track_id.require_provider()?, at, false)
+    fn requeue(
+        &self,
+        device: String,
+        previous: Vec<soloist::Queued>,
+        next: Vec<soloist::Queued>,
+    ) -> BoxFuture<'static, anyhow::Result<()>> {
+        let session = self.session.clone();
+        let wire = |entries: Vec<soloist::Queued>| -> Vec<_> {
+            entries
+                .into_iter()
+                .map(|entry| (entry.uri, entry.uid, entry.by_hand))
+                .collect()
+        };
+        let (previous, next) = (wire(previous), wire(next));
+        self.spawn(async move { connect::requeue_on(&session, &device, &previous, &next).await })
     }
 
-    fn preload(&self, _track_id: &TrackId, _segue: bool) -> Result<()> {
-        Ok(())
-    }
-
-    fn within(&self, collection: Option<&Collection>) {
-        *self.context.lock().unwrap() = collection.cloned();
-    }
-
-    fn play(&self) {
-        self.command(Command::Play);
-    }
-
-    fn pause(&self) {
-        self.command(Command::Pause);
-    }
-
-    fn seek(&self, position: Duration) {
-        self.command(Command::Seek(position));
-    }
-
-    fn set_gain(&self, gain: f32) {
-        self.command(Command::Volume(gain.clamp(0.0, 1.0).cbrt()));
+    fn collection(&self, uri: &str) -> Option<Collection> {
+        connect::collection(uri)
     }
 }

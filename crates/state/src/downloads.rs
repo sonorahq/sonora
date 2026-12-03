@@ -1120,9 +1120,13 @@ impl Downloads {
     }
 
     /// Starts the next downloads in line, as many as may run at once, while there is an engine
-    /// to fetch through and a network to fetch from.
+    /// to fetch through, a network to fetch from, and the engine can download at all. Soloist
+    /// cannot, so what waits stays queued while it plays.
     fn pump(&mut self, cx: &mut Context<Self>) {
-        if Network::lost(cx) || self.provider.is_none() {
+        if Network::lost(cx)
+            || self.provider.is_none()
+            || !self.session.read(cx).capabilities().downloads
+        {
             return;
         }
         if let Some(until) = self.resting.filter(|until| *until > Instant::now()) {
