@@ -1,15 +1,21 @@
+use std::collections::HashMap;
 use std::fs::{self, FileTimes, OpenOptions};
 use std::future::Future;
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Result, anyhow};
+use bytes::Bytes;
+use futures::FutureExt as _;
+use futures::future::{BoxFuture, Shared};
 use gpui::http_client::http::header::{AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, COOKIE, RANGE};
+use gpui::http_client::http::request::Parts;
 use gpui::http_client::http::{HeaderValue, Method};
 use gpui::http_client::{AsyncBody, HttpClient, Inner, Request, Response, Url};
+use reqwest::StatusCode;
 use sha2::{Digest, Sha256};
 use tokio::runtime::Handle;
 
@@ -17,30 +23,44 @@ const USER_AGENT: &str = "sonora";
 const CACHE_BYTES: u64 = 128 * 1024 * 1024;
 const CACHE_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const CACHE_SWEEP: Duration = Duration::from_secs(60 * 60);
+/// How stale a cached image's modified time may grow before a read moves it forward. The
+/// eviction order needs no finer grain than this, and refreshing it on every read would write
+/// to the disk for every cover drawn.
+const CACHE_TOUCH: Duration = Duration::from_secs(60 * 60);
 
 type Sent = Pin<Box<dyn Future<Output = Result<Response<AsyncBody>>> + Send>>;
+/// A cacheable GET on its way, which every caller asking for the same url meanwhile awaits
+/// instead of sending its own.
+type Flight = Shared<BoxFuture<'static, Result<(StatusCode, Bytes), Arc<anyhow::Error>>>>;
+type Flights = Arc<Mutex<HashMap<String, Flight>>>;
 
 pub struct Client {
     inner: reqwest::Client,
     handle: Handle,
     user_agent: HeaderValue,
-    cache: Option<Arc<Mutex<DiskCache>>>,
+    cache: Option<Arc<DiskCache>>,
+    flights: Flights,
 }
 
 impl Client {
     pub fn new(handle: Handle) -> Self {
+        let root = dirs::cache_dir().map(|root| root.join("sonora").join("images"));
+        Self::with_cache(handle, root)
+    }
+
+    /// A client that keeps images under `root`, or none when there is no root or it cannot be
+    /// made. The first sweep runs in the background, so a launch never waits on the folder.
+    fn with_cache(handle: Handle, root: Option<PathBuf>) -> Self {
         let _guard = handle.enter();
-        let cache = dirs::cache_dir()
-            .map(|root| root.join("sonora").join("images"))
-            .and_then(|root| match DiskCache::new(root, CACHE_BYTES, CACHE_AGE) {
-                Ok(cache) => Some(Arc::new(Mutex::new(cache))),
-                Err(error) => {
-                    log::warn!("artwork: cannot initialize the disk cache: {error}");
-                    None
-                }
-            });
+        let cache = root.and_then(|root| match DiskCache::new(root, CACHE_BYTES, CACHE_AGE) {
+            Ok(cache) => Some(Arc::new(cache)),
+            Err(error) => {
+                log::warn!("artwork: cannot initialize the disk cache: {error}");
+                None
+            }
+        });
         if let Some(cache) = cache.clone() {
-            handle.spawn_blocking(move || with_cache(&cache, |cache| cache.sweep()));
+            handle.spawn_blocking(move || cache.sweep());
         }
         Self {
             inner: music::tls::preconfigure(reqwest::Client::builder())
@@ -50,6 +70,7 @@ impl Client {
             handle: handle.clone(),
             user_agent: HeaderValue::from_static(USER_AGENT),
             cache,
+            flights: Flights::default(),
         }
     }
 }
@@ -67,75 +88,54 @@ impl HttpClient for Client {
         let client = self.inner.clone();
         let handle = self.handle.clone();
         let cache = self.cache.clone();
+        let flights = self.flights.clone();
 
         Box::pin(async move {
             let (parts, body) = request.into_parts();
             let body = read(body)?;
+            let cacheable = parts.method == Method::GET
+                && !parts.headers.contains_key(AUTHORIZATION)
+                && !parts.headers.contains_key(COOKIE)
+                && !parts.headers.contains_key(RANGE);
 
-            let fetch = handle.spawn(async move {
-                let uri = parts.uri.to_string();
-                let cacheable = parts.method == Method::GET
-                    && !parts.headers.contains_key(AUTHORIZATION)
-                    && !parts.headers.contains_key(COOKIE)
-                    && !parts.headers.contains_key(RANGE);
-                let cached = match (cacheable, cache.as_ref()) {
-                    (true, Some(cache)) => {
-                        let cache = cache.clone();
-                        let uri = uri.clone();
-                        tokio::task::spawn_blocking(move || {
-                            with_cache(&cache, |cache| cache.get(&uri)).flatten()
-                        })
-                        .await
-                        .unwrap_or_else(|error| {
-                            log::warn!("artwork: cannot read the disk cache: {error}");
-                            None
-                        })
-                    }
-                    _ => None,
-                };
-                if let Some(bytes) = cached {
-                    return Ok::<_, anyhow::Error>((reqwest::StatusCode::OK, bytes.into()));
+            let (status, bytes) = match cacheable {
+                true => {
+                    let uri = parts.uri.to_string();
+                    let flight = {
+                        let mut waiting = lock(&flights);
+                        match waiting.get(&uri) {
+                            Some(flight) => flight.clone(),
+                            None => {
+                                let landing = Landing {
+                                    flights: flights.clone(),
+                                    uri: uri.clone(),
+                                };
+                                let task =
+                                    handle.spawn(cached(client, parts, body, cache, landing));
+                                let flight = async move {
+                                    match task.await {
+                                        Ok(fetched) => fetched.map_err(Arc::new),
+                                        Err(error) => Err(Arc::new(anyhow!(error))),
+                                    }
+                                }
+                                .boxed()
+                                .shared();
+                                waiting.insert(uri, flight.clone());
+                                flight
+                            }
+                        }
+                    };
+                    flight.await.map_err(|error| anyhow!("{error:#}"))?
                 }
-
-                let mut outgoing = client.request(parts.method, &uri).headers(parts.headers);
-                if let Some(body) = body {
-                    outgoing = outgoing.body(body);
-                }
-
-                let incoming = outgoing.send().await.map_err(reqwest::Error::without_url)?;
-                let status = incoming.status();
-                let is_image = incoming
-                    .headers()
-                    .get(CONTENT_TYPE)
-                    .and_then(|value| value.to_str().ok())
-                    .is_some_and(|value| value.to_ascii_lowercase().starts_with("image/"));
-                let private = incoming
-                    .headers()
-                    .get(CACHE_CONTROL)
-                    .and_then(|value| value.to_str().ok())
-                    .is_some_and(|value| {
-                        value.split(',').map(str::trim).any(|value| {
-                            value.eq_ignore_ascii_case("no-store")
-                                || value.eq_ignore_ascii_case("private")
-                        })
+                false => {
+                    let fetched = handle.spawn(async move {
+                        fetch(&client, parts, body)
+                            .await
+                            .map(|(status, bytes, _)| (status, bytes))
                     });
-                let bytes = incoming.bytes().await?;
-                if cacheable
-                    && status == reqwest::StatusCode::OK
-                    && is_image
-                    && !private
-                    && let Some(cache) = cache.as_ref()
-                {
-                    let cache = cache.clone();
-                    let stored = bytes.clone();
-                    drop(tokio::task::spawn_blocking(move || {
-                        with_cache(&cache, |cache| cache.put(&uri, &stored));
-                    }));
+                    fetched.await??
                 }
-                Ok::<_, anyhow::Error>((status, bytes))
-            });
-
-            let (status, bytes) = fetch.await??;
+            };
             Ok(Response::builder()
                 .status(status)
                 .body(AsyncBody::from(bytes))?)
@@ -143,23 +143,109 @@ impl HttpClient for Client {
     }
 }
 
-fn with_cache<T>(
-    cache: &Mutex<DiskCache>,
-    operation: impl FnOnce(&mut DiskCache) -> T,
-) -> Option<T> {
-    match cache.lock() {
-        Ok(mut cache) => Some(operation(&mut cache)),
-        Err(_) => {
-            log::warn!("artwork: disk cache lock is poisoned");
-            None
-        }
+/// Takes a finished GET out of the flights once its image is on disk, or as soon as it fails or
+/// is dropped, so the next request for the url reads the disk cache or tries again. Until then a
+/// request for the url shares the bytes this one already holds.
+struct Landing {
+    flights: Flights,
+    uri: String,
+}
+
+impl Drop for Landing {
+    fn drop(&mut self) {
+        lock(&self.flights).remove(&self.uri);
     }
 }
 
+/// Answers a cacheable GET from the disk cache, or from the network, storing an image that may
+/// be kept. `landing` goes with the store, so the url stays in flight until the file is written.
+async fn cached(
+    client: reqwest::Client,
+    parts: Parts,
+    body: Option<Vec<u8>>,
+    cache: Option<Arc<DiskCache>>,
+    landing: Landing,
+) -> Result<(StatusCode, Bytes)> {
+    let uri = landing.uri.clone();
+    if let Some(cache) = cache.clone() {
+        let read = uri.clone();
+        let stored = tokio::task::spawn_blocking(move || cache.get(&read))
+            .await
+            .unwrap_or_else(|error| {
+                log::warn!("artwork: cannot read the disk cache: {error}");
+                None
+            });
+        if let Some(bytes) = stored {
+            return Ok((StatusCode::OK, bytes.into()));
+        }
+    }
+
+    let (status, bytes, keep) = fetch(&client, parts, body).await?;
+    if keep
+        && status == StatusCode::OK
+        && let Some(cache) = cache
+    {
+        let stored = bytes.clone();
+        drop(tokio::task::spawn_blocking(move || {
+            cache.put(&uri, &stored);
+            drop(landing);
+        }));
+    }
+    Ok((status, bytes))
+}
+
+/// Sends a request and reads the whole answer, with whether it is an image the disk cache may
+/// keep: one the server did not mark private or not to be stored.
+async fn fetch(
+    client: &reqwest::Client,
+    parts: Parts,
+    body: Option<Vec<u8>>,
+) -> Result<(StatusCode, Bytes, bool)> {
+    let mut outgoing = client
+        .request(parts.method, parts.uri.to_string())
+        .headers(parts.headers);
+    if let Some(body) = body {
+        outgoing = outgoing.body(body);
+    }
+
+    let incoming = outgoing.send().await.map_err(reqwest::Error::without_url)?;
+    let status = incoming.status();
+    let is_image = incoming
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.to_ascii_lowercase().starts_with("image/"));
+    let private = incoming
+        .headers()
+        .get(CACHE_CONTROL)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| {
+            value.split(',').map(str::trim).any(|value| {
+                value.eq_ignore_ascii_case("no-store") || value.eq_ignore_ascii_case("private")
+            })
+        });
+    let bytes = incoming.bytes().await?;
+    Ok((status, bytes, is_image && !private))
+}
+
+/// Images kept on disk between launches, one file per url named by its hash. Reads and writes
+/// go to the files directly, and the lock only guards the running total, so a cover already
+/// cached never waits on another read, a write or a sweep of the whole folder.
 struct DiskCache {
     root: PathBuf,
     max_bytes: u64,
+    /// What a sweep over `max_bytes` evicts down to, so the next one waits for a quarter of the
+    /// cache to fill again rather than coming with the very next write.
+    low_bytes: u64,
     max_age: Duration,
+    ledger: Mutex<Ledger>,
+    /// Held by the sweep under way. A write that finds it taken leaves the sweep to that one.
+    sweeping: Mutex<()>,
+}
+
+/// The bytes the cache holds as far as it knows, unknown until the first sweep has counted
+/// them, and when the last sweep ran.
+struct Ledger {
     bytes: Option<u64>,
     swept: Instant,
 }
@@ -170,27 +256,33 @@ impl DiskCache {
         Ok(Self {
             root,
             max_bytes,
+            low_bytes: max_bytes - max_bytes / 4,
             max_age,
-            bytes: None,
-            swept: Instant::now(),
+            ledger: Mutex::new(Ledger {
+                bytes: None,
+                swept: Instant::now(),
+            }),
+            sweeping: Mutex::new(()),
         })
     }
 
-    fn get(&mut self, url: &str) -> Option<Vec<u8>> {
+    fn get(&self, url: &str) -> Option<Vec<u8>> {
         let path = self.path(url);
         let metadata = fs::metadata(&path).ok()?;
-        let used = metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH);
-        if used.elapsed().is_ok_and(|age| age > self.max_age) {
+        let age = metadata
+            .modified()
+            .unwrap_or(SystemTime::UNIX_EPOCH)
+            .elapsed()
+            .ok();
+        if age.is_some_and(|age| age > self.max_age) {
             self.remove(&path, metadata.len());
             return None;
         }
 
         match fs::read(&path) {
             Ok(bytes) => {
-                if let Ok(file) = OpenOptions::new().write(true).open(&path) {
-                    let now = SystemTime::now();
-                    file.set_times(FileTimes::new().set_accessed(now).set_modified(now))
-                        .ok();
+                if age.is_none_or(|age| age > CACHE_TOUCH) {
+                    touch(&path);
                 }
                 Some(bytes)
             }
@@ -201,11 +293,8 @@ impl DiskCache {
         }
     }
 
-    fn put(&mut self, url: &str, bytes: &[u8]) {
+    fn put(&self, url: &str, bytes: &[u8]) {
         if bytes.len() as u64 > self.max_bytes {
-            return;
-        }
-        if self.bytes.is_none() && self.sweep().is_none() {
             return;
         }
 
@@ -222,19 +311,30 @@ impl DiskCache {
             return;
         }
 
-        self.bytes = self.bytes.map(|total| {
-            total
-                .saturating_sub(previous)
-                .saturating_add(bytes.len() as u64)
-        });
-        if self.bytes.is_some_and(|total| total > self.max_bytes)
-            || self.swept.elapsed() >= CACHE_SWEEP
-        {
+        let due = {
+            let mut ledger = lock(&self.ledger);
+            ledger.bytes = ledger.bytes.map(|total| {
+                total
+                    .saturating_sub(previous)
+                    .saturating_add(bytes.len() as u64)
+            });
+            ledger.bytes.is_none_or(|total| total > self.max_bytes)
+                || ledger.swept.elapsed() >= CACHE_SWEEP
+        };
+        if due {
             self.sweep();
         }
     }
 
-    fn sweep(&mut self) -> Option<()> {
+    /// Drops every expired image and, once the cache holds more than `max_bytes`, the least
+    /// recently used ones down to `low_bytes`, then counts what is left. A sweep already under
+    /// way makes this one return at once.
+    fn sweep(&self) -> Option<()> {
+        let _sweeping = match self.sweeping.try_lock() {
+            Ok(guard) => guard,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => return Some(()),
+        };
         let now = SystemTime::now();
         let mut entries = Vec::new();
         for item in fs::read_dir(&self.root).ok()?.flatten() {
@@ -253,18 +353,21 @@ impl DiskCache {
             }
         }
 
-        entries.sort_unstable_by_key(|(_, used, _)| *used);
         let mut bytes = entries.iter().map(|(_, _, size)| size).sum::<u64>();
-        for (path, _, size) in entries {
-            if bytes <= self.max_bytes {
-                break;
-            }
-            if fs::remove_file(path).is_ok() {
-                bytes = bytes.saturating_sub(size);
+        if bytes > self.max_bytes {
+            entries.sort_unstable_by_key(|(_, used, _)| *used);
+            for (path, _, size) in entries {
+                if bytes <= self.low_bytes {
+                    break;
+                }
+                if fs::remove_file(path).is_ok() {
+                    bytes = bytes.saturating_sub(size);
+                }
             }
         }
-        self.bytes = Some(bytes);
-        self.swept = Instant::now();
+        let mut ledger = lock(&self.ledger);
+        ledger.bytes = Some(bytes);
+        ledger.swept = Instant::now();
         Some(())
     }
 
@@ -272,10 +375,26 @@ impl DiskCache {
         self.root.join(key(url))
     }
 
-    fn remove(&mut self, path: &Path, size: u64) {
+    fn remove(&self, path: &Path, size: u64) {
         if fs::remove_file(path).is_ok() {
-            self.bytes = self.bytes.map(|bytes| bytes.saturating_sub(size));
+            let mut ledger = lock(&self.ledger);
+            ledger.bytes = ledger.bytes.map(|bytes| bytes.saturating_sub(size));
         }
+    }
+}
+
+/// Takes `mutex` whether or not a thread panicked holding it, since everything it guards is
+/// left whole between statements.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Moves an image's modified time to now, which is when the cache counts it as last used.
+fn touch(path: &Path) {
+    if let Ok(file) = OpenOptions::new().write(true).open(path) {
+        let now = SystemTime::now();
+        file.set_times(FileTimes::new().set_accessed(now).set_modified(now))
+            .ok();
     }
 }
 
@@ -306,44 +425,70 @@ fn read(body: AsyncBody) -> Result<Option<Vec<u8>>> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use futures::AsyncReadExt as _;
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    use tokio::net::TcpListener;
+
     use super::*;
 
+    fn aged(path: &Path, age: Duration) {
+        OpenOptions::new()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_times(FileTimes::new().set_modified(SystemTime::now() - age))
+            .unwrap();
+    }
+
+    fn modified(path: &Path) -> SystemTime {
+        fs::metadata(path).unwrap().modified().unwrap()
+    }
+
     #[test]
-    fn reads_a_cached_image_and_refreshes_its_age() {
+    fn reads_a_cached_image_and_refreshes_a_stale_age() {
         let root = tempfile::tempdir().unwrap();
-        let mut cache =
-            DiskCache::new(root.path().to_path_buf(), 32, Duration::from_secs(60)).unwrap();
+        let cache =
+            DiskCache::new(root.path().to_path_buf(), 32, Duration::from_secs(86_400)).unwrap();
         cache.put("https://example.com/cover", b"image");
 
         let path = cache.path("https://example.com/cover");
-        let old = SystemTime::now() - Duration::from_secs(30);
-        OpenOptions::new()
-            .write(true)
-            .open(&path)
-            .unwrap()
-            .set_times(FileTimes::new().set_modified(old))
-            .unwrap();
+        aged(&path, CACHE_TOUCH * 2);
+        let old = modified(&path);
 
         assert_eq!(
             cache.get("https://example.com/cover"),
             Some(b"image".to_vec())
         );
-        assert!(fs::metadata(path).unwrap().modified().unwrap() > old);
+        assert!(modified(&path) > old);
+    }
+
+    #[test]
+    fn reads_a_recently_used_image_without_writing_its_age() {
+        let root = tempfile::tempdir().unwrap();
+        let cache =
+            DiskCache::new(root.path().to_path_buf(), 32, Duration::from_secs(86_400)).unwrap();
+        cache.put("https://example.com/cover", b"image");
+
+        let path = cache.path("https://example.com/cover");
+        aged(&path, Duration::from_secs(30));
+        let recent = modified(&path);
+
+        assert_eq!(
+            cache.get("https://example.com/cover"),
+            Some(b"image".to_vec())
+        );
+        assert_eq!(modified(&path), recent);
     }
 
     #[test]
     fn removes_expired_images() {
         let root = tempfile::tempdir().unwrap();
-        let mut cache =
-            DiskCache::new(root.path().to_path_buf(), 32, Duration::from_secs(60)).unwrap();
+        let cache = DiskCache::new(root.path().to_path_buf(), 32, Duration::from_secs(60)).unwrap();
         cache.put("expired", b"old");
         let expired = cache.path("expired");
-        OpenOptions::new()
-            .write(true)
-            .open(&expired)
-            .unwrap()
-            .set_times(FileTimes::new().set_modified(SystemTime::now() - Duration::from_secs(120)))
-            .unwrap();
+        aged(&expired, Duration::from_secs(120));
         cache.sweep();
 
         assert!(!expired.exists());
@@ -352,20 +497,164 @@ mod tests {
     #[test]
     fn evicts_the_least_recently_used_image_at_the_size_limit() {
         let root = tempfile::tempdir().unwrap();
-        let mut cache =
-            DiskCache::new(root.path().to_path_buf(), 5, Duration::from_secs(60)).unwrap();
+        let cache = DiskCache::new(root.path().to_path_buf(), 6, Duration::from_secs(60)).unwrap();
         cache.put("old", b"old");
         let old = cache.path("old");
-        OpenOptions::new()
-            .write(true)
-            .open(&old)
-            .unwrap()
-            .set_times(FileTimes::new().set_modified(SystemTime::now() - Duration::from_secs(30)))
-            .unwrap();
+        aged(&old, Duration::from_secs(30));
         cache.put("new", b"fresh");
 
         assert!(!old.exists());
         assert_eq!(cache.get("new"), Some(b"fresh".to_vec()));
-        assert!(cache.bytes.unwrap() <= 5);
+        assert!(lock(&cache.ledger).bytes.unwrap() <= 6);
+    }
+
+    #[test]
+    fn evicts_down_to_the_low_mark_so_the_next_writes_sweep_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        let cache =
+            DiskCache::new(root.path().to_path_buf(), 40, Duration::from_secs(600)).unwrap();
+        let urls: Vec<String> = (0..5).map(|index| format!("cover-{index}")).collect();
+        for (index, url) in urls.iter().enumerate() {
+            cache.put(url, &[0; 10]);
+            aged(
+                &cache.path(url),
+                Duration::from_secs(100 - index as u64 * 10),
+            );
+        }
+
+        // The fifth write took the cache to 50 bytes, past 40, and the sweep evicted the two
+        // oldest images to come back to 30, under the low mark of 30, not one to land on 40.
+        assert!(!cache.path(&urls[0]).exists());
+        assert!(!cache.path(&urls[1]).exists());
+        assert!(urls[2..].iter().all(|url| cache.path(url).exists()));
+        assert_eq!(lock(&cache.ledger).bytes, Some(30));
+        let swept = lock(&cache.ledger).swept;
+
+        cache.put("cover-5", &[0; 10]);
+        assert_eq!(lock(&cache.ledger).bytes, Some(40));
+        assert_eq!(lock(&cache.ledger).swept, swept);
+        assert!(cache.path(&urls[2]).exists());
+    }
+
+    #[test]
+    fn reads_and_writes_while_a_sweep_holds_the_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = DiskCache::new(root.path().to_path_buf(), 8, Duration::from_secs(600)).unwrap();
+        cache.put("kept", b"image");
+
+        // A sweep under way holds the folder. The write below takes the cache past its limit,
+        // so it would sweep too, and leaves that to the one already running instead of waiting.
+        let sweeping = cache.sweeping.lock().unwrap();
+        assert_eq!(cache.get("kept"), Some(b"image".to_vec()));
+        cache.put("written", b"other");
+        assert_eq!(cache.get("written"), Some(b"other".to_vec()));
+        assert_eq!(cache.get("kept"), Some(b"image".to_vec()));
+        assert_eq!(lock(&cache.ledger).bytes, Some(10));
+        drop(sweeping);
+    }
+
+    #[test]
+    fn serves_many_readers_and_writers_at_once() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = Arc::new(
+            DiskCache::new(root.path().to_path_buf(), 1 << 20, Duration::from_secs(600)).unwrap(),
+        );
+        cache.put("shared", b"cover");
+        let threads: Vec<_> = (0..16)
+            .map(|index| {
+                let cache = cache.clone();
+                std::thread::spawn(move || {
+                    for round in 0..50 {
+                        assert_eq!(cache.get("shared"), Some(b"cover".to_vec()));
+                        cache.put(&format!("cover-{index}-{round}"), &[index as u8; 64]);
+                    }
+                })
+            })
+            .collect();
+        for thread in threads {
+            thread.join().unwrap();
+        }
+
+        assert_eq!(lock(&cache.ledger).bytes, Some(5 + 16 * 50 * 64));
+    }
+
+    /// Serves one small PNG to every connection after a pause, counting the connections.
+    async fn slow_image_server(served: Arc<AtomicUsize>) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    return;
+                };
+                served.fetch_add(1, Ordering::SeqCst);
+                tokio::spawn(async move {
+                    let mut request = [0; 1024];
+                    let _ = socket.read(&mut request).await;
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    let body = b"\x89PNG fake";
+                    let head = format!(
+                        "HTTP/1.1 200 OK\r\ncontent-type: image/png\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = socket.write_all(head.as_bytes()).await;
+                    let _ = socket.write_all(body).await;
+                });
+            }
+        });
+        format!("http://{address}/cover.png")
+    }
+
+    #[test]
+    fn coalesces_concurrent_requests_for_one_image() {
+        rustls::crypto::ring::default_provider()
+            .install_default()
+            .ok();
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let served = Arc::new(AtomicUsize::new(0));
+        let url = runtime.block_on(slow_image_server(served.clone()));
+        let client = Arc::new(Client::with_cache(
+            runtime.handle().clone(),
+            Some(root.path().to_path_buf()),
+        ));
+
+        let bodies = runtime.block_on(async {
+            let requests = (0..20).map(|_| {
+                let client = client.clone();
+                let url = url.clone();
+                async move {
+                    let request = Request::get(url).body(AsyncBody::empty()).unwrap();
+                    let mut response = client.send(request).await.unwrap();
+                    let mut body = Vec::new();
+                    response.body_mut().read_to_end(&mut body).await.unwrap();
+                    body
+                }
+            });
+            futures::future::join_all(requests).await
+        });
+
+        assert_eq!(served.load(Ordering::SeqCst), 1);
+        assert!(bodies.iter().all(|body| body == b"\x89PNG fake"));
+        // Once its image is on disk the url leaves the flights, and the next request reads it
+        // from there rather than from the server.
+        runtime.block_on(async {
+            for _ in 0..100 {
+                if lock(&client.flights).is_empty() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        });
+        assert!(lock(&client.flights).is_empty());
+        let again = runtime.block_on(async {
+            let request = Request::get(url.clone()).body(AsyncBody::empty()).unwrap();
+            client.send(request).await.unwrap().status()
+        });
+        assert_eq!(again, StatusCode::OK);
+        assert_eq!(served.load(Ordering::SeqCst), 1);
     }
 }

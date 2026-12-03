@@ -7301,6 +7301,7 @@ dependencies = [
  "anyhow",
  "apple",
  "block2 0.6.2",
+ "bytes",
  "cli",
  "deezer",
  "dirs 7.0.0",
