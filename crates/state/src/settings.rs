@@ -401,6 +401,9 @@ const SAVE_RETRIES: usize = 3;
 /// How long the watcher waits for files to go quiet before reading them.
 const RELOAD_DELAY: Duration = Duration::from_millis(150);
 const RELOAD_RETRY_DELAY: Duration = Duration::from_secs(1);
+/// What stands for a saved proxy or bypass list that cannot be read: an address nothing gets
+/// through, and a host no request goes to.
+const UNREADABLE: &str = "<unreadable>";
 const RELOAD_RETRIES: usize = 3;
 const THEMES_DIRECTORY: &str = "themes";
 const DEFAULT_VOLUME: f32 = 0.7;
@@ -452,6 +455,7 @@ struct Picked {
 #[serde(default)]
 struct Values {
     general: General,
+    network: Network,
     updates: Updates,
     appearance: Appearance,
     window: WindowStyle,
@@ -499,6 +503,19 @@ struct General {
     launch_at_login: bool,
     close_to_tray: bool,
     tray_icon: bool,
+}
+
+/// The `[network]` table: the proxy every connection goes through and what it leaves alone.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Network {
+    /// The proxy every connection goes through, as typed, or empty to follow the environment.
+    #[serde(deserialize_with = "read_proxy")]
+    proxy: String,
+    /// What the proxy leaves alone, as `NO_PROXY` is written, or none for [`net::DIRECT`], so
+    /// that a list a later version extends reaches whoever never changed it.
+    #[serde(deserialize_with = "read_no_proxy")]
+    no_proxy: Option<String>,
 }
 
 /// The `[updates]` table: how new releases are found and installed.
@@ -1153,6 +1170,7 @@ impl Values {
     /// against the stored equalizer `profiles`.
     fn settled(mut self, profiles: &[Profile]) -> Self {
         self.settle_equalizer(profiles);
+        self.network.no_proxy = self.network.no_proxy.as_deref().and_then(bypass_list);
         self
     }
 }
@@ -1456,10 +1474,10 @@ impl AppSettings {
             Some((Ok(values), bytes)) => {
                 (values, writable, Some(bytes), None, named, profile_files)
             }
-            Some((Err(line), _)) => {
+            Some((Err(line), bytes)) => {
                 log::warn!("settings: cannot read {}, line {line}", path.display());
                 (
-                    Values::default(),
+                    file::salvaged(&String::from_utf8_lossy(&bytes)),
                     false,
                     None,
                     Some(line),
@@ -1626,6 +1644,19 @@ impl AppSettings {
     /// The address of the server to use instead of the official one, as typed.
     pub fn sessions_server(&self) -> &str {
         &self.values.sessions.server
+    }
+
+    pub fn proxy(&self) -> &str {
+        &self.values.network.proxy
+    }
+
+    /// What the proxy leaves alone, as `NO_PROXY` is written: the list saved, or the built-in one.
+    pub fn no_proxy(&self) -> &str {
+        self.values
+            .network
+            .no_proxy
+            .as_deref()
+            .unwrap_or(net::DIRECT)
     }
 
     /// Whether the playing track is published to a local Discord client.
@@ -2399,6 +2430,24 @@ impl AppSettings {
             return;
         }
         self.values.sessions.server = server;
+        self.schedule_save(cx);
+    }
+
+    pub fn set_proxy(&mut self, proxy: String, cx: &mut Context<Self>) {
+        if self.values.network.proxy == proxy {
+            return;
+        }
+        self.values.network.proxy = proxy;
+        self.schedule_save(cx);
+    }
+
+    /// Saves what the proxy leaves alone, as [`bypass_list`] keeps it.
+    pub fn set_no_proxy(&mut self, typed: &str, cx: &mut Context<Self>) {
+        let list = bypass_list(typed);
+        if self.values.network.no_proxy == list {
+            return;
+        }
+        self.values.network.no_proxy = list;
         self.schedule_save(cx);
     }
 
@@ -4003,6 +4052,40 @@ fn read_frame_rate<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<
     })
 }
 
+/// Reads the saved proxy as text whatever a hand edit made it, so a value that is not text is
+/// refused as an address rather than failing the whole file, which would send every connection
+/// straight out.
+fn read_proxy<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    serde_json::Value::deserialize(deserializer).map(proxy_text)
+}
+
+/// Reads the saved bypass list whatever a hand edit made it, so a value that is not text leaves
+/// no host alone rather than failing the whole file, as [`read_proxy`] reads the proxy.
+fn read_no_proxy<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    serde_json::Value::deserialize(deserializer).map(no_proxy_text)
+}
+
+/// A bypass list as saved: none for null, its text for text, and for anything else a list that
+/// leaves no host alone, since its JSON text could hold a `*` between two commas.
+fn no_proxy_text(value: serde_json::Value) -> Option<String> {
+    match value {
+        serde_json::Value::Null => None,
+        serde_json::Value::String(text) => Some(text),
+        _ => Some(UNREADABLE.to_owned()),
+    }
+}
+
+/// A saved proxy as text: none for `null`, and a value that is not text as JSON writes it.
+fn proxy_text(value: serde_json::Value) -> String {
+    match value {
+        serde_json::Value::String(text) => text,
+        serde_json::Value::Null => String::new(),
+        other => other.to_string(),
+    }
+}
+
 /// The saved order with unknown and repeated names dropped and every source it lacks appended
 /// in the default order.
 /// Reads the `keybinds` map leniently: a shortcut saved as one string counts as a list of one, and
@@ -4092,11 +4175,79 @@ fn place_lyrics_provider(
     true
 }
 
+/// What the proxy leaves alone, as typed in Settings, the way it is kept: an empty field, or the
+/// built-in list, keeps no list at all, which stands for the built-in one.
+fn bypass_list(typed: &str) -> Option<String> {
+    let typed = typed.trim();
+    (!typed.is_empty() && typed != net::DIRECT).then(|| typed.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::queue::Stub;
     use ui::PinKind;
+
+    #[test]
+    fn an_empty_bypass_list_or_the_built_in_one_is_kept_as_none() {
+        assert_eq!(bypass_list(""), None);
+        assert_eq!(bypass_list("   "), None);
+        assert_eq!(bypass_list(&format!(" {} ", net::DIRECT)), None);
+        assert_eq!(
+            bypass_list(" music.example,10.0.0.0/8 "),
+            Some("music.example,10.0.0.0/8".to_owned())
+        );
+    }
+
+    /// The proxy and its bypass list `settings.toml` gives, written to a folder of its own.
+    fn network(toml: &str) -> (String, String) {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("settings.toml");
+        fs::write(&path, toml).unwrap();
+        let store = StateStore::new(Database::at(root.path().join("state.sqlite")));
+        let settings = AppSettings::load_from(path, store);
+        (settings.proxy().to_owned(), settings.no_proxy().to_owned())
+    }
+
+    #[test]
+    fn the_proxy_and_its_bypass_list_load_from_the_network_table() {
+        assert_eq!(network(""), (String::new(), net::DIRECT.to_owned()));
+        assert_eq!(
+            network(
+                "[network]\nproxy = \"socks5h://proxy.example:1080\"\nno_proxy = \"music.example\"\n"
+            ),
+            (
+                "socks5h://proxy.example:1080".to_owned(),
+                "music.example".to_owned()
+            )
+        );
+        assert_eq!(
+            network("[network]\nno_proxy = \"   \"\n").1,
+            net::DIRECT,
+            "a blank list stands for the built-in one"
+        );
+    }
+
+    #[test]
+    fn a_proxy_not_saved_as_text_reads_as_its_text_and_a_bypass_list_exempts_nothing() {
+        let saved = "[network]\nproxy = 3128\nno_proxy = [\"nas,*,x\"]\n";
+        assert_eq!(
+            network(saved),
+            ("3128".to_owned(), "<unreadable>".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_settings_file_that_does_not_read_still_keeps_the_proxy_it_names() {
+        let typed = "[network]\nproxy = \"socks5h://corp.example:1080\"\n[general]\ntaskbar_progress = \"on\"\n";
+        assert_eq!(network(typed).0, "socks5h://corp.example:1080");
+        let listed =
+            "[network]\nno_proxy = \" music.example \"\n[general]\ntaskbar_progress = \"on\"\n";
+        assert_eq!(network(listed).1, "music.example");
+        let broken = network("[network]\nproxy = \"socks5h://corp.example:1080\",,\n").0;
+        assert!(!broken.is_empty() && net::Proxy::parse(&broken).is_none());
+        assert_eq!(network("[playback]\nvolume = oops\n").0, "");
+    }
 
     #[test]
     fn taskbar_progress_defaults_on_and_loads_off_from_settings_after_a_restart() {

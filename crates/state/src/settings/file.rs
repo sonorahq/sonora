@@ -5,7 +5,7 @@
 use serde_json::{Map, Value as Json};
 use toml_edit::{Array, ArrayOfTables, Document, DocumentMut, InlineTable, Item, Table, Value};
 
-use super::Values;
+use super::{Network, UNREADABLE, Values};
 
 /// The comment every settings file starts with.
 pub(super) const HEADER: &str = "\
@@ -29,6 +29,11 @@ const SECTIONS: &[Section] = &[
     Section {
         table: "general",
         comment: "Language, the first screen and how Sonora sits on the desktop",
+        open: false,
+    },
+    Section {
+        table: "network",
+        comment: "The proxy every connection goes through and the hosts it leaves alone",
         open: false,
     },
     Section {
@@ -130,6 +135,79 @@ pub(super) fn read(text: &str) -> Result<Values, usize> {
     let document = Document::parse(text).map_err(|error| line(text, error.span()))?;
     let root = document.as_table();
     serde_json::from_value(table_json(root)).map_err(|_| culprit(text, root))
+}
+
+/// What a settings file that does not read still says of the way out, so that a mistake
+/// elsewhere in it never sends a connection around the proxy: its `[network]` table as far as
+/// the file parses, or, when it does not, an address no connection gets through if
+/// [`names_a_proxy`].
+pub(super) fn salvaged(text: &str) -> Values {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let network = match Document::parse(text) {
+        Ok(document) => document
+            .as_table()
+            .get("network")
+            .and_then(|network| serde_json::from_value(item_json(network)).ok())
+            .unwrap_or_default(),
+        Err(_) => Network {
+            proxy: match names_a_proxy(text) {
+                true => UNREADABLE.to_owned(),
+                false => String::new(),
+            },
+            no_proxy: None,
+        },
+    };
+    Values {
+        network,
+        ..Values::default()
+    }
+}
+
+/// Whether a file that does not parse may name a proxy. A key in it cannot be told apart from one
+/// with a stray quote or a missing `=`, so it may when a line that is not a comment holds `proxy`
+/// other than as `no_proxy`, read with the `\\u` and `\\U` escapes a quoted key may be spelt with
+/// turned back into letters.
+fn names_a_proxy(text: &str) -> bool {
+    text.lines()
+        .filter(|line| !line.trim_start().starts_with('#'))
+        .map(unescaped)
+        .any(|line| {
+            line.match_indices("proxy")
+                .any(|(at, _)| !line[..at].ends_with("no_"))
+        })
+}
+
+/// `line` with each `\\u` and `\\U` escape TOML reads as a letter written as that letter. A
+/// backslash that starts no such escape, as in a Windows path, stays as it is.
+fn unescaped(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(at) = rest.find('\\') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let digits = match rest.as_bytes().get(1) {
+            Some(b'u') => 4,
+            Some(b'U') => 8,
+            _ => 0,
+        };
+        let letter = rest
+            .get(2..2 + digits)
+            .filter(|hex| digits > 0 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+            .and_then(char::from_u32);
+        match letter {
+            Some(letter) => {
+                out.push(letter);
+                rest = &rest[2 + digits..];
+            }
+            None => {
+                out.push('\\');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// The keys of a settings file that hold no setting, as `table.key`, for the log to name. A
@@ -501,6 +579,43 @@ mod tests {
     fn default_settings_write_only_the_header() {
         assert_eq!(write(&Values::default(), "").unwrap(), HEADER);
         assert_eq!(write(&Values::default(), HEADER).unwrap(), HEADER);
+    }
+
+    #[test]
+    fn a_file_that_does_not_parse_names_a_proxy_unless_only_comments_and_no_proxy_say_it() {
+        for named in [
+            "[network]\nproxy = \"socks5h://corp.example:1080\",,",
+            "[network]\nproxy \"socks5h://corp.example:1080\"",
+            "network.proxy = 'http://corp.example:3128\n",
+            "[network]\n\"pro\\u0078y\" = \"socks5h://corp.example:1080\"\noops",
+            "[network]\nno_proxy = \"nas\"\nproxy=",
+            "[network]\n\"pro\\U00000078y\" = \"socks5h://corp.example:1080\"\noops",
+        ] {
+            assert!(names_a_proxy(named), "{named}");
+        }
+        for unnamed in [
+            "[playback]\nvolume = oops",
+            "[library]\nfolders = [\"C:\\\\Users\\\\me\\\\Music\", 'D:\\Ulrich']\noops",
+            "\n# The proxy every connection goes through\n[network]\nno_proxy = \"nas\"\n[playback]\nvolume = oops",
+            "# proxy = \"socks5h://corp.example:1080\"\n[playback]\nvolume = oops",
+        ] {
+            assert!(!names_a_proxy(unnamed), "{unnamed}");
+        }
+    }
+
+    #[test]
+    fn a_proxy_round_trips_in_the_network_table() {
+        let mut values = Values::default();
+        values.network.proxy = "socks5h://proxy.example:1080".to_owned();
+        let text = write(&values, "").unwrap();
+        assert!(
+            text.contains("[network]\nproxy = \"socks5h://proxy.example:1080\""),
+            "{text}"
+        );
+        assert!(!text.contains("no_proxy"), "{text}");
+        let read = read(&text).expect("written settings read back");
+        assert_eq!(read.network.proxy, values.network.proxy);
+        assert_eq!(read.network.no_proxy, None);
     }
 
     #[test]
