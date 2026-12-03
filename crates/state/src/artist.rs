@@ -65,13 +65,18 @@ impl ArtistDetail {
             let Some(artist) = this.artist.as_mut() else {
                 return;
             };
-            let before = artist.top_tracks.len();
-            Arc::make_mut(artist)
-                .top_tracks
-                .retain(|track| !track.id.as_ref().is_some_and(|id| ids.contains(id)));
-            if artist.top_tracks.len() != before {
-                cx.notify();
+            let hidden = |track: &Track| track.id.as_ref().is_some_and(|id| ids.contains(id));
+            if !artist.top_tracks.iter().any(hidden) {
+                return;
             }
+            let kept = artist
+                .top_tracks
+                .iter()
+                .filter(|&track| !hidden(track))
+                .cloned()
+                .collect();
+            replace_lists(artist, None, Some(kept));
+            cx.notify();
         })
         .detach();
 
@@ -181,25 +186,20 @@ impl ArtistDetail {
         self.loading = true;
         cx.notify();
 
-        let local = music::is_local_id(&id)
-            .then(|| self.session.read(cx).local_client())
-            .flatten();
+        let local = music::is_local_id(&id) && self.session.read(cx).local_client().is_some();
         let request = self.io.spawn({
             let id = id.clone();
             async move {
-                if let Some(client) = local
-                    && !client
-                        .all_artists()
-                        .await?
-                        .iter()
-                        .any(|artist| artist.id == id)
-                {
-                    return Ok(None);
-                }
                 if fresh {
                     catalog.invalidate_artist(&id).await;
                 }
-                catalog.artist(&id).await.map(Some)
+                let artist = catalog.artist(&id).await;
+                // The local files answer an artist they do not hold with an error, which is
+                // read from the one artist rather than by copying every artist to look for it.
+                if local && artist.is_err() {
+                    return Ok(None);
+                }
+                artist.map(Some)
             }
         });
         self.request = Some(request.abort_handle());
@@ -296,13 +296,9 @@ impl ArtistDetail {
         if catalogue.is_empty() {
             return;
         }
-        let artist = Arc::make_mut(artist);
-        if !catalogue.albums.is_empty() {
-            artist.albums = catalogue.albums.clone();
-        }
-        if !catalogue.top_tracks.is_empty() {
-            artist.top_tracks = catalogue.top_tracks.clone();
-        }
+        let albums = (!catalogue.albums.is_empty()).then(|| catalogue.albums.clone());
+        let top_tracks = (!catalogue.top_tracks.is_empty()).then(|| catalogue.top_tracks.clone());
+        replace_lists(artist, albums, top_tracks);
         if !catalogue.appears_on.is_empty() {
             self.appears_on = catalogue.appears_on.clone();
         }
@@ -324,4 +320,46 @@ impl ArtistDetail {
         self.filling = false;
         self.error = None;
     }
+}
+
+/// Puts `albums` and `top_tracks` in place of the artist's own, where given. While the catalog
+/// cache still shares the artist, only what stays is copied, never the lists being replaced.
+fn replace_lists(
+    artist: &mut Arc<Artist>,
+    albums: Option<Vec<Album>>,
+    top_tracks: Option<Vec<Track>>,
+) {
+    if albums.is_none() && top_tracks.is_none() {
+        return;
+    }
+    if let Some(owned) = Arc::get_mut(artist) {
+        if let Some(albums) = albums {
+            owned.albums = albums;
+        }
+        if let Some(top_tracks) = top_tracks {
+            owned.top_tracks = top_tracks;
+        }
+        return;
+    }
+    // Every field is named, so one added to `Artist` has to be carried over here too.
+    let Artist {
+        name,
+        cover_large,
+        banner,
+        biography,
+        monthly_listeners,
+        followers,
+        top_tracks: kept_top_tracks,
+        albums: kept_albums,
+    } = &**artist;
+    *artist = Arc::new(Artist {
+        name: name.clone(),
+        cover_large: cover_large.clone(),
+        banner: banner.clone(),
+        biography: biography.clone(),
+        monthly_listeners: *monthly_listeners,
+        followers: *followers,
+        top_tracks: top_tracks.unwrap_or_else(|| kept_top_tracks.clone()),
+        albums: albums.unwrap_or_else(|| kept_albums.clone()),
+    });
 }

@@ -615,9 +615,7 @@ impl Detail {
         self.error = None;
         cx.notify();
 
-        let local = music::is_local_id(&id)
-            .then(|| self.session.read(cx).local_client())
-            .flatten();
+        let local = music::is_local_id(&id) && self.session.read(cx).local_client().is_some();
         let (preview, mut batches) = mpsc::channel(2);
         let preview = (kind == Collection::Playlist && self.tracks.is_empty()).then_some(preview);
         let request = self.io.spawn({
@@ -625,20 +623,23 @@ impl Detail {
             async move {
                 match kind {
                     Collection::Album => {
-                        if let Some(client) = local
-                            && !client
-                                .all_albums()
-                                .await?
-                                .iter()
-                                .any(|album| album.id == id)
-                        {
-                            return Ok(None);
-                        }
                         if fresh {
                             catalog.invalidate_album(&id).await;
                             catalog.invalidate_album_catalogue(&id).await;
                         }
-                        catalog.album(&id).await.map(Loaded::Album).map(Some)
+                        let album = catalog.album(&id).await;
+                        // The local files answer an album they do not hold with an error, and
+                        // one a scan renamed under its new id, so either is gone. The album is
+                        // read on its own rather than the whole library copied to look for it.
+                        if local && !album.as_ref().is_ok_and(|found| found.album.id == id) {
+                            // what was found under the old id stays out of the cache, so the
+                            // next open of that id finds it gone too
+                            if album.is_ok() {
+                                catalog.invalidate_album(&id).await;
+                            }
+                            return Ok(None);
+                        }
+                        album.map(Loaded::Album).map(Some)
                     }
                     Collection::Playlist => {
                         let detail = match preview {
@@ -772,7 +773,10 @@ impl Detail {
                 self.fill(cx);
             }
             Loaded::Playlist(detail) => {
-                let mut playlist = detail.playlist.clone();
+                // A playlist is read afresh for each page, so the page takes its tracks over
+                // rather than copying them, unless something else still holds them.
+                let detail = Arc::unwrap_or_clone(detail);
+                let mut playlist = detail.playlist;
                 if playlist.cover.is_none() {
                     playlist.cover = self.known_mosaic(&playlist, cx);
                 }
@@ -780,10 +784,10 @@ impl Detail {
                     self.paint_mosaic(&playlist, &detail.tracks, cx);
                 }
                 self.header = Some(playlist_header(&playlist));
+                self.playlist_revision.clone_from(&playlist.revision);
                 self.playlist = Some(playlist);
-                self.tracks = detail.tracks.clone();
-                self.continuation = detail.continuation.clone();
-                self.playlist_revision.clone_from(&detail.playlist.revision);
+                self.tracks = detail.tracks;
+                self.continuation = detail.continuation;
             }
         }
         self.loaded = true;
