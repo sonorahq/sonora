@@ -72,6 +72,12 @@ pub async fn identify(play: &Play) -> Option<Identity> {
     }
 }
 
+/// What an earlier [`identify`] found for `play`, without asking MusicBrainz, for a report that
+/// has to land at once. `None` both when nothing matched and when nothing was asked yet.
+pub fn known(play: &Play) -> Option<Identity> {
+    recall(&Key::of(play)).flatten()
+}
+
 /// Which play an answer belongs to.
 #[derive(Clone, PartialEq, Eq)]
 struct Key {

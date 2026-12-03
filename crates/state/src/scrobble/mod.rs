@@ -364,14 +364,19 @@ impl Scrobbling {
     }
 
     /// Turns the playback details on or off for one service, and tells it what plays again so
-    /// its now-playing report follows at once.
+    /// its now-playing report follows at once. A paused play stays held only where the details
+    /// still go, so turning them off takes the paused status back.
     pub fn set_details(&mut self, service: &str, enabled: bool, cx: &mut Context<Self>) {
         self.settings.update(cx, |settings, cx| {
             settings.set_scrobbling_details(service, enabled, cx)
         });
         self.rebuild(cx);
-        if self.play.is_some() && self.since.is_some() {
-            self.show(cx);
+        if self.play.is_none() {
+            return;
+        }
+        match self.since.is_some() {
+            true => self.show(cx),
+            false => self.hold(cx),
         }
     }
 
@@ -415,6 +420,15 @@ impl Scrobbling {
                 match linked {
                     Ok(account) => {
                         let id = this.rows[index].id();
+                        // the details were agreed for the account linked before, so another
+                        // user or server is asked again, while a fresh token for the same one
+                        // keeps them
+                        let before = &this.rows[index].account;
+                        if before.server != account.server || before.name != account.name {
+                            this.settings.update(cx, |settings, cx| {
+                                settings.set_scrobbling_details(id, false, cx)
+                            });
+                        }
                         this.rows[index].hide();
                         this.rows[index].account = account;
                         this.rows[index].state = ScrobbleState::Off;
@@ -451,7 +465,9 @@ impl Scrobbling {
             row.refused = false;
         }
         self.settings.update(cx, |settings, cx| {
-            settings.set_scrobbling(service, true, cx)
+            settings.set_scrobbling(service, true, cx);
+            // the details were agreed for this account, so the next one is asked again
+            settings.set_scrobbling_details(service, false, cx);
         });
         self.rebuild(cx);
     }
@@ -656,19 +672,16 @@ impl Scrobbling {
         details
     }
 
-    /// Fills in what Sonora's engine reported about the current track's sound and the device it
-    /// plays on. Nothing is filled while no engine of Sonora's plays it, and no device when the
-    /// engine plays to the system's output by itself. Whether anything was added comes back.
+    /// Fills in what Sonora's engine reported about the current track's sound, once, and the
+    /// device it plays on right now, which can change while the track plays. Nothing is filled
+    /// while no engine of Sonora's plays it, and no device when the engine plays to the system's
+    /// output by itself. Whether anything changed comes back.
     fn hear(&self, details: &mut Details, cx: &App) -> bool {
-        if details.audio.is_some() {
-            return false;
-        }
         let playback = self.playback.read(cx);
         let Some(Some(signal)) = playback.track_signal() else {
             return false;
         };
-        details.audio = Some(audio(signal));
-        details.output = (!signal.direct)
+        let output = (!signal.direct)
             .then(|| {
                 self.outputs
                     .read(cx)
@@ -677,7 +690,13 @@ impl Scrobbling {
             })
             .flatten()
             .filter(|name| !name.is_empty());
-        true
+        let heard = details.audio.is_none();
+        if heard {
+            details.audio = Some(audio(signal));
+        }
+        let moved = details.output != output;
+        details.output = output;
+        heard || moved
     }
 
     /// The service `track` plays from: its domain, name and public link for a streaming service,
@@ -808,13 +827,15 @@ impl Scrobbling {
         if playing && self.told.elapsed() >= BEAT {
             self.report(Report::Progress, cx);
         }
-        // the engine reports the sound a moment after the track starts, so a service that hears
-        // the details is told again once it is known
+        // the engine reports the sound a moment after the track starts, and the user can move
+        // it to another device, so a service that hears the details is told again of either
+        let muted = self.muted(cx);
         let mut details = std::mem::take(&mut self.details);
         let heard = self.play.is_some() && self.hear(&mut details, cx);
         self.details = details;
         if heard
             && playing
+            && !muted
             && let Some(play) = self.play.as_ref()
         {
             for row in self.rows.iter_mut().filter(|row| row.shown && row.details) {
@@ -842,7 +863,6 @@ impl Scrobbling {
             });
         }
 
-        let muted = self.muted(cx);
         for row in &mut self.rows {
             if muted || row.sent || !row.live() || !row.service.earned(play, played) {
                 continue;

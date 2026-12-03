@@ -44,9 +44,13 @@ pub fn track(song: Child, cover: Option<String>) -> Track {
         moods: song.moods.unwrap_or_default(),
         bpm: song.bpm.filter(|bpm| *bpm > 0).map(|bpm| bpm as f32),
         // only an OpenSubsonic server lists them, and scrobbling finds the recording by the first
-        isrc: song
-            .isrc
-            .and_then(|codes| codes.into_iter().find(|code| !code.trim().is_empty())),
+        isrc: song.isrc.and_then(|codes| {
+            codes
+                .iter()
+                .map(|code| code.trim())
+                .find(|code| !code.is_empty())
+                .map(str::to_owned)
+        }),
         ..Track::default()
     }
 }

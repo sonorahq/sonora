@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, bail};
 use async_trait::async_trait;
@@ -21,6 +21,13 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 const SPOTIFY: &str = "spotify.com";
 /// The one server kind `tapedeck_source` names.
 const NAVIDROME: &str = "navidrome";
+/// How long a now-playing report waits on MusicBrainz before it goes without the ids, so the
+/// server hears of the track while it still plays.
+const NOW_WAIT: Duration = Duration::from_secs(3);
+/// How long one batch of listens waits on MusicBrainz in all. Lookups go one a second, so a full
+/// batch would wait over a minute, and the listens still unknown after this go with whatever an
+/// earlier lookup found.
+const BATCH_WAIT: Duration = Duration::from_secs(20);
 
 pub struct ListenBrainz;
 
@@ -91,7 +98,7 @@ impl Service for ListenBrainz {
     }
 
     async fn now_playing(&self, account: &Account, play: &Play, position: Duration) -> Result<()> {
-        let identity = musicbrainz::identify(play).await;
+        let identity = within(play, NOW_WAIT).await;
         let now = Now {
             position,
             paused: false,
@@ -102,12 +109,13 @@ impl Service for ListenBrainz {
 
     /// Reports the pause as a now-playing listen that says it is paused, for a play that carries
     /// details, since only a server that reads them knows what a paused one means. Without them
-    /// the report runs out by itself, as ListenBrainz has no way to take it back.
+    /// the report runs out by itself, as ListenBrainz has no way to take it back. It takes only
+    /// the ids the now-playing report already found, so it never lands after a resume.
     async fn paused(&self, account: &Account, play: &Play, position: Duration) -> Result<()> {
         if play.details.is_none() {
             return Ok(());
         }
-        let identity = musicbrainz::identify(play).await;
+        let identity = musicbrainz::known(play);
         let now = Now {
             position,
             paused: true,
@@ -118,9 +126,11 @@ impl Service for ListenBrainz {
 
     async fn scrobble(&self, account: &Account, plays: &[Play]) -> Result<()> {
         for batch in plays.chunks(BATCH) {
+            let deadline = Instant::now() + BATCH_WAIT;
             let mut identities = Vec::with_capacity(batch.len());
             for play in batch {
-                identities.push(musicbrainz::identify(play).await);
+                let left = deadline.saturating_duration_since(Instant::now());
+                identities.push(within(play, left).await);
             }
             let listens: Vec<Listen<'_>> = batch
                 .iter()
@@ -154,6 +164,18 @@ fn base(url: &str) -> String {
         Some(rest) => rest.trim_end_matches('/').to_owned(),
         None => url,
     }
+}
+
+/// What MusicBrainz knows `play` as, waiting at most `wait` for a lookup and taking only what an
+/// earlier one found once that is spent. A lookup cut short is asked again by the next report.
+async fn within(play: &Play, wait: Duration) -> Option<Identity> {
+    if wait.is_zero() {
+        return musicbrainz::known(play);
+    }
+    tokio::time::timeout(wait, musicbrainz::identify(play))
+        .await
+        .ok()
+        .flatten()
 }
 
 async fn submit(account: &Account, kind: &str, payload: &[Listen<'_>]) -> Result<()> {
