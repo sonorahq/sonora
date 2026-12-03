@@ -36,6 +36,10 @@ static ON_DISK: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| {
     Mutex::new(names)
 });
 
+/// Lets one mosaic be written at a time, so a build a newer one replaced cannot list its file in
+/// [`ON_DISK`] after the newer build deleted it.
+static WRITES: Mutex<()> = Mutex::new(());
+
 /// In-flight mosaic work keyed by the playlist it serves.
 pub(crate) type Tasks = HashMap<String, Rc<Task<()>>>;
 
@@ -200,6 +204,7 @@ pub(crate) async fn build(
     let path = path(id, stamp);
     tokio::task::spawn_blocking(move || {
         let canvas = compose(&tiles);
+        let _writing = WRITES.lock().unwrap_or_else(PoisonError::into_inner);
         let parent = path.parent().context("cannot place the mosaic")?;
         fs::create_dir_all(parent).context("cannot create the mosaic cache")?;
         canvas

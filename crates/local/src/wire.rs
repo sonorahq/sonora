@@ -51,10 +51,13 @@ const ARTIST_NAMES: &[&str] = &[
 
 /// The cache folder that pictures taken out of tags are copied into, named by their hash.
 const EMBEDDED_COVERS: &str = "local-covers";
-/// How long a picture taken out of tags is kept, counted from when it was first taken out, before
-/// a scan may delete it for no file of the library holding it. A song opened from outside the
-/// library writes its cover afresh, so it keeps it in the queue and history for at least this.
+/// How long a picture taken out of tags is kept after a file last took it out, before a scan may
+/// delete it for no file of the library holding it. A song opened from outside the library takes
+/// its cover out each time it opens, so the queue and history keep it for about this long.
 const UNUSED_COVERS: Duration = Duration::from_secs(14 * 24 * 60 * 60);
+/// How old the mark on a kept picture is before taking it out again marks it anew, so the tracks
+/// of one album, all taken out in one scan, do not each write to it.
+const MARKED_AGAIN: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// The credit of an album whose tracks name no album artist and share no artist either.
 const VARIOUS_ARTISTS: &str = "Various Artists";
@@ -902,12 +905,33 @@ fn cache_image_data(data: &[u8], media_type_or_ext: &str, cache_dir: &Path) -> O
 
     let dir = cache_dir.join(EMBEDDED_COVERS);
     let dest = dir.join(format!("{hash:016x}.{extension}"));
-    if !dest.exists() {
-        keep_whole(&dir, &dest, data)
+    match std::fs::metadata(&dest) {
+        Ok(kept) => mark_used(&dest, &kept),
+        Err(_) => keep_whole(&dir, &dest, data)
             .inspect_err(|error| log::warn!("local: cannot keep a cover: {error}"))
-            .ok()?;
+            .ok()?,
     }
     Some(format!("file://{}", dest.display()))
+}
+
+/// Marks a kept picture as taken out again, so [`forget_unused_covers`] counts its age from now.
+/// A mark younger than [`MARKED_AGAIN`] is left as it is.
+fn mark_used(dest: &Path, kept: &std::fs::Metadata) {
+    let fresh = kept
+        .modified()
+        .ok()
+        .and_then(|modified| modified.elapsed().ok())
+        .is_some_and(|age| age < MARKED_AGAIN);
+    if fresh {
+        return;
+    }
+    let marked = std::fs::File::options()
+        .write(true)
+        .open(dest)
+        .and_then(|file| file.set_modified(SystemTime::now()));
+    if let Err(error) = marked {
+        log::debug!("local: cannot mark a cover used: {error}");
+    }
 }
 
 /// Writes `data` to `dest` in `dir` through a file of its own that is renamed into place, so the
@@ -1167,9 +1191,9 @@ mod tests {
     fn only_covers_unused_for_long_are_forgotten() {
         let root = tempfile::tempdir().unwrap();
         let cover = |data: &[u8]| cache_image_data(data, "jpg", root.path()).unwrap();
-        let (held, gone, recent) = (cover(&[1]), cover(&[2]), cover(&[3]));
+        let (held, gone, recent, reused) = (cover(&[1]), cover(&[2]), cover(&[3]), cover(&[4]));
         let long_ago = SystemTime::now() - UNUSED_COVERS - Duration::from_secs(60);
-        for old in [&held, &gone] {
+        for old in [&held, &gone, &reused] {
             std::fs::File::options()
                 .write(true)
                 .open(old.strip_prefix("file://").unwrap())
@@ -1177,6 +1201,7 @@ mod tests {
                 .set_modified(long_ago)
                 .unwrap();
         }
+        assert_eq!(cover(&[4]), reused);
 
         forget_unused_covers(
             root.path(),
@@ -1187,6 +1212,7 @@ mod tests {
         assert!(exists(&held));
         assert!(!exists(&gone));
         assert!(exists(&recent));
+        assert!(exists(&reused));
     }
 
     #[test]

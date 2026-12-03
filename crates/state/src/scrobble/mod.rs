@@ -91,7 +91,7 @@ pub struct ScrobbleRow {
     /// Whether the service was last told that something plays, so a pause, an end or a quit
     /// has a status to take back.
     shown: bool,
-    /// The tasks that serve the service, which only run while it has an account.
+    /// The tasks that serve the service, started the first time it has an account.
     lines: Option<Lines>,
     /// The account the sender was last handed, `None` while it holds the listens back.
     handed: Option<Account>,
@@ -154,7 +154,8 @@ impl ScrobbleRow {
     }
 
     /// Starts the tasks that serve this service once it has an account, so a service that was
-    /// never linked costs no task at all.
+    /// never linked costs no task at all. They outlive an unlink, so a quick relink queues behind
+    /// what the unlink still sends rather than racing it.
     fn start(&mut self, wiring: &Wiring) {
         if self.lines.is_some() || !self.account.linked() {
             return;
@@ -419,10 +420,9 @@ impl Scrobbling {
         scrobble::forget(service);
         if let Some(row) = self.rows.iter_mut().find(|row| row.id() == service) {
             row.hide();
-            if let Some(lines) = row.lines.take() {
+            if let Some(lines) = &row.lines {
                 lines.submit.ask(Submit::Forget);
             }
-            row.shown = false;
             row.handed = None;
             row.account = Account::default();
             row.refused = false;
