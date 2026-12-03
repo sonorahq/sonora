@@ -205,7 +205,8 @@ pub struct Downloads {
     tracks: HashMap<String, Entry>,
     sets: HashMap<(Collection, String), Set>,
     /// The songs picked one by one this run while they are still to download, so the list of
-    /// running downloads can name them. A song leaves once it is in or taken off.
+    /// running downloads can name them. A song leaves once it is in or taken off, or when the
+    /// next provider's list does not owe it.
     songs: HashMap<String, Track>,
     queue: VecDeque<String>,
     /// The downloads under way, each with how far it has got.
@@ -1460,6 +1461,13 @@ impl Downloads {
                     }
                     Err(error) => log::warn!("downloads: cannot read the list: {error:#}"),
                 }
+                // the names outlive a sign-out, and keep only the songs this provider still owes
+                let tracks = &this.tracks;
+                this.songs.retain(|id, _| {
+                    tracks
+                        .get(id)
+                        .is_some_and(|entry| entry.single && !entry.done)
+                });
                 this.unsealed = this.session.read(cx).capabilities().plain_downloads;
                 this.unseal(cx);
                 this.pump(cx);
@@ -1471,10 +1479,11 @@ impl Downloads {
         }));
     }
 
+    /// Forgets the lists of the provider that was up. The names of songs picked one by one stay,
+    /// since the list read at the next sign-in names only their ids; that read drops the rest.
     fn clear(&mut self, cx: &mut Context<Self>) {
         self.provider = None;
         self.tracks.clear();
-        self.songs.clear();
         self.sets.clear();
         self.queue.clear();
         self.running.clear();

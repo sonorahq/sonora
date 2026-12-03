@@ -3151,6 +3151,7 @@ impl AppSettings {
         }
 
         let (sender, mut changes) = tokio::sync::mpsc::unbounded_channel();
+        let trigger = sender.clone();
         let watcher = RecommendedWatcher::new(
             move |result: notify::Result<Event>| match result {
                 Ok(event) => {
@@ -3239,7 +3240,16 @@ impl AppSettings {
                 }
             }
         }));
-        // `load` read both a moment ago, so there is nothing to read again until they change
+        // An edit made between `load` and the watch would go unseen, and app saves would then
+        // refuse to overwrite it. Reading the one settings file again is a byte comparison when
+        // nothing changed. The themes are not read again: they cost far more, and a missed edit
+        // there only shows at the next one.
+        trigger
+            .send(FileChanges {
+                settings: true,
+                themes: false,
+            })
+            .ok();
     }
 
     /// Reloads changed sources together so a theme and its selection appear at once.

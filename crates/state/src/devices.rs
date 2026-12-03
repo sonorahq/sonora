@@ -1510,7 +1510,9 @@ impl Devices {
         };
         let key = id.clone();
         let slot = id.clone();
-        let stranger = added_by.clone().filter(|adder| self.known(adder).is_none());
+        // someone known now stays named, even if the people kept start over during the read
+        let known = added_by.as_deref().and_then(|adder| self.known(adder));
+        let stranger = added_by.clone().filter(|_| known.is_none());
         let task = self.io.load(
             read_track(client, id, stranger),
             move |this, found, cx| {
@@ -1518,7 +1520,8 @@ impl Devices {
                 match found {
                     Ok((mut track, person)) => {
                         this.meet(person);
-                        track.added_by = added_by.as_deref().and_then(|id| this.known(id));
+                        track.added_by =
+                            known.or_else(|| added_by.as_deref().and_then(|id| this.known(id)));
                         this.here(cx, |playback, cx| playback.enqueue(track, cx))
                     }
                     Err(error) => log::warn!("connect: cannot queue {key}: {error:#}"),
