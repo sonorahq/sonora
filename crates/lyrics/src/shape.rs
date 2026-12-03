@@ -264,17 +264,23 @@ impl Kinship {
     fn new<'a>(left: &[&'a str], right: &[&'a str]) -> Self {
         let mut numbers: HashMap<&'a str, u32> = HashMap::new();
         let mut tokens: Vec<&'a str> = Vec::new();
-        let mut number = |token: &'a str| {
-            *numbers.entry(token).or_insert_with(|| {
+        // which lists each token is in: 1 the left, 2 the right
+        let mut sides: Vec<u8> = Vec::new();
+        let mut number = |token: &'a str, side: u8| {
+            let number = *numbers.entry(token).or_insert_with(|| {
                 tokens.push(token);
+                sides.push(0);
                 (tokens.len() - 1) as u32
-            })
+            });
+            sides[number as usize] |= side;
+            number
         };
-        let left: Vec<u32> = left.iter().map(|token| number(token)).collect();
-        let right: Vec<u32> = right.iter().map(|token| number(token)).collect();
+        let left: Vec<u32> = left.iter().map(|token| number(token, 1)).collect();
+        let right: Vec<u32> = right.iter().map(|token| number(token, 2)).collect();
 
         // Two different tokens are only akin when the shorter, four bytes or more, starts the
-        // longer, so only tokens that share their first four bytes are compared.
+        // longer, so only tokens that share their first four bytes are compared, and only when
+        // one can stand on the left and the other on the right.
         let mut openings: HashMap<&[u8], Vec<u32>> = HashMap::new();
         for (index, token) in tokens.iter().enumerate() {
             if let Some(opening) = token.as_bytes().get(..4) {
@@ -285,7 +291,10 @@ impl Kinship {
         for alike in openings.values() {
             for (at, first) in alike.iter().enumerate() {
                 for second in &alike[at + 1..] {
-                    if akin(tokens[*first as usize], tokens[*second as usize]) {
+                    let (one, other) = (sides[*first as usize], sides[*second as usize]);
+                    let across =
+                        (one & 1 != 0 && other & 2 != 0) || (one & 2 != 0 && other & 1 != 0);
+                    if across && akin(tokens[*first as usize], tokens[*second as usize]) {
                         near[*first as usize].push(*second);
                         near[*second as usize].push(*first);
                     }
@@ -449,11 +458,14 @@ mod tests {
             "abce",
             "",
         ];
-        let kin = Kinship::new(&tokens, &tokens);
+        let (left, right) = tokens.split_at(9);
 
-        for (row, left) in tokens.iter().enumerate() {
-            for (column, right) in tokens.iter().enumerate() {
-                assert_eq!(kin.akin(row, column), akin(left, right), "{left} {right}");
+        for (left, right) in [(&tokens[..], &tokens[..]), (left, right), (right, left)] {
+            let kin = Kinship::new(left, right);
+            for (row, sung) in left.iter().enumerate() {
+                for (column, placed) in right.iter().enumerate() {
+                    assert_eq!(kin.akin(row, column), akin(sung, placed), "{sung} {placed}");
+                }
             }
         }
     }

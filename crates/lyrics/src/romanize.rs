@@ -78,13 +78,19 @@ impl Romanizer {
                     return;
                 };
                 let mut fresh = lines.to_vec();
+                let mut gained = false;
                 for line in &mut fresh {
                     line.romanized = self.line(&line.text, system);
+                    gained |= line.romanized.is_some();
                     for lane in &mut line.secondary {
                         lane.romanized = self.line(&lane.text, system);
+                        gained |= lane.romanized.is_some();
                     }
                 }
-                *lines = fresh.into();
+                // a sheet that gains nothing keeps its lines, so it still reads as unchanged
+                if gained {
+                    *lines = fresh.into();
+                }
             }
         }
     }
