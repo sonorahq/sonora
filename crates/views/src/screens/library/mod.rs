@@ -1383,7 +1383,9 @@ impl Render for LibraryView {
                 .into_any_element(),
             (_, Mode::Grid) if note.is_none() && self.waiting(cx) => self.pending_cards(window, cx),
             (_, Mode::Grid) => match note {
-                Some(note) => note.size_full().into_any_element(),
+                Some(note) => crate::chrome::Chrome::sides(Pixels::ZERO, window, cx)
+                    .pad(note.size_full())
+                    .into_any_element(),
                 None => self.cards(window, cx),
             },
         };
