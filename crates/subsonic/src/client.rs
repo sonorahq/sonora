@@ -558,13 +558,7 @@ impl SubsonicClient {
             .filter_map(Track::provider_id)
             .map(str::to_owned)
             .collect();
-        if ids.is_empty()
-            || self.subtitles_failed.load(Ordering::Relaxed)
-            || !self
-                .navidrome_release()
-                .await
-                .is_some_and(|version| version >= NAVIDROME_SUBTITLES)
-        {
+        if ids.is_empty() || self.subtitles_failed.load(Ordering::Relaxed) {
             return;
         }
         let Ok(bare) = tokio::time::timeout(SUBTITLE_DEADLINE, self.subtitled_titles(ids)).await
@@ -583,8 +577,15 @@ impl SubsonicClient {
     }
 
     /// The bare title of every song in `ids` that has a subtitle, by song id, read in batches.
-    /// A batch that fails is left out.
+    /// A server that joins no subtitles answers nothing, and a batch that fails is left out.
     async fn subtitled_titles(&self, ids: Vec<String>) -> HashMap<String, String> {
+        if !self
+            .navidrome_release()
+            .await
+            .is_some_and(|version| version >= NAVIDROME_SUBTITLES)
+        {
+            return HashMap::new();
+        }
         // one sign-in up front, so a refused account costs one attempt at the rate-limited
         // endpoint rather than one per batch
         if let Err(error) = self.navidrome_token().await {
