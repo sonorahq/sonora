@@ -211,16 +211,16 @@ impl Tap {
         self.feed.format(rate, channels);
     }
 
-    /// Whether the tap wants the samples from before the user's volume is applied.
-    pub fn absolute(&self) -> bool {
-        self.absolute.load(Ordering::Relaxed)
+    /// Starts a frame: looks once whether anyone listens, and only then whether they want the
+    /// samples from before the user's volume, which is what it returns. Unheard, a frame costs
+    /// that one look.
+    pub fn begin(&mut self) -> bool {
+        self.on = self.listeners.load(Ordering::Relaxed) > 0;
+        self.on && self.absolute.load(Ordering::Relaxed)
     }
 
-    /// Takes one sample, `channel` being its place in its frame.
+    /// Takes one sample of the frame `begin` started, `channel` being its place in it.
     pub fn push(&mut self, channel: u16, sample: f32) {
-        if channel == 0 {
-            self.on = self.listeners.load(Ordering::Relaxed) > 0;
-        }
         if self.on {
             self.feed.push(channel, sample);
         }

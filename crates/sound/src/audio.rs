@@ -10,6 +10,9 @@ use crate::equalizer::{Equalizer, FilterStage};
 use crate::spectrum::{Analyzer, Probe, Spectrum, Tap};
 
 pub const RAMP: Duration = Duration::from_millis(25);
+/// How long the outputs keep feeding the meter after it was last read, in audio. A screen reads
+/// it many times a second, so this only bounds how long a meter nobody reads still costs.
+pub(crate) const METER_HOLD: Duration = Duration::from_secs(2);
 /// The loudest sample an integer device takes: the largest `f32` below one, since one itself
 /// overflows a 24-bit sample and wraps to the far end of the scale.
 const FULL_SCALE: f32 = 1. - f32::EPSILON / 2.;
@@ -33,14 +36,32 @@ impl Volume {
 /// The loudest sample any output sent its device since the meter was last read, after the
 /// volume and before the clamp an integer device gets, so an over shows however the device
 /// takes it. Every output shares one.
+///
+/// The outputs only feed it while it is read: each read keeps them at it for `METER_HOLD` of
+/// audio, so a meter nobody reads costs the audio thread a look per frame and nothing per
+/// sample. The first read after a pause in reading has only what came since the one before.
 #[derive(Clone, Debug, Default)]
-pub struct Meter(Arc<AtomicU32>);
+pub struct Meter(Arc<MeterState>);
+
+#[derive(Debug, Default)]
+struct MeterState {
+    /// The loudest sample's bits, as `record` keeps them.
+    peak: AtomicU32,
+    /// How many times the meter was read, which every output watches to know it is wanted.
+    reads: AtomicU32,
+}
 
 impl Meter {
     /// The loudest absolute sample since the last call, as a linear amplitude, and a fresh
     /// start for the next one.
     pub fn take(&self) -> f32 {
-        f32::from_bits(self.0.swap(0, Ordering::Relaxed))
+        self.0.reads.fetch_add(1, Ordering::Relaxed);
+        f32::from_bits(self.0.peak.swap(0, Ordering::Relaxed))
+    }
+
+    /// How many times the meter was read so far, which moves on with every read.
+    fn reads(&self) -> u32 {
+        self.0.reads.load(Ordering::Relaxed)
     }
 
     /// Keeps `sample` if it is the loudest yet. A finite non-negative `f32` orders like its
@@ -48,15 +69,16 @@ impl Meter {
     fn record(&self, sample: f32) {
         let bits = sample.abs().to_bits();
         // A plain load first, since a new loudest sample is rare once the meter has warmed up.
-        if sample.is_finite() && bits > self.0.load(Ordering::Relaxed) {
-            self.0.fetch_max(bits, Ordering::Relaxed);
+        if sample.is_finite() && bits > self.0.peak.load(Ordering::Relaxed) {
+            self.0.peak.fetch_max(bits, Ordering::Relaxed);
         }
     }
 }
 
 /// The rate and channel count of what one player is playing, published by each chunk as it
 /// yields its first sample. The queue's own answer depends on how the previous chunk ended, so
-/// the chain follows this instead. Zero means no chunk has played yet.
+/// the chain follows this instead. Zero means nothing is queued: no chunk has played yet, or
+/// the last one queued has played out or been retired, and the player sends only silence.
 #[derive(Clone, Default)]
 pub(crate) struct PublishedFormat(Arc<AtomicU64>);
 
@@ -65,10 +87,18 @@ impl PublishedFormat {
         let word = u64::from(rate.get()) << 16 | u64::from(channels.get());
         self.0.store(word, Ordering::Relaxed);
     }
+
+    /// Says nothing is queued, from the audio thread, as the last chunk ends. The chain passes
+    /// the player's silence through untouched until the next chunk publishes its format, which
+    /// starts the chain afresh.
+    pub(crate) fn clear(&self) {
+        self.0.store(0, Ordering::Relaxed);
+    }
 }
 
 /// Which channel of its frame each sample a chain stage pulls belongs to, counted from the
-/// format the playing chunk published. A change of format starts a new frame.
+/// format the playing chunk published. A change of format starts a new frame, and so does the
+/// first chunk after the queue ran dry.
 pub(crate) struct Frames {
     format: PublishedFormat,
     /// The word last read, so a change is noticed on the sample that brings it.
@@ -92,8 +122,8 @@ impl Frames {
         }
     }
 
-    /// Pulls the next sample from `input` and places it in its frame. The place is `None` until a
-    /// chunk has published a format, and the stage passes those samples through untouched.
+    /// Pulls the next sample from `input` and places it in its frame. The place is `None` while
+    /// no chunk has a format published, and the stage passes those samples through untouched.
     pub(crate) fn pull(
         &mut self,
         input: &mut impl Iterator<Item = f32>,
@@ -170,6 +200,13 @@ pub(crate) struct Chained<I> {
     /// every channel of a frame agrees.
     unscaled: bool,
     meter: Meter,
+    /// Whether the frame under way feeds the meter, decided at its first sample.
+    metering: bool,
+    /// The meter's read count as last seen, and how many frames it is fed for since.
+    meter_reads: u32,
+    meter_left: u32,
+    /// How many frames `METER_HOLD` lasts at the format playing.
+    meter_hold: u32,
     /// Whether the output is held within full scale, for a device whose integer samples would
     /// wrap. The tap and the meter hear the sample before the clamp, so they still see the over.
     clamped: bool,
@@ -203,6 +240,10 @@ impl<I: Source> Chained<I> {
             tap: chain.spectrum.attach(),
             unscaled: false,
             meter: chain.meter.clone(),
+            metering: false,
+            meter_reads: chain.meter.reads(),
+            meter_left: 0,
+            meter_hold: 0,
             clamped,
             idle_rate,
             current: gain,
@@ -222,6 +263,20 @@ impl<I: Source> Chained<I> {
         self.tap.format(rate, channels);
         self.ramp_frames = (RAMP.as_secs_f64() * rate as f64).round().max(1.0) as u32;
         self.frames_left = self.frames_left.min(self.ramp_frames);
+        self.meter_hold = (METER_HOLD.as_secs_f64() * rate as f64) as u32;
+        self.meter_left = self.meter_left.min(self.meter_hold);
+    }
+
+    /// Whether the frame starting now feeds the meter: for `METER_HOLD` after any read of it.
+    fn metered(&mut self) -> bool {
+        let reads = self.meter.reads();
+        if reads != self.meter_reads {
+            self.meter_reads = reads;
+            self.meter_left = self.meter_hold;
+        }
+        let metered = self.meter_left > 0;
+        self.meter_left = self.meter_left.saturating_sub(1);
+        metered
     }
 }
 
@@ -240,7 +295,8 @@ impl<I: Source> Iterator for Chained<I> {
         self.probe.hear(place.channel, sample);
         if place.channel == 0 {
             self.equalizer.begin();
-            self.unscaled = self.tap.absolute();
+            self.unscaled = self.tap.begin();
+            self.metering = self.metered();
             let requested = self.volume.get().max(0.0);
 
             if requested.to_bits() != self.target.to_bits() {
@@ -266,7 +322,9 @@ impl<I: Source> Iterator for Chained<I> {
             false => output,
         };
         self.tap.push(place.channel, heard);
-        self.meter.record(output);
+        if self.metering {
+            self.meter.record(output);
+        }
 
         Some(match self.clamped {
             true => output.clamp(-1., FULL_SCALE),

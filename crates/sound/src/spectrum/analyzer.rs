@@ -43,7 +43,8 @@ pub struct Analyzer(Arc<Shared>);
 
 #[derive(Default)]
 struct Shared {
-    /// How many watches are held. Nothing is sent or analysed while there are none.
+    /// How many watches are held. Nothing is sent or analysed while there are none. It moves
+    /// under the `lanes` lock, so the last watch letting the analyses go never races a new one.
     watchers: AtomicUsize,
     /// Bumped by every watch, after it has dropped what the lanes held, so each probe sends its
     /// format again.
@@ -59,7 +60,8 @@ pub struct Level {
     pub dbfs: f32,
 }
 
-/// Keeps the analyzer running while held. Dropping it stops the probes sending.
+/// Keeps the analyzer running while held. Dropping the last one stops the probes sending and
+/// lets go of every lane's transform and history, which run to megabytes at a high rate.
 pub struct Watch(Analyzer);
 
 /// The input side of one equalizer stage, on the audio thread.
@@ -137,12 +139,14 @@ impl Analyzer {
     /// Starts the analysis afresh and keeps it running until the watch is dropped. Whatever the
     /// probes sent before is dropped, and each starts again with its format.
     pub fn watch(&self) -> Watch {
-        for lane in self.lanes().iter_mut() {
+        let mut lanes = self.lanes();
+        for lane in lanes.iter_mut() {
             lane.listener.forget();
             lane.analysis = None;
         }
         self.0.generation.fetch_add(1, Ordering::Release);
         self.0.watchers.fetch_add(1, Ordering::Relaxed);
+        drop(lanes);
         Watch(self.clone())
     }
 
@@ -195,7 +199,12 @@ impl std::fmt::Debug for Analyzer {
 
 impl Drop for Watch {
     fn drop(&mut self) {
-        self.0.0.watchers.fetch_sub(1, Ordering::Relaxed);
+        let mut lanes = self.0.lanes();
+        if self.0.0.watchers.fetch_sub(1, Ordering::Relaxed) == 1 {
+            for lane in lanes.iter_mut() {
+                lane.analysis = None;
+            }
+        }
     }
 }
 
@@ -399,5 +408,43 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Closing the equalizer lets go of each lane's transform and history, which only the next
+    /// watch needs, and that one sets them up afresh from the format the probe sends again.
+    #[test]
+    fn the_last_watch_lets_go_of_the_analysis() {
+        let analyzer = Analyzer::default();
+        let mut probe = analyzer.probe();
+        // a window's worth of frames that fits the ring, since nothing reads it while it fills
+        probe.format(48_000, 2);
+        let play = |probe: &mut Probe, frames: u32| {
+            for n in 0..frames {
+                let sample = (f64::from(n) * 0.05).sin() as f32;
+                probe.hear(0, sample);
+                probe.hear(1, sample);
+            }
+        };
+        let analysed = |analyzer: &Analyzer| {
+            analyzer
+                .lanes()
+                .iter()
+                .filter(|lane| lane.analysis.is_some())
+                .count()
+        };
+
+        let first = analyzer.watch();
+        let second = analyzer.watch();
+        play(&mut probe, 24_000);
+        assert!(second.read().is_some());
+        assert_eq!(analysed(&analyzer), 1);
+        drop(first);
+        assert_eq!(analysed(&analyzer), 1, "another watch still reads it");
+        drop(second);
+        assert_eq!(analysed(&analyzer), 0);
+
+        let again = analyzer.watch();
+        play(&mut probe, 24_000);
+        assert!(again.read().is_some(), "the next watch analyses afresh");
     }
 }

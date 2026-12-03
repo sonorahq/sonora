@@ -638,7 +638,7 @@ async fn engine_loop<F: Fetch>(
                                 let before = current.clone();
                                 current = segued.take();
                                 if current != before {
-                                    watch_ahead(&fetch, &current, &ahead, &downloads, &events, &mut watching);
+                                    watch_ahead(&fetch, &current, &mut ahead, &downloads, &events, &mut watching);
                                 }
                             }
                             jobs.send(Job::Resume).ok();
@@ -747,6 +747,8 @@ async fn engine_loop<F: Fetch>(
                         epoch += 1;
                         preloading = None;
                         inflight = None;
+                        // what was fetched ahead goes with the track, or its download runs on
+                        ahead = None;
                         cue.clear();
                         wanted = false;
                         announcing = announcing.map(paused_now);
@@ -907,7 +909,7 @@ async fn engine_loop<F: Fetch>(
                     settle(&mut current, join);
                 }
                 if current != before {
-                    watch_ahead(&fetch, &current, &ahead, &downloads, &events, &mut watching);
+                    watch_ahead(&fetch, &current, &mut ahead, &downloads, &events, &mut watching);
                 }
             }
             done = downloaded.recv() => {
@@ -1044,21 +1046,21 @@ fn watch<F: Fetch>(
 }
 
 /// Moves the download watch onto `current` after a gapless join, when its fetch is still held
-/// in `ahead`. A track that is not there goes unwatched, and the state falls back to
-/// preloading near the end.
+/// in `ahead`, and takes it out of `ahead`: the audio thread holds it while the track plays, and
+/// kept there it would outlive the track until something else is fetched ahead. A track that is
+/// not there goes unwatched, and the state falls back to preloading near the end.
 fn watch_ahead<F: Fetch>(
     fetch: &Arc<F>,
     current: &Option<TrackId>,
-    ahead: &Option<(TrackId, F::Loaded)>,
+    ahead: &mut Option<(TrackId, F::Loaded)>,
     downloads: &UnboundedSender<TrackId>,
     events: &UnboundedSender<PlaybackEvent>,
     watching: &mut Option<AbortOnDrop>,
 ) {
     drop(watching.take());
     *watching = ahead
-        .as_ref()
-        .filter(|(id, _)| Some(id) == current.as_ref())
-        .map(|(id, loaded)| watch(fetch, id, loaded, downloads, events));
+        .take_if(|(id, _)| Some(&*id) == current.as_ref())
+        .map(|(id, loaded)| watch(fetch, &id, &loaded, downloads, events));
 }
 
 /// Hands the audio thread a join that was waiting for the track it follows to start.
@@ -1739,7 +1741,162 @@ async fn unseal<F: Fetch>(fetch: &F, ids: Vec<TrackId>) {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Weak;
+
+    use sound::audio::Meter;
+    use sound::equalizer::{Curve, EqualizerWriter};
+    use sound::spectrum::Analyzer;
+
     use super::*;
+
+    /// Each track a provider loaded, with a handle on what it handed over that does not keep it
+    /// alive.
+    type Loads = Arc<Mutex<Vec<(TrackId, Weak<()>)>>>;
+
+    /// Every load a `Ledgered` provider answered.
+    #[derive(Clone, Default)]
+    struct Ledger(Loads);
+
+    impl Ledger {
+        /// What the load of `id` handed over, once one has been answered.
+        fn loaded(&self, id: &str) -> Weak<()> {
+            let id = TrackId::from(id);
+            let found = eventually(|| {
+                self.0
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .find(|(loaded, _)| *loaded == id)
+                    .is_some()
+            });
+            assert!(found, "{id} was never loaded");
+            let loads = self.0.lock().unwrap();
+            loads
+                .iter()
+                .find(|(loaded, _)| *loaded == id)
+                .unwrap()
+                .1
+                .clone()
+        }
+    }
+
+    /// A provider whose every load lands at once and whose tracks never open, so the engine
+    /// runs without the network or an output device, and the ledger sees what it holds on to.
+    struct Ledgered(Ledger);
+
+    #[async_trait]
+    impl Fetch for Ledgered {
+        type Loaded = Arc<()>;
+
+        fn name(&self) -> &'static str {
+            "ledgered"
+        }
+
+        async fn load(&self, id: &TrackId, _ask: Ask) -> Result<Arc<()>> {
+            let loaded = Arc::new(());
+            let mut loads = self.0.0.lock().unwrap();
+            loads.push((id.clone(), Arc::downgrade(&loaded)));
+            Ok(loaded)
+        }
+
+        fn open(&self, _id: &TrackId, _loaded: &Arc<()>, _at: Duration) -> Option<Decoded> {
+            None
+        }
+    }
+
+    /// Whether `done` comes true within a couple of seconds.
+    fn eventually(mut done: impl FnMut() -> bool) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline {
+            if done() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        done()
+    }
+
+    fn config() -> PlaybackConfig {
+        PlaybackConfig {
+            tuning: Tuning::default(),
+            position_interval: Duration::from_secs(1),
+            gain: 1.0,
+            equalizer: EqualizerWriter::new(false, Curve::bands(&[0.; 10])).reader(),
+            meter: Meter::default(),
+            analyzer: Analyzer::default(),
+            vault: None,
+        }
+    }
+
+    /// The next track is fetched ahead while the current one plays. A stop drops the current
+    /// track and its fetch, and has to drop that one too, or its download runs on for nothing.
+    #[test]
+    fn a_stop_lets_go_of_the_track_fetched_ahead() {
+        let ledger = Ledger::default();
+        let (player, _events) = start(Ledgered(ledger.clone()), config());
+        player
+            .load(&TrackId::from("one"), Duration::ZERO, false)
+            .unwrap();
+        ledger.loaded("one");
+        player.preload(&TrackId::from("two"), false).unwrap();
+        let two = ledger.loaded("two");
+        // the engine takes the arrival in and keeps it ahead
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(two.upgrade().is_some(), "the next track is held ahead");
+
+        player.stop();
+        assert!(
+            eventually(|| two.upgrade().is_none()),
+            "a stop lets go of it"
+        );
+    }
+
+    /// After a gapless join the track fetched ahead is the one playing. The watch takes it from
+    /// `ahead`, which would otherwise hold it until the next track is fetched, long after it ended.
+    #[tokio::test]
+    async fn a_join_hands_the_track_fetched_ahead_to_the_watch() {
+        let fetch = Arc::new(Ledgered(Ledger::default()));
+        let (downloads, mut downloaded) = unbounded_channel();
+        let (events, _heard) = unbounded_channel();
+        let loaded = Arc::new(());
+        let held = Arc::downgrade(&loaded);
+        let mut ahead = Some((TrackId::from("two"), loaded));
+        let mut watching = None;
+
+        let current = Some(TrackId::from("three"));
+        watch_ahead(
+            &fetch,
+            &current,
+            &mut ahead,
+            &downloads,
+            &events,
+            &mut watching,
+        );
+        assert!(ahead.is_some(), "a track that is not playing stays ahead");
+        assert!(watching.is_none());
+
+        let current = Some(TrackId::from("two"));
+        watch_ahead(
+            &fetch,
+            &current,
+            &mut ahead,
+            &downloads,
+            &events,
+            &mut watching,
+        );
+        assert!(ahead.is_none(), "the playing track is no longer held ahead");
+        assert!(watching.is_some(), "it is watched instead");
+        assert_eq!(downloaded.recv().await, Some(TrackId::from("two")));
+
+        drop(watching);
+        for _ in 0..100 {
+            if held.upgrade().is_none() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(held.upgrade().is_none(), "the watch let go of it once done");
+    }
 
     /// Keeps a resource alive until a pending provider load is cancelled.
     fn pending_load() -> (tokio::task::AbortHandle, tokio::sync::oneshot::Receiver<()>) {

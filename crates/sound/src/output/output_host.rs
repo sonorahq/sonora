@@ -9,11 +9,17 @@
 
 use std::collections::HashMap;
 use std::ffi::{CStr, CString};
+use std::io::{BufReader, Cursor, Read as _};
+use std::os::unix::net::UnixStream;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
+use std::time::{Duration, Instant};
 
+use anyhow::{Context as _, Result};
 use cpal::traits::{DeviceTrait as _, HostTrait as _};
 use pulseaudio::protocol::port_info::PortAvailable;
-use pulseaudio::protocol::{SampleFormat, SinkInfo};
+use pulseaudio::protocol::{self, SampleFormat, SinkInfo};
 
 use super::{DeviceOption, Format, Port, Sample, Sink, output_alsa};
 
@@ -22,6 +28,19 @@ static SERVER_HOST: Mutex<Option<ServerHost>> = Mutex::new(None);
 
 /// The connection the server's sinks are read over, shared and made again once lost like the host.
 static SERVER_CLIENT: Mutex<Option<pulseaudio::Client>> = Mutex::new(None);
+
+/// Whether a thread is out to hear the server's events, connecting or connected.
+static LISTENING: AtomicBool = AtomicBool::new(false);
+
+/// Whether that thread has subscribed, so the server's events are being heard.
+static HEARING: AtomicBool = AtomicBool::new(false);
+
+/// When a thread last set out to hear the server, so one that cannot reach it is tried again only
+/// every `HEAR_RETRY`.
+static HEAR_TRIED: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// How long after a failed try to hear the server it is tried again.
+const HEAR_RETRY: Duration = Duration::from_secs(30);
 
 /// A shared host and the last device-list error, so a persistent failure is logged only once.
 struct ServerHost {
@@ -66,6 +85,119 @@ pub(super) fn host() -> Arc<cpal::Host> {
 /// sinks, rather than ALSA, which opens the device itself.
 pub(super) fn is_server(host: &cpal::Host) -> bool {
     host.id() == cpal::HostId::PulseAudio
+}
+
+/// Whether the device with cpal id `id` belongs to a sound server's host.
+pub(super) fn served_id(id: &str) -> bool {
+    id.parse::<cpal::DeviceId>()
+        .is_ok_and(|id| id.host() == cpal::HostId::PulseAudio)
+}
+
+/// Whether the server's events are being heard, so a resting stream need not be polled for what
+/// they announce.
+pub(super) fn hearing() -> bool {
+    HEARING.load(Ordering::Acquire)
+}
+
+/// Has a thread of its own hear the server announce every change of its sinks, cards and default,
+/// and call `heard` for each, unless one already does. It waits on the socket in between, so it
+/// costs nothing while nothing changes. A connection that is lost is made again on a later call,
+/// at most every `HEAR_RETRY` while the server does not answer.
+pub(super) fn hear_changes(heard: fn()) {
+    if LISTENING.load(Ordering::Acquire) {
+        return;
+    }
+    {
+        let mut tried = HEAR_TRIED.lock().unwrap_or_else(PoisonError::into_inner);
+        if tried.is_some_and(|tried| tried.elapsed() < HEAR_RETRY) {
+            return;
+        }
+        *tried = Some(Instant::now());
+    }
+    if LISTENING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let spawned = thread::Builder::new()
+        .name("output-events".to_owned())
+        .spawn(move || {
+            if let Err(error) = listen(heard) {
+                log::debug!("output: stopped hearing the sound server: {error:#}");
+            }
+            let heard_some = HEARING.swap(false, Ordering::AcqRel);
+            // a lost connection is tried again at once, before another thread may set out
+            if heard_some {
+                *HEAR_TRIED.lock().unwrap_or_else(PoisonError::into_inner) = None;
+            }
+            LISTENING.store(false, Ordering::Release);
+            // it may have missed a change, and the watch polls again from now
+            if heard_some {
+                heard();
+            }
+        });
+    if let Err(error) = spawned {
+        log::warn!("output: cannot hear the sound server: {error}");
+        LISTENING.store(false, Ordering::Release);
+    }
+}
+
+/// Subscribes to the server's sink, card and server events on a connection of its own, and calls
+/// `heard` for every one until the connection ends. `HEARING` is set once it has subscribed.
+fn listen(heard: fn()) -> Result<()> {
+    let path = pulseaudio::socket_path_from_env().context("no sound server answers")?;
+    let socket = UnixStream::connect(path).context("cannot reach the sound server")?;
+    let mut server = BufReader::new(socket);
+    let cookie = pulseaudio::cookie_path_from_env()
+        .and_then(|path| std::fs::read(path).ok())
+        .unwrap_or_default();
+    let auth = protocol::AuthParams {
+        version: protocol::MAX_VERSION,
+        supports_shm: false,
+        supports_memfd: false,
+        cookie,
+    };
+    protocol::write_command_message(
+        server.get_mut(),
+        0,
+        &protocol::Command::Auth(auth),
+        protocol::MAX_VERSION,
+    )?;
+    let (_, auth) =
+        protocol::read_reply_message::<protocol::AuthReply>(&mut server, protocol::MAX_VERSION)?;
+    let version = protocol::MAX_VERSION.min(auth.version);
+    let mut props = protocol::Props::new();
+    props.set(protocol::Prop::ApplicationName, c"Sonora");
+    protocol::write_command_message(
+        server.get_mut(),
+        1,
+        &protocol::Command::SetClientName(props),
+        version,
+    )?;
+    protocol::read_reply_message::<protocol::SetClientNameReply>(&mut server, version)?;
+    let wanted = protocol::SubscriptionMask::SINK
+        | protocol::SubscriptionMask::CARD
+        | protocol::SubscriptionMask::SERVER;
+    protocol::write_command_message(
+        server.get_mut(),
+        2,
+        &protocol::Command::Subscribe(wanted),
+        version,
+    )?;
+    protocol::read_ack_message(&mut server)?;
+    HEARING.store(true, Ordering::Release);
+    log::debug!("output: hearing the sound server's events");
+
+    let mut message = Vec::new();
+    loop {
+        // each message is read whole before it is parsed, so one this cannot parse is skipped
+        // rather than leaving the rest of the stream out of step
+        let length = protocol::read_descriptor(&mut server)?.length;
+        message.resize(length as usize, 0);
+        server.read_exact(&mut message)?;
+        let parsed = protocol::Command::read_tag_prefixed(&mut Cursor::new(&message), version);
+        if let Ok((_, protocol::Command::SubscribeEvent(_))) = parsed {
+            heard();
+        }
+    }
 }
 
 /// Whether `device` belongs to a sound server's host.

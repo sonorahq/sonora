@@ -33,6 +33,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The Discord status shows covers from local files and your own server again, uploaded to Sonora's own cover server. Turn off "Use the official cover server" in the Discord settings to upload to one you run yourself.
 - Repeating the whole queue turns similar tracks off, so the queue loops back to its first song instead of playing suggestions after the last one.
 - With Soloist, Sonora's own queue decides what plays next, so skips, shuffle, repeat and queue edits behave the same as without it, and other Spotify apps show that queue and can change it.
+- Playing with the equalizer on takes about half the CPU it did, and Sonora does far less in the background while nothing plays.
 - With Soloist, Spotify songs offer no download, since Soloist cannot keep them.
 - With Soloist on Linux, pause and resume stop and start the song at once instead of fading.
 
@@ -57,6 +58,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Deezer favorites past the first 2000 show up under Songs, and their songs have a filled heart everywhere.
 - Songs played from YouTube Music show up in your YouTube Music history and count towards your Recap.
 - YouTube Music goes through a SOCKS proxy set in `ALL_PROXY`, `HTTPS_PROXY` or `HTTP_PROXY` too, instead of failing to load.
+- An internet radio station plays for as long as you listen, where it used to stop after a few hours.
 
 ## [0.51.1] - 2026-12-01
 
