@@ -5,6 +5,7 @@ mod accounts;
 mod auth;
 mod cast;
 mod client;
+mod comments;
 mod genres;
 mod googlecast;
 mod links;
@@ -195,6 +196,7 @@ impl YouTubeProvider {
                 qualities: playback::QUALITIES,
                 song_arrival: Some(Arrival::NewestFirst),
                 playlist_arrival: Some(Arrival::OldestFirst),
+                comments: true,
                 ..Capabilities::ALL
             },
         }
@@ -218,6 +220,7 @@ impl YouTubeProvider {
                 collection_radio: RADIO_SEEDS,
                 qualities: playback::QUALITIES,
                 song_arrival: Some(Arrival::NewestFirst),
+                comments: true,
                 ..Capabilities::ALL
             },
         }

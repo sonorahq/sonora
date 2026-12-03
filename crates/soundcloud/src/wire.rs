@@ -6,8 +6,8 @@
 use std::time::Duration;
 
 use music::{
-    Album, ArtistProfile, ArtistRef, Genre, GenreItem, Playlist, ReleaseDate, ReleaseType,
-    SavedArtist, Track, TrackId, UserDetail, UserProfile, calendar,
+    Album, ArtistProfile, ArtistRef, Comment, Contributor, Genre, GenreItem, Playlist, ReleaseDate,
+    ReleaseType, SavedArtist, Track, TrackId, UserDetail, UserProfile, calendar,
 };
 use serde_json::Value;
 
@@ -157,6 +157,31 @@ pub(crate) fn liked(item: &Value) -> Option<Track> {
 /// Every track of a page of likes, newest first.
 pub(crate) fn liked_tracks(page: &Value) -> Vec<Track> {
     rows(page).iter().filter_map(liked).collect()
+}
+
+/// Every comment of a page of a track's comments, in the order SoundCloud lists them.
+pub(crate) fn comments(page: &Value) -> Vec<Comment> {
+    rows(page).iter().filter_map(comment).collect()
+}
+
+/// One comment on a track. One with nothing to read is left out.
+fn comment(value: &Value) -> Option<Comment> {
+    let body = text(value, "body")?.trim();
+    if body.is_empty() {
+        return None;
+    }
+    let user = &value["user"];
+    Some(Comment {
+        id: id(&value["id"])?,
+        author: Contributor {
+            id: id(&user["id"]).unwrap_or_default(),
+            name: text(user, "username").unwrap_or_default().to_owned(),
+            avatar: avatar(user, "t120x120"),
+        },
+        body: body.to_owned(),
+        at: value["timestamp"].as_u64().map(Duration::from_millis),
+        posted: text(value, "created_at").and_then(calendar::seconds),
+    })
 }
 
 /// A play of the play history, with the moment it was played as when it was added, which is

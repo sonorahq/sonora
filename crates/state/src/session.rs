@@ -728,6 +728,16 @@ impl Session {
         self.client.is_some() && !self.authenticated
     }
 
+    /// The id of the signed-in account's own page, on a provider that keeps a page for every
+    /// account. A guest and an offline run have none.
+    pub fn own_page(&self) -> Option<&str> {
+        let SessionState::SignedIn(profile) = &self.state else {
+            return None;
+        };
+        let shown = !self.local_only && !self.guest() && self.capabilities().profiles;
+        (shown && !profile.id.is_empty()).then_some(profile.id.as_str())
+    }
+
     /// What the live streaming provider can do beyond listing and playing. Nothing is offered
     /// while signed out, which is what the empty set means.
     /// What the signed-in provider can do. The stream levels are the playback factory's when it

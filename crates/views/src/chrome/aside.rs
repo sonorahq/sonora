@@ -604,7 +604,7 @@ impl Aside {
         match self.tab {
             SideTab::Lyrics => self.verse_bar.read(cx).hovered(),
             // the members are never drawn here, but by `Members`
-            SideTab::Members => false,
+            SideTab::Members | SideTab::Comments => false,
             SideTab::Queue => self.scrollbar.read(cx).hovered(),
         }
     }
@@ -1164,6 +1164,7 @@ impl Aside {
                         SideTab::Queue => t!("queue-title"),
                         SideTab::Lyrics => t!("lyrics-title"),
                         SideTab::Members => t!("members-title"),
+                        SideTab::Comments => t!("comments-title"),
                     },
                     cx,
                 ))
@@ -2583,6 +2584,7 @@ impl Render for Aside {
                 SideTab::Queue => t!("queue-title"),
                 SideTab::Lyrics => t!("lyrics-title"),
                 SideTab::Members => t!("members-title"),
+                SideTab::Comments => t!("comments-title"),
             })
             .flex()
             .flex_col()

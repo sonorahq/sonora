@@ -91,6 +91,41 @@ signal-path-codec-alac = ALAC
 signal-path-codec-pcm = PCM
 signal-path-codec-other = Other codec
 
+# comments
+comments-title = Comments
+comments-nothing = Play something to read what listeners say about it
+comments-unsupported = This song's service keeps no comments
+comments-failed = Could not load the comments
+comments-empty = Nobody has commented on this song yet
+comments-loading = Loading more comments…
+comments-row = { $name }: { $text }
+comments-row-at = { $name } at { $time }: { $text }
+comments-play-from = Play from { $time }
+comments-age-minutes = { $count ->
+    [one] A minute ago
+   *[other] { $count } minutes ago
+}
+comments-age-hours = { $count ->
+    [one] An hour ago
+   *[other] { $count } hours ago
+}
+comments-age-days = { $count ->
+    [one] A day ago
+   *[other] { $count } days ago
+}
+comments-age-weeks = { $count ->
+    [one] A week ago
+   *[other] { $count } weeks ago
+}
+comments-age-months = { $count ->
+    [one] A month ago
+   *[other] { $count } months ago
+}
+comments-age-years = { $count ->
+    [one] A year ago
+   *[other] { $count } years ago
+}
+
 # lyrics
 lyrics-title = Lyrics
 lyrics-idle = Play something to see its lyrics

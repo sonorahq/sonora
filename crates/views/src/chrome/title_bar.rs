@@ -359,6 +359,16 @@ impl TitleBar {
         }
         services.extend(guest());
         services.extend(offline.map(|active| offline_item(&session, active)));
+        // the account's own page leads the menu, on a provider that keeps one
+        let own = session.read(cx).own_page().map(|id| {
+            let id = SharedString::from(id.to_owned());
+            MenuItem::new("account-view", t!("account-view"))
+                .icon("icons/user.svg")
+                .on_click(move |_, _, cx| navigate(Destination::User(id.clone()), cx))
+        });
+        let own_rule = own
+            .as_ref()
+            .map(|_| MenuItem::separator("account-view-rule"));
 
         div()
             .flex()
@@ -371,6 +381,8 @@ impl TitleBar {
                     .tooltip("tool-account")
                     .name(t!("tool-account"))
                     .width(Picker::REGULAR)
+                    .items(own)
+                    .items(own_rule)
                     .items(services)
                     .item(MenuItem::separator("account-services"))
                     .item(

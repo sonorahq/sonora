@@ -52,6 +52,19 @@ impl Contributor {
     }
 }
 
+/// A listener's comment on a track, as the track's own page lists it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Comment {
+    pub id: String,
+    /// Who wrote it. Their id names the page `Destination::User` opens.
+    pub author: Contributor,
+    pub body: String,
+    /// The moment of the track it was left at, for a comment pinned to one.
+    pub at: Option<Duration>,
+    /// When it was written, in seconds since the Unix epoch.
+    pub posted: Option<i64>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ArtistRef {

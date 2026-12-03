@@ -39,8 +39,8 @@ pub use calendar::ReleaseDate;
 pub use models::SearchPart;
 pub use models::{
     Album, AlbumCatalogue, AlbumDetail, Arrival, Artist, ArtistCatalogue, ArtistProfile, ArtistRef,
-    Contributor, CoverSize, Credit, Found, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed,
-    ImportedPlaylist, Lyrics, LyricsHit, LyricsLane, LyricsLine, LyricsQuery, LyricsWord,
+    Comment, Contributor, CoverSize, Credit, Found, Genre, GenreDetail, GenreItem, GenreSection,
+    HomeFeed, ImportedPlaylist, Lyrics, LyricsHit, LyricsLane, LyricsLine, LyricsQuery, LyricsWord,
     PinOutcome, PinTarget, PinTargetKind, Playlist, PlaylistDetail, RadioStation, ReleaseType,
     RomanizedText, SavedArtist, ScanDepth, ScanReport, StationDraft, Track, TrackKey, TrackTags,
     UserDetail, UserProfile, Voice, WritingSystem,
@@ -218,6 +218,12 @@ pub trait MusicApi: Send + Sync {
 
     async fn user(&self, _user_id: &str) -> Result<UserDetail> {
         anyhow::bail!("user profiles are not supported")
+    }
+
+    /// The comments on a track, newest first, a page at a time. Only a provider whose
+    /// capabilities list `comments` answers.
+    async fn comments(&self, _track_id: &str) -> Result<Pages<Comment>> {
+        anyhow::bail!("comments are not supported")
     }
 
     async fn artist(&self, artist_id: &str) -> Result<Artist>;
@@ -1288,6 +1294,12 @@ pub struct Capabilities {
     /// `MusicApi::server_share`, for an item `MusicApi::share_url` has no link for. Off when
     /// the server has sharing turned off, so Copy link stays disabled there.
     pub server_shares: bool,
+    /// Listeners leave comments on tracks, some at a moment of the track, read through
+    /// `MusicApi::comments`.
+    pub comments: bool,
+    /// Every account has a page of its own, read through `MusicApi::user`, so the listener's
+    /// own account can be opened like anyone else's.
+    pub profiles: bool,
 }
 
 impl Capabilities {
@@ -1317,6 +1329,8 @@ impl Capabilities {
         playlist_arrival: None,
         playlist_visibility: true,
         server_shares: false,
+        comments: false,
+        profiles: false,
     };
 
     /// Nothing beyond listing and playing.
@@ -1342,6 +1356,8 @@ impl Capabilities {
         playlist_arrival: None,
         playlist_visibility: false,
         server_shares: false,
+        comments: false,
+        profiles: false,
     };
 }
 

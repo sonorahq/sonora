@@ -83,6 +83,7 @@ impl SpotifyProvider {
                 playlist_order: true,
                 download_gap: playback::DOWNLOAD_GAP,
                 qualities: playback::QUALITIES,
+                profiles: true,
                 ..Capabilities::ALL
             },
         })
