@@ -17,7 +17,7 @@ use router::{Destination, Link as _};
 use state::{CommentsState, Playback, Sonora};
 use ui::{
     ActiveTheme as _, Button, Glowing as _, Scrollbar, Scroller, Skeleton, Text, clock, eyebrow,
-    popover_surface, snapped, vacant,
+    popover_surface, snapped, tabular, vacant,
 };
 
 use crate::chrome::{Chrome, jam};
@@ -261,12 +261,19 @@ impl CommentList {
         let moment = comment.at.map(|at| {
             let playback = self.playback.clone();
             let time = clock(at);
+            // reads as the time beside the name, set like the player's clock, and only shows
+            // it is a button under the pointer
             Button::new(("comment-at", index))
                 .ghost()
                 .small()
                 .tint(theme.muted_foreground)
                 .name(t!("comments-play-from", time = time.as_ref()))
                 .label(time)
+                .h_auto()
+                .px_1()
+                .py_0()
+                .text_size(theme.text(Text::Small))
+                .font_features(tabular())
                 .on_click(move |_, _, cx| {
                     playback.update(cx, |playback, cx| playback.seek(at, cx));
                 })
@@ -554,6 +561,7 @@ fn card(comment: &Comment, key: usize, cx: &App) -> gpui::Stateful<gpui::Div> {
                         .children(comment.at.map(|at| {
                             div()
                                 .flex_none()
+                                .font_features(tabular())
                                 .text_color(theme.muted_foreground)
                                 .child(clock(at))
                         })),
