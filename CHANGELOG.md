@@ -22,6 +22,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Similar artists sit in their own row under an album's releases instead of behind a tab.
 - The full-size cover view lightly blurs the page behind it.
 - On a wide window, settings and every page line up with the player bar in the middle of the window, as long as they have room beside the sidebars, unless the island is centred on the page.
+- Song lists show a track's subtitle from Navidrome, or its version from Tidal and Deezer, in a fainter color after the title.
 - Romanized Chinese lyrics show lowercase pinyin with tone marks, like nǐ hǎo, instead of capitalized plain letters.
 - On a computer without a graphics card, such as a server you reach over remote desktop, scrolling and animations run about 30% smoother.
 - On a computer without a graphics card, scrolling with blur turned on runs another 17% smoother and takes about a fifth less CPU.
