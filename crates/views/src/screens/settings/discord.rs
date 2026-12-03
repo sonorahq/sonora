@@ -2,23 +2,39 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, Context, Window};
 use i18n::t;
 use state::Sonora;
-use ui::{ActiveTheme as _, Switch};
+use ui::{ActiveTheme as _, Field, Form, Picker, Switch};
 
 use super::rows::{chip, chips};
 use super::{Group, SettingsView, Slot};
 
 impl SettingsView {
     /// The Discord page: the status drawn as Discord shows it, changed by clicking its parts,
-    /// then the choices the card cannot show as chips under it. The switch that turns the
-    /// status on stands at the page's title. While the status is off the card stays, dimmed,
-    /// and the chips leave, since they shape a status nobody sees.
+    /// then the choices the card cannot show as chips under it, and the cover server while
+    /// covers are uploaded. The switch that turns the status on stands at the page's title.
+    /// While the status is off the card stays, dimmed, and the rest leaves, since it shapes a
+    /// status nobody sees.
     pub(super) fn discord_groups(&self, cx: &App) -> Vec<Group> {
-        let on = self.settings.read(cx).discord_presence();
+        let settings = self.settings.read(cx);
+        let on = settings.discord_presence();
+        let upload = on && settings.discord_upload_covers();
         vec![
             Group::untitled()
                 .rows([Slot::Discord])
-                .rows(on.then_some(Slot::DiscordOptions)),
+                .rows(on.then_some(Slot::DiscordOptions))
+                .rows(upload.then_some(Slot::DiscordCoverServer)),
         ]
+    }
+
+    /// The address of the cover server covers are uploaded to, kept as it is typed. An empty
+    /// field means the official one.
+    pub(super) fn discord_cover_server_row(&self, cx: &App) -> AnyElement {
+        self.row(
+            t!("settings-discord-cover-server"),
+            Form::new("settings-discord-cover-server-form")
+                .w(Picker::WIDE)
+                .field(Field::new(&self.cover_server, cx))
+                .into_any_element(),
+        )
     }
 
     /// The switch at the Discord page's title that puts the playing track on the profile.

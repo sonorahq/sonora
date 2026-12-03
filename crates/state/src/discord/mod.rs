@@ -27,8 +27,8 @@ const MAX_IMAGE_UTF16_UNITS: usize = 300;
 const MUSIC: &str = "Music";
 /// Where the Sonora button sends a friend who presses it.
 const SONORA_URL: &str = "https://sonorahq.org";
-/// How long an uploaded cover is shown before it is uploaded again. Uguu keeps it for three
-/// hours, so a status that runs longer never points at a picture that has gone.
+/// How long an uploaded cover is shown before it is uploaded again. The cover server keeps it for
+/// three hours, so a status that runs longer never points at a picture that has gone.
 const UPLOAD_FRESH: Duration = Duration::from_secs(150 * 60);
 
 struct Attached {
@@ -161,6 +161,8 @@ enum Wanted {
 struct Upload {
     key: String,
     source: String,
+    /// The cover server as typed in the settings, empty for the official one.
+    server: String,
 }
 
 impl Discord {
@@ -266,7 +268,9 @@ impl Discord {
             }),
             Wanted::Upload(upload) => cx.spawn(async move |this, cx| {
                 let source = upload.source.clone();
-                let uploaded = join(io.spawn(async move { search.upload(&source).await })).await;
+                let server = upload.server.clone();
+                let uploaded =
+                    join(io.spawn(async move { search.upload(&source, &server).await })).await;
 
                 this.update(cx, |this, cx| {
                     this.lookup = None;
@@ -442,7 +446,12 @@ impl Discord {
         if self.upload_failed.as_ref() == Some(&key) {
             return None;
         }
-        self.wanted = Some(Wanted::Upload(Upload { key, source }));
+        let server = self.settings.read(cx).discord_cover_server().to_owned();
+        self.wanted = Some(Wanted::Upload(Upload {
+            key,
+            source,
+            server,
+        }));
         Some(None)
     }
 }
