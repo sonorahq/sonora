@@ -103,6 +103,8 @@ comments-row = { $name }: { $text }
 comments-row-at = { $name } на { $time }: { $text }
 comments-play-from = Включить с { $time }
 comments-reply = Ответить
+comments-artist = Исполнитель
+comments-liked-by = Нравится { $name }
 comments-replies = { $count ->
     [one] { $count } ответ
     [few] { $count } ответа

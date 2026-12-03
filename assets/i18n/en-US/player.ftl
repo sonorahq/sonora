@@ -102,6 +102,8 @@ comments-row = { $name }: { $text }
 comments-row-at = { $name } at { $time }: { $text }
 comments-play-from = Play from { $time }
 comments-reply = Reply
+comments-artist = Artist
+comments-liked-by = Liked by { $name }
 comments-replies = { $count ->
     [one] { $count } reply
    *[other] { $count } replies

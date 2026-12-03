@@ -18,6 +18,8 @@ const PAGES: usize = 50;
 const AHEAD: usize = 2;
 /// Where the watch page keeps its comments.
 const SECTION: &str = "comment-item-section";
+/// What a comment's toolbar state says once the channel hearted it.
+const HEARTED: &str = "TOOLBAR_HEART_STATE_HEARTED";
 
 /// The comments on `video`, in the order YouTube ranks them. A video with its comments turned
 /// off answers an empty listing.
@@ -106,16 +108,21 @@ fn items(page: &Value) -> Vec<&Value> {
 /// page's entity updates carry what the comment says. A comment's row also carries the
 /// continuation of its replies, and a page of replies lists them bare.
 fn read(page: &Value, video: &str) -> Vec<Comment> {
-    let entities: HashMap<&str, &Value> =
-        rows(&page["frameworkUpdates"]["entityBatchUpdate"]["mutations"])
-            .into_iter()
+    let mutations = rows(&page["frameworkUpdates"]["entityBatchUpdate"]["mutations"]);
+    let keyed = |kind: &str| -> HashMap<&str, &Value> {
+        mutations
+            .iter()
             .filter_map(|mutation| {
-                let entity = &mutation["payload"]["commentEntityPayload"];
+                let entity = &mutation["payload"][kind];
                 entity
                     .is_object()
                     .then_some((mutation["entityKey"].as_str()?, entity))
             })
-            .collect();
+            .collect()
+    };
+    let entities = keyed("commentEntityPayload");
+    // whether the channel hearted a comment sits apart, in its toolbar's state
+    let states = keyed("engagementToolbarStateEntityPayload");
     items(page)
         .into_iter()
         .filter_map(|row| {
@@ -124,7 +131,14 @@ fn read(page: &Value, video: &str) -> Vec<Comment> {
                 true => &thread["commentViewModel"]["commentViewModel"],
                 false => &row["commentViewModel"],
             };
-            let mut comment = comment(entities.get(model["commentKey"].as_str()?)?, video)?;
+            let entity = entities.get(model["commentKey"].as_str()?)?;
+            let mut comment = comment(entity, video)?;
+            let state = entity["properties"]["toolbarStateKey"]
+                .as_str()
+                .and_then(|key| states.get(key));
+            if state.is_some_and(|state| state["heartState"] == HEARTED) {
+                comment.artist_liked = Some(hearted_by(&entity["toolbar"]));
+            }
             comment.thread = rows(&thread["replies"]["commentRepliesRenderer"]["contents"])
                 .into_iter()
                 .find_map(token);
@@ -165,6 +179,7 @@ fn comment(entity: &Value, video: &str) -> Option<Comment> {
                 .and_then(count)
                 .unwrap_or(0),
         ),
+        by_artist: author["isCreator"].as_bool().unwrap_or(false),
         reply_count: toolbar["replyCount"]
             .as_str()
             .and_then(count)
@@ -172,6 +187,16 @@ fn comment(entity: &Value, video: &str) -> Option<Comment> {
             .unwrap_or(0),
         ..Comment::default()
     })
+}
+
+/// The channel that hearted a comment, as its toolbar names and pictures it.
+fn hearted_by(toolbar: &Value) -> Contributor {
+    let tip = toolbar["heartActiveTooltip"].as_str().unwrap_or_default();
+    Contributor {
+        id: String::new(),
+        name: tip.trim_start_matches("❤ by ").trim().to_owned(),
+        avatar: toolbar["creatorThumbnailUrl"].as_str().map(str::to_owned),
+    }
 }
 
 /// A count as YouTube shortens it, such as "16", "8.1K" or "1.2M". It is as rough as what was

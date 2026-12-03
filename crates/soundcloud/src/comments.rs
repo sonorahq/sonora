@@ -8,7 +8,7 @@
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail};
-use music::{Comment, Page, Pages};
+use music::{Comment, Contributor, Page, Pages};
 use reqwest::Method;
 use serde_json::{Value, json};
 
@@ -25,9 +25,13 @@ const COUNTED: usize = 50;
 /// How many pages wait ahead of their reader.
 const AHEAD: usize = 2;
 
-const COUNT_LIKES: &str = "query UserInteractions($parentUrn: String!, $interactionTypeUrn: String!, $targetUrns: [String!]!) {
+const COUNT_LIKES: &str = "query UserInteractions($parentUrn: String!, $interactionTypeUrn: String!, $targetUrns: [String!]!, $createdByProfileUrn: String) {
   user: userInteractions(parentUrn: $parentUrn, interactionTypeUrn: $interactionTypeUrn, targetUrns: $targetUrns) {
     interactionCounts { count interactionTypeValueUrn }
+    targetUrn
+    userInteraction
+  }
+  creator: userInteractions(parentUrn: $parentUrn, interactionTypeUrn: $interactionTypeUrn, targetUrns: $targetUrns, createdByProfileUrn: $createdByProfileUrn) {
     targetUrn
     userInteraction
   }
@@ -50,6 +54,14 @@ impl SoundCloudClient {
         let client = self.clone();
         let track = track.to_owned();
         tokio::spawn(async move {
+            // the track's own artist, whose likes and comments stand out
+            let artist = match client.get(&format!("tracks/{track}"), &[]).await {
+                Ok(item) => wire::person(&item["user"]),
+                Err(error) => {
+                    log::warn!("soundcloud: cannot read whose track has the comments: {error:#}");
+                    None
+                }
+            };
             let path = format!("tracks/{track}/comments");
             let query = [
                 ("threaded", "1"),
@@ -71,7 +83,15 @@ impl SoundCloudClient {
                 let next = next_href(&page);
                 let mut items = wire::comments(&page);
                 thread(&mut items, &mut opened);
-                if let Err(error) = client.count_likes(&track, &mut items).await {
+                if let Some(artist) = &artist {
+                    for comment in &mut items {
+                        comment.by_artist = comment.author.id == artist.id;
+                    }
+                }
+                if let Err(error) = client
+                    .count_likes(&track, artist.as_ref(), &mut items)
+                    .await
+                {
                     log::warn!("soundcloud: cannot count the likes of comments: {error:#}");
                 }
                 let sent = sink.send(Ok(Page { total: None, items })).await;
@@ -140,8 +160,14 @@ impl SoundCloudClient {
         Ok(comment)
     }
 
-    /// Fills in how many listeners liked each comment and whether the listener did.
-    async fn count_likes(&self, track: &str, comments: &mut [Comment]) -> Result<()> {
+    /// Fills in how many listeners liked each comment, whether the listener did, and whether the
+    /// track's `artist` did.
+    async fn count_likes(
+        &self,
+        track: &str,
+        artist: Option<&Contributor>,
+        comments: &mut [Comment],
+    ) -> Result<()> {
         for chunk in comments.chunks_mut(COUNTED) {
             let targets: Vec<String> = chunk
                 .iter()
@@ -151,11 +177,13 @@ impl SoundCloudClient {
                 "parentUrn": format!("soundcloud:tracks:{track}"),
                 "interactionTypeUrn": REACTION,
                 "targetUrns": targets,
+                "createdByProfileUrn": artist.map(|artist| format!("soundcloud:users:{}", artist.id)),
             });
             let answer = self
                 .graph("UserInteractions", COUNT_LIKES, variables)
                 .await?;
             let counted = answer["user"].as_array().cloned().unwrap_or_default();
+            let hearted = answer["creator"].as_array().cloned().unwrap_or_default();
             for comment in chunk.iter_mut() {
                 let target = format!("soundcloud:comments:{}", comment.id);
                 let Some(row) = counted.iter().find(|row| row["targetUrn"] == target) else {
@@ -170,6 +198,10 @@ impl SoundCloudClient {
                     .unwrap_or(0);
                 comment.likes = Some(likes);
                 comment.liked = row["userInteraction"] == LIKE;
+                let by_artist = hearted
+                    .iter()
+                    .any(|row| row["targetUrn"] == target && row["userInteraction"] == LIKE);
+                comment.artist_liked = artist.filter(|_| by_artist).cloned();
             }
         }
         Ok(())
