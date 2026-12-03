@@ -127,6 +127,8 @@ impl LocalProvider {
                 playlist_visibility: true,
                 server_shares: false,
                 comments: false,
+                comment_likes: false,
+                comment_writing: false,
                 profiles: false,
             },
         })

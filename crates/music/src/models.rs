@@ -63,6 +63,21 @@ pub struct Comment {
     pub at: Option<Duration>,
     /// When it was written, in seconds since the Unix epoch.
     pub posted: Option<i64>,
+    /// How many listeners liked it, on a provider that counts likes on comments.
+    pub likes: Option<u64>,
+    /// Whether the listener liked it.
+    pub liked: bool,
+    /// The comment it answers, for a reply listed among the comments.
+    pub parent: Option<String>,
+    /// How many replies it has, on a provider that reads them apart through
+    /// `MusicApi::comment_replies` with `thread`. One that lists replies among the comments
+    /// leaves it at zero, and their `parent` counts them.
+    pub reply_count: usize,
+    /// What the provider needs to read its replies apart.
+    pub thread: Option<String>,
+    /// How a reply to it starts, naming whoever wrote it, such as `@permalink`, on a provider
+    /// whose replies do.
+    pub mention: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

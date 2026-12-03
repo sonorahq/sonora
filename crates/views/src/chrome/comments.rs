@@ -8,16 +8,16 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, Entity, FontWeight, Pixels, Render, ScrollHandle, SharedString,
-    StyleRefinement, Window, div, linear_color_stop, linear_gradient, point, px,
+    AnyElement, App, Context, Entity, Focusable as _, FontWeight, Pixels, Render, ScrollHandle,
+    SharedString, StyleRefinement, Window, div, linear_color_stop, linear_gradient, point, px, svg,
 };
 use i18n::t;
 use music::{Comment, TrackId};
 use router::{Destination, Link as _};
 use state::{CommentsState, Playback, Sonora};
 use ui::{
-    ActiveTheme as _, Button, Glowing as _, Scrollbar, Scroller, Skeleton, Text, clock, eyebrow,
-    popover_surface, snapped, tabular, vacant,
+    ActiveTheme as _, Button, Dismiss, FORM_CONTEXT, Glowing as _, Input, Scrollbar, Scroller,
+    Skeleton, Submit, Text, clock, eyebrow, popover_surface, snapped, tabular, vacant,
 };
 
 use crate::chrome::{Chrome, jam};
@@ -41,28 +41,182 @@ const AHEAD: f32 = 12.;
 const PLACES: usize = 6;
 /// How many lines of a comment that pops up show.
 const POP_LINES: usize = 3;
+/// How big a reply's face is beside a comment's.
+const REPLY_FACE: f32 = 0.75;
+/// How thick the short rule before a thread's line is.
+const RULE: Pixels = px(1.);
 
-/// The panel: its title, the comments, and the ones playback passed popping up at its foot.
+/// The panel: its title, the field the listener writes in, the comments, and the ones playback
+/// passed popping up at its foot.
 pub(crate) struct Comments {
     list: Entity<CommentList>,
     pops: Entity<Pops>,
+    field: Entity<Input>,
+    /// The comment the field answers, while the listener replies to one.
+    replying: Option<Comment>,
+    /// How many comments had been written when the field last emptied, so a new one empties it.
+    posted: usize,
+    /// Whether the field takes the focus on the next frame, after Reply was pressed.
+    focusing: bool,
+}
+
+/// What the list asks of the panel around it.
+enum ListEvent {
+    /// The listener pressed Reply on this comment.
+    Reply(Comment),
 }
 
 impl Comments {
     pub(crate) fn new(cx: &mut Context<Self>) -> Self {
         let thread = Sonora::global(cx).comments.clone();
-        cx.observe(&thread, |_, _, cx| cx.notify()).detach();
+        cx.observe(&thread, |this: &mut Self, thread, cx| {
+            let thread = thread.read(cx);
+            // a comment that went through empties the field, and a new song drops the reply
+            let posted = thread.posted();
+            let track = thread.track().cloned();
+            if posted != this.posted {
+                this.posted = posted;
+                this.replying = None;
+                this.field.update(cx, |field, cx| {
+                    field.set_text("", cx);
+                    field.set_hint("comments-write-hint", cx);
+                });
+            }
+            if this.replying.is_some() && track.is_none() {
+                this.cancel_reply(cx);
+            }
+            cx.notify();
+        })
+        .detach();
+        let list = cx.new(CommentList::new);
+        cx.subscribe(&list, |this, _, event: &ListEvent, cx| match event {
+            ListEvent::Reply(comment) => {
+                this.replying = Some(comment.clone());
+                this.focusing = true;
+                this.field
+                    .update(cx, |field, cx| field.set_hint("comments-reply-hint", cx));
+                cx.notify();
+            }
+        })
+        .detach();
+        let field = cx.new(|cx| Input::new("comments-write-hint", cx).compact());
+        cx.observe(&field, |_, _, cx| cx.notify()).detach();
         Self {
-            list: cx.new(CommentList::new),
+            list,
             pops: cx.new(Pops::new),
+            field,
+            replying: None,
+            posted: thread.read(cx).posted(),
+            focusing: false,
         }
     }
+
+    /// Sends what the field holds, as a reply when the listener is replying.
+    fn send(&mut self, cx: &mut Context<Self>) {
+        let body = self.field.read(cx).text().to_owned();
+        let reply_to = self.replying.clone();
+        Sonora::global(cx)
+            .comments
+            .clone()
+            .update(cx, |thread, cx| thread.post(&body, reply_to.as_ref(), cx));
+    }
+
+    fn cancel_reply(&mut self, cx: &mut Context<Self>) {
+        self.replying = None;
+        self.field
+            .update(cx, |field, cx| field.set_hint("comments-write-hint", cx));
+        cx.notify();
+    }
+
+    /// The field the listener writes in, and above it who they answer while they reply.
+    fn composer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::mem::take(&mut self.focusing) {
+            ui::focus_after_frame(&self.field.read(cx).focus_handle(cx), window, cx);
+        }
+        let theme = *cx.theme();
+        let thread = Sonora::global(cx).comments.read(cx);
+        let (posting, refused) = (thread.posting(), thread.refused().is_some());
+        let ready = !self.field.read(cx).text().trim().is_empty() && !posting;
+        let replying = self.replying.as_ref().map(|comment| {
+            let name = comment.author.name.as_str();
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .min_w_0()
+                .text_size(theme.text(Text::Small))
+                .text_color(theme.muted_foreground)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(t!("comments-replying", name = name)),
+                )
+                .child(
+                    Button::new("comments-reply-cancel")
+                        .ghost()
+                        .small()
+                        .icon("icons/x.svg")
+                        .tooltip("comments-reply-cancel")
+                        .on_click(cx.listener(|this, _, _, cx| this.cancel_reply(cx))),
+                )
+        });
+
+        div()
+            .key_context(FORM_CONTEXT)
+            .on_action(cx.listener(|this, _: &Submit, _, cx| {
+                cx.stop_propagation();
+                this.send(cx);
+            }))
+            .on_action(cx.listener(|this, _: &Dismiss, _, cx| {
+                if this.replying.is_some() {
+                    cx.stop_propagation();
+                    this.cancel_reply(cx);
+                }
+            }))
+            .flex()
+            .flex_none()
+            .flex_col()
+            .gap_1()
+            .px_4()
+            .pb_2()
+            .children(replying)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_1().min_w_0().child(self.field.clone()))
+                    .child(
+                        Button::new("comments-send")
+                            .ghost()
+                            .small()
+                            .icon("icons/send.svg")
+                            .tooltip("comments-send")
+                            .disabled(!ready)
+                            .on_click(cx.listener(|this, _, _, cx| this.send(cx))),
+                    ),
+            )
+            .when(refused, |this| {
+                this.child(
+                    div()
+                        .id("comments-refused")
+                        .role(Role::Alert)
+                        .aria_label(t!("comments-post-failed"))
+                        .text_size(theme.text(Text::Small))
+                        .text_color(theme.danger)
+                        .child(t!("comments-post-failed")),
+                )
+            })
+    }
 }
+
+impl gpui::EventEmitter<ListEvent> for CommentList {}
 
 impl Render for Comments {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *cx.theme();
-        let thread = Sonora::global(cx).comments.read(cx);
         let header = div()
             .flex()
             .flex_none()
@@ -83,23 +237,28 @@ impl Render for Comments {
             .min_w_0()
             .child(header);
 
-        let empty = match thread.state() {
+        let thread = Sonora::global(cx).comments.read(cx);
+        let state = thread.state().clone();
+        let empty = thread.comments().is_empty();
+        let writable = state == CommentsState::Ready && thread.can_write(cx);
+        let vacancy = match state {
             CommentsState::Idle => Some(t!("comments-nothing")),
             CommentsState::Unsupported => Some(t!("comments-unsupported")),
             CommentsState::Failed(_) => Some(t!("comments-failed")),
-            CommentsState::Ready if thread.comments().is_empty() => Some(t!("comments-empty")),
+            CommentsState::Ready if empty => Some(t!("comments-empty")),
             CommentsState::Loading | CommentsState::Ready => None,
         };
-        if let Some(empty) = empty {
+        let root = root.when(writable, |this| this.child(self.composer(window, cx)));
+        if let Some(vacancy) = vacancy {
             return root.child(
-                vacant(empty.clone(), cx)
+                vacant(vacancy.clone(), cx)
                     .id("comments-empty")
                     .role(Role::Label)
-                    .aria_value(empty)
+                    .aria_value(vacancy)
                     .flex_1(),
             );
         }
-        if *thread.state() == CommentsState::Loading {
+        if state == CommentsState::Loading {
             return root.child(places(cx));
         }
 
@@ -118,12 +277,22 @@ impl Render for Comments {
     }
 }
 
-/// The comments, newest first. It asks for the next page as the listener nears its end.
+/// The comments in the order the provider ranks them, each with its replies under it. It asks
+/// for the next page as the listener nears its end.
 struct CommentList {
     scrollbar: Entity<Scrollbar>,
     playback: Entity<Playback>,
     /// The song the list shows, so a new one starts at the top.
     track: Option<TrackId>,
+}
+
+/// What a row may offer, the same for every row of the song.
+#[derive(Clone, Copy)]
+struct Offers {
+    /// Whether a commenter's name opens their page.
+    pages: bool,
+    likes: bool,
+    replies: bool,
 }
 
 impl CommentList {
@@ -180,13 +349,22 @@ impl Render for CommentList {
                 .capabilities_of(state::Shelf::of_track(track))
                 .profiles
         });
+        let offers = Offers {
+            pages,
+            likes: thread.can_like(cx),
+            replies: thread.can_write(cx),
+        };
+        let me = cx.entity();
         let comments = thread.comments();
         let count = comments.len();
         let more = thread.has_more();
         let rows = comments
             .iter()
             .enumerate()
-            .map(|(index, comment)| self.row(comment, index, count, pages, cx))
+            .map(|(index, comment)| {
+                let row = self.row(comment, None, (index, count), offers, &me, cx);
+                self.threaded(row, comment, offers, &me, cx)
+            })
             .collect::<Vec<_>>();
 
         Scroller::new("comments-scroll", &self.scrollbar)
@@ -219,13 +397,15 @@ impl Render for CommentList {
 
 impl CommentList {
     /// One comment: the face and name of whoever wrote it, the moment of the song it was left
-    /// at, which plays the song from there, when it was written, and what it says.
+    /// at, which plays the song from there, what it says, when it was written, and the ways to
+    /// answer and like it. A reply is drawn smaller, under the comment it answers.
     fn row(
         &self,
         comment: &Comment,
-        index: usize,
-        count: usize,
-        pages: bool,
+        answered: Option<&Comment>,
+        (index, count): (usize, usize),
+        offers: Offers,
+        me: &Entity<Self>,
         cx: &App,
     ) -> AnyElement {
         let theme = *cx.theme();
@@ -243,15 +423,15 @@ impl CommentList {
                 text = comment.body.as_str()
             ),
         };
-        let written = age(comment.posted);
+        let key = comment.id.as_str();
         let author = div()
-            .id(("comment-author", index))
+            .id(SharedString::from(format!("comment-author-{key}")))
             .min_w_0()
             .truncate()
             .font_weight(FontWeight::MEDIUM)
             .text_color(theme.foreground)
             .child(name.clone())
-            .when(pages && !comment.author.id.is_empty(), |this| {
+            .when(offers.pages && !comment.author.id.is_empty(), |this| {
                 this.role(Role::Link)
                     .aria_label(name.clone())
                     .cursor_pointer()
@@ -263,24 +443,24 @@ impl CommentList {
             let time = clock(at);
             // reads as the time beside the name, set like the player's clock, and only shows
             // it is a button under the pointer
-            Button::new(("comment-at", index))
-                .ghost()
-                .small()
-                .tint(theme.muted_foreground)
-                .name(t!("comments-play-from", time = time.as_ref()))
-                .label(time)
-                .h_auto()
-                .px_1()
-                .py_0()
-                .text_size(theme.text(Text::Small))
-                .font_features(tabular())
-                .on_click(move |_, _, cx| {
-                    playback.update(cx, |playback, cx| playback.seek(at, cx));
-                })
+            inline(
+                Button::new(SharedString::from(format!("comment-at-{key}")))
+                    .name(t!("comments-play-from", time = time.as_ref()))
+                    .label(time)
+                    .on_click(move |_, _, cx| {
+                        playback.update(cx, |playback, cx| playback.seek(at, cx));
+                    }),
+                cx,
+            )
         });
+        let face = match answered {
+            Some(_) => theme.metrics.control_small * REPLY_FACE,
+            None => theme.metrics.control_small,
+        };
+        let body = said(comment, answered);
 
         div()
-            .id(SharedString::from(format!("comment-{}", comment.id)))
+            .id(SharedString::from(format!("comment-{key}")))
             .role(Role::ListItem)
             .aria_label(label)
             .aria_position_in_set(index + 1)
@@ -290,10 +470,12 @@ impl CommentList {
             .px_2()
             .py_2()
             .rounded(theme.radius)
-            .child(div().flex_none().pt_0p5().child(jam::adder_face(
-                &comment.author,
-                theme.metrics.control_small,
-            )))
+            .child(
+                div()
+                    .flex_none()
+                    .pt_0p5()
+                    .child(jam::adder_face(&comment.author, face)),
+            )
             .child(
                 div()
                     .flex()
@@ -315,20 +497,256 @@ impl CommentList {
                         div()
                             .text_size(theme.text(Text::Label))
                             .text_color(theme.foreground)
-                            .child(comment.body.clone()),
+                            .child(body),
                     )
-                    .when(!written.is_empty(), |this| {
-                        this.child(
-                            div()
-                                .pt_0p5()
-                                .text_size(theme.text(Text::Small))
-                                .text_color(theme.muted_foreground)
-                                .child(written),
-                        )
-                    }),
+                    .child(self.meta(comment, offers, me, cx)),
             )
             .glowed(theme.secondary_hover)
             .into_any_element()
+    }
+
+    /// Under a comment's text: when it was written and the way to answer it, and its likes at
+    /// the end, which a press likes where the provider lets the listener.
+    fn meta(
+        &self,
+        comment: &Comment,
+        offers: Offers,
+        me: &Entity<Self>,
+        cx: &App,
+    ) -> impl IntoElement {
+        let theme = *cx.theme();
+        let key = comment.id.as_str();
+        let written = age(comment.posted);
+        let reply = offers.replies.then(|| {
+            let answered = comment.clone();
+            let me = me.clone();
+            inline(
+                Button::new(SharedString::from(format!("comment-reply-{key}")))
+                    .label(t!("comments-reply"))
+                    .on_click(move |_, _, cx| {
+                        me.update(cx, |_, cx| cx.emit(ListEvent::Reply(answered.clone())));
+                    }),
+                cx,
+            )
+        });
+        let likes = comment.likes.unwrap_or(0);
+        let heart = match comment.liked {
+            true => "icons/heart-filled.svg",
+            false => "icons/heart.svg",
+        };
+        let shown = (likes > 0).then(|| short(likes));
+        let like = match offers.likes {
+            true => {
+                let id = comment.id.clone();
+                let name = match comment.liked {
+                    true => t!("comments-unlike"),
+                    false => t!("comments-like"),
+                };
+                Some(
+                    inline(
+                        Button::new(SharedString::from(format!("comment-like-{key}")))
+                            .icon(heart)
+                            .name(name)
+                            .when_some(shown, |this, shown| this.label(shown))
+                            .on_click(move |_, _, cx| {
+                                let thread = Sonora::global(cx).comments.clone();
+                                thread.update(cx, |thread, cx| thread.like(&id, cx));
+                            }),
+                        cx,
+                    )
+                    .when(comment.liked, |this| this.tint(theme.primary))
+                    .into_any_element(),
+                )
+            }
+            false => shown.map(|shown| {
+                div()
+                    .id(SharedString::from(format!("comment-likes-{key}")))
+                    .role(Role::Label)
+                    .aria_label(t!("comments-likes", count = likes))
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .px_1()
+                    .font_features(tabular())
+                    .child(
+                        svg()
+                            .path(icons::path(heart))
+                            .size(theme.text(Text::Small))
+                            .text_color(theme.muted_foreground),
+                    )
+                    .child(shown)
+                    .into_any_element()
+            }),
+        };
+
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .min_w_0()
+            .text_size(theme.text(Text::Small))
+            .text_color(theme.muted_foreground)
+            .when(!written.is_empty(), |this| this.child(written))
+            .children(reply)
+            .child(div().flex_1())
+            .children(like)
+    }
+
+    /// A comment's row with its replies under it: a line that shows or hides them, and the
+    /// replies themselves while they show.
+    fn threaded(
+        &self,
+        row: AnyElement,
+        comment: &Comment,
+        offers: Offers,
+        me: &Entity<Self>,
+        cx: &App,
+    ) -> AnyElement {
+        let thread = Sonora::global(cx).comments.read(cx);
+        let total = thread.reply_count(comment);
+        if total == 0 {
+            return row;
+        }
+        let open = thread.thread_open(&comment.id);
+        let reading = thread.thread_reading(&comment.id);
+        let more = thread.thread_has_more(comment);
+        let replies: Vec<Comment> = match open {
+            true => thread.replies(&comment.id).to_vec(),
+            false => Vec::new(),
+        };
+        let shown = replies.len();
+        let key = comment.id.as_str();
+        let toggled = comment.clone();
+        let toggle = inline(
+            Button::new(SharedString::from(format!("comment-thread-{key}")))
+                .label(match open {
+                    true => t!("comments-replies-hide"),
+                    false => t!("comments-replies", count = total),
+                })
+                .trailing(match open {
+                    true => "icons/chevron-up.svg",
+                    false => "icons/chevron-down.svg",
+                })
+                .expanded(open)
+                .on_click(move |_, _, cx| {
+                    let thread = Sonora::global(cx).comments.clone();
+                    thread.update(cx, |thread, cx| thread.toggle_thread(&toggled, cx));
+                }),
+            cx,
+        );
+        let further = (open && more && !reading).then(|| {
+            let id = comment.id.clone();
+            inline(
+                Button::new(SharedString::from(format!("comment-more-{key}")))
+                    .label(t!("comments-replies-more"))
+                    .on_click(move |_, _, cx| {
+                        let thread = Sonora::global(cx).comments.clone();
+                        thread.update(cx, |thread, cx| thread.more_replies(&id, cx));
+                    }),
+                cx,
+            )
+        });
+        let rows = replies
+            .iter()
+            .enumerate()
+            .map(|(index, reply)| self.row(reply, Some(comment), (index, shown), offers, me, cx))
+            .collect::<Vec<_>>();
+        let theme = *cx.theme();
+
+        // the replies and the line under them start where the text of their comment does
+        let under = div()
+            .flex()
+            .gap_3()
+            .px_2()
+            .child(div().flex_none().w(theme.metrics.control_small));
+        div()
+            .flex()
+            .flex_col()
+            .child(row)
+            .child(
+                under.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .when(!rows.is_empty(), |this| {
+                            this.child(
+                                div()
+                                    .id(SharedString::from(format!("comment-replies-{key}")))
+                                    .role(Role::List)
+                                    .aria_label(t!("comments-replies", count = total))
+                                    .flex()
+                                    .flex_col()
+                                    .children(rows),
+                            )
+                        })
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .pb_1()
+                                .text_size(theme.text(Text::Small))
+                                .text_color(theme.muted_foreground)
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .w(theme.metrics.control_small / 2.)
+                                        .h(RULE)
+                                        .bg(theme.border),
+                                )
+                                .child(toggle)
+                                .children(further)
+                                .when(reading, |this| this.child(t!("comments-loading-replies"))),
+                        ),
+                ),
+            )
+            .into_any_element()
+    }
+}
+
+/// What a comment says, without the name a reply opens with when that only names whoever wrote
+/// the comment it sits under.
+fn said(comment: &Comment, answered: Option<&Comment>) -> SharedString {
+    let body = comment.body.as_str();
+    let rest = answered
+        .and_then(|answered| answered.mention.as_deref())
+        .and_then(|mention| body.strip_prefix(mention))
+        .filter(|rest| rest.is_empty() || rest.starts_with([':', ' ', ',']))
+        .map(|rest| rest.trim_start_matches([':', ',']).trim_start())
+        .filter(|rest| !rest.is_empty());
+    SharedString::from(rest.unwrap_or(body).to_owned())
+}
+
+/// A button set as a word among the small muted text around it: no taller than that text, and
+/// filled only under the pointer.
+fn inline(button: Button, cx: &App) -> Button {
+    let theme = cx.theme();
+    button
+        .ghost()
+        .small()
+        .tint(theme.muted_foreground)
+        .h_auto()
+        .px_1()
+        .py_0()
+        .text_size(theme.text(Text::Small))
+        .font_features(tabular())
+}
+
+/// A count as comment lists put it: in full under a thousand, else shortened.
+fn short(count: u64) -> SharedString {
+    let tenths = |unit: u64| {
+        let scaled = count * 10 / unit;
+        match scaled.is_multiple_of(10) || scaled >= 100 {
+            true => (scaled / 10).to_string(),
+            false => format!("{}.{}", scaled / 10, scaled % 10),
+        }
+    };
+    match count {
+        0..1_000 => SharedString::from(count.to_string()),
+        1_000..1_000_000 => t!("comments-count-thousands", value = tenths(1_000)),
+        _ => t!("comments-count-millions", value = tenths(1_000_000)),
     }
 }
 

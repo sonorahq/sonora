@@ -135,6 +135,14 @@ impl MusicApi for YouTubeClient {
         crate::comments::comments(self.api.clone(), track_id.to_owned()).await
     }
 
+    async fn comment_replies(&self, track_id: &str, thread: &str) -> Result<Pages<Comment>> {
+        Ok(crate::comments::replies(
+            self.api.clone(),
+            track_id.to_owned(),
+            thread.to_owned(),
+        ))
+    }
+
     async fn profile(&self) -> Result<UserProfile> {
         Ok(wire::profile(self.api.profile().await?))
     }

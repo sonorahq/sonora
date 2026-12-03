@@ -165,7 +165,7 @@ pub(crate) fn comments(page: &Value) -> Vec<Comment> {
 }
 
 /// One comment on a track. One with nothing to read is left out.
-fn comment(value: &Value) -> Option<Comment> {
+pub(crate) fn comment(value: &Value) -> Option<Comment> {
     let body = text(value, "body")?.trim();
     if body.is_empty() {
         return None;
@@ -181,6 +181,8 @@ fn comment(value: &Value) -> Option<Comment> {
         body: body.to_owned(),
         at: value["timestamp"].as_u64().map(Duration::from_millis),
         posted: text(value, "created_at").and_then(calendar::seconds),
+        mention: text(user, "permalink").map(|permalink| format!("@{permalink}")),
+        ..Comment::default()
     })
 }
 

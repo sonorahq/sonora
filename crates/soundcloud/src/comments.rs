@@ -1,0 +1,207 @@
+//! A track's comments: read a page at a time with their replies threaded under them, their likes
+//! counted through SoundCloud's GraphQL service, and liked or written the way the web player does.
+//!
+//! api-v2 keeps no link from a reply to the comment it answers. Its threaded listing puts a reply
+//! right after that comment at the same moment of the track, and the web player threads them by
+//! that, which is what this does too, keeping to replies that name someone.
+
+use std::time::Duration;
+
+use anyhow::{Context as _, Result, bail};
+use music::{Comment, Page, Pages};
+use reqwest::Method;
+use serde_json::{Value, json};
+
+use crate::client::{PAGE, PAGES, SoundCloudClient, next_href};
+use crate::wire;
+
+/// Where the web player asks GraphQL, which keeps the likes of comments.
+const GRAPH: &str = "https://graph.soundcloud.com/graphql";
+/// What GraphQL calls a reaction and a like among them.
+const REACTION: &str = "sc:interactiontype:reaction";
+const LIKE: &str = "sc:interactiontypevalue:like";
+/// How many comments one GraphQL question counts the likes of.
+const COUNTED: usize = 50;
+/// How many pages wait ahead of their reader.
+const AHEAD: usize = 2;
+
+const COUNT_LIKES: &str = "query UserInteractions($parentUrn: String!, $interactionTypeUrn: String!, $targetUrns: [String!]!) {
+  user: userInteractions(parentUrn: $parentUrn, interactionTypeUrn: $interactionTypeUrn, targetUrns: $targetUrns) {
+    interactionCounts { count interactionTypeValueUrn }
+    targetUrn
+    userInteraction
+  }
+}";
+const UPSERT: &str = "mutation UpsertInteraction($input: InteractionInput!) {
+  upsertInteraction(input: $input) { targetUrn }
+}";
+const REMOVE: &str = "mutation RemoveInteraction($input: InteractionInput!) {
+  removeInteraction(input: $input)
+}";
+
+/// The thread the last comment read belongs to: its moment and the id of the comment that
+/// opened it.
+type Opened = Option<(Duration, String)>;
+
+impl SoundCloudClient {
+    /// The comments on `track`, newest first, a reply after the comment it answers.
+    pub(crate) fn comment_pages(&self, track: &str) -> Pages<Comment> {
+        let (sink, pages) = tokio::sync::mpsc::channel(AHEAD);
+        let client = self.clone();
+        let track = track.to_owned();
+        tokio::spawn(async move {
+            let path = format!("tracks/{track}/comments");
+            let query = [
+                ("threaded", "1"),
+                ("filter_replies", "0"),
+                ("sort", "newest"),
+                ("limit", PAGE),
+                ("linked_partitioning", "1"),
+            ];
+            let mut answer = client.get(&path, &query).await;
+            let mut opened: Opened = None;
+            for _ in 0..PAGES {
+                let page = match answer {
+                    Ok(page) => page,
+                    Err(error) => {
+                        sink.send(Err(error)).await.ok();
+                        return;
+                    }
+                };
+                let next = next_href(&page);
+                let mut items = wire::comments(&page);
+                thread(&mut items, &mut opened);
+                if let Err(error) = client.count_likes(&track, &mut items).await {
+                    log::warn!("soundcloud: cannot count the likes of comments: {error:#}");
+                }
+                let sent = sink.send(Ok(Page { total: None, items })).await;
+                let Some(next) = next.filter(|_| sent.is_ok()) else {
+                    return;
+                };
+                answer = client.get(&next, &[]).await;
+            }
+        });
+        pages
+    }
+
+    /// Likes a comment on `track`, or takes the like back.
+    pub(crate) async fn like_comment(&self, track: &str, comment: &str, liked: bool) -> Result<()> {
+        let input = json!({
+            "parentUrn": format!("soundcloud:tracks:{track}"),
+            "interactionTypeUrn": REACTION,
+            "interactionTypeValueUrn": LIKE,
+            "targetUrn": format!("soundcloud:comments:{comment}"),
+        });
+        let (name, query) = match liked {
+            true => ("UpsertInteraction", UPSERT),
+            false => ("RemoveInteraction", REMOVE),
+        };
+        self.graph(name, query, json!({ "input": input })).await?;
+        Ok(())
+    }
+
+    /// Leaves `body` on `track` at `at`, or as a reply to `reply_to`, which takes its moment and
+    /// starts by naming whoever wrote it, as a reply on the web player does.
+    pub(crate) async fn write_comment(
+        &self,
+        track: &str,
+        body: &str,
+        at: Duration,
+        reply_to: Option<&Comment>,
+    ) -> Result<Comment> {
+        let body = body.trim();
+        if body.is_empty() {
+            bail!("a comment needs something to say");
+        }
+        let (body, at) = match reply_to {
+            Some(parent) => {
+                let body = match parent.mention.as_deref() {
+                    Some(mention) if !body.starts_with(mention) => format!("{mention} {body}"),
+                    _ => body.to_owned(),
+                };
+                (body, parent.at.unwrap_or(at))
+            }
+            None => (body.to_owned(), at),
+        };
+        let millis = u64::try_from(at.as_millis()).unwrap_or(u64::MAX);
+        let written = self
+            .send(
+                Method::POST,
+                &format!("tracks/{track}/comments"),
+                &[],
+                Some(&json!({ "comment": { "body": body, "timestamp": millis } })),
+            )
+            .await
+            .context("cannot leave the comment")?;
+        let mut comment =
+            wire::comment(&written).context("soundcloud answered without the comment")?;
+        comment.parent =
+            reply_to.map(|parent| parent.parent.clone().unwrap_or_else(|| parent.id.clone()));
+        Ok(comment)
+    }
+
+    /// Fills in how many listeners liked each comment and whether the listener did.
+    async fn count_likes(&self, track: &str, comments: &mut [Comment]) -> Result<()> {
+        for chunk in comments.chunks_mut(COUNTED) {
+            let targets: Vec<String> = chunk
+                .iter()
+                .map(|comment| format!("soundcloud:comments:{}", comment.id))
+                .collect();
+            let variables = json!({
+                "parentUrn": format!("soundcloud:tracks:{track}"),
+                "interactionTypeUrn": REACTION,
+                "targetUrns": targets,
+            });
+            let answer = self
+                .graph("UserInteractions", COUNT_LIKES, variables)
+                .await?;
+            let counted = answer["user"].as_array().cloned().unwrap_or_default();
+            for comment in chunk.iter_mut() {
+                let target = format!("soundcloud:comments:{}", comment.id);
+                let Some(row) = counted.iter().find(|row| row["targetUrn"] == target) else {
+                    continue;
+                };
+                let likes = row["interactionCounts"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|count| count["interactionTypeValueUrn"] == LIKE)
+                    .and_then(|count| count["count"].as_u64())
+                    .unwrap_or(0);
+                comment.likes = Some(likes);
+                comment.liked = row["userInteraction"] == LIKE;
+            }
+        }
+        Ok(())
+    }
+
+    /// Asks the GraphQL service `query`, and answers its `data`, or the error it gave.
+    async fn graph(&self, name: &str, query: &str, variables: Value) -> Result<Value> {
+        let body = json!({ "operationName": name, "query": query, "variables": variables });
+        let answer = self.send(Method::POST, GRAPH, &[], Some(&body)).await?;
+        if let Some(error) = answer["errors"]
+            .as_array()
+            .and_then(|errors| errors.first())
+        {
+            let message = error["message"].as_str().unwrap_or("an unnamed error");
+            bail!("soundcloud's graphql refused {name}: {message}");
+        }
+        Ok(answer["data"].clone())
+    }
+}
+
+/// Threads a page the way the web player does: a comment at the moment of the one before it that
+/// names someone answers the comment that opened that moment's thread. `opened` carries the
+/// thread over from the page before.
+fn thread(comments: &mut [Comment], opened: &mut Opened) {
+    for comment in comments.iter_mut() {
+        let reply = comment.body.starts_with('@');
+        match (comment.at, opened.as_ref()) {
+            (Some(at), Some((moment, first))) if reply && at == *moment => {
+                comment.parent = Some(first.clone());
+            }
+            (Some(at), _) => *opened = Some((at, comment.id.clone())),
+            (None, _) => *opened = None,
+        }
+    }
+}

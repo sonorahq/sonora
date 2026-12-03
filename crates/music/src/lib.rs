@@ -220,10 +220,40 @@ pub trait MusicApi: Send + Sync {
         anyhow::bail!("user profiles are not supported")
     }
 
-    /// The comments on a track, newest first, a page at a time. Only a provider whose
+    /// The comments on a track a page at a time, in the order the provider ranks them, a reply
+    /// after the comment it answers where replies are listed among them. Only a provider whose
     /// capabilities list `comments` answers.
     async fn comments(&self, _track_id: &str) -> Result<Pages<Comment>> {
         anyhow::bail!("comments are not supported")
+    }
+
+    /// The replies to a comment a page at a time, oldest first. `thread` is the comment's own.
+    async fn comment_replies(&self, _track_id: &str, _thread: &str) -> Result<Pages<Comment>> {
+        anyhow::bail!("comment replies are not supported")
+    }
+
+    /// Likes a comment on a track, or takes the like back. Only a provider whose capabilities
+    /// list `comment_likes` answers.
+    async fn set_comment_liked(
+        &self,
+        _track_id: &str,
+        _comment_id: &str,
+        _liked: bool,
+    ) -> Result<()> {
+        anyhow::bail!("liking comments is not supported")
+    }
+
+    /// Leaves `body` on a track at `at`, or as a reply to `reply_to` at its moment, and answers
+    /// the comment as the track now lists it. Only a provider whose capabilities list
+    /// `comment_writing` answers.
+    async fn post_comment(
+        &self,
+        _track_id: &str,
+        _body: &str,
+        _at: Duration,
+        _reply_to: Option<&Comment>,
+    ) -> Result<Comment> {
+        anyhow::bail!("writing comments is not supported")
     }
 
     async fn artist(&self, artist_id: &str) -> Result<Artist>;
@@ -1297,6 +1327,10 @@ pub struct Capabilities {
     /// Listeners leave comments on tracks, some at a moment of the track, read through
     /// `MusicApi::comments`.
     pub comments: bool,
+    /// The listener can like a comment through `MusicApi::set_comment_liked`.
+    pub comment_likes: bool,
+    /// The listener can leave a comment, or reply to one, through `MusicApi::post_comment`.
+    pub comment_writing: bool,
     /// Every account has a page of its own, read through `MusicApi::user`, so the listener's
     /// own account can be opened like anyone else's.
     pub profiles: bool,
@@ -1330,6 +1364,8 @@ impl Capabilities {
         playlist_visibility: true,
         server_shares: false,
         comments: false,
+        comment_likes: false,
+        comment_writing: false,
         profiles: false,
     };
 
@@ -1357,6 +1393,8 @@ impl Capabilities {
         playlist_visibility: false,
         server_shares: false,
         comments: false,
+        comment_likes: false,
+        comment_writing: false,
         profiles: false,
     };
 }
