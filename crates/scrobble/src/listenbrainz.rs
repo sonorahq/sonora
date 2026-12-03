@@ -5,6 +5,7 @@ use async_trait::async_trait;
 use reqwest::header::AUTHORIZATION;
 use serde::{Deserialize, Serialize};
 
+use super::musicbrainz::{self, Identity};
 use super::{Account, Link, Play, Rejected, Secret, Service, host, root};
 
 /// The public instance, used whenever the account names no `server` of its own.
@@ -79,12 +80,26 @@ impl Service for ListenBrainz {
     }
 
     async fn now_playing(&self, account: &Account, play: &Play, _: Duration) -> Result<()> {
-        submit(account, "playing_now", &[listen(play, false)]).await
+        let identity = musicbrainz::identify(play).await;
+        submit(
+            account,
+            "playing_now",
+            &[listen(play, false, identity.as_ref())],
+        )
+        .await
     }
 
     async fn scrobble(&self, account: &Account, plays: &[Play]) -> Result<()> {
         for batch in plays.chunks(BATCH) {
-            let listens: Vec<Listen<'_>> = batch.iter().map(|play| listen(play, true)).collect();
+            let mut identities = Vec::with_capacity(batch.len());
+            for play in batch {
+                identities.push(musicbrainz::identify(play).await);
+            }
+            let listens: Vec<Listen<'_>> = batch
+                .iter()
+                .zip(&identities)
+                .map(|(play, identity)| listen(play, true, identity.as_ref()))
+                .collect();
             // `single` carries exactly one listen, and several go as an `import`
             let kind = match listens.len() {
                 1 => "single",
@@ -140,7 +155,8 @@ async fn submit(account: &Account, kind: &str, payload: &[Listen<'_>]) -> Result
 }
 
 /// Builds one listen. `timed` is false for the now-playing report, which carries no start time.
-fn listen(play: &Play, timed: bool) -> Listen<'_> {
+/// `identity` adds the MusicBrainz ids, so the server need not match the listen by its text.
+fn listen<'a>(play: &'a Play, timed: bool, identity: Option<&'a Identity>) -> Listen<'a> {
     Listen {
         listened_at: timed.then(|| play.timestamp()),
         track_metadata: Metadata {
@@ -154,6 +170,15 @@ fn listen(play: &Play, timed: bool) -> Listen<'_> {
                 media_player_version: VERSION,
                 submission_client: CLIENT,
                 submission_client_version: VERSION,
+                isrc: identity
+                    .and_then(|found| found.isrc.as_deref())
+                    .or_else(|| play.isrc.as_deref().filter(|isrc| !isrc.is_empty())),
+                recording_mbid: identity.map(|found| found.recording.as_str()),
+                release_mbid: identity.and_then(|found| found.release.as_deref()),
+                artist_mbids: identity
+                    .and_then(|found| found.artist.as_deref())
+                    .into_iter()
+                    .collect(),
             },
         },
     }
@@ -185,15 +210,23 @@ struct Metadata<'a> {
     track_name: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     release_name: Option<&'a str>,
-    additional_info: Extra,
+    additional_info: Extra<'a>,
 }
 
 #[derive(Serialize)]
-struct Extra {
+struct Extra<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     duration_ms: Option<u64>,
     media_player: &'static str,
     media_player_version: &'static str,
     submission_client: &'static str,
     submission_client_version: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    isrc: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recording_mbid: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    release_mbid: Option<&'a str>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    artist_mbids: Vec<&'a str>,
 }
