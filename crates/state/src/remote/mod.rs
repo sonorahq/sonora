@@ -9,6 +9,7 @@ use gpui::{App, AppContext as _, Context, Entity, Global, Task};
 use music::{Track, TrackId};
 use tokio::sync::mpsc;
 
+use crate::playback::PlaybackEvent;
 use crate::{Cover, Io, Playback, PlaybackState, Queue, Repeat, Sonora, join};
 
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
@@ -98,6 +99,8 @@ pub struct Remote {
     /// with every song it plays, under the same id.
     named: Option<(String, String, String)>,
     reported: Option<PlaybackState>,
+    /// The position last handed to the widget. macOS runs its own clock from it, so it is not
+    /// moved by the ticks that are not sent there.
     at: Duration,
     /// When `at` was published, so the next position can be checked against steady playback.
     stamp: Instant,
@@ -128,6 +131,15 @@ impl Remote {
 
         cx.observe(&playback, |this, _, cx| this.publish(cx))
             .detach();
+        // A playing seek parks the clock until its audio arrives, while the widget runs on from
+        // the target, so the position is handed over again once the seek lands.
+        cx.subscribe(&playback, |this, _, event, cx| {
+            if let PlaybackEvent::Seeked = event {
+                this.reported = None;
+                this.publish(cx);
+            }
+        })
+        .detach();
         // the media controls show the position as it moves
         let ticks = playback.read(cx).ticks().clone();
         cx.observe(&ticks, |this, _, cx| this.publish(cx)).detach();
@@ -256,13 +268,13 @@ impl Remote {
         let jumped = !moved && at.abs_diff(expected) > SEEK_SLACK;
         let steady = !moved && !jumped && self.reported.as_ref() == Some(&state);
         self.reported = Some(state.clone());
-        self.at = at;
-        self.stamp = Instant::now();
 
-        // macos runs the clock
+        // macos runs the clock from what it was last told
         if cfg!(target_os = "macos") && steady {
             return;
         }
+        self.at = at;
+        self.stamp = Instant::now();
         self.controls.set_playback(&state, at);
         if jumped {
             self.controls.seeked(at);
