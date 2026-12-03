@@ -9148,10 +9148,12 @@ dependencies = [
  "dirs 7.0.0",
  "libc",
  "log",
+ "net",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "objc2-web-kit",
+ "percent-encoding",
  "webview2-com",
  "windows 0.62.2",
 ]

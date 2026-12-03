@@ -20,7 +20,7 @@ use std::time::Duration;
 use anyhow::{Context as _, Result, bail};
 
 use crate::native::{Fetch, HEIGHT, MIN_HEIGHT, MIN_WIDTH, Reading, WIDTH, host};
-use crate::{Cookie, Target};
+use crate::{Cookie, Proxy, Target};
 
 /// The sonames to try, newest first. 4.1 and 4.0 differ only in the libsoup they carry, and every
 /// symbol used here is spelled the same in both.
@@ -43,6 +43,11 @@ const RUNAWAY_DMABUF: (c_uint, c_uint) = (2, 54);
 const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:134.0) Gecko/20100101 Firefox/134.0";
 
 const GTK_WINDOW_TOPLEVEL: c_int = 0;
+/// `WEBKIT_NETWORK_PROXY_MODE_CUSTOM`: the proxy handed over, for every page.
+const PROXY_CUSTOM: c_int = 2;
+/// What a window reaches directly whatever the proxy. WebKitGTK sends even this machine through
+/// a proxy it is handed, where Chromium and WebKit on macOS leave it alone by themselves.
+const LOOPBACK: [&CStr; 3] = [c"localhost", c"127.0.0.1", c"::1"];
 const GTK_WIN_POS_CENTER: c_int = 1;
 const GTK_WIN_POS_CENTER_ON_PARENT: c_int = 4;
 const G_SOURCE_REMOVE: Bool = 0;
@@ -140,6 +145,9 @@ symbols! {
     g_list_free_full: unsafe extern "C" fn(*mut Node, Notify),
     g_error_free: unsafe extern "C" fn(*mut Fault),
     webkit_web_context_new_ephemeral: unsafe extern "C" fn() -> Ptr,
+    webkit_web_context_set_network_proxy_settings: unsafe extern "C" fn(Ptr, c_int, Ptr),
+    webkit_network_proxy_settings_new: unsafe extern "C" fn(*const c_char, *const *const c_char) -> Ptr,
+    webkit_network_proxy_settings_free: unsafe extern "C" fn(Ptr),
     webkit_web_context_get_cookie_manager: unsafe extern "C" fn(Ptr) -> Ptr,
     webkit_web_view_new_with_context: unsafe extern "C" fn(Ptr) -> Ptr,
     webkit_web_view_new_with_related_view: unsafe extern "C" fn(Ptr) -> Ptr,
@@ -184,6 +192,8 @@ struct Shared {
 /// One sign-in window, as both threads hold it.
 struct Session {
     target: Target,
+    /// The proxy every page goes through, as GLib reads one, credentials included.
+    proxy: Option<CString>,
     state: Mutex<Shared>,
 }
 
@@ -268,10 +278,15 @@ impl Window {
     /// building the window itself takes half a second the first time, and waiting that out would
     /// freeze the click that asked for it. A window that then fails to build reports itself
     /// `closed`, which the caller already reads as a cancelled sign-in.
-    pub(crate) fn open(target: &Target) -> Result<Self> {
+    pub(crate) fn open(target: &Target, proxy: Option<&Proxy>) -> Result<Self> {
         let api = api().context("webkit2gtk is not installed")?;
+        let proxy = proxy
+            .map(|proxy| CString::new(proxy.uri(true)))
+            .transpose()
+            .context("the proxy is not text")?;
         let session = Arc::new(Session {
             target: target.clone(),
+            proxy,
             state: Mutex::new(Shared {
                 uri: None,
                 closed: false,
@@ -416,6 +431,22 @@ impl Live {
         let context = unsafe { (api.webkit_web_context_new_ephemeral)() };
         if context.is_null() {
             bail!("cannot open a throwaway web session");
+        }
+        if let Some(proxy) = &session.proxy {
+            let mut ignored: Vec<*const c_char> =
+                LOOPBACK.iter().map(|host| host.as_ptr()).collect();
+            ignored.push(ptr::null());
+            let settings = unsafe {
+                (api.webkit_network_proxy_settings_new)(proxy.as_ptr(), ignored.as_ptr())
+            };
+            unsafe {
+                (api.webkit_web_context_set_network_proxy_settings)(
+                    context,
+                    PROXY_CUSTOM,
+                    settings,
+                );
+                (api.webkit_network_proxy_settings_free)(settings);
+            }
         }
         let view = unsafe { (api.webkit_web_view_new_with_context)(context) };
         let window = unsafe { (api.gtk_window_new)(GTK_WINDOW_TOPLEVEL) };
