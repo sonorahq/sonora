@@ -14,8 +14,8 @@ use input::{CHECKLIST_CONTEXT, SEARCH_CONTEXT};
 use music::SignInPrompt;
 use router::{Destination, SettingsPage, SettingsTab, navigate};
 use state::{
-    AppSettings, Contributors, Drm, Equalizer, Io, Outputs, Playback, Scan, Scrobbling, Session,
-    SessionState, Sleep, Soloist, Sonora, Updates,
+    AppSettings, Contributors, Drm, Equalizer, Io, Network, Outputs, Playback, Scan, Scrobbling,
+    Session, SessionState, Sleep, Soloist, Sonora, Updates,
 };
 use ui::{
     Activate, ActiveTheme as _, Card, Cascade, Deck, Dismiss, Dropdown, Input, Lazy, Popovers,
@@ -151,6 +151,10 @@ enum Slot {
     SessionsButton,
     SessionsOfficial,
     SessionsServer,
+    /// The proxy every connection goes through, with the button that saves it.
+    Proxy,
+    /// What the proxy leaves alone, with the button that saves it.
+    NoProxy,
     /// The Discord status drawn as Discord shows it, changed by clicking its parts.
     Discord,
     /// The status's choices the card cannot show, as chips under it.
@@ -319,6 +323,10 @@ pub struct SettingsView {
     sessions_server: Entity<Input>,
     /// The address of the listener's own cover server for the Discord status.
     cover_server: Entity<Input>,
+    /// The address of the proxy every connection goes through.
+    proxy: Entity<Input>,
+    /// What the proxy leaves alone, as `NO_PROXY` is written.
+    no_proxy: Entity<Input>,
     /// The service whose link dialog is open, by slug.
     scrobble_prompt: Option<&'static str>,
     /// The provider whose sign-in choice is up, by slug and name.
@@ -505,6 +513,25 @@ impl SettingsView {
         // what is typed is kept only once the Save button is pressed, so no cover goes to a
         // half-typed address
         cx.observe(&cover_server, |_, _, cx| cx.notify()).detach();
+        // the field wears a red border from an address that could not be read until one is saved
+        let network = Network::global(cx);
+        let proxy = cx.new(|cx| Input::new("settings-proxy-hint", cx).compact());
+        let typed = settings.read(cx).proxy().to_owned();
+        let refused = network.read(cx).proxy_refused();
+        proxy.update(cx, |input, cx| {
+            input.set_text(typed, cx);
+            input.set_invalid(refused, cx);
+        });
+        let no_proxy = cx.new(|cx| Input::new("settings-no-proxy-hint", cx).compact());
+        let list = settings.read(cx).no_proxy().to_owned();
+        no_proxy.update(cx, |input, cx| input.set_text(list, cx));
+        cx.observe(&network, |this: &mut Self, network, cx| {
+            let refused = network.read(cx).proxy_refused();
+            this.proxy
+                .update(cx, |input, cx| input.set_invalid(refused, cx));
+            cx.notify();
+        })
+        .detach();
 
         let popovers = Popovers::default();
         let output_picker = cx.new(|cx| OutputPicker::new(outputs.clone(), popovers.clone(), cx));
@@ -569,6 +596,8 @@ impl SettingsView {
             connect_name,
             sessions_server,
             cover_server,
+            proxy,
+            no_proxy,
             scrobble_prompt: None,
             languages,
             typefaces,
@@ -1298,6 +1327,8 @@ impl SettingsView {
             Slot::SessionsButton => (t!("settings-sessions-button"), SharedString::default()),
             Slot::SessionsOfficial => (t!("settings-sessions-official"), SharedString::default()),
             Slot::SessionsServer => (t!("common-server-address"), SharedString::default()),
+            Slot::Proxy => (t!("settings-proxy"), t!("settings-proxy-detail")),
+            Slot::NoProxy => (t!("settings-no-proxy"), t!("settings-no-proxy-detail")),
             Slot::Discord => (
                 t!("settings-discord"),
                 [
@@ -1445,6 +1476,8 @@ impl SettingsView {
             Slot::SessionsButton => self.sessions_button_row(cx),
             Slot::SessionsOfficial => self.sessions_official_row(cx),
             Slot::SessionsServer => self.sessions_server_row(cx),
+            Slot::Proxy => self.proxy_row(cx),
+            Slot::NoProxy => self.no_proxy_row(cx),
             Slot::Discord => self.discord_card(window, cx),
             Slot::DiscordOptions => self.discord_options(cx),
             Slot::DiscordCoverOfficial => self.discord_cover_official_row(cx),
