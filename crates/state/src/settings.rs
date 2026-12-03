@@ -335,6 +335,10 @@ fn system_font() -> String {
 
 /// How long a save waits after the last change, so a slider drag lands as one write.
 const SAVE_DELAY: Duration = Duration::from_millis(300);
+/// The `app_state` row of the runtime state.
+const RUNTIME: &str = "runtime";
+/// The `app_state` row of the resumed track's position, newer than the runtime state's own.
+const RESUME_POSITION: &str = "resume_position";
 const SAVE_RETRY_DELAY: Duration = Duration::from_secs(1);
 const SAVE_RETRIES: usize = 3;
 /// How long the watcher waits for files to go quiet before reading them.
@@ -985,13 +989,41 @@ impl Default for StateValues {
 /// Every call goes through one kept connection, because playback saves every few seconds and
 /// opening the database again parses its whole schema each time. A save is staged on the UI
 /// thread and written by [`StateStore::write_staged`] from any thread, and only the newest staged
-/// value is ever written.
+/// value is ever written. Playback moves the resumed track's position every few seconds, which
+/// goes to a `resume_position` row of its own rather than through the whole blob again; a
+/// write of the blob carries the position and drops that row.
 struct StateStore {
     database: Database,
     /// Held for the whole of a write, so two writers never interleave.
     connection: Mutex<Option<rusqlite::Connection>>,
-    /// The newest encoded state that no writer has taken yet.
-    staged: Mutex<Option<String>>,
+    /// What no writer has taken yet.
+    staged: Mutex<Staged>,
+}
+
+/// The state waiting to be written: the encoded runtime state, and the position the resumed
+/// track has moved to since it was encoded.
+#[derive(Default)]
+struct Staged {
+    runtime: Option<String>,
+    position: Option<f32>,
+}
+
+impl Staged {
+    fn is_empty(&self) -> bool {
+        self.runtime.is_none() && self.position.is_none()
+    }
+
+    /// Puts back what a failed write took, under anything newer staged meanwhile. A newer
+    /// runtime state carries a newer position too.
+    fn restore(&mut self, failed: Staged) {
+        if self.runtime.is_some() {
+            return;
+        }
+        self.runtime = failed.runtime;
+        if self.position.is_none() {
+            self.position = failed.position;
+        }
+    }
 }
 
 impl StateStore {
@@ -999,7 +1031,7 @@ impl StateStore {
         Self {
             database,
             connection: Mutex::new(None),
-            staged: Mutex::new(None),
+            staged: Mutex::new(Staged::default()),
         }
     }
 
@@ -1018,48 +1050,67 @@ impl StateStore {
         done
     }
 
+    /// The runtime state, with the resumed track at the position saved after it. A database
+    /// from before the position had a row of its own has the position in the blob alone.
     fn load(&self) -> Result<Option<StateValues>> {
-        let encoded: Option<String> = self.with(|connection| {
-            connection
-                .query_row(
-                    "SELECT value FROM app_state WHERE key = 'runtime'",
-                    [],
-                    |row| row.get(0),
-                )
-                .optional()
-                .context("cannot read app state")
+        let (encoded, position): (Option<String>, Option<String>) = self.with(|connection| {
+            let value = |key: &str| {
+                connection
+                    .query_row(
+                        "SELECT value FROM app_state WHERE key = ?",
+                        params![key],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .context("cannot read app state")
+            };
+            Ok((value(RUNTIME)?, value(RESUME_POSITION)?))
         })?;
-        encoded
-            .map(|encoded| serde_json::from_str(&encoded).context("cannot decode app state"))
-            .transpose()
+        let Some(encoded) = encoded else {
+            return Ok(None);
+        };
+        let mut state: StateValues =
+            serde_json::from_str(&encoded).context("cannot decode app state")?;
+        if let (Some(resume), Some(position)) = (
+            state.resume.as_mut(),
+            position.and_then(|position| position.parse().ok()),
+        ) {
+            resume.position = position;
+        }
+        Ok(Some(state))
     }
 
-    /// Encodes `state` as the next value to write, replacing one no writer has taken yet.
+    /// Encodes `state` as the next value to write, replacing one no writer has taken yet. It
+    /// carries the position, so a position staged before it is dropped.
     fn stage(&self, state: &StateValues) -> Result<()> {
         let encoded = serde_json::to_string(state).context("cannot encode app state")?;
-        *lock(&self.staged) = Some(encoded);
+        *lock(&self.staged) = Staged {
+            runtime: Some(encoded),
+            position: None,
+        };
         Ok(())
     }
 
-    /// Writes the staged value, if any is left. It blocks on disk, and on a write already under
-    /// way, so the UI thread calls it only on quit. The value is taken while the connection is
-    /// held, so an older value can never land after a newer one. A failed write keeps its value
-    /// staged unless a newer one arrived meanwhile.
+    /// Stages where the resumed track has moved to, without encoding the rest of the state.
+    fn stage_position(&self, position: f32) {
+        lock(&self.staged).position = Some(position);
+    }
+
+    /// Writes what is staged, if anything is left. It blocks on disk, and on a write already
+    /// under way, so the UI thread calls it only on quit. What is staged is taken while the
+    /// connection is held, so an older value can never land after a newer one. A failed write
+    /// keeps its values staged unless newer ones arrived meanwhile.
     fn write_staged(&self) -> Result<()> {
         self.with(|connection| {
-            let Some(encoded) = lock(&self.staged).take() else {
+            let staged = std::mem::take(&mut *lock(&self.staged));
+            if staged.is_empty() {
                 return Ok(());
-            };
-            let written = connection.execute(
-                "INSERT INTO app_state (key, value) VALUES ('runtime', ?)
-                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                params![encoded],
-            );
-            if written.is_err() {
-                lock(&self.staged).get_or_insert(encoded);
             }
-            written.context("cannot save app state")?;
-            Ok(())
+            let written = write_state(connection, &staged);
+            if written.is_err() {
+                lock(&self.staged).restore(staged);
+            }
+            written.context("cannot save app state")
         })
     }
 
@@ -1132,6 +1183,8 @@ pub struct AppSettings {
     store: Arc<StateStore>,
     save: Option<Task<()>>,
     save_state: Option<Task<()>>,
+    /// The debounced write of the resumed track's position alone.
+    save_position: Option<Task<()>>,
     /// Set from a runtime state change until the debounce stages it for writing.
     state_changed: bool,
     watch: Option<Subscription>,
@@ -1221,6 +1274,7 @@ impl AppSettings {
             store: Arc::new(store),
             save: None,
             save_state: None,
+            save_position: None,
             state_changed: false,
             watch: None,
             writable,
@@ -2290,12 +2344,14 @@ impl AppSettings {
         self.state.tables.get(table).cloned().unwrap_or_default()
     }
 
+    /// Saves quietly: a column drag calls this on every move, and the table already shows the
+    /// layout it hands in, while waking every settings observer would rebuild far more.
     pub fn set_table(&mut self, table: &str, layout: Layout, cx: &mut Context<Self>) {
         if self.state.tables.get(table) == Some(&layout) {
             return;
         }
         self.state.tables.insert(table.to_owned(), layout);
-        self.schedule_state_save(cx);
+        self.save_state_quietly(cx);
     }
 
     pub fn view_or(&self, table: &str, fallback: Mode) -> Mode {
@@ -2370,7 +2426,8 @@ impl AppSettings {
         self.save_state_quietly(cx);
     }
 
-    /// Saves quietly, since playback calls this on every position tick.
+    /// Saves quietly, since playback calls this every few seconds while it plays. Only the
+    /// position is written, not the whole state with the queue it carries.
     pub fn set_resume_position(&mut self, position: f32, cx: &mut Context<Self>) {
         let Some(resume) = self.state.resume.as_mut() else {
             return;
@@ -2379,7 +2436,20 @@ impl AppSettings {
             return;
         }
         resume.position = position;
-        self.save_state_quietly(cx);
+        self.store.stage_position(position);
+        self.save_position = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SAVE_DELAY).await;
+            let Ok(store) = this.update(cx, |this, _| this.store.clone()) else {
+                return;
+            };
+            let written = cx
+                .background_executor()
+                .spawn(async move { store.write_staged() })
+                .await;
+            if let Err(error) = written {
+                log::error!("settings: cannot save the resume position: {error:#}");
+            }
+        }));
     }
 
     /// Pins at `gap`, a slot counted among the pins of the providers in `slugs`. An existing pin
@@ -2405,16 +2475,28 @@ impl AppSettings {
         self.schedule_state_save(cx);
     }
 
+    /// Saves quietly: a drag of the edge calls this on every move, and the sidebar holds its
+    /// own width and fold while it runs, reading these only when it is built.
     pub fn set_sidebar(&mut self, width: f32, open: bool, rail: bool, cx: &mut Context<Self>) {
+        if self.state.sidebar_width == width
+            && self.state.sidebar_open == open
+            && self.state.sidebar_rail == rail
+        {
+            return;
+        }
         self.state.sidebar_width = width;
         self.state.sidebar_open = open;
         self.state.sidebar_rail = rail;
-        self.schedule_state_save(cx);
+        self.save_state_quietly(cx);
     }
 
+    /// Saves quietly, for the same reason as `set_sidebar`.
     pub fn set_sidebar_right_width(&mut self, width: f32, cx: &mut Context<Self>) {
+        if self.state.sidebar_right_width == width {
+            return;
+        }
         self.state.sidebar_right_width = width;
-        self.schedule_state_save(cx);
+        self.save_state_quietly(cx);
     }
 
     pub fn set_sidebar_right_open(&mut self, open: bool, cx: &mut Context<Self>) {
@@ -2954,6 +3036,7 @@ impl AppSettings {
     pub fn save_state_on_quit(&mut self, cx: &mut Context<Self>) {
         cx.on_app_quit(|this, _| {
             this.save_state = None;
+            this.save_position = None;
             if this.state_changed {
                 this.stage_state();
             }
@@ -3064,7 +3147,6 @@ impl AppSettings {
         }
 
         let (sender, mut changes) = tokio::sync::mpsc::unbounded_channel();
-        let trigger = sender.clone();
         let watcher = RecommendedWatcher::new(
             move |result: notify::Result<Event>| match result {
                 Ok(event) => {
@@ -3153,7 +3235,7 @@ impl AppSettings {
                 }
             }
         }));
-        trigger.send(FileChanges::ALL).ok();
+        // `load` read both a moment ago, so there is nothing to read again until they change
     }
 
     /// Reloads changed sources together so a theme and its selection appear at once.
@@ -3511,6 +3593,31 @@ fn write_settings(path: &Path, bytes: &[u8]) -> Result<()> {
         log::debug!("settings: cannot sync {}: {error}", parent.display());
     }
     Ok(())
+}
+
+/// Writes the staged runtime state and position in one transaction. The runtime state carries
+/// the position it was encoded with, so it drops the position's own row, and a position staged
+/// after it goes over it.
+fn write_state(connection: &rusqlite::Connection, staged: &Staged) -> rusqlite::Result<()> {
+    let transaction = connection.unchecked_transaction()?;
+    let put = |key: &str, value: &str| {
+        transaction.execute(
+            "INSERT INTO app_state (key, value) VALUES (?, ?)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        )
+    };
+    if let Some(runtime) = &staged.runtime {
+        put(RUNTIME, runtime)?;
+        transaction.execute(
+            "DELETE FROM app_state WHERE key = ?",
+            params![RESUME_POSITION],
+        )?;
+    }
+    if let Some(position) = staged.position {
+        put(RESUME_POSITION, &position.to_string())?;
+    }
+    transaction.commit()
 }
 
 /// Locks `mutex` even after a panic elsewhere poisoned it, since neither the kept connection nor
@@ -3970,6 +4077,109 @@ mod tests {
         assert_eq!(loaded.provider, "youtube");
         assert!(loaded.sidebar_right_open);
         assert_eq!(loaded.pinned.len(), 1);
+    }
+
+    fn resumed(position: f32) -> StateValues {
+        StateValues {
+            resume: Some(Resume {
+                provider: "spotify".to_owned(),
+                position,
+                ..Resume::default()
+            }),
+            ..StateValues::default()
+        }
+    }
+
+    fn position(store: &StateStore) -> Option<f32> {
+        let loaded = store.load().expect("state loads").expect("state exists");
+        loaded.resume.map(|resume| resume.position)
+    }
+
+    #[test]
+    fn the_resume_position_is_saved_without_the_rest_of_the_state() {
+        let root = tempfile::tempdir().unwrap();
+        let store = StateStore::new(Database::at(root.path().join("state.sqlite")));
+        store.save(&resumed(12.)).expect("state saves");
+
+        store.stage_position(47.5);
+        store.write_staged().expect("position saves");
+        assert_eq!(position(&store), Some(47.5));
+        let runtime: String = store
+            .with(|connection| {
+                Ok(connection.query_row(
+                    "SELECT value FROM app_state WHERE key = 'runtime'",
+                    [],
+                    |row| row.get(0),
+                )?)
+            })
+            .unwrap();
+        assert!(!runtime.contains("47.5"), "the blob is left as it was");
+
+        // a fresh launch reads it back the same way
+        let again = StateStore::new(Database::at(root.path().join("state.sqlite")));
+        assert_eq!(position(&again), Some(47.5));
+    }
+
+    #[test]
+    fn a_whole_state_written_later_carries_its_own_position() {
+        let root = tempfile::tempdir().unwrap();
+        let store = StateStore::new(Database::at(root.path().join("state.sqlite")));
+        store.save(&resumed(12.)).expect("state saves");
+        store.stage_position(47.5);
+        store.write_staged().expect("position saves");
+
+        store.save(&resumed(90.)).expect("state saves");
+        assert_eq!(position(&store), Some(90.));
+
+        // a position staged before the whole state is dropped with it, and one after it wins
+        store.stage_position(100.);
+        store.stage(&resumed(110.)).expect("state stages");
+        store.stage_position(120.);
+        store.write_staged().expect("both save");
+        assert_eq!(position(&store), Some(120.));
+    }
+
+    #[test]
+    fn a_state_saved_before_the_position_had_a_row_still_resumes_where_it_was() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("state.sqlite");
+        let encoded = serde_json::to_string(&resumed(33.)).unwrap();
+        let connection = Database::at(path.clone()).open().unwrap();
+        connection
+            .execute(
+                "INSERT INTO app_state (key, value) VALUES ('runtime', ?)",
+                params![encoded],
+            )
+            .unwrap();
+        drop(connection);
+
+        let store = StateStore::new(Database::at(path));
+        assert_eq!(position(&store), Some(33.));
+    }
+
+    #[test]
+    fn a_failed_write_keeps_what_is_newer() {
+        let mut staged = Staged {
+            runtime: None,
+            position: Some(2.),
+        };
+        staged.restore(Staged {
+            runtime: Some("old".to_owned()),
+            position: Some(1.),
+        });
+        assert_eq!(staged.runtime.as_deref(), Some("old"));
+        assert_eq!(staged.position, Some(2.));
+
+        let mut staged = Staged {
+            runtime: Some("new".to_owned()),
+            position: None,
+        };
+        staged.restore(Staged {
+            runtime: Some("old".to_owned()),
+            position: Some(1.),
+        });
+        assert_eq!(staged.runtime.as_deref(), Some("new"));
+        assert_eq!(staged.position, None);
     }
 
     fn ids(pinned: &[Held]) -> Vec<&str> {

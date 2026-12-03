@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::ffi::c_void;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Cursor;
@@ -209,7 +210,12 @@ impl Remote {
             None => playback.state().clone(),
         };
         let (at, _) = playback.shown_time(cx);
-        let track = playback.shown_track(cx);
+        // this runs on every position report, so this app's own track is read where it is
+        // rather than copied
+        let track = match steered {
+            Some(_) => playback.shown_track(cx).map(Cow::Owned),
+            None => playback.track().map(Cow::Borrowed),
+        };
         let volume = playback.shown_volume(cx);
         let repeat = playback.shown_repeat(cx);
         let shuffle = playback.shown_shuffle(cx);
@@ -227,7 +233,7 @@ impl Remote {
             self.controls.set_repeat(repeat);
         }
 
-        let track = track.as_ref();
+        let track = track.as_deref();
         let id = track.and_then(|track| track.id.as_ref());
         let cover = track.and_then(|track| self.artwork_url(track, cx));
         let moved = id != self.shown.as_ref();
@@ -248,15 +254,23 @@ impl Remote {
                 self.artwork = Some(self.fetch_artwork(track, url, cx));
             }
         }
-        let named = track.map(|track| {
-            (
-                track.name.clone(),
-                track.artists.clone(),
-                track.album.clone(),
-            )
-        });
-        let renamed = !moved && named != self.named;
-        self.named = named;
+        let same_names = match (&self.named, track) {
+            (Some((name, artists, album)), Some(track)) => {
+                *name == track.name && *artists == track.artists && *album == track.album
+            }
+            (None, None) => true,
+            _ => false,
+        };
+        let renamed = !moved && !same_names;
+        if !same_names {
+            self.named = track.map(|track| {
+                (
+                    track.name.clone(),
+                    track.artists.clone(),
+                    track.album.clone(),
+                )
+            });
+        }
         if renamed || track.map(|track| track.duration) != self.length {
             let art = self.art.take();
             self.describe(track, art.as_deref(), cx);
@@ -313,7 +327,7 @@ impl Remote {
     /// platform widget would otherwise download it itself, on its own thread, and on macOS a
     /// download that fails there takes the process down. The track is described as it stands
     /// when the file lands, since its length may have arrived in the meantime.
-    fn fetch_artwork(&self, track: Track, url: String, cx: &mut Context<Self>) -> Task<()> {
+    fn fetch_artwork(&self, track: Track, url: String, cx: &Context<Self>) -> Task<()> {
         let io = self.io.clone();
         cx.spawn(async move |this, cx| {
             let fetched = join(io.spawn(async move { artwork(&url).await })).await;
@@ -341,7 +355,8 @@ fn is_remote(cover: &str) -> bool {
 
 /// The cached file for a cover url, downloaded on first sight. The bytes have to open as an image
 /// of a format the widget draws before they are kept. Only the header is read for that, since
-/// nothing here needs the pixels.
+/// nothing here needs the pixels. The disk is only touched on a blocking thread, so a slow one
+/// never holds up the network work sharing the runtime's few workers.
 async fn artwork(url: &str) -> Result<PathBuf> {
     let dir = dirs::cache_dir()
         .unwrap_or_else(std::env::temp_dir)
@@ -350,20 +365,9 @@ async fn artwork(url: &str) -> Result<PathBuf> {
     let mut hasher = DefaultHasher::new();
     url.hash(&mut hasher);
     let key = format!("{:016x}", hasher.finish());
-    for format in [
-        image::ImageFormat::Jpeg,
-        image::ImageFormat::Png,
-        image::ImageFormat::WebP,
-    ] {
-        let candidate = dir.join(&key).with_extension(extension(format));
-        if candidate.is_file() {
-            std::fs::File::options()
-                .write(true)
-                .open(&candidate)
-                .and_then(|file| file.set_modified(SystemTime::now()))
-                .ok();
-            return Ok(candidate);
-        }
+    let (folder, name) = (dir.clone(), key.clone());
+    if let Some(cached) = tokio::task::spawn_blocking(move || cached(&folder, &name)).await? {
+        return Ok(cached);
     }
 
     let bytes = music::tls::client()
@@ -377,15 +381,39 @@ async fn artwork(url: &str) -> Result<PathBuf> {
         .bytes()
         .await
         .context("cannot read the cover")?;
-    let format = image::guess_format(&bytes).context("cannot tell the cover format")?;
-    image::ImageReader::with_format(Cursor::new(&bytes), format)
+    tokio::task::spawn_blocking(move || store(&dir, &key, &bytes)).await?
+}
+
+/// The cover already cached under `key`, marked as just used so `trim` keeps it.
+fn cached(dir: &Path, key: &str) -> Option<PathBuf> {
+    [
+        image::ImageFormat::Jpeg,
+        image::ImageFormat::Png,
+        image::ImageFormat::WebP,
+    ]
+    .into_iter()
+    .map(|format| dir.join(key).with_extension(extension(format)))
+    .find(|candidate| candidate.is_file())
+    .inspect(|candidate| {
+        std::fs::File::options()
+            .write(true)
+            .open(candidate)
+            .and_then(|file| file.set_modified(SystemTime::now()))
+            .ok();
+    })
+}
+
+/// Checks that `bytes` open as a cover the widget draws and keeps them under `key`.
+fn store(dir: &Path, key: &str, bytes: &[u8]) -> Result<PathBuf> {
+    let format = image::guess_format(bytes).context("cannot tell the cover format")?;
+    image::ImageReader::with_format(Cursor::new(bytes), format)
         .into_dimensions()
         .context("cannot decode the cover")?;
 
-    std::fs::create_dir_all(&dir).context("cannot create the artwork cache")?;
-    let path = dir.join(&key).with_extension(extension(format));
-    std::fs::write(&path, &bytes).context("cannot store the cover")?;
-    trim(&dir);
+    std::fs::create_dir_all(dir).context("cannot create the artwork cache")?;
+    let path = dir.join(key).with_extension(extension(format));
+    std::fs::write(&path, bytes).context("cannot store the cover")?;
+    trim(dir);
     Ok(path)
 }
 

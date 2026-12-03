@@ -204,7 +204,8 @@ pub struct Downloads {
     provider: Option<&'static str>,
     tracks: HashMap<String, Entry>,
     sets: HashMap<(Collection, String), Set>,
-    /// The songs picked one by one this run, so the list of running downloads can name them.
+    /// The songs picked one by one this run while they are still to download, so the list of
+    /// running downloads can name them. A song leaves once it is in or taken off.
     songs: HashMap<String, Track>,
     queue: VecDeque<String>,
     /// The downloads under way, each with how far it has got.
@@ -830,6 +831,7 @@ impl Downloads {
     /// removed again as they end.
     pub fn remove_all(&mut self, cx: &mut Context<Self>) {
         self.tracks.clear();
+        self.songs.clear();
         self.sets.clear();
         self.queue.clear();
         for (_, run) in self.running.drain() {
@@ -1235,6 +1237,7 @@ impl Downloads {
                 if self.finished_at.len() > PACE_WINDOW {
                     self.finished_at.pop_front();
                 }
+                self.songs.remove(&id);
                 if let Some(entry) = self.tracks.get_mut(&id)
                     && let Some(provider) = self.provider
                 {
@@ -1369,6 +1372,7 @@ impl Downloads {
         let playback = self.playback.read(cx);
         for id in ids {
             self.tracks.remove(id);
+            self.songs.remove(id);
             if let Some(run) = self.running.remove(id) {
                 self.abandoned.insert(run.serial, run.task);
             }
@@ -1470,6 +1474,7 @@ impl Downloads {
     fn clear(&mut self, cx: &mut Context<Self>) {
         self.provider = None;
         self.tracks.clear();
+        self.songs.clear();
         self.sets.clear();
         self.queue.clear();
         self.running.clear();

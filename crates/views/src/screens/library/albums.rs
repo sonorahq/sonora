@@ -20,6 +20,8 @@ use crate::shared::pins::Pinned as _;
 use crate::shared::text::{folded, holds};
 use crate::shared::tracks::initial;
 
+use super::sort_folded;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum AlbumField {
     Index,
@@ -442,6 +444,13 @@ impl TableSource for AlbumSource {
     /// Shuffles by a hash of each album's id and the page's seed, so an album keeps its place
     /// while the list is searched, filtered or gains albums.
     fn sort(&self, field: AlbumField, direction: Sort, rows: &mut [usize], cx: &App) {
+        match field {
+            AlbumField::Name => return sort_folded(rows, direction, self.albums(cx), |a| &a.name),
+            AlbumField::Artists => {
+                return sort_folded(rows, direction, self.albums(cx), |a| &a.artists);
+            }
+            _ => {}
+        }
         if field != AlbumField::Random {
             match direction {
                 Sort::Ascending => rows.sort_by(|&a, &b| self.compare(field, a, b, cx)),

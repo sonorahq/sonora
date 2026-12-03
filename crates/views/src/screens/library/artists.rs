@@ -18,6 +18,8 @@ use crate::shared::pins::Pinned as _;
 use crate::shared::text::{folded, holds};
 use crate::shared::tracks::initial;
 
+use super::sort_folded;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ArtistField {
     Index,
@@ -287,6 +289,9 @@ impl TableSource for ArtistSource {
     /// Shuffles by a hash of each artist's id and the page's seed, so an artist keeps its place
     /// while the list is searched, filtered or gains artists.
     fn sort(&self, field: ArtistField, direction: Sort, rows: &mut [usize], cx: &App) {
+        if field == ArtistField::Name {
+            return sort_folded(rows, direction, self.artists(cx), |artist| &artist.name);
+        }
         if field != ArtistField::Random {
             match direction {
                 Sort::Ascending => rows.sort_by(|&a, &b| self.compare(field, a, b, cx)),

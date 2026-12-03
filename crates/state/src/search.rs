@@ -9,6 +9,7 @@ use gpui::{App, Context, Entity, Task};
 use music::link::{self, Linked};
 use music::{
     Album, ArtistRef, Found, MusicApi, Playlist, RadioStation, SavedArtist, SearchPart, Track,
+    TrackId,
 };
 use serde::{Deserialize, Serialize};
 use tokio::task::AbortHandle;
@@ -16,6 +17,9 @@ use tokio::task::AbortHandle;
 use crate::{Io, Library, Network, RadioStations, Session, SessionEvent, Shelf, Sonora, join};
 
 const DEBOUNCE: Duration = Duration::from_millis(250);
+/// How many artists' portraits are remembered between searches. Past this they start over, and
+/// a portrait still wanted is fetched again with the next search that shows it.
+const KEPT_PORTRAITS: usize = 512;
 const LIMIT: usize = 20;
 const EXACT: u32 = 100;
 const PREFIX: u32 = 80;
@@ -616,6 +620,9 @@ impl Search {
             }
 
             this.update(cx, |this, cx| {
+                if this.portraits.len() > KEPT_PORTRAITS {
+                    this.portraits.clear();
+                }
                 for (asked, found) in answered {
                     for id in asked {
                         this.portraits.entry(id).or_default();
@@ -658,8 +665,13 @@ impl Search {
         let playlists: Vec<&[Playlist]> = shelves.iter().map(|state| state.playlists()).collect();
         let stations = self.stations.read(cx).stations();
         let stations: Vec<&RadioStation> = stations.iter().map(|listed| &listed.station).collect();
-        rank(
+        let local_only = self.session.read(cx).local_only();
+        let kept = |id: &TrackId| {
+            (!local_only || Shelf::of_track(id) == Shelf::Local) && held.track_in_library(id)
+        };
+        rank_kept(
             &tracks,
+            &kept,
             &albums,
             &playlists,
             &stations,
@@ -743,13 +755,48 @@ pub(crate) fn rank(
     portraits: &HashMap<String, String>,
     asked: &str,
 ) -> Vec<Hit> {
+    // only the songs the provider found are asked about, so the set is built only for them
+    let ids: HashSet<&TrackId> = match catalog.tracks.is_empty() {
+        true => HashSet::new(),
+        false => library
+            .iter()
+            .copied()
+            .flatten()
+            .filter_map(|track| track.id.as_ref())
+            .collect(),
+    };
+    rank_kept(
+        library,
+        &|id| ids.contains(id),
+        albums,
+        playlists,
+        stations,
+        catalog,
+        portraits,
+        asked,
+    )
+}
+
+/// [`rank`], where `kept` tells whether a song is in the library without a walk of every list
+/// for each song the provider found, as the library's own index does.
+#[allow(clippy::too_many_arguments)]
+fn rank_kept(
+    library: &[&[Track]],
+    kept: &dyn Fn(&TrackId) -> bool,
+    albums: &[&[Album]],
+    playlists: &[&[Playlist]],
+    stations: &[&RadioStation],
+    catalog: &Catalog,
+    portraits: &HashMap<String, String>,
+    asked: &str,
+) -> Vec<Hit> {
     let query = Query::new(asked);
     if query.terms.is_empty() {
         return Vec::new();
     }
 
     let mut folded = Folded::default();
-    let mut all = songs(library, &catalog.tracks, &query, &mut folded);
+    let mut all = songs(library, kept, &catalog.tracks, &query, &mut folded);
     all.extend(artists(
         library,
         catalog,
@@ -799,13 +846,14 @@ pub(crate) fn matching(
 
 fn songs(
     library: &[&[Track]],
+    kept: &dyn Fn(&TrackId) -> bool,
     catalog: &[Track],
     query: &Query,
     folded: &mut Folded,
 ) -> Vec<Scored> {
     let mut scored = Vec::new();
     for (track, rank) in sources(library, catalog) {
-        if rank.is_some() && kept(library, track) {
+        if rank.is_some() && track.id.as_ref().is_some_and(kept) {
             continue;
         }
 
@@ -1267,16 +1315,6 @@ fn salvaged<T>(found: Result<Vec<T>>, kept: Vec<T>, trouble: &mut Vec<String>) -
 
 /// Whether the library holds `track`. Only the provider's few answers are checked, so a scan
 /// costs less than hashing every id the library holds.
-fn kept(library: &[&[Track]], track: &Track) -> bool {
-    track.id.as_ref().is_some_and(|id| {
-        library
-            .iter()
-            .copied()
-            .flatten()
-            .any(|kept| kept.id.as_ref() == Some(id))
-    })
-}
-
 /// How well a trimmed, lowercased `value` fits `term`. Every closer fit also contains the term,
 /// so a value without it is turned away before the costlier checks.
 fn score(value: &str, term: &str) -> u32 {

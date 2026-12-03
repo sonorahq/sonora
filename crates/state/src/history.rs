@@ -583,11 +583,12 @@ impl History {
 
         let played_at = now();
         track.added_at = Some(played_at / 1_000);
+        // the oldest play goes first, so a full list never grows its buffer to take the newest
+        self.tracks.truncate(LOCAL_LIMIT.saturating_sub(1));
         self.tracks.insert(0, track.clone());
         if self.task.is_some() {
             self.pending.push(track.clone());
         }
-        self.tracks.truncate(LOCAL_LIMIT);
         self.state = HistoryState::Ready;
         cx.notify();
 

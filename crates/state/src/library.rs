@@ -1,7 +1,7 @@
 use std::cell::OnceCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, hash_map};
 use std::future::Future;
-use std::hash::Hash;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::{Deref, DerefMut};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -27,6 +27,9 @@ const FATAL: [LibraryPart; 3] = [
     LibraryPart::Albums,
 ];
 const FATAL_LOCAL: [LibraryPart; 2] = [LibraryPart::Tracks, LibraryPart::Albums];
+/// A list this long leaves enough freed behind once it is swapped in or written out that the
+/// heap is trimmed after it, rather than holding the burst's pages resident.
+const TRIM_ROWS: usize = 2_000;
 /// How often the pins are read again from a provider that does not say when they change.
 const PIN_POLL: Duration = Duration::from_secs(60);
 /// How long the listener can pause between moves in a playlist before its new order is written.
@@ -113,7 +116,11 @@ struct Held {
     /// the order they were made: the track for a favorite, nothing for one taken back. Each
     /// track keeps only its latest change. The load puts them back over the rows it reads in
     /// that order, since the provider may have read its list before the change took effect.
+    /// A change is kept only while a load runs or its request is still out, since a load that
+    /// starts later reads it from the provider.
     edits: Vec<(TrackId, Option<Track>)>,
+    /// Whether the favorite songs of a `Shape::Catalog` shelf are still being read.
+    starring: bool,
     tasks: Vec<Task<()>>,
 }
 
@@ -128,7 +135,17 @@ impl Held {
             stale: HashSet::new(),
             starred: Starred::default(),
             edits: Vec::new(),
+            starring: false,
             tasks: Vec::new(),
+        }
+    }
+
+    /// Whether a load that may replace the favorite songs is under way, which is when the
+    /// changes made to them have to be laid over what it reads.
+    fn reading_favorites(&self) -> bool {
+        match self.shape {
+            Shape::Saved => self.awaited.contains(&LibraryPart::Tracks),
+            Shape::Catalog(_) => self.starring,
         }
     }
 
@@ -278,9 +295,9 @@ impl Dates {
 }
 
 struct Favorites<'a> {
-    tracks: &'a [Track],
-    albums: &'a [Album],
-    artists: &'a [SavedArtist],
+    tracks: &'a Rows<Track>,
+    albums: &'a Rows<Album>,
+    artists: &'a Rows<SavedArtist>,
 }
 
 struct FavoritesMut<'a> {
@@ -779,7 +796,7 @@ impl Library {
         if saved {
             item.stamp_added();
         }
-        S::hold(self, item.clone(), saved);
+        let shown = item.clone();
         let sweep = (announce && !saved).then(|| self.gather(S::FAMILY, cx));
 
         let asked = id.clone();
@@ -791,6 +808,7 @@ impl Library {
             this.update(cx, |this, cx| {
                 let succeeded = result.is_ok();
                 S::requests(this).remove(&answered);
+                S::answered(this, &answered);
                 if succeeded {
                     item.confirmed(saved, cx);
                 }
@@ -827,6 +845,8 @@ impl Library {
             .ok();
         });
         S::requests(self).insert(id, task);
+        // held once the request is out, so the shelf keeps the change until it is answered
+        S::hold(self, shown, saved);
         cx.notify();
     }
 
@@ -904,10 +924,9 @@ impl Library {
         if gone.is_empty() {
             return;
         }
-        let up = self
-            .raised
-            .remove(&family)
-            .filter(|raised| showing(raised.toast, cx));
+        // what a toast that has gone could put back is let go of with it
+        self.raised.retain(|_, raised| showing(raised.toast, cx));
+        let up = self.raised.remove(&family);
         let (shown, mut all) = match up {
             Some(raised) => (Some(raised.toast), raised.gone),
             None => (None, Vec::new()),
@@ -990,6 +1009,9 @@ trait Savable: Clone + Send + Sized + 'static {
     fn admit(_library: &mut Library, _item: Self, _cx: &mut Context<Library>) {}
     /// Tells the rest of the app that the provider confirmed the change. Nothing for most kinds.
     fn confirmed(&self, _saved: bool, _cx: &mut Context<Library>) {}
+    /// Settles what the shelf kept while the request for `id` was out, once it is answered.
+    /// Nothing for most kinds.
+    fn answered(_library: &mut Library, _id: &Self::Id) {}
     fn ask(
         client: Arc<dyn MusicApi>,
         id: Self::Id,
@@ -1027,12 +1049,7 @@ impl Savable for Track {
     }
 
     fn saved_now(library: &Library, id: &TrackId) -> Option<Self> {
-        let favorites = library.track_favorites(id)?;
-        favorites
-            .tracks
-            .iter()
-            .find(|track| track.id.as_ref() == Some(id))
-            .cloned()
+        library.track_favorites(id)?.tracks.find(id).cloned()
     }
 
     fn requests(library: &mut Library) -> &mut HashMap<TrackId, Task<()>> {
@@ -1041,6 +1058,14 @@ impl Savable for Track {
 
     fn hold(library: &mut Library, item: Self, saved: bool) {
         library.set_saved(item, saved);
+    }
+
+    /// Forgets the change once no load can miss it.
+    fn answered(library: &mut Library, id: &TrackId) {
+        let held = library.held_mut(Shelf::of_track(id));
+        if !held.reading_favorites() {
+            held.edits.retain(|(edited, _)| edited != id);
+        }
     }
 
     /// Announces the favorite and puts the track onto the shelf's own pages where the library
@@ -1103,12 +1128,7 @@ impl Savable for Album {
     }
 
     fn saved_now(library: &Library, id: &String) -> Option<Self> {
-        let favorites = library.favorites(id)?;
-        favorites
-            .albums
-            .iter()
-            .find(|album| album.id == *id)
-            .cloned()
+        library.favorites(id)?.albums.find(id).cloned()
     }
 
     fn requests(library: &mut Library) -> &mut HashMap<String, Task<()>> {
@@ -1171,12 +1191,7 @@ impl Savable for SavedArtist {
     }
 
     fn saved_now(library: &Library, id: &String) -> Option<Self> {
-        let favorites = library.favorites(id)?;
-        favorites
-            .artists
-            .iter()
-            .find(|artist| artist.id == *id)
-            .cloned()
+        library.favorites(id)?.artists.find(id).cloned()
     }
 
     fn requests(library: &mut Library) -> &mut HashMap<String, Task<()>> {
@@ -1268,33 +1283,64 @@ pub struct Ready {
 }
 
 /// One list a shelf holds. A snapshot write shares it instead of copying every row, and a
-/// change made while such a write still holds the list copies it once first.
-pub struct Rows<T>(Arc<Vec<T>>);
+/// change made while such a write still holds the list copies it once first. A row is found by
+/// its id through an index built on the first lookup after a change, since a page asks whether
+/// each row it draws is a favorite and a walk of every row for each of them adds up.
+pub struct Rows<T> {
+    rows: Arc<Vec<T>>,
+    /// Where each id sits, until anything takes the rows for writing. Boxed, so a shelf that
+    /// never looks a row up pays a pointer for it.
+    index: OnceCell<Box<Index>>,
+}
 
 impl<T> Rows<T> {
     /// The rows as they stand, shared rather than copied.
     fn share(&self) -> Arc<Vec<T>> {
-        Arc::clone(&self.0)
+        Arc::clone(&self.rows)
     }
 
     /// Empties the list. Rows a snapshot write still holds are left to it rather than copied.
     fn clear(&mut self) {
-        match Arc::get_mut(&mut self.0) {
+        self.index.take();
+        match Arc::get_mut(&mut self.rows) {
             Some(rows) => rows.clear(),
-            None => self.0 = Arc::default(),
+            None => self.rows = Arc::default(),
         }
+    }
+}
+
+impl<T> Rows<T> {
+    /// The first row whose id is `key`, found without walking the rows.
+    fn find(&self, key: &T::Key) -> Option<&T>
+    where
+        T: Keyed,
+    {
+        self.index
+            .get_or_init(|| Box::new(Index::of(&self.rows)))
+            .find(&self.rows, key)
+    }
+
+    /// Whether a row's id is `key`.
+    fn holds(&self, key: &T::Key) -> bool
+    where
+        T: Keyed,
+    {
+        self.find(key).is_some()
     }
 }
 
 impl<T> Default for Rows<T> {
     fn default() -> Self {
-        Self(Arc::default())
+        Vec::new().into()
     }
 }
 
 impl<T> From<Vec<T>> for Rows<T> {
     fn from(rows: Vec<T>) -> Self {
-        Self(Arc::new(rows))
+        Self {
+            rows: Arc::new(rows),
+            index: OnceCell::new(),
+        }
     }
 }
 
@@ -1302,14 +1348,118 @@ impl<T> Deref for Rows<T> {
     type Target = Vec<T>;
 
     fn deref(&self) -> &Vec<T> {
-        &self.0
+        &self.rows
     }
 }
 
 impl<T: Clone> DerefMut for Rows<T> {
     fn deref_mut(&mut self) -> &mut Vec<T> {
-        Arc::make_mut(&mut self.0)
+        self.index.take();
+        Arc::make_mut(&mut self.rows)
     }
+}
+
+/// A row that a shelf can find by its id.
+trait Keyed {
+    type Key: ?Sized + Eq + Hash;
+
+    fn key(&self) -> Option<&Self::Key>;
+}
+
+impl Keyed for Track {
+    type Key = TrackId;
+
+    fn key(&self) -> Option<&TrackId> {
+        self.id.as_ref()
+    }
+}
+
+impl Keyed for Album {
+    type Key = str;
+
+    fn key(&self) -> Option<&str> {
+        Some(&self.id)
+    }
+}
+
+impl Keyed for SavedArtist {
+    type Key = str;
+
+    fn key(&self) -> Option<&str> {
+        Some(&self.id)
+    }
+}
+
+impl Keyed for Playlist {
+    type Key = str;
+
+    fn key(&self) -> Option<&str> {
+        Some(&self.id)
+    }
+}
+
+/// The rows of a list by the hash of their id. It keeps positions rather than copies of the ids,
+/// so a library of tens of thousands of songs costs a few bytes a row. A row whose id hashes
+/// like an earlier, different one goes to `spill`, which in practice stays empty.
+#[derive(Default)]
+struct Index {
+    slots: HashMap<u64, u32>,
+    spill: Vec<u32>,
+}
+
+impl Index {
+    fn of<T: Keyed>(rows: &[T]) -> Self {
+        Self::hashing(rows, hashed)
+    }
+
+    fn find<'a, T: Keyed>(&self, rows: &'a [T], key: &T::Key) -> Option<&'a T> {
+        self.find_hashing(rows, key, hashed)
+    }
+
+    /// Files `rows` under the hash `hash` gives each id.
+    fn hashing<T: Keyed>(rows: &[T], hash: fn(&T::Key) -> u64) -> Self {
+        let mut index = Index {
+            slots: HashMap::with_capacity(rows.len()),
+            spill: Vec::new(),
+        };
+        for (at, row) in rows.iter().enumerate() {
+            let Some(key) = row.key() else {
+                continue;
+            };
+            match index.slots.entry(hash(key)) {
+                hash_map::Entry::Vacant(slot) => {
+                    slot.insert(at as u32);
+                }
+                // the first row with an id stays the one found, as a walk would find it
+                hash_map::Entry::Occupied(slot) => {
+                    if rows[*slot.get() as usize].key() != Some(key) {
+                        index.spill.push(at as u32);
+                    }
+                }
+            }
+        }
+        index
+    }
+
+    fn find_hashing<'a, T: Keyed>(
+        &self,
+        rows: &'a [T],
+        key: &T::Key,
+        hash: fn(&T::Key) -> u64,
+    ) -> Option<&'a T> {
+        let held = |at: &u32| rows.get(*at as usize).filter(|row| row.key() == Some(key));
+        self.slots
+            .get(&hash(key))
+            .and_then(held)
+            .or_else(|| self.spill.iter().find_map(held))
+    }
+}
+
+/// The hash an [`Index`] files an id under.
+fn hashed<K: ?Sized + Hash>(key: &K) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    key.hash(&mut hasher);
+    hasher.finish()
 }
 
 pub enum LibraryState {
@@ -1465,6 +1615,9 @@ impl Library {
                 this.pending_artists.clear();
                 this.pending_library.clear();
                 this.held_mut(Shelf::Streaming).clear(Shape::Saved);
+                // once every entity has let go of the account's rows, the heap is handed back
+                let io = this.io.clone();
+                cx.defer(move |_| drop(io.spawn_blocking(crate::trim_heap)));
                 cx.notify();
             }
             // What was loaded stays up, read through the downloads filter.
@@ -1639,11 +1792,29 @@ impl Library {
 
         let snapshots = self.snapshots.clone();
         let shape = held.shape;
-        drop(self.io.spawn_blocking(move || match rows {
-            Kept::Tracks(rows) => snapshots.keep(provider, kind, part, shape, &rows),
-            Kept::Playlists(rows) => snapshots.keep(provider, kind, part, shape, &rows),
-            Kept::Albums(rows) => snapshots.keep(provider, kind, part, shape, &rows),
-            Kept::Artists(rows) => snapshots.keep(provider, kind, part, shape, &rows),
+        drop(self.io.spawn_blocking(move || {
+            let written = match rows {
+                Kept::Tracks(rows) => {
+                    snapshots.keep(provider, kind, part, shape, &rows);
+                    rows.len()
+                }
+                Kept::Playlists(rows) => {
+                    snapshots.keep(provider, kind, part, shape, &rows);
+                    rows.len()
+                }
+                Kept::Albums(rows) => {
+                    snapshots.keep(provider, kind, part, shape, &rows);
+                    rows.len()
+                }
+                Kept::Artists(rows) => {
+                    snapshots.keep(provider, kind, part, shape, &rows);
+                    rows.len()
+                }
+            };
+            // the snapshot's text of a long list is a burst as big as the list itself
+            if written >= TRIM_ROWS {
+                crate::trim_heap();
+            }
         }));
     }
 
@@ -1750,13 +1921,21 @@ impl Library {
     }
 
     /// Reads the provider's pins. A provider that does not say when they change elsewhere is
-    /// asked again every `PIN_POLL` for as long as the task lives.
+    /// asked again every `PIN_POLL` for as long as the task lives. One that keeps no pins of its
+    /// own is never asked, and one that answers it has none is not asked again.
     fn sync_pin_targets(&mut self, cx: &mut Context<Self>) {
         if self.pin_pending() {
             return;
         }
         self.pin_targets_task = None;
-        let Some(client) = self.session.read(cx).client_of(Shelf::Streaming) else {
+        let session = self.session.read(cx);
+        if !session.capabilities_of(Shelf::Streaming).pins {
+            if self.pin_targets.take().is_some() {
+                cx.notify();
+            }
+            return;
+        }
+        let Some(client) = session.client_of(Shelf::Streaming) else {
             return;
         };
         let live = client.connect().is_some();
@@ -1765,6 +1944,7 @@ impl Library {
             loop {
                 let client = client.clone();
                 let loaded = join(io.spawn(async move { client.pin_targets().await })).await;
+                let keeps = matches!(loaded, Ok(Some(_)) | Err(_));
                 if this
                     .update(cx, |this, cx| match loaded {
                         Ok(items) if items != this.pin_targets => {
@@ -1779,6 +1959,7 @@ impl Library {
                     })
                     .is_err()
                     || live
+                    || !keeps
                 {
                     break;
                 }
@@ -1936,7 +2117,7 @@ impl Library {
     ) -> impl Iterator<Item = &'a Track> {
         self.favorites(artist_id)
             .into_iter()
-            .flat_map(|favorites| favorites.tracks)
+            .flat_map(|favorites| favorites.tracks.iter())
             .filter(move |track| {
                 track
                     .artist_refs
@@ -1946,12 +2127,8 @@ impl Library {
     }
 
     pub fn saved(&self, track_id: &TrackId) -> bool {
-        self.track_favorites(track_id).is_some_and(|favorites| {
-            favorites
-                .tracks
-                .iter()
-                .any(|track| track.id.as_ref() == Some(track_id))
-        })
+        self.track_favorites(track_id)
+            .is_some_and(|favorites| favorites.tracks.holds(track_id))
     }
 
     fn favorites(&self, id: &str) -> Option<Favorites<'_>> {
@@ -2013,9 +2190,9 @@ impl Library {
     /// a `Catalog::Editable` provider draws the distinction, and there the pages list the
     /// library, so this is what they list.
     pub fn in_library(&self, id: &str) -> bool {
-        let state = &self.held(Shelf::of(id)).state;
-        state.tracks().iter().any(|track| track.has_id(id))
-            || state.albums().iter().any(|album| album.id == id)
+        self.held(Shelf::of(id))
+            .ready()
+            .is_some_and(|ready| ready.albums.holds(id) || ready.tracks.holds(&TrackId::from(id)))
     }
 
     pub fn pending_library(&self, id: &str) -> bool {
@@ -2026,10 +2203,8 @@ impl Library {
     /// it for any id in its text form.
     pub fn track_in_library(&self, id: &TrackId) -> bool {
         self.held(Shelf::of_track(id))
-            .state
-            .tracks()
-            .iter()
-            .any(|track| track.id.as_ref() == Some(id))
+            .ready()
+            .is_some_and(|ready| ready.tracks.holds(id))
     }
 
     /// Whether a request to put the track `id` into the library or take it out is under way.
@@ -2153,7 +2328,7 @@ impl Library {
 
     pub fn saved_album(&self, album_id: &str) -> bool {
         self.favorites(album_id)
-            .is_some_and(|favorites| favorites.albums.iter().any(|album| album.id == album_id))
+            .is_some_and(|favorites| favorites.albums.holds(album_id))
     }
 
     pub fn pending_album(&self, album_id: &str) -> bool {
@@ -2184,12 +2359,8 @@ impl Library {
     }
 
     pub fn saved_artist(&self, artist_id: &str) -> bool {
-        self.favorites(artist_id).is_some_and(|favorites| {
-            favorites
-                .artists
-                .iter()
-                .any(|artist| artist.id == artist_id)
-        })
+        self.favorites(artist_id)
+            .is_some_and(|favorites| favorites.artists.holds(artist_id))
     }
 
     pub fn pending_artist(&self, artist_id: &str) -> bool {
@@ -2199,11 +2370,9 @@ impl Library {
     /// A listed artist, from the shelf's pages or its favorites.
     pub fn artist(&self, id: &str) -> Option<&SavedArtist> {
         let held = self.held(Shelf::of(id));
-        held.state
-            .artists()
-            .iter()
-            .chain(held.starred.artists.iter())
-            .find(|artist| artist.id == id)
+        held.ready()
+            .and_then(|ready| ready.artists.find(id))
+            .or_else(|| held.starred.artists.find(id))
     }
 
     /// Follows an artist or unfollows them. An unfollow is reported with an Undo, and
@@ -2807,10 +2976,9 @@ impl Library {
     /// favorite the shelf lists and no request is changing can leave.
     fn favorite(&self, track_id: &TrackId) -> Option<Track> {
         let track = self
-            .state(Shelf::Streaming)
-            .tracks()
-            .iter()
-            .find(|track| track.id.as_ref() == Some(track_id))
+            .held(Shelf::Streaming)
+            .ready()
+            .and_then(|ready| ready.tracks.find(track_id))
             .filter(|_| self.saved(track_id) && !self.pending(track_id))
             .cloned();
         if track.is_none() {
@@ -3323,10 +3491,9 @@ impl Library {
         removed: Vec<TrackId>,
         cx: &mut Context<Self>,
     ) {
-        let up = self
-            .raised_rows
-            .remove(playlist_id)
-            .filter(|raised| showing(raised.toast, cx));
+        self.raised_rows
+            .retain(|_, raised| showing(raised.toast, cx));
+        let up = self.raised_rows.remove(playlist_id);
         let (shown, mut tracks) = match up {
             Some(raised) => (Some(raised.toast), raised.tracks),
             None => (None, Vec::new()),
@@ -3393,11 +3560,9 @@ impl Library {
     /// A listed album, from the shelf's pages or its favorites.
     pub fn album(&self, id: &str) -> Option<&Album> {
         let held = self.held(Shelf::of(id));
-        held.state
-            .albums()
-            .iter()
-            .chain(held.starred.albums.iter())
-            .find(|album| album.id == id)
+        held.ready()
+            .and_then(|ready| ready.albums.find(id))
+            .or_else(|| held.starred.albums.find(id))
     }
 
     pub fn holds(&self, playlist_id: &str, track_id: &TrackId) -> Option<bool> {
@@ -3593,10 +3758,7 @@ impl Library {
     }
 
     pub fn playlist(&self, id: &str) -> Option<&Playlist> {
-        self.state(Shelf::of(id))
-            .playlists()
-            .iter()
-            .find(|playlist| playlist.id == id)
+        self.held(Shelf::of(id)).ready()?.playlists.find(id)
     }
 
     fn playlists_mut(&mut self, id: &str) -> Option<&mut Rows<Playlist>> {
@@ -3813,10 +3975,13 @@ impl Library {
         let Some(id) = track.id.clone() else {
             return;
         };
+        let asked = self.pending.contains_key(&id);
         let held = self.held_mut(Shelf::of_track(&id));
         let arrival = held.arrival.unwrap_or(Arrival::OldestFirst);
         held.edits.retain(|(edited, _)| *edited != id);
-        held.edits.push((id.clone(), saved.then(|| track.clone())));
+        if asked || held.reading_favorites() {
+            held.edits.push((id.clone(), saved.then(|| track.clone())));
+        }
         let Some(favorites) = held.favorites_mut() else {
             return;
         };
@@ -4048,6 +4213,7 @@ impl Library {
         held.arrival = arrival;
         held.edits.retain(|(id, _)| asked.contains(id));
         held.awaited = LibraryPart::ALL.to_vec();
+        held.starring = shape.is_catalog();
         match held.stale.is_empty() {
             true => {
                 held.state = LibraryState::Loading;
@@ -4205,6 +4371,10 @@ impl Library {
                 return;
             }
             this.update(cx, |this, cx| {
+                // the primed rows this swap drops are a burst worth handing back
+                if held_back.len() >= TRIM_ROWS {
+                    drop(this.io.spawn_blocking(crate::trim_heap));
+                }
                 let held = this.held_mut(shelf);
                 held.expected.remove(&part);
                 shed(&mut held.state, &mut held.stale, part);
@@ -4286,6 +4456,9 @@ impl Library {
     fn land_starred(&mut self, shelf: Shelf, landed: Landed, cx: &mut Context<Self>) {
         let part = landed.part();
         let held = self.held_mut(shelf);
+        if part == LibraryPart::Tracks {
+            held.starring = false;
+        }
         if star(held, landed) {
             if part == LibraryPart::Tracks && held.shape.is_catalog() {
                 held.reapply_edits();
@@ -4321,4 +4494,93 @@ where
         }
     }
     Ok(done)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn track(id: &str, name: &str) -> Track {
+        Track {
+            id: Some(TrackId::from(id)),
+            name: name.to_owned(),
+            ..Track::default()
+        }
+    }
+
+    fn album(id: &str) -> Album {
+        Album {
+            id: id.to_owned(),
+            ..Album::default()
+        }
+    }
+
+    #[test]
+    fn the_index_follows_every_change_to_the_rows() {
+        let mut rows: Rows<Track> = (0..1_000)
+            .map(|at| track(&format!("song {at}"), "first"))
+            .collect::<Vec<_>>()
+            .into();
+        assert!(rows.holds(&TrackId::from("song 0")));
+        assert!(rows.holds(&TrackId::from("song 999")));
+        assert!(!rows.holds(&TrackId::from("song 1000")));
+
+        rows.push(track("song 1000", "added"));
+        assert!(rows.holds(&TrackId::from("song 1000")));
+
+        rows.retain(|track| track.id != Some(TrackId::from("song 5")));
+        assert!(!rows.holds(&TrackId::from("song 5")));
+        assert!(rows.holds(&TrackId::from("song 6")));
+
+        rows.insert(0, track("song 5", "back"));
+        let found = rows.find(&TrackId::from("song 5"));
+        assert_eq!(found.map(|track| track.name.as_str()), Some("back"));
+
+        rows.clear();
+        assert!(!rows.holds(&TrackId::from("song 6")));
+        rows.push(track("song 6", "again"));
+        assert!(rows.holds(&TrackId::from("song 6")));
+    }
+
+    #[test]
+    fn the_index_finds_the_first_of_two_rows_with_one_id() {
+        let rows: Rows<Track> = vec![track("a", "first"), track("a", "second")].into();
+        let found = rows.find(&TrackId::from("a"));
+        assert_eq!(found.map(|track| track.name.as_str()), Some("first"));
+    }
+
+    #[test]
+    fn a_shared_list_keeps_its_rows_while_the_shelf_changes_its_own() {
+        let mut rows: Rows<Album> = vec![album("one"), album("two")].into();
+        assert!(rows.holds("two"));
+        let shared = rows.share();
+        rows.retain(|album| album.id != "two");
+        assert!(!rows.holds("two"));
+        assert!(rows.holds("one"));
+        assert_eq!(shared.len(), 2);
+    }
+
+    #[test]
+    fn rows_without_an_id_are_never_found() {
+        let rows: Rows<Track> = vec![Track::default(), track("b", "named")].into();
+        assert!(rows.holds(&TrackId::from("b")));
+        assert!(!rows.holds(&TrackId::default()));
+    }
+
+    #[test]
+    fn ids_that_share_a_hash_are_all_found() {
+        let rows = vec![album("x"), album("y"), album("x"), album("z")];
+        let collide = |_: &str| 0;
+        let index = Index::hashing(&rows, collide);
+        assert_eq!(index.spill.len(), 2);
+        let found = |key: &str| {
+            index
+                .find_hashing(&rows, key, collide)
+                .map(|album| album.id.as_str())
+        };
+        assert_eq!(found("x"), Some("x"));
+        assert_eq!(found("y"), Some("y"));
+        assert_eq!(found("z"), Some("z"));
+        assert_eq!(found("w"), None);
+    }
 }

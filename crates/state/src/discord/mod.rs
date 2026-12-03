@@ -1,4 +1,6 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
+use std::hash::Hash;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use artwork::{ArtworkQuery, ArtworkSearch};
@@ -7,7 +9,9 @@ use gpui::{App, AppContext as _, Context, Entity, Global, Task};
 use music::{MediaKind, MusicProvider, Track, TrackId};
 use tokio::sync::watch;
 
-use crate::{AppSettings, Cover, Devices, DiscordName, Io, Playback, Session, Shelf, join};
+use crate::{
+    AppSettings, Cover, Devices, DiscordName, Io, Playback, Session, SessionEvent, Shelf, join,
+};
 
 #[cfg(unix)]
 mod socket;
@@ -19,6 +23,10 @@ use socket::Socket as Client;
 
 const APPLICATION_ID: &str = "1547350467904806923";
 const RETRY_DELAY: Duration = Duration::from_secs(3);
+/// The longest wait between tries while Discord is not running. Each failed try doubles the
+/// wait from `RETRY_DELAY`, so a closed Discord costs a connect every half minute, not every
+/// few seconds, and a Discord opened later still shows the status within that.
+const RETRY_CAP: Duration = Duration::from_secs(30);
 const SWITCH_DEBOUNCE: Duration = Duration::from_secs(1);
 const MAX_START_DRIFT_SECONDS: u64 = 2;
 const MAX_TEXT_UTF16_UNITS: usize = 128;
@@ -30,6 +38,9 @@ const SONORA_URL: &str = "https://sonorahq.org";
 /// How long an uploaded cover is shown before it is uploaded again. The cover server keeps it for
 /// three hours, so a status that runs longer never points at a picture that has gone.
 const UPLOAD_FRESH: Duration = Duration::from_secs(150 * 60);
+/// How many covers found by name, and how many uploads, are remembered. Past this a cover that
+/// comes round again is only looked up again.
+const KEPT_COVERS: usize = 128;
 
 struct Attached {
     _discord: Entity<Discord>,
@@ -185,9 +196,22 @@ impl Discord {
 
         cx.observe(&playback, |this, _, cx| this.publish(cx))
             .detach();
-        // the start time shown is measured from the position, which can drift from the clock
+        // the start time shown is measured from the position, which can drift from the clock,
+        // and that drift is all a position report can change
         let ticks = playback.read(cx).ticks().clone();
-        cx.observe(&ticks, |this, _, cx| this.publish(cx)).detach();
+        cx.observe(&ticks, |this, _, cx| {
+            if this.drifted(cx) {
+                this.publish(cx);
+            }
+        })
+        .detach();
+        cx.subscribe(&session, |this, _, event, cx| {
+            if let SessionEvent::SignedOut = event {
+                this.forget();
+                this.publish(cx);
+            }
+        })
+        .detach();
         cx.observe(&settings, |this, _, cx| this.publish(cx))
             .detach();
         cx.observe(&cover, |this, _, cx| this.publish(cx)).detach();
@@ -213,6 +237,42 @@ impl Discord {
             lookup: None,
             _worker,
         }
+    }
+
+    /// Lets go of the covers found and uploaded, and of any lookup under way, as signing out
+    /// does.
+    fn forget(&mut self) {
+        self.found = HashMap::new();
+        self.uploaded = HashMap::new();
+        self.failed = None;
+        self.upload_failed = None;
+        self.wanted = None;
+        self.asked = None;
+        self.lookup = None;
+    }
+
+    /// Whether the start time the status shows is off from the position by more than
+    /// `MAX_START_DRIFT_SECONDS`, which is what a position report can change. A status that is
+    /// off or shows no running clock has nothing a report can move.
+    fn drifted(&self, cx: &App) -> bool {
+        let started_at = match &*self.sender.borrow() {
+            Shown::On(presence) => presence.started_at,
+            Shown::Off => None,
+        };
+        let Some(started_at) = started_at else {
+            return false;
+        };
+        // without details the status counts from when listening began, not from the track
+        if self.settings.read(cx).discord_without_details() {
+            return false;
+        }
+        let playback = self.playback.read(cx);
+        let position = match playback.steered(cx) {
+            Some(_) => playback.shown_time(cx).0,
+            None => playback.live_position(),
+        };
+        let measured = unix_time().saturating_sub(position.as_secs() as i64);
+        started_at.abs_diff(measured) > MAX_START_DRIFT_SECONDS
     }
 
     fn publish(&mut self, cx: &mut Context<Self>) {
@@ -254,9 +314,7 @@ impl Discord {
                     this.lookup = None;
                     this.asked = None;
                     match found {
-                        Ok(cover) => {
-                            this.found.insert(query, cover);
-                        }
+                        Ok(cover) => keep(&mut this.found, query, cover),
                         Err(error) => {
                             log::warn!("discord: cannot look up the artwork: {error:#}");
                             this.failed = Some(query);
@@ -277,7 +335,9 @@ impl Discord {
                     this.asked = None;
                     match uploaded {
                         Ok(url) => {
-                            this.uploaded.insert(upload.key, (url, Instant::now()));
+                            let now = Instant::now();
+                            drop_stale(&mut this.uploaded, now);
+                            keep(&mut this.uploaded, upload.key, (url, now));
                         }
                         Err(error) => {
                             log::warn!("discord: cannot upload the cover: {error:#}");
@@ -293,29 +353,33 @@ impl Discord {
 
     fn shown(&mut self, cx: &App) -> Shown {
         self.wanted = None;
+        let settings = self.settings.read(cx);
+        // nothing is read or built for a status that is turned off
+        if !settings.discord_presence() {
+            return Shown::Off;
+        }
         let playback = self.playback.read(cx);
         // while another device has playback, the status is what plays there
         let (track, playing, position) = match playback.steered(cx) {
             Some(steered) => (
-                playback.shown_track(cx),
+                playback.shown_track(cx).map(Cow::Owned),
                 steered.state.playing,
                 playback.shown_time(cx).0,
             ),
             None => (
-                playback.track().cloned(),
+                playback.track().map(Cow::Borrowed),
                 playback.wants_playing(),
                 playback.live_position(),
             ),
         };
-        let Some(track) = &track else {
+        let Some(track) = track.as_deref() else {
             self.timing.reset();
             return Shown::Off;
         };
         // a paused status stays up when enabled, but without the timestamps, so nothing keeps counting
 
         let since = self.timing.listening_since();
-        let settings = self.settings.read(cx);
-        if !settings.discord_presence() || !playing && !settings.discord_show_paused() {
+        if !playing && !settings.discord_show_paused() {
             return Shown::Off;
         }
         // Spotify shows its own status on Discord while Connect plays, which a cast screen or a
@@ -476,6 +540,7 @@ async fn run(mut receiver: watch::Receiver<Shown>) {
     let mut client = Client::new(APPLICATION_ID);
     let mut shown = Shown::Off;
     let mut reported: Option<String> = None;
+    let mut retry = RETRY_DELAY;
 
     while let Some(wanted) = next_presence(&mut receiver, &shown).await {
         // the socket blocks on both halves of a round trip, so it gets a thread of its own
@@ -495,6 +560,7 @@ async fn run(mut receiver: watch::Receiver<Shown>) {
             Ok(()) => {
                 shown = wanted;
                 reported = None;
+                retry = RETRY_DELAY;
             }
             // Offering the same refused payload again would only reconnect forever, so it
             // counts as shown and waits for the next change.
@@ -510,8 +576,9 @@ async fn run(mut receiver: watch::Receiver<Shown>) {
                             return;
                         }
                     }
-                    () = tokio::time::sleep(RETRY_DELAY) => {}
+                    () = tokio::time::sleep(retry) => {}
                 }
+                retry = backoff(retry);
             }
         }
     }
@@ -541,6 +608,28 @@ async fn next_presence(receiver: &mut watch::Receiver<Shown>, shown: &Shown) -> 
             }
         }
     }
+}
+
+/// The wait before the next try after one more failed to reach Discord.
+fn backoff(retry: Duration) -> Duration {
+    (retry * 2).min(RETRY_CAP)
+}
+
+/// Puts `value` under `key`, first letting another entry go once `map` holds `KEPT_COVERS`.
+/// Which one goes does not matter, since any of them is only a lookup saved.
+fn keep<K: Clone + Eq + Hash, V>(map: &mut HashMap<K, V>, key: K, value: V) {
+    if map.len() >= KEPT_COVERS && !map.contains_key(&key) {
+        let evicted = map.keys().next().cloned();
+        if let Some(evicted) = evicted {
+            map.remove(&evicted);
+        }
+    }
+    map.insert(key, value);
+}
+
+/// Lets go of the uploads too old to show again, which `own_upload` would upload anew anyway.
+fn drop_stale(uploaded: &mut HashMap<String, (String, Instant)>, now: Instant) {
+    uploaded.retain(|_, (_, at)| now.saturating_duration_since(*at) < UPLOAD_FRESH);
 }
 
 /// Says what went wrong once, however long it goes on going wrong.
@@ -758,6 +847,43 @@ mod tests {
             album_artist: album_artist.to_owned(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_closed_discord_is_tried_less_and_less_often() {
+        let mut retry = RETRY_DELAY;
+        let mut waits = Vec::new();
+        for _ in 0..6 {
+            retry = backoff(retry);
+            waits.push(retry.as_secs());
+        }
+        assert_eq!(waits, [6, 12, 24, 30, 30, 30]);
+    }
+
+    #[test]
+    fn the_remembered_covers_stay_within_their_cap() {
+        let mut found = HashMap::new();
+        for cover in 0..KEPT_COVERS * 3 {
+            keep(&mut found, cover, Some(format!("cover {cover}")));
+        }
+        assert_eq!(found.len(), KEPT_COVERS);
+        keep(&mut found, KEPT_COVERS * 3 - 1, None);
+        assert_eq!(found.len(), KEPT_COVERS);
+        assert_eq!(found.get(&(KEPT_COVERS * 3 - 1)), Some(&None));
+    }
+
+    #[test]
+    fn an_upload_too_old_to_show_is_let_go() {
+        let at = Instant::now();
+        let mut uploaded = HashMap::from([
+            ("old".to_owned(), ("https://old".to_owned(), at)),
+            (
+                "new".to_owned(),
+                ("https://new".to_owned(), at + UPLOAD_FRESH),
+            ),
+        ]);
+        drop_stale(&mut uploaded, at + UPLOAD_FRESH + Duration::from_secs(1));
+        assert_eq!(uploaded.keys().collect::<Vec<_>>(), ["new"]);
     }
 
     #[test]

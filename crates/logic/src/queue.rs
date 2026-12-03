@@ -632,8 +632,10 @@ impl<O: Clone + PartialEq> Order<O> {
     }
 
     /// Swaps in a newer copy of each track `fresh` knows, keeping every entry's place, kind and
-    /// origin. Returns whether anything changed.
+    /// origin. Returns whether anything changed. The entries that held one track share its new
+    /// copy too, as the play order and `source` share the one they were given.
     pub fn refresh<'a>(&mut self, fresh: impl Fn(&TrackId) -> Option<&'a Track>) -> bool {
+        let mut copies: HashMap<*const Track, Arc<Track>> = HashMap::new();
         let mut changed = false;
         for entry in self
             .past
@@ -646,7 +648,10 @@ impl<O: Clone + PartialEq> Order<O> {
                 continue;
             };
             if entry.track.as_ref() != track {
-                entry.track = Arc::new(track.clone());
+                let copy = copies
+                    .entry(std::ptr::from_ref(track))
+                    .or_insert_with(|| Arc::new(track.clone()));
+                entry.track = Arc::clone(copy);
                 changed = true;
             }
         }
@@ -1842,6 +1847,30 @@ mod tests {
             local
         ));
         assert!(current.is_some());
+    }
+
+    #[test]
+    fn a_refreshed_track_stays_shared_between_the_play_order_and_its_source() {
+        let mut order = super::Order::<()>::new(false);
+        order.start(vec![track("a"), track("b"), track("c")], 0, None);
+        let renamed = Track {
+            name: "b, retagged".to_owned(),
+            ..track("b")
+        };
+
+        assert!(order.refresh(|id| (*id == *"b").then_some(&renamed)));
+        let upcoming = order
+            .upcoming
+            .iter()
+            .find(|entry| entry.track.name == renamed.name)
+            .expect("b is still upcoming");
+        let source = order
+            .source
+            .iter()
+            .find(|entry| entry.track.name == renamed.name)
+            .expect("b is still in the source");
+        assert!(Arc::ptr_eq(&upcoming.track, &source.track));
+        assert!(!order.refresh(|id| (*id == *"b").then_some(&renamed)));
     }
 
     #[test]
