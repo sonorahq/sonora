@@ -117,38 +117,51 @@ fn universal(text: &str) -> String {
     romanized
 }
 
+/// Marks that open a group, so the word after them follows without a space. Straight quotes are
+/// included since they open as often as they close.
+const HUGS_NEXT: &str = "([{<\"'“‘";
+
+/// Marks that open a group and so take a space before them after a word.
+const OPENS: &str = "([{<“‘";
+
 /// Writes Han characters as lowercase pinyin with tone marks, one spaced syllable each, and
 /// full-width punctuation as its ASCII form so it hugs the syllable before it.
 fn chinese(text: &str) -> String {
     let mut romanized = String::new();
-    let mut after_syllable = false;
+    let mut after_break = false;
     for letter in text.chars() {
         if let Some(syllable) = letter.to_pinyin() {
             if romanized
                 .chars()
                 .next_back()
-                .is_some_and(|last| !last.is_whitespace() && !"([{\"'".contains(last))
+                .is_some_and(|last| !last.is_whitespace() && !HUGS_NEXT.contains(last))
             {
                 romanized.push(' ');
             }
             romanized.push_str(syllable.with_tone());
-            after_syllable = true;
+            after_break = true;
             continue;
         }
+        let punctuation = is_full_width_punctuation(letter) && !letter.is_whitespace();
         let mut buffer = [0; 4];
-        let written = match non_latin_letter(letter) || is_full_width_punctuation(letter) {
-            true => deunicode_char(letter).unwrap_or(""),
-            false => letter.encode_utf8(&mut buffer),
+        let written = match (punctuation, non_latin_letter(letter)) {
+            (true, _) => deunicode_char(letter).unwrap_or("").trim(),
+            (false, true) => deunicode_char(letter).unwrap_or(""),
+            (false, false) => letter.encode_utf8(&mut buffer),
         };
-        if after_syllable
+        if after_break
             && written
                 .chars()
                 .next()
-                .is_some_and(|first| first.is_alphanumeric() || "([{".contains(first))
+                .is_some_and(|first| first.is_alphanumeric() || OPENS.contains(first))
         {
             romanized.push(' ');
         }
-        after_syllable = false;
+        after_break = punctuation
+            && written
+                .chars()
+                .next_back()
+                .is_some_and(|last| !HUGS_NEXT.contains(last));
         romanized.push_str(written);
     }
     romanized
