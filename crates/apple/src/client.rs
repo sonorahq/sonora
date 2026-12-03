@@ -2308,7 +2308,10 @@ impl MusicApi for AppleClient {
                     .unwrap_or("For you")
                     .to_owned();
                 log_left_out(&title, group.relationships.contents.rows(), |kind| {
-                    matches!(kind, "playlists" | "albums")
+                    matches!(
+                        kind,
+                        "playlists" | "library-playlists" | "albums" | "library-albums" | "artists"
+                    )
                 });
                 let items: Vec<GenreItem> = group
                     .relationships
@@ -2317,7 +2320,12 @@ impl MusicApi for AppleClient {
                     .iter()
                     .filter_map(|row| match row.kind.as_str() {
                         Some("playlists") => wire::playlist(row).map(GenreItem::Playlist),
+                        Some("library-playlists") => {
+                            wire::library_playlist(row, OWNER).map(GenreItem::Playlist)
+                        }
                         Some("albums") => wire::album(row).map(GenreItem::Album),
+                        Some("library-albums") => wire::library_album(row).map(GenreItem::Album),
+                        Some("artists") => wire::saved_artist(row).map(GenreItem::Artist),
                         _ => None,
                     })
                     .collect();
