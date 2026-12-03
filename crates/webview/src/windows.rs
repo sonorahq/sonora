@@ -6,15 +6,16 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, Result, bail};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     CreateCoreWebView2EnvironmentWithOptions, ICoreWebView2, ICoreWebView2_2,
-    ICoreWebView2Controller, ICoreWebView2Environment10,
+    ICoreWebView2Controller, ICoreWebView2Environment10, ICoreWebView2EnvironmentOptions,
 };
 use webview2_com::{
     AddScriptToExecuteOnDocumentCreatedCompletedHandler, CoTaskMemPWSTR,
-    CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
-    ExecuteScriptCompletedHandler, GetCookiesCompletedHandler,
+    CoreWebView2EnvironmentOptions, CreateCoreWebView2ControllerCompletedHandler,
+    CreateCoreWebView2EnvironmentCompletedHandler, ExecuteScriptCompletedHandler,
+    GetCookiesCompletedHandler,
 };
 use windows::Win32::Foundation::{E_POINTER, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -27,7 +28,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{GUID, Interface as _, PCWSTR, PWSTR, w};
 
 use crate::native::{Fetch, HEIGHT, MIN_HEIGHT, MIN_WIDTH, Reading, WIDTH};
-use crate::{Cookie, Target};
+use crate::{Cookie, Proxy, Scheme, Target};
 
 pub(crate) fn supported() -> bool {
     true
@@ -52,7 +53,8 @@ struct Browser {
 }
 
 impl Window {
-    pub(crate) fn open(target: &Target) -> Result<Self> {
+    pub(crate) fn open(target: &Target, proxy: Option<&Proxy>) -> Result<Self> {
+        let arguments = proxy.map(browser_arguments).transpose()?;
         let hwnd = create_window(&target.title)?;
         let browser = Rc::new(RefCell::new(None));
         let begun = begin_environment(
@@ -60,6 +62,7 @@ impl Window {
             &target.url,
             target.script.clone(),
             Rc::downgrade(&browser),
+            arguments,
         );
         if let Err(error) = begun {
             let _ = unsafe { DestroyWindow(hwnd) };
@@ -192,12 +195,26 @@ impl Drop for Window {
     }
 }
 
+/// The Chromium switch that sends every page through `proxy`. WebView2 cannot hand a proxy a user
+/// name and password, and Chromium speaks SOCKS4 with an address alone, so a proxy that needs
+/// either keeps the window shut rather than letting it go around the proxy.
+fn browser_arguments(proxy: &Proxy) -> Result<String> {
+    if proxy.credentials.is_some() {
+        bail!("a browser window on Windows cannot hand a proxy its user name and password");
+    }
+    if proxy.scheme == Scheme::Socks4a {
+        bail!("a browser window on Windows cannot go through a SOCKS4a proxy");
+    }
+    Ok(format!("--proxy-server={}", proxy.uri(false)))
+}
+
 /// Starts WebView2 without pumping a nested message loop inside GPUI's click handler.
 fn begin_environment(
     hwnd: HWND,
     url: &str,
     script: Option<String>,
     browser: Weak<RefCell<Option<Browser>>>,
+    arguments: Option<String>,
 ) -> Result<()> {
     let url = url.to_string();
     let handler = CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(
@@ -212,12 +229,17 @@ fn begin_environment(
             Ok(())
         },
     ));
-    let folder = user_data_folder()?;
+    let folder = user_data_folder(arguments.as_deref())?;
+    let options = arguments.map(|arguments| {
+        let options = CoreWebView2EnvironmentOptions::default();
+        unsafe { options.set_additional_browser_arguments(arguments) };
+        ICoreWebView2EnvironmentOptions::from(options)
+    });
     unsafe {
         CreateCoreWebView2EnvironmentWithOptions(
             PCWSTR::null(),
             PCWSTR(folder.as_ptr()),
-            None,
+            options.as_ref(),
             &handler,
         )
     }
@@ -225,12 +247,15 @@ fn begin_environment(
 }
 
 /// Sonora's own cache folder for WebView2's browser state, as a wide string. WebView2 otherwise
-/// writes beside the executable, which an installed copy under Program Files cannot do.
-fn user_data_folder() -> Result<Vec<u16>> {
+/// writes beside the executable, which an installed copy under Program Files cannot do. A browser
+/// started with other `arguments` gets a folder of its own, named after them, since WebView2
+/// refuses a second set of switches on a folder a browser still runs on, as one may for a while
+/// after the proxy changes. Its profiles are private, so each folder keeps no browsing data.
+fn user_data_folder(arguments: Option<&str>) -> Result<Vec<u16>> {
     let folder = dirs::cache_dir()
         .unwrap_or_else(std::env::temp_dir)
         .join("sonora")
-        .join("webview2");
+        .join(super::profile_folder(arguments.unwrap_or_default()));
     std::fs::create_dir_all(&folder)
         .with_context(|| format!("cannot create {}", folder.display()))?;
     Ok(wide(&folder.to_string_lossy()))
@@ -483,5 +508,32 @@ extern "system" fn window_proc(
             unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
         }
         _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::browser_arguments;
+    use crate::{Proxy, Scheme};
+
+    fn proxy(scheme: Scheme, credentials: Option<(&str, &str)>) -> Proxy {
+        Proxy {
+            scheme,
+            host: "proxy.example".to_owned(),
+            port: 1080,
+            credentials: credentials.map(|(user, password)| (user.to_owned(), password.to_owned())),
+        }
+    }
+
+    #[test]
+    fn chromium_is_handed_a_proxy_it_can_go_through_and_never_a_password() {
+        let socks = browser_arguments(&proxy(Scheme::Socks5, None));
+        let password = browser_arguments(&proxy(Scheme::Http, Some(("u", "p"))));
+        assert_eq!(
+            socks.ok().as_deref(),
+            Some("--proxy-server=socks5://proxy.example:1080")
+        );
+        assert!(password.is_err());
+        assert!(browser_arguments(&proxy(Scheme::Socks4a, None)).is_err());
     }
 }

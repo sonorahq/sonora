@@ -20,7 +20,8 @@
 //! `supported() == false` and `Page::open` fails, so a caller falls back to pasting a header or
 //! goes without a token.
 
-use anyhow::Result;
+use anyhow::{Context as _, Result, bail};
+use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 
 #[cfg(target_os = "macos")]
 mod macos;
@@ -77,6 +78,86 @@ impl Target {
     }
 }
 
+/// How a window reaches the internet: through the proxy a request for its first page takes, for
+/// every page it loads but those on this machine, where a sign-in ends on the app's own listener,
+/// as Spotify's does on 127.0.0.1. A page of a sign-in window is never on the local network a
+/// bypass list keeps away from the proxy, so no list is handed over. It shows its credentials to
+/// tests alone, so no log can write them out.
+#[derive(Clone, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
+pub(crate) struct Proxy {
+    pub(crate) scheme: Scheme,
+    /// The proxy's name or address, as a url writes it, an IPv6 one in brackets.
+    pub(crate) host: String,
+    pub(crate) port: u16,
+    /// The user name and password, decoded, when the proxy asks for them.
+    pub(crate) credentials: Option<(String, String)>,
+}
+
+/// The protocols a window can speak to a proxy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Scheme {
+    Http,
+    Socks4,
+    /// SOCKS4 handing the proxy the name rather than an address.
+    Socks4a,
+    /// SOCKS5 as every engine here speaks it, which hands the proxy the name as socks5h asks.
+    Socks5,
+}
+
+/// The port a SOCKS proxy written without one listens on.
+const SOCKS_PORT: u16 = 1080;
+
+impl Proxy {
+    /// The proxy a request for `page` goes through, or none. One no window can go through is an
+    /// error rather than none, so the window stays shut instead of going around it.
+    fn for_page(page: &str) -> Result<Option<Self>> {
+        net::proxy_for(page).map(|url| Self::read(&url)).transpose()
+    }
+
+    fn read(url: &net::Url) -> Result<Self> {
+        let scheme = match url.scheme() {
+            "http" => Scheme::Http,
+            "socks4" => Scheme::Socks4,
+            "socks4a" => Scheme::Socks4a,
+            "socks5" | "socks5h" => Scheme::Socks5,
+            other => bail!("a browser window cannot go through an {other} proxy"),
+        };
+        let decode = |part: &str| percent_decode_str(part).decode_utf8_lossy().into_owned();
+        Ok(Self {
+            scheme,
+            host: url
+                .host_str()
+                .context("the proxy names no host")?
+                .to_owned(),
+            port: url.port_or_known_default().unwrap_or(SOCKS_PORT),
+            credentials: (!url.username().is_empty() || url.password().is_some()).then(|| {
+                let password = url.password().unwrap_or_default();
+                (decode(url.username()), decode(password))
+            }),
+        })
+    }
+
+    /// The proxy written as a url, with its credentials when `credentials` asks for them.
+    pub(crate) fn uri(&self, credentials: bool) -> String {
+        let scheme = match self.scheme {
+            Scheme::Http => "http",
+            Scheme::Socks4 => "socks4",
+            Scheme::Socks4a => "socks4a",
+            Scheme::Socks5 => "socks5",
+        };
+        let user = match (&self.credentials, credentials) {
+            (Some((user, password)), true) => format!(
+                "{}:{}@",
+                utf8_percent_encode(user, NON_ALPHANUMERIC),
+                utf8_percent_encode(password, NON_ALPHANUMERIC)
+            ),
+            _ => String::new(),
+        };
+        format!("{scheme}://{user}{}:{}", self.host, self.port)
+    }
+}
+
 /// One cookie as the page holds it. `domain` keeps the leading dot when the browser stored one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Cookie {
@@ -127,7 +208,11 @@ pub fn probed() -> Option<i32> {
 impl Page {
     /// Opens the window and starts loading the target url. Must run on the main thread.
     pub fn open(target: Target) -> Result<Self> {
-        let window = platform::Window::open(&target)?;
+        let proxy = Proxy::for_page(&target.url)?;
+        let window = platform::Window::open(&target, proxy.as_ref())?;
+        if let Some(proxy) = &proxy {
+            log::info!("webview: the window goes through {}", proxy.uri(false));
+        }
         Ok(Self {
             target,
             window,
@@ -225,9 +310,84 @@ fn proven(header: &str, proof: &[String]) -> bool {
         .any(|(name, value)| !value.trim().is_empty() && proof.iter().any(|wanted| wanted == name))
 }
 
+/// The name of the WebView2 folder a browser started with `switches` keeps its profile in. A
+/// running browser refuses its folder to one started with other switches, so no two sets of
+/// switches may share a name: every byte but a letter or a digit is written as `_` and its two
+/// hex digits.
+#[cfg(any(target_os = "windows", test))]
+fn profile_folder(switches: &str) -> String {
+    switches
+        .bytes()
+        .fold(String::from("webview2"), |mut name, byte| {
+            match byte.is_ascii_alphanumeric() {
+                true => name.push(char::from(byte)),
+                false => name.push_str(&format!("_{byte:02x}")),
+            }
+            name
+        })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Cookie, header, matches, proven};
+    use super::{Cookie, Proxy, SOCKS_PORT, Scheme, header, matches, profile_folder, proven};
+
+    #[test]
+    fn proxies_told_apart_only_by_punctuation_keep_profiles_of_their_own() {
+        let dashed = profile_folder("--proxy-server=http://proxy-a.example:8080");
+        let dotted = profile_folder("--proxy-server=http://proxy.a.example:8080");
+        assert_ne!(dashed, dotted);
+        assert!(
+            (dashed.chars().chain(dotted.chars())).all(|c| c.is_ascii_alphanumeric() || c == '_')
+        );
+        assert_eq!(
+            dashed,
+            profile_folder("--proxy-server=http://proxy-a.example:8080")
+        );
+        assert_eq!(profile_folder(""), "webview2");
+    }
+
+    fn read(address: &str) -> anyhow::Result<Proxy> {
+        Proxy::read(&net::Url::parse(address).expect("an address"))
+    }
+
+    #[test]
+    fn a_window_takes_the_proxy_with_its_port_and_decoded_credentials() {
+        let proxy = read("http://u%40x:p%3Aw@proxy.example:3128").expect("an http proxy");
+        assert_eq!(
+            proxy,
+            Proxy {
+                scheme: Scheme::Http,
+                host: "proxy.example".to_owned(),
+                port: 3128,
+                credentials: Some(("u@x".to_owned(), "p:w".to_owned())),
+            }
+        );
+        assert_eq!(proxy.uri(false), "http://proxy.example:3128");
+        assert_eq!(proxy.uri(true), "http://u%40x:p%3Aw@proxy.example:3128");
+        let unnamed = read("http://:secret@proxy.example:3128").expect("an http proxy");
+        assert_eq!(
+            unnamed.credentials,
+            Some((String::new(), "secret".to_owned()))
+        );
+    }
+
+    #[test]
+    fn a_socks_proxy_written_without_a_port_listens_on_1080() {
+        let socks5h = read("socks5h://proxy.example").expect("a socks5 proxy");
+        let socks4a = read("socks4a://[::1]:9050").expect("a socks4a proxy");
+        assert_eq!((socks5h.scheme, socks5h.port), (Scheme::Socks5, SOCKS_PORT));
+        assert_eq!(socks5h.uri(true), "socks5://proxy.example:1080");
+        assert_eq!(socks4a.uri(false), "socks4a://[::1]:9050");
+        assert_eq!(
+            read("http://proxy.example").map(|proxy| proxy.port).ok(),
+            Some(80)
+        );
+    }
+
+    #[test]
+    fn a_proxy_no_window_can_speak_to_keeps_the_window_shut() {
+        assert!(read("https://proxy.example").is_err());
+    }
 
     fn cookie(name: &str, domain: &str) -> Cookie {
         Cookie {
