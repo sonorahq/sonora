@@ -41,6 +41,11 @@ pub const LINUX_ICONS: &[(u32, &[u8])] = &[
 pub struct Assets;
 
 impl Assets {
+    /// Registers every embedded face before the first window draws. The faces are borrowed from
+    /// the binary, not copied, and only the tables that describe a face are read, so the 4 MiB
+    /// Hangul face keeps a few pages in memory until Korean is drawn. Registering Hangul or
+    /// Vazirmatn after the first frame would draw that frame's Korean as boxes and its Persian in
+    /// a stand-in face.
     pub fn load_fonts(&self, cx: &App) -> Result<()> {
         let embedded = FONTS
             .iter()

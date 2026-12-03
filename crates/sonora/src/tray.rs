@@ -11,7 +11,7 @@ use gpui::http_client::{AsyncBody, HttpClient};
 use gpui::{App, AppContext as _, Context, Entity, Global, SharedString, Task};
 use i18n::t;
 use router::Destination;
-use state::{Outcome, PlaybackState, Repeat, Sonora, Toasts};
+use state::{Io, Outcome, PlaybackState, Repeat, Sonora, Toasts};
 use tokio::sync::mpsc::{self, UnboundedReceiver};
 
 #[cfg(any(target_os = "macos", windows))]
@@ -250,8 +250,9 @@ impl Tray {
 
     fn load(&self, cover: String, cx: &mut Context<Self>) -> Task<()> {
         let http = cx.http_client();
+        let io = Io::global(cx);
         cx.spawn(async move |this, cx| {
-            let art = match cx.background_spawn(art(cover, http)).await {
+            let art = match cx.background_spawn(art(cover, http, io)).await {
                 Ok(art) => art,
                 Err(error) => return log::warn!("tray: cannot draw the cover: {error:#}"),
             };
@@ -276,11 +277,24 @@ fn open(cx: &mut App) {
 
 /// Reads a cover, over http or from the disk, and scales it down to a menu row. An unreadable
 /// cover leaves the caption on its own rather than holding up the rest of the menu.
-async fn art(cover: String, http: Arc<dyn HttpClient>) -> Result<Art> {
-    let bytes = match cover.starts_with("http://") || cover.starts_with("https://") {
-        true => fetch(&http, &cover).await?,
-        false => {
-            let path = cover.strip_prefix("file://").unwrap_or(&cover);
+async fn art(cover: String, http: Arc<dyn HttpClient>, io: Io) -> Result<Art> {
+    let fetched = match cover.starts_with("http://") || cover.starts_with("https://") {
+        true => Some(fetch(&http, &cover).await?),
+        false => None,
+    };
+    io.spawn_blocking(move || thumbnail(&cover, fetched))
+        .await
+        .context("cannot draw the cover")?
+}
+
+/// Scales a fetched cover, or reads one from the disk first, down to a menu row. It blocks on the
+/// disk and the decoder, so it runs on tokio's blocking threads like the other cover reads, rather
+/// than tying up one of GPUI's background workers while a cover on a slow or network disk loads.
+fn thumbnail(cover: &str, fetched: Option<Vec<u8>>) -> Result<Art> {
+    let bytes = match fetched {
+        Some(bytes) => bytes,
+        None => {
+            let path = cover.strip_prefix("file://").unwrap_or(cover);
             std::fs::read(path).context("cannot read the cover")?
         }
     };
@@ -375,5 +389,59 @@ fn clip(text: &str, limit: usize) -> String {
             format!("{trimmed}…")
         }
         None => text.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Cursor;
+
+    use gpui::http_client::BlockedHttpClient;
+    use image::{ImageFormat, RgbaImage};
+
+    use super::*;
+
+    fn png(width: u32, height: u32) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        RgbaImage::from_pixel(width, height, image::Rgba([200, 40, 90, 255]))
+            .write_to(&mut Cursor::new(&mut bytes), ImageFormat::Png)
+            .unwrap();
+        bytes
+    }
+
+    #[test]
+    fn a_fetched_cover_shrinks_to_a_menu_row() {
+        let art = thumbnail("https://example.com/cover.png", Some(png(300, 150))).unwrap();
+
+        assert_eq!((art.width, art.height), (COVER, COVER / 2));
+        assert_eq!(art.data.len(), (COVER * COVER / 2 * 4) as usize);
+        assert_eq!(art.data[..4], [200, 40, 90, 255]);
+    }
+
+    #[test]
+    fn a_local_cover_is_read_from_its_file_url() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("cover.png");
+        std::fs::write(&path, png(64, 64)).unwrap();
+        let http: Arc<dyn HttpClient> = Arc::new(BlockedHttpClient::new());
+        let io = Io::new().unwrap();
+
+        let art = gpui::block_on(art(format!("file://{}", path.display()), http, io)).unwrap();
+        assert_eq!((art.width, art.height), (COVER, COVER));
+    }
+
+    #[test]
+    fn a_cover_that_cannot_be_fetched_is_an_error() {
+        let http: Arc<dyn HttpClient> = Arc::new(BlockedHttpClient::new());
+        let io = Io::new().unwrap();
+
+        let art = gpui::block_on(art("https://example.com/cover.png".to_owned(), http, io));
+
+        assert!(art.is_err());
+    }
+
+    #[test]
+    fn a_missing_cover_is_an_error() {
+        assert!(thumbnail("/nonexistent/sonora/cover.png", None).is_err());
     }
 }
