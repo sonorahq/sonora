@@ -10,6 +10,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - Album and playlist pages show their blurred cover behind the header.
+- Route Sonora through an HTTP or SOCKS proxy from Settings → General.
 
 ### Changed
 
