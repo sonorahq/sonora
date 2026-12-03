@@ -90,7 +90,9 @@ impl Slots {
         Some(
             self.fit(div().flex().min_w_0(), width, level, window)
                 .opacity(fade(level))
-                .child(element)
+                // A closing element that faded out keeps only its room, since it would overhang
+                // its narrowing slot and take clicks meant for its neighbours.
+                .children((shown || level > CLEAR).then_some(element))
                 .into_any_element(),
         )
     }
