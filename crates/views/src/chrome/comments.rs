@@ -49,9 +49,11 @@ const RULE: Pixels = px(1.);
 /// How big the face of an artist who liked a comment is beside the small text, and the heart on
 /// it beside the face.
 const HEARTED_FACE: f32 = 1.4;
-const HEARTED_HEART: f32 = 0.7;
+const HEARTED_HEART: f32 = 0.6;
 /// How much of the dot under the heart the heart fills.
-const HEARTED_INK: f32 = 0.7;
+const HEARTED_INK: f32 = 0.75;
+/// The group a comment's row is, so what sits on it can follow it under the pointer.
+const ROW: &str = "comment-row";
 
 /// The panel: its title, the field the listener writes in, the comments, and the ones playback
 /// passed popping up at its foot.
@@ -186,11 +188,11 @@ impl Comments {
             .flex_none()
             .flex_col()
             .gap_1()
-            // as far from the sides as from the line above it and the foot below
-            .px(theme.metrics.pad)
-            .pt(theme.metrics.pad)
+            // inset as the list insets its comments, so the field lines up with them
+            .px_2()
+            .pt_2()
             // it sits at the very foot of the panel, clear of a player bar that runs under it
-            .pb(Chrome::sidebar_bottom(cx) + theme.metrics.pad)
+            .pb(Chrome::sidebar_bottom(cx) + window.rem_size() * 0.5)
             .border_t_1()
             .border_color(theme.border)
             .children(replying)
@@ -494,6 +496,7 @@ impl CommentList {
             .px_2()
             .py_2()
             .rounded(theme.radius)
+            .group(ROW)
             .child(
                 div()
                     .flex_none()
@@ -758,18 +761,20 @@ fn hearted(comment: &Comment, cx: &App) -> Option<impl IntoElement> {
             .flex_none()
             .size(face)
             .child(jam::adder_face(artist, face))
-            // the heart sits on a dot of the panel's own colour, so it reads over any face
+            // the heart sits on the face's corner, on a dot of the row's own colour that turns
+            // with the row under the pointer, so it reads over any face as a cut out of it
             .child(
                 div()
                     .absolute()
-                    .right(-dot / 3.)
-                    .bottom(-dot / 3.)
+                    .right(-dot / 4.)
+                    .bottom(-dot / 4.)
                     .size(dot)
                     .flex()
                     .items_center()
                     .justify_center()
                     .rounded_full()
                     .bg(theme.sidebar)
+                    .group_hover(ROW, |style| style.bg(theme.secondary_hover))
                     .child(
                         svg()
                             .size(dot * HEARTED_INK)
