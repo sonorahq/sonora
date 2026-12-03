@@ -81,6 +81,7 @@ gpui_platform = { git = "https://github.com/sonorahq/gpui", rev = "027d9dbe0f27e
     "x11",
 ] }
 http = "1.5"
+hyper-util = { version = "0.1.21", features = ["client-legacy", "client-proxy", "tokio"] }
 winresource = "0.1"
 x11rb = { version = "0.14", features = ["allow-unsafe-code"] }
 windows = { version = "0.62", features = [
@@ -263,6 +264,7 @@ tokio-tungstenite = { version = "0.30", default-features = false, features = [
     "connect",
     "rustls-tls-native-roots",
 ] }
+tower-service = "0.3"
 
 [patch.crates-io]
 # Symphonia 0.6.1 plus a fix that decodes the 33-bit side channel of 32-bit stereo FLAC. Every
