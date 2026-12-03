@@ -10039,7 +10039,7 @@ dependencies = [
 [[package]]
 name = "ytmusic"
 version = "0.1.0"
-source = "git+https://github.com/sonorahq/ytmusic-rs?rev=22ee5d4#22ee5d4ec1c4d7ad03760c05351bc039c57934a2"
+source = "git+https://github.com/sonorahq/ytmusic-rs?rev=106e30b#106e30bf0bbbbe36b8936f28ed2b1acb0afb6161"
 dependencies = [
  "anyhow",
  "async-trait",
