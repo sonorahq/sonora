@@ -155,6 +155,13 @@ impl OutputMenu {
         cx.notify();
     }
 
+    /// Shuts the menu, as its popup's close does.
+    pub(crate) fn close(&mut self, cx: &mut Context<Self>) {
+        if self.at.take().is_some() {
+            cx.notify();
+        }
+    }
+
     /// Whether the menu is open.
     pub(crate) fn is_open(&self) -> bool {
         self.at.is_some()

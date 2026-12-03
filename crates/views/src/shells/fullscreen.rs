@@ -347,7 +347,11 @@ impl FullscreenView {
                 self.last_pos = None;
                 self.stir(cx);
             }
-            false => self.rest = None,
+            false => {
+                self.rest = None;
+                // a menu left open would otherwise hold the controls up when the view returns
+                self.outputs.update(cx, |outputs, cx| outputs.close(cx));
+            }
         }
         cx.notify();
     }
