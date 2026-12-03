@@ -358,6 +358,7 @@ pub(super) fn track_from(uri: &str, track: &TrackMessage) -> Track {
         name: non_empty(track.name.as_deref())
             .unwrap_or(UNKNOWN)
             .to_owned(),
+        subtitle_len: 0,
         artists,
         artist_refs,
         album: track

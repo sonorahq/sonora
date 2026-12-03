@@ -14,8 +14,8 @@ use gpui::accesskit::Role;
 use gpui::prelude::FluentBuilder as _;
 use gpui::prelude::StatefulInteractiveElement as _;
 use gpui::{
-    AnyElement, App, Context, ElementId, Entity, Hsla, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, SharedString, Styled as _, WeakEntity, div,
+    AnyElement, App, Context, ElementId, Entity, HighlightStyle, Hsla, InteractiveElement as _,
+    IntoElement as _, ParentElement as _, SharedString, Styled as _, WeakEntity, div,
 };
 use music::{Album, Arrival, ArtistRef, Track, TrackId};
 use router::Destination;
@@ -590,9 +590,23 @@ impl TrackSource {
         detail: Hsla,
         cx: &App,
     ) -> AnyElement {
+        let (title, subtitle) = track.title_parts();
+        // gpui blends a highlight's color over the title's, so a title that is already dimmed,
+        // as on a row that cannot play, fades its subtitle instead
+        let faint = match color {
+            Some(_) => HighlightStyle {
+                fade_out: Some(0.5),
+                ..HighlightStyle::default()
+            },
+            None => HighlightStyle {
+                color: Some(detail),
+                ..HighlightStyle::default()
+            },
+        };
         cells::title(
             cell,
             track.name.clone(),
+            (!subtitle.is_empty()).then_some((title.len(), faint)),
             color,
             track.explicit.then(|| t!("song-explicit")),
             self.names_artists(cell, track, cx).then(|| {
