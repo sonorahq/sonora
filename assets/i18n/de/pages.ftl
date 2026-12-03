@@ -132,6 +132,7 @@ search-open-link = Link in Sonora öffnen
 search-recent = Letzte Suchen
 search-forget = Aus dem Verlauf entfernen
 genre-empty = Hier gibt es noch nichts zu sehen
+genre-featured = Im Fokus
 search-best-match = Beste Übereinstimmung
 search-no-matches = Keine Treffer
 search-results = Ergebnisse

@@ -1233,9 +1233,9 @@ impl AppleClient {
         }
     }
 
-    /// The page the web player calls New: the editors' shelves of new releases, new songs and
-    /// updated playlists for the storefront. A shelf with nothing Sonora can show is left out,
-    /// and so is the carousel at its top, which only repeats what the shelves hold.
+    /// The page the web player calls New: the picks of the carousel at its top, then the
+    /// editors' shelves of new releases, new songs and updated playlists for the storefront. A
+    /// shelf with nothing Sonora can show is left out.
     async fn new_feed(&self) -> Result<GenreDetail> {
         let path = format!(
             "/editorial/{}/groupings",
@@ -1279,9 +1279,30 @@ impl AppleClient {
                 (!items.is_empty()).then_some(GenreSection { title, items })
             })
             .collect::<Vec<_>>();
-        log::debug!("apple: the new page has {} shelves", sections.len());
+        // The carousel at the top is a shelf of shelves: each of its children names one pick
+        // and the badge over it. A pick Sonora cannot open, such as a link, is left out.
+        let featured = shelves
+            .iter()
+            .flat_map(|shelf| shelf.relationships.children.rows())
+            .filter_map(|pick| {
+                let badge = wire::text(&pick.attributes.as_ref()?.design_badge)?;
+                let row = pick.relationships.contents.rows().first()?;
+                let item = match row.kind.as_str() {
+                    Some("albums") => wire::album(row).map(GenreItem::Album),
+                    Some("playlists") => wire::playlist(row).map(GenreItem::Playlist),
+                    _ => None,
+                }?;
+                Some(music::Featured { badge, item })
+            })
+            .collect::<Vec<_>>();
+        log::debug!(
+            "apple: the new page has {} picks and {} shelves",
+            featured.len(),
+            sections.len()
+        );
         Ok(GenreDetail {
             name: "nav-new".to_owned(),
+            featured,
             sections,
         })
     }
@@ -2447,6 +2468,7 @@ impl MusicApi for AppleClient {
             .to_owned();
         Ok(GenreDetail {
             name,
+            featured: Vec::new(),
             sections: self.charts(Some(genre_id)).await?,
         })
     }

@@ -1,16 +1,18 @@
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, Entity, FontWeight, Pixels, Render, ScrollHandle, WeakEntity, Window,
-    div, px,
+    AnyElement, App, Context, Entity, FontWeight, Pixels, Render, ScrollHandle, SharedString,
+    WeakEntity, Window, div, px,
 };
 use i18n::t;
 use state::{AppSettings, GenreDetails, Playback, Sonora};
+use std::rc::Rc;
 use ui::{ActiveTheme as _, Mode, Popovers, Scrollbar, Scroller, Skeleton, Text, vacant};
 
 use crate::chrome::{Chrome, Tool, Toolbar, Tooled, tools};
+use crate::shared::cards;
 use crate::shared::cells;
-use crate::shared::shelves::{self, Shelves};
+use crate::shared::shelves::{self, Rail, RailSpec, Shelves};
 use crate::shared::trouble;
 use music::{Genre, GenreItem, GenreSection};
 
@@ -23,6 +25,9 @@ pub(crate) struct GenreView {
     detail: Entity<GenreDetails>,
     settings: Entity<AppSettings>,
     shelves: Entity<Shelves>,
+    playback: Entity<Playback>,
+    /// The rail of the picks a page leads with, above its shelves.
+    featured: Rail,
     scrollbar: Entity<Scrollbar>,
     toolbar: Entity<Toolbar>,
     popovers: Popovers,
@@ -59,6 +64,8 @@ impl GenreView {
             detail,
             settings,
             shelves,
+            playback,
+            featured: Rail::new(id),
             scrollbar: cx.new(|_| Scrollbar::new(ScrollHandle::new()).watching(id)),
             toolbar,
             popovers: Popovers::default(),
@@ -95,6 +102,54 @@ impl Tooled for GenreView {
 }
 
 impl GenreView {
+    /// The picks the page leads with, as one rail of larger cards that each wear the
+    /// provider's badge over their title. Nothing on a page that leads with nothing.
+    fn featured(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let count = self.detail.read(cx).featured().len();
+        if count == 0 {
+            return None;
+        }
+        let (tile, columns) = shelves::featured_layout(self.width, window);
+        self.featured.sync();
+        let weak = cx.entity().downgrade();
+        let notify: Rc<dyn Fn(&mut App)> = Rc::new(move |cx: &mut App| {
+            weak.update(cx, |_, cx| cx.notify()).ok();
+        });
+        let drawn = self.me.clone();
+
+        Some(self.featured.render(
+            RailSpec {
+                tag: "genre-featured",
+                place: 0,
+                title: t!("genre-featured"),
+                count,
+                tile,
+                columns,
+                eyebrow: true,
+            },
+            window,
+            cx,
+            &notify,
+            move |position, _, cx| {
+                let Some(view) = drawn.upgrade() else {
+                    return div().into_any_element();
+                };
+                let held = view.read(cx);
+                let Some(pick) = held.detail.read(cx).featured().get(position) else {
+                    return div().into_any_element();
+                };
+                let id = SharedString::from(format!("genre-featured-{position}"));
+                cards::item_card(id, &pick.item, &held.playback, cx)
+                    .eyebrow(pick.badge.clone())
+                    .tile(tile)
+                    .flat()
+                    .aria_position_in_set(position + 1)
+                    .aria_size_of_set(count)
+                    .into_any_element()
+            },
+        ))
+    }
+
     /// The page a genre that did not load shows instead of its shelves. Opening the same genre
     /// again is the retry, since a failed load leaves the page empty.
     fn failure(&self, cx: &Context<Self>) -> Option<AnyElement> {
@@ -142,6 +197,7 @@ impl Render for GenreView {
             self.width = room;
         }
 
+        let featured = self.featured(window, cx);
         let detail = self.detail.read(cx);
         let loading = detail.is_loading();
         let title = detail.name().map(str::to_owned);
@@ -211,6 +267,7 @@ impl Render for GenreView {
                                         .child(vacant(label, cx)),
                                 )
                             })
+                            .children(featured)
                             .children(shelves),
                     ),
             )

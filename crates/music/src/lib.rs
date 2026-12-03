@@ -37,8 +37,8 @@ pub use models::NEW_FEED;
 pub use models::SearchPart;
 pub use models::{
     Album, AlbumCatalogue, AlbumDetail, Arrival, Artist, ArtistCatalogue, ArtistProfile, ArtistRef,
-    Contributor, CoverSize, Credit, Found, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed,
-    ImportedPlaylist, Lyrics, LyricsHit, LyricsLane, LyricsLine, LyricsQuery, LyricsWord,
+    Contributor, CoverSize, Credit, Featured, Found, Genre, GenreDetail, GenreItem, GenreSection,
+    HomeFeed, ImportedPlaylist, Lyrics, LyricsHit, LyricsLane, LyricsLine, LyricsQuery, LyricsWord,
     PinOutcome, PinTarget, PinTargetKind, Playlist, PlaylistDetail, RadioStation, ReleaseType,
     RomanizedText, SavedArtist, ScanDepth, ScanReport, StationDraft, Track, TrackKey, TrackTags,
     UserDetail, UserProfile, Voice, WritingSystem,

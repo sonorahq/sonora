@@ -21,6 +21,9 @@ const SPOKEN_WORD_DIRECTORIES: [&str; 2] = [
     "spotify:genre:0JQ5DArNBzkmxXHCqFLx3q", // Audiobooks
 ];
 const MADE_FOR_YOU: &str = "0JQ5DAt0tbjZptfcdMSKl3";
+/// The Browse hub of new releases: the editors' playlists of new music, then their pick of new
+/// albums. It is what the New entry of the sidebar opens.
+const NEW_RELEASES: &str = "0JQ5DAqbMKFz6FAsUtgAab";
 const ITEMS_PER_SHELF: usize = 10;
 const LIKED_SONGS_ART: &str = "https://misc.scdn.co/liked-songs/liked-songs-";
 
@@ -102,11 +105,19 @@ pub(super) async fn page(
     title: Option<&str>,
     preview: Option<tokio::sync::mpsc::Sender<GenreDetail>>,
 ) -> Result<GenreDetail> {
+    // The New page is the hub of new releases under the name the sidebar gives it, a Fluent key.
+    let (id, named) = match id == music::NEW_FEED {
+        true => (NEW_RELEASES, Some("nav-new")),
+        false => (id, None),
+    };
     let BrowsePage {
         mut name,
         sections,
         playlists,
     } = page_sections(session, id, None).await?;
+    if let Some(named) = named {
+        named.clone_into(&mut name);
+    }
     if name.is_empty()
         && let Some(title) = title
     {
@@ -128,6 +139,7 @@ pub(super) async fn page(
         if !ready.is_empty() {
             let _ = preview.try_send(GenreDetail {
                 name: name.clone(),
+                featured: Vec::new(),
                 sections: ready,
             });
         }
@@ -147,6 +159,7 @@ pub(super) async fn page(
     };
     Ok(GenreDetail {
         name,
+        featured: Vec::new(),
         sections: shelf_cards(sections, &cards),
     })
 }

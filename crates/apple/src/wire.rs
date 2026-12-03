@@ -167,6 +167,8 @@ pub struct Attributes<'a> {
     pub artist_name: Leaf<'a>,
     pub album_name: Leaf<'a>,
     pub curator_name: Leaf<'a>,
+    /// The few words over a pick in an editorial carousel, such as "NEW ALBUM".
+    pub design_badge: Leaf<'a>,
     pub content_rating: Leaf<'a>,
     pub release_date: Leaf<'a>,
     pub record_label: Leaf<'a>,

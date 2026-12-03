@@ -606,8 +606,13 @@ impl Rail {
             count,
             tile,
             columns,
+            eyebrow,
         } = spec;
-        let tall = Card::tile_height(tile, window, cx);
+        let tall = Card::tile_height(tile, window, cx)
+            + match eyebrow {
+                true => Card::eyebrow_height(window, cx),
+                false => Pixels::ZERO,
+            };
         let inset = cx.theme().metrics.inset;
         let scrolled = self.scroll.clone();
         let glided = self.glide.clone();
@@ -716,7 +721,7 @@ impl Rail {
 
 /// What a rail draws: its heading and the cards behind it. `tile` is how wide one card
 /// stands and `columns` how many fit across, which is what decides whether the paging
-/// arrows show.
+/// arrows show. `eyebrow` leaves room for a line over each card's title.
 pub(crate) struct RailSpec {
     pub tag: &'static str,
     pub place: usize,
@@ -724,6 +729,15 @@ pub(crate) struct RailSpec {
     pub count: usize,
     pub tile: Pixels,
     pub columns: usize,
+    pub eyebrow: bool,
+}
+
+/// How a rail of featured picks fills `width`: two thirds as many cards across as a shelf
+/// shows, so each stands larger, as `(tile, columns)`.
+pub(crate) fn featured_layout(width: Pixels, window: &Window) -> (Pixels, usize) {
+    let columns = (CardGrid::layout(width, window).columns * 2 / 3).max(1);
+    let tile = (width - RAIL_GAP * (columns - 1) as f32) / columns as f32;
+    (tile, columns)
 }
 
 /// The paging arrows of a rail head, which is what tells a crowded rail from a short one.

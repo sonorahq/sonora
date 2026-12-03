@@ -1924,6 +1924,7 @@ impl MusicApi for SubsonicClient {
         }
         Ok(GenreDetail {
             name: genre_id.to_owned(),
+            featured: Vec::new(),
             sections,
         })
     }

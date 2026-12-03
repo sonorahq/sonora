@@ -793,7 +793,11 @@ impl MusicApi for LocalClient {
                 items: tracks.into_iter().cloned().map(GenreItem::Track).collect(),
             });
         }
-        Ok(GenreDetail { name, sections })
+        Ok(GenreDetail {
+            name,
+            featured: Vec::new(),
+            sections,
+        })
     }
 
     async fn delete_track_file(&self, track_id: &str) -> Result<()> {

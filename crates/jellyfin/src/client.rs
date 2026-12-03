@@ -1503,7 +1503,11 @@ impl MusicApi for JellyfinClient {
         .filter(|(_, items)| !items.is_empty())
         .map(|(title, items)| GenreSection { title, items })
         .collect();
-        Ok(GenreDetail { name, sections })
+        Ok(GenreDetail {
+            name,
+            featured: Vec::new(),
+            sections,
+        })
     }
 
     /// The genre's own picture when it has one, else the cover of its most played album.

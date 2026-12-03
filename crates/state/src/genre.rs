@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui::{Context, Entity, Task};
-use music::{Genre, GenreDetail, GenreSection, MusicApi};
+use music::{Featured, Genre, GenreDetail, GenreSection, MusicApi};
 use serde::Deserialize;
 use tokio::task::AbortHandle;
 
@@ -297,6 +297,14 @@ impl GenreDetails {
             .as_ref()
             .map(|detail| detail.name.as_str())
             .filter(|name| !name.is_empty())
+    }
+
+    /// What the page leads with, above its shelves.
+    pub fn featured(&self) -> &[Featured] {
+        self.detail
+            .as_ref()
+            .map(|detail| detail.featured.as_slice())
+            .unwrap_or_default()
     }
 
     pub fn sections(&self) -> Rc<Vec<GenreSection>> {

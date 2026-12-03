@@ -495,9 +495,20 @@ pub struct HomeFeed {
     pub sections: Vec<GenreSection>,
 }
 
+/// One pick a provider's editors put at the top of a page, with the few words they file it
+/// under, such as "New album" or "Updated playlist", in the provider's own language.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Featured {
+    pub badge: String,
+    pub item: GenreItem,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GenreDetail {
     pub name: String,
+    /// What the editors lead the page with, drawn larger above its shelves. Empty on a page
+    /// that leads with nothing.
+    pub featured: Vec<Featured>,
     pub sections: Vec<GenreSection>,
 }
 
