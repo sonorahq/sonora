@@ -11,12 +11,14 @@ use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use bytes::Bytes;
 use http::HeaderMap;
 use rodio::Source as _;
 use serde::{Deserialize, Serialize};
 use spotifyapis::access_point::AudioKeyError;
 use spotifyapis::proto::extended_metadata::Track as TrackMessage;
 use spotifyapis::proto::extended_metadata::{ExtensionKind, MetadataPayload};
+use tokio::sync::watch;
 
 use engine::{self, Fetch, Loudness};
 use music::Quality;
@@ -35,6 +37,16 @@ const MEDIA_COUNTER: [u8; 16] = [
 /// Maximum CDN range size.
 const MAX_RANGE: u64 = 2 * 1024 * 1024;
 const MAX_DOWNLOAD: u64 = 256 * 1024 * 1024;
+
+/// Where Spotify serves the clear first part of an audio file by the file's id, which its own
+/// client plays from while the key is on its way. It is the file's first bytes as they read once
+/// decrypted, 128 KiB for most files.
+const HEADS: &str = "https://heads-fa-tls13.spotifycdn.com/head/";
+/// How long the head file may take before the track starts the usual way instead.
+const HEAD_TIMEOUT: Duration = Duration::from_secs(3);
+/// How long a track that started from its head plays before its key is asked for. A track
+/// skipped sooner never asks, which keeps rapid skipping off the access point's rate limit.
+const KEY_DELAY: Duration = Duration::from_secs(1);
 
 type Cipher = ctr::Ctr128BE<aes::Aes128>;
 
@@ -73,11 +85,52 @@ pub(super) struct Loaded {
     /// Range reader for seeks beyond buffered data, absent for complete downloads.
     reach: Option<Arc<Reach<Unlocked>>>,
     format: i32,
+    /// The key still on its way, for a track that started from its head file.
+    deferred: Option<Arc<Deferred>>,
 }
 
 /// Decrypts CDN data using the keystream offset for the first byte received.
 pub(super) struct Unlocked {
-    cipher: Cipher,
+    /// What decrypts each chunk, or `None` for a stream whose [`Late`] source decrypts.
+    cipher: Option<Cipher>,
+    /// The key fetch of a stream that started from its head, which goes with the stream.
+    _fetching: Option<Fetching>,
+}
+
+/// How far the key of a track that started from its head file has come.
+#[derive(Clone)]
+enum Grant {
+    Waiting,
+    Granted([u8; 16]),
+    Refused(String),
+    /// Nothing plays the track any more.
+    GaveUp,
+}
+
+/// The key of a track that started from its head file, asked for once the track has played
+/// for [`KEY_DELAY`].
+pub(super) struct Deferred {
+    grant: watch::Sender<Grant>,
+}
+
+/// The key fetch of a stream that started from its head. It drops with the last handle on the
+/// stream and stops the fetch.
+struct Fetching {
+    deferred: Arc<Deferred>,
+    task: tokio::task::AbortHandle,
+}
+
+/// The CDN download of a track that started from its head file. It holds the body back until the
+/// key arrives, then decrypts it and drops the part the head already holds. A refused key breaks
+/// the stream, so the track ends where its head does.
+struct Late<S> {
+    source: S,
+    deferred: Arc<Deferred>,
+    cipher: Option<Cipher>,
+    /// The head the stream started from, compared against the file as it arrives.
+    head: Bytes,
+    /// How much of the file has arrived.
+    at: usize,
 }
 
 /// Identifies the file when renewing its signed CDN URL.
@@ -152,11 +205,27 @@ impl Fetch for Audio {
             return Loaded::streaming(&facts, kept.source, Some(kept.length), None).await;
         }
         let mut media = resolve_media(session, id, ask.quality).await?;
-        let (response, address) = open_file(session, &media.facts.file_id).await?;
+        // a download keeps the whole file anyway, and its refusals have to fail the load
+        let heads =
+            session.heads_allowed() && self.shelf.as_ref().is_none_or(|shelf| !shelf.is_wanted(id));
+        let (opened, head) = tokio::join!(open_file(session, &media.facts.file_id), async {
+            match heads {
+                true => head_file(&media.facts.file_id).await,
+                false => None,
+            }
+        });
+        let (response, address) = opened?;
+        let total = response.total();
+        if let Some(head) = head.filter(|head| {
+            total.is_some_and(|total| {
+                head.len() as u64 > VORBIS_HEADER_LEN && (head.len() as u64) < total
+            })
+        }) {
+            return self.headed(session, id, variant, media, (response, address), head);
+        }
         media.fetch_key(session).await?;
         soloist::granted();
         let facts = media.facts;
-        let total = response.total();
         let reach = facts.key.map(|key| {
             Reach::new("spotify", id, move |start| {
                 (address.clone(), Unlocked::at(&key, start))
@@ -199,6 +268,12 @@ impl Fetch for Audio {
     fn reopen_to_seek(&self) -> bool {
         // An incomplete Ogg stream can scan forward from the start but cannot seek backward.
         true
+    }
+
+    fn abandon(&self, loaded: &Loaded) {
+        if let Some(deferred) = &loaded.deferred {
+            deferred.give_up();
+        }
     }
 
     fn refused(&self, error: &anyhow::Error) -> bool {
@@ -251,10 +326,18 @@ impl Fetch for Audio {
         at: Duration,
     ) -> Option<(Decoded, Duration)> {
         let id = track.provider()?;
+        // A range download needs the key from its first byte, so a track still waiting for it
+        // seeks within the stream it has.
+        let reach = loaded.reach.as_ref().filter(|_| {
+            loaded
+                .deferred
+                .as_ref()
+                .is_none_or(|deferred| deferred.key().is_some())
+        });
         let entered = loaded
             .arriving
             .as_ref()
-            .zip(loaded.reach.as_ref())
+            .zip(reach)
             .zip(loaded.duration)
             .filter(|((stream, _), _)| ranged::ahead(stream, at))
             .and_then(|((stream, reach), length)| {
@@ -271,6 +354,82 @@ impl Fetch for Audio {
             Some(decoder) => Some((Decoded::new(decoder), at)),
             None => self.open(track, loaded, at).map(|source| (source, at)),
         }
+    }
+}
+
+impl Audio {
+    /// Starts track `id` from its head file and fetches the key behind it. The CDN download
+    /// still runs from the first byte, so the vault keeps the whole encrypted file as before.
+    fn headed(
+        &self,
+        session: &Session,
+        id: &str,
+        variant: &'static str,
+        media: ResolvedMedia,
+        (response, address): (Resuming, Address),
+        head: Bytes,
+    ) -> Result<Loaded> {
+        let deferred = Arc::new(Deferred {
+            grant: watch::Sender::new(Grant::Waiting),
+        });
+        let task = tokio::spawn(fetch_later(
+            deferred.clone(),
+            session.clone(),
+            (media.track, media.file),
+        ));
+        let fetching = Fetching {
+            deferred: deferred.clone(),
+            task: task.abort_handle(),
+        };
+        let mut facts = media.facts;
+        let total = response.total();
+        let format = facts.format;
+        let duration = Loaded::from_facts(&facts, None).duration;
+        let source = match &self.shelf {
+            Some(shelf) => {
+                let granted = deferred.clone();
+                let describe = move || {
+                    facts.key = Some(granted.key()?);
+                    serde_json::to_vec(&facts).ok()
+                };
+                shelf.keep(id, variant, describe, response)
+            }
+            None => Recording::through(response),
+        };
+        let late = Late {
+            source,
+            deferred: deferred.clone(),
+            cipher: None,
+            head: head.clone(),
+            at: 0,
+        };
+        let stream = Stream::seeded(
+            &head,
+            late,
+            total,
+            Unlocked {
+                cipher: None,
+                _fetching: Some(fetching),
+            },
+        );
+        let loudness = Media::new(stream.reader(), total, None, format)?.loudness();
+        let granted = deferred.clone();
+        let reach = Reach::new("spotify", id, move |start| {
+            (
+                address.clone(),
+                Unlocked::at(&granted.key().unwrap_or_default(), start),
+            )
+        });
+        log::debug!("spotify: starting {id} from its head file");
+        Ok(Loaded {
+            duration,
+            loudness,
+            encoding: Loaded::encoding(format),
+            arriving: Some(stream),
+            reach: Some(Arc::new(reach)),
+            format,
+            deferred: Some(deferred),
+        })
     }
 }
 
@@ -305,19 +464,23 @@ impl Loaded {
             .and_then(|track| track.duration_ms)
             .and_then(|ms| u64::try_from(ms).ok())
             .map(Duration::from_millis);
-        let encoding = match facts.format {
+        Self {
+            duration,
+            loudness,
+            encoding: Self::encoding(facts.format),
+            arriving: None,
+            reach: None,
+            format: facts.format,
+            deferred: None,
+        }
+    }
+
+    fn encoding(format: i32) -> Option<Encoding> {
+        match format {
             0 => Some(super::VORBIS_LOW.encoding),
             1 => Some(super::VORBIS_NORMAL.encoding),
             2 => Some(super::VORBIS_HIGH.encoding),
             _ => None,
-        };
-        Self {
-            duration,
-            loudness,
-            encoding,
-            arriving: None,
-            reach: None,
-            format: facts.format,
         }
     }
 }
@@ -468,6 +631,54 @@ impl ResolvedMedia {
     }
 }
 
+/// Asks for the key of a track that started from its head once it has played for
+/// [`KEY_DELAY`], unless nothing plays it any more, and hands the answer to the stream.
+async fn fetch_later(
+    deferred: Arc<Deferred>,
+    session: Session,
+    (track, file): ([u8; 16], [u8; 20]),
+) {
+    tokio::time::sleep(KEY_DELAY).await;
+    if !matches!(*deferred.grant.borrow(), Grant::Waiting) {
+        return;
+    }
+    let grant = match session.audio_keys().get(track, file).await {
+        Ok(key) => {
+            soloist::granted();
+            Grant::Granted(key)
+        }
+        Err(error) => {
+            log::warn!("spotify: cannot get the key of a track playing from its head: {error:#}");
+            session.refuse_heads();
+            Grant::Refused(format!("{error:#}"))
+        }
+    };
+    deferred.settle(grant);
+}
+
+/// The head file of `file_id`, when Spotify serves one that looks like the start of an Ogg
+/// file. Anything else answers `None`, and the track starts the usual way.
+async fn head_file(file_id: &str) -> Option<Bytes> {
+    let http = spotifyapis::media_client().ok()?;
+    let fetched = async {
+        http.get(format!("{HEADS}{file_id}"))
+            .timeout(HEAD_TIMEOUT)
+            .send()
+            .await?
+            .error_for_status()?
+            .bytes()
+            .await
+    };
+    match fetched.await {
+        Ok(head) if head.starts_with(b"OggS") => Some(head),
+        Ok(_) => None,
+        Err(error) => {
+            log::debug!("spotify: cannot fetch a head file: {}", error.without_url());
+            None
+        }
+    }
+}
+
 /// Resolves the track and its playable file for playback or saving.
 async fn resolve_media(session: &Session, id: &str, quality: Quality) -> Result<ResolvedMedia> {
     let requested = format!("spotify:track:{id}");
@@ -587,7 +798,10 @@ impl Unlocked {
     fn at(key: &[u8; 16], start: u64) -> Self {
         let mut cipher = Cipher::new(&(*key).into(), &MEDIA_COUNTER.into());
         cipher.seek(start);
-        Self { cipher }
+        Self {
+            cipher: Some(cipher),
+            _fetching: None,
+        }
     }
 }
 
@@ -595,11 +809,85 @@ impl Body for Unlocked {
     fn feed(&mut self, chunk: &[u8], out: &mut Vec<u8>) {
         let at = out.len();
         out.extend_from_slice(chunk);
-        self.cipher.apply_keystream(&mut out[at..]);
+        if let Some(cipher) = &mut self.cipher {
+            cipher.apply_keystream(&mut out[at..]);
+        }
     }
 
     fn confidential(&self) -> bool {
         true
+    }
+}
+
+impl Deferred {
+    /// The key, once it has arrived.
+    fn key(&self) -> Option<[u8; 16]> {
+        match *self.grant.borrow() {
+            Grant::Granted(key) => Some(key),
+            _ => None,
+        }
+    }
+
+    /// Records how the fetch ended, unless the track was given up on first.
+    fn settle(&self, grant: Grant) {
+        self.grant.send_if_modified(|held| {
+            let waiting = matches!(held, Grant::Waiting);
+            if waiting {
+                *held = grant;
+            }
+            waiting
+        });
+    }
+
+    /// Marks the key as unwanted, which ends a source still waiting for it.
+    fn give_up(&self) {
+        self.settle(Grant::GaveUp);
+    }
+}
+
+impl Drop for Fetching {
+    fn drop(&mut self) {
+        self.task.abort();
+        self.deferred.give_up();
+    }
+}
+
+impl<S: Source> Source for Late<S> {
+    async fn chunk(&mut self) -> Result<Option<Bytes>> {
+        let cipher = match &mut self.cipher {
+            Some(cipher) => cipher,
+            None => {
+                let mut grant = self.deferred.grant.subscribe();
+                let settled = grant
+                    .wait_for(|held| !matches!(held, Grant::Waiting))
+                    .await
+                    .map(|held| held.clone());
+                match settled {
+                    Ok(Grant::Granted(key)) => self
+                        .cipher
+                        .insert(Cipher::new(&key.into(), &MEDIA_COUNTER.into())),
+                    Ok(Grant::Refused(problem)) => anyhow::bail!(problem),
+                    // only a stream nothing reads any more gives up, so it ends quietly
+                    _ => return Ok(None),
+                }
+            }
+        };
+        loop {
+            let Some(chunk) = self.source.chunk().await? else {
+                return Ok(None);
+            };
+            let mut plain = chunk.to_vec();
+            cipher.apply_keystream(&mut plain);
+            let start = self.at;
+            self.at += plain.len();
+            let covered = self.head.len().saturating_sub(start).min(plain.len());
+            if covered > 0 && plain[..covered] != self.head[start..start + covered] {
+                log::warn!("spotify: the head file differs from the track it starts");
+            }
+            if covered < plain.len() {
+                return Ok(Some(Bytes::from(plain).slice(covered..)));
+            }
+        }
     }
 }
 

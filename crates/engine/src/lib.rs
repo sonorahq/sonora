@@ -146,6 +146,11 @@ pub trait Fetch: Send + Sync + 'static {
     /// this one. The default answers at once, which suits a track that is already on disk.
     async fn downloaded(&self, _loaded: &Self::Loaded) {}
 
+    /// Gives up on whatever the track still waits for once the engine stops watching it, which
+    /// it does as it stops the track or after the track ended. A decoder blocked on that wait
+    /// then returns, so the audio thread can take the stop. The default has nothing to give up.
+    fn abandon(&self, _loaded: &Self::Loaded) {}
+
     /// What a live stream says it plays now, as it changes, for a track that names it. Every
     /// track but a radio station answers `None`.
     fn titles(
@@ -628,9 +633,13 @@ async fn engine_loop<F: Fetch>(
                                 || (joined && inflight.is_none()))
                         {
                             // already decoding, either still or through a gapless join
+                            // the join the audio thread reported already moved the watch on
                             if joined {
+                                let before = current.clone();
                                 current = segued.take();
-                                watch_ahead(&fetch, &current, &ahead, &downloads, &events, &mut watching);
+                                if current != before {
+                                    watch_ahead(&fetch, &current, &ahead, &downloads, &events, &mut watching);
+                                }
                             }
                             jobs.send(Job::Resume).ok();
                             continue;
@@ -986,7 +995,7 @@ fn logged(id: &TrackId) -> String {
 
 /// Waits on the download of `id` and reports it on `downloads` once all of it is in, and passes
 /// on what a live stream says it plays as that changes. The handle is aborted when the track
-/// stops being current, so a skipped track is not held open.
+/// stops being current, so a skipped track is not held open, and the fetch then abandons it.
 fn watch<F: Fetch>(
     fetch: &Arc<F>,
     id: &TrackId,
@@ -1002,7 +1011,11 @@ fn watch<F: Fetch>(
         downloads.clone(),
         events.clone(),
     );
+    let abandoned = DropGuard::new((fetch.clone(), loaded.clone()), |(fetch, loaded)| {
+        fetch.abandon(&loaded)
+    });
     let task = tokio::spawn(async move {
+        let _abandoned = abandoned;
         let named = id.clone();
         let arrived = async move {
             fetch.downloaded(&loaded).await;
