@@ -529,6 +529,8 @@ settings-team-others = { $count ->
     [one] 외 기여자 { $count }명
    *[other] 외 기여자 { $count }명
 }
+# Under the team, a link to the page about how the project uses AI tools.
+settings-ai = 개발 과정에서 AI를 어떻게 사용하는지 알아보기
 settings-notice = Copyright © 2026 Sonora Contributors. Sonora는 어떠한 보증도 제공하지 않습니다. 본 프로그램은 자유 소프트웨어이며 GNU 일반 공중 사용 허가서(GPL) 버전 3 이상의 조건에 따라 재배포할 수 있습니다. Sonora는 비공식 클라이언트입니다.
 
 # themes
