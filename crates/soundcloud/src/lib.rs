@@ -93,6 +93,8 @@ fn session(client: SoundCloudClient, profile: music::UserProfile) -> ProviderSes
             playlist_arrival: Some(Arrival::OldestFirst),
             // a link is the item's permalink, which only api-v2 knows
             server_shares: true,
+            comments: true,
+            profiles: true,
             qualities: playback::QUALITIES,
             ..Capabilities::NONE
         },

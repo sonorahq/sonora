@@ -11,7 +11,7 @@ use gpui::{
 };
 use gpui::{Div, Window, deferred, div, px, rems};
 use i18n::t;
-use input::{ShowMembers, ToggleFullscreen, ToggleLyrics, ToggleQueue};
+use input::{ShowMembers, ToggleComments, ToggleFullscreen, ToggleLyrics, ToggleQueue};
 use state::{
     AppSettings, Playback, PlayerBarIsland, PlayerBarLayout, Queue, QueuePosition, SideTab, Sonora,
 };
@@ -318,6 +318,7 @@ impl PlayerBar {
                 settings.lyrics_enabled(),
             )
         };
+        let comments = Self::comments_shown(cx);
 
         let button = move |id: &'static str, icon: &'static str, hint: &'static str, side| {
             let showing = open && tab == side;
@@ -337,6 +338,7 @@ impl PlayerBar {
                         SideTab::Queue => Box::new(ToggleQueue),
                         SideTab::Lyrics => Box::new(ToggleLyrics),
                         SideTab::Members => Box::new(ShowMembers),
+                        SideTab::Comments => Box::new(ToggleComments),
                     };
                     window.dispatch_action(action, cx);
                 })
@@ -347,6 +349,14 @@ impl PlayerBar {
             .flex_none()
             .items_center()
             .gap_1()
+            .when(comments, |this| {
+                this.child(button(
+                    "player-comments",
+                    "icons/message-circle.svg",
+                    "comments-title",
+                    SideTab::Comments,
+                ))
+            })
             .when(lyrics, |this| {
                 this.child(button(
                     "player-lyrics",
@@ -727,9 +737,17 @@ impl PlayerBar {
     /// How many panel buttons the bar shows, none while the window has no room for the panel.
     fn panel_buttons(window: &Window, cx: &App) -> usize {
         match SidebarRight::available(window) {
-            true => 1 + usize::from(Sonora::global(cx).settings.read(cx).lyrics_enabled()),
+            true => {
+                1 + usize::from(Sonora::global(cx).settings.read(cx).lyrics_enabled())
+                    + usize::from(Self::comments_shown(cx))
+            }
             false => 0,
         }
+    }
+
+    /// Whether the bar offers the comments panel: only while the song playing can have any.
+    fn comments_shown(cx: &App) -> bool {
+        Sonora::global(cx).comments.read(cx).available(cx)
     }
 
     /// The tools for a view below `Room::Wide` that copies the bar's layout: `sessions` where the

@@ -14,7 +14,7 @@ use base64::engine::general_purpose::STANDARD;
 use futures::{StreamExt as _, TryStreamExt as _};
 use music::cover::{self, CoverLimits};
 use music::{
-    Album, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, CoverSize, Feed, Genre,
+    Album, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Comment, CoverSize, Feed, Genre,
     GenreDetail, GenreItem, GenreSection, HomeFeed, MediaKind, MusicApi, Pages, Playlist,
     PlaylistDetail, RadioSeed, SavedArtist, Track, UserDetail, UserProfile, order,
 };
@@ -155,6 +155,18 @@ impl MusicApi for SoundCloudClient {
             .filter_map(|set| wire::playlist(set, self.user()))
             .collect();
         wire::user(&user, playlists).context("soundcloud answered without the user")
+    }
+
+    async fn comments(&self, track_id: &str) -> Result<Pages<Comment>> {
+        Ok(self.paged(
+            format!("tracks/{}/comments", numeric(track_id)?),
+            vec![
+                ("threaded", "0".to_owned()),
+                ("filter_replies", "0".to_owned()),
+                ("sort", "newest".to_owned()),
+            ],
+            wire::comments,
+        ))
     }
 
     async fn artist(&self, artist_id: &str) -> Result<Artist> {

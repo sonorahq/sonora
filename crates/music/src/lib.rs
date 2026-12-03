@@ -43,7 +43,7 @@ pub use features::{Feature, Features};
 pub use models::SearchPart;
 pub use models::{
     Album, AlbumCatalogue, AlbumDetail, Arrival, Artist, ArtistCatalogue, ArtistProfile, ArtistRef,
-    Contributor, CoverSize, Credit, CreditSection, Found, Genre, GenreDetail, GenreItem,
+    Comment, Contributor, CoverSize, Credit, CreditSection, Found, Genre, GenreDetail, GenreItem,
     GenreSection, HomeFeed, ImportedPlaylist, Lyrics, LyricsHit, LyricsLane, LyricsLine,
     LyricsQuery, LyricsWord, Meta, PinOutcome, PinTarget, PinTargetKind, Playlist, PlaylistDetail,
     RadioStation, ReleaseType, RomanizedText, SavedArtist, ScanDepth, ScanReport, SkipSegment,
@@ -202,6 +202,12 @@ pub trait MusicApi: Send + Sync {
 
     async fn user(&self, _user_id: &str) -> Result<UserDetail> {
         anyhow::bail!("user profiles are not supported")
+    }
+
+    /// The comments on a track, newest first, a page at a time. Only a provider whose
+    /// capabilities list `comments` answers.
+    async fn comments(&self, _track_id: &str) -> Result<Pages<Comment>> {
+        anyhow::bail!("comments are not supported")
     }
 
     async fn artist(&self, artist_id: &str) -> Result<Artist>;

@@ -2,6 +2,7 @@ mod artist;
 mod autostart;
 mod catalog;
 mod challenge;
+mod comments;
 mod contributors;
 mod control;
 mod cover;
@@ -55,6 +56,7 @@ mod window_shape;
 
 pub use artist::{ArtistDetail, ArtistDetailEvent};
 pub use autostart::Autostart;
+pub use comments::{Comments, CommentsState};
 pub use contributors::{Contributor, Contributors};
 pub use control::Control;
 pub use cover::Cover;
@@ -281,6 +283,8 @@ pub(crate) fn settled<T>(result: Result<T>, cx: &mut gpui::App) -> std::result::
 pub struct Sonora {
     pub session: Entity<Session>,
     pub control: Entity<Control>,
+    /// The comments on the song playing, for the right sidebar's Comments panel.
+    pub comments: Entity<Comments>,
     pub cover: Entity<Cover>,
     pub devices: Entity<Devices>,
     pub downloads: Entity<Downloads>,
@@ -437,6 +441,7 @@ pub fn init(
     });
     let cover = cx.new(|cx| Cover::new(session.clone(), playback.clone(), io.clone(), cx));
     let portraits = cx.new(|cx| Portraits::new(session.clone(), io.clone(), cx));
+    let comments = cx.new(|cx| Comments::new(playback.clone(), session.clone(), io.clone(), cx));
     let drm = cx.new(|cx| Drm::new(session.clone(), io.clone(), cx));
     let soloist = cx.new(|cx| Soloist::new(session.clone(), io.clone(), cx));
     let updates = cx.new(|cx| Updates::new(settings.clone(), io.clone(), cx));
@@ -506,6 +511,7 @@ pub fn init(
         sponsorblock,
         session,
         control,
+        comments,
         cover,
         devices,
         downloads,
