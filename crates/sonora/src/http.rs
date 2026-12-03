@@ -244,8 +244,10 @@ struct DiskCache {
     sweeping: Mutex<()>,
 }
 
-/// The bytes the cache holds as far as it knows, unknown until the first sweep has counted
-/// them, and when the last sweep ran.
+/// The most bytes the cache can hold, unknown until the first sweep has counted them, and when
+/// the last sweep ran. Writes add to the total and only a sweep lowers it, so however a write or
+/// a removal crosses a sweep, the total can only be left too high, which brings the next sweep
+/// sooner.
 struct Ledger {
     bytes: Option<u64>,
     swept: Instant,
@@ -280,7 +282,7 @@ impl DiskCache {
             .elapsed()
             .ok();
         if age.is_some_and(|age| age > self.max_age) {
-            self.remove(&path, metadata.len());
+            fs::remove_file(&path).ok();
             return None;
         }
 
@@ -292,7 +294,7 @@ impl DiskCache {
                 Some(bytes)
             }
             Err(_) => {
-                self.remove(&path, metadata.len());
+                fs::remove_file(&path).ok();
                 None
             }
         }
@@ -304,7 +306,6 @@ impl DiskCache {
         }
 
         let path = self.path(url);
-        let previous = fs::metadata(&path).map_or(0, |metadata| metadata.len());
         let written = (|| {
             let mut file = tempfile::NamedTempFile::new_in(&self.root)?;
             file.write_all(bytes)?;
@@ -318,11 +319,9 @@ impl DiskCache {
 
         let due = {
             let mut ledger = lock(&self.ledger);
-            ledger.bytes = ledger.bytes.map(|total| {
-                total
-                    .saturating_sub(previous)
-                    .saturating_add(bytes.len() as u64)
-            });
+            ledger.bytes = ledger
+                .bytes
+                .map(|total| total.saturating_add(bytes.len() as u64));
             if let Some(landed) = &mut ledger.landed {
                 *landed = landed.saturating_add(bytes.len() as u64);
             }
@@ -337,17 +336,25 @@ impl DiskCache {
     /// Drops every expired image and, once the cache holds more than `max_bytes`, the least
     /// recently used ones down to `low_bytes`, then counts what is left. A sweep already under
     /// way makes this one return at once. Writes that land meanwhile are added on top of the
-    /// count, since it may have passed their files: the total can then overstate the folder by
-    /// what they wrote, which only brings the next sweep sooner, but never understate it.
+    /// count, since it may have passed their files, and when they take the cache back over
+    /// `max_bytes` this sweep goes round again for them, since each skipped its own.
     fn sweep(&self) {
-        let _sweeping = match self.sweeping.try_lock() {
+        let sweeping = match self.sweeping.try_lock() {
             Ok(guard) => guard,
             Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
             Err(TryLockError::WouldBlock) => return,
         };
-        lock(&self.ledger).landed = Some(0);
-        let kept = self.scan();
-        self.settle(kept);
+        loop {
+            lock(&self.ledger).landed = Some(0);
+            let kept = self.scan();
+            let mut ledger = lock(&self.ledger);
+            if !self.settle(&mut ledger, kept) {
+                // The folder is let go before the total, so a write still waiting to add to the
+                // total finds no sweep under way and runs its own.
+                drop(sweeping);
+                return;
+            }
+        }
     }
 
     /// Expires and evicts as [`Self::sweep`] says, and returns the bytes left on disk, or
@@ -387,25 +394,21 @@ impl DiskCache {
     }
 
     /// Ends a sweep's count: the total becomes the bytes it `kept` plus what landed while it
-    /// counted. A sweep that could not read the folder leaves the total as it was.
-    fn settle(&self, kept: Option<u64>) {
-        let mut ledger = lock(&self.ledger);
+    /// counted, and the answer is whether those writes alone took it over `max_bytes`. A sweep
+    /// that could not read the folder leaves the total as it was.
+    fn settle(&self, ledger: &mut Ledger, kept: Option<u64>) -> bool {
         let landed = ledger.landed.take().unwrap_or(0);
-        if let Some(kept) = kept {
-            ledger.bytes = Some(kept.saturating_add(landed));
-            ledger.swept = Instant::now();
-        }
+        let Some(kept) = kept else {
+            return false;
+        };
+        let total = kept.saturating_add(landed);
+        ledger.bytes = Some(total);
+        ledger.swept = Instant::now();
+        kept <= self.max_bytes && total > self.max_bytes
     }
 
     fn path(&self, url: &str) -> PathBuf {
         self.root.join(key(url))
-    }
-
-    fn remove(&self, path: &Path, size: u64) {
-        if fs::remove_file(path).is_ok() {
-            let mut ledger = lock(&self.ledger);
-            ledger.bytes = ledger.bytes.map(|bytes| bytes.saturating_sub(size));
-        }
     }
 }
 
@@ -602,12 +605,34 @@ mod tests {
         lock(&cache.ledger).landed = Some(0);
         let kept = cache.scan();
         cache.put("written", b"other");
-        cache.settle(kept);
+        assert!(!cache.settle(&mut lock(&cache.ledger), kept));
 
         assert_eq!(kept, Some(5));
         assert_eq!(lock(&cache.ledger).bytes, Some(10));
         assert_eq!(lock(&cache.ledger).landed, None);
         cache.sweep();
+        assert_eq!(lock(&cache.ledger).bytes, Some(10));
+    }
+
+    #[test]
+    fn sweeps_again_when_writes_during_a_sweep_pass_the_limit() {
+        let root = tempfile::tempdir().unwrap();
+        let cache =
+            DiskCache::new(root.path().to_path_buf(), 16, Duration::from_secs(600)).unwrap();
+        cache.put("old", &[0; 10]);
+        aged(&cache.path("old"), Duration::from_secs(60));
+
+        // A sweep counts 10 bytes, and a write past the limit leaves its own sweep to that one,
+        // which has to go round again rather than settle over the limit.
+        let sweeping = cache.sweeping.lock().unwrap();
+        lock(&cache.ledger).landed = Some(0);
+        let kept = cache.scan();
+        cache.put("new", &[0; 10]);
+        assert!(cache.settle(&mut lock(&cache.ledger), kept));
+        drop(sweeping);
+
+        cache.sweep();
+        assert!(!cache.path("old").exists());
         assert_eq!(lock(&cache.ledger).bytes, Some(10));
     }
 
