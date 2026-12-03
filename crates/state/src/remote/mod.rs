@@ -258,7 +258,7 @@ impl Remote {
             self.describe(track, art.as_deref(), cx);
         }
 
-        if self.reported.as_ref() == Some(&state) && self.at.as_secs() == at.as_secs() {
+        if !moved && self.reported.as_ref() == Some(&state) && self.at.as_secs() == at.as_secs() {
             return;
         }
         let expected = match self.reported {
