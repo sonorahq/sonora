@@ -77,7 +77,7 @@ const ISLAND_CLEAR: f32 = 1.5;
 /// The widest the island grows in every layout, so it stays a pill on a wide sheet rather than a
 /// bar.
 const ISLAND_MAX: f32 = 800.;
-/// The width of the line along the top of a see-through bar, the same as its `border_t_1`.
+/// The width of the line drawn along the top of a see-through bar, which takes no room.
 const EDGE: Pixels = px(1.);
 /// How tall the seek bar's hit area stands, in pads, as `ui::Scrubber` lays it out. Its line
 /// sits in the middle of it.
