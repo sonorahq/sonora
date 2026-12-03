@@ -25,13 +25,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Similar artists sit in their own row under an album's releases instead of behind a tab.
 - The full-size cover view lightly blurs the page behind it.
 - On a wide window, settings and every page line up with the player bar in the middle of the window, as long as they have room beside the sidebars, unless the island is centred on the page.
+- Song lists show a track's subtitle from Navidrome, or its version from Tidal and Deezer, in a fainter color after the title.
 - Romanized Chinese lyrics show lowercase pinyin with tone marks, like nǐ hǎo, instead of capitalized plain letters.
 - On a computer without a graphics card, such as a server you reach over remote desktop, scrolling and animations run about 30% smoother.
 - On a computer without a graphics card, scrolling with blur turned on runs another 17% smoother and takes about a fifth less CPU.
+- With Soloist, Sonora's own queue decides what plays next, so skips, shuffle, repeat and queue edits behave the same as without it, and other Spotify apps show that queue and can change it.
+- With Soloist, Spotify songs offer no download, since Soloist cannot keep them.
+- With Soloist on Linux, pause and resume stop and start the song at once instead of fading.
 
 ### Fixed
 
 - With Offline as the provider, an artist's menu and page have the favorite heart again.
+- Skipping quickly through Spotify songs no longer gets stuck on "Spotify is limiting playback".
 - A local song's menu no longer offers Start radio, which only played that one song.
 - Import playlist… opens M3U and M3U8 files again on Windows and Linux, and Playlist from folder… turns a folder of music into a playlist.
 - Clicks no longer go missing after resizing the window on Hyprland, or while any key is held down.

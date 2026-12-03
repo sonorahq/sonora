@@ -106,7 +106,12 @@ pub struct ScanReport {
 #[serde(default)]
 pub struct Track {
     pub id: Option<TrackId>,
+    /// The full title, as every player, scrobbler and lyrics search should name the track.
     pub name: String,
+    /// How many bytes at the end of `name` are a subtitle the provider keeps apart from the
+    /// title, such as a version in brackets, so a list can draw it fainter. Set it through
+    /// `mark_subtitle`. Zero when there is none.
+    pub subtitle_len: u16,
     pub playable: bool,
     pub artists: String,
     pub artist_refs: Vec<ArtistRef>,
@@ -145,6 +150,29 @@ impl Track {
     /// names it.
     pub fn has_id(&self, id: &str) -> bool {
         self.id.as_ref().is_some_and(|own| own == id)
+    }
+
+    /// The name split into the title and its subtitle, with the space between them left on the
+    /// title. The subtitle is empty when there is none.
+    pub fn title_parts(&self) -> (&str, &str) {
+        let at = self.name.len().saturating_sub(self.subtitle_len.into());
+        match self.subtitle_len > 0 && at > 0 && self.name.is_char_boundary(at) {
+            true => self.name.split_at(at),
+            false => (&self.name, ""),
+        }
+    }
+
+    /// Marks `subtitle` as the subtitle of the name. It is left unmarked unless the name ends
+    /// with it after a space and some title comes before it.
+    pub fn mark_subtitle(&mut self, subtitle: &str) {
+        let fits = !subtitle.trim().is_empty()
+            && self.name.strip_suffix(subtitle).is_some_and(|title| {
+                title.ends_with(char::is_whitespace) && !title.trim().is_empty()
+            });
+        self.subtitle_len = match fits {
+            true => u16::try_from(subtitle.len()).unwrap_or(0),
+            false => 0,
+        };
     }
 
     /// Returns the track release date, filling in compatible detail from the album.

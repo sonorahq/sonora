@@ -737,8 +737,13 @@ impl Session {
             .as_ref()
             .and_then(|playback| playback.qualities())
             .unwrap_or(self.capabilities.qualities);
+        let downloads = self
+            .playback
+            .as_ref()
+            .is_none_or(|playback| playback.downloads());
         Capabilities {
             qualities,
+            downloads: self.capabilities.downloads && downloads,
             ..self.capabilities
         }
     }

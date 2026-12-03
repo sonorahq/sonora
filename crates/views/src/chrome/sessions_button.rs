@@ -50,8 +50,8 @@ impl SessionsButton {
         self.popovers.shows(KEY)
     }
 
-    /// The account's other devices, with the one that plays marked. `elsewhere` leaves out the
-    /// paired Soloist player, which is this computer.
+    /// The account's other devices, with the one that plays marked. The paired Soloist player is
+    /// this computer, so it never shows among them.
     fn connect_items(&self, elsewhere: Option<&Elsewhere>, cx: &App) -> Vec<MenuItem> {
         let state = self.devices.read(cx);
         let theme = cx.theme();
@@ -59,18 +59,15 @@ impl SessionsButton {
         let devices = self.devices.clone();
 
         let mut items = Vec::new();
-        if let Some(local) = state.local_device() {
+        if state.observes() {
             // Soloist plays as this computer, so it is only offered to bring playback back here
             if elsewhere.is_some() {
-                let id = local.id.clone();
                 items.push(
                     MenuItem::new("device-here", t!("devices-this-computer"))
                         .icon(icon(DeviceKind::Computer))
                         .on_click({
                             let devices = devices.clone();
-                            move |_, _, cx| {
-                                devices.update(cx, |devices, cx| devices.transfer(&id, cx))
-                            }
+                            move |_, _, cx| devices.update(cx, |devices, cx| devices.take_back(cx))
                         }),
                 );
             }
@@ -265,12 +262,7 @@ impl Render for SessionsButton {
         }
 
         let theme = *cx.theme();
-        let elsewhere = state.elsewhere().cloned().filter(|elsewhere| {
-            connect
-                && state
-                    .local_device()
-                    .is_none_or(|local| local.id != elsewhere.device.id)
-        });
+        let elsewhere = state.elsewhere().cloned().filter(|_| connect);
         let together = listening.room().is_some();
         let mut items = match connect {
             true => self.connect_items(elsewhere.as_ref(), cx),

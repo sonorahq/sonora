@@ -212,14 +212,17 @@ pub fn truthy(value: &Value, keys: &[&str]) -> bool {
         .unwrap_or(false)
 }
 
-/// A track's full title. The gateway names a track without its version and hands the version
-/// over in a field of its own, so the two are joined here and a track keeps one name whichever
-/// api listed it.
-fn versioned(title: &str, version: Option<&str>) -> String {
+/// A track's full title and its version. The gateway names a track without its version and
+/// hands the version over in a field of its own, so the two are joined here and a track keeps
+/// one name whichever api listed it. The public api's title already ends with its version.
+fn versioned(title: &str, version: Option<&str>) -> (String, String) {
     let version = version.map(str::trim).filter(|version| !version.is_empty());
     match version {
-        Some(version) if !title.contains(version) => format!("{title} {version}"),
-        _ => title.to_owned(),
+        Some(version) if !title.contains(version) => {
+            (format!("{title} {version}"), version.to_owned())
+        }
+        Some(version) => (title.to_owned(), version.to_owned()),
+        None => (title.to_owned(), String::new()),
     }
 }
 
@@ -230,13 +233,13 @@ pub fn track(value: &Value) -> Option<Track> {
         .get("SNG_ID")
         .or_else(|| value.get("id"))
         .and_then(id)?;
-    let name = versioned(
+    let (name, subtitle) = versioned(
         &plain(value, &["SNG_TITLE", "title", "TITLE"]).unwrap_or_default(),
-        plain(value, &["VERSION"]).as_deref(),
+        plain(value, &["VERSION", "title_version"]).as_deref(),
     );
     let (artists, artist_refs) = artists_of(value);
     let album = value.get("album").cloned().unwrap_or(Value::Null);
-    Some(Track {
+    let mut track = Track {
         id: Some(TrackId::Provider(track_id)),
         name,
         playable: truthy(value, &["readable"])
@@ -279,7 +282,9 @@ pub fn track(value: &Value) -> Option<Track> {
         languages: Vec::new(),
         credits: Vec::new(),
         ..Track::default()
-    })
+    };
+    track.mark_subtitle(&subtitle);
+    Some(track)
 }
 
 pub fn track_list(value: &Value) -> Vec<Track> {
