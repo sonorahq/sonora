@@ -391,14 +391,20 @@ impl Comments {
             true => self.session.read(cx).client_of(Shelf::of_track(&track)),
             false => None,
         };
-        let (Some(client), Some(id)) = (client, track.provider().map(str::to_owned)) else {
+        // the provider reads whose track it is off the track as it listed it
+        let listed = self
+            .playback
+            .read(cx)
+            .shown_track(cx)
+            .filter(|shown| shown.id.as_ref() == Some(&track));
+        let (Some(client), Some(listed)) = (client, listed) else {
             self.state = CommentsState::Unsupported;
             cx.notify();
             return;
         };
         self.state = CommentsState::Loading;
         let read = self.io.spawn(async move {
-            let mut pages = client.comments(&id).await?;
+            let mut pages = client.comments(&listed).await?;
             let first = pages.recv().await.transpose()?;
             Ok((pages, first))
         });

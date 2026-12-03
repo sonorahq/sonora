@@ -113,13 +113,14 @@ pub(crate) fn track(value: &Value) -> Option<Track> {
     let user = &value["user"];
     let uploader = text(user, "username").unwrap_or_default();
     let publisher = &value["publisher_metadata"];
+    let credited = shown(publisher, "artist").unwrap_or(uploader);
     let released = shown(value, "release_date").or_else(|| shown(value, "display_date"));
     Some(Track {
         id: Some(TrackId::Provider(id)),
         name: text(value, "title").unwrap_or_default().to_owned(),
         playable: playable(value),
-        artists: shown(publisher, "artist").unwrap_or(uploader).to_owned(),
-        artist_refs: credit(user).into_iter().collect(),
+        artists: credited.to_owned(),
+        artist_refs: credits(credited, user),
         album: shown(publisher, "album_title")
             .unwrap_or_default()
             .to_owned(),
@@ -473,4 +474,87 @@ fn credit(user: &Value) -> Option<ArtistRef> {
         id: Some(id(&user["id"])?),
         channel: false,
     })
+}
+
+/// The artists a track credits, from the names its release lists, such as "Calvin Harris, Dua
+/// Lipa & Young Thug". The one who uploaded it links to their page, and so does a lone artist,
+/// whose upload it nearly always is; the rest have no page SoundCloud names.
+fn credits(credited: &str, user: &Value) -> Vec<ArtistRef> {
+    let uploader = credit(user);
+    let names = artist_names(credited);
+    let lone = names.len() == 1;
+    let refs: Vec<ArtistRef> = names
+        .into_iter()
+        .map(|name| {
+            let id = uploader
+                .as_ref()
+                .filter(|uploader| lone || same_name(&uploader.name, &name))
+                .and_then(|uploader| uploader.id.clone());
+            ArtistRef {
+                name,
+                id,
+                channel: false,
+            }
+        })
+        .collect();
+    match refs.is_empty() {
+        true => uploader.into_iter().collect(),
+        false => refs,
+    }
+}
+
+/// The names in a credit line. A comma lists artists, and so does an ampersand before the last
+/// of them, while one without a comma belongs to a single name, as in "Chase & Status".
+/// "feat." and "ft." bring in another.
+fn artist_names(credited: &str) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    let listed: Vec<&str> = credited.split(", ").collect();
+    let several = listed.len() > 1;
+    for (index, part) in listed.iter().enumerate() {
+        let last = index + 1 == listed.len();
+        let parts: Vec<&str> = match several && last {
+            true => part.split(" & ").collect(),
+            false => vec![part],
+        };
+        for part in parts {
+            for name in featured(part) {
+                let name = name.trim();
+                if !name.is_empty() && !names.iter().any(|held| same_name(held, name)) {
+                    names.push(name.to_owned());
+                }
+            }
+        }
+    }
+    names
+}
+
+/// A name with the artists it features split off, as in "Drake feat. Rihanna".
+fn featured(part: &str) -> Vec<&str> {
+    const MARKS: [&str; 4] = [" feat. ", " ft. ", " featuring ", " feat "];
+    // an ascii lowercase copy keeps every byte where it was
+    let lower = part.to_ascii_lowercase();
+    let cut = MARKS
+        .iter()
+        .filter_map(|mark| lower.find(mark).map(|at| (at, mark.len())))
+        .min_by_key(|(at, _)| *at);
+    match cut {
+        Some((at, len)) => {
+            let mut names = vec![&part[..at]];
+            names.extend(featured(&part[at + len..]));
+            names
+        }
+        _ => vec![part],
+    }
+}
+
+/// Whether two names are the same artist, whatever their case and punctuation.
+fn same_name(left: &str, right: &str) -> bool {
+    let plain = |name: &str| -> String {
+        name.chars()
+            .filter(|character| character.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect()
+    };
+    let (left, right) = (plain(left), plain(right));
+    !left.is_empty() && left == right
 }

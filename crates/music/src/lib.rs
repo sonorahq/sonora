@@ -220,10 +220,11 @@ pub trait MusicApi: Send + Sync {
         anyhow::bail!("user profiles are not supported")
     }
 
-    /// The comments on a track a page at a time, in the order the provider ranks them, a reply
-    /// after the comment it answers where replies are listed among them. Only a provider whose
-    /// capabilities list `comments` answers.
-    async fn comments(&self, _track_id: &str) -> Result<Pages<Comment>> {
+    /// The comments on `track` a page at a time, in the order the provider ranks them, a reply
+    /// after the comment it answers where replies are listed among them. The track is the one
+    /// the provider listed, so its artists tell whose likes and comments stand out. Only a
+    /// provider whose capabilities list `comments` answers.
+    async fn comments(&self, _track: &Track) -> Result<Pages<Comment>> {
         anyhow::bail!("comments are not supported")
     }
 
