@@ -26,6 +26,7 @@ toast-playlist-imported-partly = Importováno: { $name }, bez { $count ->
        *[other] { $count } skladeb, které nejsou
     } v tvé knihovně
 toast-playlist-import-empty = Žádná skladba z { $name } není v tvé knihovně
+toast-playlist-folder-unscanned = { $name } není mezi tvými hudebními složkami
 toast-playlist-exported = Playlist exportován
 toast-file-dialog-failed = Dialog pro výběr souboru se nepodařilo otevřít
 toast-queued-track = Do fronty přidáno: { $name }
@@ -204,6 +205,7 @@ toast-downloads-cancelled = { $count ->
 toast-settings-broken = Oprav řádek { $name } v settings.json, aby se změny uložily
 toast-tray-unavailable = Systémová lišta není k dispozici, ikonu nelze zobrazit
 toast-link-copied = Odkaz zkopírován
+toast-share-failed = Server nedokázal vytvořit odkaz ke sdílení
 toast-lyrics-copied = Text zkopírován
 toast-link-sign-in = Pro otevření tohoto odkazu se přihlas k { $name }
 toast-keybind-taken = { $name } už tuto zkratku nemá
@@ -231,6 +233,18 @@ toast-scan-issues = { $count ->
 }
 toast-folder-removed = Odebráno: { $name }
 toast-folder-missing = { $name } už na disku není
+toast-station-not-saved = Rádiovou stanici se nepodařilo uložit
+toast-station-not-removed = Rádiovou stanici se nepodařilo odebrat
+toast-stations-imported = { $count ->
+    [one] Importována jedna rádiová stanice
+    [few] Importovány { $count } rádiové stanice
+    [many] Importováno { $count } rádiové stanice
+   *[other] Importováno { $count } rádiových stanic
+}
+toast-stations-none-found = V tomto souboru nejsou žádné rádiové stanice
+toast-stations-not-imported = Rádiové stanice se nepodařilo importovat
+toast-stations-exported = Rádiové stanice exportovány
+toast-stations-not-exported = Rádiové stanice se nepodařilo exportovat
 toast-history-removed = { $count ->
     [one] Odebráno z historie
     [few] Z historie odebrány { $count } skladby
