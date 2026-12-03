@@ -94,6 +94,9 @@ pub struct Listening {
     io: Io,
     room: Option<Room>,
     link: Option<Link>,
+    /// The start or join the link opened with, sent again over a new link should the proxy
+    /// change before the server answers it.
+    first: Option<Request>,
     hearing: Option<Task<()>>,
     /// Whether a start or join is waiting for the server's answer.
     asking: bool,
@@ -165,6 +168,7 @@ impl Listening {
             io,
             room: None,
             link: None,
+            first: None,
             hearing: None,
             asking: false,
             retry: None,
@@ -417,6 +421,7 @@ impl Listening {
 
     fn connect(&mut self, first: Request, cx: &mut Context<Self>) {
         let url = self.server(cx);
+        self.first = Some(first.clone());
         let (link, heard) = Link::open(&self.io, url, first);
         self.link = Some(link);
         self.asking = true;
@@ -585,6 +590,23 @@ impl Listening {
             .ok();
         }));
         cx.notify();
+    }
+
+    /// Joins the session again over a link opened the new way, once the proxy changes, so the
+    /// sessions server no longer hears this app the old way. A start or join still waiting for
+    /// the server's answer is sent again the new way, and a link lost and waiting to try again
+    /// opens the new way already.
+    pub(crate) fn reroute(&mut self, cx: &mut Context<Self>) {
+        if self.link.is_none() {
+            return;
+        }
+        let request = match (&self.room, &self.first) {
+            (Some(room), _) => self.join_request(room.code.clone(), cx),
+            (None, Some(first)) if self.asking => first.clone(),
+            (None, _) => return,
+        };
+        log::info!("listening: the proxy changed, so the session is joined again the new way");
+        self.connect(request, cx);
     }
 
     /// Drops the session and everything kept about it.

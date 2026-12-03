@@ -185,6 +185,14 @@ pub struct Session {
     reconnect: Option<Task<()>>,
     reconnecting: bool,
     attempt: usize,
+    /// The [`net::generation`] the live client was built for. Once the way out changes past it,
+    /// the heartbeat renews the session until one is built for the way out in force, so a
+    /// renewal that failed, or a reconnect under way when the proxy changed, does not leave the
+    /// client on the old route.
+    route: u64,
+    /// The way out a reconnect was last refused on without ending the session, so that a second
+    /// refusal on it does: only the first after a change may be the proxy's.
+    refused_on: Option<u64>,
     /// The server libraries the library picker lists, or why they could not be read. `None`
     /// while a read is under way or when none was asked for.
     libraries: Option<Result<Libraries, String>>,
@@ -266,6 +274,8 @@ impl Session {
             reconnect: None,
             reconnecting: false,
             attempt: 0,
+            route: net::generation(),
+            refused_on: None,
             libraries: None,
             libraries_task: None,
         };
@@ -891,11 +901,15 @@ impl Session {
 
         let provider = self.providers[index].clone();
         let io = self.io.clone();
+        let route = net::generation();
         self.task = Some(cx.spawn(async move |this, cx| {
             let restored = join(io.spawn(async move { provider.restore().await })).await;
 
             this.update(cx, |this, cx| match restored {
-                Ok(Some(session)) => this.signed_in(session, index, cx),
+                Ok(Some(session)) => this.signed_in(session, index, route, cx),
+                // What the old way out met says nothing of the new one, so the account is tried
+                // again before another takes its place.
+                Ok(None) | Err(_) if route != net::generation() => this.restore_at(index, cx),
                 Ok(None) => this.fall_back(index, None, cx),
                 // An account that is only out of reach is kept, and the app carries on offline.
                 Err(error) if Failure::new(&error).offline() && this.stored_active() => {
@@ -1063,6 +1077,7 @@ impl Session {
         });
 
         let provider = self.providers[index].clone();
+        let route = net::generation();
         let request = self
             .io
             .spawn(async move { provider.sign_in(method, prompt, input_rx).await });
@@ -1076,7 +1091,7 @@ impl Session {
                 this.input = None;
                 this.window = None;
                 match authorized {
-                    Ok(session) => this.signed_in(session, index, cx),
+                    Ok(session) => this.signed_in(session, index, route, cx),
                     Err(error) => this.failed(&error, cx),
                 }
             })
@@ -1352,7 +1367,15 @@ impl Session {
         cx.emit(SessionEvent::SignedOut);
     }
 
-    fn signed_in(&mut self, session: ProviderSession, index: usize, cx: &mut Context<Self>) {
+    /// Moves onto the account at `index`, whose clients were built for the way out `route`
+    /// counted, read before they were: a proxy chosen meanwhile then has them built again.
+    fn signed_in(
+        &mut self,
+        session: ProviderSession,
+        index: usize,
+        route: u64,
+        cx: &mut Context<Self>,
+    ) {
         let local = self.local_only;
         self.local_only = false;
         let replaced = self
@@ -1362,6 +1385,9 @@ impl Session {
         if local || replaced {
             self.drop_previous_session(cx);
         }
+        // a reconnect still under way restores the stored sign-in this one may have replaced
+        self.reconnect = None;
+        self.reconnecting = false;
         self.active = Some(index);
         self.awaiting = None;
         // A provider passed over on the way here keeps its error until it signs in again.
@@ -1380,6 +1406,7 @@ impl Session {
         self.capabilities = session.capabilities;
         self.state = SessionState::SignedIn(session.profile);
         self.attempt = 0;
+        self.route = route;
         self.start_heartbeat(cx);
         cx.notify();
         cx.emit(SessionEvent::SignedIn);
@@ -1423,7 +1450,8 @@ impl Session {
         let Some(client) = &self.client else {
             return false;
         };
-        if client.alive() {
+        let rerouted = self.route != net::generation();
+        if client.alive() && !rerouted {
             self.attempt = 0;
             return false;
         }
@@ -1432,25 +1460,59 @@ impl Session {
         };
         let wait = BACKOFF[self.attempt.min(BACKOFF.len() - 1)];
         self.attempt += 1;
-        self.reconnecting = true;
         log::warn!(
-            "session: the {} session went stale, reconnecting in {}s",
+            "session: the {} session went stale or was opened for an older proxy, reconnecting in {}s",
             self.providers[active].name(),
             wait.as_secs()
         );
+        // a first refusal through a new proxy may come from the proxy, as in `renew`
+        let lenient = rerouted && self.refused_on != Some(net::generation());
+        self.reconnect(active, wait, !lenient, cx);
+        true
+    }
+
+    /// Opens the stored sign-in again and moves the live session onto it, as a reconnect does,
+    /// so the provider builds its clients anew while what plays carries on. A proxy change asks
+    /// for it, since a client keeps the connections it opened on the way they were opened. A
+    /// refusal then may come from the proxy rather than the service, so it keeps the session. It
+    /// takes the place of a reconnect already under way, which may have opened its connections
+    /// the old way.
+    pub fn renew(&mut self, cx: &mut Context<Self>) {
+        if !matches!(self.state, SessionState::SignedIn(_)) {
+            return;
+        }
+        if let Some(active) = self.active {
+            self.reconnect(active, Duration::ZERO, false, cx);
+        }
+    }
+
+    /// Restores the account at `active` after `wait` and swaps the session onto it. With
+    /// `ends_on_refusal`, an account the service refuses ends the session.
+    fn reconnect(
+        &mut self,
+        active: usize,
+        wait: Duration,
+        ends_on_refusal: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.reconnecting = true;
         let provider = self.providers[active].clone();
         let io = self.io.clone();
+        let route = net::generation();
         self.reconnect = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
             let restored = join(io.spawn(async move { provider.restore().await })).await;
             this.update(cx, |this, cx| {
                 this.reconnecting = false;
                 // A sign-in started meanwhile owns the session now, so a late answer about the
-                // old account must not end it.
+                // old account must neither end it nor move it back onto that account.
                 let owned =
                     this.active == Some(active) && matches!(this.state, SessionState::SignedIn(_));
                 match restored {
-                    Ok(Some(session)) => this.reconnected(session, cx),
+                    Ok(Some(session)) if owned => this.reconnected(session, route, cx),
+                    Ok(Some(_)) => {
+                        log::debug!("session: the account changed, dropping its reconnect")
+                    }
                     Ok(None) if owned && !this.stored_active() => {
                         log::warn!("session: nothing stored to reconnect with, ending the session");
                         this.release(cx);
@@ -1458,25 +1520,33 @@ impl Session {
                     Ok(None) => log::warn!("session: cannot reconnect yet, will try again"),
                     Err(error) => {
                         let failure = Failure::new(&error);
-                        match owned && failure.problem == Some(SignInProblem::Credentials) {
+                        let refused = failure.problem == Some(SignInProblem::Credentials);
+                        // a refusal met on a way out that has changed since may be its proxy's
+                        let current = route == net::generation();
+                        match owned && ends_on_refusal && refused && current {
                             true => {
                                 log::warn!("session: the account was refused, ending the session");
                                 this.release(cx);
                                 this.state = SessionState::Failed(failure);
                                 cx.notify();
                             }
-                            false => log::warn!("session: cannot reconnect: {error:#}"),
+                            false => {
+                                log::warn!("session: cannot reconnect: {error:#}");
+                                if refused && current {
+                                    this.refused_on = Some(route);
+                                }
+                            }
                         }
                     }
                 }
             })
             .ok();
         }));
-        true
     }
 
-    fn reconnected(&mut self, session: ProviderSession, cx: &mut Context<Self>) {
+    fn reconnected(&mut self, session: ProviderSession, route: u64, cx: &mut Context<Self>) {
         self.attempt = 0;
+        self.route = route;
         self.catalog = Some(Arc::new(CatalogSource::new(session.api.clone())));
         self.client = Some(session.api);
         self.playback = Some(session.playback);
