@@ -101,24 +101,41 @@ impl Striped {
         );
         Self {
             cipher: Cipher::new(key),
-            pending: Vec::with_capacity(2 * BLOCK),
+            pending: Vec::with_capacity(BLOCK),
             blocks: start / BLOCK as u64,
+        }
+    }
+
+    /// Decrypts the whole blocks of `blocks` in place, counting each against the file.
+    fn decrypt(&mut self, blocks: &mut [u8]) {
+        for block in blocks.as_chunks_mut::<BLOCK>().0 {
+            self.cipher.decrypt_block(block, self.blocks);
+            self.blocks += 1;
         }
     }
 }
 
 impl sound::stream::Body for Striped {
-    /// Decrypts every whole block in place where it sits in `pending`, then moves them out in
-    /// one go, so a chunk costs no buffer of its own however many blocks it holds.
-    fn feed(&mut self, chunk: &[u8], out: &mut Vec<u8>) {
-        self.pending.extend_from_slice(chunk);
-        let whole = self.pending.len() - self.pending.len() % BLOCK;
-        for block in self.pending[..whole].as_chunks_mut::<BLOCK>().0 {
-            self.cipher.decrypt_block(block, self.blocks);
-            self.blocks += 1;
+    /// Copies the whole blocks of a chunk straight to `out` and decrypts them there, so the
+    /// bytes are copied once. Only the block a chunk boundary splits waits in `pending`.
+    fn feed(&mut self, mut chunk: &[u8], out: &mut Vec<u8>) {
+        if !self.pending.is_empty() {
+            let taken = (BLOCK - self.pending.len()).min(chunk.len());
+            self.pending.extend_from_slice(&chunk[..taken]);
+            chunk = &chunk[taken..];
+            if self.pending.len() < BLOCK {
+                return;
+            }
+            let start = out.len();
+            out.extend_from_slice(&self.pending);
+            self.pending.clear();
+            self.decrypt(&mut out[start..]);
         }
-        out.extend_from_slice(&self.pending[..whole]);
-        self.pending.drain(..whole);
+        let whole = chunk.len() - chunk.len() % BLOCK;
+        let start = out.len();
+        out.extend_from_slice(&chunk[..whole]);
+        self.decrypt(&mut out[start..]);
+        self.pending.extend_from_slice(&chunk[whole..]);
     }
 
     fn flush(&mut self, out: &mut Vec<u8>) {
@@ -285,6 +302,71 @@ mod tests {
         }
         body.flush(&mut out);
         out
+    }
+
+    /// Feeds `bytes` to `body` cut at `sizes` in turn, with `out` cleared for every chunk the
+    /// way a download's staging buffer is.
+    fn decrypt_cut(mut body: Striped, bytes: &[u8], sizes: &[usize]) -> Vec<u8> {
+        let (mut out, mut staged, mut rest) = (Vec::new(), Vec::new(), bytes);
+        for size in sizes.iter().cycle() {
+            if rest.is_empty() {
+                break;
+            }
+            let (chunk, tail) = rest.split_at((*size).min(rest.len()));
+            staged.clear();
+            body.feed(chunk, &mut staged);
+            out.extend_from_slice(&staged);
+            rest = tail;
+        }
+        staged.clear();
+        body.flush(&mut staged);
+        out.extend_from_slice(&staged);
+        out
+    }
+
+    #[test]
+    fn any_chunking_decrypts_to_the_same_bytes() {
+        let plain = plain();
+        let file = striped(&plain);
+        let mut cuts: Vec<Vec<usize>> = [
+            &[1][..],
+            &[7],
+            &[BLOCK - 1],
+            &[BLOCK],
+            &[BLOCK + 1],
+            &[3 * BLOCK],
+            &[2 * BLOCK + 5],
+            &[file.len()],
+            &[0, 5, 0, BLOCK + 3],
+            &[1, BLOCK - 1, BLOCK, 2 * BLOCK + 1, 3],
+        ]
+        .iter()
+        .map(|cut| cut.to_vec())
+        .collect();
+        // uneven reads of up to three blocks, from a fixed seed so a failure repeats
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        for _ in 0..200 {
+            cuts.push(
+                (0..16)
+                    .map(|_| {
+                        seed ^= seed << 13;
+                        seed ^= seed >> 7;
+                        seed ^= seed << 17;
+                        1 + seed as usize % (3 * BLOCK)
+                    })
+                    .collect(),
+            );
+        }
+        for start in [0, 1, 3, 4] {
+            let from = start * BLOCK;
+            for sizes in &cuts {
+                let body = Striped::at(&KEY, from as u64);
+                assert!(
+                    decrypt_cut(body, &file[from..], sizes) == plain[from..],
+                    "from block {start}, cut at {sizes:?}"
+                );
+            }
+        }
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use anyhow::Result;
@@ -33,33 +33,38 @@ impl SubsonicLyrics {
 
     /// A client for the sign-in of the account `slug`, kept until the credentials change. This
     /// provider has no session handle, so it reads the same file the session was restored from.
-    fn client(&self, slug: &str) -> Result<Option<SubsonicClient>> {
-        let Some(stored) = auth::load(slug) else {
+    /// The file is read, and a new client built, on the blocking pool.
+    async fn client(&self, slug: &str) -> Result<Option<SubsonicClient>> {
+        let slug = slug.to_owned();
+        let Some(stored) = tokio::task::spawn_blocking(move || auth::load(&slug)).await? else {
             return Ok(None);
         };
         let identity = identity(&stored);
-        let mut held = self
-            .client
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some((known, client)) = held.as_ref()
+        if let Some((known, client)) = self.held().as_ref()
             && *known == identity
         {
             return Ok(Some(client.clone()));
         }
-        let signature = stored
-            .signature
-            .clone()
-            .unwrap_or_else(|| auth::sign(&stored.username, &stored.password));
-        let client = SubsonicClient::new(
-            stored.server,
-            stored.username,
-            stored.password,
-            &signature,
-            stored.libraries.iter().map(|library| library.id).collect(),
-        )?;
-        *held = Some((identity, client.clone()));
+        let client = tokio::task::spawn_blocking(move || {
+            let signature = stored
+                .signature
+                .clone()
+                .unwrap_or_else(|| auth::sign(&stored.username, &stored.password));
+            SubsonicClient::new(
+                stored.server,
+                stored.username,
+                stored.password,
+                &signature,
+                stored.libraries.iter().map(|library| library.id).collect(),
+            )
+        })
+        .await??;
+        *self.held() = Some((identity, client.clone()));
         Ok(Some(client))
+    }
+
+    fn held(&self) -> MutexGuard<'_, Option<(Identity, SubsonicClient)>> {
+        self.client.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -80,7 +85,7 @@ impl LyricsProvider for SubsonicLyrics {
             return Ok(Vec::new());
         };
         let id = track.id.as_str();
-        let Some(client) = self.client(track.provider)? else {
+        let Some(client) = self.client(track.provider).await? else {
             return Ok(Vec::new());
         };
         let sheets = match client.lyrics_by_song(id).await {

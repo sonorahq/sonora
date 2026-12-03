@@ -3,7 +3,7 @@
 //! account — profile, favorites, playlists — plus the `media.deezer.com/v1/get_url` call that
 //! hands out the encrypted stream urls.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
@@ -100,6 +100,11 @@ const PORTRAIT_LIMIT: usize = 24;
 /// How many related artists lend their albums to a thin rail, and how many albums each
 /// lends.
 const SIMILAR_ARTISTS: usize = 6;
+/// How many artist portraits are kept. A search looks up `PORTRAIT_LIMIT` at most, so this
+/// holds the artists of the last few dozen searches without growing all session.
+const PORTRAITS_KEPT: usize = 512;
+/// How many Flow cards are kept for their pages to be named from. A page shows a dozen.
+const FLOWS_KEPT: usize = 64;
 const SIMILAR_RELEASES: usize = 2;
 
 /// The page `page.get` lists every channel on, sorted into categories, genres and podcasts.
@@ -218,10 +223,19 @@ struct Inner {
     slot: Mutex<Instant>,
     /// Artist portraits already looked up, so a search that ranks the same artists on
     /// every keystroke does not spend the quota on them again.
-    portraits: Mutex<HashMap<String, String>>,
+    portraits: Mutex<Recent<String>>,
     /// The Flow cards a page has shown, by playlist id. No call describes a Flow on its own, so
     /// its page takes the name and picture from here.
-    flows: Mutex<HashMap<String, Playlist>>,
+    flows: Mutex<Recent<Playlist>>,
+}
+
+/// A map that keeps the entries written last, up to a cap, and lets the oldest go, so a cache
+/// filled by browsing stays the same size however long the session runs.
+struct Recent<V> {
+    kept: usize,
+    entries: HashMap<String, V>,
+    /// The keys from the one written longest ago.
+    order: VecDeque<String>,
 }
 
 /// A track's audio as it starts to arrive, with the key that decrypts it and what the gateway
@@ -299,8 +313,8 @@ impl DeezerClient {
                 }),
                 secret: OnceLock::new(),
                 slot: Mutex::new(Instant::now()),
-                portraits: Mutex::new(HashMap::new()),
-                flows: Mutex::new(HashMap::new()),
+                portraits: Mutex::new(Recent::new(PORTRAITS_KEPT)),
+                flows: Mutex::new(Recent::new(FLOWS_KEPT)),
             }),
         };
         Ok(client)
@@ -1795,6 +1809,35 @@ impl MusicApi for DeezerClient {
     }
 }
 
+impl<V> Recent<V> {
+    fn new(kept: usize) -> Self {
+        Self {
+            kept,
+            entries: HashMap::new(),
+            order: VecDeque::new(),
+        }
+    }
+
+    fn get(&self, key: &str) -> Option<&V> {
+        self.entries.get(key)
+    }
+
+    /// Keeps `value` under `key` as the newest entry, letting the oldest go past the cap.
+    fn insert(&mut self, key: String, value: V) {
+        if self.entries.insert(key.clone(), value).is_some()
+            && let Some(at) = self.order.iter().position(|kept| *kept == key)
+        {
+            self.order.remove(at);
+        }
+        self.order.push_back(key);
+        while self.order.len() > self.kept {
+            if let Some(oldest) = self.order.pop_front() {
+                self.entries.remove(&oldest);
+            }
+        }
+    }
+}
+
 /// Locks a mutex whose guarded value is still sound after a panic elsewhere.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
@@ -1844,4 +1887,36 @@ fn formats_from(quality: Quality) -> &'static [&'static str] {
         Quality::Normal | Quality::Low => 3,
     };
     &FORMATS[first..]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recent_keeps_the_newest_entries_up_to_its_cap() {
+        let mut recent = Recent::new(3);
+        for at in 0..10 {
+            recent.insert(format!("artist{at}"), at);
+        }
+        assert_eq!(recent.entries.len(), 3);
+        assert_eq!(recent.order.len(), 3);
+        assert_eq!(recent.get("artist6"), None);
+        assert_eq!(recent.get("artist9"), Some(&9));
+        assert_eq!(recent.get("artist7"), Some(&7));
+    }
+
+    #[test]
+    fn recent_counts_a_rewritten_entry_as_new() {
+        let mut recent = Recent::new(2);
+        recent.insert("flow-a".to_owned(), 1);
+        recent.insert("flow-b".to_owned(), 2);
+        // shown again, so it outlives the one written after it the first time
+        recent.insert("flow-a".to_owned(), 3);
+        recent.insert("flow-c".to_owned(), 4);
+        assert_eq!(recent.get("flow-a"), Some(&3));
+        assert_eq!(recent.get("flow-b"), None);
+        assert_eq!(recent.get("flow-c"), Some(&4));
+        assert_eq!(recent.order.len(), 2);
+    }
 }

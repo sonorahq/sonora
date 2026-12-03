@@ -3,7 +3,7 @@
 //! carries the account's country, which decides what the catalog holds, and a bearer token
 //! renewed in place before it runs out.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -114,6 +114,9 @@ const ADD_CHUNK: usize = 100;
 
 /// How many artist lookups run at once, for portraits and for an album's recommendations.
 const LOOKUPS: usize = 4;
+/// How many artist portraits are kept, enough for the artists of the last few dozen searches
+/// without growing all session.
+const PORTRAITS_KEPT: usize = 512;
 /// The page size for Tidal's ranked artist songs.
 const ARTIST_TRACKS: usize = 1000;
 /// How many tracks a station asks for.
@@ -159,10 +162,19 @@ struct Inner {
     generation: AtomicU64,
     /// Artist portraits already looked up, so a search that ranks the same artists on every
     /// keystroke does not ask for them again.
-    portraits: Mutex<HashMap<String, String>>,
+    portraits: Mutex<Recent<String>>,
     /// Tidal has refused the session for good, which is what `alive` reports so the app can
     /// send the listener back to sign in.
     revoked: AtomicBool,
+}
+
+/// A map that keeps the entries written last, up to a cap, and lets the oldest go, so a cache
+/// filled by browsing stays the same size however long the session runs.
+struct Recent<V> {
+    kept: usize,
+    entries: HashMap<String, V>,
+    /// The keys from the one written longest ago.
+    order: VecDeque<String>,
 }
 
 /// What a call sends in its body.
@@ -221,7 +233,7 @@ impl TidalClient {
                 http,
                 credentials: RwLock::new(credentials),
                 generation: AtomicU64::new(generation.unwrap_or(UNSTORED)),
-                portraits: Mutex::new(HashMap::new()),
+                portraits: Mutex::new(Recent::new(PORTRAITS_KEPT)),
                 revoked: AtomicBool::new(false),
             }),
         }
@@ -1861,6 +1873,35 @@ pub(crate) fn http() -> Result<reqwest::Client> {
         .context("cannot build the tidal http client")
 }
 
+impl<V> Recent<V> {
+    fn new(kept: usize) -> Self {
+        Self {
+            kept,
+            entries: HashMap::new(),
+            order: VecDeque::new(),
+        }
+    }
+
+    fn get(&self, key: &str) -> Option<&V> {
+        self.entries.get(key)
+    }
+
+    /// Keeps `value` under `key` as the newest entry, letting the oldest go past the cap.
+    fn insert(&mut self, key: String, value: V) {
+        if self.entries.insert(key.clone(), value).is_some()
+            && let Some(at) = self.order.iter().position(|kept| *kept == key)
+        {
+            self.order.remove(at);
+        }
+        self.order.push_back(key);
+        while self.order.len() > self.kept {
+            if let Some(oldest) = self.order.pop_front() {
+                self.entries.remove(&oldest);
+            }
+        }
+    }
+}
+
 /// How a stream Tidal granted is encoded, from its codec and what the playback answer says of
 /// it: FLAC at the bit depth and rate it names, AAC at the bit rate of its quality level.
 fn encoding(answer: &Value, codec: &str) -> Option<Encoding> {
@@ -1886,7 +1927,37 @@ fn encoding(answer: &Value, codec: &str) -> Option<Encoding> {
 mod tests {
     use serde_json::json;
 
-    use super::{Encoding, encoding, genre_sections};
+    use super::{Encoding, PORTRAITS_KEPT, Recent, encoding, genre_sections};
+
+    #[test]
+    fn portraits_stay_bounded_and_keep_the_newest() {
+        let mut portraits = Recent::new(PORTRAITS_KEPT);
+        for at in 0..PORTRAITS_KEPT * 4 {
+            portraits.insert(
+                format!("{at}"),
+                format!("https://resources.tidal.com/{at}.jpg"),
+            );
+        }
+        assert_eq!(portraits.entries.len(), PORTRAITS_KEPT);
+        assert_eq!(portraits.order.len(), PORTRAITS_KEPT);
+        assert_eq!(portraits.get("0"), None);
+        let newest = format!("{}", PORTRAITS_KEPT * 4 - 1);
+        assert!(portraits.get(&newest).is_some());
+        let oldest_kept = format!("{}", PORTRAITS_KEPT * 3);
+        assert!(portraits.get(&oldest_kept).is_some());
+    }
+
+    #[test]
+    fn a_portrait_written_again_counts_as_new() {
+        let mut portraits = Recent::new(2);
+        portraits.insert("a".to_owned(), 1);
+        portraits.insert("b".to_owned(), 2);
+        portraits.insert("a".to_owned(), 3);
+        portraits.insert("c".to_owned(), 4);
+        assert_eq!(portraits.get("a"), Some(&3));
+        assert_eq!(portraits.get("b"), None);
+        assert_eq!(portraits.order.len(), 2);
+    }
 
     #[test]
     fn a_genre_from_genres_keeps_its_three_shelves_in_order() {

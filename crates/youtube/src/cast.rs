@@ -55,29 +55,7 @@ const SILENCE: Duration = Duration::from_secs(90);
 /// app by.
 pub(crate) fn start(remote: String, account: Option<Account>) -> Arc<Connect> {
     let (connect, requests, out) = Connect::new(HERE.to_owned());
-    let http = reqwest::Client::builder()
-        .connect_timeout(CONNECT)
-        .read_timeout(SILENCE)
-        .build()
-        .unwrap_or_default();
-    let shared = Arc::new(Shared {
-        out,
-        http,
-        account,
-        remote,
-        now: Mutex::new(None),
-        casts: Mutex::new(HashMap::new()),
-        asked: Mutex::new(HashMap::new()),
-        probes: AtomicU64::new(0),
-    });
-    tokio::spawn(
-        Worker {
-            shared,
-            daemon: None,
-            discovery: None,
-        }
-        .run(requests),
-    );
+    tokio::spawn(Worker::new(out, remote, account).run(requests));
     Arc::new(connect.without_jams())
 }
 
@@ -167,12 +145,42 @@ impl Cast {
 
 struct Worker {
     shared: Arc<Shared>,
+    /// Whether the listener wants the device list on.
+    listed: bool,
+    /// Whether this app has played anything in this session.
+    played: bool,
     /// Browses for Cast devices while the device list is on. Dropping it does not stop it.
     daemon: Option<ServiceDaemon>,
     discovery: Option<JoinHandle<()>>,
 }
 
 impl Worker {
+    fn new(out: UnboundedSender<Event>, remote: String, account: Option<Account>) -> Self {
+        // the shared verifier, so a session starts without reading the system's root store
+        let http = music::tls::preconfigure(reqwest::Client::builder())
+            .connect_timeout(CONNECT)
+            .read_timeout(SILENCE)
+            .build()
+            .unwrap_or_default();
+        let shared = Arc::new(Shared {
+            out,
+            http,
+            account,
+            remote,
+            now: Mutex::new(None),
+            casts: Mutex::new(HashMap::new()),
+            asked: Mutex::new(HashMap::new()),
+            probes: AtomicU64::new(0),
+        });
+        Self {
+            shared,
+            listed: false,
+            played: false,
+            daemon: None,
+            discovery: None,
+        }
+    }
+
     async fn run(mut self, mut requests: UnboundedReceiver<Request>) {
         while let Some(request) = requests.recv().await {
             let mut pending = vec![request];
@@ -190,8 +198,18 @@ impl Worker {
 
     async fn handle(&mut self, request: Request) -> Result<()> {
         match request {
-            Request::Mode(mode) => self.enable(mode != Mode::Off)?,
-            Request::Publish(now) => *lock(&self.shared.now) = now,
+            Request::Mode(mode) => {
+                self.listed = mode != Mode::Off;
+                self.browse()?;
+            }
+            Request::Publish(now) => {
+                let first = now.is_some() && !self.played;
+                self.played |= now.is_some();
+                *lock(&self.shared.now) = now;
+                if first {
+                    self.browse()?;
+                }
+            }
             Request::Transfer(device) if device == HERE => self.take_back().await?,
             Request::Transfer(device) => {
                 if let Err(error) = self.transfer(&device).await {
@@ -214,9 +232,17 @@ impl Worker {
         Ok(())
     }
 
-    /// Starts or stops looking for Cast devices. Stopping lets go of every screen, which plays
-    /// on regardless.
-    fn enable(&mut self, on: bool) -> Result<()> {
+    /// Whether to look for Cast devices. A signed-in session looks as soon as the device list is
+    /// on. A guest waits until this app plays something, so one who never casts runs no mDNS
+    /// daemon and asks no device on the network.
+    fn browses(&self) -> bool {
+        self.listed && (self.shared.account.is_some() || self.played)
+    }
+
+    /// Starts or stops looking for Cast devices, as `browses` says. Stopping lets go of every
+    /// screen, which plays on regardless.
+    fn browse(&mut self) -> Result<()> {
+        let on = self.browses();
         if on == self.daemon.is_some() {
             return Ok(());
         }
@@ -810,4 +836,45 @@ fn coalesce(pending: Vec<Request>) -> Vec<Request> {
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn account() -> Account {
+        Account {
+            cookies: std::path::PathBuf::from("/nonexistent/cookies.json"),
+            signed_in: String::new(),
+            authuser: 0,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_guest_looks_for_devices_only_once_it_plays() {
+        let (_connect, _requests, out) = Connect::new(HERE.to_owned());
+        let mut worker = Worker::new(out, "remote".to_owned(), None);
+        worker.handle(Request::Mode(Mode::Publish)).await.unwrap();
+        worker.handle(Request::Publish(None)).await.unwrap();
+        assert!(worker.daemon.is_none());
+        assert!(!worker.browses());
+
+        // the first song played starts the search, which may fail where the network has no
+        // multicast, as it does on some build machines
+        let started = worker
+            .handle(Request::Publish(Some(Arc::new(Snapshot::default()))))
+            .await;
+        assert!(worker.browses());
+        assert!(worker.daemon.is_some() || started.is_err());
+        worker.stop();
+    }
+
+    #[test]
+    fn a_signed_in_session_looks_as_soon_as_the_list_is_on() {
+        let (_connect, _requests, out) = Connect::new(HERE.to_owned());
+        let mut worker = Worker::new(out, "remote".to_owned(), Some(account()));
+        assert!(!worker.browses());
+        worker.listed = true;
+        assert!(worker.browses());
+    }
 }

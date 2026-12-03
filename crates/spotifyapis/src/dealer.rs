@@ -1,14 +1,12 @@
 //! Spotify Dealer WebSocket lifecycle and wire envelopes.
 
 use std::collections::HashMap;
-use std::io::Read as _;
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context as _, Result};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use bytes::Bytes;
-use flate2::read::MultiGzDecoder;
 use futures::{SinkExt as _, StreamExt as _};
 use prost::Message as ProtoMessage;
 use serde::Deserialize;
@@ -271,7 +269,7 @@ async fn receive(
                             continue;
                         }
                     };
-                    let event = match event(envelope, &send) {
+                    let event = match event(envelope, &send).await {
                         Ok(Some(event)) => event,
                         Ok(None) => continue,
                         Err(error) => {
@@ -307,7 +305,7 @@ async fn receive(
     }
 }
 
-fn event(envelope: Envelope, frames: &UnboundedSender<Frame>) -> Result<Option<Event>> {
+async fn event(envelope: Envelope, frames: &UnboundedSender<Frame>) -> Result<Option<Event>> {
     match envelope {
         Envelope::Message {
             uri,
@@ -325,9 +323,11 @@ fn event(envelope: Envelope, frames: &UnboundedSender<Frame>) -> Result<Option<E
                 None => PayloadValue::Empty,
                 Some(Payload::Json(json)) => PayloadValue::Json(json),
                 Some(Payload::String(value)) => {
-                    PayloadValue::Raw(decode(STANDARD.decode(value)?, &headers)?.into())
+                    PayloadValue::Raw(decode(STANDARD.decode(value)?, &headers).await?.into())
                 }
-                Some(Payload::Bytes(bytes)) => PayloadValue::Raw(decode(bytes, &headers)?.into()),
+                Some(Payload::Bytes(bytes)) => {
+                    PayloadValue::Raw(decode(bytes, &headers).await?.into())
+                }
             };
             Ok(Some(Event::Message(Message { payload, uri })))
         }
@@ -344,11 +344,12 @@ fn event(envelope: Envelope, frames: &UnboundedSender<Frame>) -> Result<Option<E
             if topic(&message_ident, PLAYER_COMMAND)
                 && let Some(payload) = payload
             {
-                let request = STANDARD
-                    .decode(payload.compressed)
-                    .map_err(anyhow::Error::from)
-                    .and_then(|bytes| decode(bytes, &headers))
-                    .and_then(|bytes| Ok(serde_json::from_slice(&bytes)?));
+                let request = match STANDARD.decode(payload.compressed) {
+                    Ok(bytes) => decode(bytes, &headers)
+                        .await
+                        .and_then(|bytes| Ok(serde_json::from_slice(&bytes)?)),
+                    Err(error) => Err(error.into()),
+                };
                 match request {
                     Ok(request) => return Ok(Some(Event::Command(Box::new(request), reply))),
                     Err(_) => log::debug!("spotify: invalid Dealer player command"),
@@ -368,15 +369,13 @@ fn header<'a>(headers: &'a HashMap<String, String>, name: &str) -> Option<&'a st
         .map(|(_, value)| value.as_str())
 }
 
-fn decode(bytes: Vec<u8>, headers: &HashMap<String, String>) -> Result<Vec<u8>> {
+/// The payload as sent, inflated when it came gzipped. A large one inflates on the blocking
+/// pool, since a connect-state push with a long queue decodes to megabytes.
+async fn decode(bytes: Vec<u8>, headers: &HashMap<String, String>) -> Result<Vec<u8>> {
     let decoded = if header(headers, "Transfer-Encoding")
         .is_some_and(|encoding| encoding.eq_ignore_ascii_case("gzip"))
     {
-        let mut decoded = Vec::new();
-        MultiGzDecoder::new(bytes.as_slice())
-            .take(MAX_DECODED + 1)
-            .read_to_end(&mut decoded)?;
-        decoded
+        crate::http::gunzip(bytes, MAX_DECODED).await?
     } else {
         bytes
     };

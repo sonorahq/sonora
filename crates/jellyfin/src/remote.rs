@@ -3,11 +3,12 @@
 //! another app makes to favorites and the library.
 //!
 //! Commands reach this device over the server's WebSocket, which also tells it when favorites
-//! and the library change. The other sessions are read over HTTP every few seconds, since the
-//! server only pushes them to administrators.
+//! and the library change. The other sessions are read over HTTP, since the server only pushes
+//! them to administrators: every few seconds while one of them plays or was just steered from
+//! here, and once a minute otherwise.
 
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context as _, Result};
 use futures::{SinkExt as _, StreamExt as _};
@@ -17,6 +18,7 @@ use music::connect::{
 };
 use reqwest::Method;
 use serde::Deserialize;
+use tokio::sync::Notify;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::Message;
@@ -25,8 +27,15 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
 use crate::client::JellyfinClient;
 use crate::wire;
 
-/// How often the other sessions are read.
+/// How often the other sessions are read while one of them plays, or for a while after this app
+/// steered one, so the device list follows what plays there.
 const ROSTER_EVERY: Duration = Duration::from_secs(10);
+/// How often they are read otherwise, when the list only changes as apps open and close.
+const ROSTER_IDLE: Duration = Duration::from_secs(60);
+/// How long the sessions are read quickly after this app steered one.
+const STEERED_FOR: Duration = Duration::from_secs(120);
+/// How long after a command the sessions are read again, so the list shows what it did.
+const SETTLE: Duration = Duration::from_secs(1);
 /// Sessions that have not been heard from for this long are left off the device list.
 const ACTIVE_WITHIN: u64 = 960;
 /// How long to wait before opening the WebSocket again after it closed.
@@ -77,6 +86,19 @@ struct Shared {
     sessions: Mutex<Vec<Session>>,
     /// The volume a remote mute took away, which an unmute gives back.
     muted_from: Mutex<Option<f32>>,
+    /// When this app last steered or handed playback to another session.
+    steered: Mutex<Option<Instant>>,
+    /// Wakes the reading of the sessions after this app changed one of them.
+    changed: Notify,
+}
+
+impl Shared {
+    /// Notes that this app just changed another session, so the sessions are read again soon
+    /// and often for a while.
+    fn steer(&self) {
+        *self.steered.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+        self.changed.notify_one();
+    }
 }
 
 struct Worker {
@@ -109,8 +131,16 @@ impl Worker {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner) = now;
             }
-            Request::Transfer(device) => self.transfer(&device).await?,
-            Request::Control(device, command) => control(&self.client, &device, command).await?,
+            Request::Transfer(device) => {
+                let moved = self.transfer(&device).await;
+                self.shared.steer();
+                moved?;
+            }
+            Request::Control(device, command) => {
+                let done = control(&self.client, &device, command).await;
+                self.shared.steer();
+                done?;
+            }
             Request::Jump { .. } => {}
             Request::Peek(_) => {
                 self.out.send(Event::Invite(None::<Invite>)).ok();
@@ -583,7 +613,8 @@ async fn liked(client: &JellyfinClient, data: &serde_json::Value) -> Vec<Event> 
     events
 }
 
-/// Reads the other sessions every few seconds and reports them as the device list.
+/// Reads the other sessions and reports them as the device list, as often as `pace` says, and
+/// again shortly after this app changed one of them.
 async fn poll(client: JellyfinClient, out: UnboundedSender<Event>, shared: Arc<Shared>) {
     loop {
         match sessions(&client).await {
@@ -597,7 +628,32 @@ async fn poll(client: JellyfinClient, out: UnboundedSender<Event>, shared: Arc<S
             }
             Err(error) => log::info!("jellyfin: cannot read the other sessions: {error:#}"),
         }
-        tokio::time::sleep(ROSTER_EVERY).await;
+        let wait = pace(
+            &shared
+                .sessions
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+            *shared
+                .steered
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+            Instant::now(),
+        );
+        tokio::select! {
+            () = tokio::time::sleep(wait) => {}
+            () = shared.changed.notified() => tokio::time::sleep(SETTLE).await,
+        }
+    }
+}
+
+/// How long to wait before reading the sessions again: a short while when one of them plays a
+/// song or this app steered one within `STEERED_FOR`, and long otherwise.
+fn pace(sessions: &[Session], steered: Option<Instant>, now: Instant) -> Duration {
+    let playing = playing(sessions).is_some_and(|(_, state)| state.playing);
+    let steering = steered.is_some_and(|at| now.saturating_duration_since(at) < STEERED_FOR);
+    match playing || steering {
+        true => ROSTER_EVERY,
+        false => ROSTER_IDLE,
     }
 }
 
@@ -781,5 +837,51 @@ fn repeat(mode: &str) -> Repeat {
         "RepeatAll" => Repeat::All,
         "RepeatOne" => Repeat::One,
         _ => Repeat::Off,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A controllable session with a song, playing or paused.
+    fn with_song(playing: bool) -> Session {
+        let item = wire::Item {
+            id: "song".to_owned(),
+            kind: Some("Audio".to_owned()),
+            ..wire::Item::default()
+        };
+        Session {
+            id: "phone".to_owned(),
+            supports_remote_control: true,
+            now_playing_item: Some(item),
+            play_state: PlayState {
+                is_paused: !playing,
+                ..PlayState::default()
+            },
+            ..Session::default()
+        }
+    }
+
+    #[test]
+    fn idle_sessions_are_read_once_a_minute() {
+        let now = Instant::now();
+        assert_eq!(pace(&[], None, now), ROSTER_IDLE);
+        assert_eq!(pace(&[with_song(false)], None, now), ROSTER_IDLE);
+        // steering from here stops counting once it is long past
+        assert_eq!(pace(&[], Some(now), now + STEERED_FOR), ROSTER_IDLE);
+    }
+
+    #[test]
+    fn a_session_that_plays_or_was_just_steered_is_followed_closely() {
+        let now = Instant::now();
+        assert_eq!(pace(&[with_song(true)], None, now), ROSTER_EVERY);
+        assert_eq!(pace(&[with_song(false)], Some(now), now), ROSTER_EVERY);
+        // one this app cannot control is not on the list, so it does not count
+        let foreign = Session {
+            supports_remote_control: false,
+            ..with_song(true)
+        };
+        assert_eq!(pace(&[foreign], None, now), ROSTER_IDLE);
     }
 }

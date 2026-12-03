@@ -10,7 +10,7 @@
 //! The protocol is not documented. It follows what pyytlounge and casttube send, and what the
 //! YouTube Music web app sends when signed in.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -90,7 +90,24 @@ pub(super) struct Lounge {
     /// Which YouTube app the remote binds as, which has to match the screen's.
     theme: &'static str,
     account: Option<Account>,
+    jar: Jar,
     bound: Mutex<Bound>,
+}
+
+/// The account's `Cookie` header as last read from its store. ytmusic rewrites the store only
+/// when Google rotates the session, so every request reads it again only once the store's
+/// modification time or length changed, and never on an async worker.
+#[derive(Default)]
+struct Jar {
+    read: Mutex<Option<Read>>,
+}
+
+/// One read of the cookie store.
+#[derive(Clone)]
+struct Read {
+    /// The store's modification time and length when it was read, `None` when it was missing.
+    stamp: Option<(SystemTime, u64)>,
+    header: Option<String>,
 }
 
 /// What identifies the bound session, and where its counters stand.
@@ -125,6 +142,7 @@ impl Lounge {
             name,
             theme,
             account,
+            jar: Jar::default(),
             bound: Mutex::new(Bound::default()),
         };
         lounge.bound().token = lounge.token().await?;
@@ -167,6 +185,7 @@ impl Lounge {
                 self.http
                     .post(format!("{}/api/lounge/bc/bind", self.origin())),
             )
+            .await
             .query(&[
                 ("RID", "1"),
                 ("VER", "8"),
@@ -271,6 +290,7 @@ impl Lounge {
                 self.http
                     .post(format!("{}/api/lounge/bc/bind", self.origin())),
             )
+            .await
             .query(&query)
             .header(TOKEN_HEADER, &token)
             .form(&body)
@@ -298,6 +318,7 @@ impl Lounge {
                 self.http
                     .get(format!("{}/api/lounge/bc/bind", self.origin())),
             )
+            .await
             .query(&query)
             .header(TOKEN_HEADER, &token)
             .send()
@@ -332,6 +353,7 @@ impl Lounge {
                 "{}/api/lounge/pairing/get_lounge_token_batch",
                 self.origin()
             )))
+            .await
             .form(&[("screen_ids", self.screen.as_str())])
             .timeout(ANSWER)
             .send()
@@ -357,11 +379,11 @@ impl Lounge {
 
     /// Signs `request` in to the account, with its cookies as they stand now. A guest's
     /// request, or one whose cookies cannot be read, goes out as it is.
-    fn signed(&self, request: RequestBuilder) -> RequestBuilder {
+    async fn signed(&self, request: RequestBuilder) -> RequestBuilder {
         let Some(account) = &self.account else {
             return request;
         };
-        let Some(cookies) = cookies(account) else {
+        let Some(cookies) = self.jar.header(account).await else {
             log::warn!("youtube: cannot read the cookies to sign in to the screen with");
             return request;
         };
@@ -491,10 +513,48 @@ impl Lounge {
     }
 }
 
-/// The `Cookie` header of the account's cookie store. Every cookie in it is YouTube's.
-fn cookies(account: &Account) -> Option<String> {
-    let Ok(stored) = std::fs::read(&account.cookies) else {
-        return Some(account.signed_in.clone()).filter(|cookies| !cookies.is_empty());
+impl Jar {
+    /// The `Cookie` header of the account, read from its store on the blocking pool when the
+    /// store changed since the last read.
+    async fn header(&self, account: &Account) -> Option<String> {
+        let known = self
+            .read
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let (path, signed_in) = (account.cookies.clone(), account.signed_in.clone());
+        let last = known.as_ref().map(|read| read.stamp);
+        let fresh = tokio::task::spawn_blocking(move || {
+            let stamp = stamp(&path);
+            (last != Some(stamp)).then(|| Read {
+                stamp,
+                header: cookies(&path, &signed_in),
+            })
+        })
+        .await;
+        match fresh {
+            Ok(Some(read)) => {
+                let header = read.header.clone();
+                *self.read.lock().unwrap_or_else(PoisonError::into_inner) = Some(read);
+                header
+            }
+            _ => known.and_then(|read| read.header),
+        }
+    }
+}
+
+/// The modification time and length of the file at `path`, which change whenever it is
+/// written, or `None` when it cannot be read.
+fn stamp(path: &Path) -> Option<(SystemTime, u64)> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
+}
+
+/// The `Cookie` header of the cookie store at `path`, or the header the session signed in
+/// with while there is no store yet. Every cookie in it is YouTube's.
+fn cookies(path: &Path, signed_in: &str) -> Option<String> {
+    let Ok(stored) = std::fs::read(path) else {
+        return Some(signed_in.to_owned()).filter(|cookies| !cookies.is_empty());
     };
     let stored: Vec<Value> = serde_json::from_slice(&stored).ok()?;
     let pairs: Vec<&str> = stored
@@ -588,5 +648,61 @@ impl Chunks {
                 None
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs::File;
+
+    use super::*;
+
+    /// Writes a store of one cookie the way ytmusic's cookie store saves it.
+    fn store(path: &Path, sapisid: &str) {
+        let cookie = format!("SAPISID={sapisid}; Domain=.youtube.com; Path=/");
+        let json = serde_json::json!([{ "raw_cookie": cookie }]);
+        std::fs::write(path, serde_json::to_vec(&json).unwrap()).unwrap();
+    }
+
+    fn touch(path: &Path, at: SystemTime) {
+        File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(at)
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_cookie_store_is_read_again_only_once_it_changes() {
+        let dir = std::env::temp_dir().join(format!("sonora-lounge-{:016x}", fastrand::u64(..)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("cookies.json");
+        let account = Account {
+            cookies: path.clone(),
+            signed_in: "SAPISID=signed-in".to_owned(),
+            authuser: 0,
+        };
+        let jar = Jar::default();
+
+        // before ytmusic first writes the store, the cookies the session signed in with
+        assert_eq!(
+            jar.header(&account).await.as_deref(),
+            Some("SAPISID=signed-in")
+        );
+        store(&path, "aaaa");
+        assert_eq!(jar.header(&account).await.as_deref(), Some("SAPISID=aaaa"));
+
+        // the same time and length is the same store, so it is not read again
+        let written = std::fs::metadata(&path).unwrap().modified().unwrap();
+        store(&path, "bbbb");
+        touch(&path, written);
+        assert_eq!(jar.header(&account).await.as_deref(), Some("SAPISID=aaaa"));
+
+        // a rotation moves the time on, and is read
+        touch(&path, written + Duration::from_secs(5));
+        assert_eq!(jar.header(&account).await.as_deref(), Some("SAPISID=bbbb"));
+
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

@@ -1,4 +1,4 @@
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use anyhow::Result;
 use async_trait::async_trait;
@@ -27,21 +27,30 @@ impl JellyfinLyrics {
 
     /// A client for the sign-in of the account `slug`, kept until the sign-in changes. This
     /// provider has no session handle, so it reads the same file the session was restored from.
-    fn client(&self, slug: &str) -> Option<JellyfinClient> {
-        let stored = auth::load(slug)?;
-        let mut held = self
-            .client
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some((known, client)) = held.as_ref()
+    /// The file is read, and a new client built, on the blocking pool.
+    async fn client(&self, slug: &str) -> Option<JellyfinClient> {
+        let slug = slug.to_owned();
+        let stored = tokio::task::spawn_blocking(move || auth::load(&slug))
+            .await
+            .ok()??;
+        if let Some((known, client)) = self.held().as_ref()
             && known.token == stored.token
             && known.server == stored.server
         {
             return Some(client.clone());
         }
-        let client = JellyfinClient::new(&stored);
-        *held = Some((stored, client.clone()));
+        let (stored, client) = tokio::task::spawn_blocking(move || {
+            let client = JellyfinClient::new(&stored);
+            (stored, client)
+        })
+        .await
+        .ok()?;
+        *self.held() = Some((stored, client.clone()));
         Some(client)
+    }
+
+    fn held(&self) -> MutexGuard<'_, Option<(Credentials, JellyfinClient)>> {
+        self.client.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -62,7 +71,7 @@ impl LyricsProvider for JellyfinLyrics {
             return Ok(Vec::new());
         };
         let id = track.id.as_str();
-        let Some(client) = self.client(track.provider) else {
+        let Some(client) = self.client(track.provider).await else {
             return Ok(Vec::new());
         };
         let Some(answer) = client.lyrics(id).await? else {

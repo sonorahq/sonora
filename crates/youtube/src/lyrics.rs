@@ -1,3 +1,5 @@
+use std::sync::OnceLock;
+
 use anyhow::Result;
 use async_trait::async_trait;
 use lyrics::catalog;
@@ -7,21 +9,27 @@ use ytmusic::{Client, YtMusic, nav::Nav as _, parse::find_renderers};
 
 const SOURCE: &str = "YouTube Music";
 
-/// Public lyrics lookup has its own guest client and does not need a playback account.
+/// Public lyrics lookup has its own guest client and does not need a playback account. The
+/// client is made on the first lookup, since the app builds this source at startup whether
+/// YouTube is ever used or not.
 pub struct YouTubeLyrics {
-    api: YtMusic,
+    api: OnceLock<YtMusic>,
 }
 
 impl YouTubeLyrics {
     pub fn new() -> Self {
         Self {
-            api: YtMusic::anonymous(),
+            api: OnceLock::new(),
         }
+    }
+
+    fn api(&self) -> &YtMusic {
+        self.api.get_or_init(YtMusic::anonymous)
     }
 
     async fn sheet(&self, id: &str) -> Result<Option<Lyrics>> {
         let next = self
-            .api
+            .api()
             .execute(
                 "next",
                 Client::Music,
@@ -36,7 +44,7 @@ impl YouTubeLyrics {
             return Ok(None);
         };
         let response = self
-            .api
+            .api()
             .execute("browse", Client::Music, json!({"browseId": browse}))
             .await?;
         Ok(find_renderers(&response, "musicDescriptionShelfRenderer")
@@ -68,7 +76,7 @@ impl LyricsProvider for YouTubeLyrics {
         // Videos can lack lyrics even when the corresponding album recording has them. The search
         // goes out signed out so it stays out of the account's search history.
         let tracks = self
-            .api
+            .api()
             .search_songs_with(&format!("{} {}", query.title, query.artist), false)
             .await?
             .into_iter()
@@ -101,4 +109,17 @@ fn browse_id(next: &Value) -> Option<&str> {
             let id = endpoint.str_at(&["browseId"])?;
             (kind == Some("MUSIC_PAGE_TYPE_TRACK_LYRICS") || id.starts_with("MPLYt")).then_some(id)
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_client_waits_for_the_first_lookup() {
+        let lyrics = YouTubeLyrics::new();
+        assert!(lyrics.api.get().is_none());
+        let first: *const YtMusic = lyrics.api();
+        assert!(std::ptr::eq(first, lyrics.api()));
+    }
 }

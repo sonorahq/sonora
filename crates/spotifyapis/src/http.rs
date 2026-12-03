@@ -20,6 +20,10 @@ const API_TIMEOUT: Duration = Duration::from_secs(20);
 // Catalogue reads can batch hundreds of entities and several extensions per entity.
 const MAX_API_BODY: usize = 32 * 1024 * 1024;
 const MAX_DECODED_BODY: usize = 128 * 1024 * 1024;
+/// A gzip body this size or larger is inflated on the blocking pool. Inflating takes about 3 ms
+/// per decoded MiB, which would otherwise stall one of the runtime's four workers, and every
+/// task queued behind it, for as long.
+const INLINE_GZIP: usize = 16 * 1024;
 
 /// Shares HTTPS connections for Spotify Accounts and the regional API.
 static HTTP: OnceCell<Client> = OnceCell::const_new();
@@ -307,10 +311,7 @@ async fn response_bytes(response: Response) -> Result<Bytes> {
         body.extend_from_slice(&chunk);
     }
     if gzip {
-        let mut decoded = Vec::new();
-        MultiGzDecoder::new(body.as_slice())
-            .take(MAX_DECODED_BODY as u64 + 1)
-            .read_to_end(&mut decoded)?;
+        let decoded = gunzip(body, MAX_DECODED_BODY as u64).await?;
         anyhow::ensure!(
             decoded.len() <= MAX_DECODED_BODY,
             "Decoded Spotify API response exceeds {MAX_DECODED_BODY} bytes"
@@ -318,6 +319,26 @@ async fn response_bytes(response: Response) -> Result<Bytes> {
         return Ok(decoded.into());
     }
     Ok(body.into())
+}
+
+/// Inflates a gzip body, reading at most one byte past `limit` so the caller can refuse a body
+/// that decodes too large without holding all of it. A small body is inflated in place and a
+/// large one on the blocking pool.
+pub(crate) async fn gunzip(body: Vec<u8>, limit: u64) -> Result<Vec<u8>> {
+    let inline = body.len() < INLINE_GZIP;
+    let inflate = move || -> Result<Vec<u8>> {
+        let mut decoded = Vec::new();
+        MultiGzDecoder::new(body.as_slice())
+            .take(limit.saturating_add(1))
+            .read_to_end(&mut decoded)?;
+        Ok(decoded)
+    };
+    if inline {
+        return inflate();
+    }
+    tokio::task::spawn_blocking(inflate)
+        .await
+        .context("cannot inflate the spotify response")?
 }
 
 fn api_client() -> reqwest::ClientBuilder {

@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result};
@@ -134,13 +134,7 @@ pub(crate) struct Channel {
 impl Channel {
     /// Opens the channel and connects to the device's receiver.
     pub async fn open(address: SocketAddr) -> Result<Self> {
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
-        let config = rustls::ClientConfig::builder_with_provider(provider.clone())
-            .with_safe_default_protocol_versions()
-            .context("cannot pick the tls versions for cast")?
-            .dangerous()
-            .with_custom_certificate_verifier(Arc::new(SelfSigned(provider)))
-            .with_no_client_auth();
+        let config = tls()?;
         let tcp = tokio::time::timeout(CONNECT, TcpStream::connect(address))
             .await
             .context("the cast device did not answer in time")?
@@ -148,7 +142,7 @@ impl Channel {
         // a device that takes the connection and never finishes the handshake would otherwise
         // hold up every request behind this one
         tokio::time::timeout(ANSWER, async {
-            let stream = TlsConnector::from(Arc::new(config))
+            let stream = TlsConnector::from(config)
                 .connect(ServerName::IpAddress(address.ip().into()), tcp)
                 .await
                 .context("cannot open tls to the cast device")?;
@@ -360,6 +354,25 @@ impl ServerCertVerifier for SelfSigned {
     }
 }
 
+/// The one TLS setup every channel opens with, made on the first. Sharing it also shares its
+/// session cache, so a device asked again, or launched after it was asked, resumes the session
+/// rather than repeating the whole handshake.
+fn tls() -> Result<Arc<rustls::ClientConfig>> {
+    static CONFIG: OnceLock<Result<Arc<rustls::ClientConfig>, rustls::Error>> = OnceLock::new();
+    let config = CONFIG.get_or_init(|| {
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let config = rustls::ClientConfig::builder_with_provider(provider.clone())
+            .with_safe_default_protocol_versions()?
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(SelfSigned(provider)))
+            .with_no_client_auth();
+        Ok(Arc::new(config))
+    });
+    config
+        .clone()
+        .context("cannot pick the tls versions for cast")
+}
+
 /// The app `app` in a receiver status, when it runs and listens on `namespace`.
 fn running(status: &Value, app: &str, namespace: &str) -> Option<Running> {
     let found = status["status"]["applications"]
@@ -439,4 +452,15 @@ fn read_varint(body: &mut &[u8]) -> Option<u64> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_channel_opens_with_one_tls_setup() {
+        let first = tls().unwrap();
+        assert!(Arc::ptr_eq(&first, &tls().unwrap()));
+    }
 }

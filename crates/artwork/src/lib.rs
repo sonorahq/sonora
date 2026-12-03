@@ -48,7 +48,10 @@ const AGENT: &str = concat!(
 /// catalogue that lacks the album, or refuses or cannot be reached, hands over to the next. It is
 /// for a track whose own art cannot be handed to someone else, so a miss is `None` rather than an
 /// error.
-#[derive(Clone, Default)]
+///
+/// It goes out through the app's shared client, so building one costs nothing, and Discord's
+/// presence builds one at startup whether it is on or not.
+#[derive(Clone)]
 pub struct ArtworkSearch {
     http: reqwest::Client,
 }
@@ -182,9 +185,17 @@ impl ArtworkQuery {
     }
 }
 
+impl Default for ArtworkSearch {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl ArtworkSearch {
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            http: music::tls::client(),
+        }
     }
 
     /// The url of a cover for `query`, or `None` when no catalogue has a result that names the
@@ -359,7 +370,10 @@ impl ArtworkSearch {
             }
             None => self.fetch(source).await?,
         };
-        let jpeg = square_jpeg(&picture, UPLOAD_LIMITS)?;
+        // decoding, scaling and encoding a large cover takes tens of milliseconds
+        let jpeg = tokio::task::spawn_blocking(move || square_jpeg(&picture, UPLOAD_LIMITS))
+            .await
+            .context("cannot shrink the cover")??;
 
         let boundary = format!("sonora{:016x}", fastrand::u64(..));
         let mut body = format!(
@@ -579,4 +593,31 @@ fn upload_url(server: &str) -> Option<reqwest::Url> {
         url.set_path("/upload");
     }
     Some(url)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::*;
+
+    #[test]
+    fn building_a_search_reuses_the_shared_client() {
+        // the app builds the shared client before any search
+        music::tls::client();
+        // the fastest of twenty builds, so a stalled runner has to stall every one to fail it
+        let fastest = (0..20)
+            .map(|_| {
+                let started = Instant::now();
+                std::hint::black_box(ArtworkSearch::new());
+                started.elapsed()
+            })
+            .min()
+            .unwrap_or_default();
+        // a client of its own reads the system's root store, several milliseconds every time
+        assert!(
+            fastest < Duration::from_millis(1),
+            "the fastest search took {fastest:?}"
+        );
+    }
 }
