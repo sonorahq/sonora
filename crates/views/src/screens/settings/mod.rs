@@ -502,13 +502,9 @@ impl SettingsView {
             cx.new(|cx| Input::new("settings-discord-cover-server-hint", cx).compact());
         let typed = settings.read(cx).discord_cover_server().to_owned();
         cover_server.update(cx, |input, cx| input.set_text(typed, cx));
-        cx.observe(&cover_server, |this, input, cx| {
-            let text = input.read(cx).text().trim().to_owned();
-            this.settings.update(cx, |settings, cx| {
-                settings.set_discord_cover_server(text, cx)
-            });
-        })
-        .detach();
+        // what is typed is kept only once the Save button is pressed, so no cover goes to a
+        // half-typed address
+        cx.observe(&cover_server, |_, _, cx| cx.notify()).detach();
 
         let popovers = Popovers::default();
         let output_picker = cx.new(|cx| OutputPicker::new(outputs.clone(), popovers.clone(), cx));
