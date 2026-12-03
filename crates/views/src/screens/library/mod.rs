@@ -1002,7 +1002,7 @@ impl LibraryView {
         Scroller::new("library-cards", &self.card_scrollbar)
             .bottom_inset(crate::chrome::Chrome::track_bottom(cx))
             .top_inset(crate::chrome::Chrome::sheet_corners(cx).top_right)
-            .px(crate::chrome::Chrome::margin(window, cx))
+            .map(|page| crate::chrome::Chrome::sides(Pixels::ZERO, window, cx).pad(page))
             .py(inset)
             .child(
                 div()
@@ -1094,7 +1094,7 @@ impl LibraryView {
         Scroller::new("library-cards", &self.card_scrollbar)
             .bottom_inset(crate::chrome::Chrome::track_bottom(cx))
             .top_inset(crate::chrome::Chrome::sheet_corners(cx).top_right)
-            .px(crate::chrome::Chrome::margin(window, cx))
+            .map(|page| crate::chrome::Chrome::sides(Pixels::ZERO, window, cx).pad(page))
             .pt(lead)
             .pb(inset)
             .child(
@@ -1364,7 +1364,7 @@ impl Render for LibraryView {
                 Scroller::new("library-page", &self.scrollbar)
                     .bottom_inset(crate::chrome::Chrome::track_bottom(cx))
                     .top_inset(page::below_head(window, cx))
-                    .px(crate::chrome::Chrome::margin(window, cx))
+                    .map(|page| crate::chrome::Chrome::sides(Pixels::ZERO, window, cx).pad(page))
                     .pt(inset)
                     .pb(inset)
                     .child(div().px(inset).child(self.header(cx)))
@@ -1375,7 +1375,7 @@ impl Render for LibraryView {
             (_, Mode::List) => Scroller::new("library-page", &self.scrollbar)
                 .bottom_inset(crate::chrome::Chrome::track_bottom(cx))
                 .top_inset(page::below_head(window, cx))
-                .px(crate::chrome::Chrome::margin(window, cx))
+                .map(|page| crate::chrome::Chrome::sides(Pixels::ZERO, window, cx).pad(page))
                 .when(framed, |this| this.pt(inset))
                 .pb(inset)
                 .child(self.listed(framed, cx))
@@ -1383,7 +1383,9 @@ impl Render for LibraryView {
                 .into_any_element(),
             (_, Mode::Grid) if note.is_none() && self.waiting(cx) => self.pending_cards(window, cx),
             (_, Mode::Grid) => match note {
-                Some(note) => note.size_full().into_any_element(),
+                Some(note) => crate::chrome::Chrome::sides(Pixels::ZERO, window, cx)
+                    .pad(note.size_full())
+                    .into_any_element(),
                 None => self.cards(window, cx),
             },
         };

@@ -46,6 +46,10 @@ use state::AppSettings;
 use state::{PageWidth, Sonora};
 use ui::{ActiveTheme as _, MIN_CONTENT, Room, Rounding, eyebrow};
 
+/// How many insets a page keeps beside it on its narrower side when it moves towards the
+/// window's centre. A page with less room than that around it stays where it is.
+const KEEP_INSETS: f32 = 6.;
+
 /// The radius every element touching a corner of the window rounds that corner with, or `None`
 /// under server-side decorations or `Rounding::Square`. It never exceeds half the title bar's
 /// height, since GPUI clamps a quad's radius to half its shorter side and the title bar would
@@ -86,6 +90,21 @@ fn page_fit(content: Pixels, page: Pixels, width: PageWidth) -> Pixels {
     match width {
         PageWidth::Centered => content.min(page),
         PageWidth::Wide => content,
+    }
+}
+
+/// The padding on either side of a page, which differs when the page stands centred on the
+/// window rather than on the content area.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Sides {
+    pub(crate) left: Pixels,
+    pub(crate) right: Pixels,
+}
+
+impl Sides {
+    /// Pads `element` on its left and right.
+    pub(crate) fn pad<E: Styled>(self, element: E) -> E {
+        element.pl(self.left).pr(self.right)
     }
 }
 
@@ -264,6 +283,39 @@ impl Chrome {
     /// background it bleeds still reach the edges.
     pub fn margin(window: &Window, cx: &App) -> Pixels {
         ((Self::content(window, cx) - Self::page(window, cx)) / 2.).max(Pixels::ZERO)
+    }
+
+    /// How far right of the content area's centre a column with `slack` free on either side
+    /// stands. On a window wide enough for the island it moves towards the window's centre, so
+    /// it lines up with the player bar, but only as far as keeps `KEEP_INSETS` insets free on
+    /// its narrower side. A page with little room beside it stays centred on the content area.
+    /// It stays put too while the bar is an island centred on the page.
+    pub fn shift(slack: Pixels, window: &Window, cx: &App) -> Pixels {
+        let page = Sonora::global(cx)
+            .settings
+            .read(cx)
+            .player_bar_island_page();
+        let on_window = Self::window_room(window).fits(Room::Grand)
+            && !(page && PlayerBar::floating(window, cx));
+        if !on_window {
+            return Pixels::ZERO;
+        }
+        let chrome = Self::get(cx);
+        let slack = (slack - cx.theme().metrics.inset * KEEP_INSETS).max(Pixels::ZERO);
+        window
+            .pixel_snap((chrome.sidebar_right - chrome.sidebar_left) / 2.)
+            .clamp(-slack, slack)
+    }
+
+    /// The side padding of a page that keeps `pad` of its own inside the margin, shifted as
+    /// [`shift`](Self::shift) moves the page.
+    pub fn sides(pad: Pixels, window: &Window, cx: &App) -> Sides {
+        let margin = Self::margin(window, cx);
+        let shift = Self::shift(margin, window, cx);
+        Sides {
+            left: pad + margin + shift,
+            right: pad + margin - shift,
+        }
     }
 
     /// Classifies chrome that spans the whole window, including the space under sidebars.

@@ -21,6 +21,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A local album's page lists every other release by each of its artists under "More by …", where it used to show at most ten from the exact same artist credit.
 - Similar artists sit in their own row under an album's releases instead of behind a tab.
 - The full-size cover view lightly blurs the page behind it.
+- On a wide window, settings and every page line up with the player bar in the middle of the window, as long as they have room beside the sidebars, unless the island is centred on the page.
 - Romanized Chinese lyrics show lowercase pinyin with tone marks, like nǐ hǎo, instead of capitalized plain letters.
 
 ### Fixed

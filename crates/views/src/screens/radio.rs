@@ -433,7 +433,7 @@ impl Render for RadioView {
         let page = Scroller::new("radio-page", &self.scrollbar)
             .bottom_inset(Chrome::track_bottom(cx))
             .top_inset(page::below_head(window, cx))
-            .px(Chrome::margin(window, cx))
+            .map(|page| crate::chrome::Chrome::sides(Pixels::ZERO, window, cx).pad(page))
             .pt(inset)
             .pb(inset)
             .child(div().px(inset).pb(inset).child(self.header(cx)))
