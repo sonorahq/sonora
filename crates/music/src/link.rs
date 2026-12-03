@@ -70,14 +70,16 @@ pub fn query(url: &Url, key: &str) -> Option<String> {
 /// ends at. Nothing but https is ever fetched, so a redirect to any other scheme fails the follow.
 pub async fn follow(link: &str) -> Option<Followed> {
     let url = follow_address(address(link).filter(|url| url.scheme() == "https")?)?;
-    static CLIENT: OnceLock<Option<reqwest::Client>> = OnceLock::new();
+    static CLIENT: OnceLock<Option<net::Http>> = OnceLock::new();
     let client = CLIENT
         .get_or_init(|| {
-            reqwest::Client::builder()
-                .timeout(TIMEOUT)
-                .redirect(reqwest::redirect::Policy::custom(https_only))
-                .build()
-                .ok()
+            net::Http::try_new(|| {
+                net::proxied(reqwest::Client::builder())
+                    .timeout(TIMEOUT)
+                    .redirect(reqwest::redirect::Policy::custom(https_only))
+                    .build()
+            })
+            .ok()
         })
         .as_ref()?;
     let mut response = client

@@ -422,6 +422,16 @@ impl MusicProvider for YouTubeProvider {
         Some("music.youtube.com".to_owned())
     }
 
+    /// Checks the way ytmusic-rs's own clients go out, which read the environment's proxy and not
+    /// the one chosen in Settings, so a chosen proxy that cannot reach YouTube does not keep the
+    /// network marked lost while YouTube Music's requests still get through.
+    fn network_probe(&self) -> Option<futures::future::BoxFuture<'static, bool>> {
+        let host = self.reach()?;
+        Some(Box::pin(async move {
+            net::reachable_by_environment(&host, 443).await
+        }))
+    }
+
     fn public_art(&self) -> bool {
         true
     }

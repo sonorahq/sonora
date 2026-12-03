@@ -17,7 +17,7 @@ const DURATION_TOLERANCE: Duration = Duration::from_secs(2);
 /// Reads sponsors, self-promotion and non-music sections without changing the audio stream.
 #[derive(Clone)]
 pub struct SponsorBlock {
-    http: reqwest::Client,
+    http: net::Http,
 }
 
 /// Shares the app's TLS setup, which reads the system's roots on the first lookup rather than

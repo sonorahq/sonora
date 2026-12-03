@@ -82,7 +82,7 @@ pub struct Loaded {
 pub fn factory(api: Arc<YtMusic>) -> Arc<dyn PlaybackFactory> {
     engine::factory(move |config| YouTube {
         api: api.clone(),
-        media: ranged::media("youtube", reqwest::Client::new),
+        media: ranged::media("youtube", net::client),
         shelf: config.vault.as_ref().map(|vault| vault.shelf("youtube")),
     })
 }

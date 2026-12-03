@@ -228,7 +228,7 @@ async fn download(url: &str) -> Result<Vec<u8>> {
             false => attempt.error("the soloist download was sent somewhere unexpected"),
         }
     });
-    let http = reqwest::Client::builder()
+    let http = net::proxied(reqwest::Client::builder())
         .redirect(redirects)
         .connect_timeout(CONNECT_PATIENCE)
         .timeout(DOWNLOAD_PATIENCE)

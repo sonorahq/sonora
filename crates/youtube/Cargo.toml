@@ -16,6 +16,7 @@ log.workspace = true
 lyrics.workspace = true
 mdns-sd.workspace = true
 music.workspace = true
+net.workspace = true
 reqwest.workspace = true
 rustls = { workspace = true, features = ["tls12"] }
 serde.workspace = true
