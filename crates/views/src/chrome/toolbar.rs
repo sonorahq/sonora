@@ -211,7 +211,7 @@ impl Render for Toolbar {
             let field = div()
                 .flex()
                 .relative()
-                .w(WIDEST)
+                .flex_1()
                 .min_w_0()
                 .child(self.input.clone())
                 // A closing field takes no click, which would hand it focus as it goes.
