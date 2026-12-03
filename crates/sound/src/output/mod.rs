@@ -1903,10 +1903,10 @@ fn spawn_watcher(device: Weak<Device>) {
         .spawn(move || {
             let mut seen = NUDGE.count();
             let mut looked = Instant::now();
+            // the first look comes as soon as a running stream's, since a change made while the
+            // stream opened was counted before `seen` and wakes nothing
+            let mut poll = DEVICE_POLL;
             loop {
-                let Some(poll) = device.upgrade().map(|device| device.poll()) else {
-                    return;
-                };
                 NUDGE.wait(seen, poll.saturating_sub(looked.elapsed()));
                 // a burst of events is looked at no more often than a running stream
                 thread::sleep(DEVICE_POLL.saturating_sub(looked.elapsed()));
@@ -1929,6 +1929,7 @@ fn spawn_watcher(device: Weak<Device>) {
                     announce_device_changes();
                 }
                 device.settle();
+                poll = device.poll();
             }
         });
     if let Err(error) = spawned {

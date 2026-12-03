@@ -42,6 +42,15 @@ static HEAR_TRIED: Mutex<Option<Instant>> = Mutex::new(None);
 /// How long after a failed try to hear the server it is tried again.
 const HEAR_RETRY: Duration = Duration::from_secs(30);
 
+/// How long the server has to answer each step of subscribing before the try is given up, so a
+/// server that accepts the connection and never answers is tried again later.
+const HEAR_HANDSHAKE: Duration = Duration::from_secs(5);
+
+/// The longest message read off the event connection. The server's own events are a few dozen
+/// bytes, and a longer length can only be a broken stream, so it ends the connection rather
+/// than being allocated.
+const HEAR_MESSAGE_MAX: u32 = 64 * 1024;
+
 /// A shared host and the last device-list error, so a persistent failure is logged only once.
 struct ServerHost {
     host: Arc<cpal::Host>,
@@ -145,6 +154,7 @@ pub(super) fn hear_changes(heard: fn()) {
 fn listen(heard: fn()) -> Result<()> {
     let path = pulseaudio::socket_path_from_env().context("no sound server answers")?;
     let socket = UnixStream::connect(path).context("cannot reach the sound server")?;
+    socket.set_read_timeout(Some(HEAR_HANDSHAKE))?;
     let mut server = BufReader::new(socket);
     let cookie = pulseaudio::cookie_path_from_env()
         .and_then(|path| std::fs::read(path).ok())
@@ -183,6 +193,8 @@ fn listen(heard: fn()) -> Result<()> {
         version,
     )?;
     protocol::read_ack_message(&mut server)?;
+    // subscribed, it waits on the server for as long as nothing changes
+    server.get_ref().set_read_timeout(None)?;
     HEARING.store(true, Ordering::Release);
     log::debug!("output: hearing the sound server's events");
 
@@ -191,6 +203,10 @@ fn listen(heard: fn()) -> Result<()> {
         // each message is read whole before it is parsed, so one this cannot parse is skipped
         // rather than leaving the rest of the stream out of step
         let length = protocol::read_descriptor(&mut server)?.length;
+        anyhow::ensure!(
+            length <= HEAR_MESSAGE_MAX,
+            "the sound server sent a {length} byte event"
+        );
         message.resize(length as usize, 0);
         server.read_exact(&mut message)?;
         let parsed = protocol::Command::read_tag_prefixed(&mut Cursor::new(&message), version);

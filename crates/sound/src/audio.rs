@@ -39,7 +39,7 @@ impl Volume {
 ///
 /// The outputs only feed it while it is read: each read keeps them at it for `METER_HOLD` of
 /// audio, so a meter nobody reads costs the audio thread a look per frame and nothing per
-/// sample. The first read after a pause in reading has only what came since the one before.
+/// sample. The first read after a pause in reading has only the first `METER_HOLD` of it.
 #[derive(Clone, Debug, Default)]
 pub struct Meter(Arc<MeterState>);
 
@@ -52,8 +52,9 @@ struct MeterState {
 }
 
 impl Meter {
-    /// The loudest absolute sample since the last call, as a linear amplitude, and a fresh
-    /// start for the next one.
+    /// The loudest absolute sample recorded since the last call, as a linear amplitude, and a
+    /// fresh start for the next one. The outputs record for `METER_HOLD` of audio after each
+    /// call, so after a longer gap it holds only the start of it.
     pub fn take(&self) -> f32 {
         self.0.reads.fetch_add(1, Ordering::Relaxed);
         f32::from_bits(self.0.peak.swap(0, Ordering::Relaxed))
