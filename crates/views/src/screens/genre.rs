@@ -16,6 +16,9 @@ use crate::shared::shelves::{self, Rail, RailSpec, Shelves};
 use crate::shared::trouble;
 use music::{Genre, GenreItem, GenreSection};
 
+/// The most shelves a New page can have and still show each of them whole. Past that the page
+/// is long enough already, and its shelves scroll sideways like any other's.
+const SPARSE: usize = 2;
 /// How wide the title skeleton reaches while the genre name is on its way.
 const TITLE_SKELETON: Pixels = px(240.);
 const STEADY: Pixels = px(0.5);
@@ -204,6 +207,8 @@ impl Render for GenreView {
         let sections = detail.sections();
         let empty = !loading && sections.is_empty();
         let (mode, width) = (self.mode, self.width);
+        // A provider whose New page is only a shelf or two shows what they hold in full.
+        let whole = detail.id() == Some(music::NEW_FEED) && sections.len() <= SPARSE;
         let shelves = match category_directory(&sections) {
             Some(categories) => vec![shelves::categories(
                 "genre-directory",
@@ -215,7 +220,10 @@ impl Render for GenreView {
                 .shelves
                 .update(cx, |shelves, cx| match loading && sections.is_empty() {
                     true => shelves.pending(width, window, cx),
-                    false => vec![shelves.render(sections, mode, width, window, cx)],
+                    false => {
+                        shelves.whole(whole);
+                        vec![shelves.render(sections, mode, width, window, cx)]
+                    }
                 }),
         };
 

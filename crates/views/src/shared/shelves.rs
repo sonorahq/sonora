@@ -33,6 +33,9 @@ pub(crate) struct Shelves {
     host: EntityId,
     playback: Entity<Playback>,
     rails: Vec<(ScrollHandle, Glide)>,
+    /// Whether a shelf with more cards than fit across shows them all in rows, instead of
+    /// behind a sideways scroller.
+    whole: bool,
 }
 
 impl Shelves {
@@ -42,7 +45,15 @@ impl Shelves {
             host,
             playback,
             rails: Vec::new(),
+            whole: false,
         }
+    }
+
+    /// Shows every card of a crowded shelf in rows rather than in a sideways scroller, for a
+    /// page with so few shelves that scrolling one sideways would leave the rest of it empty.
+    /// The cards are not virtualized, so this is for shelves of a few dozen.
+    pub(crate) fn whole(&mut self, whole: bool) {
+        self.whole = whole;
     }
 
     fn tag(&self, kind: &str, place: usize) -> SharedString {
@@ -127,6 +138,7 @@ impl Shelves {
                 let shelves = view.read(cx);
 
                 match mode {
+                    Mode::Grid if shelves.whole => shelves.rows(place, section, width, window, cx),
                     Mode::Grid => shelves.rail(place, &sections, width, &holder, window, cx),
                     Mode::List => shelves.lane(place, section, width, window, cx),
                 }
@@ -151,7 +163,15 @@ impl Shelves {
         let theme = *cx.theme();
         let head = head(window, cx) + HEADING_GAP;
         let body = match mode {
-            Mode::Grid => Card::tile_height(CardGrid::layout(width, window).card, window, cx),
+            Mode::Grid => {
+                let layout = CardGrid::layout(width, window);
+                let rows = match self.whole {
+                    true => section.items.len().div_ceil(layout.columns).max(1),
+                    false => 1,
+                };
+                Card::tile_height(layout.card, window, cx) * rows as f32
+                    + RAIL_GAP * (rows - 1) as f32
+            }
             Mode::List => {
                 let lanes = lanes(width);
                 let rows = section.items.len().min(lanes * ROWS).div_ceil(lanes);
@@ -204,6 +224,51 @@ impl Shelves {
                     )),
             )
             .child(spread(cards, lanes))
+            .into_any_element()
+    }
+
+    /// A section's heading over all of its cards, in as many rows of the card grid as they take.
+    fn rows(
+        &self,
+        place: usize,
+        section: &GenreSection,
+        width: Pixels,
+        window: &Window,
+        cx: &App,
+    ) -> AnyElement {
+        let layout = CardGrid::layout(width, window);
+        let total = section.items.len();
+        let rows = section
+            .items
+            .chunks(layout.columns)
+            .enumerate()
+            .map(|(row, items)| {
+                CardGrid::new(layout).children(items.iter().enumerate().map(|(column, item)| {
+                    let index = row * layout.columns + column;
+                    self.card(place * 100 + index, item, Some(layout.card), cx)
+                        .aria_position_in_set(index + 1)
+                        .aria_size_of_set(total)
+                        .into_any_element()
+                }))
+            });
+
+        div()
+            .flex()
+            .flex_col()
+            .px(cx.theme().metrics.inset)
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .items_end()
+                    .h(head(window, cx))
+                    .child(shelf_heading(
+                        self.tag("heading", place),
+                        i18n::translate(&section.title),
+                        cx,
+                    )),
+            )
+            .child(div().flex().flex_col().gap(RAIL_GAP).children(rows))
             .into_any_element()
     }
 
