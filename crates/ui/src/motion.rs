@@ -883,7 +883,17 @@ struct Held {
     scale: Sprung,
     /// The longer side of the element as last laid out, which sizes the press.
     length: Rc<Cell<Pixels>>,
-    _activation: gpui::Subscription,
+    /// Lets go of a press when the window loses focus. It is taken on the first press, since
+    /// most pressable elements on screen are never pressed and an unpressed one has nothing to
+    /// let go of.
+    activation: Option<gpui::Subscription>,
+}
+
+impl Held {
+    /// Whether the element is up and at its full size, with nothing to step this frame.
+    fn rests(&self) -> bool {
+        !self.down && !self.landing && self.scale.resting() && self.scale.position() == 1.
+    }
 }
 
 /// Animates a paint-only press without changing layout or hitboxes, cancelling it on drag,
@@ -899,44 +909,43 @@ pub fn pressing<E: InteractiveElement + Styled + ParentElement>(
     cx: &mut App,
 ) -> E {
     let key = ElementId::NamedChild(Arc::new(id.clone()), "press".into());
-    let held = window.use_keyed_state(key, cx, |window, cx| {
-        let activation = cx.observe_window_activation(window, |held: &mut Held, window, cx| {
-            if !window.is_window_active() && (held.down || held.landing) {
+    let held = window.use_keyed_state(key, cx, |_, _| Held {
+        down: false,
+        landing: false,
+        scale: Sprung::at(1.),
+        length: Rc::default(),
+        activation: None,
+    });
+    let (length, rests) = {
+        let held = held.read(cx);
+        (held.length.clone(), held.rests())
+    };
+    let depth = sized_depth(depth, length.get());
+    // Nearly every pressable element on screen is at rest, and one that is has nothing to step,
+    // so it is only read.
+    let scale = match rests {
+        true => 1.,
+        false => held.update(cx, |held, cx| {
+            if cx.has_active_drag() {
                 held.down = false;
                 held.landing = false;
-                cx.notify();
             }
-        });
-        Held {
-            down: false,
-            landing: false,
-            scale: Sprung::at(1.),
-            length: Rc::default(),
-            _activation: activation,
-        }
-    });
-    let length = held.read(cx).length.clone();
-    let depth = sized_depth(depth, length.get());
-    let scale = held.update(cx, |held, cx| {
-        if cx.has_active_drag() {
-            held.down = false;
-            held.landing = false;
-        }
-        let (target, config) = match held.down || held.landing {
-            true => (depth, Springs::PRESS),
-            false => (1., Springs::RELEASE),
-        };
-        let scale = held.scale.follow(target, config, SCALE_REST, window, cx);
-        if held.landing && 1. - scale >= (1. - depth) * PRESS_LANDED {
-            held.landing = false;
-            // the scale may have come to rest at the bottom, where nothing asks for the frame
-            // that starts it back up
-            if !held.down {
-                window.request_animation_frame();
+            let (target, config) = match held.down || held.landing {
+                true => (depth, Springs::PRESS),
+                false => (1., Springs::RELEASE),
+            };
+            let scale = held.scale.follow(target, config, SCALE_REST, window, cx);
+            if held.landing && 1. - scale >= (1. - depth) * PRESS_LANDED {
+                held.landing = false;
+                // the scale may have come to rest at the bottom, where nothing asks for the frame
+                // that starts it back up
+                if !held.down {
+                    window.request_animation_frame();
+                }
             }
-        }
-        scale
-    });
+            scale
+        }),
+    };
     let release = |held: &Entity<Held>, cx: &mut App| {
         if held.read(cx).down {
             held.update(cx, |held, cx| {
@@ -945,6 +954,8 @@ pub fn pressing<E: InteractiveElement + Styled + ParentElement>(
             });
         }
     };
+    // The handlers share one handle, since cloning an entity handle costs more than an `Rc`.
+    let held = Rc::new(held);
     let (down, up, out, moved, exited) =
         (held.clone(), held.clone(), held.clone(), held.clone(), held);
 
@@ -963,8 +974,20 @@ pub fn pressing<E: InteractiveElement + Styled + ParentElement>(
             .left_0()
             .size_full(),
         )
-        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
             down.update(cx, |held, cx| {
+                if held.activation.is_none() {
+                    held.activation = Some(cx.observe_window_activation(
+                        window,
+                        |held: &mut Held, window, cx| {
+                            if !window.is_window_active() && (held.down || held.landing) {
+                                held.down = false;
+                                held.landing = false;
+                                cx.notify();
+                            }
+                        },
+                    ));
+                }
                 held.down = true;
                 held.landing = true;
                 // a press that lands on the spring-back of the last one starts from where the

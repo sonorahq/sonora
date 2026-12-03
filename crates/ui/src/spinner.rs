@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
 use gpui::{
-    Animation, AnimationExt as _, App, ElementId, Pixels, SpringState, StyleRefinement, Svg,
+    Animation, AnimationExt as _, App, ElementId, Pixels, SpringState, StyleRefinement, Svg, Task,
     Transformation, Window, percentage, px, svg,
 };
 
@@ -77,9 +77,12 @@ impl RenderOnce for Spinner {
 
 /// The angle of an icon that turns while work runs and springs to rest when the work ends. The
 /// owner calls `start` and `stop` as the work comes and goes and reads `turn` on every render.
+/// Like a spinner, it redraws its view `TURN_RATE` times a second while it moves.
 #[derive(Default)]
 pub struct Spin {
     phase: Phase,
+    /// The redraw asked for and when it is due. Dropping it cancels it.
+    wake: Option<(Instant, Task<()>)>,
 }
 
 #[derive(Default)]
@@ -123,8 +126,8 @@ impl Spin {
         };
     }
 
-    /// The angle now in turns. It asks for another frame while the icon moves and stays at rest
-    /// when the system asks for less motion.
+    /// The angle now in turns. It asks for the view to redraw at `TURN_RATE` while the icon
+    /// moves and stays at rest when the system asks for less motion.
     pub fn turn(&mut self, window: &Window, cx: &App) -> f32 {
         if !motion::animates(cx) {
             self.phase = Phase::Still;
@@ -134,10 +137,34 @@ impl Spin {
         {
             self.phase = Phase::Still;
         }
-        if !matches!(self.phase, Phase::Still) {
-            window.request_animation_frame();
+        match self.phase {
+            Phase::Still => self.wake = None,
+            _ => self.redraw(window, cx),
         }
         self.angle()
+    }
+
+    /// Asks for the view being rendered to redraw one step from now, unless a redraw is already
+    /// on its way. Every redraw renders the whole view, so a turning icon steps at `TURN_RATE`
+    /// rather than on every frame the display offers.
+    fn redraw(&mut self, window: &Window, cx: &App) {
+        let now = Instant::now();
+        let Some(due) = next_step(self.wake.as_ref().map(|(due, _)| *due), now) else {
+            return;
+        };
+        let view = window.current_view();
+        let wake = window.spawn(cx, async move |cx| {
+            // a timer can fire early, and a redraw before the step would show the same angle
+            loop {
+                let delay = due.saturating_duration_since(Instant::now());
+                if delay.is_zero() {
+                    break;
+                }
+                cx.background_executor().timer(delay).await;
+            }
+            cx.update(|_, cx| cx.notify(view)).ok();
+        });
+        self.wake = Some((due, wake));
     }
 
     fn angle(&self) -> f32 {
@@ -156,10 +183,52 @@ impl Spin {
     }
 }
 
+/// When the next step's redraw is due, or `None` while one asked for earlier is still on its way.
+fn next_step(asked: Option<Instant>, now: Instant) -> Option<Instant> {
+    match asked {
+        Some(due) if due > now => None,
+        _ => Some(now + Duration::from_secs_f32(1. / TURN_RATE)),
+    }
+}
+
 /// Where the settling spring takes over: `LEAD` short of the target, at the turning speed.
 fn landing() -> SpringState {
     SpringState {
         position: -LEAD,
         velocity: 1. / SPIN.as_secs_f32(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::{TURN_RATE, next_step};
+
+    #[test]
+    fn a_turning_icon_asks_for_its_next_step_one_step_ahead() {
+        let now = Instant::now();
+        let step = Duration::from_secs_f32(1. / TURN_RATE);
+
+        assert_eq!(next_step(None, now), Some(now + step));
+    }
+
+    #[test]
+    fn a_redraw_on_its_way_is_not_asked_for_again() {
+        let now = Instant::now();
+
+        assert_eq!(next_step(Some(now + Duration::from_millis(5)), now), None);
+    }
+
+    #[test]
+    fn a_redraw_that_came_asks_for_the_next() {
+        let now = Instant::now();
+        let step = Duration::from_secs_f32(1. / TURN_RATE);
+
+        assert_eq!(next_step(Some(now), now), Some(now + step));
+        assert_eq!(
+            next_step(Some(now - Duration::from_millis(40)), now),
+            Some(now + step)
+        );
     }
 }

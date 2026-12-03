@@ -11,7 +11,7 @@ use gpui::{
 };
 
 use crate::glass::{GLASS_BLUR, blurring, frost};
-use crate::metrics::{Text, text_width};
+use crate::metrics::{Text, TextWidths, text_width};
 use crate::motion::{Glow, PRESS_SCALE, Springs, Sprung, glow_fill, pressing, solid_fill};
 use crate::panel::Side;
 use crate::theme::ActiveTheme as _;
@@ -84,6 +84,10 @@ struct Shape {
     inset: Option<Sprung>,
     /// The hover fill, which outlasts the pointer by a short fade.
     glow: Glow,
+    /// How wide the label sets and how wide the widest reserved label sets, kept from the frame
+    /// that measured them, so a redraw with the same labels shapes none of them.
+    label_width: TextWidths,
+    slot_width: TextWidths,
 }
 
 #[derive(IntoElement)]
@@ -533,6 +537,8 @@ impl RenderOnce for Button {
                     belt: Sprung::at(0.),
                     inset: None,
                     glow: Glow::default(),
+                    label_width: TextWidths::default(),
+                    slot_width: TextWidths::default(),
                 })
             },
         );
@@ -626,16 +632,17 @@ impl RenderOnce for Button {
                 font_weight: large.then_some(FontWeight::MEDIUM),
                 ..Default::default()
             });
+            let mut shape = shape.read(cx).borrow_mut();
+            let shape = &mut *shape;
             window.with_text_style(size, |window| {
-                let slot = reserve
-                    .into_iter()
-                    .map(|label| text_width(label, window))
-                    .max()
-                    .unwrap_or_default()
-                    .ceil();
+                let slot = shape.slot_width.widest(&reserve, window).ceil();
                 let shown = label
                     .as_ref()
-                    .map(|label| text_width(label.clone(), window))
+                    .map(|label| {
+                        shape
+                            .label_width
+                            .widest(std::slice::from_ref(label), window)
+                    })
                     .unwrap_or_default();
                 (slot, shown)
             })
@@ -684,8 +691,13 @@ impl RenderOnce for Button {
             }
             text.font_weight = weight;
             text.refine(&overrides.text);
-            let label =
-                window.with_text_style(Some(text), |window| text_width(label.clone(), window));
+            let label = window.with_text_style(Some(text), |window| {
+                shape
+                    .read(cx)
+                    .borrow_mut()
+                    .label_width
+                    .widest(std::slice::from_ref(label), window)
+            });
             let parts = [
                 icon.as_ref().map(|_| ICON),
                 Some(label.ceil()),

@@ -4,7 +4,7 @@ use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Div, Element, ElementId, GlobalElementId, Hsla,
     InspectorElementId, LayoutId, MouseButton, MouseDownEvent, Pixels, SharedString, Size,
-    Stateful, Style, StyleRefinement, Window, div, px,
+    Stateful, Style, StyleRefinement, TextStyle, Window, div, px,
 };
 
 use crate::pin::{Pin, Pinnable};
@@ -205,13 +205,12 @@ struct Fitted {
     child: Option<AnyElement>,
 }
 
-/// The measured text of a [`Fitted`] line, taken in the text style the line inherits. A stub is
-/// the narrowest a link may ellipsize to, its first few characters and an ellipsis.
+/// The measured text of a [`Fitted`] line, taken in the text style the line inherits: what the
+/// line asks for when it is laid out. What only a line too narrow for every link needs is
+/// measured once the line's width is known, and only as far as the fit looks.
 struct Measured {
     labels: Vec<Pixels>,
-    stubs: Vec<Pixels>,
     separator: Pixels,
-    more: Pixels,
 }
 
 impl Fitted {
@@ -233,11 +232,6 @@ impl Fitted {
             Fit::Lead(lead) => lead,
             Fit::First(_) => 1,
         };
-        let hidden = self.items[shown..]
-            .iter()
-            .map(|item| item.label.as_ref())
-            .collect::<Vec<_>>()
-            .join(SEPARATOR);
         div()
             .flex()
             .w(size.width)
@@ -264,6 +258,11 @@ impl Fitted {
             }))
             .when(matches!(fit, Fit::Lead(_)), |this| {
                 // the hidden links are named here, so a screen reader still hears them all
+                let hidden = self.items[shown..]
+                    .iter()
+                    .map(|item| item.label.as_ref())
+                    .collect::<Vec<_>>()
+                    .join(SEPARATOR);
                 this.child(
                     div()
                         .id((ElementId::Name(self.id.clone()), "more"))
@@ -287,8 +286,15 @@ impl Measured {
     }
 
     /// Shows as many links whole as fit, then as much of the next one as still reads, then a
-    /// closing ", …", and only then the first link alone.
-    fn fit(&self, width: Pixels) -> Fit {
+    /// closing ", …", and only then the first link alone. `stub` measures the narrowest the link
+    /// at an index may ellipsize to and `more` the closing ", …", each asked only when a link is
+    /// left out and only for the links the fit weighs.
+    fn fit(
+        &self,
+        width: Pixels,
+        mut stub: impl FnMut(usize) -> Pixels,
+        more: impl FnOnce() -> Pixels,
+    ) -> Fit {
         let count = self.labels.len();
         let room = width + SLACK;
         if self.lead(count) <= room {
@@ -298,12 +304,16 @@ impl Measured {
             .rev()
             .find(|&lead| self.lead(lead) <= room)
             .unwrap_or(0);
+        let (mut more, mut closing) = (Some(more), Pixels::ZERO);
         for lead in (1..=whole).rev() {
             let rest = width - self.lead(lead) - self.separator;
-            if rest + SLACK >= self.stubs[lead] {
+            if rest + SLACK >= stub(lead) {
                 return Fit::Partial(lead, rest);
             }
-            if self.lead(lead) + self.more <= room {
+            if let Some(more) = more.take() {
+                closing = more();
+            }
+            if self.lead(lead) + closing <= room {
                 return Fit::Lead(lead);
             }
         }
@@ -333,30 +343,13 @@ impl Element for Fitted {
     ) -> (LayoutId, Measured) {
         let text = window.text_style();
         let rem = window.rem_size();
-        let font_size = text.font_size.to_pixels(rem);
-        let measure = |value: SharedString| {
-            let run = text.to_run(value.len());
-            window
-                .text_system()
-                .shape_line(value, font_size, &[run], None)
-                .width()
-        };
         let measured = Measured {
             labels: self
                 .items
                 .iter()
-                .map(|item| measure(item.label.clone()))
+                .map(|item| measure(&text, item.label.clone(), window))
                 .collect(),
-            stubs: self
-                .items
-                .iter()
-                .map(|item| {
-                    let stub = item.label.chars().take(STUB).collect::<String>();
-                    measure(format!("{stub}…").into())
-                })
-                .collect(),
-            separator: measure(SharedString::new_static(SEPARATOR)),
-            more: measure(SharedString::new_static(MORE)),
+            separator: measure(&text, SharedString::new_static(SEPARATOR), window),
         };
         let mut style = Style::default();
         style.size.width = measured.lead(self.items.len()).into();
@@ -375,7 +368,20 @@ impl Element for Fitted {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let mut child = self.row(measured.fit(bounds.size.width), bounds.size);
+        // A line that fits whole, as most do, measures nothing more here.
+        let fit = measured.fit(
+            bounds.size.width,
+            |index| {
+                let stub = self.items[index]
+                    .label
+                    .chars()
+                    .take(STUB)
+                    .collect::<String>();
+                measure(&window.text_style(), format!("{stub}…").into(), window)
+            },
+            || measure(&window.text_style(), SharedString::new_static(MORE), window),
+        );
+        let mut child = self.row(fit, bounds.size);
         child.layout_as_root(Size::<AvailableSpace>::from(bounds.size), window, cx);
         child.prepaint_at(bounds.origin, window, cx);
         self.child = Some(child);
@@ -395,6 +401,16 @@ impl Element for Fitted {
             child.paint(window, cx);
         }
     }
+}
+
+/// How wide `value` sets on one line in the `text` style.
+fn measure(text: &TextStyle, value: SharedString, window: &Window) -> Pixels {
+    let run = text.to_run(value.len());
+    let font_size = text.font_size.to_pixels(window.rem_size());
+    window
+        .text_system()
+        .shape_line(value, font_size, &[run], None)
+        .width()
 }
 
 /// One link of the line, a link when it has a value and a click handler, a label otherwise.
@@ -460,4 +476,83 @@ fn joined(index: usize, link: Stateful<Div>) -> AnyElement {
         })
         .child(link)
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use gpui::px;
+
+    use super::{Fit, Measured};
+
+    /// A line of links as wide as `labels`, set apart by six pixels.
+    fn line(labels: &[f32]) -> Measured {
+        Measured {
+            labels: labels.iter().map(|width| px(*width)).collect(),
+            separator: px(6.),
+        }
+    }
+
+    #[test]
+    fn a_line_that_fits_whole_measures_no_stub() {
+        let asked = RefCell::new(Vec::new());
+
+        let fit = line(&[40., 50.]).fit(
+            px(200.),
+            |index| {
+                asked.borrow_mut().push(index);
+                px(15.)
+            },
+            || panic!("measured the closing mark of a line that fits"),
+        );
+
+        assert!(matches!(fit, Fit::All));
+        assert!(asked.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_short_line_measures_only_the_stub_it_ellipsizes() {
+        let asked = RefCell::new(Vec::new());
+
+        let fit = line(&[40., 50., 60.]).fit(
+            px(120.),
+            |index| {
+                asked.borrow_mut().push(index);
+                px(15.)
+            },
+            || panic!("measured the closing mark of a line that ellipsizes"),
+        );
+
+        assert!(matches!(fit, Fit::Partial(2, rest) if rest == px(18.)));
+        assert_eq!(*asked.borrow(), [2]);
+    }
+
+    #[test]
+    fn a_fit_walks_back_measuring_each_stub_it_weighs() {
+        let asked = RefCell::new(Vec::new());
+
+        let fit = line(&[20., 20., 20., 100.]).fit(
+            px(75.),
+            |index| {
+                asked.borrow_mut().push(index);
+                px(30.)
+            },
+            || px(10.),
+        );
+
+        assert!(matches!(fit, Fit::Lead(2)));
+        assert_eq!(*asked.borrow(), [3, 2]);
+    }
+
+    #[test]
+    fn a_line_too_narrow_for_its_first_link_cuts_that_one_short() {
+        let fit = line(&[80., 50.]).fit(
+            px(60.),
+            |_| panic!("measured a stub with no whole link before it"),
+            || panic!("measured the closing mark with no whole link before it"),
+        );
+
+        assert!(matches!(fit, Fit::First(width) if width == px(60.)));
+    }
 }

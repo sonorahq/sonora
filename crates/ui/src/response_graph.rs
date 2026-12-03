@@ -1,12 +1,16 @@
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, Div, DragMoveEvent, ElementId, Empty, Hsla, MouseButton, MouseDownEvent,
+    App, Bounds, Div, DragMoveEvent, ElementId, Empty, Font, Hsla, MouseButton, MouseDownEvent,
     MouseUpEvent, Path, PathBuilder, Pixels, Point, Render, ScrollDelta, ShapedLine, SharedString,
     Stateful, StyleRefinement, TextRun, Window, canvas, div, linear_color_stop, linear_gradient,
     point, px, size,
 };
 use i18n::t;
-use std::{cell::Cell, ops::RangeInclusive, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    ops::RangeInclusive,
+    rc::Rc,
+};
 
 use crate::{ActiveTheme as _, Text, Theme};
 
@@ -44,6 +48,9 @@ const DEADZONE: f32 = 3.;
 const FREQUENCIES: [f32; 10] = [
     20., 50., 100., 200., 500., 1000., 2000., 5000., 10000., 20000.,
 ];
+/// How many grid labels a graph keeps before it starts over. One set of axes shows about twenty,
+/// and axes that refit to the data now and then must not grow the store without bound.
+const KEPT_LABELS: usize = 48;
 
 type Edit = Rc<dyn Fn(&GraphEdit, &mut Window, &mut App)>;
 
@@ -176,6 +183,9 @@ pub struct ResponseGraphState {
     /// The node the pointer was over when it last moved, which is the only one the wheel edits,
     /// so a page scrolled under a still pointer never changes a filter.
     hovered: Rc<Cell<Option<u64>>>,
+    /// The grid's labels as shaped on earlier paints, so a graph repainted on every frame of a
+    /// drag or of a playing spectrum formats and shapes its grid once.
+    labels: Rc<RefCell<GridLabels>>,
 }
 
 impl ResponseGraphState {
@@ -186,6 +196,7 @@ impl ResponseGraphState {
             bounds: Rc::default(),
             grabbed: Rc::default(),
             hovered: Rc::default(),
+            labels: Rc::default(),
         }
     }
 
@@ -201,6 +212,75 @@ impl ResponseGraphState {
     /// to redraw. The wheel still edits only a node under the pointer.
     pub fn light(&self, id: Option<u64>) -> bool {
         self.hovered.replace(id) != id
+    }
+}
+
+/// Grid labels shaped on earlier paints, by the value they name. They are kept while the language
+/// and the text they are set in hold.
+#[derive(Default)]
+struct GridLabels {
+    style: Option<LabelStyle>,
+    shaped: Vec<(Tick, ShapedLine)>,
+}
+
+/// What a grid label's words and shape depend on besides the value it names.
+#[derive(Clone, PartialEq)]
+struct LabelStyle {
+    language: i18n::Language,
+    font: Font,
+    size: Pixels,
+    color: Hsla,
+}
+
+/// The value a grid label names.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Tick {
+    Frequency(f32),
+    Gain(f32),
+}
+
+impl Tick {
+    /// The label's words in the current language.
+    fn label(self) -> SharedString {
+        match self {
+            Self::Frequency(hz) if hz >= 1000. => t!("unit-khz", value = hz / 1000.),
+            Self::Frequency(hz) => t!("unit-hz", value = hz),
+            Self::Gain(db) => t!("unit-db", value = db),
+        }
+    }
+}
+
+impl GridLabels {
+    /// The label for `tick` shaped in `style`, kept from an earlier paint that shaped it in the
+    /// same style.
+    fn line(&mut self, tick: Tick, style: &LabelStyle, window: &Window) -> &ShapedLine {
+        let index = match self.find(tick, style) {
+            Some(index) => index,
+            None => {
+                let line = shaped(tick.label(), &style.font, style.size, style.color, window);
+                self.keep(tick, line)
+            }
+        };
+        &self.shaped[index].1
+    }
+
+    /// Where the label for `tick` is kept when it was shaped in `style`. A changed style lets
+    /// everything kept go.
+    fn find(&mut self, tick: Tick, style: &LabelStyle) -> Option<usize> {
+        if self.style.as_ref() != Some(style) {
+            self.style = Some(style.clone());
+            self.shaped.clear();
+        }
+        self.shaped.iter().position(|(kept, _)| *kept == tick)
+    }
+
+    /// Keeps a newly shaped label and answers where, starting the store over when it is full.
+    fn keep(&mut self, tick: Tick, line: ShapedLine) -> usize {
+        if self.shaped.len() >= KEPT_LABELS {
+            self.shaped.clear();
+        }
+        self.shaped.push((tick, line));
+        self.shaped.len() - 1
     }
 }
 
@@ -611,7 +691,7 @@ fn paint_plot(
         paint_spectrum(bounds, axes, spectrum, theme, window);
     }
     if plot.grid {
-        paint_grid(bounds, axes, theme, window, cx);
+        paint_grid(bounds, axes, &plot.state.labels, theme, window, cx);
     }
     let curve: Vec<_> = response
         .iter()
@@ -697,11 +777,19 @@ fn paint_plot(
 fn paint_grid(
     bounds: Bounds<Pixels>,
     axes: ResponseAxes,
+    labels: &RefCell<GridLabels>,
     theme: &Theme,
     window: &mut Window,
     cx: &mut App,
 ) {
     let pad = theme.metrics.pad;
+    let style = LabelStyle {
+        language: i18n::language(),
+        font: window.text_style().font(),
+        size: theme.text(Text::Tiny),
+        color: theme.muted_foreground.opacity(LABEL),
+    };
+    let mut labels = labels.borrow_mut();
     let mut last_label = bounds.left() - pad * 10.;
     for hz in FREQUENCIES
         .into_iter()
@@ -719,15 +807,10 @@ fn paint_grid(
             ),
             theme.border.opacity(GRID_FAINT),
         ));
-        let label = match hz >= 1000. {
-            true => t!("unit-khz", value = hz / 1000.),
-            false => t!("unit-hz", value = hz),
-        };
-        text(
-            label,
+        place(
+            labels.line(Tick::Frequency(hz), &style, window),
             point(x, bounds.bottom() + pad),
             0.5,
-            theme.muted_foreground.opacity(LABEL),
             None,
             window,
             cx,
@@ -754,11 +837,10 @@ fn paint_grid(
         if tick == start {
             continue;
         }
-        text(
-            t!("unit-db", value = db),
+        place(
+            labels.line(Tick::Gain(db), &style, window),
             point(bounds.left() - pad, y - theme.text(Text::Tiny) / 2.),
             1.,
-            theme.muted_foreground.opacity(LABEL),
             None,
             window,
             cx,
@@ -1014,8 +1096,20 @@ fn text(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let theme = *cx.theme();
     let line = shape(label, color, window, cx);
+    place(&line, position, anchor, plate, window, cx);
+}
+
+/// Paints a `line` shaped in the tiny text size as [`text`] paints its label.
+fn place(
+    line: &ShapedLine,
+    position: Point<Pixels>,
+    anchor: f32,
+    plate: Option<(Hsla, Hsla)>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let theme = *cx.theme();
     let origin = point(position.x - line.width() * anchor, position.y);
     if let Some((fill, border)) = plate {
         let pad = theme.metrics.pad / 2.;
@@ -1045,15 +1139,26 @@ fn text(
 
 /// `label` shaped in the tiny text size and `color`.
 fn shape(label: SharedString, color: Hsla, window: &mut Window, cx: &App) -> ShapedLine {
+    let font = window.text_style().font();
+    shaped(label, &font, cx.theme().text(Text::Tiny), color, window)
+}
+
+/// `label` shaped in `font` at `size` and `color`.
+fn shaped(
+    label: SharedString,
+    font: &Font,
+    size: Pixels,
+    color: Hsla,
+    window: &Window,
+) -> ShapedLine {
     let run = TextRun {
         len: label.len(),
-        font: window.text_style().font(),
+        font: font.clone(),
         color,
         background_color: None,
         underline: None,
         strikethrough: None,
     };
-    let size = cx.theme().text(Text::Tiny);
     window.text_system().shape_line(label, size, &[run], None)
 }
 
@@ -1115,4 +1220,83 @@ fn unit_normal(a: Point<Pixels>, b: Point<Pixels>) -> Option<(f32, f32)> {
     let (dx, dy) = ((b.x - a.x) / px(1.), (b.y - a.y) / px(1.));
     let length = dx.hypot(dy);
     (length > 0.).then(|| (-dy / length, dx / length))
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{Hsla, ShapedLine, font, px};
+
+    use super::{GridLabels, KEPT_LABELS, LabelStyle, Tick};
+
+    fn style() -> LabelStyle {
+        LabelStyle {
+            language: i18n::Language::English,
+            font: font("Inter"),
+            size: px(10.),
+            color: Hsla::white(),
+        }
+    }
+
+    /// A store that shaped `ticks` in `style()`.
+    fn kept(ticks: &[Tick]) -> GridLabels {
+        GridLabels {
+            style: Some(style()),
+            shaped: ticks
+                .iter()
+                .map(|tick| (*tick, ShapedLine::default()))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn a_label_shaped_in_the_same_style_is_found_again() {
+        let mut labels = kept(&[Tick::Frequency(100.), Tick::Gain(6.)]);
+
+        assert_eq!(labels.find(Tick::Gain(6.), &style()), Some(1));
+        assert_eq!(labels.find(Tick::Frequency(100.), &style()), Some(0));
+        assert_eq!(labels.find(Tick::Gain(100.), &style()), None);
+        assert_eq!(labels.shaped.len(), 2);
+    }
+
+    #[test]
+    fn a_changed_language_font_size_or_colour_lets_every_label_go() {
+        let changes = [
+            LabelStyle {
+                language: i18n::Language::ALL[1],
+                ..style()
+            },
+            LabelStyle {
+                font: font("Geist"),
+                ..style()
+            },
+            LabelStyle {
+                size: px(12.),
+                ..style()
+            },
+            LabelStyle {
+                color: Hsla::black(),
+                ..style()
+            },
+        ];
+        for changed in changes {
+            let mut labels = kept(&[Tick::Frequency(100.)]);
+
+            assert_eq!(labels.find(Tick::Frequency(100.), &changed), None);
+            assert!(labels.shaped.is_empty());
+            assert!(labels.style == Some(changed));
+        }
+    }
+
+    #[test]
+    fn a_full_store_still_finds_what_it_keeps_and_starts_over_for_a_new_label() {
+        let ticks: Vec<Tick> = (0..KEPT_LABELS).map(|db| Tick::Gain(db as f32)).collect();
+        let mut labels = kept(&ticks);
+
+        assert_eq!(labels.find(Tick::Gain(0.), &style()), Some(0));
+        assert_eq!(labels.shaped.len(), KEPT_LABELS);
+
+        assert_eq!(labels.find(Tick::Frequency(100.), &style()), None);
+        assert_eq!(labels.keep(Tick::Frequency(100.), ShapedLine::default()), 0);
+        assert_eq!(labels.shaped.len(), 1);
+    }
 }

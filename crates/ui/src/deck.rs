@@ -27,6 +27,8 @@ pub struct Deck {
     id: ElementId,
     style: StyleRefinement,
     rows: Vec<Pixels>,
+    /// Where each row starts, worked out once a frame as the deck is laid out.
+    tops: Vec<Pixels>,
     gap: Pixels,
     across: bool,
     held: bool,
@@ -42,6 +44,7 @@ impl Deck {
             id: id.into(),
             style: StyleRefinement::default(),
             rows: Vec::new(),
+            tops: Vec::new(),
             gap: Pixels::ZERO,
             across: false,
             held: false,
@@ -138,7 +141,8 @@ impl Element for Deck {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
-        let reach = extent(&self.rows, self.gap);
+        self.tops = tops(&self.rows, self.gap);
+        let reach = extent_of(&self.tops, &self.rows);
         let mut style = Style::default();
         match self.across {
             true => {
@@ -154,8 +158,9 @@ impl Element for Deck {
         style.refine(&self.style);
 
         let layout = window.request_layout(style, [], cx);
+        // A held run takes the rows, which prepaint reads back from it.
         let run = self.held.then(|| Run {
-            rows: self.rows.clone(),
+            rows: std::mem::take(&mut self.rows),
             gap: self.gap,
             keys: self.keys.clone(),
         });
@@ -182,6 +187,10 @@ impl Element for Deck {
         if let Some(run) = run {
             mark_run(&self.id, run, lead, across, cx);
         }
+        let rows = match run {
+            Some(run) => &run.rows,
+            None => &self.rows,
+        };
         if let Some(measure) = &self.measure {
             measure(lead, window, cx);
         }
@@ -203,12 +212,12 @@ impl Element for Deck {
                 ..Viewport::default()
             },
         };
-        let tops = tops(&self.rows, self.gap);
-        let shown = span(&tops, &self.rows, viewport);
+        let tops = &self.tops;
+        let shown = span(tops, rows, viewport);
         let reach = viewport.height * PREFETCH_REACH;
         let near = span(
-            &tops,
-            &self.rows,
+            tops,
+            rows,
             Viewport {
                 top: viewport.top - reach,
                 height: viewport.height + reach * 2.,
@@ -219,8 +228,8 @@ impl Element for Deck {
         let mut built = Vec::with_capacity(shown.len());
         for index in shown.clone() {
             let (width, height) = match across {
-                true => (self.rows[index], bounds.size.height),
-                false => (bounds.size.width, self.rows[index]),
+                true => (rows[index], bounds.size.height),
+                false => (bounds.size.width, rows[index]),
             };
             let mut element = div()
                 .overflow_hidden()
@@ -254,7 +263,7 @@ impl Element for Deck {
             let seen = Reach {
                 shown,
                 near,
-                rows: self.rows.len(),
+                rows: rows.len(),
                 epoch: artwork_epoch(),
             };
             window.with_element_state::<Prefetched, _>(id, |prefetched, window| {
@@ -328,14 +337,12 @@ fn tops(rows: &[Pixels], gap: Pixels) -> Vec<Pixels> {
         .collect()
 }
 
-fn extent(rows: &[Pixels], gap: Pixels) -> Pixels {
-    match rows.is_empty() {
-        true => Pixels::ZERO,
-        false => {
-            rows.iter()
-                .fold(Pixels::ZERO, |total, height| total + *height)
-                + gap * (rows.len() - 1) as f32
-        }
+/// How far a run reaches from the start of its first row to the end of its last, from where each
+/// row starts.
+fn extent_of(tops: &[Pixels], rows: &[Pixels]) -> Pixels {
+    match (tops.last(), rows.last()) {
+        (Some(top), Some(row)) => *top + *row,
+        _ => Pixels::ZERO,
     }
 }
 
@@ -369,7 +376,7 @@ fn passed(tops: &[Pixels], rows: &[Pixels], top: Pixels) -> usize {
 mod tests {
     use gpui::px;
 
-    use super::{Deck, extent, span, tops};
+    use super::{Deck, extent_of, span, tops};
     use crate::table::Viewport;
 
     fn heights(count: usize, height: f32) -> Vec<gpui::Pixels> {
@@ -385,9 +392,19 @@ mod tests {
 
     #[test]
     fn extent_covers_every_row_and_the_gaps_between() {
-        assert_eq!(extent(&heights(3, 100.), px(10.)), px(320.));
-        assert_eq!(extent(&heights(1, 100.), px(10.)), px(100.));
-        assert_eq!(extent(&[], px(10.)), px(0.));
+        let extent = |rows: &[gpui::Pixels]| extent_of(&tops(rows, px(10.)), rows);
+
+        assert_eq!(extent(&heights(3, 100.)), px(320.));
+        assert_eq!(extent(&heights(1, 100.)), px(100.));
+        assert_eq!(extent(&[]), px(0.));
+    }
+
+    #[test]
+    fn extent_ends_where_the_last_row_is_placed() {
+        let rows = [px(52.5), px(31.25), px(77.75)];
+        let tops = tops(&rows, px(7.25));
+
+        assert_eq!(extent_of(&tops, &rows), tops[2] + rows[2]);
     }
 
     #[test]
