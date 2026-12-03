@@ -10,8 +10,8 @@
 //   ch_load_error()                        -> why the last ch_open could not load the module
 //   ch_challenge(init_data,len,out,outlen) -> CreateSessionAndGenerateRequest, the challenge
 //   ch_update(license,len)                 -> UpdateSession, the license back
-//   ch_decrypt(...)                        -> Decrypt one CENC buffer
-//   ch_free(p)                             -> release a buffer the two above handed out
+//   ch_decrypt(...)                        -> Decrypt one CENC buffer into the caller's buffer
+//   ch_free(p)                             -> release a buffer ch_challenge handed out
 //
 // No keys are extracted. The CDM keeps its device key sealed and does the challenge and the
 // decryption internally; only its public ABI is used.
@@ -34,6 +34,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -42,19 +43,53 @@ using namespace cdm;
 
 namespace {
 
-// Heap-backed cdm::Buffer the CDM uses for its outputs.
+// What a fresh output buffer's capacity is rounded up to, so samples of a track that differ by a
+// few bytes all fit the one buffer the host keeps.
+constexpr uint32_t kBufferStep = 4096;
+
+// Heap-backed cdm::Buffer the CDM uses for its outputs. Its bytes start uninitialized: the CDM
+// writes every byte it reports through SetSize, and nothing reads past that.
 class HeapBuffer : public Buffer {
  public:
-  explicit HeapBuffer(uint32_t cap) : data_(cap), size_(0) {}
-  void Destroy() override { delete this; }
-  uint32_t Capacity() const override { return static_cast<uint32_t>(data_.size()); }
-  uint8_t* Data() override { return data_.data(); }
+  explicit HeapBuffer(uint32_t cap) : data_(new uint8_t[cap]), capacity_(cap), size_(0) {}
+  void Destroy() override;
+  uint32_t Capacity() const override { return capacity_; }
+  uint8_t* Data() override { return data_.get(); }
   void SetSize(uint32_t size) override { size_ = size; }
   uint32_t Size() const override { return size_; }
  private:
-  std::vector<uint8_t> data_;
+  std::unique_ptr<uint8_t[]> data_;
+  uint32_t capacity_;
   uint32_t size_;
 };
+
+// The largest buffer the CDM has given back, kept for its next Allocate the way Chromium's own
+// allocator pools them. Every sample asks for about the same capacity, so a track decrypts
+// through one buffer rather than allocating and freeing one per sample. The host drives the
+// CDM from one thread and the CDM calls back on it, so nothing here is locked.
+HeapBuffer* g_spare = nullptr;
+
+// Keeps the larger of this buffer and the spare for the next Allocate and frees the other.
+void HeapBuffer::Destroy() {
+  HeapBuffer* other = this;
+  if (!g_spare || g_spare->capacity_ < capacity_) std::swap(g_spare, other);
+  delete other;
+}
+
+// An output buffer of at least `capacity`: the spare when it fits, a fresh one otherwise.
+Buffer* allocate(uint32_t capacity) {
+  if (g_spare && g_spare->Capacity() >= capacity) {
+    HeapBuffer* reused = g_spare;
+    g_spare = nullptr;
+    reused->SetSize(0);
+    return reused;
+  }
+  uint32_t rounded = capacity;
+  if (capacity <= UINT32_MAX - (kBufferStep - 1)) {
+    rounded = (capacity + kBufferStep - 1) / kBufferStep * kBufferStep;
+  }
+  return new HeapBuffer(rounded);
+}
 
 // One opened CDM as the C API drives it, whichever interface version it answered to, and what
 // its host callbacks have captured so far.
@@ -126,7 +161,7 @@ class Host : public Metrics<typename Cdm::Host>, public Session {
   void expire(void* context) override { cdm->TimerExpired(context); }
 
   // --- cdm::Host_10 / cdm::Host_11 ---
-  Buffer* Allocate(uint32_t capacity) override { return new HeapBuffer(capacity); }
+  Buffer* Allocate(uint32_t capacity) override { return allocate(capacity); }
   void SetTimer(int64_t delay_ms, void* context) override { timers.push_back({delay_ms, context}); }
   Time GetCurrentWallTime() override {
     using namespace std::chrono;
@@ -281,16 +316,19 @@ int ch_update(const uint8_t* license, uint32_t len) {
   return s->keys_changed ? 0 : 22;
 }
 
-// Decrypt one CENC buffer (single-key, key_id from the pssh). Returns cleartext.
+// Decrypt one CENC buffer (single-key, key_id from the pssh) into `out`, which has room for
+// out_cap bytes. *out_len is the cleartext's length, set even when it does not fit (41).
 // subs = flattened [clear0, cipher0, clear1, cipher1, ...] (u32 each), num_subs pairs.
 int ch_decrypt(const uint8_t* data, uint32_t data_size,
                const uint8_t* key_id, uint32_t key_id_size,
                const uint8_t* iv, uint32_t iv_size,
                const uint32_t* subs, uint32_t num_subs,
-               uint8_t** out, uint32_t* out_len) {
+               uint8_t* out, uint32_t out_cap, uint32_t* out_len) {
   if (!g_session) return 30;
-  std::vector<SubsampleEntry> subsamples;
-  subsamples.reserve(num_subs);
+  // Kept between calls, so a run of samples builds its subsample list without allocating. Only
+  // the host's one thread decrypts.
+  static std::vector<SubsampleEntry> subsamples;
+  subsamples.clear();
   for (uint32_t i = 0; i < num_subs; ++i) {
     SubsampleEntry e;
     e.clear_bytes = subs[i * 2];
@@ -321,15 +359,14 @@ int ch_decrypt(const uint8_t* data, uint32_t data_size,
   Buffer* b = block.DecryptedBuffer();
   if (!b) return 40;
   *out_len = b->Size();
-  if (*out_len == 0) {
-    b->Destroy();
-    *out = nullptr;
-    return 0;
+  int code = 0;
+  if (*out_len > out_cap) {
+    code = 41;
+  } else if (*out_len > 0) {
+    memcpy(out, b->Data(), *out_len);
   }
-  *out = static_cast<uint8_t*>(malloc(*out_len));
-  memcpy(*out, b->Data(), *out_len);
   b->Destroy();
-  return 0;
+  return code;
 }
 
 void ch_free(uint8_t* p) { free(p); }

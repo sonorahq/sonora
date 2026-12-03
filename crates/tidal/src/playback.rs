@@ -482,10 +482,7 @@ impl Tidal {
     ) -> Option<(Decoded, Duration)> {
         if at.is_zero() {
             let decoder = ranged::forward("tidal", id, loaded.stream.reader())?;
-            return Some((
-                Decoded::trimmed(decoder, Duration::ZERO, None),
-                Duration::ZERO,
-            ));
+            return Some((Decoded::new(decoder), Duration::ZERO));
         }
         let (reader, into, started) = match landing(&loaded.stream, timeline, at) {
             Some(entry) => (
@@ -581,14 +578,11 @@ impl Tidal {
         {
             let decoder =
                 reach.enter(stream, span, at, |data| ranged::forward("tidal", id, data))?;
-            return Some((Decoded::trimmed(decoder, Duration::ZERO, None), at));
+            return Some((Decoded::new(decoder), at));
         }
         let mut decoder = file_decoder(id, stream)?;
         if at.is_zero() {
-            return Some((
-                Decoded::trimmed(decoder, Duration::ZERO, None),
-                Duration::ZERO,
-            ));
+            return Some((Decoded::new(decoder), Duration::ZERO));
         }
         if let Err(error) = decoder.try_seek(at) {
             log::warn!(
@@ -597,7 +591,7 @@ impl Tidal {
             );
             return None;
         }
-        Some((Decoded::trimmed(decoder, Duration::ZERO, None), at))
+        Some((Decoded::new(decoder), at))
     }
 }
 

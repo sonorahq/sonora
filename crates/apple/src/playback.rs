@@ -183,7 +183,7 @@ impl Fetch for Apple {
                     at.as_secs()
                 );
             }
-            return Some(Decoded::trimmed(decoder, Duration::ZERO, None));
+            return Some(Decoded::new(decoder));
         }
         let opening = Instant::now();
         let entry = (!at.is_zero()).then(|| media.entry(at)).flatten();

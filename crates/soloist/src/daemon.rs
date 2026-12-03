@@ -281,12 +281,8 @@ impl Daemon {
                 line = next_line(&mut self.stderr) => line,
             };
             if let Some(line) = line {
-                let line = line.replace(&self.key, "<key>");
-                if line.contains(INTERNAL) {
-                    log::trace!("soloist: {line}");
-                } else {
-                    log::debug!("soloist: {line}");
-                }
+                let line = redact(line, &self.key);
+                record(&line);
                 on_line(&line);
                 if line.contains("login failed") {
                     return Ok(None);
@@ -321,10 +317,7 @@ async fn next_line<R: tokio::io::AsyncBufRead + Unpin>(
         return std::future::pending().await;
     };
     match lines.next_segment().await {
-        Ok(Some(bytes)) => {
-            let bytes = bytes.strip_suffix(b"\r").unwrap_or(&bytes);
-            Some(String::from_utf8_lossy(bytes).into_owned())
-        }
+        Ok(Some(bytes)) => Some(text(bytes)),
         result => {
             if let Err(error) = result {
                 log::debug!("soloist: cannot read a daemon pipe: {error}");
@@ -332,6 +325,35 @@ async fn next_line<R: tokio::io::AsyncBufRead + Unpin>(
             *pipe = None;
             None
         }
+    }
+}
+
+/// One line of output as text, in the buffer it was read into unless it is not UTF-8.
+fn text(mut bytes: Vec<u8>) -> String {
+    if bytes.last() == Some(&b'\r') {
+        bytes.pop();
+    }
+    String::from_utf8(bytes)
+        .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned())
+}
+
+/// `line` with every copy of `key` taken out. Only a line that holds the key is copied.
+fn redact(line: String, key: &str) -> String {
+    match !key.is_empty() && line.contains(key) {
+        true => line.replace(key, "<key>"),
+        false => line,
+    }
+}
+
+/// Logs one line of output: Soloist's verbose internals at trace, the rest at debug. With
+/// neither level on, the line is not even looked at.
+fn record(line: &str) {
+    if !log::log_enabled!(log::Level::Debug) {
+        return;
+    }
+    match line.contains(INTERNAL) {
+        true => log::trace!("soloist: {line}"),
+        false => log::debug!("soloist: {line}"),
     }
 }
 
@@ -343,5 +365,34 @@ fn interrupt(child: &Child) {
     // SAFETY: The PID belongs to a child this process still owns.
     unsafe {
         libc::kill(pid, libc::SIGTERM);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A line of output becomes text in the buffer it was read into, without its carriage
+    /// return, and a line that is not UTF-8 still comes through.
+    #[test]
+    fn a_line_is_text_in_its_own_buffer() {
+        let bytes = b"soloist: listening on 4070\r".to_vec();
+        let at = bytes.as_ptr();
+        let line = text(bytes);
+        assert_eq!(line, "soloist: listening on 4070");
+        assert_eq!(line.as_ptr(), at, "the line was copied");
+        assert_eq!(text(vec![b'a', 0xff, b'b']), "a\u{fffd}b");
+    }
+
+    /// The key never survives into a line, and a line without it is handed on as it is.
+    #[test]
+    fn only_a_line_with_the_key_is_redacted() {
+        let line = "login failed for 3f9c and 3f9c".to_owned();
+        assert_eq!(redact(line, "3f9c"), "login failed for <key> and <key>");
+        let line = "soloist: listening on 4070".to_owned();
+        let at = line.as_ptr();
+        let kept = redact(line, "3f9c");
+        assert_eq!(kept.as_ptr(), at, "a line without the key was copied");
+        assert_eq!(redact("no key here".to_owned(), ""), "no key here");
     }
 }

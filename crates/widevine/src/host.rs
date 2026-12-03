@@ -40,6 +40,7 @@ pub fn serve(module: &Path) -> Result<()> {
 
     let mut payload = Vec::new();
     let mut subs = Vec::new();
+    let mut body = Vec::new();
     loop {
         let request = wire::take_header(&mut input).and_then(|(op, len)| {
             payload.resize(len, 0);
@@ -50,8 +51,8 @@ pub fn serve(module: &Path) -> Result<()> {
             Err(error) if gone(&error) => return Ok(()),
             Err(error) => return Err(error).context("cannot read a request"),
         };
-        let sent = match answer(&shim, op, &payload, &mut subs) {
-            Ok(body) => reply(&mut output, wire::OK, &body),
+        let sent = match answer(&shim, op, &payload, &mut subs, &mut body) {
+            Ok(()) => reply(&mut output, wire::OK, &body),
             Err(error) => reply(&mut output, wire::FAILED, format!("{error:#}").as_bytes()),
         };
         match sent {
@@ -62,37 +63,45 @@ pub fn serve(module: &Path) -> Result<()> {
     }
 }
 
-/// Runs one request against the module.
-fn answer(shim: &Shim, op: u8, payload: &[u8], subs: &mut Vec<u32>) -> Result<Vec<u8>> {
+/// Runs one request against the module and leaves its answer in `body`. `subs` and `body` are
+/// kept between requests, so once they have grown to fit a run, decrypting one allocates
+/// nothing here: every sample is decrypted straight into its place in `body`.
+fn answer(
+    shim: &Shim,
+    op: u8,
+    payload: &[u8],
+    subs: &mut Vec<u32>,
+    body: &mut Vec<u8>,
+) -> Result<()> {
+    body.clear();
     match op {
-        wire::CHALLENGE => shim.challenge(payload),
-        wire::UPDATE => shim.update(payload).map(|()| Vec::new()),
+        wire::CHALLENGE => body.extend_from_slice(&shim.challenge(payload)?),
+        wire::UPDATE => shim.update(payload)?,
         wire::DECRYPT => {
             let Some(mut request) = wire::split_decrypt(payload) else {
                 bail!("the decrypt request is malformed");
             };
-            let mut clear = Vec::with_capacity(request.rest.len());
             for _ in 0..request.count {
                 let Some(sealed) = wire::take_sample(&mut request.rest, subs) else {
                     bail!("the decrypt request is malformed");
                 };
-                let opened = shim.decrypt(sealed.sample, request.key_id, sealed.iv, subs)?;
-                if opened.len() != sealed.sample.len() {
-                    bail!(
-                        "the cdm returned {} bytes for a {} byte sample",
-                        opened.len(),
-                        sealed.sample.len()
-                    );
-                }
-                clear.extend_from_slice(&opened);
+                let at = body.len();
+                body.resize(at + sealed.sample.len(), 0);
+                shim.decrypt(
+                    sealed.sample,
+                    request.key_id,
+                    sealed.iv,
+                    subs,
+                    &mut body[at..],
+                )?;
             }
             if !request.rest.is_empty() {
                 bail!("the decrypt request is malformed");
             }
-            Ok(clear)
         }
         op => bail!("no such request ({op})"),
     }
+    Ok(())
 }
 
 /// Sends one answer and flushes it, so the parent is never left waiting on a buffer.

@@ -5,6 +5,7 @@
 //! then pages from the middle of the file finds the next page by its capture pattern and knows
 //! where it is from the granule, so the file is entered with [`super::Reach::enter`] like FLAC.
 
+use super::Peek;
 use crate::stream::Spool;
 
 /// How far into the file the header pages may run before the file is taken not to be one a
@@ -30,11 +31,12 @@ pub fn head(spool: &Spool) -> Option<Option<usize>> {
 /// [`head`] for an Ogg file that starts at byte `start` of the spool, behind a header of its
 /// provider's own.
 pub fn head_after(spool: &Spool, start: usize) -> Option<Option<usize>> {
+    let mut peek = Peek::new(spool);
     let mut at = start;
     let mut serial = None;
     loop {
         let mut header = [0u8; PAGE_HEADER];
-        spool.read_at(at, &mut header).ok()?;
+        peek.read_at(at, &mut header).ok()?;
         if &header[..4] != b"OggS" || header[4] != 0 {
             return Some(None);
         }
@@ -51,7 +53,7 @@ pub fn head_after(spool: &Spool, start: usize) -> Option<Option<usize>> {
         }
         let mut lacing = [0u8; 255];
         let lacing = &mut lacing[..usize::from(header[26])];
-        spool.read_at(at + PAGE_HEADER, lacing).ok()?;
+        peek.read_at(at + PAGE_HEADER, lacing).ok()?;
         let body = lacing
             .iter()
             .map(|&length| usize::from(length))

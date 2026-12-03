@@ -81,13 +81,17 @@ impl Decoded {
     }
 
     /// The samples of `decoder` from `skip` on, and only the `take` that follow when it is
-    /// given, as [`Trimmed`] cuts them.
+    /// given, as [`Trimmed`] cuts them. With nothing to cut this is [`Decoded::new`], which
+    /// spares every sample the trim's bookkeeping.
     pub fn trimmed(
         decoder: rodio::Decoder<'static, Media>,
         skip: Duration,
         take: Option<Duration>,
     ) -> Self {
-        Self(Inner::Trimmed(Trimmed::new(decoder, skip, take)))
+        match skip.is_zero() && take.is_none() {
+            true => Self::new(decoder),
+            false => Self(Inner::Trimmed(Trimmed::new(decoder, skip, take))),
+        }
     }
 
     pub fn channels(&self) -> u16 {

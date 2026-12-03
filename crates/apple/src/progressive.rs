@@ -138,6 +138,9 @@ struct Run {
     /// Each sample's index and its framing, in the order its bytes sit in `data`.
     samples: Vec<(usize, Sample)>,
     data: Vec<u8>,
+    /// The room the CDM's view of the samples is listed in, empty between runs. The parts
+    /// borrow from `samples`, so only the allocation is kept.
+    parts: Vec<Part<'static>>,
 }
 
 /// One `moof`/`mdat` pair: where it is in the file, and where it starts in the music.
@@ -784,20 +787,26 @@ fn ahead(weak: &WeakStream<Cenc>) {
 /// Sends a gathered run through the CDM in one round trip, leaving its cleartext in place of
 /// the ciphertext. Answers how long the CDM took.
 fn decrypt(keys: &Keys, run: &mut Run) -> io::Result<Duration> {
-    let parts: Vec<Part<'_>> = run
-        .samples
-        .iter()
-        .map(|(_, sample)| Part {
-            iv: &sample.iv,
-            subs: &sample.subs,
-            len: sample.len,
-        })
-        .collect();
+    let mut parts = relabel(std::mem::take(&mut run.parts));
+    parts.extend(run.samples.iter().map(|(_, sample)| Part {
+        iv: &sample.iv,
+        subs: &sample.subs,
+        len: sample.len,
+    }));
     let began = Instant::now();
-    keys.cdm
-        .decrypt(&keys.key_id, &parts, &mut run.data)
-        .map_err(|error| io::Error::other(format!("{error:#}")))?;
+    let decrypted = keys.cdm.decrypt(&keys.key_id, &parts, &mut run.data);
+    run.parts = relabel(parts);
+    decrypted.map_err(|error| io::Error::other(format!("{error:#}")))?;
     Ok(began.elapsed())
+}
+
+/// Empties a list of parts and hands its allocation to a list of another lifetime, which is how
+/// [`Run::parts`] outlives the samples each run's parts borrow. Collecting a vector's own
+/// iterator into elements of the same layout reuses its allocation, and an empty list maps no
+/// element.
+fn relabel<'to>(mut parts: Vec<Part<'_>>) -> Vec<Part<'to>> {
+    parts.clear();
+    parts.into_iter().map(|_| unreachable!()).collect()
 }
 
 /// Whether no Apple Music track has been read for [`IDLE`].

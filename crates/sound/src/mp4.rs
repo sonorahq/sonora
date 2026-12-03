@@ -1,5 +1,5 @@
 use std::io::{self, Read, Seek, SeekFrom};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use anyhow::{Result, bail};
@@ -20,7 +20,11 @@ const VALIDATOR_AGE: SignedDuration = SignedDuration::from_secs(60);
 /// A validated suffix in the original file's byte coordinates.
 pub struct Tail {
     start: u64,
-    bytes: Vec<u8>,
+    /// One past the last byte, which is the end of the file.
+    end: u64,
+    /// The suffix as fetched, until the download holds every byte of it. It is let go then, up
+    /// to [`METADATA_LIMIT`] of it, since the spool answers for the same bytes from there on.
+    bytes: Mutex<Option<Vec<u8>>>,
 }
 
 /// How to open a track without making the audio thread wait for its metadata.
@@ -105,14 +109,14 @@ impl Remote {
             {
                 return None;
             }
-            let mut bytes = Vec::new();
+            let mut bytes = Vec::with_capacity(usize::try_from(length).ok()?);
             while let Some(chunk) = response.chunk().await.ok()? {
                 if bytes.len() as u64 + chunk.len() as u64 > length {
                     return None;
                 }
                 bytes.extend_from_slice(&chunk);
             }
-            (bytes.len() as u64 == length).then_some(Tail { start, bytes })
+            (bytes.len() as u64 == length).then(|| Tail::new(start, bytes))
         })
         .await
         .ok()
@@ -210,9 +214,44 @@ impl Prepared {
         Input {
             reader: stream.reader(),
             tail: self.tail.clone(),
+            main: self.tail.as_ref().map(|_| stream.clone()),
             total: stream.total(),
             at: 0,
         }
+    }
+}
+
+impl Tail {
+    fn new(start: u64, bytes: Vec<u8>) -> Self {
+        Self {
+            start,
+            end: start + bytes.len() as u64,
+            bytes: Mutex::new(Some(bytes)),
+        }
+    }
+
+    /// Copies what the suffix holds from file position `at` into `out`, or `None` once it has
+    /// been let go and the spool has to answer.
+    fn copy(&self, at: u64, out: &mut [u8]) -> io::Result<Option<usize>> {
+        let held = self.bytes.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(bytes) = held.as_ref() else {
+            return Ok(None);
+        };
+        let offset = usize::try_from(at - self.start).map_err(io::Error::other)?;
+        let available = bytes.get(offset..).unwrap_or_default();
+        let count = out.len().min(available.len());
+        out[..count].copy_from_slice(&available[..count]);
+        Ok(Some(count))
+    }
+
+    /// Lets go of the suffix, for every reader that shares it.
+    fn release(&self) {
+        let released = self
+            .bytes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        drop(released);
     }
 }
 
@@ -221,6 +260,8 @@ impl Prepared {
 pub struct Input {
     reader: Reader,
     tail: Option<Arc<Tail>>,
+    /// The download, while there is a tail to let go once it holds every byte of it.
+    main: Option<Stream>,
     total: Option<u64>,
     at: u64,
 }
@@ -232,9 +273,24 @@ impl Input {
         Self {
             reader,
             tail: None,
+            main: None,
             total: None,
             at: 0,
         }
+    }
+
+    /// Lets go of the fetched tail once the download holds every byte of it, for this reader,
+    /// the [`Prepared`] it came from and every other reader of the track.
+    fn settle(&mut self) {
+        let (Some(tail), Some(main)) = (&self.tail, &self.main) else {
+            return;
+        };
+        if (main.arrived() as u64) < tail.end {
+            return;
+        }
+        tail.release();
+        self.tail = None;
+        self.main = None;
     }
 }
 
@@ -243,17 +299,17 @@ impl Read for Input {
         if self.total.is_some_and(|total| self.at >= total) {
             return Ok(0);
         }
+        self.settle();
         let mut wanted = out.len();
         if let Some(tail) = &self.tail {
             if self.at >= tail.start {
-                let offset = usize::try_from(self.at - tail.start).map_err(io::Error::other)?;
-                let available = tail.bytes.get(offset..).unwrap_or_default();
-                let count = wanted.min(available.len());
-                out[..count].copy_from_slice(&available[..count]);
-                self.at += count as u64;
-                return Ok(count);
+                if let Some(count) = tail.copy(self.at, out)? {
+                    self.at += count as u64;
+                    return Ok(count);
+                }
+            } else {
+                wanted = wanted.min(usize::try_from(tail.start - self.at).unwrap_or(usize::MAX));
             }
-            wanted = wanted.min(usize::try_from(tail.start - self.at).unwrap_or(usize::MAX));
         }
         self.reader.seek(SeekFrom::Start(self.at))?;
         let count = self.reader.read(&mut out[..wanted])?;
@@ -288,4 +344,66 @@ fn range_validator(headers: &reqwest::header::HeaderMap) -> Option<reqwest::head
     let modified_at = dates.parse_timestamp(modified.as_bytes()).ok()?;
     let dated_at = dates.parse_timestamp(headers.get(DATE)?.as_bytes()).ok()?;
     (dated_at.duration_since(modified_at) >= VALIDATOR_AGE).then(|| modified.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use bytes::Bytes;
+    use tokio::sync::mpsc;
+
+    use super::*;
+    use crate::stream::{Plain, Source};
+
+    /// A download that hands on the chunks it is sent, and ends when its sender goes.
+    struct Fed(mpsc::UnboundedReceiver<Bytes>);
+
+    impl Source for Fed {
+        async fn chunk(&mut self) -> Result<Option<Bytes>> {
+            Ok(self.0.recv().await)
+        }
+    }
+
+    fn read_at(input: &mut Input, at: u64, len: usize) -> Vec<u8> {
+        input.seek(SeekFrom::Start(at)).unwrap();
+        let mut out = vec![0; len];
+        input.read_exact(&mut out).unwrap();
+        out
+    }
+
+    /// A fetched tail answers for the end of the file while the download is short of it, and
+    /// is let go for every reader once the download holds those bytes itself.
+    #[test]
+    fn the_tail_is_let_go_once_the_download_holds_it() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let file: Vec<u8> = (0..4096u32).map(|at| (at % 251) as u8).collect();
+            let (send, fed) = mpsc::unbounded_channel();
+            let mut stream = Stream::pulling(Fed(fed), Some(file.len() as u64), Plain);
+            let tail = Arc::new(Tail::new(3072, file[3072..].to_vec()));
+            let prepared = Prepared {
+                progressive: false,
+                tail: Some(tail.clone()),
+            };
+            send.send(Bytes::copy_from_slice(&file[..1024])).unwrap();
+            stream.wait_for(1024).await.unwrap();
+
+            let mut early = prepared.reader(&stream);
+            assert_eq!(read_at(&mut early, 3500, 596), file[3500..]);
+            assert_eq!(read_at(&mut early, 0, 1024), file[..1024]);
+            assert!(tail.bytes.lock().unwrap().is_some(), "let go too soon");
+
+            send.send(Bytes::copy_from_slice(&file[1024..])).unwrap();
+            drop(send);
+            stream.finished().await;
+            assert_eq!(read_at(&mut early, 3000, 1096), file[3000..]);
+            assert!(tail.bytes.lock().unwrap().is_none(), "the tail was kept");
+            assert!(early.tail.is_none() && early.main.is_none());
+
+            let mut late = prepared.reader(&stream);
+            assert_eq!(read_at(&mut late, 3500, 596), file[3500..]);
+        });
+    }
 }

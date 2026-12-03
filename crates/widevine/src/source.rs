@@ -16,7 +16,8 @@
 //! Sonora reads is its own store, which it wrote itself.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result};
 
@@ -85,41 +86,41 @@ const POINTER: &str = "latest-component-updated-widevine-cdm";
 /// below `gmp-widevinecdm` carries that version as its name.
 const GMP_VERSION: &str = r#"user_pref("media.gmp-widevinecdm.version","#;
 
-/// The CDM this process settled on. Only a search that found something is remembered: with
-/// nothing found the next call looks again, so a module fetched part way through a run is
-/// picked up without a restart. [`uninstall`] clears it.
-static FOUND: Mutex<Option<Found>> = Mutex::new(None);
+/// How long a search that found nothing is trusted. Every track asks, and on a machine with no
+/// module each search stats every browser's folders and reads every Firefox profile again; a
+/// browser installed part way through a run is still picked up once this has passed.
+const RECHECK: Duration = Duration::from_secs(30);
 
-fn settled() -> MutexGuard<'static, Option<Found>> {
-    FOUND
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+/// What this process knows about its CDM.
+#[derive(Debug)]
+enum Settled {
+    /// Nothing has looked yet, or [`uninstall`] cleared what was found.
+    Unknown,
+    /// A search found nothing at this moment. A module fetched or installed since replaces it
+    /// at once, without waiting for [`RECHECK`].
+    Missing(Instant),
+    Found(Found),
 }
 
+/// The CDM this process settled on, or the last search that found none.
+static FOUND: Mutex<Settled> = Mutex::new(Settled::Unknown);
+
 /// The CDM this process would use, or nothing when the machine has none. Cheap after the first
-/// call, which matters because every track asks.
+/// call whatever it answered, which matters because every track asks.
 pub fn find() -> Option<Found> {
-    if let Some(found) = settled().as_ref() {
-        return Some(found.clone());
-    }
-    let found = search()?;
-    Some(settled().get_or_insert(found).clone())
+    settle(&FOUND, Instant::now(), search)
 }
 
 /// Remembers a module the store just gained, unless the process has settled on one already.
 pub(crate) fn remember(found: Found) -> Found {
-    settled().get_or_insert(found).clone()
+    hold(&FOUND, found, |_| false)
 }
 
 /// Settles on a module the user just installed, in place of a browser's copy the process
 /// settled on before. A module named by `SONORA_WIDEVINE_CDM` or an earlier one from the store
 /// stays settled, as [`remember`] keeps it.
 pub(crate) fn prefer(found: Found) -> Found {
-    let mut settled = settled();
-    match settled.as_ref() {
-        Some(kept) if kept.origin != Origin::Installed => kept.clone(),
-        _ => settled.insert(found).clone(),
-    }
+    hold(&FOUND, found, |kept| kept.origin == Origin::Installed)
 }
 
 /// Removes every module Sonora fetched from Google, store folder and all, and forgets the one
@@ -134,8 +135,55 @@ pub fn uninstall() -> Result<()> {
             return Err(error).with_context(|| format!("cannot remove {}", store.display()));
         }
     }
-    *settled() = None;
+    forget(&FOUND);
     Ok(())
+}
+
+/// [`find`] against `slot` at `now`, running `search` only when nothing is settled or the last
+/// miss has gone stale. A module settled while the search ran wins over what it found.
+fn settle(
+    slot: &Mutex<Settled>,
+    now: Instant,
+    search: impl FnOnce() -> Option<Found>,
+) -> Option<Found> {
+    match &*lock(slot) {
+        Settled::Found(found) => return Some(found.clone()),
+        Settled::Missing(since) if now.saturating_duration_since(*since) < RECHECK => return None,
+        Settled::Missing(_) | Settled::Unknown => {}
+    }
+    let found = search();
+    let mut settled = lock(slot);
+    if let Settled::Found(kept) = &*settled {
+        return Some(kept.clone());
+    }
+    *settled = match &found {
+        Some(found) => Settled::Found(found.clone()),
+        None => Settled::Missing(now),
+    };
+    found
+}
+
+/// Settles `slot` on `found`, unless it holds a module already that `replace` says to keep.
+/// Answers the module settled on.
+fn hold(slot: &Mutex<Settled>, found: Found, replace: impl FnOnce(&Found) -> bool) -> Found {
+    let mut settled = lock(slot);
+    match &*settled {
+        Settled::Found(kept) if !replace(kept) => kept.clone(),
+        _ => {
+            *settled = Settled::Found(found.clone());
+            found
+        }
+    }
+}
+
+/// Forgets what `slot` settled on, found or missing, so the next [`find`] searches afresh.
+fn forget(slot: &Mutex<Settled>) {
+    *lock(slot) = Settled::Unknown;
+}
+
+/// Locks `slot`. It only ever holds a whole answer, so poisoning is ignored.
+fn lock(slot: &Mutex<Settled>) -> MutexGuard<'_, Settled> {
+    slot.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// The environment, then the store, then a browser's copy.
@@ -452,4 +500,65 @@ fn version_of(path: &Path) -> Vec<u64> {
 pub(crate) fn version(name: &str) -> Option<Vec<u64>> {
     let parts: Option<Vec<u64>> = name.split('.').map(|part| part.parse().ok()).collect();
     parts.filter(|parts| parts.len() > 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+
+    fn module(origin: Origin) -> Found {
+        Found {
+            path: PathBuf::from("/cdm").join(LIBRARY),
+            origin,
+        }
+    }
+
+    /// A machine with no module is searched once per [`RECHECK`], not once per track, and a
+    /// module that turns up meanwhile is used at once.
+    #[test]
+    fn a_search_that_finds_nothing_is_remembered() {
+        let slot = Mutex::new(Settled::Unknown);
+        let searches = Cell::new(0);
+        let nothing = || {
+            searches.set(searches.get() + 1);
+            None
+        };
+        let start = Instant::now();
+        assert_eq!(settle(&slot, start, nothing), None);
+        assert_eq!(settle(&slot, start + RECHECK / 2, nothing), None);
+        assert_eq!(searches.get(), 1, "the miss was searched again");
+        assert_eq!(settle(&slot, start + RECHECK, nothing), None);
+        assert_eq!(searches.get(), 2, "a stale miss was not searched again");
+
+        let fetched = module(Origin::Fetched);
+        assert_eq!(hold(&slot, fetched.clone(), |_| false), fetched);
+        assert_eq!(settle(&slot, start + RECHECK, nothing), Some(fetched));
+        assert_eq!(
+            searches.get(),
+            2,
+            "a fetched module waited for the miss to go stale"
+        );
+    }
+
+    /// Forgetting what was settled, as an uninstall does, searches again on the next ask.
+    #[test]
+    fn forgetting_searches_again() {
+        let slot = Mutex::new(Settled::Unknown);
+        let start = Instant::now();
+        assert_eq!(settle(&slot, start, || None), None);
+        forget(&slot);
+        let installed = module(Origin::Installed);
+        assert_eq!(
+            settle(&slot, start, || Some(installed.clone())),
+            Some(installed.clone())
+        );
+        assert_eq!(
+            settle(&slot, start, || unreachable!(
+                "a found module is searched again"
+            )),
+            Some(installed)
+        );
+    }
 }

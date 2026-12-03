@@ -19,7 +19,7 @@
 pub mod mp3;
 pub mod ogg;
 
-use std::io::{Read, Seek};
+use std::io::{self, Read, Seek};
 use std::iter;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -66,6 +66,10 @@ const NEARBY: u64 = 2 * 1024 * 1024;
 /// splices at the byte itself. It holds several frames of any MPEG audio file.
 const RESYNC_WINDOW: usize = 16 * 1024;
 
+/// How much of the spool a [`Peek`] takes in at once. It holds a FLAC file's small metadata
+/// blocks together, an Ogg page header with its lacing, and the next header after a small page.
+const PEEK_WINDOW: usize = 8 * 1024;
+
 /// Finds where a file's header ends in what has arrived of it, which is what a decoder entered
 /// part way needs in front of the frames. It answers `None` while too little has arrived to say
 /// and `Some(None)` when the file is not in its format.
@@ -75,6 +79,18 @@ pub type Finder = fn(&Spool) -> Option<Option<usize>>;
 /// decoder entered there does not have to make sense of the tail of a frame first. It answers
 /// `None` when it sees no frame it can vouch for in what it was given.
 pub type Resync = fn(&[u8]) -> Option<usize>;
+
+/// A walk over the small headers at the start of a spool, read a window at a time. A disk
+/// spool then answers the run of 4 to 255 byte reads a header walk makes with one `pread` per
+/// window rather than one each. A [`Finder`] walks the whole header again every time more of
+/// the file arrives, so the reads add up on a header that carries cover art.
+pub(crate) struct Peek<'a> {
+    spool: &'a Spool,
+    /// Where `window` starts in the spool, and how much of it holds the spool's bytes.
+    start: usize,
+    len: usize,
+    window: [u8; PEEK_WINDOW],
+}
 
 /// Builds the request and the body for a download that starts at a byte of the file. The byte
 /// has already been rounded down to the reach's alignment.
@@ -610,6 +626,38 @@ impl<B> Clone for Ahead<B> {
     }
 }
 
+impl<'a> Peek<'a> {
+    pub(crate) fn new(spool: &'a Spool) -> Self {
+        Self {
+            spool,
+            start: 0,
+            len: 0,
+            window: [0; PEEK_WINDOW],
+        }
+    }
+
+    /// Fills `out` from position `at`, failing as [`Spool::read_at`] does when that has not all
+    /// arrived. A read the window does not cover moves the window to start at `at`.
+    pub(crate) fn read_at(&mut self, at: usize, out: &mut [u8]) -> io::Result<()> {
+        let held = at
+            .checked_sub(self.start)
+            .and_then(|from| self.window[..self.len].get(from..from.checked_add(out.len())?));
+        if let Some(held) = held {
+            out.copy_from_slice(held);
+            return Ok(());
+        }
+        let len = self.spool.len().saturating_sub(at).min(PEEK_WINDOW);
+        if len < out.len() {
+            return self.spool.read_at(at, out);
+        }
+        self.spool.read_at(at, &mut self.window[..len])?;
+        self.start = at;
+        self.len = len;
+        out.copy_from_slice(&self.window[..out.len()]);
+        Ok(())
+    }
+}
+
 impl Kind {
     /// The format a file is in, from its first four bytes in `spool`. `None` for a file in none
     /// of these formats, or one with fewer than four bytes in.
@@ -815,15 +863,16 @@ pub fn ranges(response: &reqwest::Response) -> bool {
 /// Where a FLAC file's metadata ends, once enough of it has arrived to say. `Some(None)` when
 /// the file does not start the way FLAC does.
 pub fn flac_head(spool: &Spool) -> Option<Option<usize>> {
+    let mut peek = Peek::new(spool);
     let mut marker = [0u8; 4];
-    spool.read_at(0, &mut marker).ok()?;
+    peek.read_at(0, &mut marker).ok()?;
     if &marker != b"fLaC" {
         return Some(None);
     }
     let mut at = 4usize;
     loop {
         let mut block = [0u8; 4];
-        spool.read_at(at, &mut block).ok()?;
+        peek.read_at(at, &mut block).ok()?;
         at += 4 + u32::from_be_bytes([0, block[1], block[2], block[3]]) as usize;
         if block[0] & 0x80 != 0 {
             return (at <= spool.len()).then_some(Some(at));

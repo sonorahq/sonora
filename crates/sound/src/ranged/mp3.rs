@@ -9,6 +9,7 @@
 
 use std::time::Duration;
 
+use super::Peek;
 use crate::stream::{Body, Spool, Stream};
 
 /// The layer III bitrates in kbit/s by the header's bitrate index, for MPEG-1 and then for
@@ -245,10 +246,11 @@ fn scan(spool: &Spool, length: Duration, size: u64) -> Option<Option<Layout>> {
 /// Where the ID3v2 tags at the start of the file end, or zero without one. `None` while a tag
 /// header has not all arrived.
 fn tags(spool: &Spool) -> Option<usize> {
+    let mut peek = Peek::new(spool);
     let mut at = 0usize;
     loop {
         let mut header = [0u8; TAG_HEADER];
-        spool.read_at(at, &mut header).ok()?;
+        peek.read_at(at, &mut header).ok()?;
         let size = &header[6..];
         if &header[..3] != b"ID3" || size.iter().any(|byte| byte & 0x80 != 0) {
             return Some(at);
