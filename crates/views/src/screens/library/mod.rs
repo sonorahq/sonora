@@ -1361,9 +1361,9 @@ impl Render for LibraryView {
         let section = self.section;
         let note = self.note(cx);
         let content = match (self.section, mode) {
-            _ if self.unconfigured(cx) => local::unconfigured("configure-local-folder")
-                .size_full()
-                .into_any_element(),
+            _ if self.unconfigured(cx) => {
+                local::unconfigured("configure-local-folder", cx).into_any_element()
+            }
             (section, Mode::List) if section.listing() => {
                 Scroller::new("library-page", &self.scrollbar)
                     .bottom_inset(crate::chrome::Chrome::track_bottom(cx))
