@@ -40,6 +40,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Import playlist… opens M3U and M3U8 files again on Windows and Linux, and Playlist from folder… turns a folder of music into a playlist.
 - Clicks no longer go missing after resizing the window on Hyprland, or while any key is held down.
 - The Czech translation is complete again, including radio stations and New Releases.
+- Turning on Blur UI no longer pushes the player bar and the lyrics in the side panel down.
 - A long held word in karaoke lyrics now grows smoothly instead of its letters jumping a pixel at a time.
 - Songs played through Soloist are scrobbled to Last.fm, ListenBrainz and the other linked services.
 - Karaoke lyrics keep their other rows and letters still as the fill moves on, and a held word glows more often, lighting up along with the fill, in the side panel too.

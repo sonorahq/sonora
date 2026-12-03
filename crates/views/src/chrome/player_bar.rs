@@ -842,14 +842,15 @@ impl PlayerBar {
             },
         )
         // Glass over the page needs an edge, while an opaque bar is chrome that the sheet's own
-        // edge already parts from the page. The border only keeps the line's room and the line
-        // is a child drawn before the bar's content, since gpui paints a border over children
-        // and it would cut through the volume bubble that rises past the top of a compact bar.
+        // edge already parts from the page. The line is a child drawn before the bar's content
+        // rather than a border, since gpui paints a border over children and it would cut through
+        // the volume bubble that rises past the top of a compact bar. It takes no room, so the
+        // bar's content sits where it does on an opaque bar.
         .when(transparent && !island, |this| {
-            this.border_t_1().child(
+            this.child(
                 div()
                     .absolute()
-                    .top(-EDGE)
+                    .top_0()
                     .left_0()
                     .right_0()
                     .h(EDGE)
