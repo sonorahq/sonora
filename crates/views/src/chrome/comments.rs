@@ -16,8 +16,9 @@ use music::{Comment, TrackId};
 use router::{Destination, Link as _};
 use state::{CommentsState, Playback, Sonora};
 use ui::{
-    ActiveTheme as _, Button, Dismiss, FORM_CONTEXT, Glowing as _, Input, Scrollbar, Scroller,
-    Skeleton, Submit, Text, clock, eyebrow, popover_surface, snapped, tabular, vacant,
+    ActiveTheme as _, Button, Dismiss, FORM_CONTEXT, Glowing as _, Input, Perch, Scrollbar,
+    Scroller, Skeleton, Submit, Text, Tipped as _, clock, eyebrow, popover_surface, snapped,
+    tabular, vacant,
 };
 
 use crate::chrome::{Chrome, jam};
@@ -45,6 +46,12 @@ const POP_LINES: usize = 3;
 const REPLY_FACE: f32 = 0.75;
 /// How thick the short rule before a thread's line is.
 const RULE: Pixels = px(1.);
+/// How big the face of an artist who liked a comment is beside the small text, and the heart on
+/// it beside the face.
+const HEARTED_FACE: f32 = 1.4;
+const HEARTED_HEART: f32 = 0.7;
+/// How much of the dot under the heart the heart fills.
+const HEARTED_INK: f32 = 0.7;
 
 /// The panel: its title, the field the listener writes in, the comments, and the ones playback
 /// passed popping up at its foot.
@@ -136,7 +143,7 @@ impl Comments {
         let theme = *cx.theme();
         let thread = Sonora::global(cx).comments.read(cx);
         let (posting, refused) = (thread.posting(), thread.refused().is_some());
-        let ready = !self.field.read(cx).text().trim().is_empty() && !posting;
+        let written = !self.field.read(cx).text().trim().is_empty();
         let replying = self.replying.as_ref().map(|comment| {
             let name = comment.author.name.as_str();
             div()
@@ -180,7 +187,11 @@ impl Comments {
             .flex_col()
             .gap_1()
             .px_4()
-            .pb_2()
+            .pt_2()
+            // it sits at the foot of the panel, clear of the player bar that runs under it
+            .pb(Chrome::bottom(cx) + theme.metrics.pad)
+            .border_t_1()
+            .border_color(theme.border)
             .children(replying)
             .child(
                 div()
@@ -188,15 +199,18 @@ impl Comments {
                     .items_center()
                     .gap_2()
                     .child(div().flex_1().min_w_0().child(self.field.clone()))
-                    .child(
-                        Button::new("comments-send")
-                            .ghost()
-                            .small()
-                            .icon("icons/send.svg")
-                            .tooltip("comments-send")
-                            .disabled(!ready)
-                            .on_click(cx.listener(|this, _, _, cx| this.send(cx))),
-                    ),
+                    // the button only comes once there is something to send
+                    .when(written, |this| {
+                        this.child(
+                            Button::new("comments-send")
+                                .ghost()
+                                .small()
+                                .icon("icons/send.svg")
+                                .tooltip("comments-send")
+                                .disabled(posting)
+                                .on_click(cx.listener(|this, _, _, cx| this.send(cx))),
+                        )
+                    }),
             )
             .when(refused, |this| {
                 this.child(
@@ -248,22 +262,19 @@ impl Render for Comments {
             CommentsState::Ready if empty => Some(t!("comments-empty")),
             CommentsState::Loading | CommentsState::Ready => None,
         };
-        let root = root.when(writable, |this| this.child(self.composer(window, cx)));
-        if let Some(vacancy) = vacancy {
-            return root.child(
-                vacant(vacancy.clone(), cx)
-                    .id("comments-empty")
-                    .role(Role::Label)
-                    .aria_value(vacancy)
-                    .flex_1(),
-            );
-        }
-        if state == CommentsState::Loading {
-            return root.child(places(cx));
-        }
-
-        root.child(
-            div()
+        let body = match (vacancy, &state) {
+            (Some(vacancy), _) => vacant(vacancy.clone(), cx)
+                .id("comments-empty")
+                .role(Role::Label)
+                .aria_value(vacancy)
+                .flex_1()
+                .into_any_element(),
+            (None, CommentsState::Loading) => div()
+                .flex_1()
+                .min_h_0()
+                .child(places(cx))
+                .into_any_element(),
+            (None, _) => div()
                 .relative()
                 .flex_1()
                 .min_h_0()
@@ -272,8 +283,12 @@ impl Render for Comments {
                         .clone()
                         .cached(StyleRefinement::default().size_full()),
                 )
-                .child(self.pops.clone()),
-        )
+                .child(self.pops.clone())
+                .into_any_element(),
+        };
+        // the field the listener writes in stays at the foot, under the comments
+        let composer = writable.then(|| self.composer(window, cx).into_any_element());
+        root.child(body).children(composer)
     }
 }
 
@@ -369,7 +384,11 @@ impl Render for CommentList {
 
         Scroller::new("comments-scroll", &self.scrollbar)
             .size_full()
-            .bottom_inset(Chrome::bottom(cx))
+            .bottom_inset(match offers.replies {
+                // the field under the list keeps it clear of the player bar
+                true => Pixels::ZERO,
+                false => Chrome::bottom(cx),
+            })
             .child(
                 div()
                     .id("comments-list")
@@ -491,6 +510,13 @@ impl CommentList {
                             .min_w_0()
                             .text_size(theme.text(Text::Small))
                             .child(author)
+                            .when(comment.by_artist, |this| {
+                                this.child(jam::badge(
+                                    SharedString::from(format!("comment-artist-{key}")),
+                                    t!("comments-artist"),
+                                    &theme,
+                                ))
+                            })
                             .children(moment),
                     )
                     .child(
@@ -589,6 +615,7 @@ impl CommentList {
             .when(!written.is_empty(), |this| this.child(written))
             .children(reply)
             .child(div().flex_1())
+            .children(hearted(comment, cx))
             .children(like)
     }
 
@@ -704,6 +731,49 @@ impl CommentList {
             )
             .into_any_element()
     }
+}
+
+/// The face of the track's artist with a heart on it, when they liked the comment, named on
+/// hover the way the provider's own player shows it.
+fn hearted(comment: &Comment, cx: &App) -> Option<impl IntoElement> {
+    let artist = comment.artist_liked.as_ref()?;
+    let theme = cx.theme();
+    let name = t!("comments-liked-by", name = artist.name.as_str());
+    let face = theme.text(Text::Small) * HEARTED_FACE;
+    let dot = face * HEARTED_HEART;
+    Some(
+        div()
+            .id(SharedString::from(format!(
+                "comment-hearted-{}",
+                comment.id
+            )))
+            .role(Role::Image)
+            .aria_label(name.clone())
+            .relative()
+            .flex_none()
+            .size(face)
+            .child(jam::adder_face(artist, face))
+            // the heart sits on a dot of the panel's own colour, so it reads over any face
+            .child(
+                div()
+                    .absolute()
+                    .right(-dot / 3.)
+                    .bottom(-dot / 3.)
+                    .size(dot)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .bg(theme.sidebar)
+                    .child(
+                        svg()
+                            .size(dot * HEARTED_INK)
+                            .path(icons::path("icons/heart-filled.svg"))
+                            .text_color(theme.primary),
+                    ),
+            )
+            .tip_label(name, Perch::Above),
+    )
 }
 
 /// What a comment says, without the name a reply opens with when that only names whoever wrote
@@ -866,6 +936,11 @@ impl Pops {
 impl Render for Pops {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *cx.theme();
+        // over the field the listener writes in, or over the player bar where there is none
+        let below = match Sonora::global(cx).comments.read(cx).can_write(cx) {
+            true => Pixels::ZERO,
+            false => Chrome::bottom(cx),
+        };
         let still = cx.reduce_motion();
         let now = Instant::now();
         let mut moving = false;
@@ -922,7 +997,7 @@ impl Render for Pops {
                     .flex_col()
                     .gap_2()
                     .px(theme.metrics.pad)
-                    .pb(Chrome::bottom(cx) + theme.metrics.pad)
+                    .pb(below + theme.metrics.pad)
                     .bg(ground)
                     .children(cards),
             )

@@ -164,6 +164,15 @@ pub(crate) fn comments(page: &Value) -> Vec<Comment> {
     rows(page).iter().filter_map(comment).collect()
 }
 
+/// A user as a comment names them: their id, name and a small picture.
+pub(crate) fn person(user: &Value) -> Option<Contributor> {
+    Some(Contributor {
+        id: id(&user["id"])?,
+        name: text(user, "username").unwrap_or_default().to_owned(),
+        avatar: avatar(user, "t120x120"),
+    })
+}
+
 /// One comment on a track. One with nothing to read is left out.
 pub(crate) fn comment(value: &Value) -> Option<Comment> {
     let body = text(value, "body")?.trim();
@@ -173,11 +182,7 @@ pub(crate) fn comment(value: &Value) -> Option<Comment> {
     let user = &value["user"];
     Some(Comment {
         id: id(&value["id"])?,
-        author: Contributor {
-            id: id(&user["id"]).unwrap_or_default(),
-            name: text(user, "username").unwrap_or_default().to_owned(),
-            avatar: avatar(user, "t120x120"),
-        },
+        author: person(user).unwrap_or_default(),
         body: body.to_owned(),
         at: value["timestamp"].as_u64().map(Duration::from_millis),
         posted: text(value, "created_at").and_then(calendar::seconds),

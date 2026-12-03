@@ -69,6 +69,10 @@ pub struct Comment {
     pub likes: Option<u64>,
     /// Whether the listener liked it.
     pub liked: bool,
+    /// The track's own artist, when they liked it.
+    pub artist_liked: Option<Contributor>,
+    /// Whether the track's own artist wrote it.
+    pub by_artist: bool,
     /// The comment it answers, for a reply listed among the comments.
     pub parent: Option<String>,
     /// How many replies it has, on a provider that reads them apart through
