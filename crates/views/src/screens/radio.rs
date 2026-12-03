@@ -15,7 +15,7 @@ use ui::{
     TableState, snapped, table, vacant,
 };
 
-use crate::chrome::{Chrome, Searchable, Toolbar, Tooled, tools};
+use crate::chrome::{Chrome, Searchable, Tool, Toolbar, Tooled, tools};
 use crate::shared::album_grid::CardGrid;
 use crate::shared::blend::Joined;
 use crate::shared::cards::track_status;
@@ -487,17 +487,19 @@ impl Tooled for RadioView {
         self.toolbar.clone()
     }
 
-    fn tools(&self, cx: &App) -> Vec<AnyElement> {
+    fn tools(&self, cx: &App) -> Vec<Tool> {
         let viewed = self.me.clone();
 
         vec![
-            Button::new("new-station")
-                .icon("icons/plus.svg")
-                .tooltip("station-create")
-                .small()
-                .ghost()
-                .on_click(|_, window, cx| StationEditor::open(StationEdit::Create, window, cx))
-                .into_any_element(),
+            Tool::new(
+                "new-station",
+                Button::new("new-station")
+                    .icon("icons/plus.svg")
+                    .tooltip("station-create")
+                    .small()
+                    .ghost()
+                    .on_click(|_, window, cx| StationEditor::open(StationEdit::Create, window, cx)),
+            ),
             tools::views(&self.popovers, self.mode(cx), move |mode, cx| {
                 viewed.update(cx, |view, cx| view.set_mode(mode, cx)).ok();
             }),

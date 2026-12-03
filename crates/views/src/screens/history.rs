@@ -11,7 +11,7 @@ use ui::{
     TableState, runtime, table, vacant,
 };
 
-use crate::chrome::{Searchable, Toolbar, Tooled};
+use crate::chrome::{Searchable, Tool, Toolbar, Tooled};
 use crate::shared::blend::Joined;
 use crate::shared::hero::{HeroMetaStrip, PageHero};
 use crate::shared::page;
@@ -242,7 +242,7 @@ impl Tooled for HistoryView {
         self.toolbar.clone()
     }
 
-    fn tools(&self, _cx: &App) -> Vec<AnyElement> {
+    fn tools(&self, _cx: &App) -> Vec<Tool> {
         Vec::new()
     }
 }
