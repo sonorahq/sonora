@@ -1,4 +1,5 @@
 use deunicode::deunicode_char;
+use pinyin::ToPinyin as _;
 
 use music::{LyricsLine, RomanizedText, WritingSystem};
 
@@ -51,6 +52,7 @@ fn convert(text: &str, system: WritingSystem) -> Option<RomanizedText> {
 
     let romanized = match system {
         WritingSystem::Japanese => super::japanese::romanize(text),
+        WritingSystem::Chinese => chinese(text),
         _ => universal(text),
     };
     let romanized = tidy(&romanized);
@@ -113,6 +115,50 @@ fn universal(text: &str) -> String {
         }
     }
     romanized
+}
+
+/// Writes Han characters as lowercase pinyin with tone marks, one spaced syllable each, and
+/// full-width punctuation as its ASCII form so it hugs the syllable before it.
+fn chinese(text: &str) -> String {
+    let mut romanized = String::new();
+    let mut after_syllable = false;
+    for letter in text.chars() {
+        if let Some(syllable) = letter.to_pinyin() {
+            if romanized
+                .chars()
+                .next_back()
+                .is_some_and(|last| !last.is_whitespace() && !"([{\"'".contains(last))
+            {
+                romanized.push(' ');
+            }
+            romanized.push_str(syllable.with_tone());
+            after_syllable = true;
+            continue;
+        }
+        let mut buffer = [0; 4];
+        let written = match non_latin_letter(letter) || is_full_width_punctuation(letter) {
+            true => deunicode_char(letter).unwrap_or(""),
+            false => letter.encode_utf8(&mut buffer),
+        };
+        if after_syllable
+            && written
+                .chars()
+                .next()
+                .is_some_and(|first| first.is_alphanumeric() || "([{".contains(first))
+        {
+            romanized.push(' ');
+        }
+        after_syllable = false;
+        romanized.push_str(written);
+    }
+    romanized
+}
+
+fn is_full_width_punctuation(letter: char) -> bool {
+    matches!(
+        letter as u32,
+        0x3000..=0x303f | 0xff01..=0xff0f | 0xff1a..=0xff20 | 0xff3b..=0xff40 | 0xff5b..=0xff65
+    )
 }
 
 fn non_latin_letter(letter: char) -> bool {
