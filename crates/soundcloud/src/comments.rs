@@ -48,20 +48,14 @@ const REMOVE: &str = "mutation RemoveInteraction($input: InteractionInput!) {
 type Opened = Option<(Duration, String)>;
 
 impl SoundCloudClient {
-    /// The comments on `track`, newest first, a reply after the comment it answers.
-    pub(crate) fn comment_pages(&self, track: &str) -> Pages<Comment> {
+    /// The comments on `track`, newest first, a reply after the comment it answers. `artist`
+    /// is whoever uploaded it, whose likes and comments stand out.
+    pub(crate) fn comment_pages(&self, track: &str, artist: Option<Contributor>) -> Pages<Comment> {
         let (sink, pages) = tokio::sync::mpsc::channel(AHEAD);
         let client = self.clone();
         let track = track.to_owned();
         tokio::spawn(async move {
-            // the track's own artist, whose likes and comments stand out
-            let artist = match client.get(&format!("tracks/{track}"), &[]).await {
-                Ok(item) => wire::person(&item["user"]),
-                Err(error) => {
-                    log::warn!("soundcloud: cannot read whose track has the comments: {error:#}");
-                    None
-                }
-            };
+            let mut artist = artist;
             let path = format!("tracks/{track}/comments");
             let query = [
                 ("threaded", "1"),
@@ -83,9 +77,13 @@ impl SoundCloudClient {
                 let next = next_href(&page);
                 let mut items = wire::comments(&page);
                 thread(&mut items, &mut opened);
-                if let Some(artist) = &artist {
+                if let Some(artist) = &mut artist {
                     for comment in &mut items {
                         comment.by_artist = comment.author.id == artist.id;
+                        // a comment of their own hands over the face their likes show with
+                        if comment.by_artist && artist.avatar.is_none() {
+                            artist.avatar = comment.author.avatar.clone();
+                        }
                     }
                 }
                 if let Err(error) = client
@@ -94,6 +92,7 @@ impl SoundCloudClient {
                 {
                     log::warn!("soundcloud: cannot count the likes of comments: {error:#}");
                 }
+                client.picture(&mut artist, &mut items).await;
                 let sent = sink.send(Ok(Page { total: None, items })).await;
                 let Some(next) = next.filter(|_| sent.is_ok()) else {
                     return;
@@ -205,6 +204,32 @@ impl SoundCloudClient {
             }
         }
         Ok(())
+    }
+
+    /// Reads the artist's picture the first time a comment they liked needs it, and hands it to
+    /// every such comment. Most tracks have none, so most never ask.
+    async fn picture(&self, artist: &mut Option<Contributor>, comments: &mut [Comment]) {
+        let Some(held) = artist.as_mut() else {
+            return;
+        };
+        let liked = comments
+            .iter()
+            .any(|comment| comment.artist_liked.is_some());
+        if liked && held.avatar.is_none() {
+            match self.get(&format!("users/{}", held.id), &[]).await {
+                Ok(user) => {
+                    if let Some(person) = wire::person(&user) {
+                        *held = person;
+                    }
+                }
+                Err(error) => log::warn!("soundcloud: cannot read the artist's picture: {error:#}"),
+            }
+        }
+        for comment in comments.iter_mut() {
+            if comment.artist_liked.is_some() {
+                comment.artist_liked = Some(held.clone());
+            }
+        }
     }
 
     /// Asks the GraphQL service `query`, and answers its `data`, or the error it gave.

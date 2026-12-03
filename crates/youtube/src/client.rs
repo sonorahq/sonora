@@ -135,8 +135,13 @@ impl MusicApi for YouTubeClient {
         Some(url)
     }
 
-    async fn comments(&self, track_id: &str) -> Result<Pages<Comment>> {
-        crate::comments::comments(self.api.clone(), track_id.to_owned()).await
+    async fn comments(&self, track: &Track) -> Result<Pages<Comment>> {
+        let id = track
+            .id
+            .as_ref()
+            .and_then(music::TrackId::provider)
+            .context("the track has no youtube id")?;
+        crate::comments::comments(self.api.clone(), id.to_owned()).await
     }
 
     async fn comment_replies(&self, track_id: &str, thread: &str) -> Result<Pages<Comment>> {

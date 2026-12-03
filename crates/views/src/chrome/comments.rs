@@ -333,13 +333,14 @@ impl CommentList {
         }
     }
 
-    /// Asks for the next page once the listener scrolled within `AHEAD` rows of the end.
+    /// Asks for the next page once the listener scrolled within `AHEAD` rows of the end, or at
+    /// once while what is read fits without scrolling, which also finds out that a short
+    /// listing has nothing more.
     fn read_ahead(&self, cx: &mut Context<Self>) {
         let theme = cx.theme();
         let scroll = self.scrollbar.read(cx).scroll();
-        let reach = scroll.max_offset().y;
-        let left = reach + scroll.offset().y;
-        if reach <= Pixels::ZERO || left > theme.metrics.row * AHEAD {
+        let left = scroll.max_offset().y + scroll.offset().y;
+        if left > theme.metrics.row * AHEAD {
             return;
         }
         let thread = Sonora::global(cx).comments.clone();

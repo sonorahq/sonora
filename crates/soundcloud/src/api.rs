@@ -15,9 +15,10 @@ use base64::engine::general_purpose::STANDARD;
 use futures::{StreamExt as _, TryStreamExt as _};
 use music::cover::{self, CoverLimits};
 use music::{
-    Album, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Comment, CoverSize, Feed, Genre,
-    GenreDetail, GenreItem, GenreSection, HomeFeed, MediaKind, MusicApi, Pages, Playlist,
-    PlaylistDetail, RadioSeed, SavedArtist, Track, UserDetail, UserProfile, order,
+    Album, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Comment, Contributor, CoverSize,
+    Feed, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, MediaKind, MusicApi, Pages,
+    Playlist, PlaylistDetail, RadioSeed, SavedArtist, Track, TrackId, UserDetail, UserProfile,
+    order,
 };
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -158,8 +159,21 @@ impl MusicApi for SoundCloudClient {
         wire::user(&user, playlists).context("soundcloud answered without the user")
     }
 
-    async fn comments(&self, track_id: &str) -> Result<Pages<Comment>> {
-        Ok(self.comment_pages(numeric(track_id)?))
+    async fn comments(&self, track: &Track) -> Result<Pages<Comment>> {
+        let id = track
+            .id
+            .as_ref()
+            .and_then(TrackId::provider)
+            .context("the track has no soundcloud id")?;
+        // the artist with a page is the one who uploaded it, whose likes count as the artist's
+        let artist = track.artist_refs.iter().find_map(|artist| {
+            Some(Contributor {
+                id: artist.id.clone()?,
+                name: artist.name.clone(),
+                avatar: None,
+            })
+        });
+        Ok(self.comment_pages(numeric(id)?, artist))
     }
 
     async fn set_comment_liked(&self, track_id: &str, comment_id: &str, liked: bool) -> Result<()> {
