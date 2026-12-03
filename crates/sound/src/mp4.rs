@@ -296,10 +296,10 @@ impl Input {
 
 impl Read for Input {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        self.settle();
         if self.total.is_some_and(|total| self.at >= total) {
             return Ok(0);
         }
-        self.settle();
         let mut wanted = out.len();
         if let Some(tail) = &self.tail {
             if self.at >= tail.start {
@@ -398,8 +398,13 @@ mod tests {
             send.send(Bytes::copy_from_slice(&file[1024..])).unwrap();
             drop(send);
             stream.finished().await;
+            early.seek(SeekFrom::Start(file.len() as u64)).unwrap();
+            assert_eq!(early.read(&mut [0; 16]).unwrap(), 0, "past the end");
+            assert!(
+                tail.bytes.lock().unwrap().is_none(),
+                "a read at the end kept the tail"
+            );
             assert_eq!(read_at(&mut early, 3000, 1096), file[3000..]);
-            assert!(tail.bytes.lock().unwrap().is_none(), "the tail was kept");
             assert!(early.tail.is_none() && early.main.is_none());
 
             let mut late = prepared.reader(&stream);
