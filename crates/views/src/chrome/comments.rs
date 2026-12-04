@@ -11,8 +11,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Bounds, Context, Entity, EventEmitter, Focusable as _, FontWeight, Pixels,
-    Render, ScrollHandle, SharedString, SpringConfig, StyleRefinement, Window, div, point, px, svg,
+    AnyElement, App, Context, Entity, EventEmitter, Focusable as _, FontWeight, ListAlignment,
+    ListOffset, ListState, Pixels, Render, SharedString, SpringConfig, StyleRefinement, Window,
+    div, list, px, svg,
 };
 use i18n::t;
 use music::{AccountPages, Comment, TrackId};
@@ -45,8 +46,13 @@ const BEAT: Duration = Duration::from_millis(150);
 const JUMP: Duration = Duration::from_millis(1500);
 /// How long a seek to a comment's moment may take to land before the pops stop waiting on it.
 const LANDING: Duration = Duration::from_secs(2);
-/// How many rows from the end of the list the next page is asked for.
-const AHEAD: f32 = 12.;
+/// The least time between two changes of what is up, so a dense stretch of the song does not
+/// flicker. The comments playback passes in between wait, and only the latest few come up.
+const SETTLE: Duration = Duration::from_secs(2);
+/// How many comments from the end of the list the next page is asked for.
+const AHEAD: usize = 20;
+/// How far past the list's edges comments are laid out unseen, so a scroll finds them ready.
+const OVERDRAW: Pixels = px(400.);
 /// How many rows stand in for the comments while the first page loads.
 const PLACES: usize = 6;
 /// How many lines of a comment that pops up show.
@@ -490,15 +496,20 @@ impl Render for Comments {
     }
 }
 
-/// The comments in the order the provider ranks them, each with its replies under it. It asks
-/// for the next page as the listener nears its end.
+/// The comments in the order the provider ranks them, each with its replies under it. Only
+/// the comments in sight are drawn, and the list asks for the next page as the listener nears
+/// its end.
 struct CommentList {
     scrollbar: Entity<Scrollbar>,
     playback: Entity<Playback>,
+    /// The rows: one for each comment with its replies, then the foot of the list.
+    rows: ListState,
     /// The song the list shows, so a new one starts at the top.
     track: Option<TrackId>,
-    /// Where each comment stood in the last frame, with its replies, in the order of the list.
-    rows: Rc<RefCell<Vec<Bounds<Pixels>>>>,
+    /// How many comments the rows hold, and the first of them, so a page read later is added
+    /// to the end and a comment the listener wrote to the top.
+    held: usize,
+    first: Option<String>,
     /// The comment to scroll into view on the next frame.
     revealing: Option<String>,
     /// The comment a pop brought into view, lit for a moment from when it was asked for.
@@ -520,27 +531,48 @@ impl CommentList {
     fn new(cx: &mut Context<Self>) -> Self {
         let me = cx.entity_id();
         let thread = Sonora::global(cx).comments.clone();
-        cx.observe(&thread, |this: &mut Self, thread, cx| {
-            let track = thread.read(cx).track().cloned();
-            if track != this.track {
-                this.track = track;
-                this.scrollbar
-                    .read(cx)
-                    .scroll()
-                    .set_offset(point(Pixels::ZERO, Pixels::ZERO));
-            }
+        cx.observe(&thread, |this: &mut Self, _, cx| {
+            this.sync(cx);
             cx.notify();
         })
         .detach();
-        Self {
-            scrollbar: cx.new(|_| Scrollbar::new(ScrollHandle::new()).watching(me)),
+        // the foot of the list is a row of its own, so it scrolls clear of what floats there
+        let rows = ListState::new(1, ListAlignment::Top, OVERDRAW);
+        let mut list = Self {
+            scrollbar: cx.new(|_| Scrollbar::list(rows.clone()).watching(me)),
             playback: Sonora::global(cx).playback.clone(),
-            track: thread.read(cx).track().cloned(),
-            rows: Rc::default(),
+            rows,
+            track: None,
+            held: 0,
+            first: None,
             revealing: None,
             lit: None,
             inset: Pixels::ZERO,
+        };
+        list.sync(cx);
+        list
+    }
+
+    /// Brings the rows in line with the comments read: a new song starts over at the top, a
+    /// page read later adds its rows at the end, and a comment the listener wrote adds its row
+    /// at the top.
+    fn sync(&mut self, cx: &mut Context<Self>) {
+        let thread = Sonora::global(cx).comments.read(cx);
+        let track = thread.track().cloned();
+        let comments = thread.comments();
+        let count = comments.len();
+        let first = comments.first().map(|comment| comment.id.clone());
+        let held = self.held;
+        match () {
+            _ if track != self.track || count < held => self.rows.reset(count + 1),
+            _ if count > held && first == self.first => self.rows.splice(held..held, count - held),
+            _ if count == held + 1 => self.rows.splice(0..0, 1),
+            _ if count != held || first != self.first => self.rows.reset(count + 1),
+            _ => {}
         }
+        self.track = track;
+        self.held = count;
+        self.first = first;
     }
 
     /// Lets the list scroll `inset` on past its last comment, clear of what floats at the foot.
@@ -558,8 +590,8 @@ impl CommentList {
         cx.notify();
     }
 
-    /// Glides the list so the comment asked for stands in the middle of it, or with its top in
-    /// view when it and its replies are taller than the list.
+    /// Glides the list so the comment asked for stands a third of the way down it, clear of
+    /// what floats at its foot.
     fn scroll_to_revealed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(comment) = self.revealing.take() else {
             return;
@@ -568,16 +600,16 @@ impl CommentList {
         let Some(index) = thread.comments().iter().position(|it| it.id == comment) else {
             return;
         };
-        let rows = self.rows.borrow();
-        let (Some(first), Some(row)) = (rows.first(), rows.get(index)) else {
-            return;
-        };
-        let top = row.origin.y - first.origin.y;
-        let room = self.scrollbar.read(cx).viewport() - row.size.height;
-        let goal = top - room.max(Pixels::ZERO) / 2.;
-        drop(rows);
-        self.scrollbar
-            .update(cx, |bar, _| bar.aim(-goal.max(Pixels::ZERO), window));
+        // the list knows where a row starts only by going there, so it goes and comes back
+        let from = self.rows.scroll_px_offset_for_scrollbar();
+        self.rows.scroll_to(ListOffset {
+            item_ix: index,
+            offset_in_item: Pixels::ZERO,
+        });
+        let top = -self.rows.scroll_px_offset_for_scrollbar().y;
+        self.rows.set_offset_from_scrollbar(from);
+        let goal = (top - self.scrollbar.read(cx).viewport() / 3.).max(Pixels::ZERO);
+        self.scrollbar.update(cx, |bar, _| bar.aim(-goal, window));
     }
 
     /// How strongly `comment` is lit, from 1 just after a pop brought it into view down to 0.
@@ -589,14 +621,12 @@ impl CommentList {
         1. - ease_out_cubic(dimming.as_secs_f32() / DIM.as_secs_f32())
     }
 
-    /// Asks for the next page once the listener scrolled within `AHEAD` rows of the end, or at
-    /// once while what is read fits without scrolling, which also finds out that a short
-    /// listing has nothing more.
+    /// Asks for the next page once the listener scrolled within `AHEAD` comments of the end,
+    /// which a short listing that fits without scrolling always is, so it finds out it has
+    /// nothing more.
     fn read_ahead(&self, cx: &mut Context<Self>) {
-        let theme = cx.theme();
-        let scroll = self.scrollbar.read(cx).scroll();
-        let left = scroll.max_offset().y + scroll.offset().y;
-        if left > theme.metrics.row * AHEAD {
+        let top = self.rows.logical_scroll_top().item_ix;
+        if top + AHEAD < self.held {
             return;
         }
         let thread = Sonora::global(cx).comments.clone();
@@ -605,21 +635,9 @@ impl CommentList {
         }
         cx.defer(move |cx| thread.update(cx, |thread, cx| thread.more(cx)));
     }
-}
 
-impl Render for CommentList {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.read_ahead(cx);
-        self.scroll_to_revealed(window, cx);
-        // the lit comment dims frame by frame, and is let go once it is dark
-        let now = Instant::now();
-        if let Some((_, since)) = self.lit {
-            match now.saturating_duration_since(since) < LIT + DIM {
-                true => window.request_animation_frame(),
-                false => self.lit = None,
-            }
-        }
-        let theme = *cx.theme();
+    /// What a row may offer, the same for every row of the song.
+    fn offers(cx: &App) -> Offers {
         let sonora = Sonora::global(cx);
         let thread = sonora.comments.read(cx);
         // a commenter's page opens where the provider keeps one for every account
@@ -627,59 +645,80 @@ impl Render for CommentList {
             let session = sonora.session.read(cx);
             session.capabilities_of(*shelf).account_pages != AccountPages::None
         });
-        let offers = Offers {
+        Offers {
             pages,
             likes: thread.can_like(cx),
             replies: thread.can_write(cx),
-        };
-        let me = cx.entity();
+        }
+    }
+
+    /// The row at `index`: a comment with its replies under it, or past the last comment the
+    /// foot of the list, which says more are on their way and leaves the room that keeps the
+    /// last comment clear of what floats at the panel's foot.
+    fn item(&mut self, index: usize, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let theme = *cx.theme();
+        let thread = Sonora::global(cx).comments.read(cx);
         let comments = thread.comments();
         let count = comments.len();
-        let more = thread.has_more();
-        let rows = comments
-            .iter()
-            .enumerate()
-            .map(|(index, comment)| {
-                let lit = self.lit(&comment.id, now);
-                let row = self.row(comment, None, (index, count), offers, &me, cx);
-                let row = match lit > 0. {
-                    true => div()
-                        .rounded(theme.radius)
-                        .bg(theme.secondary_hover.opacity(lit))
-                        .child(row)
-                        .into_any_element(),
-                    false => row,
-                };
-                self.threaded(row, comment, offers, &me, cx)
-            })
-            .collect::<Vec<_>>();
-        let measured = self.rows.clone();
+        let Some(comment) = comments.get(index).cloned() else {
+            let more = thread.has_more();
+            return div()
+                .flex()
+                .flex_col()
+                .when(more, |this| {
+                    this.child(
+                        div()
+                            .flex()
+                            .justify_center()
+                            .py_2()
+                            .text_size(theme.text(Text::Small))
+                            .text_color(theme.muted_foreground)
+                            .child(t!("comments-loading")),
+                    )
+                })
+                .child(div().h(theme.metrics.pad + self.inset))
+                .into_any_element();
+        };
+        let offers = Self::offers(cx);
+        let me = cx.entity();
+        let lit = self.lit(&comment.id, Instant::now());
+        let row = self.row(&comment, None, (index, count), offers, &me, cx);
+        let row = match lit > 0. {
+            true => div()
+                .rounded(theme.radius)
+                .bg(theme.secondary_hover.opacity(lit))
+                .child(row)
+                .into_any_element(),
+            false => row,
+        };
+        div()
+            .px_2()
+            .child(self.threaded(row, &comment, offers, &me, cx))
+            .into_any_element()
+    }
+}
 
-        Scroller::new("comments-scroll", &self.scrollbar)
+impl Render for CommentList {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.read_ahead(cx);
+        self.scroll_to_revealed(window, cx);
+        // the lit comment dims frame by frame, and is let go once it is dark
+        if let Some((_, since)) = self.lit {
+            match Instant::now().saturating_duration_since(since) < LIT + DIM {
+                true => window.request_animation_frame(),
+                false => self.lit = None,
+            }
+        }
+        Scroller::listing("comments-scroll", &self.scrollbar)
             .size_full()
             .bottom_inset(self.inset)
             .child(
                 div()
-                    .on_children_prepainted(move |bounds, _, _| *measured.borrow_mut() = bounds)
                     .id("comments-list")
                     .role(Role::List)
                     .aria_label(t!("comments-title"))
-                    .flex()
-                    .flex_col()
-                    .px_2()
-                    .pb_2()
-                    .children(rows)
-                    .when(more, |this| {
-                        this.child(
-                            div()
-                                .flex()
-                                .justify_center()
-                                .py_2()
-                                .text_size(theme.text(Text::Small))
-                                .text_color(theme.muted_foreground)
-                                .child(t!("comments-loading")),
-                        )
-                    }),
+                    .size_full()
+                    .child(list(self.rows.clone(), cx.processor(Self::item)).size_full()),
             )
     }
 }
@@ -1130,6 +1169,10 @@ struct Pops {
     /// The moment the listener played the song from by pressing a comment's, and when, while
     /// the seek is on its way there. The pops of that moment are up already.
     landing: Option<(Duration, Instant)>,
+    /// The comments playback passed since what is up last changed, waiting for `SETTLE` to
+    /// pass, and when it changed.
+    waiting: Vec<Comment>,
+    settled: Option<Instant>,
     _beat: gpui::Task<()>,
 }
 
@@ -1155,6 +1198,8 @@ impl Pops {
             below: Pixels::ZERO,
             zone: Pixels::ZERO,
             landing: None,
+            waiting: Vec::new(),
+            settled: None,
             _beat: beat,
         }
     }
@@ -1180,9 +1225,11 @@ impl Pops {
         moment.push(comment);
         moment.sort_by_key(|it| it.at);
         self.pops.clear();
+        self.waiting.clear();
         for comment in moment {
             self.put_up(comment, now);
         }
+        self.settled = Some(now);
         self.landing = Some((at, now));
         cx.notify();
     }
@@ -1241,6 +1288,7 @@ impl Pops {
             self.track = track;
             self.last = position;
             self.pops.clear();
+            self.waiting.clear();
             cx.notify();
             return;
         }
@@ -1277,15 +1325,40 @@ impl Pops {
                         pop.ends = pop.ends.min(now + FADE);
                     }
                     changed = !self.pops.is_empty();
+                    self.waiting.clear();
                     Vec::new()
                 }
             },
         };
         self.last = position;
 
-        changed |= !passed.is_empty();
+        // one still up only stays up longer, and the rest wait their turn
         for comment in passed {
-            self.put_up(comment, now);
+            let up = self
+                .pops
+                .iter_mut()
+                .find(|pop| pop.comment.id == comment.id && pop.ends > now + FADE);
+            match up {
+                Some(pop) => pop.ends = pop.ends.max(now + LINGER),
+                None if self.waiting.iter().all(|it| it.id != comment.id) => {
+                    self.waiting.push(comment)
+                }
+                None => {}
+            }
+        }
+        let due = self
+            .settled
+            .is_none_or(|settled| now.duration_since(settled) >= SETTLE);
+        if due && !self.waiting.is_empty() {
+            let waiting = std::mem::take(&mut self.waiting);
+            for comment in waiting[waiting.len().saturating_sub(SHOWN)..]
+                .iter()
+                .cloned()
+            {
+                self.put_up(comment, now);
+            }
+            self.settled = Some(now);
+            changed = true;
         }
 
         // what the pointer rests on stays up, and goes a moment after it leaves
