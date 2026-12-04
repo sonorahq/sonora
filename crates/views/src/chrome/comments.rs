@@ -12,9 +12,9 @@ use gpui::{
     SharedString, StyleRefinement, Window, div, linear_color_stop, linear_gradient, point, px, svg,
 };
 use i18n::t;
-use music::{Comment, TrackId};
-use router::{Destination, Link as _};
-use state::{CommentsState, Playback, Sonora};
+use music::{AccountPages, Comment, TrackId};
+use router::Link as _;
+use state::{CommentsState, Playback, Shelf, Sonora};
 use ui::{
     ActiveTheme as _, Button, Dismiss, FORM_CONTEXT, Glowing as _, Input, Perch, Scrollbar,
     Scroller, Skeleton, Submit, Text, Tipped as _, clock, eyebrow, popover_surface, snapped,
@@ -22,6 +22,7 @@ use ui::{
 };
 
 use crate::chrome::{Chrome, jam};
+use crate::shared::cells;
 
 /// How long a comment playback passed stays up.
 const LINGER: Duration = Duration::from_secs(5);
@@ -307,8 +308,8 @@ struct CommentList {
 /// What a row may offer, the same for every row of the song.
 #[derive(Clone, Copy)]
 struct Offers {
-    /// Whether a commenter's name opens their page.
-    pages: bool,
+    /// The shelf whose provider keeps a page for every commenter, which their name opens.
+    pages: Option<Shelf>,
     likes: bool,
     replies: bool,
 }
@@ -364,12 +365,9 @@ impl Render for CommentList {
         let sonora = Sonora::global(cx);
         let thread = sonora.comments.read(cx);
         // a commenter's page opens where the provider keeps one for every account
-        let pages = thread.track().is_some_and(|track| {
-            sonora
-                .session
-                .read(cx)
-                .capabilities_of(state::Shelf::of_track(track))
-                .profiles
+        let pages = thread.track().map(Shelf::of_track).filter(|shelf| {
+            let session = sonora.session.read(cx);
+            session.capabilities_of(*shelf).account_pages != AccountPages::None
         });
         let offers = Offers {
             pages,
@@ -457,13 +455,16 @@ impl CommentList {
             .font_weight(FontWeight::MEDIUM)
             .text_color(theme.foreground)
             .child(name.clone())
-            .when(offers.pages && !comment.author.id.is_empty(), |this| {
-                this.role(Role::Link)
-                    .aria_label(name.clone())
-                    .cursor_pointer()
-                    .hover(|style| style.underline())
-                    .link(Destination::User(comment.author.id.clone().into()))
-            });
+            .when_some(
+                offers.pages.filter(|_| !comment.author.id.is_empty()),
+                |this, shelf| {
+                    this.role(Role::Link)
+                        .aria_label(name.clone())
+                        .cursor_pointer()
+                        .hover(|style| style.underline())
+                        .link(cells::account(comment.author.id.clone(), shelf, cx))
+                },
+            );
         let moment = comment.at.map(|at| {
             let playback = self.playback.clone();
             let time = clock(at);

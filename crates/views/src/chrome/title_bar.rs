@@ -17,10 +17,11 @@ use ui::{
 
 use crate::chrome::SidebarRight;
 use crate::chrome::downloads::DownloadsButton;
+use crate::shared::cells;
 use i18n::t;
 use input::Refresh;
 use router::{Destination, Navigation, Screen, SettingsPage, navigate, open_settings};
-use state::{AppSettings, ProviderInfo, Session, Sonora, Source};
+use state::{AppSettings, ProviderInfo, Session, Shelf, Sonora, Source};
 
 const SYSTEM_ZOOMS: bool = cfg!(target_os = "windows");
 /// The rule between the current screen's controls and the account and sidebar segment.
@@ -361,10 +362,10 @@ impl TitleBar {
         services.extend(offline.map(|active| offline_item(&session, active)));
         // the account's own page leads the menu, on a provider that keeps one
         let own = session.read(cx).own_page().map(|id| {
-            let id = SharedString::from(id.to_owned());
+            let page = cells::account(id.to_owned(), Shelf::Streaming, cx);
             MenuItem::new("account-view", t!("account-view"))
                 .icon("icons/user.svg")
-                .on_click(move |_, _, cx| navigate(Destination::User(id.clone()), cx))
+                .on_click(move |_, _, cx| navigate(page.clone(), cx))
         });
         let own_rule = own
             .as_ref()

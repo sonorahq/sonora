@@ -1332,9 +1332,20 @@ pub struct Capabilities {
     pub comment_likes: bool,
     /// The listener can leave a comment, or reply to one, through `MusicApi::post_comment`.
     pub comment_writing: bool,
-    /// Every account has a page of its own, read through `MusicApi::user`, so the listener's
-    /// own account can be opened like anyone else's.
-    pub profiles: bool,
+    /// Where an account's page is, so the listener's own account and a commenter's open like
+    /// anyone else's.
+    pub account_pages: AccountPages,
+}
+
+/// The page an account opens on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AccountPages {
+    /// Accounts have no page of their own.
+    None,
+    /// A profile with the account's playlists, read through `MusicApi::user`.
+    Profiles,
+    /// The account's artist page, where anyone can upload and so every account is an artist.
+    Artists,
 }
 
 impl Capabilities {
@@ -1367,7 +1378,7 @@ impl Capabilities {
         comments: false,
         comment_likes: false,
         comment_writing: false,
-        profiles: false,
+        account_pages: AccountPages::None,
     };
 
     /// Nothing beyond listing and playing.
@@ -1396,7 +1407,7 @@ impl Capabilities {
         comments: false,
         comment_likes: false,
         comment_writing: false,
-        profiles: false,
+        account_pages: AccountPages::None,
     };
 }
 

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use music::{
     Album, ArtistProfile, ArtistRef, Comment, Contributor, Genre, GenreItem, Playlist, ReleaseDate,
-    ReleaseType, SavedArtist, Track, TrackId, UserDetail, UserProfile, calendar,
+    ReleaseType, SavedArtist, Track, TrackId, UserProfile, calendar,
 };
 use serde_json::Value;
 
@@ -330,18 +330,6 @@ pub(crate) fn banner(user: &Value) -> Option<String> {
     let visual = user["visuals"]["visuals"].as_array()?.first()?;
     let url = text(visual, "visual_url")?;
     Some(sized(url, BANNER).unwrap_or_else(|| url.to_owned()))
-}
-
-/// A user's own page, with the playlists they made.
-pub(crate) fn user(user: &Value, playlists: Vec<Playlist>) -> Option<UserDetail> {
-    Some(UserDetail {
-        id: id(&user["id"])?,
-        name: text(user, "username").unwrap_or_default().to_owned(),
-        avatar: avatar(user, LISTED),
-        followers: user["followers_count"].as_u64(),
-        following: user["followings_count"].as_u64(),
-        playlists,
-    })
 }
 
 /// A genre chart as a genre to browse. It keeps its urn as its id.

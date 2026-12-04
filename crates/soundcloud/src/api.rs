@@ -17,8 +17,7 @@ use music::cover::{self, CoverLimits};
 use music::{
     Album, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Comment, Contributor, CoverSize,
     Feed, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, MediaKind, MusicApi, Pages,
-    Playlist, PlaylistDetail, RadioSeed, SavedArtist, Track, TrackId, UserDetail, UserProfile,
-    order,
+    Playlist, PlaylistDetail, RadioSeed, SavedArtist, Track, TrackId, UserProfile, order,
 };
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -47,9 +46,6 @@ const TOP: usize = 10;
 
 /// How many releases an artist page opens with, before its catalogue reads the rest.
 const RELEASES: &str = "24";
-
-/// How many playlists a user page lists.
-const USER_PLAYLISTS: &str = "50";
 
 /// How many playlists a genre page lists beside the genre's chart.
 const GENRE_PLAYLISTS: &str = "20";
@@ -139,24 +135,6 @@ impl MusicApi for SoundCloudClient {
 
     async fn profile(&self) -> Result<UserProfile> {
         Ok(wire::profile(&self.get("me", &[]).await?))
-    }
-
-    async fn user(&self, user_id: &str) -> Result<UserDetail> {
-        let id = numeric(user_id)?;
-        let (profile, made) = (
-            format!("users/{id}"),
-            format!("users/{id}/playlists_without_albums"),
-        );
-        let (user, sets) = futures::try_join!(
-            self.get(&profile, &[]),
-            self.get(&made, &[("limit", USER_PLAYLISTS)]),
-        )
-        .context("cannot load the user")?;
-        let playlists = wire::rows(&sets)
-            .iter()
-            .filter_map(|set| wire::playlist(set, self.user()))
-            .collect();
-        wire::user(&user, playlists).context("soundcloud answered without the user")
     }
 
     async fn comments(&self, track: &Track) -> Result<Pages<Comment>> {

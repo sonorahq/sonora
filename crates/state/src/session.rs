@@ -9,9 +9,9 @@ use gpui::{Context, Entity, EventEmitter, Task};
 use i18n::t;
 use music::link::Linked;
 use music::{
-    Capabilities, Catalog, Libraries, Library, MusicApi, MusicProvider, PlaybackFactory,
-    PromptSink, ProviderSession, ScanDepth, ScanReport, Shape, SignIn, SignInFailure,
-    SignInProblem, SignInPrompt, Track, TrackId, UserProfile,
+    AccountPages, Capabilities, Catalog, Libraries, Library, MusicApi, MusicProvider,
+    PlaybackFactory, PromptSink, ProviderSession, ScanDepth, ScanReport, Shape, SignIn,
+    SignInFailure, SignInProblem, SignInPrompt, Track, TrackId, UserProfile,
 };
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::AbortHandle;
@@ -734,7 +734,8 @@ impl Session {
         let SessionState::SignedIn(profile) = &self.state else {
             return None;
         };
-        let shown = !self.local_only && !self.guest() && self.capabilities().profiles;
+        let kept = self.capabilities().account_pages != AccountPages::None;
+        let shown = !self.local_only && !self.guest() && kept;
         (shown && !profile.id.is_empty()).then_some(profile.id.as_str())
     }
 

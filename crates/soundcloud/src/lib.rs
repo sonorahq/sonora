@@ -18,8 +18,8 @@ use std::sync::Arc;
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use music::{
-    Arrival, Capabilities, InputSource, MusicProvider, PromptSink, ProviderSession, RadioSeed,
-    Shape, SignIn, SignInPrompt, WebSignIn,
+    AccountPages, Arrival, Capabilities, InputSource, MusicProvider, PromptSink, ProviderSession,
+    RadioSeed, Shape, SignIn, SignInPrompt, WebSignIn,
 };
 
 pub use auth::CLIENT_ID_ENV;
@@ -97,7 +97,8 @@ fn session(client: SoundCloudClient, profile: music::UserProfile) -> ProviderSes
             comments: true,
             comment_likes: true,
             comment_writing: true,
-            profiles: true,
+            // anyone can upload, so every account's page is an artist page
+            account_pages: AccountPages::Artists,
             qualities: playback::QUALITIES,
             ..Capabilities::NONE
         },
