@@ -54,7 +54,7 @@ pub struct Identity {
     /// The ids of every artist the recording credits, in the order it credits them.
     pub credited: Vec<String>,
     pub isrc: Option<String>,
-    /// The recording's track on `release`, when MusicBrainz lists it there.
+    /// The recording's track on `release`, when MusicBrainz lists it there exactly once.
     pub track: Option<String>,
     /// The works the recording performs, such as the song a cover is a take of.
     pub works: Vec<String>,
@@ -396,11 +396,7 @@ async fn identity(recording: &Recording, play: &Play) -> Identity {
                 .iter()
                 .find(|appearance| appearance.id == release.id)
                 .and_then(|appearance| {
-                    appearance
-                        .media
-                        .iter()
-                        .flat_map(|medium| &medium.tracks)
-                        .next()
+                    only(appearance.media.iter().flat_map(|medium| &medium.tracks))
                 })
                 .map(|track| track.id.clone())
         }),
@@ -511,6 +507,13 @@ fn fold(text: &str) -> String {
         .collect::<Vec<_>>()
         .join(" ")
         .to_lowercase()
+}
+
+/// The one item `items` holds, or `None` when it holds none or several. A recording can appear
+/// twice on one release, and which of its tracks a play was is then unknown.
+fn only<T>(mut items: impl Iterator<Item = T>) -> Option<T> {
+    let first = items.next()?;
+    items.next().is_none().then_some(first)
 }
 
 /// `text` made safe inside a quoted Lucene term, which MusicBrainz searches are.
