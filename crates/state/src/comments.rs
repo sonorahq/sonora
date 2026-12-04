@@ -244,9 +244,17 @@ impl Comments {
         self.capabilities(cx).comment_likes
     }
 
-    /// Whether the listener can write comments on the song playing.
+    /// Whether the listener can write comments on the song playing: where the provider lets
+    /// them, unless whoever uploaded it turned its comments off.
     pub fn can_write(&self, cx: &App) -> bool {
-        self.capabilities(cx).comment_writing
+        self.capabilities(cx).comment_writing && !self.closed()
+    }
+
+    /// Whether whoever uploaded the song turned its comments off.
+    pub fn closed(&self) -> bool {
+        self.engagement
+            .as_ref()
+            .is_some_and(|(engagement, _)| engagement.closed)
     }
 
     /// Whether a comment the listener wrote is on its way.

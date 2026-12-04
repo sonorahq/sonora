@@ -97,6 +97,7 @@ comments-nothing = Play something to read what listeners say about it
 comments-unsupported = This song's service keeps no comments
 comments-failed = Could not load the comments
 comments-empty = Nobody has commented on this song yet
+comments-closed = Comments are turned off for this song
 comments-loading = Loading more comments…
 comments-row = { $name }: { $text }
 comments-row-at = { $name } at { $time }: { $text }
