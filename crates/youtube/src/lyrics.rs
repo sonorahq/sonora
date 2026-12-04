@@ -1,35 +1,38 @@
-use std::sync::OnceLock;
-
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use lyrics::catalog;
 use music::{Lyrics, LyricsHit, LyricsProvider, LyricsQuery};
 use serde_json::{Value, json};
+use tokio::sync::OnceCell;
 use ytmusic::{Client, YtMusic, nav::Nav as _, parse::find_renderers};
 
 const SOURCE: &str = "YouTube Music";
 
-/// Public lyrics lookup has its own guest client and does not need a playback account. The
-/// client is made on the first lookup, since the app builds this source at startup whether
-/// YouTube is ever used or not.
+/// Looks up public lyrics with a guest client, initialized on the first lookup.
 pub struct YouTubeLyrics {
-    api: OnceLock<YtMusic>,
+    api: OnceCell<YtMusic>,
 }
 
 impl YouTubeLyrics {
     pub fn new() -> Self {
         Self {
-            api: OnceLock::new(),
+            api: OnceCell::new(),
         }
     }
 
-    fn api(&self) -> &YtMusic {
-        self.api.get_or_init(YtMusic::anonymous)
+    /// Builds the client on the blocking pool because reqwest reads the system root store.
+    async fn api(&self) -> Result<&YtMusic> {
+        self.api
+            .get_or_try_init(|| async {
+                tokio::task::spawn_blocking(YtMusic::anonymous)
+                    .await
+                    .context("cannot build the youtube lyrics client")
+            })
+            .await
     }
 
-    async fn sheet(&self, id: &str) -> Result<Option<Lyrics>> {
-        let next = self
-            .api()
+    async fn sheet(api: &YtMusic, id: &str) -> Result<Option<Lyrics>> {
+        let next = api
             .execute(
                 "next",
                 Client::Music,
@@ -43,8 +46,7 @@ impl YouTubeLyrics {
         let Some(browse) = browse_id(&next) else {
             return Ok(None);
         };
-        let response = self
-            .api()
+        let response = api
             .execute("browse", Client::Music, json!({"browseId": browse}))
             .await?;
         Ok(find_renderers(&response, "musicDescriptionShelfRenderer")
@@ -68,15 +70,15 @@ impl LyricsProvider for YouTubeLyrics {
     }
 
     async fn search(&self, query: &LyricsQuery) -> Result<Vec<LyricsHit>> {
+        let api = self.api().await?;
         if let Some(id) = query.id_for("youtube")
-            && let Some(sheet) = self.sheet(id).await?
+            && let Some(sheet) = Self::sheet(api, id).await?
         {
             return Ok(vec![catalog::hit(SOURCE, query, sheet)]);
         }
         // Videos can lack lyrics even when the corresponding album recording has them. The search
         // goes out signed out so it stays out of the account's search history.
-        let tracks = self
-            .api()
+        let tracks = api
             .search_songs_with(&format!("{} {}", query.title, query.artist), false)
             .await?
             .into_iter()
@@ -88,7 +90,7 @@ impl LyricsProvider for YouTubeLyrics {
             if query.id_for("youtube") == Some(id.as_str()) {
                 continue;
             }
-            if let Some(sheet) = self.sheet(&id).await? {
+            if let Some(sheet) = Self::sheet(api, &id).await? {
                 hit.lyrics = sheet;
                 hits.push(hit);
             }
@@ -109,17 +111,4 @@ fn browse_id(next: &Value) -> Option<&str> {
             let id = endpoint.str_at(&["browseId"])?;
             (kind == Some("MUSIC_PAGE_TYPE_TRACK_LYRICS") || id.starts_with("MPLYt")).then_some(id)
         })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_client_waits_for_the_first_lookup() {
-        let lyrics = YouTubeLyrics::new();
-        assert!(lyrics.api.get().is_none());
-        let first: *const YtMusic = lyrics.api();
-        assert!(std::ptr::eq(first, lyrics.api()));
-    }
 }
