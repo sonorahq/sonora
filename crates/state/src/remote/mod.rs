@@ -104,6 +104,8 @@ pub struct Remote {
     at: Duration,
     /// When `at` was published, so the next position can be checked against steady playback.
     stamp: Instant,
+    /// Set when a playing seek has landed, so the next publish hands the position over as a seek.
+    landed: bool,
     volume: Option<f32>,
     shuffle: Option<bool>,
     repeat: Option<Repeat>,
@@ -135,7 +137,7 @@ impl Remote {
         // the target, so the position is handed over again once the seek lands.
         cx.subscribe(&playback, |this, _, event, cx| {
             if let PlaybackEvent::Seeked = event {
-                this.reported = None;
+                this.landed = true;
                 this.publish(cx);
             }
         })
@@ -160,6 +162,7 @@ impl Remote {
             reported: None,
             at: Duration::ZERO,
             stamp: Instant::now(),
+            landed: false,
             volume: None,
             shuffle: None,
             repeat: None,
@@ -193,6 +196,7 @@ impl Remote {
     }
 
     fn publish(&mut self, cx: &mut Context<Self>) {
+        let landed = std::mem::take(&mut self.landed);
         let playback = self.playback.read(cx);
         // Desktop media widgets follow the same device the player bar shows. In particular,
         // Spotify Connect playback can be active on a phone while the local engine is idle.
@@ -258,14 +262,18 @@ impl Remote {
             self.describe(track, art.as_deref(), cx);
         }
 
-        if !moved && self.reported.as_ref() == Some(&state) && self.at.as_secs() == at.as_secs() {
-            return;
-        }
         let expected = match self.reported {
             Some(PlaybackState::Playing) => self.at.saturating_add(self.stamp.elapsed()),
             _ => self.at,
         };
-        let jumped = !moved && at.abs_diff(expected) > SEEK_SLACK;
+        let jumped = !moved && (landed || at.abs_diff(expected) > SEEK_SLACK);
+        if !moved
+            && !jumped
+            && self.reported.as_ref() == Some(&state)
+            && self.at.as_secs() == at.as_secs()
+        {
+            return;
+        }
         let steady = !moved && !jumped && self.reported.as_ref() == Some(&state);
         self.reported = Some(state.clone());
 
