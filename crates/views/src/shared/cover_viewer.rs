@@ -503,10 +503,9 @@ impl Render for CoverViewer {
                 .follow(f32::from(open.pan.y), Springs::RESIZE, PAN_REST, window, cx)),
         );
         let side = stage.fit * drawn;
-        // The sharper copies decode for the zoom the spring heads to, rounded up to the next
-        // doubling, and stretch to the side it draws on the way. Decoding at the drawn side
-        // would start a new decode of up to `MAX_ZOOM` times the fit at every step it crosses.
-        let sample = stage.fit * sampled_zoom(zoom);
+        // Keep the larger decode while the spring zooms out. Round up to the next doubling
+        // so the cache can reuse it across frames.
+        let sample = stage.fit * sampled_zoom(drawn.max(zoom));
         let origin = stage.center + pan - point(side / 2., side / 2.);
         let page = match open.round {
             true => theme.metrics.cover / 2.,
