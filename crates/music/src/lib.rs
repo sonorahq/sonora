@@ -14,6 +14,7 @@ mod models;
 pub mod order;
 pub mod potoken;
 pub mod progress;
+pub mod recent;
 mod redact;
 pub mod smart;
 pub mod stations;
