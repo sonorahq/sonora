@@ -200,10 +200,9 @@ impl Spares {
     }
 }
 
-/// One packet in the output queue. It ends as soon as the cue moves on a generation, and counts
-/// itself out of `live` as it ends or drops, whichever comes first, so `live` is the number still
-/// to play. The last one out clears the published format, so the chain idles until the next one
-/// starts. Its buffer goes back to the spares when it drops.
+/// One packet in the output queue, which ends once the cue moves on a generation and counts
+/// itself out of `live` as it ends or drops. The last one out clears the published format, and
+/// its buffer goes back to the spares when it drops.
 struct Chunk {
     samples: Vec<f32>,
     /// The next sample to hand out.
@@ -340,10 +339,9 @@ pub struct Paced {
     changed: UnboundedSender<()>,
 }
 
-/// What one player is fed, everything at the device's rate already, so a pause or a clear acts
-/// on it at once. A packet at the device's rate goes in as it is, its buffer and all. Any other
-/// goes through the resampler, where a change of rate or channels starts a new span, which keeps
-/// the order of what is written without a flush.
+/// What one player is fed, all at the device's rate already, so a pause or a clear acts on it at
+/// once. A packet at another rate goes through the resampler, and one at the device's rate goes in
+/// as it is.
 struct Queue {
     player: Arc<rodio::Player>,
     /// Where every chunk appended to `player` publishes its format.

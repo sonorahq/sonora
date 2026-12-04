@@ -67,20 +67,16 @@ const BUFFERS: [u32; 6] = [128, 256, 512, 1024, 2048, 4096];
 /// The rate `BUFFER_FRAMES` and `BUFFERS` are counted at.
 const BUFFER_BASE_RATE: u32 = 48_000;
 
-/// How often an open stream checks that its device is still the one `resolve_device` names and
-/// still runs at the stream's rate, reads its sink again, and pauses once nothing plays on it,
-/// while it runs. It is also the shortest gap between two looks, however often something wakes
-/// the watch, so a run of events from the system costs no more than a running stream does.
+/// How often to check a running stream or one without device events. This also limits how
+/// often a burst of events can trigger checks.
 const DEVICE_POLL: Duration = Duration::from_millis(500);
 
-/// How often a resting stream, one that nothing plays on and that has paused, is looked at. Each
-/// look asks the system about its devices, so it is rare: an output starting to play, a device
-/// being chosen and every announced change wake the watch at once, so what changes while nothing
-/// plays is caught by then at the latest.
+/// How often a paused stream is checked. Starting to play checks it first, and announced changes
+/// wake the watch at once.
 const IDLE_POLL: Duration = Duration::from_secs(5);
 
-/// How often a resting stream is looked at while the sound server's own events wake the watch for
-/// every change of its sinks, cards and default, which leaves only a safety net to the clock.
+/// How often a paused stream is checked while the sound server's events wake the watch for every
+/// change of its sinks, cards and default.
 #[cfg(target_os = "linux")]
 const HEARD_POLL: Duration = Duration::from_secs(60);
 
@@ -732,7 +728,7 @@ impl Device {
     }
 
     /// How long the watch waits for its next look: `DEVICE_POLL` while the stream runs, and far
-    /// longer once it rests.
+    /// longer once it has paused.
     fn poll(&self) -> Duration {
         let activity = self.activity();
         if activity.playing > 0 || activity.resting.is_some() {
@@ -1002,10 +998,8 @@ impl Output {
         }
     }
 
-    /// Rests like `pause`, but leaves the sink running, for a queue whose every chunk has been
-    /// retired and so cannot sound. Those run out at once and the chain idles until the next
-    /// chunk, where a paused sink would hold them and keep its chain filtering its silence for
-    /// as long as another output plays.
+    /// Rests the output while letting the sink drain retired chunks. Once the queue empties,
+    /// the chain skips the silence it supplies to the mixer.
     pub fn stop(&self) {
         self.sink.play();
         if self.playing.swap(false, Ordering::Relaxed) {
@@ -1899,13 +1893,8 @@ fn open_stream(
     Ok((stream, frames))
 }
 
-/// Looks at `device` for as long as it is open, and retires it once it is outdated, so its
-/// outputs reopen and a settings page reads the new stream. A sink whose port or rate moved is
-/// announced the same way, and a stream nothing plays on is paused once it has played out.
-///
-/// It looks every `DEVICE_POLL` while the stream runs and rarely once it rests, and anything that
-/// may outdate the stream wakes it sooner: an output starting to play, an announced change, a
-/// stream error, or on Linux the sound server's own events.
+/// Checks the device until its stream closes or needs to reopen, reports sink changes, and pauses
+/// a drained stream. The wait follows `Device::poll` and ends early when a change nudges it.
 fn spawn_watcher(device: Weak<Device>) {
     let spawned = thread::Builder::new()
         .name("output-watch".to_owned())

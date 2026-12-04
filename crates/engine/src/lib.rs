@@ -1045,10 +1045,8 @@ fn watch<F: Fetch>(
     abort_on_drop(task.abort_handle())
 }
 
-/// Moves the download watch onto `current` after a gapless join, when its fetch is still held
-/// in `ahead`, and takes it out of `ahead`: the audio thread holds it while the track plays, and
-/// kept there it would outlive the track until something else is fetched ahead. A track that is
-/// not there goes unwatched, and the state falls back to preloading near the end.
+/// After a gapless join, takes the current track's fetch from `ahead` and starts its download
+/// watch. If the matching fetch is absent, the state falls back to preloading near the end.
 fn watch_ahead<F: Fetch>(
     fetch: &Arc<F>,
     current: &Option<TrackId>,

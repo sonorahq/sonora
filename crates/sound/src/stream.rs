@@ -94,10 +94,8 @@ pub trait Body: Send + 'static {
         CEILING
     }
 
-    /// For a stream that never ends, how many of its latest bytes are kept. The spool is then a
-    /// ring of that size with no ceiling: older bytes are let go as new ones arrive, and a
-    /// reader that falls that far behind goes on from the oldest byte still kept. `None`, the
-    /// default, keeps the whole track, up to its ceiling.
+    /// How many recent bytes to keep in a ring, or `None` to spool the whole track up to its
+    /// ceiling. A reader that falls behind the ring resumes at the oldest byte still held.
     fn window(&self) -> Option<usize> {
         None
     }
@@ -167,11 +165,8 @@ impl Spool {
         Self::held(total, CEILING, None)
     }
 
-    /// A spool in memory, with room reserved for `total` bytes when that is known and for the
-    /// preroll when it is not. A body of unknown length then starts out big enough to be mapped
-    /// on its own, rather than growing through a run of heap blocks that each leave a hole. The
-    /// reservation never passes the default ceiling, whatever `ceiling` the track may grow to,
-    /// nor the ring a stream that never ends keeps.
+    /// A spool in memory that reserves the known body length or enough for preroll. The initial
+    /// reservation respects the default ceiling and the ring size.
     fn held(total: Option<u64>, ceiling: usize, ring: Option<usize>) -> Self {
         let room = total.map_or(PREROLL, |total| usize::try_from(total).unwrap_or(CEILING));
         let room = ring.map_or(room, |ring| room.min(ring));
@@ -245,8 +240,8 @@ impl Spool {
         self.put(at, bytes)
     }
 
-    /// Adds `bytes` to the end. A disk that stops taking them moves the spool into memory
-    /// rather than breaking the track. A ring keeps only the last of what does not fit.
+    /// Appends bytes, overwriting the oldest bytes in a full ring. If a file write fails, moves
+    /// the spool into memory and retries the write.
     pub fn append(&mut self, bytes: &[u8]) -> io::Result<()> {
         let skip = self.ring.map_or(0, |ring| bytes.len().saturating_sub(ring));
         let (at, bytes) = (self.len + skip, &bytes[skip..]);

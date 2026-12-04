@@ -132,13 +132,8 @@ pub(crate) fn place(shape: &Shape, rate: f64) -> Placed {
     }
 }
 
-/// One Simper state variable filter's coefficients: `g` and `k` set the resonance, `m0..m2` mix
-/// the input, band pass and low pass into the output. The mix `(1, 0, 0)` is an exact identity
-/// for any `g` and `k`, which is what a transition passes through.
-///
-/// `a1..a3` follow from `g` and `k` alone and are worked out once, when those are set, rather
-/// than on every sample of every channel. Build one with `new`, or from another with `..` so the
-/// three come along with the `g` and `k` they belong to.
+/// Coefficients for a Simper state variable filter. Use `new` when changing `g` or `k` so
+/// the derived coefficients match, or reuse them when changing only the mix.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Coefficients {
     pub g: f64,

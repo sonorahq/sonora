@@ -108,10 +108,8 @@ pub(super) fn hearing() -> bool {
     HEARING.load(Ordering::Acquire)
 }
 
-/// Has a thread of its own hear the server announce every change of its sinks, cards and default,
-/// and call `heard` for each, unless one already does. It waits on the socket in between, so it
-/// costs nothing while nothing changes. A connection that is lost is made again on a later call,
-/// at most every `HEAR_RETRY` while the server does not answer.
+/// Starts a thread to call `heard` for sink, card and default-device events if one is needed.
+/// After a failed connection attempt, later calls retry at most every `HEAR_RETRY`.
 pub(super) fn hear_changes(heard: fn()) {
     if LISTENING.load(Ordering::Acquire) {
         return;

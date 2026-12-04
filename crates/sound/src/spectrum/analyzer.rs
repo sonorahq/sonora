@@ -43,8 +43,8 @@ pub struct Analyzer(Arc<Shared>);
 
 #[derive(Default)]
 struct Shared {
-    /// How many watches are held. Nothing is sent or analysed while there are none. It moves
-    /// under the `lanes` lock, so the last watch letting the analyses go never races a new one.
+    /// How many watches are held, which changes only under the `lanes` lock. Nothing is sent or
+    /// analysed while there are none.
     watchers: AtomicUsize,
     /// Bumped by every watch, after it has dropped what the lanes held, so each probe sends its
     /// format again.

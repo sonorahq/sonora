@@ -33,13 +33,8 @@ impl Volume {
     }
 }
 
-/// The loudest sample any output sent its device since the meter was last read, after the
-/// volume and before the clamp an integer device gets, so an over shows however the device
-/// takes it. Every output shares one.
-///
-/// The outputs only feed it while it is read: each read keeps them at it for `METER_HOLD` of
-/// audio, so a meter nobody reads costs the audio thread a look per frame and nothing per
-/// sample. The first read after a pause in reading has only the first `METER_HOLD` of it.
+/// The shared peak level after volume and before clamping. Each read enables recording for
+/// `METER_HOLD` of audio.
 #[derive(Clone, Debug, Default)]
 pub struct Meter(Arc<MeterState>);
 
@@ -65,8 +60,8 @@ impl Meter {
         self.0.reads.load(Ordering::Relaxed)
     }
 
-    /// Keeps `sample` if it is the loudest yet. A finite non-negative `f32` orders like its
-    /// bits, so the maximum is kept on the bits; NaN would sort above infinity and is left out.
+    /// Keeps the largest finite amplitude. Non-negative floats and their bit patterns sort
+    /// in the same order.
     fn record(&self, sample: f32) {
         let bits = sample.abs().to_bits();
         // A plain load first, since a new loudest sample is rare once the meter has warmed up.
@@ -76,10 +71,8 @@ impl Meter {
     }
 }
 
-/// The rate and channel count of what one player is playing, published by each chunk as it
-/// yields its first sample. The queue's own answer depends on how the previous chunk ended, so
-/// the chain follows this instead. Zero means nothing is queued: no chunk has played yet, or
-/// the last one queued has played out or been retired, and the player sends only silence.
+/// The rate and channel count each chunk publishes as it yields its first sample. Zero tells the
+/// chain to pass through queue silence without processing it.
 #[derive(Clone, Default)]
 pub(crate) struct PublishedFormat(Arc<AtomicU64>);
 
@@ -89,9 +82,8 @@ impl PublishedFormat {
         self.0.store(word, Ordering::Relaxed);
     }
 
-    /// Says nothing is queued, from the audio thread, as the last chunk ends. The chain passes
-    /// the player's silence through untouched until the next chunk publishes its format, which
-    /// starts the chain afresh.
+    /// Marks the queue empty on the audio thread. The chain passes silence through until
+    /// another chunk publishes its format.
     pub(crate) fn clear(&self) {
         self.0.store(0, Ordering::Relaxed);
     }
