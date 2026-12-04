@@ -195,6 +195,12 @@ impl MusicApi for SoundCloudClient {
         Ok(wire::engagement(&track, reposted))
     }
 
+    async fn reposted_tracks(&self) -> Result<Vec<String>> {
+        self.reposted_ids()
+            .await
+            .context("cannot load the reposted tracks")
+    }
+
     async fn set_reposted(&self, track_id: &str, reposted: bool) -> Result<()> {
         let method = match reposted {
             true => Method::PUT,
@@ -946,15 +952,17 @@ impl SoundCloudClient {
         Ok(())
     }
 
-    /// Whether the listener reposted the track `id`, from the ids of every track they reposted,
-    /// read the way the web player reads them.
+    /// Whether the listener reposted the track `id`.
     async fn reposted(&self, id: &str) -> Result<bool> {
-        let ids = self
-            .all("me/track_reposts/ids", &[("limit", REPOST_IDS)], |page| {
-                wire::rows(page).iter().filter_map(wire::id).collect()
-            })
-            .await?;
-        Ok(ids.iter().any(|held| held == id))
+        Ok(self.reposted_ids().await?.iter().any(|held| held == id))
+    }
+
+    /// The ids of every track the listener reposted, read the way the web player reads them.
+    async fn reposted_ids(&self) -> Result<Vec<String>> {
+        self.all("me/track_reposts/ids", &[("limit", REPOST_IDS)], |page| {
+            wire::rows(page).iter().filter_map(wire::id).collect()
+        })
+        .await
     }
 
     /// Likes or unlikes on the listener's behalf. `kind` is the listing the like goes into:

@@ -64,6 +64,9 @@ toast-queue-removed-tracks = { $count ->
 }
 toast-sleep-ended = Sleep timer ended
 toast-radio-failed = Could not start radio for { $name }
+toast-reposted = Reposted to your followers
+toast-repost-removed = Repost removed
+toast-repost-failed = Could not change the repost
 toast-similar-failed = Could not find tracks similar to { $name }
 toast-open-failed = Could not open { $name }
 toast-open-unsupported = { $name } is not an audio file Sonora can play

@@ -10,7 +10,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - Sign in to SoundCloud to play your likes, playlists, albums and followed artists, search the catalog, and like, follow and edit playlists from Sonora.
-- Read what listeners say about a SoundCloud or YouTube Music song in the Comments panel, opened from the player bar, with their likes and replies and the ones the artist liked, while comments left at a moment of the song pop up as it plays. On SoundCloud you can like comments, reply to them and write your own, see how many comments, likes and reposts the song has, and repost it. Pressing a comment that popped up finds it in the list.
+- Read what listeners say about a SoundCloud or YouTube Music song in the Comments panel, opened from the player bar, with their likes and replies and the ones the artist liked, while comments left at a moment of the song pop up as it plays. On SoundCloud you can like comments, reply to them and write your own, see how many comments, likes and reposts the song has, and repost it from there or from any SoundCloud song's menu. Pressing a comment that popped up finds it in the list.
 - View account at the top of the account menu opens your own Spotify or SoundCloud profile.
 - See new releases from artists you follow on Spotify and Apple Music, with release type filters and six months of history at a time.
 - On Navidrome, Copy link on a song, album, artist or playlist copies a public share link, the same one each time until it expires, unless the server has sharing turned off.

@@ -131,9 +131,16 @@ impl Comments {
         })
     }
 
-    /// How many listeners reposted the song.
-    pub fn reposts(&self) -> Option<u64> {
-        self.engagement.as_ref()?.0.reposts
+    /// How many listeners reposted the song, the listener's own repost taken in as it stands
+    /// now.
+    pub fn reposts(&self, cx: &App) -> Option<u64> {
+        let (engagement, _) = self.engagement.as_ref()?;
+        let reposts = engagement.reposts?;
+        Some(match (engagement.reposted, self.reposted(cx)) {
+            (false, true) => reposts + 1,
+            (true, false) => reposts.saturating_sub(1),
+            _ => reposts,
+        })
     }
 
     /// How many comments the song has, replies included.
@@ -142,10 +149,10 @@ impl Comments {
     }
 
     /// Whether the listener reposted the song.
-    pub fn reposted(&self) -> bool {
-        self.engagement
+    pub fn reposted(&self, cx: &App) -> bool {
+        self.track
             .as_ref()
-            .is_some_and(|(engagement, _)| engagement.reposted)
+            .is_some_and(|track| Sonora::global(cx).reposts.read(cx).reposted(track))
     }
 
     /// Whether the listener can repost the song playing.
@@ -153,40 +160,13 @@ impl Comments {
         self.capabilities(cx).reposts
     }
 
-    /// Reposts the song to the listener's followers, or takes the repost back, at once on screen
-    /// and then with the provider, which puts it back as it was when it refuses.
+    /// Reposts the song to the listener's followers, or takes the repost back.
     pub fn repost(&mut self, cx: &mut Context<Self>) {
-        let Some((track, client)) = self.target(cx) else {
+        let Some(track) = self.track.clone() else {
             return;
         };
-        let Some((engagement, _)) = self.engagement.as_mut() else {
-            return;
-        };
-        let reposted = !engagement.reposted;
-        flip(engagement, reposted);
-        cx.notify();
-        let write = self
-            .io
-            .spawn(async move { client.set_reposted(&track, reposted).await });
-        let held = self.track.clone();
-        self.writes.retain(|task| !task.is_ready());
-        self.writes.push(cx.spawn(async move |this, cx| {
-            let done = join(write).await;
-            this.update(cx, |this, cx| {
-                let Err(error) = done else {
-                    return;
-                };
-                log::warn!("comments: cannot change a repost: {error:#}");
-                if this.track != held {
-                    return;
-                }
-                if let Some((engagement, _)) = this.engagement.as_mut() {
-                    flip(engagement, !reposted);
-                }
-                cx.notify();
-            })
-            .ok();
-        }));
+        let reposts = Sonora::global(cx).reposts.clone();
+        reposts.update(cx, |reposts, cx| reposts.toggle(&track, cx));
     }
 
     pub fn state(&self) -> &CommentsState {
@@ -588,7 +568,13 @@ impl Comments {
                 }
                 match counted {
                     Ok(engagement) => {
-                        let liked = Sonora::global(cx).library.read(cx).saved(&held);
+                        let sonora = Sonora::global(cx);
+                        let liked = sonora.library.read(cx).saved(&held);
+                        // the provider's word on this song holds before every repost is read
+                        let reposts = sonora.reposts.clone();
+                        reposts.update(cx, |reposts, cx| {
+                            reposts.note(&held, engagement.reposted, cx);
+                        });
                         this.engagement = Some((engagement, liked));
                     }
                     Err(error) => {
@@ -747,13 +733,4 @@ impl Comments {
         self.pinned = None;
         self.pinning = None;
     }
-}
-
-/// Marks `engagement` as reposted by the listener or not, counting them in or out.
-fn flip(engagement: &mut Engagement, reposted: bool) {
-    engagement.reposted = reposted;
-    engagement.reposts = engagement.reposts.map(|count| match reposted {
-        true => count + 1,
-        false => count.saturating_sub(1),
-    });
 }

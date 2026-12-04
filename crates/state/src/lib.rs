@@ -32,6 +32,7 @@ mod queue;
 mod radio_stations;
 mod releases;
 mod remote;
+mod reposts;
 mod requirements;
 mod scan;
 mod scrobble;
@@ -94,6 +95,7 @@ pub use releases::{
     NewRelease, ReleaseDay, ReleaseKind, Releases, ReleasesState, days as release_days,
 };
 pub use remote::{Remote, attach as attach_remote};
+pub use reposts::Reposts;
 pub use requirements::{Requirement, Requirements};
 pub use scan::Scan;
 pub use scrobble::{ScrobbleRow, ScrobbleState, Scrobbling};
@@ -308,6 +310,8 @@ pub struct Sonora {
     pub radio_stations: Entity<RadioStations>,
     /// The new releases of the followed artists.
     pub releases: Entity<Releases>,
+    /// The tracks the listener reposted to their followers.
+    pub reposts: Entity<Reposts>,
     pub requirements: Entity<Requirements>,
     pub scan: Entity<Scan>,
     pub scrobbling: Entity<Scrobbling>,
@@ -435,6 +439,7 @@ pub fn init(
     });
     let cover = cx.new(|cx| Cover::new(session.clone(), playback.clone(), io.clone(), cx));
     let comments = cx.new(|cx| Comments::new(playback.clone(), session.clone(), io.clone(), cx));
+    let reposts = cx.new(|cx| Reposts::new(session.clone(), io.clone(), cx));
     let drm = cx.new(|cx| Drm::new(session.clone(), io.clone(), cx));
     let soloist = cx.new(|cx| Soloist::new(session.clone(), io.clone(), cx));
     let updates = cx.new(|cx| Updates::new(settings.clone(), io.clone(), cx));
@@ -504,6 +509,7 @@ pub fn init(
         session,
         control,
         comments,
+        reposts,
         cover,
         devices,
         downloads,
