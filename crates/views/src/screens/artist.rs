@@ -54,9 +54,9 @@ const BANNER_BOX: f32 = 2.7;
 /// The room above the hero when only a blurred portrait stands in for the banner. The wash has
 /// no proportions to keep, so it stays this tall at any width.
 const BANNER_RISE_WASH: f32 = 0.6;
-/// The aspect the banner picture is drawn at. Spotify's banners are this wide, and the box is
-/// a little wider still, so the picture loses a strip at its top and bottom but never its sides.
-const BANNER_ASPECT: f32 = 2.33;
+/// How much of a banner wider than the box fades into the wash of its colours at its foot, as a
+/// share of its height, so its bottom edge never shows.
+const BANNER_FOOT: f32 = 0.3;
 /// How much of what the banner box cannot show is cut off above rather than below. Banners keep
 /// their subject a little above the middle.
 const BANNER_ANCHOR: f32 = 0.35;
@@ -451,12 +451,24 @@ impl ArtistView {
         hero: Pixels,
         cx: &App,
     ) -> Option<AnyElement> {
-        let artist = self.detail.read(cx).artist()?;
+        let detail = self.detail.read(cx);
+        let artist = detail.artist()?;
         let (url, wash) = match &artist.banner {
             Some(banner) => (banner.clone(), None),
             None if effects() => (artist.cover_large.clone()?, Some(BANNER_WASH)),
             None => return None,
         };
+        // Spotify's banners are a little narrower than the box, so they lose a strip at their top
+        // and bottom but never their sides. A provider's wider ones keep their whole width.
+        let shape = match (wash, detail.id()) {
+            (None, Some(id)) => {
+                let session = Sonora::global(cx).session.read(cx);
+                session.capabilities_of(Shelf::of(id)).banner_shape
+            }
+            _ => music::BANNER_SHAPE,
+        };
+        let aspect = shape.0 as f32 / shape.1.max(1) as f32;
+        let whole = aspect > BANNER_BOX;
         // The box stretches to the page's edges at once, while the width measured here arrives a
         // frame later, so a window being resized would show the box's edge past the picture.
         // Everything is drawn a little wider than the box, centred in it, and the box clips the
@@ -478,17 +490,29 @@ impl ArtistView {
         // Every copy reaches past the box by twice the widest blur, so no blur pulls in the
         // transparent edge, and they all share one geometry so they line up.
         let bleed = wash.unwrap_or(BANNER_BLURS[BANNER_BLURS.len() - 1].1) * 2.;
-        let natural = width / BANNER_ASPECT;
+        let natural = width / aspect;
         let tall = match wash {
             Some(_) => natural,
             None => natural.min(height * BANNER_OVERFLOW),
-        }
-        .max(height);
-        let across = (tall * BANNER_ASPECT).min(width);
+        };
+        // a banner wider than the box would have to lose its sides to cover it, so it keeps its
+        // shape and ends in the wash below it instead
+        let tall = match whole {
+            true => tall,
+            false => tall.max(height),
+        };
+        let across = (tall * aspect).min(width);
         // The fade grows from nothing with the room either side, so a page whose width sits near
         // the point where the picture stops filling it does not flick the fade on and off.
         let side = bleed + ((width - across) / 2.).min(across * BANNER_SIDE_FADE);
-        let lifted = (tall - height) * BANNER_ANCHOR;
+        let lifted = (tall - height).max(Pixels::ZERO) * BANNER_ANCHOR;
+        // The picture reaches `bleed` past the box either side. A whole banner grows by as much
+        // in height, so it keeps its shape, and stands centred on the part that shows.
+        let drawn = across + bleed * 2.;
+        let (high, over) = match whole {
+            true => (drawn / aspect, (drawn / aspect - tall) / 2.),
+            false => (tall + bleed * 2., bleed),
+        };
         // The same picture lies under the banner across the whole box, washed out like a missing
         // banner's portrait, so a picture narrower than the page has its colours either side.
         let spread = BANNER_WASH * 2.;
@@ -503,14 +527,17 @@ impl ArtistView {
             .blur(BANNER_WASH);
         let picture = |top: Pixels| {
             Artwork::new(Some(url.clone()))
-                .size(across + bleed * 2.)
-                .wide(tall + bleed * 2.)
+                .size(drawn)
+                .wide(high)
                 .overlay()
                 .absolute()
                 .left(relative(0.5))
-                .ml(-(across / 2. + bleed))
-                .top(-top - lifted - bleed)
+                .ml(-(drawn / 2.))
+                .top(-top - lifted - over)
                 .fade_sides(side, side)
+                .when(whole, |art| {
+                    art.fade_edges(Pixels::ZERO, over + tall * BANNER_FOOT)
+                })
         };
         let below = height - hero;
         let steps = BANNER_BLURS.iter().map(|&(mark, blur)| {

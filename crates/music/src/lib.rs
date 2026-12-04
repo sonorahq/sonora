@@ -1335,7 +1335,14 @@ pub struct Capabilities {
     /// Where an account's page is, so the listener's own account and a commenter's open like
     /// anyone else's.
     pub account_pages: AccountPages,
+    /// The width and height the provider's artist banners share, whose shape the artist page
+    /// keeps when it draws one.
+    pub banner_shape: (u32, u32),
 }
+
+/// The size of Spotify's artist banners, whose shape the banners of a provider that keeps none
+/// of its own are drawn at too.
+pub const BANNER_SHAPE: (u32, u32) = (2660, 1140);
 
 /// The page an account opens on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1379,6 +1386,7 @@ impl Capabilities {
         comment_likes: false,
         comment_writing: false,
         account_pages: AccountPages::None,
+        banner_shape: BANNER_SHAPE,
     };
 
     /// Nothing beyond listing and playing.
@@ -1408,6 +1416,7 @@ impl Capabilities {
         comment_likes: false,
         comment_writing: false,
         account_pages: AccountPages::None,
+        banner_shape: BANNER_SHAPE,
     };
 }
 
