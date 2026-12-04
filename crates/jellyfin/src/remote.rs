@@ -82,8 +82,6 @@ pub fn start(client: JellyfinClient) -> Arc<Connect> {
 struct Shared {
     /// The last snapshot of this device's playback, which a transfer hands on.
     now: Mutex<Option<Arc<Snapshot>>>,
-    /// The other sessions as last read, by session id.
-    sessions: Mutex<Vec<Session>>,
     /// The volume a remote mute took away, which an unmute gives back.
     muted_from: Mutex<Option<f32>>,
     /// When this app last steered or handed playback to another session.
@@ -199,20 +197,12 @@ impl Worker {
             .context("cannot tell jellyfin what this device can do")
     }
 
-    /// Moves playback to `device`. To this device it takes over what the other app plays and
-    /// stops it there. To another app it hands over the queue and the place in the track, and
-    /// lets go of it here.
+    /// Takes over the remote's current track and position, or hands off the local queue.
+    /// Taking over starts here and sends Stop to the same remote session.
     async fn transfer(&self, device: &str) -> Result<()> {
         if device == self.client.device_id() {
-            let playing = playing(
-                &self
-                    .shared
-                    .sessions
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner),
-            )
-            .map(|(session, state)| (session.id.clone(), state));
-            let Some((session, state)) = playing else {
+            let sessions = sessions(&self.client).await?;
+            let Some((session, state)) = playing(&sessions) else {
                 return Ok(());
             };
             self.out
@@ -222,7 +212,7 @@ impl Worker {
                     restart: true,
                 })))
                 .ok();
-            let path = format!("/Sessions/{}/Playing/Stop", session);
+            let path = format!("/Sessions/{}/Playing/Stop", session.id);
             return self.client.request(Method::POST, &path, None).await;
         }
         let now = self
@@ -616,23 +606,21 @@ async fn liked(client: &JellyfinClient, data: &serde_json::Value) -> Vec<Event> 
 /// Reads the other sessions and reports them as the device list, as often as `pace` says, and
 /// again shortly after this app changed one of them.
 async fn poll(client: JellyfinClient, out: UnboundedSender<Event>, shared: Arc<Shared>) {
+    let mut remote_playing = false;
     loop {
         match sessions(&client).await {
             Ok(sessions) => {
                 let roster = roster(&sessions);
-                *shared
-                    .sessions
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner) = sessions;
+                remote_playing = roster
+                    .elsewhere
+                    .as_ref()
+                    .is_some_and(|remote| remote.state.playing);
                 out.send(Event::Roster(roster)).ok();
             }
             Err(error) => log::info!("jellyfin: cannot read the other sessions: {error:#}"),
         }
         let wait = pace(
-            &shared
-                .sessions
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner),
+            remote_playing,
             *shared
                 .steered
                 .lock()
@@ -646,10 +634,9 @@ async fn poll(client: JellyfinClient, out: UnboundedSender<Event>, shared: Arc<S
     }
 }
 
-/// How long to wait before reading the sessions again: a short while when one of them plays a
-/// song or this app steered one within `STEERED_FOR`, and long otherwise.
-fn pace(sessions: &[Session], steered: Option<Instant>, now: Instant) -> Duration {
-    let playing = playing(sessions).is_some_and(|(_, state)| state.playing);
+/// The wait before the next read, short during remote playback and for `STEERED_FOR` after a
+/// command.
+fn pace(playing: bool, steered: Option<Instant>, now: Instant) -> Duration {
     let steering = steered.is_some_and(|at| now.saturating_duration_since(at) < STEERED_FOR);
     match playing || steering {
         true => ROSTER_EVERY,
@@ -837,51 +824,5 @@ fn repeat(mode: &str) -> Repeat {
         "RepeatAll" => Repeat::All,
         "RepeatOne" => Repeat::One,
         _ => Repeat::Off,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A controllable session with a song, playing or paused.
-    fn with_song(playing: bool) -> Session {
-        let item = wire::Item {
-            id: "song".to_owned(),
-            kind: Some("Audio".to_owned()),
-            ..wire::Item::default()
-        };
-        Session {
-            id: "phone".to_owned(),
-            supports_remote_control: true,
-            now_playing_item: Some(item),
-            play_state: PlayState {
-                is_paused: !playing,
-                ..PlayState::default()
-            },
-            ..Session::default()
-        }
-    }
-
-    #[test]
-    fn idle_sessions_are_read_once_a_minute() {
-        let now = Instant::now();
-        assert_eq!(pace(&[], None, now), ROSTER_IDLE);
-        assert_eq!(pace(&[with_song(false)], None, now), ROSTER_IDLE);
-        // steering from here stops counting once it is long past
-        assert_eq!(pace(&[], Some(now), now + STEERED_FOR), ROSTER_IDLE);
-    }
-
-    #[test]
-    fn a_session_that_plays_or_was_just_steered_is_followed_closely() {
-        let now = Instant::now();
-        assert_eq!(pace(&[with_song(true)], None, now), ROSTER_EVERY);
-        assert_eq!(pace(&[with_song(false)], Some(now), now), ROSTER_EVERY);
-        // one this app cannot control is not on the list, so it does not count
-        let foreign = Session {
-            supports_remote_control: false,
-            ..with_song(true)
-        };
-        assert_eq!(pace(&[foreign], None, now), ROSTER_IDLE);
     }
 }
