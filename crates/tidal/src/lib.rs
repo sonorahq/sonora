@@ -34,6 +34,12 @@ impl TidalProvider {
         Self
     }
 
+    /// A smaller copy of a Tidal cover that still covers `edge` physical pixels, for the
+    /// artwork cache. `None` for a url Tidal's image server did not hand out.
+    pub fn thumbnail_at(cover: &str, edge: u32) -> Option<String> {
+        wire::thumbnail_at(cover, edge)
+    }
+
     /// Opens the stored sign-in. When Tidal refuses it, the stored sign-in is forgotten and the
     /// refusal returned, so the listener is told once and the app stops trying it. A lost
     /// connection or Tidal being down is an error the app can try again from.

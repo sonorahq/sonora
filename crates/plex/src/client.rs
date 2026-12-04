@@ -21,6 +21,10 @@ use crate::wire::{Container, Envelope, Item, Stream, Tag};
 
 /// Plex's own name for the library every client reads and writes ratings and plays through.
 const IDENTIFIER: &str = "com.plexapp.plugins.library";
+/// The start of a picture url `image` makes, up to its width, and what follows its height. Plex
+/// scales a picture to cover the square named and never hands out the original scan.
+const TRANSCODE: &str = "/photo/:/transcode?width=";
+const FILLED: &str = "&minSize=1&upscale=1&url=";
 /// The numbers Plex gives the kinds of item a music library lists.
 const ARTISTS: &str = "8";
 const ALBUMS: &str = "9";
@@ -349,7 +353,7 @@ impl PlexClient {
     fn image(&self, path: Option<&str>, size: u32) -> Option<String> {
         let path = path.filter(|path| !path.is_empty())?;
         Some(format!(
-            "{}/photo/:/transcode?width={size}&height={size}&minSize=1&upscale=1&url={}&X-Plex-Token={}",
+            "{}{TRANSCODE}{size}&height={size}{FILLED}{}&X-Plex-Token={}",
             self.base(),
             escape::component(path),
             escape::component(&self.inner.stored.server.token),
@@ -1507,4 +1511,19 @@ fn interleave(own: Vec<Item>, related: Vec<Item>) -> Vec<Item> {
         }
         mixed.extend(round);
     }
+}
+
+/// Chooses a smaller square size that still covers `edge` for a transcode URL built by `image`.
+/// Returns `None` if the URL has no supported size or cannot shrink.
+pub fn thumbnail_at(url: &str, edge: u32) -> Option<String> {
+    let (server, query) = url.split_once(TRANSCODE)?;
+    let (width, rest) = query.split_once("&height=")?;
+    let (height, rest) = rest.split_once(FILLED)?;
+    if width != height {
+        return None;
+    }
+    let side = music::cover::thumbnail_side(edge, width.parse().ok()?)?;
+    Some(format!(
+        "{server}{TRANSCODE}{side}&height={side}{FILLED}{rest}"
+    ))
 }

@@ -47,6 +47,18 @@ const FIRST_SIZE: Size<Pixels> = size(px(920.), px(640.));
 /// burst has to stay quiet before it's considered over, so every file lands in one queue
 /// instead of racing the others in.
 const OPEN_COALESCE: Duration = Duration::from_millis(250);
+/// What makes a smaller copy of a cover from each provider's image server. Each answers only for
+/// the urls its own provider hands out, so at most one of them rewrites any url.
+const THUMBNAILS: [fn(&str, u32) -> Option<String>; 8] = [
+    spotify::SpotifyProvider::thumbnail_at,
+    apple::AppleProvider::thumbnail_at,
+    youtube::YouTubeProvider::thumbnail_at,
+    tidal::TidalProvider::thumbnail_at,
+    deezer::DeezerProvider::thumbnail_at,
+    jellyfin::JellyfinProvider::thumbnail_at,
+    plex::PlexProvider::thumbnail_at,
+    subsonic::SubsonicProvider::thumbnail_at,
+];
 
 fn main() -> ExitCode {
     memory::tune();
@@ -201,7 +213,7 @@ fn main() -> ExitCode {
                 .update(cx, |settings, cx| settings.set_system_theme(reported, cx));
         }
         ui::Theme::init(look, &overrides, cx);
-        ui::set_artwork_variants(spotify::SpotifyProvider::thumbnail_at, cx);
+        ui::set_artwork_variants(thumbnail_at, cx);
 
         let lingers = tray::install(show_window, toggle_window, cx);
         if lingers {
@@ -302,6 +314,15 @@ fn follow(items: &[String], tail: bool, cx: &mut App) {
         let playback = Sonora::global(cx).playback.clone();
         playback.update(cx, |playback, cx| playback.open_paths(paths, tail, cx));
     }
+}
+
+/// The smallest copy of `cover` its provider's image server holds that still covers `edge`
+/// physical pixels, so a 48 pixel row never downloads the art a page header shows. `None` keeps
+/// the url as it is.
+fn thumbnail_at(cover: &str, edge: u32) -> Option<String> {
+    THUMBNAILS
+        .iter()
+        .find_map(|thumbnail| thumbnail(cover, edge))
 }
 
 /// The page a link opens on, for the kinds of link that open a page.

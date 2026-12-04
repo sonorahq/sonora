@@ -119,6 +119,25 @@ pub fn image(kind: &str, md5: Option<&str>, size: u32) -> Option<String> {
     ))
 }
 
+/// Chooses a smaller square size that still covers `edge` for a supported Deezer image URL.
+/// Returns `None` if no smaller size applies.
+pub fn thumbnail_at(url: &str, edge: u32) -> Option<String> {
+    let (host, path) = url.strip_prefix("https://")?.split_once('/')?;
+    if !matches!(host, "cdn-images.dzcdn.net" | "e-cdns-images.dzcdn.net") {
+        return None;
+    }
+    let (folder, file) = path.strip_prefix("images/")?.rsplit_once('/')?;
+    let (sides, tail) = file.split_once('-')?;
+    let (width, height) = sides.split_once('x')?;
+    if width != height || !tail.ends_with(".jpg") {
+        return None;
+    }
+    let side = music::cover::thumbnail_side(edge, width.parse().ok()?)?;
+    Some(format!(
+        "https://{host}/images/{folder}/{side}x{side}-{tail}"
+    ))
+}
+
 /// Whether a picture field is the hash an image url is built from. The public api answers
 /// several of them with a link to the image instead, and a link cannot stand in for a hash.
 /// A collage is several hashes joined by `-`, so each part is checked on its own.
