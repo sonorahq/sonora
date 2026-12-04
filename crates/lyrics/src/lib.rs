@@ -339,12 +339,13 @@ fn artist_names(artists: &str) -> impl Iterator<Item = &str> {
 }
 
 /// A title or name folded for comparison: the lowercase letters and digits outside brackets and
-/// before any ` - ` suffix. A name with no letter or digit, such as `☆♥`, keeps its other visible
-/// characters instead, so it still matches itself.
+/// before any ` - ` suffix. A name wholly in brackets, such as `(Interlude)`, keeps what they hold,
+/// and one with no letter or digit, such as `☆♥`, keeps its other visible characters instead, so
+/// each still matches itself.
 pub(crate) fn undecorated(text: &str) -> String {
     let text = text.split(" - ").next().unwrap_or(text);
     let mut depth = 0usize;
-    let bare: Vec<char> = text
+    let mut bare: Vec<char> = text
         .chars()
         .filter(|letter| match letter {
             '(' | '[' => {
@@ -358,6 +359,12 @@ pub(crate) fn undecorated(text: &str) -> String {
             _ => depth == 0,
         })
         .collect();
+    if bare.iter().all(|letter| letter.is_whitespace()) {
+        bare = text
+            .chars()
+            .filter(|letter| !"()[]".contains(*letter))
+            .collect();
+    }
     let letters: String = bare
         .iter()
         .filter(|letter| letter.is_alphanumeric())
@@ -523,6 +530,25 @@ mod tests {
         assert!(!low_quality(&Lyrics::Synced {
             lines: lines.into()
         }));
+    }
+
+    #[test]
+    fn a_title_wholly_in_brackets_matches_itself() {
+        let query = LyricsQuery {
+            title: "(Interlude)".to_owned(),
+            ..query()
+        };
+
+        let ranked = rank(
+            &query,
+            vec![
+                hit("(Outro)", "Spiritbox", 263, true),
+                hit("[Interlude]", "Spiritbox", 263, false),
+            ],
+        );
+
+        assert_eq!(ranked.len(), 1);
+        assert_eq!(ranked[0].title, "[Interlude]");
     }
 
     #[test]
