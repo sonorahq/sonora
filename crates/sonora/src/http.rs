@@ -11,6 +11,7 @@ use std::time::{Duration, Instant, SystemTime};
 use anyhow::{Result, anyhow};
 use bytes::Bytes;
 use futures::FutureExt as _;
+use futures::channel::oneshot;
 use futures::future::{BoxFuture, Shared};
 use gpui::http_client::http::header::{AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, COOKIE, RANGE};
 use gpui::http_client::http::request::Parts;
@@ -102,30 +103,32 @@ impl HttpClient for Client {
             let (status, bytes) = match cacheable {
                 true => {
                     let key = flight_key(&parts);
-                    let flight = {
+                    let (flight, start) = {
                         let mut waiting = lock(&flights);
                         match waiting.get(&key) {
-                            Some(flight) => flight.clone(),
+                            Some(flight) => (flight.clone(), None),
                             None => {
-                                let landing = Landing {
-                                    flights: flights.clone(),
-                                    key: key.clone(),
-                                };
-                                let task =
-                                    handle.spawn(cached(client, parts, body, cache, landing));
+                                let (sender, receiver) = oneshot::channel();
                                 let flight = async move {
-                                    match task.await {
-                                        Ok(fetched) => fetched.map_err(Arc::new),
-                                        Err(error) => Err(Arc::new(anyhow!(error))),
-                                    }
+                                    receiver.await.map_err(|error| {
+                                        Arc::new(anyhow!("cacheable request stopped: {error}"))
+                                    })?
                                 }
                                 .boxed()
                                 .shared();
-                                waiting.insert(key, flight.clone());
-                                flight
+                                waiting.insert(key.clone(), flight.clone());
+                                (flight, Some((sender, key)))
                             }
                         }
                     };
+                    if let Some((sender, key)) = start {
+                        // A stopped runtime can drop the task inline, and Landing locks flights.
+                        let landing = Landing { flights, key };
+                        handle.spawn(async move {
+                            let fetched = cached(client, parts, body, cache, landing).await;
+                            sender.send(fetched.map_err(Arc::new)).ok();
+                        });
+                    }
                     flight.await.map_err(|error| anyhow!("{error:#}"))?
                 }
                 false => {
