@@ -3,13 +3,17 @@
 //! them the way the provider's own player shows them. `state::Comments` reads them, and this
 //! only draws them.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, Entity, Focusable as _, FontWeight, Pixels, Render, ScrollHandle,
-    SharedString, StyleRefinement, Window, div, linear_color_stop, linear_gradient, point, px, svg,
+    AnyElement, App, Bounds, Context, Entity, EventEmitter, Focusable as _, FontWeight, Pixels,
+    Render, ScrollHandle, SharedString, StyleRefinement, Window, div, linear_color_stop,
+    linear_gradient, point, px, svg,
 };
 use i18n::t;
 use music::{AccountPages, Comment, TrackId};
@@ -17,8 +21,8 @@ use router::Link as _;
 use state::{CommentsState, Playback, Shelf, Sonora};
 use ui::{
     ActiveTheme as _, Button, Dismiss, FORM_CONTEXT, Glowing as _, Input, Perch, Scrollbar,
-    Scroller, Skeleton, Submit, Text, Tipped as _, clock, eyebrow, popover_surface, snapped,
-    tabular, vacant,
+    Scroller, Skeleton, Submit, Text, Tipped as _, clock, ease_out_cubic, eyebrow, popover_surface,
+    snapped, tabular, vacant,
 };
 
 use crate::chrome::{Chrome, jam};
@@ -27,10 +31,13 @@ use crate::shared::cells;
 /// How long a comment playback passed stays up.
 const LINGER: Duration = Duration::from_secs(5);
 /// How long a comment takes to rise into place, and to fade away at the end.
-const RISE: Duration = Duration::from_millis(240);
+const RISE: Duration = Duration::from_millis(280);
 const FADE: Duration = Duration::from_millis(360);
-/// How far a comment rises as it comes in.
-const LIFT: Pixels = px(10.);
+/// How long the comments stay up once the pointer leaves them.
+const HELD: Duration = Duration::from_millis(1500);
+/// How long a comment a pop brought into view stays lit, and how long it then takes to dim.
+const LIT: Duration = Duration::from_millis(1000);
+const DIM: Duration = Duration::from_millis(900);
 /// How many comments stay up at once. A newer one sends the oldest away.
 const SHOWN: usize = 3;
 /// How often playback is checked for the comments it passed.
@@ -74,6 +81,14 @@ pub(crate) struct Comments {
 enum ListEvent {
     /// The listener pressed Reply on this comment.
     Reply(Comment),
+    /// The listener played the song from the moment of this comment.
+    Played(Comment),
+}
+
+/// What the pops ask of the panel around them.
+enum PopEvent {
+    /// The listener pressed the pop of this comment, to find it in the list.
+    Reveal(String),
 }
 
 impl Comments {
@@ -100,6 +115,10 @@ impl Comments {
         .detach();
         let list = cx.new(CommentList::new);
         cx.subscribe(&list, |this, _, event: &ListEvent, cx| match event {
+            // the comment pops up as if playback had just passed it
+            ListEvent::Played(comment) => this
+                .pops
+                .update(cx, |pops, cx| pops.show(comment.clone(), cx)),
             ListEvent::Reply(comment) => {
                 this.replying = Some(comment.clone());
                 this.focusing = true;
@@ -109,11 +128,18 @@ impl Comments {
             }
         })
         .detach();
+        let pops = cx.new(Pops::new);
+        cx.subscribe(&pops, |this, _, event: &PopEvent, cx| match event {
+            PopEvent::Reveal(comment) => this
+                .list
+                .update(cx, |list, cx| list.reveal(comment.clone(), cx)),
+        })
+        .detach();
         let field = cx.new(|cx| Input::new("comments-write-hint", cx).compact());
         cx.observe(&field, |_, _, cx| cx.notify()).detach();
         Self {
             list,
-            pops: cx.new(Pops::new),
+            pops,
             field,
             replying: None,
             posted: thread.read(cx).posted(),
@@ -303,6 +329,12 @@ struct CommentList {
     playback: Entity<Playback>,
     /// The song the list shows, so a new one starts at the top.
     track: Option<TrackId>,
+    /// Where each comment stood in the last frame, with its replies, in the order of the list.
+    rows: Rc<RefCell<Vec<Bounds<Pixels>>>>,
+    /// The comment to scroll into view on the next frame.
+    revealing: Option<String>,
+    /// The comment a pop brought into view, lit for a moment from when it was asked for.
+    lit: Option<(String, Instant)>,
 }
 
 /// What a row may offer, the same for every row of the song.
@@ -337,7 +369,48 @@ impl CommentList {
             scrollbar: cx.new(|_| Scrollbar::new(ScrollHandle::new()).watching(me)),
             playback: Sonora::global(cx).playback.clone(),
             track: thread.read(cx).track().cloned(),
+            rows: Rc::default(),
+            revealing: None,
+            lit: None,
         }
+    }
+
+    /// Scrolls `comment` into view and lights it for a moment.
+    fn reveal(&mut self, comment: String, cx: &mut Context<Self>) {
+        self.lit = Some((comment.clone(), Instant::now()));
+        self.revealing = Some(comment);
+        cx.notify();
+    }
+
+    /// Glides the list so the comment asked for stands in the middle of it, or with its top in
+    /// view when it and its replies are taller than the list.
+    fn scroll_to_revealed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(comment) = self.revealing.take() else {
+            return;
+        };
+        let thread = Sonora::global(cx).comments.read(cx);
+        let Some(index) = thread.comments().iter().position(|it| it.id == comment) else {
+            return;
+        };
+        let rows = self.rows.borrow();
+        let (Some(first), Some(row)) = (rows.first(), rows.get(index)) else {
+            return;
+        };
+        let top = row.origin.y - first.origin.y;
+        let room = self.scrollbar.read(cx).viewport() - row.size.height;
+        let goal = top - room.max(Pixels::ZERO) / 2.;
+        drop(rows);
+        self.scrollbar
+            .update(cx, |bar, _| bar.aim(-goal.max(Pixels::ZERO), window));
+    }
+
+    /// How strongly `comment` is lit, from 1 just after a pop brought it into view down to 0.
+    fn lit(&self, comment: &str, now: Instant) -> f32 {
+        let Some((_, since)) = self.lit.as_ref().filter(|(lit, _)| lit == comment) else {
+            return 0.;
+        };
+        let dimming = now.saturating_duration_since(*since).saturating_sub(LIT);
+        1. - ease_out_cubic(dimming.as_secs_f32() / DIM.as_secs_f32())
     }
 
     /// Asks for the next page once the listener scrolled within `AHEAD` rows of the end, or at
@@ -359,8 +432,17 @@ impl CommentList {
 }
 
 impl Render for CommentList {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.read_ahead(cx);
+        self.scroll_to_revealed(window, cx);
+        // the lit comment dims frame by frame, and is let go once it is dark
+        let now = Instant::now();
+        if let Some((_, since)) = self.lit {
+            match now.saturating_duration_since(since) < LIT + DIM {
+                true => window.request_animation_frame(),
+                false => self.lit = None,
+            }
+        }
         let theme = *cx.theme();
         let sonora = Sonora::global(cx);
         let thread = sonora.comments.read(cx);
@@ -382,10 +464,20 @@ impl Render for CommentList {
             .iter()
             .enumerate()
             .map(|(index, comment)| {
+                let lit = self.lit(&comment.id, now);
                 let row = self.row(comment, None, (index, count), offers, &me, cx);
+                let row = match lit > 0. {
+                    true => div()
+                        .rounded(theme.radius)
+                        .bg(theme.secondary_hover.opacity(lit))
+                        .child(row)
+                        .into_any_element(),
+                    false => row,
+                };
                 self.threaded(row, comment, offers, &me, cx)
             })
             .collect::<Vec<_>>();
+        let measured = self.rows.clone();
 
         Scroller::new("comments-scroll", &self.scrollbar)
             .size_full()
@@ -396,6 +488,7 @@ impl Render for CommentList {
             })
             .child(
                 div()
+                    .on_children_prepainted(move |bounds, _, _| *measured.borrow_mut() = bounds)
                     .id("comments-list")
                     .role(Role::List)
                     .aria_label(t!("comments-title"))
@@ -467,6 +560,7 @@ impl CommentList {
             );
         let moment = comment.at.map(|at| {
             let playback = self.playback.clone();
+            let (me, played) = (me.clone(), comment.clone());
             let time = clock(at);
             // reads as the time beside the name, set like the player's clock, and only shows
             // it is a button under the pointer
@@ -476,6 +570,7 @@ impl CommentList {
                     .label(time)
                     .on_click(move |_, _, cx| {
                         playback.update(cx, |playback, cx| playback.seek(at, cx));
+                        me.update(cx, |_, cx| cx.emit(ListEvent::Played(played.clone())));
                     }),
                 cx,
             )
@@ -842,7 +937,8 @@ struct Pop {
     key: usize,
 }
 
-/// The comments playback passed, popping up at the foot of the panel.
+/// The comments playback passed, popping up at the foot of the panel. Pressing one finds it in
+/// the list, and they stay up while the pointer rests on them.
 struct Pops {
     pops: Vec<Pop>,
     /// The song and the position the last check saw.
@@ -850,8 +946,14 @@ struct Pops {
     last: Duration,
     /// The key the next pop takes.
     next: usize,
+    /// How tall each pop stood in the last frame, by key, which it grows to as it comes in.
+    heights: Rc<RefCell<HashMap<usize, Pixels>>>,
+    /// Whether the pointer rests on the pops.
+    hovered: bool,
     _beat: gpui::Task<()>,
 }
+
+impl EventEmitter<PopEvent> for Pops {}
 
 impl Pops {
     fn new(cx: &mut Context<Self>) -> Self {
@@ -868,8 +970,52 @@ impl Pops {
             track: None,
             last: Duration::ZERO,
             next: 0,
+            heights: Rc::default(),
+            hovered: false,
             _beat: beat,
         }
+    }
+
+    /// Pops `comment` up, as when the listener plays the song from its moment. A seek passes no
+    /// comment, so the one whose moment it went to would not come up otherwise.
+    fn show(&mut self, comment: Comment, cx: &mut Context<Self>) {
+        self.put_up(comment, Instant::now());
+        cx.notify();
+    }
+
+    /// Puts `comment` up at the foot of the others. One already up stays where it is, up for as
+    /// long again, rather than coming up twice.
+    fn put_up(&mut self, comment: Comment, now: Instant) {
+        let up = self
+            .pops
+            .iter_mut()
+            .find(|pop| pop.comment.id == comment.id && pop.ends > now + FADE);
+        if let Some(pop) = up {
+            pop.ends = pop.ends.max(now + LINGER);
+            return;
+        }
+        self.pops.push(Pop {
+            comment,
+            born: now,
+            ends: now + LINGER,
+            key: self.next,
+        });
+        self.next += 1;
+    }
+
+    /// Finds the comment of the pop `key` in the list, and lets the pop go.
+    fn reveal(&mut self, key: usize, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        let Some(pop) = self.pops.iter_mut().find(|pop| pop.key == key) else {
+            return;
+        };
+        pop.ends = pop.ends.min(now + FADE);
+        // a reply shows under the comment it answers
+        let row = pop.comment.parent.clone();
+        cx.emit(PopEvent::Reveal(
+            row.unwrap_or_else(|| pop.comment.id.clone()),
+        ));
+        cx.notify();
     }
 
     /// Puts up the timed comments playback passed since the last check, and lets the ones
@@ -912,13 +1058,14 @@ impl Pops {
         let now = Instant::now();
         let mut changed = !passed.is_empty();
         for comment in passed {
-            self.pops.push(Pop {
-                comment,
-                born: now,
-                ends: now + LINGER,
-                key: self.next,
-            });
-            self.next += 1;
+            self.put_up(comment, now);
+        }
+
+        // what the pointer rests on stays up, and goes a moment after it leaves
+        if self.hovered {
+            for pop in self.pops.iter_mut().filter(|pop| pop.ends > now + FADE) {
+                pop.ends = pop.ends.max(now + HELD);
+            }
         }
 
         // past the few that stay up, one more may fade away; any older one goes at once
@@ -936,6 +1083,9 @@ impl Pops {
         let before = self.pops.len();
         self.pops.retain(|pop| pop.ends > now);
         changed |= self.pops.len() != before;
+        self.heights
+            .borrow_mut()
+            .retain(|key, _| self.pops.iter().any(|pop| pop.key == *key));
         // one starting to fade needs the frames that fade it
         changed |= self.pops.iter().any(|pop| pop.ends <= now + FADE);
         if changed {
@@ -952,39 +1102,73 @@ impl Render for Pops {
             true => Pixels::ZERO,
             false => Chrome::sidebar_bottom(cx),
         };
+        if self.pops.is_empty() {
+            // the pops went, and with them the pointer resting on them
+            self.hovered = false;
+            return div().into_any_element();
+        }
         let still = cx.reduce_motion();
         let now = Instant::now();
         let mut moving = false;
         // the backdrop is as strong as the clearest comment on it
         let mut shown: f32 = 0.;
-        let cards = self
+        let heights = self.heights.borrow().clone();
+        let me = cx.entity().downgrade();
+        let slots = self
             .pops
             .iter()
             .map(|pop| {
+                let key = pop.key;
                 let risen = (now.saturating_duration_since(pop.born).as_secs_f32()
                     / RISE.as_secs_f32())
                 .min(1.);
                 let left = (pop.ends.saturating_duration_since(now).as_secs_f32()
                     / FADE.as_secs_f32())
                 .min(1.);
-                moving |= risen < 1. || left < 1.;
-                let eased = 1. - (1. - risen).powi(3);
-                let (opacity, lift) = match still {
-                    true => (left, Pixels::ZERO),
-                    false => (eased.min(left), LIFT * (1. - eased)),
+                let height = heights.get(&key).copied();
+                moving |= risen < 1. || left < 1. || height.is_none();
+                // a comment grows in from nothing, pushing the ones above it up as it does, and
+                // gives its room back as it fades, so none of them ever jumps
+                let (opacity, grown) = match still {
+                    true => (left, 1.),
+                    false => {
+                        let eased = ease_out_cubic(risen);
+                        (eased.min(left), eased.min(ease_out_cubic(left)))
+                    }
                 };
                 shown = shown.max(opacity);
-                card(&pop.comment, pop.key, cx)
-                    .relative()
-                    .top(lift)
-                    .opacity(opacity)
+                let measured = self.heights.clone();
+                let me = me.clone();
+                div()
+                    .flex_none()
+                    .overflow_hidden()
+                    .h(height.map_or(Pixels::ZERO, |height| height * grown))
+                    .on_children_prepainted(move |bounds, window, _| {
+                        let Some(card) = bounds.first() else {
+                            return;
+                        };
+                        let height = card.size.height;
+                        if measured.borrow_mut().insert(key, height) == Some(height) {
+                            return;
+                        }
+                        let me = me.clone();
+                        window.on_next_frame(move |_, cx| {
+                            me.update(cx, |_, cx| cx.notify()).ok();
+                        });
+                    })
+                    .child(
+                        div().flex_none().pt_2().child(
+                            card(&pop.comment, key, cx)
+                                .opacity(opacity)
+                                .cursor_pointer()
+                                .hover(|style| style.border_color(theme.muted_foreground))
+                                .on_click(cx.listener(move |this, _, _, cx| this.reveal(key, cx))),
+                        ),
+                    )
             })
             .collect::<Vec<_>>();
         if moving {
             window.request_animation_frame();
-        }
-        if cards.is_empty() {
-            return div().into_any_element();
         }
 
         // the list fades out under the comments, so none of its lines show between them
@@ -1004,13 +1188,19 @@ impl Render for Pops {
             )))
             .child(
                 div()
+                    .id("comment-pops")
                     .flex()
                     .flex_col()
-                    .gap_2()
                     .px(theme.metrics.pad)
                     .pb(below + theme.metrics.pad)
                     .bg(ground)
-                    .children(cards),
+                    // the list under them takes the wheel, but no press meant for a comment
+                    .block_mouse_except_scroll()
+                    .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                        this.hovered = *hovered;
+                        cx.notify();
+                    }))
+                    .children(slots),
             )
             .into_any_element()
     }
@@ -1029,7 +1219,7 @@ fn card(comment: &Comment, key: usize, cx: &App) -> gpui::Stateful<gpui::Div> {
     );
     popover_surface(div(), cx)
         .id(("comment-pop", key))
-        .role(Role::Note)
+        .role(Role::Button)
         .aria_label(label)
         .flex()
         .gap_2()
