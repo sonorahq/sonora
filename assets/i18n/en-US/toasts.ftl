@@ -161,6 +161,11 @@ toast-sessions-server-malformed = That does not read as a server address
 toast-sessions-server-silent = No Sonora Sessions server answers at this address, so it was not saved
 toast-cover-server-saved = Cover server saved
 toast-cover-server-empty = Type the address of your cover server first
+toast-proxy-saved = Proxy saved
+toast-proxy-cleared = Proxy removed
+toast-proxy-malformed = That does not read as a proxy address. Write it as socks5h://host:port or http://host:port
+toast-no-proxy-saved = Proxy exceptions saved
+toast-proxy-unreadable = The saved proxy does not read as an address, so Sonora stays offline until it is fixed under Settings > General > Network
 
 # trouble
 trouble-offline = No connection

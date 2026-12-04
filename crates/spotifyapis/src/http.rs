@@ -22,7 +22,7 @@ const MAX_API_BODY: usize = 32 * 1024 * 1024;
 const MAX_DECODED_BODY: usize = 128 * 1024 * 1024;
 
 /// Shares HTTPS connections for Spotify Accounts and the regional API.
-static HTTP: OnceCell<Client> = OnceCell::const_new();
+static HTTP: OnceCell<net::Http> = OnceCell::const_new();
 
 /// Spotify's regional HTTPS and Dealer hosts, ordered by the discovery service.
 #[derive(Default, Deserialize)]
@@ -271,11 +271,13 @@ async fn request_at(
                     .any(|cause| cause.to_string().contains("too_many_data_frames")) =>
         {
             // Repeating the same metadata read on HTTP/2 can hit the same frame budget.
-            static HTTP1: OnceCell<Client> = OnceCell::const_new();
+            static HTTP1: OnceCell<net::Http> = OnceCell::const_new();
             let client = HTTP1
-                .get_or_try_init(|| async { api_client().http1_only().build() })
+                .get_or_try_init(|| async {
+                    net::Http::try_new(|| api_client().http1_only().build())
+                })
                 .await?;
-            response_bytes(build(client).send().await?).await
+            response_bytes(build(&client.client()).send().await?).await
         }
         result => result,
     }
@@ -321,7 +323,7 @@ async fn response_bytes(response: Response) -> Result<Bytes> {
 }
 
 fn api_client() -> reqwest::ClientBuilder {
-    Client::builder()
+    net::proxied(Client::builder())
         .https_only(true)
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(API_TIMEOUT)
@@ -334,9 +336,9 @@ pub(crate) async fn request(
 ) -> reqwest::Result<Response> {
     initialize_tls();
     let client = HTTP
-        .get_or_try_init(|| async { api_client().build() })
+        .get_or_try_init(|| async { net::Http::try_new(|| api_client().build()) })
         .await?;
-    build(client).send().await
+    build(&client.client()).send().await
 }
 
 /// Whether Spotify's discovery service is reachable without account credentials.
@@ -345,19 +347,22 @@ pub async fn reachable() -> bool {
 }
 
 /// Shared client for signed CDN requests, with shorter stall timeouts than the API.
-pub fn media_client() -> Result<&'static Client> {
-    static MEDIA: std::sync::OnceLock<std::result::Result<Client, reqwest::Error>> =
+pub fn media_client() -> Result<Client> {
+    static MEDIA: std::sync::OnceLock<std::result::Result<net::Http, reqwest::Error>> =
         std::sync::OnceLock::new();
     initialize_tls();
     MEDIA
         .get_or_init(|| {
-            Client::builder()
-                .https_only(true)
-                .connect_timeout(Duration::from_secs(5))
-                .read_timeout(Duration::from_secs(8))
-                .build()
+            net::Http::try_new(|| {
+                net::proxied(Client::builder())
+                    .https_only(true)
+                    .connect_timeout(Duration::from_secs(5))
+                    .read_timeout(Duration::from_secs(8))
+                    .build()
+            })
         })
         .as_ref()
+        .map(net::Http::client)
         .map_err(|error| anyhow::anyhow!("cannot build the Spotify media client: {error}"))
 }
 

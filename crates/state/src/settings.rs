@@ -340,6 +340,9 @@ const SAVE_RETRIES: usize = 3;
 /// How long the watcher waits for files to go quiet before reading them.
 const RELOAD_DELAY: Duration = Duration::from_millis(150);
 const RELOAD_RETRY_DELAY: Duration = Duration::from_secs(1);
+/// What stands for a saved proxy or bypass list that cannot be read: an address nothing gets
+/// through, and a host no request goes to.
+const UNREADABLE: &str = "<unreadable>";
 const RELOAD_RETRIES: usize = 3;
 const THEMES_DIRECTORY: &str = "themes";
 const DEFAULT_VOLUME: f32 = 0.7;
@@ -437,6 +440,16 @@ struct Values {
     sessions_official: bool,
     /// The WebSocket address of the Sonora Sessions server to use instead of the official one.
     sessions_server: String,
+    /// The proxy every connection goes through, as typed, or empty to follow the environment.
+    #[serde(deserialize_with = "read_proxy")]
+    proxy: String,
+    /// What the proxy leaves alone, as `NO_PROXY` is written, or none for [`net::DIRECT`], so
+    /// that a list a later version extends reaches whoever never changed it.
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "read_no_proxy"
+    )]
+    no_proxy: Option<String>,
     discord_presence: bool,
     discord_name: DiscordName,
     discord_show_paused: bool,
@@ -821,6 +834,8 @@ impl Default for Values {
             sessions_button: true,
             sessions_official: true,
             sessions_server: String::new(),
+            proxy: String::new(),
+            no_proxy: None,
             discord_presence: false,
             discord_name: DiscordName::Sonora,
             discord_show_paused: false,
@@ -890,6 +905,7 @@ impl Values {
     fn settled(mut self) -> Self {
         self.settle_equalizer();
         self.settle_island();
+        self.no_proxy = self.no_proxy.as_deref().and_then(bypass_list);
         self
     }
 
@@ -1184,9 +1200,9 @@ impl AppSettings {
                 };
                 (values.settled(), writable, Some(bytes), None)
             }
-            Some((Err(error), _)) => {
+            Some((Err(error), bytes)) => {
                 log::warn!("settings: cannot parse {}: {error}", path.display());
-                (Values::default().settled(), false, None, Some(error.line()))
+                (salvaged(&bytes).settled(), false, None, Some(error.line()))
             }
             // The default provider list already has Subsonic, Jellyfin and Plex, so a fresh install
             // marks them offered and a user who turns one off does not get it back on the next launch.
@@ -1304,6 +1320,15 @@ impl AppSettings {
     /// The address of the server to use instead of the official one, as typed.
     pub fn sessions_server(&self) -> &str {
         &self.values.sessions_server
+    }
+
+    pub fn proxy(&self) -> &str {
+        &self.values.proxy
+    }
+
+    /// What the proxy leaves alone, as `NO_PROXY` is written: the list saved, or the built-in one.
+    pub fn no_proxy(&self) -> &str {
+        self.values.no_proxy.as_deref().unwrap_or(net::DIRECT)
     }
 
     /// Whether the playing track is published to a local Discord client.
@@ -2013,6 +2038,24 @@ impl AppSettings {
             return;
         }
         self.values.sessions_server = server;
+        self.schedule_save(cx);
+    }
+
+    pub fn set_proxy(&mut self, proxy: String, cx: &mut Context<Self>) {
+        if self.values.proxy == proxy {
+            return;
+        }
+        self.values.proxy = proxy;
+        self.schedule_save(cx);
+    }
+
+    /// Saves what the proxy leaves alone, as [`bypass_list`] keeps it.
+    pub fn set_no_proxy(&mut self, typed: &str, cx: &mut Context<Self>) {
+        let list = bypass_list(typed);
+        if self.values.no_proxy == list {
+            return;
+        }
+        self.values.no_proxy = list;
         self.schedule_save(cx);
     }
 
@@ -3598,6 +3641,88 @@ fn place(pinned: &mut Vec<Held>, slug: &str, pin: Pin, gap: Option<usize>, slugs
     true
 }
 
+/// Reads the saved proxy as text whatever a hand edit made it, so a value that is not text is
+/// refused as an address rather than failing the whole file, which would send every connection
+/// straight out.
+fn read_proxy<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    serde_json::Value::deserialize(deserializer).map(proxy_text)
+}
+
+/// Whether a file that does not load may name a proxy. A key in it cannot be told apart from one
+/// with a stray quote, a missing colon or a value cut off halfway, nor from a second one further
+/// on, so it may unless each `proxy` in it, `no_proxy` aside, is the empty line Sonora writes
+/// when none is set. A file that is not UTF-8, or that escapes a character as a key may be spelt,
+/// may too.
+fn names_a_proxy(bytes: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return true;
+    };
+    text.contains("\\u")
+        || text.match_indices("proxy").any(|(at, word)| {
+            let empty = text[at + word.len()..]
+                .strip_prefix("\": \"\",")
+                .is_some_and(|rest| rest.starts_with(['\n', '\r']));
+            !text[..at].ends_with("no_") && !empty
+        })
+}
+
+/// Reads the saved bypass list whatever a hand edit made it, so a value that is not text leaves
+/// no host alone rather than failing the whole file, as [`read_proxy`] reads the proxy.
+fn read_no_proxy<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    serde_json::Value::deserialize(deserializer).map(no_proxy_text)
+}
+
+/// A bypass list as saved: none for null, its text for text, and for anything else a list that
+/// leaves no host alone, since its JSON text could hold a `*` between two commas.
+fn no_proxy_text(value: serde_json::Value) -> Option<String> {
+    match value {
+        serde_json::Value::Null => None,
+        serde_json::Value::String(text) => Some(text),
+        _ => Some(UNREADABLE.to_owned()),
+    }
+}
+
+/// A saved proxy as text: none for `null`, and a value that is not text as JSON writes it.
+fn proxy_text(value: serde_json::Value) -> String {
+    match value {
+        serde_json::Value::String(text) => text,
+        serde_json::Value::Null => String::new(),
+        other => other.to_string(),
+    }
+}
+
+/// What a settings file that does not load still says of the way out, so that a mistake
+/// elsewhere in it never sends a connection around the proxy: the proxy and its bypass list, as
+/// far as the file reads as JSON, or an address that no connection gets through when that reads
+/// as no proxy but [`names_a_proxy`].
+fn salvaged(bytes: &[u8]) -> Values {
+    let (proxy, no_proxy) = match serde_json::from_slice::<serde_json::Value>(json(bytes)) {
+        Ok(mut value) => (
+            value
+                .get_mut("proxy")
+                .map(serde_json::Value::take)
+                .map(proxy_text)
+                .unwrap_or_default(),
+            value
+                .get_mut("no_proxy")
+                .map(serde_json::Value::take)
+                .and_then(no_proxy_text),
+        ),
+        Err(_) => (String::new(), None),
+    };
+    let proxy = match proxy.is_empty() && names_a_proxy(bytes) {
+        true => UNREADABLE.to_owned(),
+        false => proxy,
+    };
+    Values {
+        proxy,
+        no_proxy,
+        ..Values::default()
+    }
+}
+
 /// The saved order with unknown and repeated names dropped and every source it lacks appended
 /// in the default order.
 /// Reads the `keybinds` map leniently: a shortcut saved as one string counts as a list of one, and
@@ -3687,11 +3812,138 @@ fn place_lyrics_provider(
     true
 }
 
+/// What the proxy leaves alone, as typed in Settings, the way it is kept: an empty field, or the
+/// built-in list, keeps no list at all, which stands for the built-in one.
+fn bypass_list(typed: &str) -> Option<String> {
+    let typed = typed.trim();
+    (!typed.is_empty() && typed != net::DIRECT).then(|| typed.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::queue::Stub;
     use ui::PinKind;
+
+    #[test]
+    fn an_empty_bypass_list_or_the_built_in_one_is_kept_as_none() {
+        assert_eq!(bypass_list(""), None);
+        assert_eq!(bypass_list("   "), None);
+        assert_eq!(bypass_list(&format!(" {} ", net::DIRECT)), None);
+        assert_eq!(
+            bypass_list(" music.example,10.0.0.0/8 "),
+            Some("music.example,10.0.0.0/8".to_owned())
+        );
+    }
+
+    #[test]
+    fn the_proxy_and_its_bypass_list_load_from_settings_json() {
+        let load = |json: &str| {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join("settings.json");
+            fs::write(&path, json).unwrap();
+            let store = StateStore::new(Database::at(root.path().join("state.sqlite")));
+            let settings = AppSettings::load_from(path, store);
+            (settings.proxy().to_owned(), settings.no_proxy().to_owned())
+        };
+        assert_eq!(load("{}"), (String::new(), net::DIRECT.to_owned()));
+        assert_eq!(
+            load(r#"{"proxy": "socks5h://proxy.example:1080", "no_proxy": "music.example"}"#),
+            (
+                "socks5h://proxy.example:1080".to_owned(),
+                "music.example".to_owned()
+            )
+        );
+    }
+
+    #[test]
+    fn a_proxy_not_saved_as_text_reads_as_its_text_a_bypass_list_exempts_nothing_and_the_rest_loads()
+     {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("settings.json");
+        let saved = r#"{"proxy": 3128, "no_proxy": ["nas,*,x"], "taskbar_progress": false}"#;
+        fs::write(&path, saved).unwrap();
+        let store = StateStore::new(Database::at(root.path().join("state.sqlite")));
+        let settings = AppSettings::load_from(path, store);
+        assert_eq!(settings.proxy(), "3128");
+        assert_eq!(settings.no_proxy(), "<unreadable>");
+        assert!(!settings.taskbar_progress());
+
+        let path = root.path().join("null.json");
+        fs::write(&path, r#"{"proxy": null, "no_proxy": null}"#).unwrap();
+        let store = StateStore::new(Database::at(root.path().join("null.sqlite")));
+        let settings = AppSettings::load_from(path, store);
+        assert_eq!(settings.proxy(), "");
+        assert_eq!(settings.no_proxy(), net::DIRECT);
+    }
+
+    #[test]
+    fn a_settings_file_that_does_not_load_still_keeps_the_proxy_it_names() {
+        let root = tempfile::tempdir().unwrap();
+        let load = |name: &str, json: &str| {
+            let path = root.path().join(format!("{name}.json"));
+            fs::write(&path, json).unwrap();
+            let store = StateStore::new(Database::at(root.path().join(format!("{name}.sqlite"))));
+            AppSettings::load_from(path, store).proxy().to_owned()
+        };
+        let typed = r#"{"proxy": "socks5h://corp.example:1080", "taskbar_progress": "on"}"#;
+        assert_eq!(load("typed", typed), "socks5h://corp.example:1080");
+        let broken = load("broken", r#"{"proxy": "socks5h://corp.example:1080",, }"#);
+        assert!(!broken.is_empty() && net::Proxy::parse(&broken).is_none());
+        let own = load("own", "{\n  \"proxy\": \"\",\n  \"volume\": oops\n}");
+        assert_eq!(own, "");
+        let twice = "{\n  \"proxy\": \"socks5h://corp.example:1080\",\n  \"proxy\": \"\",\n  \"volume\": 1\n}";
+        let twice = load("twice", twice);
+        assert!(!twice.is_empty() && net::Proxy::parse(&twice).is_none());
+        assert_eq!(load("none", r#"{"volume": oops}"#), "");
+        let path = root.path().join("listed.json");
+        let listed = r#"{"no_proxy": " music.example ", "taskbar_progress": "on"}"#;
+        fs::write(&path, listed).unwrap();
+        let store = StateStore::new(Database::at(root.path().join("listed.sqlite")));
+        assert_eq!(
+            AppSettings::load_from(path, store).no_proxy(),
+            "music.example"
+        );
+    }
+
+    #[test]
+    fn a_file_that_is_not_json_names_a_proxy_unless_each_is_the_empty_line_sonora_writes() {
+        for named in [
+            r#"{"proxy": "socks5h://corp.example:1080",, }"#,
+            r#"{"proxy" : "socks5h://corp.exa"#,
+            r#"{"proxy": "", "proxy": "socks5h://corp.example:1080",}"#,
+            r#"{proxy: 'http://corp.example:3128',}"#,
+            r#"{"proxy": ""socks5h://corp.example:1080", oops}"#,
+            r#"{"proxy" "socks5h://corp.example:1080", oops}"#,
+            r#"{"proxy"#,
+            r#"{"proxy": null, oops}"#,
+            r#"{"proxy": "" socks5h://corp.example:1080, oops}"#,
+            r#"{"proxy": "", "socks5h://corp.example:1080", oops}"#,
+            r#"{"volume": oops, "proxy": ""}"#,
+            r#"{"volume": oops, "proxy": """#,
+            r#"{"pro\u0078y": "socks5h://corp.example:1080", oops}"#,
+            "{\n  \"volume\": oops,\n  \"proxy\": \"\"\n  \"socks5h://corp.example:1080\"\n}",
+        ] {
+            assert!(names_a_proxy(named.as_bytes()), "{named}");
+        }
+        assert!(names_a_proxy(b"{\"\xff\": oops}"));
+        for unnamed in [
+            "{\n  \"proxy\": \"\",\n  \"no_proxy\": \"x\",\n  \"volume\": oops\n}",
+            "{\r\n  \"proxy\": \"\",\r\n  \"volume\": oops\r\n}",
+            r#"{"volume": oops}"#,
+        ] {
+            assert!(!names_a_proxy(unnamed.as_bytes()), "{unnamed}");
+        }
+    }
+
+    #[test]
+    fn a_blank_bypass_list_in_settings_json_stands_for_the_built_in_one() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("settings.json");
+        fs::write(&path, r#"{"no_proxy": "   "}"#).unwrap();
+        let store = StateStore::new(Database::at(root.path().join("state.sqlite")));
+        assert_eq!(AppSettings::load_from(path, store).no_proxy(), net::DIRECT);
+    }
 
     #[test]
     fn taskbar_progress_defaults_on_and_loads_off_from_settings_json_after_a_restart() {

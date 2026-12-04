@@ -21,9 +21,17 @@ pub struct SkipSegment {
 }
 
 /// Reads sponsors, self-promotion and non-music sections without changing the audio stream.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct Client {
-    http: reqwest::Client,
+    http: net::Http,
+}
+
+impl Default for Client {
+    fn default() -> Self {
+        Self {
+            http: net::Http::new(net::client),
+        }
+    }
 }
 
 #[derive(Deserialize)]

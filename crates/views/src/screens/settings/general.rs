@@ -1,9 +1,9 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, SharedString, div};
+use gpui::{AnyElement, Context, Entity, SharedString, div};
 use i18n::{Language, t};
 use router::Screen;
-use state::Source;
-use ui::{Button, MenuItem, Picker, Saver, Switch};
+use state::{Network, Source};
+use ui::{Button, Field, Form, Input, MenuItem, Picker, Saver, Switch};
 
 use super::{Group, LANGUAGES, SettingsView, Slot};
 use crate::shared::popups::matches_query;
@@ -12,8 +12,8 @@ const STARTUP: &str = "startup";
 const PROVIDER: &str = "provider";
 
 impl SettingsView {
-    /// The General page: how Sonora starts, how its window lives on the desktop, and how its
-    /// menus behave. How things look is on the Appearance tab.
+    /// The General page: how Sonora starts, how its window lives on the desktop, how its menus
+    /// behave, and the proxy it reaches the network through. How things look is on the Appearance tab.
     pub(super) fn general_groups(&self) -> Vec<Group> {
         vec![
             Group::new("settings-group-startup").rows([
@@ -26,7 +26,73 @@ impl SettingsView {
                 .rows(taskbar_slots())
                 .rows([Slot::Saver]),
             Group::new("settings-group-context-menus").rows([Slot::AdaptiveMenu]),
+            Group::new("settings-group-network").rows([Slot::Proxy, Slot::NoProxy]),
         ]
+    }
+
+    /// The proxy's address and the button that saves it. An empty field saved goes back to the
+    /// proxy the environment names, if any.
+    pub(super) fn proxy_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let (title, detail) = (t!("settings-proxy"), t!("settings-proxy-detail"));
+        self.saved_field_row("proxy", title, detail, &self.proxy, Self::save_proxy, cx)
+    }
+
+    /// What the proxy leaves alone and the button that saves it. An empty field saved goes back to
+    /// the built-in list, which the field then shows.
+    pub(super) fn no_proxy_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let (title, detail) = (t!("settings-no-proxy"), t!("settings-no-proxy-detail"));
+        self.saved_field_row(
+            "no-proxy",
+            title,
+            detail,
+            &self.no_proxy,
+            Self::save_no_proxy,
+            cx,
+        )
+    }
+
+    /// A field and the button that saves it, laid out as the Sessions server's row, with Enter in
+    /// the field saving too. On a narrow page the field narrows and the title stays whole.
+    fn saved_field_row(
+        &self,
+        id: &str,
+        title: SharedString,
+        detail: SharedString,
+        input: &Entity<Input>,
+        save: fn(&mut Self, &mut Context<Self>),
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let button = Button::new(format!("{id}-save"))
+            .flex_none()
+            .secondary()
+            .small()
+            .label(t!("common-save"))
+            .on_click(cx.listener(move |this, _, _, cx| save(this, cx)));
+        let form = Form::new(format!("settings-{id}-form"))
+            .flex_1()
+            .min_w_0()
+            .max_w(Picker::WIDE)
+            .field(Field::new(input, cx).end(button))
+            .on_submit(cx.listener(move |this, _, _, cx| save(this, cx)));
+        let control = div().flex_1().min_w_0().flex().justify_end().child(form);
+
+        super::Row::new(title, control.into_any_element())
+            .detail(detail)
+            .yielding()
+            .into_any_element()
+    }
+
+    fn save_proxy(&mut self, cx: &mut Context<Self>) {
+        let typed = self.proxy.read(cx).text().to_owned();
+        Network::global(cx).update(cx, |network, cx| network.save_proxy(&typed, cx));
+    }
+
+    fn save_no_proxy(&mut self, cx: &mut Context<Self>) {
+        let typed = self.no_proxy.read(cx).text().to_owned();
+        Network::global(cx).update(cx, |network, cx| network.save_no_proxy(&typed, cx));
+        let list = self.settings.read(cx).no_proxy().to_owned();
+        self.no_proxy
+            .update(cx, |input, cx| input.set_text(list, cx));
     }
 
     pub(super) fn startup_row(&self, cx: &mut Context<Self>) -> AnyElement {

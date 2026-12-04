@@ -548,13 +548,15 @@ fn xrpc(server: &str, method: &str) -> String {
 
 /// The client every teal.fm request goes through. Unlike the shared scrobbling client it refuses
 /// plain http, redirects included, since it carries the app password and the tokens it buys.
-fn http() -> Result<&'static reqwest::Client> {
-    static HTTP: OnceLock<reqwest::Result<reqwest::Client>> = OnceLock::new();
+fn http() -> Result<&'static net::Http> {
+    static HTTP: OnceLock<reqwest::Result<net::Http>> = OnceLock::new();
     HTTP.get_or_init(|| {
-        reqwest::Client::builder()
-            .https_only(true)
-            .timeout(REQUEST_WAIT)
-            .build()
+        net::Http::try_new(|| {
+            net::proxied(reqwest::Client::builder())
+                .https_only(true)
+                .timeout(REQUEST_WAIT)
+                .build()
+        })
     })
     .as_ref()
     .map_err(|error| anyhow!("cannot build the teal.fm http client: {error}"))

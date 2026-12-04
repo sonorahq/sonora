@@ -117,7 +117,7 @@ struct Commit {
 }
 
 /// Reads every contributor and the authors of the latest commits, both without bots or agents.
-async fn fetch(http: &reqwest::Client) -> Result<(Vec<Contributor>, Vec<Contributor>)> {
+async fn fetch(http: &net::Http) -> Result<(Vec<Contributor>, Vec<Contributor>)> {
     let mut people = Vec::new();
     for page in 1..=PAGES {
         let accounts: Vec<Account> = get(
@@ -149,7 +149,7 @@ async fn fetch(http: &reqwest::Client) -> Result<(Vec<Contributor>, Vec<Contribu
     Ok((people, recent))
 }
 
-async fn get<T: serde::de::DeserializeOwned>(http: &reqwest::Client, url: &str) -> Result<T> {
+async fn get<T: serde::de::DeserializeOwned>(http: &net::Http, url: &str) -> Result<T> {
     http.get(url)
         .header("User-Agent", AGENT)
         .header("Accept", "application/vnd.github+json")

@@ -19,12 +19,12 @@ const AGENT: &str = concat!(
 /// The lrc.red catalogue of Apple Music lyrics. Its terms ask every client to name itself with a
 /// link and a contact email in the User-Agent.
 pub struct LrcRed {
-    http: reqwest::Client,
+    http: net::Http,
 }
 
 impl LrcRed {
     /// Sends every request through `http`, which the app shares between its lyrics sources.
-    pub fn new(http: reqwest::Client) -> Self {
+    pub fn new(http: net::Http) -> Self {
         Self { http }
     }
 

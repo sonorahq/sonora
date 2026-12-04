@@ -21,7 +21,7 @@ const CACHE_SWEEP: Duration = Duration::from_secs(60 * 60);
 type Sent = Pin<Box<dyn Future<Output = Result<Response<AsyncBody>>> + Send>>;
 
 pub struct Client {
-    inner: reqwest::Client,
+    inner: net::Http,
     handle: Handle,
     user_agent: HeaderValue,
     cache: Option<Arc<Mutex<DiskCache>>>,
@@ -43,10 +43,12 @@ impl Client {
             handle.spawn_blocking(move || with_cache(&cache, |cache| cache.sweep()));
         }
         Self {
-            inner: music::tls::preconfigure(reqwest::Client::builder())
-                .user_agent(USER_AGENT)
-                .build()
-                .unwrap_or_default(),
+            inner: net::Http::new(|| {
+                music::tls::preconfigure(net::proxied(reqwest::Client::builder()))
+                    .user_agent(USER_AGENT)
+                    .build()
+                    .unwrap_or_else(|_| net::client())
+            }),
             handle: handle.clone(),
             user_agent: HeaderValue::from_static(USER_AGENT),
             cache,
@@ -64,7 +66,7 @@ impl HttpClient for Client {
     }
 
     fn send(&self, request: Request<AsyncBody>) -> Sent {
-        let client = self.inner.clone();
+        let client = self.inner.client();
         let handle = self.handle.clone();
         let cache = self.cache.clone();
 
