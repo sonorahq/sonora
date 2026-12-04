@@ -69,31 +69,27 @@ const BANNER_SIDE_FADE: f32 = 0.2;
 /// How much wider than the page the banner is drawn, so it still reaches both edges while the
 /// page width it was measured from lags a resize by a frame.
 const BANNER_SLACK: f32 = 0.06;
-/// The blurs the banner steps through on its way down, each with the share of the stretch from
-/// the hero's top to the banner's bottom at which it has fully taken over from the one above.
-/// Everything above the hero stays sharp, wherever the page width puts it, and the blur grows
-/// slowly at first so it has no visible start. Each step costs a blur pass on every frame the
-/// banner shows, and under the shade and the fade a finer ladder, or a wider blur at the bottom,
-/// looks no different.
+/// The blurs the banner steps through on its way down, each with the share of the way from the
+/// hero's top to the banner's bottom at which it has fully taken over from the one above.
 const BANNER_BLURS: [(f32, Pixels); 3] = [(0.25, px(1.)), (0.45, px(4.5)), (0.7, px(11.))];
-/// How far every copy of the banner picture reaches past the box, which also sets how the
-/// picture is framed. It is well over twice the widest blur, so no blur pulls in the
-/// transparent edge.
+/// How far every copy of the banner picture reaches past its edges. It is well over twice the
+/// widest blur, so no blur pulls in the transparent edge.
 const BANNER_BLEED: Pixels = px(48.);
 /// How far above its own mark each banner blur starts fading in, as a share of the same
 /// stretch. It is about as long as the gap between marks, so the blurs cross-fade with no step.
 const BANNER_RAMP: f32 = 0.25;
 /// How far past the next blur's mark each banner blur still reaches, fading out, as a share of
-/// the same stretch. The next blur covers it from its mark on, so it is drawn no further, and
-/// the fade hides its end where the next one is see-through, along the picture's faded sides.
+/// the same stretch.
 const BANNER_OVERLAP: f32 = 0.125;
-/// How much of a banner blur's radius each step of shrinking stands in for. A wide blur keeps no
-/// detail a smaller copy would lose, so it is worked out on a copy drawn that many times smaller
-/// and stretched back over its place, which leaves its passes a fraction of the pixels.
+/// The radius each step of shrinking stands in for. A banner blur is worked out on a copy drawn
+/// `blur / BANNER_SHRINK` times smaller, rounded down, and stretched back over its place.
 const BANNER_SHRINK: Pixels = px(5.);
-/// How far the renderer grows a blurred layer past its bounds, as a multiple of the blur. The
-/// layer's fades are measured from those grown bounds.
+/// How far gpui grows a blurred layer past its bounds, as a multiple of the blur. A copy of the
+/// private `BLUR_REACH` in gpui's `window.rs`, which gpui does not export.
 const BLUR_REACH: f32 = 3.;
+/// The shortest a banner blur's layer gets when its stretch is barely longer than the blur's
+/// reach, so the layer keeps a size to blur.
+const BANNER_BLUR_MIN_SPAN: Pixels = px(1.);
 /// How much of the page colour lies over the whole banner, so it sits back behind the page.
 const BANNER_DIM: f32 = 0.3;
 /// The shade that deepens toward the banner's bottom on top of `BANNER_DIM`: where it starts, as
@@ -443,16 +439,10 @@ impl ArtistView {
             .into_any_element()
     }
 
-    /// The artist's banner behind the hero, `height` tall and bled past the page's `inset` to
-    /// its edges, with the hero's top `hero` below its own. It spans the side `margin` of a wide
-    /// window too, so its parent has to be as wide as the content area, since its blurs never
-    /// reach far past that parent. It is dimmed throughout and stays sharp above the hero, then
-    /// blurs, darkens and fades harder until it is gone at its bottom.
-    /// Without a banner the portrait stands in, blurred to a wash of its colours so it does not
-    /// repeat the cover beside it. None when the artist has neither, or has only a portrait
-    /// while blurs are off.
-    /// Every blur runs again on each frame the banner shows, scrolling included, so each covers
-    /// only the stretch where it shows and the wide ones work on a smaller copy.
+    /// The artist's banner behind the hero, `height` tall with the hero's top `hero` below its
+    /// own, bled past the page's `inset` and side `margin`, so its parent has to be as wide as the
+    /// content area. Without a banner the portrait stands in as a wash of its colours, so it is
+    /// None only for an artist with no banner and either no portrait or blurs off.
     fn banner(
         &self,
         inset: Pixels,
@@ -471,7 +461,8 @@ impl ArtistView {
         // frame later, so a window being resized would show the box's edge past the picture.
         // Everything is drawn a little wider than the box, centred in it, and the box clips the
         // rest.
-        let width = (self.width + (inset + margin) * 2.) * (1. + BANNER_SLACK);
+        let room = self.width + (inset + margin) * 2.;
+        let width = room * (1. + BANNER_SLACK);
         let theme = cx.theme();
         let shade = div()
             .absolute()
@@ -495,31 +486,32 @@ impl ArtistView {
         }
         .max(height);
         let across = (tall * BANNER_ASPECT).min(width);
+        let wide = across + bleed * 2.;
         // The fade grows from nothing with the room either side, so a page whose width sits near
-        // the point where the picture stops filling it does not flick the fade on and off.
-        let side = bleed + ((width - across) / 2.).min(across * BANNER_SIDE_FADE);
-        let lifted = (tall - height) * BANNER_ANCHOR;
-        // A picture as wide as the box fades only past the box's edges, so it fades nowhere and
+        // the point where the picture stops filling it does not flick the fade on and off. It
+        // runs from the edge of the bled picture, or from the box's edge where the box cuts the
+        // picture off, since every renderer measures it from there.
+        let side = bleed + ((width - across) / 2.).min(across * BANNER_SIDE_FADE)
+            - ((wide - room) / 2.).max(Pixels::ZERO);
+        // With no fade left the picture covers the box and its bleed reaches well past it, so
         // nothing under it shows.
-        let fills = across >= width;
-        // The picture drawn `scale` times smaller, for a layer whose top left corner lies at the
-        // picture's left edge, `top` below the box's top.
+        let fills = side <= Pixels::ZERO;
+        let side = side.max(Pixels::ZERO);
+        let lifted = (tall - height) * BANNER_ANCHOR;
+        // The picture drawn `scale` times smaller and centred, `top` below the box's top.
         let copy = |scale: f32, top: Pixels| {
             Artwork::new(Some(url.clone()))
-                .size((across + bleed * 2.) / scale)
+                .size(wide / scale)
                 .wide((tall + bleed * 2.) / scale)
                 .overlay()
                 .absolute()
+                .left(relative(0.5))
+                .ml(-wide / 2. / scale)
                 .top((-top - lifted - bleed) / scale)
         };
-        let picture = copy(1., Pixels::ZERO)
-            .left(relative(0.5))
-            .ml(-(across / 2. + bleed))
-            .when(!fills, |this| this.fade_sides(side, side));
         // A picture washed out over the whole box, `size` by `tall` and centred across it, with
-        // its top `top` below the box's. The wash keeps nothing but colours, so it is worked out
-        // on a copy of the box drawn small. That copy is clipped to the box's shape, so the wash
-        // still thins out along the box's edges as it always has.
+        // its top `top` below the box's. It is worked out on a copy of the box drawn small, which
+        // is clipped to the box's shape, so the wash still thins out along the box's edges.
         let washed = |size: Pixels, tall: Pixels, top: Pixels| {
             let scale = shrink(BANNER_WASH);
             div()
@@ -547,7 +539,7 @@ impl ArtistView {
             .iter()
             .enumerate()
             .map(|(index, &(mark, blur))| {
-                let start = hero + below * (mark - BANNER_RAMP);
+                let full = hero + below * mark;
                 let (end, out) = match BANNER_BLURS.get(index + 1) {
                     Some(&(next, _)) => (
                         hero + below * (next + BANNER_OVERLAP),
@@ -556,12 +548,12 @@ impl ArtistView {
                     None => (height, Pixels::ZERO),
                 };
                 // The renderer grows the layer by the blur's reach and fades it from there, so the
-                // layer sits that far inside the stretch. Every stretch is longer than twice its
-                // blur's reach, so the layer, and the small copy at its bottom, stay inside the
-                // box, which would clip them.
+                // layer sits that far inside its stretch and stays inside the box. A stretch too
+                // short for the reach starts higher, with a longer fade that still ends at the mark.
                 let reach = blur * BLUR_REACH;
-                let span = (end - start - reach * 2.).max(px(1.));
-                let wide = across + bleed * 2.;
+                let span =
+                    (end - (full - below * BANNER_RAMP) - reach * 2.).max(BANNER_BLUR_MIN_SPAN);
+                let start = end - span - reach * 2.;
                 let scale = shrink(blur);
                 div()
                     .absolute()
@@ -571,8 +563,7 @@ impl ArtistView {
                     .w(wide / scale)
                     .h(span / scale)
                     .blur(blur / scale)
-                    .fade_edges(below * BANNER_RAMP / scale, out / scale)
-                    .when(!fills, |this| this.fade_sides(side / scale, side / scale))
+                    .fade_edges((full - start) / scale, out / scale)
                     .map(|this| stretched(this, scale))
                     // Only what the blur reads is drawn into the layer.
                     .child(
@@ -609,15 +600,25 @@ impl ArtistView {
                         tall + bleed * 2.,
                         -lifted - bleed,
                     )),
-                    // The same picture lies under the banner across the whole box, washed out
-                    // like a missing banner's portrait, so a picture narrower than the page has
-                    // its colours either side.
+                    // The same picture lies under the banner across the whole box, washed out,
+                    // so a picture narrower than the page has its colours either side. The sharp
+                    // picture and its blurs fade out together in one layer no wider than the box,
+                    // which every renderer fades from the same edge.
                     None => this
                         .when(effects() && !fills, |this| {
                             this.child(washed(width + spread * 2., height + spread * 2., -spread))
                         })
-                        .child(picture)
-                        .when(effects(), |this| this.children(steps)),
+                        .child(
+                            div().absolute().inset_0().flex().justify_center().child(
+                                div()
+                                    .relative()
+                                    .size_full()
+                                    .max_w(wide)
+                                    .fade_sides(side, side)
+                                    .child(copy(1., Pixels::ZERO))
+                                    .when(effects(), |this| this.children(steps)),
+                            ),
+                        ),
                 })
                 .child(shade)
                 .into_any_element(),
