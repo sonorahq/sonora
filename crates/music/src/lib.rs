@@ -39,11 +39,11 @@ pub use calendar::ReleaseDate;
 pub use models::SearchPart;
 pub use models::{
     Album, AlbumCatalogue, AlbumDetail, Arrival, Artist, ArtistCatalogue, ArtistProfile, ArtistRef,
-    Comment, Contributor, CoverSize, Credit, Found, Genre, GenreDetail, GenreItem, GenreSection,
-    HomeFeed, ImportedPlaylist, Lyrics, LyricsHit, LyricsLane, LyricsLine, LyricsQuery, LyricsWord,
-    PinOutcome, PinTarget, PinTargetKind, Playlist, PlaylistDetail, RadioStation, ReleaseType,
-    RomanizedText, SavedArtist, ScanDepth, ScanReport, StationDraft, Track, TrackKey, TrackTags,
-    UserDetail, UserProfile, Voice, WritingSystem,
+    Comment, Contributor, CoverSize, Credit, Engagement, Found, Genre, GenreDetail, GenreItem,
+    GenreSection, HomeFeed, ImportedPlaylist, Lyrics, LyricsHit, LyricsLane, LyricsLine,
+    LyricsQuery, LyricsWord, PinOutcome, PinTarget, PinTargetKind, Playlist, PlaylistDetail,
+    RadioStation, ReleaseType, RomanizedText, SavedArtist, ScanDepth, ScanReport, StationDraft,
+    Track, TrackKey, TrackTags, UserDetail, UserProfile, Voice, WritingSystem,
 };
 pub use redact::redact;
 pub use smart::{
@@ -255,6 +255,18 @@ pub trait MusicApi: Send + Sync {
         _reply_to: Option<&Comment>,
     ) -> Result<Comment> {
         anyhow::bail!("writing comments is not supported")
+    }
+
+    /// How listeners took to the track `track_id`. A provider that counts nothing answers
+    /// nothing known.
+    async fn engagement(&self, _track_id: &str) -> Result<Engagement> {
+        Ok(Engagement::default())
+    }
+
+    /// Reposts a track to the listener's followers, or takes the repost back. Only a provider
+    /// whose capabilities list `reposts` answers.
+    async fn set_reposted(&self, _track_id: &str, _reposted: bool) -> Result<()> {
+        anyhow::bail!("reposting is not supported")
     }
 
     async fn artist(&self, artist_id: &str) -> Result<Artist>;
@@ -1332,6 +1344,8 @@ pub struct Capabilities {
     pub comment_likes: bool,
     /// The listener can leave a comment, or reply to one, through `MusicApi::post_comment`.
     pub comment_writing: bool,
+    /// The listener can repost a track to their followers through `MusicApi::set_reposted`.
+    pub reposts: bool,
     /// Where an account's page is, so the listener's own account and a commenter's open like
     /// anyone else's.
     pub account_pages: AccountPages,
@@ -1385,6 +1399,7 @@ impl Capabilities {
         comments: false,
         comment_likes: false,
         comment_writing: false,
+        reposts: false,
         account_pages: AccountPages::None,
         banner_shape: BANNER_SHAPE,
     };
@@ -1415,6 +1430,7 @@ impl Capabilities {
         comments: false,
         comment_likes: false,
         comment_writing: false,
+        reposts: false,
         account_pages: AccountPages::None,
         banner_shape: BANNER_SHAPE,
     };

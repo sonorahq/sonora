@@ -129,6 +129,7 @@ impl LocalProvider {
                 comments: false,
                 comment_likes: false,
                 comment_writing: false,
+                reposts: false,
                 account_pages: AccountPages::None,
                 banner_shape: music::BANNER_SHAPE,
             },
