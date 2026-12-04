@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui::{App, EntityId, SpringConfig, SpringState, Task, Window};
+use gpui::{App, EntityId, SpringConfig, SpringState, Subscription, Task, Window};
 use music::{Listening, Spectrum};
 use ui::Levels;
 
@@ -49,6 +49,8 @@ struct State {
     drawn: Option<Instant>,
     /// Owns the next update without retaining a hidden or dropped visualizer.
     pacing: Option<Task<()>>,
+    /// Waits for the window to become visible so rendering can resume the updates.
+    visibility: Option<Subscription>,
     /// How far the spectrum has come into view, from 0 hidden to 1 at full height.
     presence: SpringState,
 }
@@ -78,16 +80,21 @@ impl VisualizerDrive {
         self.state.borrow().presence.position.clamp(0., 1.)
     }
 
-    /// Marks the visualizer as on screen in `watch` and starts stepping it if it is not
-    /// already. Call it from every render that draws the visualizer, saying whether what it
-    /// shows `playing`. A paused spectrum that has fallen flat stays as it is drawn, with no
-    /// updates at all, until a render says it plays again.
+    /// Call from each render that shows the visualizer. A paused spectrum stops updating
+    /// once it settles and resumes when playback does.
     pub fn show(&self, watch: EntityId, spectrum: Spectrum, playing: bool, window: &mut Window) {
         let mut state = self.state.borrow_mut();
         state.visible = true;
         state.playing = playing;
         state.seen = Some(Instant::now());
-        if state.resting && !playing {
+        state.visibility.get_or_insert_with(|| {
+            window.observe_window_visibility(move |visibility, _, cx| {
+                if visibility.is_visible() {
+                    cx.notify(watch);
+                }
+            })
+        });
+        if !window.is_visible() || (state.resting && !playing) {
             return;
         }
         state.resting = false;
@@ -108,7 +115,7 @@ impl VisualizerDrive {
         state.seen = Some(Instant::now());
         // A spectrum whose updates stopped while in view still has its sink to run.
         state.resting = false;
-        if state.armed || state.presence == HIDDEN {
+        if state.armed || state.presence == HIDDEN || !window.is_visible() {
             return;
         }
         drop(state);
@@ -127,9 +134,8 @@ impl VisualizerDrive {
         window.on_next_frame(move |window, cx| drive.step(watch, window, cx));
     }
 
-    /// Samples the analyzer, moves the spectrum in or out of view and schedules the next update
-    /// independently of drawing. It stops once the view no longer renders or the spectrum has
-    /// sunk away.
+    /// Samples the analyzer and advances the spectrum's animation independently of draws.
+    /// Updates stop when the view goes away or the spectrum reaches rest.
     fn step(&self, watch: EntityId, window: &mut Window, cx: &mut App) {
         let now = Instant::now();
         let redraw = {
@@ -137,21 +143,15 @@ impl VisualizerDrive {
             let gone = state
                 .seen
                 .is_none_or(|seen| now.duration_since(seen) > HEARTBEAT + STALL);
-            if gone {
+            // A covered window draws nothing, so the updates stop until it shows again and its
+            // visibility observer has the owner draw.
+            if gone || !window.is_visible() {
                 state.armed = false;
                 state.listening = None;
                 state.pacing = None;
-                state.presence = HIDDEN;
-                return;
-            }
-            // Frames the window does not show are never drawn, so the updates stop until it
-            // shows again. The owner is left to draw once more then, which starts them again.
-            if !window.is_visible() {
-                state.armed = false;
-                state.listening = None;
-                state.pacing = None;
-                drop(state);
-                cx.notify(watch);
+                if gone {
+                    state.presence = HIDDEN;
+                }
                 return;
             }
             let since = state
