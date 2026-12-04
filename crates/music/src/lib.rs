@@ -1065,6 +1065,12 @@ pub trait Player: Send + Sync {
         false
     }
 
+    /// Whether the player sounds through a program of its own that stays on the device it opened
+    /// when the system's default output moves. The caller rebuilds such a player to follow it.
+    fn keeps_device(&self) -> bool {
+        false
+    }
+
     fn spectrum(&self) -> Option<Spectrum> {
         None
     }
