@@ -156,6 +156,15 @@ impl MusicApi for SoundCloudClient {
         Ok(self.comment_pages(numeric(id)?, artist))
     }
 
+    async fn timed_comments(&self, track: &Track) -> Result<Option<Vec<Comment>>> {
+        let id = track
+            .id
+            .as_ref()
+            .and_then(TrackId::provider)
+            .context("the track has no soundcloud id")?;
+        Ok(Some(self.waveform_comments(numeric(id)?).await?))
+    }
+
     async fn set_comment_liked(&self, track_id: &str, comment_id: &str, liked: bool) -> Result<()> {
         self.like_comment(numeric(track_id)?, comment_id, liked)
             .await

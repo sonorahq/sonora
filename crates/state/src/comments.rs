@@ -70,6 +70,10 @@ pub struct Comments {
     /// had liked it then, which the likes counted then take in.
     engagement: Option<(Engagement, bool)>,
     counting: Option<Task<()>>,
+    /// The comments the provider's own player pins along the song, in the song's order, where
+    /// it keeps them apart from the listing. They stand in for the timed comments read so far.
+    pinned: Option<Vec<Comment>>,
+    pinning: Option<Task<()>>,
 }
 
 impl Comments {
@@ -109,6 +113,8 @@ impl Comments {
             writes: Vec::new(),
             engagement: None,
             counting: None,
+            pinned: None,
+            pinning: None,
         }
     }
 
@@ -258,9 +264,10 @@ impl Comments {
         self.posted
     }
 
-    /// The comments left at a moment of the song, in the song's order.
+    /// The comments left at a moment of the song, in the song's order: the ones the provider
+    /// pins along the song where it keeps them apart, else the timed ones read so far.
     pub fn timed(&self) -> &[Comment] {
-        &self.timed
+        self.pinned.as_deref().unwrap_or(&self.timed)
     }
 
     /// Whether the listing has pages not read yet.
@@ -484,6 +491,7 @@ impl Comments {
         };
         self.state = CommentsState::Loading;
         self.count(&track, client.clone(), cx);
+        self.pin(&track, &listed, client.clone(), cx);
         let read = self.io.spawn(async move {
             let mut pages = client.comments(&listed).await?;
             let first = pages.recv().await.transpose()?;
@@ -513,6 +521,43 @@ impl Comments {
             .ok();
         }));
         cx.notify();
+    }
+
+    /// Reads the comments the provider pins along the song `track`, as `listed`, beside the
+    /// listing, so they pop up as playback passes them however little of the listing is read.
+    fn pin(
+        &mut self,
+        track: &TrackId,
+        listed: &music::Track,
+        client: std::sync::Arc<dyn music::MusicApi>,
+        cx: &mut Context<Self>,
+    ) {
+        let listed = listed.clone();
+        let read = self
+            .io
+            .spawn(async move { client.timed_comments(&listed).await });
+        let held = track.clone();
+        self.pinning = Some(cx.spawn(async move |this, cx| {
+            let pinned = join(read).await;
+            this.update(cx, |this, cx| {
+                if this.track.as_ref() != Some(&held) {
+                    return;
+                }
+                match pinned {
+                    Ok(Some(mut pinned)) => {
+                        pinned.sort_by_key(|comment| comment.at.unwrap_or_default());
+                        this.pinned = Some(pinned);
+                    }
+                    Ok(None) => {}
+                    // the timed comments of the listing stand in
+                    Err(error) => {
+                        log::warn!("comments: cannot read the pinned comments: {error:#}")
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
     }
 
     /// Reads how listeners took to the song `track`, beside its comments.
@@ -576,10 +621,13 @@ impl Comments {
     fn place(&mut self, comment: Comment) {
         let Some(parent) = comment.parent.clone() else {
             if let Some(at) = comment.at {
-                let spot = self
-                    .timed
-                    .partition_point(|held| held.at.unwrap_or_default() <= at);
-                self.timed.insert(spot, comment.clone());
+                for timed in [Some(&mut self.timed), self.pinned.as_mut()]
+                    .into_iter()
+                    .flatten()
+                {
+                    let spot = timed.partition_point(|held| held.at.unwrap_or_default() <= at);
+                    timed.insert(spot, comment.clone());
+                }
             }
             self.comments.insert(0, comment);
             return;
@@ -688,6 +736,8 @@ impl Comments {
         self.task = None;
         self.engagement = None;
         self.counting = None;
+        self.pinned = None;
+        self.pinning = None;
     }
 }
 
