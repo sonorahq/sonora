@@ -162,8 +162,7 @@ fn bundle(language: Language) -> Bundle {
             }
         }
     }
-    let debug = log::log_enabled!(log::Level::Debug);
-    if debug || log::log_enabled!(log::Level::Warn) {
+    if log::log_enabled!(log::Level::Warn) {
         let untranslated = untranslated(language, &bundle);
         if !untranslated.is_empty() {
             log::warn!(
@@ -171,13 +170,11 @@ fn bundle(language: Language) -> Bundle {
                 language.id(),
                 untranslated.len()
             );
-            if debug {
-                log::debug!(
-                    "i18n: {} draws these keys in English: {}",
-                    language.id(),
-                    untranslated.join(", ")
-                );
-            }
+            log::debug!(
+                "i18n: {} draws these keys in English: {}",
+                language.id(),
+                untranslated.join(", ")
+            );
         }
     }
     bundle

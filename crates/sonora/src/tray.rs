@@ -275,8 +275,8 @@ fn open(cx: &mut App) {
     router::navigate(Destination::Song(id.to_string().into()), cx);
 }
 
-/// Loads a cover over HTTP or from disk and scales it to fit a menu row.
-/// On failure the menu can still show the caption.
+/// Reads a cover, over http or from the disk, and scales it down to a menu row. An unreadable
+/// cover leaves the caption on its own rather than holding up the rest of the menu.
 async fn art(cover: String, http: Arc<dyn HttpClient>, io: Io) -> Result<Art> {
     let fetched = match cover.starts_with("http://") || cover.starts_with("https://") {
         true => Some(fetch(&http, &cover).await?),
