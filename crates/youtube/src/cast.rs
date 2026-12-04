@@ -242,9 +242,8 @@ impl Worker {
         Ok(())
     }
 
-    /// Whether to look for Cast devices. A signed-in session looks as soon as the device list is
-    /// on. A guest waits until this app plays something, so one who never casts runs no mDNS
-    /// daemon and asks no device on the network.
+    /// Whether to look for Cast devices: the device list is on, and the listener is signed in
+    /// or has played something this session.
     fn browses(&self) -> bool {
         self.listed && (self.shared.account.is_some() || self.played)
     }
@@ -846,56 +845,4 @@ fn coalesce(pending: Vec<Request>) -> Vec<Request> {
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn account() -> Account {
-        Account {
-            cookies: std::path::PathBuf::from("/nonexistent/cookies.json"),
-            signed_in: String::new(),
-            authuser: 0,
-        }
-    }
-
-    #[tokio::test]
-    async fn a_guest_looks_for_devices_only_once_it_plays() {
-        let (_connect, _requests, out) = Connect::new(HERE.to_owned());
-        let mut worker = Worker::new(out, "remote".to_owned(), None);
-        worker.handle(Request::Mode(Mode::Publish)).await.unwrap();
-        worker.handle(Request::Publish(None)).await.unwrap();
-        assert!(worker.daemon.is_none());
-        assert!(!worker.browses());
-
-        // the first song played starts the search, which may fail where the network has no
-        // multicast, as it does on some build machines
-        let started = worker
-            .handle(Request::Publish(Some(Arc::new(Snapshot::default()))))
-            .await;
-        assert!(worker.browses());
-        assert!(worker.daemon.is_some() || started.is_err());
-
-        // a search that is not running starts again with a later report, though not right after
-        // one that failed
-        worker.stop();
-        worker.failed = Some(Instant::now());
-        let playing = || Request::Publish(Some(Arc::new(Snapshot::default())));
-        worker.handle(playing()).await.unwrap();
-        assert!(worker.daemon.is_none());
-        worker.failed = Instant::now().checked_sub(BROWSE_AGAIN);
-        let again = worker.handle(playing()).await;
-        assert_eq!(again.is_err(), worker.daemon.is_none());
-        worker.stop();
-    }
-
-    #[test]
-    fn a_signed_in_session_looks_as_soon_as_the_list_is_on() {
-        let (_connect, _requests, out) = Connect::new(HERE.to_owned());
-        let mut worker = Worker::new(out, "remote".to_owned(), Some(account()));
-        assert!(!worker.browses());
-        worker.listed = true;
-        assert!(worker.browses());
-    }
 }

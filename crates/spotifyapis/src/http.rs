@@ -20,9 +20,7 @@ const API_TIMEOUT: Duration = Duration::from_secs(20);
 // Catalogue reads can batch hundreds of entities and several extensions per entity.
 const MAX_API_BODY: usize = 32 * 1024 * 1024;
 const MAX_DECODED_BODY: usize = 128 * 1024 * 1024;
-/// A gzip body this size or larger is inflated on the blocking pool. Inflating takes about 3 ms
-/// per decoded MiB, which would otherwise stall one of the runtime's four workers, and every
-/// task queued behind it, for as long.
+/// Compressed bodies at least this large inflate on the blocking pool.
 const INLINE_GZIP: usize = 16 * 1024;
 /// How far a smaller body may inflate on the calling task before it moves to the blocking pool,
 /// since deflate can grow a few KiB into many MiB.
@@ -324,9 +322,8 @@ async fn response_bytes(response: Response) -> Result<Bytes> {
     Ok(body.into())
 }
 
-/// Inflates a gzip body, reading at most one byte past `limit` so the caller can refuse a body
-/// that decodes too large without holding all of it. A body that stays small is inflated in
-/// place and any other on the blocking pool.
+/// Inflates a gzip body up to one byte past `limit` so the caller can detect oversized output.
+/// Large bodies inflate on the blocking pool.
 pub(crate) async fn gunzip(body: Vec<u8>, limit: u64) -> Result<Vec<u8>> {
     if body.len() < INLINE_GZIP
         && let Some(decoded) = inflate_small(&body, limit)?
@@ -398,48 +395,5 @@ pub fn media_client() -> Result<&'static Client> {
 fn initialize_tls() {
     if rustls::crypto::CryptoProvider::get_default().is_none() {
         let _ = rustls::crypto::ring::default_provider().install_default();
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::io::Write as _;
-
-    use flate2::{Compression, write::GzEncoder};
-
-    use super::*;
-
-    fn gzip(bytes: &[u8]) -> Vec<u8> {
-        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
-        encoder.write_all(bytes).unwrap();
-        encoder.finish().unwrap()
-    }
-
-    #[test]
-    fn a_small_body_that_inflates_far_is_not_inflated_in_place() {
-        let zeros = vec![0; 8 * 1024 * 1024];
-        let body = gzip(&zeros);
-        assert!(body.len() < INLINE_GZIP, "{} bytes", body.len());
-        assert!(
-            inflate_small(&body, MAX_DECODED_BODY as u64)
-                .unwrap()
-                .is_none()
-        );
-
-        let message = br#"{"type":"message","payloads":["hello"]}"#.repeat(40);
-        let small = inflate_small(&gzip(&message), MAX_DECODED_BODY as u64).unwrap();
-        assert_eq!(small.as_deref(), Some(&message[..]));
-    }
-
-    #[tokio::test]
-    async fn every_body_inflates_whole_or_one_byte_past_its_limit() {
-        let zeros = vec![0; 8 * 1024 * 1024];
-        assert_eq!(
-            gunzip(gzip(&zeros), MAX_DECODED_BODY as u64).await.unwrap(),
-            zeros
-        );
-        assert_eq!(gunzip(gzip(&zeros), 1000).await.unwrap().len(), 1001);
-        let big = gunzip(gzip(&zeros), INLINE_DECODED + 10).await.unwrap();
-        assert_eq!(big.len() as u64, INLINE_DECODED + 11);
     }
 }

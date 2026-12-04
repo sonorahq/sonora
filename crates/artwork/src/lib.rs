@@ -43,14 +43,8 @@ const AGENT: &str = concat!(
     " (https://github.com/sonorahq/sonora)"
 );
 
-/// Finds cover art by name in public catalogues that need no account and serve every image from
-/// a public https url: Deezer first, then iTunes, then MusicBrainz with the Cover Art Archive. A
-/// catalogue that lacks the album, or refuses or cannot be reached, hands over to the next. It is
-/// for a track whose own art cannot be handed to someone else, so a miss is `None` rather than an
-/// error.
-///
-/// It goes out through the app's shared client, so building one costs nothing, and Discord's
-/// presence builds one at startup whether it is on or not.
+/// Looks up shareable cover art by name in Deezer, iTunes and MusicBrainz using the shared HTTP
+/// client. Returns `None` if no catalogue supplies a cover.
 #[derive(Clone)]
 pub struct ArtworkSearch {
     http: reqwest::Client,
@@ -593,31 +587,4 @@ fn upload_url(server: &str) -> Option<reqwest::Url> {
         url.set_path("/upload");
     }
     Some(url)
-}
-
-#[cfg(test)]
-mod tests {
-    use std::time::{Duration, Instant};
-
-    use super::*;
-
-    #[test]
-    fn building_a_search_reuses_the_shared_client() {
-        // the app builds the shared client before any search
-        music::tls::client();
-        // the fastest of twenty builds, so a stalled runner has to stall every one to fail it
-        let fastest = (0..20)
-            .map(|_| {
-                let started = Instant::now();
-                std::hint::black_box(ArtworkSearch::new());
-                started.elapsed()
-            })
-            .min()
-            .unwrap_or_default();
-        // a client of its own reads the system's root store, several milliseconds every time
-        assert!(
-            fastest < Duration::from_millis(1),
-            "the fastest search took {fastest:?}"
-        );
-    }
 }

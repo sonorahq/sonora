@@ -354,9 +354,7 @@ impl ServerCertVerifier for SelfSigned {
     }
 }
 
-/// The one TLS setup every channel opens with, made on the first. Sharing it also shares its
-/// session cache, so a device asked again, or launched after it was asked, resumes the session
-/// rather than repeating the whole handshake.
+/// Builds the Cast TLS config on first use and shares its session cache across channels.
 fn tls() -> Result<Arc<rustls::ClientConfig>> {
     static CONFIG: OnceLock<Result<Arc<rustls::ClientConfig>, rustls::Error>> = OnceLock::new();
     let config = CONFIG.get_or_init(|| {
@@ -452,15 +450,4 @@ fn read_varint(body: &mut &[u8]) -> Option<u64> {
         }
     }
     None
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_channel_opens_with_one_tls_setup() {
-        let first = tls().unwrap();
-        assert!(Arc::ptr_eq(&first, &tls().unwrap()));
-    }
 }

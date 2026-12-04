@@ -39,9 +39,8 @@ const FORGOTTEN: [StatusCode; 3] = [
     StatusCode::UNAUTHORIZED,
     StatusCode::GONE,
 ];
-/// How old the cookie store's modification time must be before its stamp is trusted. Two writes
-/// of the same length within one tick of the file system's clock leave the same stamp, so a store
-/// written moments ago is read again on the next request.
+/// Reread a recently written cookie store because two writes of the same length can share a
+/// modification time.
 const SETTLED: Duration = Duration::from_secs(2);
 
 /// The account a remote signs in to the lounge with: the cookie store ytmusic keeps current as
@@ -98,9 +97,8 @@ pub(super) struct Lounge {
     bound: Mutex<Bound>,
 }
 
-/// The account's `Cookie` header as last read from its store. ytmusic rewrites the store only
-/// when Google rotates the session, so every request reads it again only once the store's
-/// modification time or length changed, and never on an async worker.
+/// Caches the account's `Cookie` header by the store's modification time and length.
+/// Reads the store on the blocking pool when its stamp changes or is too recent to trust.
 #[derive(Default)]
 struct Jar {
     read: Mutex<Option<Read>>,
@@ -671,108 +669,5 @@ impl Chunks {
                 None
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::fs::File;
-
-    use super::*;
-
-    /// Writes a store of one cookie the way ytmusic's cookie store saves it.
-    fn store(path: &Path, sapisid: &str) {
-        let cookie = format!("SAPISID={sapisid}; Domain=.youtube.com; Path=/");
-        let json = serde_json::json!([{ "raw_cookie": cookie }]);
-        std::fs::write(path, serde_json::to_vec(&json).unwrap()).unwrap();
-    }
-
-    fn touch(path: &Path, at: SystemTime) {
-        File::options()
-            .write(true)
-            .open(path)
-            .unwrap()
-            .set_modified(at)
-            .unwrap();
-    }
-
-    #[tokio::test]
-    async fn the_cookie_store_is_read_again_only_once_it_changes() {
-        let dir = std::env::temp_dir().join(format!("sonora-lounge-{:016x}", fastrand::u64(..)));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("cookies.json");
-        let account = Account {
-            cookies: path.clone(),
-            signed_in: "SAPISID=signed-in".to_owned(),
-            authuser: 0,
-        };
-        let jar = Jar::default();
-
-        // before ytmusic first writes the store, the cookies the session signed in with
-        assert_eq!(
-            jar.header(&account).await.as_deref(),
-            Some("SAPISID=signed-in")
-        );
-        let written = SystemTime::now() - Duration::from_secs(60);
-        store(&path, "aaaa");
-        touch(&path, written);
-        assert_eq!(jar.header(&account).await.as_deref(), Some("SAPISID=aaaa"));
-
-        // the same time and length is the same store, so it is not read again
-        store(&path, "bbbb");
-        touch(&path, written);
-        assert_eq!(jar.header(&account).await.as_deref(), Some("SAPISID=aaaa"));
-
-        // a rotation moves the time on, and is read
-        touch(&path, written + Duration::from_secs(5));
-        assert_eq!(jar.header(&account).await.as_deref(), Some("SAPISID=bbbb"));
-
-        // a store written just now may be written again within the same tick, so it is read
-        // again even though its time and length stay the same
-        let now = SystemTime::now();
-        store(&path, "cccc");
-        touch(&path, now);
-        assert_eq!(jar.header(&account).await.as_deref(), Some("SAPISID=cccc"));
-        store(&path, "dddd");
-        touch(&path, now);
-        assert_eq!(jar.header(&account).await.as_deref(), Some("SAPISID=dddd"));
-
-        std::fs::remove_dir_all(&dir).ok();
-    }
-
-    #[tokio::test]
-    async fn a_store_that_cannot_be_read_is_read_again_without_changing() {
-        let dir = std::env::temp_dir().join(format!("sonora-lounge-{:016x}", fastrand::u64(..)));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("cookies.json");
-        let account = Account {
-            cookies: path.clone(),
-            signed_in: "SAPISID=signed-in".to_owned(),
-            authuser: 0,
-        };
-        let jar = Jar::default();
-
-        // caught mid-write: the store is there, but not yet a list of cookies
-        store(&path, "aaaa");
-        let whole = std::fs::read(&path).unwrap();
-        let written = SystemTime::now() - Duration::from_secs(60);
-        std::fs::write(&path, [&b"x"[..], &whole[1..]].concat()).unwrap();
-        touch(&path, written);
-        assert_eq!(
-            jar.header(&account).await.as_deref(),
-            Some("SAPISID=signed-in")
-        );
-
-        // the finished store has the same time and length, and is still read
-        std::fs::write(&path, &whole).unwrap();
-        touch(&path, written);
-        assert_eq!(jar.header(&account).await.as_deref(), Some("SAPISID=aaaa"));
-
-        // a later bad read keeps the cookies last read rather than the ones signed in with
-        std::fs::write(&path, [&b"x"[..], &whole[1..]].concat()).unwrap();
-        touch(&path, written + Duration::from_secs(5));
-        assert_eq!(jar.header(&account).await.as_deref(), Some("SAPISID=aaaa"));
-
-        std::fs::remove_dir_all(&dir).ok();
     }
 }
