@@ -754,8 +754,7 @@ impl ArtworkCache {
         Some(soft.image.clone())
     }
 
-    /// The cover to draw for `image`: itself, or for a soft cover its softened copy. The copy is
-    /// made on a decoder thread, and the sharp cover stands in for the frame or so that takes.
+    /// Returns the image to draw, or none while a decoder thread prepares its softened copy.
     fn prepare(
         &mut self,
         resource: &Resource,
@@ -763,35 +762,30 @@ impl ArtworkCache {
         soft: bool,
         image: Arc<RenderImage>,
         cx: &mut App,
-    ) -> Arc<RenderImage> {
+    ) -> Option<Arc<RenderImage>> {
         if !soft {
-            return image;
+            return Some(image);
         }
         let key = (resource.clone(), edge);
-        if let Some(found) = self.prepared(resource, edge, soft) {
-            return found;
-        }
         if !self.softening.insert(key.clone()) {
-            return image;
+            return None;
         }
-        let sharp = image.clone();
-        let softening = on_decoder(move || blurred(&sharp));
+        let softening = on_decoder(move || blurred(&image).unwrap_or(image));
         let this = self.this.clone();
         cx.spawn(async move |cx| {
-            let softened = softening.await.flatten();
+            let softened = softening.await;
             this.update(cx, |this, cx| this.softened(key, softened, cx))
                 .ok();
         })
         .detach();
-        image
+        None
     }
 
-    /// Keeps the softened copy a decoder thread made of the cover at `key`, unless the cache
-    /// was cleared meanwhile, and redraws to show it. One that could not be made leaves the
-    /// cover marked as softening, so the sharp one is drawn rather than tried again.
+    /// Stores the softened copy, or the sharp cover when the blur failed, and redraws if the
+    /// cache still expects it. A decoder thread that never answered leaves the skeleton up.
     fn softened(&mut self, key: ArtworkKey, image: Option<Arc<RenderImage>>, cx: &mut App) {
         let Some(image) = image else {
-            log::warn!("artwork: cannot soften an image");
+            log::warn!("artwork: the decoder thread dropped a soft cover");
             return;
         };
         if !self.softening.remove(&key) {
@@ -982,12 +976,21 @@ impl ArtworkCache {
     /// which draws the placeholder, and a stand-in at a nearby edge.
     fn holds(&self, resource: &Resource, edge: u32, soft: bool) -> bool {
         let key = (resource.clone(), edge);
-        if self.held.contains(&key) || self.condemned.contains_key(&key) {
-            return true;
-        }
         match soft {
-            true => self.soft.contains_key(&key),
-            false => self.held.stand_in(resource, edge).is_some(),
+            true => {
+                self.soft.contains_key(&key)
+                    || self
+                        .held
+                        .items
+                        .get(&key)
+                        .or_else(|| self.condemned.get(&key))
+                        .is_some_and(|cached| cached.value.is_err())
+            }
+            false => {
+                self.held.contains(&key)
+                    || self.condemned.contains_key(&key)
+                    || self.held.stand_in(resource, edge).is_some()
+            }
         }
     }
 
@@ -1479,12 +1482,14 @@ impl RenderOnce for Artwork {
                                     .map(Ok),
                             };
                         };
-                        let loaded = loaded.map(|image| {
-                            cache.update(cx, |cache, cx| {
-                                cache.prepare(&resource, edge, soft, image, cx)
-                            })
-                        });
-                        Some(loaded)
+                        match loaded {
+                            Ok(image) => cache
+                                .update(cx, |cache, cx| {
+                                    cache.prepare(&resource, edge, soft, image, cx)
+                                })
+                                .map(Ok),
+                            Err(error) => Some(Err(error)),
+                        }
                     }
                 }));
                 refined(
