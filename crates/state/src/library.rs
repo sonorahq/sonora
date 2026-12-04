@@ -3412,20 +3412,31 @@ impl Library {
             return Vec::new();
         };
         let playlists = &mut ready.playlists;
+        let cache = mosaic::cache();
 
         let mut wanted = Vec::new();
         let mut adopted = Vec::new();
         for (index, playlist) in playlists.iter().enumerate() {
-            if playlist.cover.is_some() || (playlist.track_count as usize) < mosaic::TILES {
+            if playlist
+                .cover
+                .as_deref()
+                .is_some_and(|cover| cache.available(cover))
+            {
                 continue;
             }
-            match mosaic::cached(&playlist.id, playlist.track_count) {
-                Some(cover) => adopted.push((index, cover)),
-                None => wanted.push((playlist.id.clone(), playlist.track_count)),
+            let enough_tracks = playlist.track_count as usize >= mosaic::TILES;
+            let cover = enough_tracks
+                .then(|| cache.cached(&playlist.id, playlist.track_count))
+                .flatten();
+            if cover.is_none() && enough_tracks {
+                wanted.push((playlist.id.clone(), playlist.track_count));
+            }
+            if cover.is_some() || playlist.cover.is_some() {
+                adopted.push((index, cover));
             }
         }
         for (index, cover) in adopted {
-            playlists[index].cover = Some(cover);
+            playlists[index].cover = cover;
         }
 
         wanted
