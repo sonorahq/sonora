@@ -343,14 +343,7 @@ fn artist_names(artists: &str) -> impl Iterator<Item = &str> {
 /// and one with no letter or digit, such as `☆♥`, keeps its other visible characters instead, so
 /// each still matches itself.
 pub(crate) fn undecorated(text: &str) -> String {
-    if let Some(inner) = enclosed(text.trim()) {
-        return undecorated(inner);
-    }
-    let text = text.split(" - ").next().unwrap_or(text);
-    // a wrapped title can still carry a suffix, as in `(Interlude (Live)) - Single`
-    if let Some(inner) = enclosed(text.trim()) {
-        return undecorated(inner);
-    }
+    let text = unwrapped(text);
     let mut depth = 0usize;
     let mut bare: Vec<char> = text
         .chars()
@@ -385,24 +378,41 @@ pub(crate) fn undecorated(text: &str) -> String {
         .collect()
 }
 
-/// The text inside one bracket pair that wraps the whole of `text`, so `(Interlude (Live))` gives
-/// `Interlude (Live)`, while `(Interlude) [Live]` gives nothing.
-fn enclosed(text: &str) -> Option<&str> {
-    if !text.starts_with(['(', '[']) {
-        return None;
-    }
-    let mut depth = 0usize;
+/// `text` with every bracket pair that wraps all of it peeled off and its ` - ` suffix cut, in
+/// either order: `(Interlude (Live)) - Single` and `(Interlude - Live)` both give `Interlude`. It
+/// runs in one pass over the title, however deeply a crafted one nests its brackets.
+fn unwrapped(text: &str) -> &str {
+    // the close that pairs with each open bracket, by byte offset; cutting a suffix keeps them
+    let mut closes = vec![None; text.len()];
+    let mut opens = Vec::new();
     for (at, letter) in text.char_indices() {
         match letter {
-            '(' | '[' => depth += 1,
-            ')' | ']' => depth = depth.saturating_sub(1),
-            _ => continue,
-        }
-        if depth == 0 {
-            return (at + letter.len_utf8() == text.len()).then(|| &text[1..at]);
+            '(' | '[' => opens.push(at),
+            ')' | ']' => {
+                if let Some(open) = opens.pop() {
+                    closes[open] = Some(at);
+                }
+            }
+            _ => {}
         }
     }
-    None
+    let mut dashes = text.match_indices(" - ").map(|(at, _)| at).peekable();
+    let (mut start, mut end) = (0, text.len());
+    loop {
+        let kept = &text[start..end];
+        start += kept.len() - kept.trim_start().len();
+        end = start + kept.trim().len();
+        if start < end && closes[start] == Some(end - 1) {
+            start += 1;
+            end -= 1;
+            continue;
+        }
+        while dashes.next_if(|&at| at < start).is_some() {}
+        match dashes.peek() {
+            Some(&at) if at + 3 <= end => end = at,
+            _ => return &text[start..end],
+        }
+    }
 }
 
 pub fn active(lines: &[LyricsLine], at: Duration) -> Option<usize> {
@@ -557,6 +567,18 @@ mod tests {
         assert!(!low_quality(&Lyrics::Synced {
             lines: lines.into()
         }));
+    }
+
+    #[test]
+    fn a_deeply_nested_title_unwraps_without_recursing() {
+        let depth = 100_000;
+        let title = format!(
+            "{}Interlude{} - Single",
+            "(".repeat(depth),
+            ")".repeat(depth)
+        );
+
+        assert_eq!(undecorated(&title), "interlude");
     }
 
     #[test]
