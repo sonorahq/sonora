@@ -21,6 +21,12 @@ use crate::{
 pub(crate) const UPCOMING: usize = 80;
 /// How many played tracks Connect reports. The local queue keeps a longer history of its own.
 const PREVIOUS: usize = 10;
+/// How far the clock may stray from the last report before a position report is passed on,
+/// the slack `Snapshot::change` allows.
+const REPORT_SLACK: Duration = Duration::from_secs(2);
+/// How many people read from their profiles are remembered. A Jam names a handful, and one
+/// forgotten past this is only read again.
+const KEPT_PEOPLE: usize = 256;
 /// Resolving a queue should not fan out into a request for every track at once.
 const QUEUE_READS: usize = 8;
 const REMOTE_TRACKS: usize = 25;
@@ -253,7 +259,7 @@ impl Devices {
         // the report to the other devices also follows the position as it moves
         let ticks = playback.read(cx).ticks().clone();
         cx.observe(&ticks, |this, _, cx| {
-            if this.mode == Mode::Publish {
+            if this.mode == Mode::Publish && !this.steady(cx) {
                 this.publish(cx);
             }
         })
@@ -556,6 +562,16 @@ impl Devices {
             name: member.name.clone(),
             avatar: member.image.clone(),
         }))
+    }
+
+    /// Remembers the people read from their profiles, starting over once `KEPT_PEOPLE` are
+    /// known.
+    fn meet(&mut self, people: impl IntoIterator<Item = (String, Arc<Contributor>)>) {
+        let people = people.into_iter();
+        if self.people.len() + people.size_hint().0 > KEPT_PEOPLE {
+            self.people.clear();
+        }
+        self.people.extend(people);
     }
 
     /// The person a provider id names, by the Jam's members or a profile already read, when
@@ -1410,7 +1426,7 @@ impl Devices {
                 // a read that never finished counts as failed, so it is not asked for at once
                 let (read, people) = read.unwrap_or_default();
                 this.listed.extend(read);
-                this.people.extend(people);
+                this.meet(people);
                 let unreadable: Vec<_> = asked
                     .into_iter()
                     .filter(|id| !this.readable(id) && !this.people.contains_key(id))
@@ -1494,15 +1510,18 @@ impl Devices {
         };
         let key = id.clone();
         let slot = id.clone();
-        let stranger = added_by.clone().filter(|adder| self.known(adder).is_none());
+        // someone known now stays named, even if the people kept start over during the read
+        let known = added_by.as_deref().and_then(|adder| self.known(adder));
+        let stranger = added_by.clone().filter(|_| known.is_none());
         let task = self.io.load(
             read_track(client, id, stranger),
             move |this, found, cx| {
                 this.queuing.remove(&key);
                 match found {
                     Ok((mut track, person)) => {
-                        this.people.extend(person);
-                        track.added_by = added_by.as_deref().and_then(|id| this.known(id));
+                        this.meet(person);
+                        track.added_by =
+                            known.or_else(|| added_by.as_deref().and_then(|id| this.known(id)));
                         this.here(cx, |playback, cx| playback.enqueue(track, cx))
                     }
                     Err(error) => log::warn!("connect: cannot queue {key}: {error:#}"),
@@ -1769,6 +1788,17 @@ impl Devices {
         self.sent = Some(now.clone());
         link.send(Request::Publish(Some(now)));
         cx.notify();
+    }
+
+    /// Checks whether the position still agrees with the last Connect snapshot within the allowed slack.
+    /// The playback and queue observers publish other changes.
+    fn steady(&self, cx: &App) -> bool {
+        let Some(sent) = self.sent.as_ref() else {
+            return false;
+        };
+        let playback = self.playback.read(cx);
+        sent.playing == playback.wants_playing()
+            && playback.live_position().abs_diff(sent.live_position()) <= REPORT_SLACK
     }
 
     /// The local queue and playback as a snapshot, regardless of who has playback.
