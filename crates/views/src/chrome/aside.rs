@@ -1147,11 +1147,14 @@ impl Aside {
                                         .small()
                                         .icon("icons/radio.svg")
                                         .tooltip("queue-radio")
-                                        .aria_toggled(Toggled::from(self.playback.read(cx).radio()))
+                                        .aria_toggled(Toggled::from(
+                                            self.playback.read(cx).suggesting(),
+                                        ))
                                         .tint(match self.playback.read(cx).radio() {
                                             true => theme.primary,
                                             false => theme.muted_foreground,
                                         })
+                                        .disabled(!self.playback.read(cx).suggestions_allowed())
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.playback.update(cx, |playback, cx| {
                                                 playback.toggle_radio(cx)

@@ -2231,6 +2231,18 @@ impl Playback {
         self.radio
     }
 
+    /// Whether similar tracks may follow the queue. Repeating the whole queue rules them out, since
+    /// the queue would never loop back to its start with suggestions after it.
+    pub fn suggestions_allowed(&self) -> bool {
+        self.repeat != Repeat::All
+    }
+
+    /// Whether similar tracks follow the queue right now, which takes radio on and a repeat that
+    /// allows them.
+    pub fn suggesting(&self) -> bool {
+        self.radio && self.suggestions_allowed()
+    }
+
     pub fn toggle_radio(&mut self, cx: &mut Context<Self>) {
         self.radio = !self.radio;
         let radio = self.radio;
@@ -2335,6 +2347,9 @@ impl Playback {
         if !self.radio {
             return;
         }
+        if !self.suggestions_allowed() {
+            return self.forget_similar(cx);
+        }
         let held = self.queue.read(cx).similar().count();
         if held > 0 && !station::runs_low(self.queue.read(cx).upcoming().len()) {
             return;
@@ -2367,7 +2382,7 @@ impl Playback {
                 anyhow::Ok(tracks)
             },
             move |this, loaded, cx| match loaded {
-                Ok(_) if !this.radio => {}
+                Ok(_) if !this.suggesting() => {}
                 Ok(tracks) => this.queue.update(cx, |queue, cx| match held {
                     0 => queue.suggest(tracks, origin, cx),
                     _ => queue.extend_similar(tracks, origin, cx),
@@ -2376,7 +2391,7 @@ impl Playback {
                     this.seeded = None;
                     log::warn!("playback: cannot load similar tracks: {error:#}");
                     crate::noted(&error, cx);
-                    if asked && this.radio {
+                    if asked && this.suggesting() {
                         Toasts::about(Outcome::Failed, "toast-similar-failed", title, cx);
                     }
                 }
@@ -2407,6 +2422,7 @@ impl Playback {
         if let Some(engine) = &self.engine {
             engine.repeat(repeat);
         }
+        self.suggest_similar(false, cx);
         cx.notify();
     }
 
