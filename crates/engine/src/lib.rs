@@ -638,7 +638,7 @@ async fn engine_loop<F: Fetch>(
                                 let before = current.clone();
                                 current = segued.take();
                                 if current != before {
-                                    watch_ahead(&fetch, &current, &ahead, &downloads, &events, &mut watching);
+                                    watch_ahead(&fetch, &current, &mut ahead, &downloads, &events, &mut watching);
                                 }
                             }
                             jobs.send(Job::Resume).ok();
@@ -747,6 +747,8 @@ async fn engine_loop<F: Fetch>(
                         epoch += 1;
                         preloading = None;
                         inflight = None;
+                        // what was fetched ahead goes with the track, or its download runs on
+                        ahead = None;
                         cue.clear();
                         wanted = false;
                         announcing = announcing.map(paused_now);
@@ -907,7 +909,7 @@ async fn engine_loop<F: Fetch>(
                     settle(&mut current, join);
                 }
                 if current != before {
-                    watch_ahead(&fetch, &current, &ahead, &downloads, &events, &mut watching);
+                    watch_ahead(&fetch, &current, &mut ahead, &downloads, &events, &mut watching);
                 }
             }
             done = downloaded.recv() => {
@@ -1043,22 +1045,20 @@ fn watch<F: Fetch>(
     abort_on_drop(task.abort_handle())
 }
 
-/// Moves the download watch onto `current` after a gapless join, when its fetch is still held
-/// in `ahead`. A track that is not there goes unwatched, and the state falls back to
-/// preloading near the end.
+/// After a gapless join, takes the current track's fetch from `ahead` and starts its download
+/// watch. If the matching fetch is absent, the state falls back to preloading near the end.
 fn watch_ahead<F: Fetch>(
     fetch: &Arc<F>,
     current: &Option<TrackId>,
-    ahead: &Option<(TrackId, F::Loaded)>,
+    ahead: &mut Option<(TrackId, F::Loaded)>,
     downloads: &UnboundedSender<TrackId>,
     events: &UnboundedSender<PlaybackEvent>,
     watching: &mut Option<AbortOnDrop>,
 ) {
     drop(watching.take());
     *watching = ahead
-        .as_ref()
-        .filter(|(id, _)| Some(id) == current.as_ref())
-        .map(|(id, loaded)| watch(fetch, id, loaded, downloads, events));
+        .take_if(|(id, _)| Some(&*id) == current.as_ref())
+        .map(|(id, loaded)| watch(fetch, &id, &loaded, downloads, events));
 }
 
 /// Hands the audio thread a join that was waiting for the track it follows to start.
@@ -1440,7 +1440,9 @@ fn audio_loop<F: Fetch>(
                     paced.pause();
                 }
                 Job::Resume => {
-                    playing = current.is_some();
+                    // A track whose decoder is done still has its end queued, which a pause in
+                    // its last seconds holds, so it plays on until the join is heard.
+                    playing = current.is_some() || joining.is_some();
                     if playing && paced.play().is_err() {
                         return;
                     }

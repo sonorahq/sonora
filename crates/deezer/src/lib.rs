@@ -41,6 +41,12 @@ impl DeezerProvider {
         Self
     }
 
+    /// A smaller copy of a Deezer cover that still covers `edge` physical pixels, for the
+    /// artwork cache. `None` for a url Deezer's image server did not hand out.
+    pub fn thumbnail_at(cover: &str, edge: u32) -> Option<String> {
+        wire::thumbnail_at(cover, edge)
+    }
+
     /// Signs in with pasted or captured cookies. An account on a family plan asks which of
     /// its profiles to go on as, and the pick is stored with the arl.
     async fn connect(

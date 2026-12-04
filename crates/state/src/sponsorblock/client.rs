@@ -21,9 +21,19 @@ pub struct SkipSegment {
 }
 
 /// Reads sponsors, self-promotion and non-music sections without changing the audio stream.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct Client {
     http: reqwest::Client,
+}
+
+/// Shares the app's TLS setup, which reads the system's roots on the first lookup rather than
+/// on the main thread while the app starts.
+impl Default for Client {
+    fn default() -> Self {
+        Self {
+            http: music::tls::client(),
+        }
+    }
 }
 
 #[derive(Deserialize)]

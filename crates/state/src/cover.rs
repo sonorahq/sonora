@@ -6,6 +6,10 @@ use music::{CoverSize, MusicApi};
 
 use crate::{Io, Playback, Session, SessionEvent, join};
 
+/// How many albums' artwork is remembered. Past this an album's art is only loaded again when
+/// one of its tracks plays.
+const KEPT_ALBUMS: usize = 256;
+
 /// The artwork of one album: the large cover, and the full-resolution one when the provider
 /// serves something bigger.
 #[derive(Clone)]
@@ -147,6 +151,12 @@ impl Cover {
                         let Some(art) = art else {
                             return;
                         };
+                        if this.cache.len() >= KEPT_ALBUMS && !this.cache.contains_key(&id) {
+                            let evicted = this.cache.keys().next().cloned();
+                            if let Some(evicted) = evicted {
+                                this.cache.remove(&evicted);
+                            }
+                        }
                         this.cache.insert(id.clone(), art.clone());
                         if this.album.as_deref() == Some(id.as_str()) && this.large.is_none() {
                             this.large = Some(art.large);

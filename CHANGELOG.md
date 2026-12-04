@@ -21,6 +21,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Setting up Soloist signs it in with your Spotify account by itself, so you no longer need a Spotify app on another device to pick it.
 - A local album's page lists every other release by each of its artists under "More by …", where it used to show at most ten from the exact same artist credit.
 - Similar artists sit in their own row under an album's releases instead of behind a tab.
 - The full-size cover view lightly blurs the page behind it.
@@ -33,12 +34,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The Discord status shows covers from local files and your own server again, uploaded to Sonora's own cover server. Turn off "Use the official cover server" in the Discord settings to upload to one you run yourself.
 - Repeating the whole queue turns similar tracks off, so the queue loops back to its first song instead of playing suggestions after the last one.
 - With Soloist, Sonora's own queue decides what plays next, so skips, shuffle, repeat and queue edits behave the same as without it, and other Spotify apps show that queue and can change it.
+- Playing with the equalizer on takes about half the CPU it did, and Sonora does far less in the background while nothing plays.
 - With Soloist, Spotify songs offer no download, since Soloist cannot keep them.
 - With Soloist on Linux, pause and resume stop and start the song at once instead of fading.
 
 ### Fixed
 
 - Unreleased Spotify, Apple Music and Deezer tracks stay visible without interrupting playback or entering the queue or favorites.
+- YouTube Music songs that said "could not be played" or stopped about a minute in play through again.
 - Pinned playlists, albums and artists in the sidebar show their current cover and name, where they used to keep the ones they had when pinned.
 - With Offline as the provider, an artist's menu and page have the favorite heart again.
 - With Soloist on Windows and the output set to System default, Spotify moves to the new device when the Windows default output changes.
@@ -46,6 +49,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A local song's menu no longer offers Start radio, which only played that one song.
 - Import playlist… opens M3U and M3U8 files again on Windows and Linux, and Playlist from folder… turns a folder of music into a playlist.
 - Clicks no longer go missing after resizing the window on Hyprland, or while any key is held down.
+- On macOS, Now Playing keeps the same position as the seek bar after you seek in Sonora.
 - The Czech translation is complete again, including radio stations and New Releases.
 - Turning on Blur UI no longer pushes the player bar and the lyrics in the side panel down.
 - A long held word in karaoke lyrics now grows smoothly instead of its letters jumping a pixel at a time.
@@ -56,6 +60,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Deezer favorites past the first 2000 show up under Songs, and their songs have a filled heart everywhere.
 - Songs played from YouTube Music show up in your YouTube Music history and count towards your Recap.
 - YouTube Music goes through a SOCKS proxy set in `ALL_PROXY`, `HTTPS_PROXY` or `HTTP_PROXY` too, instead of failing to load.
+- An internet radio station plays for as long as you listen, where it used to stop after a few hours.
+- A song paused in its last seconds with nothing queued after it plays on when you resume it, instead of staying stuck.
 
 ## [0.51.1] - 2026-12-01
 

@@ -7,6 +7,7 @@ mod desk;
 mod pair;
 mod player;
 mod prefs;
+mod zeroconf;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -20,6 +21,7 @@ pub use daemon::stopped;
 pub use desk::{Bridge, Queued};
 pub use pair::{Trouble, pair};
 pub use player::start;
+pub use zeroconf::Signer;
 
 /// API key page for Spotify Premium accounts.
 pub const DASHBOARD: &str = "https://developer.spotify.com/dashboard/soloist";

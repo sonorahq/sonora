@@ -808,6 +808,29 @@ pub fn artwork(attributes: &Attributes, size: u32) -> Option<String> {
     Some(sized(template, size, size))
 }
 
+/// Chooses a smaller square size that still covers `edge` for a supported Apple Music image URL.
+/// Returns `None` if no smaller size applies and preserves any signature in the query.
+pub fn thumbnail_at(url: &str, edge: u32) -> Option<String> {
+    let (host, _) = url.strip_prefix("https://")?.split_once('/')?;
+    if !host.ends_with(".mzstatic.com") {
+        return None;
+    }
+    let end = url.find('?').unwrap_or(url.len());
+    let start = url[..end].rfind('/')? + 1;
+    let (width, rest) = url[start..end].split_once('x')?;
+    let height = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    let (height, tail) = rest.split_at(height);
+    if width != height || !tail.contains('.') || !width.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let side = music::cover::thumbnail_side(edge, width.parse().ok()?)?;
+    Some(format!(
+        "{}{side}x{side}{tail}{}",
+        &url[..start],
+        &url[end..]
+    ))
+}
+
 /// The first editorial picture of an artist that Apple sent, at no more than `BANNER` across
 /// and its own aspect.
 pub fn banner(attributes: &Attributes) -> Option<String> {

@@ -795,7 +795,7 @@ impl Listening {
         let current = queue.read(cx).current().and_then(|track| track.id.clone());
         let next = state.upcoming_marked();
         let upcoming = ids(&next);
-        let shown = ids(&shared_upcoming(queue.read(cx)));
+        let shown = upcoming_ids(queue.read(cx));
         let playing = state.playing;
         self.playback.update(cx, |playback, cx| {
             playback.locally(cx, |playback, cx| {
@@ -943,7 +943,7 @@ impl Listening {
                 .and_then(|track| track.id.clone())
                 .filter(|id| !id.is_local()),
             playing: self.playback.read(cx).wants_playing(),
-            upcoming: ids(&shared_upcoming(queue)),
+            upcoming: upcoming_ids(queue),
         }
     }
 
@@ -1118,6 +1118,16 @@ fn shared_upcoming(queue: &Queue) -> Vec<(Track, bool)> {
         .shared_upcoming(WINDOW)
         .take(UPCOMING)
         .map(|(track, queued)| (track.clone(), queued))
+        .collect()
+}
+
+/// The ids of what [`shared_upcoming`] lists, read from the queue without copying a track. A
+/// mark is taken on every position report while in a session, and needs only these.
+fn upcoming_ids(queue: &Queue) -> Vec<(TrackId, bool)> {
+    queue
+        .shared_upcoming(WINDOW)
+        .take(UPCOMING)
+        .filter_map(|(track, queued)| Some((track.id.clone()?, queued)))
         .collect()
 }
 

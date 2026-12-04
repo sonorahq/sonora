@@ -8,13 +8,16 @@ use music::{PinTarget, PinTargetKind, Track, TrackId};
 use ui::{Pin, PinKind};
 
 use crate::library::{Library, LibraryEvent, Shelf};
-use crate::session::Session;
+use crate::session::{Session, SessionEvent};
 use crate::settings::AppSettings;
 use crate::{Outcome, Target, Toast, Toasts};
 
 /// The slug radio station pins are kept under. Sonora keeps its own stations whichever account
 /// is signed in, and a station plays from its address alone, so its pin never leaves with one.
 const STATIONS: &str = "radio";
+/// How many pins that left with their playlist are held for an Undo. The toast that offers it
+/// goes long before this many playlists are taken out.
+const KEPT_PARTED: usize = 32;
 
 /// An automatic order for the pinned list. No sort at all means the order the user dragged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,6 +97,9 @@ impl Pins {
                 let pin = Pin::new(PinKind::Playlist, id, "");
                 if let Some(slug) = this.session.read(cx).slug_for(id) {
                     if let Some(parted) = this.part(slug, &pin, cx) {
+                        if this.parted.len() >= KEPT_PARTED {
+                            this.parted.clear();
+                        }
                         this.parted.insert(id.clone(), parted);
                     }
                     this.settings
@@ -123,6 +129,12 @@ impl Pins {
             .detach();
         cx.observe(&session, |this, _, cx| this.changed(cx))
             .detach();
+        cx.subscribe(&session, |this, _, event, _| {
+            if let SessionEvent::SignedOut = event {
+                this.parted.clear();
+            }
+        })
+        .detach();
 
         Self {
             settings,
