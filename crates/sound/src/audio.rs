@@ -104,13 +104,17 @@ pub(crate) struct Frames {
     format: PublishedFormat,
     /// The word last read, so a change is noticed on the sample that brings it.
     seen: u64,
+    /// The format the stages last took up. A queue that runs dry and comes back in it keeps
+    /// their state, so an underrun adds no click to its gap.
+    taken: u64,
     channel: u16,
 }
 
 /// Where the sample just pulled sits in its frame.
 pub(crate) struct Place {
     pub channel: u16,
-    /// Whether this sample brought a new format, which the stage takes up before using it.
+    /// Whether this sample brought a format other than the one last taken up, which the stage
+    /// takes up before using it.
     pub changed: bool,
 }
 
@@ -119,6 +123,7 @@ impl Frames {
         Self {
             format,
             seen: 0,
+            taken: 0,
             channel: 0,
         }
     }
@@ -132,8 +137,7 @@ impl Frames {
         let sample = input.next()?;
         // The chunk publishes during the pull, so the word is read after it.
         let word = self.format.0.load(Ordering::Relaxed);
-        let changed = word != self.seen;
-        if changed {
+        if word != self.seen {
             self.seen = word;
             self.channel = 0;
         }
@@ -141,6 +145,8 @@ impl Frames {
         if channels == 0 {
             return Some((sample, None));
         }
+        let changed = word != self.taken;
+        self.taken = word;
 
         let channel = self.channel;
         self.channel += 1;
