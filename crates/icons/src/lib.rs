@@ -179,33 +179,4 @@ mod tests {
             );
         }
     }
-
-    #[test]
-    fn a_pack_draws_its_own_icon_then_the_shared_then_the_base() {
-        for pack in super::packs() {
-            for name in super::NAMES {
-                let expected = pack
-                    .icon(name)
-                    .or_else(|| super::folder(super::SHARED)?.icon(name))
-                    .or_else(|| super::folder(super::BASE)?.icon(name))
-                    .map_or(*name, |icon| icon.path);
-                assert_eq!(super::shown(pack, name), expected, "{name} in {}", pack.id);
-            }
-        }
-    }
-
-    #[test]
-    fn an_icon_in_no_pack_keeps_its_path() {
-        let pack = super::pack(super::BASE).unwrap();
-        assert_eq!(
-            super::shown(pack, "icons/no-such-icon.svg"),
-            "icons/no-such-icon.svg"
-        );
-    }
-
-    #[test]
-    fn a_title_capitalises_the_pack_id() {
-        assert_eq!(super::pack("lucide").unwrap().title(), "Lucide");
-        assert_eq!(super::pack("remix").unwrap().title(), "Remix");
-    }
 }

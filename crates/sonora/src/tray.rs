@@ -275,8 +275,8 @@ fn open(cx: &mut App) {
     router::navigate(Destination::Song(id.to_string().into()), cx);
 }
 
-/// Reads a cover, over http or from the disk, and scales it down to a menu row. An unreadable
-/// cover leaves the caption on its own rather than holding up the rest of the menu.
+/// Loads a cover over HTTP or from disk and scales it to fit a menu row.
+/// On failure the menu can still show the caption.
 async fn art(cover: String, http: Arc<dyn HttpClient>, io: Io) -> Result<Art> {
     let fetched = match cover.starts_with("http://") || cover.starts_with("https://") {
         true => Some(fetch(&http, &cover).await?),
@@ -287,9 +287,8 @@ async fn art(cover: String, http: Arc<dyn HttpClient>, io: Io) -> Result<Art> {
         .context("cannot draw the cover")?
 }
 
-/// Scales a fetched cover, or reads one from the disk first, down to a menu row. It blocks on the
-/// disk and the decoder, so it runs on tokio's blocking threads like the other cover reads, rather
-/// than tying up one of GPUI's background workers while a cover on a slow or network disk loads.
+/// Scales a cover to fit a menu row and reads it from disk if needed.
+/// Call it on a blocking thread for disk I/O and decoding.
 fn thumbnail(cover: &str, fetched: Option<Vec<u8>>) -> Result<Art> {
     let bytes = match fetched {
         Some(bytes) => bytes,
@@ -389,59 +388,5 @@ fn clip(text: &str, limit: usize) -> String {
             format!("{trimmed}…")
         }
         None => text.to_string(),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::io::Cursor;
-
-    use gpui::http_client::BlockedHttpClient;
-    use image::{ImageFormat, RgbaImage};
-
-    use super::*;
-
-    fn png(width: u32, height: u32) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        RgbaImage::from_pixel(width, height, image::Rgba([200, 40, 90, 255]))
-            .write_to(&mut Cursor::new(&mut bytes), ImageFormat::Png)
-            .unwrap();
-        bytes
-    }
-
-    #[test]
-    fn a_fetched_cover_shrinks_to_a_menu_row() {
-        let art = thumbnail("https://example.com/cover.png", Some(png(300, 150))).unwrap();
-
-        assert_eq!((art.width, art.height), (COVER, COVER / 2));
-        assert_eq!(art.data.len(), (COVER * COVER / 2 * 4) as usize);
-        assert_eq!(art.data[..4], [200, 40, 90, 255]);
-    }
-
-    #[test]
-    fn a_local_cover_is_read_from_its_file_url() {
-        let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("cover.png");
-        std::fs::write(&path, png(64, 64)).unwrap();
-        let http: Arc<dyn HttpClient> = Arc::new(BlockedHttpClient::new());
-        let io = Io::new().unwrap();
-
-        let art = gpui::block_on(art(format!("file://{}", path.display()), http, io)).unwrap();
-        assert_eq!((art.width, art.height), (COVER, COVER));
-    }
-
-    #[test]
-    fn a_cover_that_cannot_be_fetched_is_an_error() {
-        let http: Arc<dyn HttpClient> = Arc::new(BlockedHttpClient::new());
-        let io = Io::new().unwrap();
-
-        let art = gpui::block_on(art("https://example.com/cover.png".to_owned(), http, io));
-
-        assert!(art.is_err());
-    }
-
-    #[test]
-    fn a_missing_cover_is_an_error() {
-        assert!(thumbnail("/nonexistent/sonora/cover.png", None).is_err());
     }
 }

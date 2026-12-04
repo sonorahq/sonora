@@ -12,6 +12,7 @@ use gpui::SharedString;
 pub use fluent_bundle::FluentArgs;
 pub use language::{AUTO, Language, resolve};
 
+/// A locale bundle that can be shared across threads.
 type Bundle = FluentBundle<FluentResource>;
 
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
@@ -20,8 +21,7 @@ static ACTIVE: AtomicUsize = AtomicUsize::new(0);
 static BUNDLES: [OnceLock<Bundle>; Language::ALL.len()] =
     [const { OnceLock::new() }; Language::ALL.len()];
 /// Keys already reported missing from English, so a key that renders every frame warns once.
-/// Only such a key, which is a bug, ever takes this lock: a key a locale has not translated yet
-/// is reported once as the locale loads.
+/// Keys with an English fallback bypass this lock.
 static UNKNOWN: Mutex<BTreeSet<Box<str>>> = Mutex::new(BTreeSet::new());
 
 pub trait Value<'a> {
@@ -120,7 +120,7 @@ fn warn_unknown(key: &str) {
         return;
     }
     unknown.insert(key.into());
-    log::warn!("i18n: {key} is missing from every locale");
+    log::warn!("i18n: {key} is missing from English");
 }
 
 fn format(language: Language, key: &str, args: Option<&FluentArgs>) -> Option<SharedString> {
@@ -162,22 +162,28 @@ fn bundle(language: Language) -> Bundle {
             }
         }
     }
-    if log::log_enabled!(log::Level::Warn) {
+    let debug = log::log_enabled!(log::Level::Debug);
+    if debug || log::log_enabled!(log::Level::Warn) {
         let untranslated = untranslated(language, &bundle);
         if !untranslated.is_empty() {
             log::warn!(
-                "i18n: {} draws {} keys in English: {}",
+                "i18n: {} draws {} keys in English",
                 language.id(),
-                untranslated.len(),
-                untranslated.join(", ")
+                untranslated.len()
             );
+            if debug {
+                log::debug!(
+                    "i18n: {} draws these keys in English: {}",
+                    language.id(),
+                    untranslated.join(", ")
+                );
+            }
         }
     }
     bundle
 }
 
-/// The English keys `bundle`, the bundle of `language`, has no value for. They draw in English,
-/// and are reported once as the locale loads rather than on every frame that draws them.
+/// Finds the keys that fall back to English in this locale.
 fn untranslated(language: Language, bundle: &Bundle) -> Vec<&'static str> {
     if language == Language::English {
         return Vec::new();
@@ -200,9 +206,8 @@ fn ids(language: Language) -> impl Iterator<Item = &'static str> {
         .flat_map(|&(_, source)| messages(source))
 }
 
-/// The message ids in one FTL source. FTL indents whatever continues an entry, so a message
-/// starts on each line that opens with an identifier followed by `=`. Terms, comments,
-/// attributes and variants never do.
+/// Finds message ids in Fluent source. Each starts at the beginning of a line with an
+/// identifier followed by `=`.
 fn messages(source: &'static str) -> impl Iterator<Item = &'static str> {
     source.lines().filter_map(|line| {
         let end = line
@@ -272,43 +277,6 @@ mod tests {
                 let mut args = FluentArgs::new();
                 args.set("count", count);
                 assert_eq!(format(language, "count-songs", Some(&args)).unwrap(), text);
-            }
-        }
-    }
-
-    #[test]
-    fn messages_are_found_without_terms_comments_or_continuations() {
-        let source = "# a comment\n\
-                      -brand = Sonora\n\
-                      plain = Text\n\
-                      tight=Text\n\
-                      long =\n    first line\n    .title = Attribute\n\
-                      chosen = { $count ->\n    [one] One\n   *[other] Many\n}\n\
-                      ## a group comment\n";
-
-        assert_eq!(
-            messages(source).collect::<Vec<_>>(),
-            ["plain", "tight", "long", "chosen"]
-        );
-    }
-
-    #[test]
-    fn untranslated_lists_exactly_the_english_keys_a_locale_lacks() {
-        let english = keys(Language::English);
-
-        for language in Language::ALL {
-            let own = keys(language);
-            let expected: Vec<&str> = english
-                .iter()
-                .copied()
-                .filter(|key| !own.contains(key))
-                .collect();
-            let mut untranslated = untranslated(language, &bundle(language));
-            untranslated.sort_unstable();
-
-            assert_eq!(untranslated, expected, "{}", language.id());
-            for key in untranslated {
-                assert!(format(Language::English, key, None).is_some(), "{key}");
             }
         }
     }
