@@ -37,6 +37,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Pinned playlists, albums and artists in the sidebar show their current cover and name, where they used to keep the ones they had when pinned.
 - With Offline as the provider, an artist's menu and page have the favorite heart again.
 - Skipping quickly through Spotify songs no longer gets stuck on "Spotify is limiting playback".
 - A local song's menu no longer offers Start radio, which only played that one song.
