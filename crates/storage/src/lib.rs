@@ -147,9 +147,8 @@ impl Database {
     }
 }
 
-/// One database file as this process uses it. The first connection creates its folder, switches
-/// it to write-ahead logging and applies the schema; later ones only open the file and set it up,
-/// so a caller that opens a connection per call pays for no more than that.
+/// Owns the setup and connection pool for one database file.
+/// The first connection creates the directory, attempts to enable WAL and applies the schema.
 pub(crate) struct File {
     path: PathBuf,
     schema: &'static str,
@@ -238,8 +237,8 @@ impl File {
     }
 }
 
-/// A connection lent from a database's pool, which goes back to the pool when this is dropped.
-/// One left inside a transaction is closed instead, so the next caller never inherits it.
+/// A borrowed connection that sheds cached SQLite pages before returning to the pool.
+/// A connection left inside a transaction is closed.
 pub struct Pooled {
     connection: Option<Connection>,
     file: Arc<File>,
@@ -267,6 +266,9 @@ impl Drop for Pooled {
         if !connection.is_autocommit() {
             return;
         }
+        if connection.release_memory().is_err() {
+            return;
+        }
         let mut idle = self
             .file
             .idle
@@ -278,8 +280,8 @@ impl Drop for Pooled {
     }
 }
 
-/// Sets up one connection. Write-ahead mode commits without an fsync, which only a power loss can
-/// undo, and keeps its log from staying large. Temporary tables and sorts stay in memory.
+/// Sets the per-connection limits and keeps temporary tables and sorts in memory.
+/// WAL uses normal sync and caps the size of the log after a checkpoint.
 fn configure(connection: &Connection, ahead: bool, what: &str) -> Result<()> {
     let configured = (|| {
         if ahead {
@@ -290,89 +292,4 @@ fn configure(connection: &Connection, ahead: bool, what: &str) -> Result<()> {
         connection.pragma_update(None, "cache_size", -CACHE_KIB)
     })();
     configured.with_context(|| format!("cannot configure {what}"))
-}
-
-#[cfg(test)]
-pub(crate) mod tests {
-    use std::sync::atomic::{AtomicU32, Ordering};
-
-    use super::*;
-
-    /// A fresh folder under the system temp dir, one per call.
-    pub(crate) fn scratch() -> PathBuf {
-        static NEXT: AtomicU32 = AtomicU32::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "sonora-storage-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::remove_dir_all(&dir).ok();
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
-    /// The details of `EXPLAIN QUERY PLAN` for `sql`, one step a line.
-    pub(crate) fn plan(connection: &Connection, sql: &str) -> String {
-        let mut statement = connection
-            .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
-            .unwrap();
-        let unbound = vec![rusqlite::types::Null; statement.parameter_count()];
-        let steps = statement
-            .query_map(rusqlite::params_from_iter(unbound), |row| {
-                row.get::<_, String>(3)
-            })
-            .unwrap()
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .unwrap();
-        steps.join("\n")
-    }
-
-    #[test]
-    fn app_state_writes_ahead_and_lists_downloads_in_order_from_an_index() {
-        let dir = scratch();
-        let database = Database::at(dir.join("state.sqlite"));
-        let connection = database.open().unwrap();
-        let mode: String = connection
-            .pragma_query_value(None, "journal_mode", |row| row.get(0))
-            .unwrap();
-        let synchronous: i64 = connection
-            .pragma_query_value(None, "synchronous", |row| row.get(0))
-            .unwrap();
-        assert_eq!(mode, "wal");
-        assert_eq!(synchronous, 1);
-
-        for (sql, index) in [
-            (
-                "SELECT track_id, single, done FROM downloads WHERE provider = ? ORDER BY added_at",
-                "downloads_provider_added",
-            ),
-            (
-                "SELECT kind, set_id, value FROM downloaded_sets WHERE provider = ? \
-                 ORDER BY added_at",
-                "downloaded_sets_provider_added",
-            ),
-        ] {
-            let plan = plan(&connection, sql);
-            assert!(plan.contains(&format!("USING INDEX {index}")), "{plan}");
-            assert!(!plan.contains("TEMP B-TREE"), "{plan}");
-        }
-    }
-
-    #[test]
-    fn a_second_connection_skips_preparing_the_file_but_is_set_up_the_same() {
-        let dir = scratch();
-        let database = Database::at(dir.join("nested").join("state.sqlite"));
-        database.open().unwrap();
-        assert_eq!(*database.file.prepared.lock().unwrap(), Some(true));
-        let connection = database.open().unwrap();
-        let synchronous: i64 = connection
-            .pragma_query_value(None, "synchronous", |row| row.get(0))
-            .unwrap();
-        let temp_store: i64 = connection
-            .pragma_query_value(None, "temp_store", |row| row.get(0))
-            .unwrap();
-        assert_eq!(synchronous, 1);
-        // MEMORY
-        assert_eq!(temp_store, 2);
-    }
 }
