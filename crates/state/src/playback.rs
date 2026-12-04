@@ -3735,10 +3735,12 @@ impl Playback {
             .filter(|(id, _)| current.as_ref().and_then(|track| track.id.as_ref()) == Some(id))
             .map(|(_, at)| at)
             .unwrap_or_else(|| self.live_position());
+        // a play the engine has yet to confirm, as when the output it woke had to reopen,
+        // still plays on the new one
         let playing = match self.state {
             PlaybackState::Playing => Some(true),
-            PlaybackState::Loading => Some(self.intent == Intent::Play),
-            PlaybackState::Paused | PlaybackState::Idle => Some(false),
+            PlaybackState::Loading | PlaybackState::Paused => Some(self.intent == Intent::Play),
+            PlaybackState::Idle => Some(false),
             PlaybackState::Failed(_) => None,
         };
         // the engine holds a paused track where it stood as it starts, as it does a restored one
