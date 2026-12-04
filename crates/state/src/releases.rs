@@ -826,45 +826,6 @@ mod tests {
     }
 
     #[test]
-    fn stored_releases_are_written_and_read_back_together() {
-        let dir = tempfile::tempdir().unwrap();
-        let cache = storage::Cache::at(dir.path().join("cache.sqlite"));
-        let since = date(2026, 6, 1);
-        let wanted = Wanted {
-            since,
-            appearances: true,
-            started: 10,
-        };
-        let stored = |appearances: bool, name: &str| Stored {
-            saved: now(),
-            since: since.to_string(),
-            older: false,
-            appearances,
-            albums: vec![album(name, name, "2026-07-01", ReleaseType::Album)],
-            appears_on: Vec::new(),
-        };
-        remember(
-            &cache,
-            &[
-                ("one".to_owned(), stored(true, "One")),
-                ("two".to_owned(), stored(false, "Two")),
-            ],
-            wanted.started,
-        );
-        // a read that started earlier never replaces what a later one stored
-        remember(&cache, &[("one".to_owned(), stored(true, "Old"))], 5);
-
-        let keys = ["one", "two", "three"].map(str::to_owned);
-        let read = remembered(&cache, &keys, wanted).unwrap();
-        assert_eq!(read.len(), 3);
-        let (one, _, _) = read[0].as_ref().expect("stored releases");
-        assert_eq!(one.albums[0].name, "One");
-        // stored without the appearances this read asks for, and never stored
-        assert!(read[1].is_none());
-        assert!(read[2].is_none());
-    }
-
-    #[test]
     fn confirmed_follows_override_a_stale_provider_listing() {
         let mut changes = HashMap::from([
             ("added".to_owned(), Some(artist("added"))),

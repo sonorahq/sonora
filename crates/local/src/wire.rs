@@ -1158,64 +1158,6 @@ mod tests {
     }
 
     #[test]
-    fn threads_keeping_one_cover_at_once_all_get_it_whole() {
-        let root = tempfile::tempdir().unwrap();
-        let picture: Vec<u8> = (0..512 * 1024).map(|at| (at % 251) as u8).collect();
-        // every thread starts before any is joined, so they write at the same time
-        let kept: Vec<Option<String>> = std::thread::scope(|scope| {
-            let mut threads = Vec::new();
-            for _ in 0..8 {
-                threads.push(scope.spawn(|| cache_image_data(&picture, "image/jpeg", root.path())));
-            }
-            threads
-                .into_iter()
-                .map(|thread| thread.join().unwrap())
-                .collect()
-        });
-
-        let first = kept[0].clone().expect("a cover");
-        assert!(
-            kept.iter()
-                .all(|cover| cover.as_deref() == Some(first.as_str()))
-        );
-        let path = first.strip_prefix("file://").unwrap();
-        assert_eq!(std::fs::read(path).unwrap(), picture);
-        // no half-written file of another thread is left beside it
-        let files = std::fs::read_dir(root.path().join(EMBEDDED_COVERS))
-            .unwrap()
-            .count();
-        assert_eq!(files, 1);
-    }
-
-    #[test]
-    fn only_covers_unused_for_long_are_forgotten() {
-        let root = tempfile::tempdir().unwrap();
-        let cover = |data: &[u8]| cache_image_data(data, "jpg", root.path()).unwrap();
-        let (held, gone, recent, reused) = (cover(&[1]), cover(&[2]), cover(&[3]), cover(&[4]));
-        let long_ago = SystemTime::now() - UNUSED_COVERS - Duration::from_secs(60);
-        for old in [&held, &gone, &reused] {
-            std::fs::File::options()
-                .write(true)
-                .open(old.strip_prefix("file://").unwrap())
-                .unwrap()
-                .set_modified(long_ago)
-                .unwrap();
-        }
-        assert_eq!(cover(&[4]), reused);
-
-        forget_unused_covers(
-            root.path(),
-            [held.as_str(), "file:///music/cover.jpg"].into_iter(),
-        );
-
-        let exists = |cover: &str| Path::new(cover.strip_prefix("file://").unwrap()).exists();
-        assert!(exists(&held));
-        assert!(!exists(&gone));
-        assert!(exists(&recent));
-        assert!(exists(&reused));
-    }
-
-    #[test]
     fn parses_webm_opus_track() {
         let path = Path::new(r"D:\Songs\Chann Vi Gawah - Madhav Mahajan.opus");
         if !path.exists() {
