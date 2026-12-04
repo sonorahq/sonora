@@ -182,6 +182,13 @@ pub trait MusicApi: Send + Sync {
         None
     }
 
+    /// Issues a single-use code that signs the device asking for `pairing` in as this account,
+    /// so the device needs no app of the provider's to pick it. Only a provider with a device
+    /// network answers.
+    async fn pairing_code(&self, _pairing: &connect::Pairing) -> Result<String> {
+        anyhow::bail!("this provider cannot pair devices")
+    }
+
     /// A cover url this provider handed out, at `size`. It is worked out from the url alone,
     /// so `None` means the provider cannot tell and the caller loads the album instead.
     fn cover_at(&self, _cover: &str, _size: CoverSize) -> Option<String> {

@@ -4,7 +4,7 @@ use std::sync::Arc;
 use crate::session::Session;
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
-use music::connect::Connect;
+use music::connect::{Connect, Pairing};
 use music::{MediaKind, MusicApi, Stream, escape};
 
 use crate::{
@@ -36,6 +36,13 @@ impl SpotifyClient {
 impl MusicApi for SpotifyClient {
     fn connect(&self) -> Option<Arc<Connect>> {
         Some(self.connect_handle())
+    }
+
+    async fn pairing_code(&self, pairing: &Pairing) -> Result<String> {
+        self.session
+            .api()
+            .pairing_code(&pairing.client_id, &pairing.challenge, &pairing.jkt)
+            .await
     }
 
     async fn streamed(&self, stream: Stream) -> Result<()> {
