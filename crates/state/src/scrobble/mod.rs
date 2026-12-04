@@ -716,8 +716,9 @@ impl Scrobbling {
         heard || moved
     }
 
-    /// The service `track` plays from: its domain, name and public link for a streaming service,
-    /// and only its name for a server the user runs, whose address stays private. A file of the
+    /// The service `track` plays from: its domain, name, the track's id and public links to the
+    /// track, its album and its artists for a streaming service, and only its name for a server
+    /// the user runs, whose address stays private. A file of the
     /// music folder has none.
     fn provider_of(&self, track: &Track, cx: &App) -> Option<Provider> {
         let id = track.id.as_ref()?.provider()?;
@@ -736,13 +737,24 @@ impl Scrobbling {
             Some(NAVIDROME) => "Navidrome",
             _ => session.provider_name()?,
         };
-        let url = domain
-            .and(client)
-            .and_then(|client| client.share_url(MediaKind::Track, id));
+        // only a public streaming service has links and ids worth sending
+        let public = domain.and(client.as_ref());
+        let link = |kind: MediaKind, id: &str| public.and_then(|client| client.share_url(kind, id));
         Some(Provider {
             domain: domain.map(str::to_owned),
             name: name.to_owned(),
-            url,
+            url: link(MediaKind::Track, id),
+            id: public.map(|_| id.to_owned()),
+            album_url: track
+                .album_id
+                .as_deref()
+                .and_then(|album| link(MediaKind::Album, album)),
+            artist_urls: track
+                .artist_refs
+                .iter()
+                .filter_map(|artist| artist.id.as_deref())
+                .filter_map(|artist| link(MediaKind::Artist, artist))
+                .collect(),
         })
     }
 
@@ -1007,6 +1019,28 @@ fn played(track: &Track, at: SystemTime) -> Option<Play> {
         at,
         isrc: track.isrc.clone().filter(|isrc| !isrc.is_empty()),
         track_number: Some(track.track_number).filter(|number| *number > 0),
+        disc_number: Some(track.disc_number).filter(|number| *number > 0),
+        artists: match track.artist_refs.len() > 1 {
+            true => track
+                .artist_refs
+                .iter()
+                .map(|artist| artist.name.clone())
+                .filter(|name| !name.is_empty())
+                .collect(),
+            false => Vec::new(),
+        },
+        album_artist: Some(track.album_artist.clone()).filter(|artist| !artist.is_empty()),
+        tags: track
+            .genres
+            .iter()
+            .chain(&track.tags)
+            .filter(|tag| !tag.is_empty())
+            .fold(Vec::new(), |mut tags, tag| {
+                if !tags.contains(tag) {
+                    tags.push(tag.clone());
+                }
+                tags
+            }),
         provider: None,
         details: None,
     })

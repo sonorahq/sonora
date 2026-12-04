@@ -19,11 +19,16 @@ const CLIENT: &str = "Sonora";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Spotify's domain, for which ListenBrainz also takes the track's link as `spotify_id`.
 const SPOTIFY: &str = "spotify.com";
+/// YouTube Music's domain, for which ListenBrainz takes the video id as `youtube_id`.
+const YOUTUBE: &str = "music.youtube.com";
+/// ListenBrainz keeps at most this many tags on a listen, each at most `TAG_LENGTH` long.
+const TAGS: usize = 50;
+const TAG_LENGTH: usize = 64;
 /// The one server kind `tapedeck_source` names.
 const NAVIDROME: &str = "navidrome";
 /// How long a now-playing report waits on MusicBrainz before it goes without the ids, so the
-/// server hears of the track while it still plays.
-const NOW_WAIT: Duration = Duration::from_secs(3);
+/// server hears of the track while it still plays. A lookup takes three requests a second apart.
+const NOW_WAIT: Duration = Duration::from_secs(5);
 /// How long one batch of listens waits on MusicBrainz in all. Lookups go one a second, so a full
 /// batch would wait over a minute, and the listens still unknown after this go with whatever an
 /// earlier lookup found.
@@ -210,9 +215,8 @@ async fn submit(account: &Account, kind: &str, payload: &[Listen<'_>]) -> Result
 fn listen<'a>(play: &'a Play, identity: Option<&Identity>, now: Option<Now>) -> Listen<'a> {
     let named = identity.filter(|found| found.named);
     let provider = play.provider.as_ref();
-    let spotify = provider
-        .filter(|provider| provider.domain.as_deref() == Some(SPOTIFY))
-        .and_then(|provider| provider.url.as_deref());
+    let on = |domain: &str| provider.filter(|provider| provider.domain.as_deref() == Some(domain));
+    let spotify = on(SPOTIFY);
     let details = play.details.as_ref();
     Listen {
         listened_at: now.is_none().then(|| play.timestamp()),
@@ -230,6 +234,10 @@ fn listen<'a>(play: &'a Play, identity: Option<&Identity>, now: Option<Now>) -> 
                 recording_mbid: identity.map(|found| found.recording.clone()),
                 release_mbid: named.and_then(|found| found.release.clone()),
                 release_group_mbid: named.and_then(|found| found.release_group.clone()),
+                track_mbid: named.and_then(|found| found.track.clone()),
+                work_mbids: identity
+                    .map(|found| found.works.clone())
+                    .filter(|ids| !ids.is_empty()),
                 artist_mbids: identity
                     .map(|found| found.credited.clone())
                     .filter(|ids| !ids.is_empty()),
@@ -237,10 +245,34 @@ fn listen<'a>(play: &'a Play, identity: Option<&Identity>, now: Option<Now>) -> 
                     .and_then(|found| found.isrc.clone())
                     .or_else(|| play.isrc.clone()),
                 tracknumber: play.track_number.filter(|number| *number > 0),
+                discnumber: play.disc_number.filter(|number| *number > 0),
+                artist_names: Some(play.artists.iter().map(String::as_str).collect::<Vec<_>>())
+                    .filter(|names| !names.is_empty()),
+                release_artist_name: play.album_artist.as_deref(),
+                tags: Some(
+                    play.tags
+                        .iter()
+                        .map(String::as_str)
+                        .filter(|tag| tag.chars().count() <= TAG_LENGTH)
+                        .take(TAGS)
+                        .collect::<Vec<_>>(),
+                )
+                .filter(|tags| !tags.is_empty()),
                 music_service: provider.and_then(|provider| provider.domain.as_deref()),
                 music_service_name: provider.map(|provider| provider.name.as_str()),
                 origin_url: provider.and_then(|provider| provider.url.as_deref()),
-                spotify_id: spotify,
+                spotify_id: spotify.and_then(|provider| provider.url.as_deref()),
+                spotify_album_id: spotify.and_then(|provider| provider.album_url.as_deref()),
+                spotify_artist_ids: spotify
+                    .map(|provider| {
+                        provider
+                            .artist_urls
+                            .iter()
+                            .map(String::as_str)
+                            .collect::<Vec<_>>()
+                    })
+                    .filter(|ids| !ids.is_empty()),
+                youtube_id: on(YOUTUBE).and_then(|provider| provider.id.as_deref()),
                 tapedeck_audio: details
                     .and_then(|details| details.audio.as_ref())
                     .map(TapedeckAudio::of),
@@ -348,11 +380,23 @@ struct Extra<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     release_group_mbid: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    track_mbid: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    work_mbids: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     artist_mbids: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     isrc: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     tracknumber: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    discnumber: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    artist_names: Option<Vec<&'a str>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    release_artist_name: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tags: Option<Vec<&'a str>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     music_service: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -361,6 +405,12 @@ struct Extra<'a> {
     origin_url: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     spotify_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    spotify_album_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    spotify_artist_ids: Option<Vec<&'a str>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    youtube_id: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     tapedeck_audio: Option<TapedeckAudio>,
     #[serde(skip_serializing_if = "Option::is_none")]

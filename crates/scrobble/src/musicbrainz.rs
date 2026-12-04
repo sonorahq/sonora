@@ -14,6 +14,8 @@ use super::Play;
 
 const SEARCH: &str = "https://musicbrainz.org/ws/2/recording";
 const RELEASES: &str = "https://musicbrainz.org/ws/2/release";
+/// One recording looked up by its id, which lists its track on each release and its works.
+const RECORDING: &str = "https://musicbrainz.org/ws/2/recording/";
 const RESULTS: &str = "10";
 /// How many releases of one recording are weighed for the one a play links to.
 const RELEASE_RESULTS: &str = "50";
@@ -52,6 +54,10 @@ pub struct Identity {
     /// The ids of every artist the recording credits, in the order it credits them.
     pub credited: Vec<String>,
     pub isrc: Option<String>,
+    /// The recording's track on `release`, when MusicBrainz lists it there.
+    pub track: Option<String>,
+    /// The works the recording performs, such as the song a cover is a take of.
+    pub works: Vec<String>,
 }
 
 /// The recording `play` is, found by its ISRC when the provider gave one, and otherwise by a search
@@ -161,6 +167,46 @@ struct Group {
     id: String,
 }
 
+/// Where a looked-up recording appears and what it performs.
+#[derive(Default, Deserialize)]
+struct Appearances {
+    #[serde(default)]
+    releases: Vec<Appearance>,
+    #[serde(default)]
+    relations: Vec<Relation>,
+}
+
+/// One release of a looked-up recording, whose media list only the recording's own tracks.
+#[derive(Deserialize)]
+struct Appearance {
+    id: String,
+    #[serde(default)]
+    media: Vec<Medium>,
+}
+
+#[derive(Deserialize)]
+struct Medium {
+    #[serde(default)]
+    tracks: Vec<Placed>,
+}
+
+#[derive(Deserialize)]
+struct Placed {
+    id: String,
+}
+
+#[derive(Deserialize)]
+struct Relation {
+    #[serde(rename = "type")]
+    kind: String,
+    work: Option<Work>,
+}
+
+#[derive(Deserialize)]
+struct Work {
+    id: String,
+}
+
 #[derive(Deserialize)]
 struct Art {
     #[serde(default)]
@@ -254,6 +300,17 @@ async fn releases(recording: &str) -> Result<Vec<Release>> {
     Ok(found.releases)
 }
 
+/// The tracks and works of one recording. A recording seldom appears on more releases than this
+/// lists, and a release it leaves out only goes without its track id.
+async fn appearances(recording: &str) -> Result<Appearances> {
+    ask(
+        &format!("{RECORDING}{recording}"),
+        &[("inc", "releases+media+work-rels"), ("fmt", "json")],
+    )
+    .await
+    .context("cannot look up a musicbrainz recording")
+}
+
 /// Sends one request, waiting its turn under MusicBrainz's rate limit and asking again while the
 /// server says it is busy.
 async fn ask<T: DeserializeOwned>(url: &str, query: &[(&str, &str)]) -> Result<T> {
@@ -314,7 +371,8 @@ fn matches(recording: &Recording, play: &Play, titles: &[String]) -> bool {
 }
 
 /// The ids a matched recording gives the play. The release is looked up among all of the
-/// recording's releases, falling back to the few the search listed when that lookup fails.
+/// recording's releases, falling back to the few the search listed when that lookup fails, and
+/// the track and works come from a lookup of the recording, left out when it fails.
 async fn identity(recording: &Recording, play: &Play) -> Identity {
     let artist = fold(&play.artist);
     let listed = releases(&recording.id).await.unwrap_or_else(|error| {
@@ -326,8 +384,38 @@ async fn identity(recording: &Recording, play: &Play) -> Identity {
         false => best_release(&listed, play),
     };
     let album = play.release().map(fold);
+    let appeared = appearances(&recording.id).await.unwrap_or_else(|error| {
+        log::info!("scrobble: {error:#}");
+        Appearances::default()
+    });
     Identity {
         recording: recording.id.clone(),
+        track: release.and_then(|release| {
+            appeared
+                .releases
+                .iter()
+                .find(|appearance| appearance.id == release.id)
+                .and_then(|appearance| {
+                    appearance
+                        .media
+                        .iter()
+                        .flat_map(|medium| &medium.tracks)
+                        .next()
+                })
+                .map(|track| track.id.clone())
+        }),
+        works: appeared
+            .relations
+            .iter()
+            .filter(|relation| relation.kind == "performance")
+            .filter_map(|relation| relation.work.as_ref())
+            .map(|work| work.id.clone())
+            .fold(Vec::new(), |mut works, work| {
+                if !works.contains(&work) {
+                    works.push(work);
+                }
+                works
+            }),
         named: album
             .is_none_or(|album| release.is_some_and(|release| fold(&release.title) == album)),
         release: release.map(|release| release.id.clone()),

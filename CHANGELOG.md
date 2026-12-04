@@ -15,7 +15,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Search and the quick search (Ctrl+K) find your radio stations by name or website, and a station plays from there with the rest queued around it.
 - Click the cover on a song's page to see it full size, the same way as on album and artist pages.
 - On Windows, Direct to hardware in the output picker plays in WASAPI exclusive mode, past the Windows mixer, and Match sample rate switches the device to each track's rate.
-- Listens sent to ListenBrainz carry the song's MusicBrainz ids, ISRC, track number and the service it played from, so servers match them without guessing from names.
+- Listens sent to ListenBrainz carry the song's MusicBrainz ids, ISRC, track and disc number, every credited artist, the album artist, its genres and the service it played from, with its Spotify or YouTube ids, so servers match them without guessing from names.
 - Turn on Send playback details to ListenBrainz in Scrobbling settings to also send the audio format, output device, shuffle and play position, for a server such as Tapedeck that reads them.
 - The signal path shows the format and bit rate of a song from a Subsonic server, including when the server converts it.
 - A local artist's page lists the albums they appear on under "Appears on", such as a feature on someone else's album or a song on a compilation.

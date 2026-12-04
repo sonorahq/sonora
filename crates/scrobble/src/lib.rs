@@ -98,6 +98,19 @@ pub struct Play {
     /// The track's number on its disc, when the provider knows it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub track_number: Option<u32>,
+    /// The number of the disc the track is on, when the provider knows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disc_number: Option<u32>,
+    /// Every artist the track credits, in the order it credits them. Empty when the provider
+    /// gives only the one name in `artist`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub artists: Vec<String>,
+    /// The album's own artist as the provider writes it, which may differ from the track's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub album_artist: Option<String>,
+    /// The genres and tags the provider gives the track.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
     /// The service the track was played from, when it was not a file of the music folder.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<Provider>,
@@ -118,6 +131,15 @@ pub struct Provider {
     /// A public link to the track on the service, which only a public streaming service gives.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
+    /// The track's own id on a public streaming service, such as a YouTube video id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// Public links to the track's album and to each artist it credits, on the same service as
+    /// `url`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub album_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub artist_urls: Vec<String>,
 }
 
 /// What only the player knows about a listen: how the sound reached the listener and why the
