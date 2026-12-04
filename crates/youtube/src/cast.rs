@@ -48,6 +48,9 @@ const CONNECT: Duration = Duration::from_secs(10);
 /// How long the screen's long poll may stay silent. The server sends a no-op well within it, so
 /// silence this long means the connection died, as it does while the computer sleeps.
 const SILENCE: Duration = Duration::from_secs(90);
+/// How long after a search for Cast devices failed to start a report may try it again, so a host
+/// whose mDNS port is taken does not try, and warn, with every step of a volume drag.
+const BROWSE_AGAIN: Duration = Duration::from_secs(30);
 
 /// Starts the worker and answers its handle, which ends the worker once the last copy drops.
 /// Screens are bound signed in to `account`, without which a speaker plays nothing. The network
@@ -149,6 +152,8 @@ struct Worker {
     listed: bool,
     /// Whether this app has played anything in this session.
     played: bool,
+    /// When the search for Cast devices last failed to start on a report.
+    failed: Option<Instant>,
     /// Browses for Cast devices while the device list is on. Dropping it does not stop it.
     daemon: Option<ServiceDaemon>,
     discovery: Option<JoinHandle<()>>,
@@ -176,6 +181,7 @@ impl Worker {
             shared,
             listed: false,
             played: false,
+            failed: None,
             daemon: None,
             discovery: None,
         }
@@ -203,11 +209,15 @@ impl Worker {
                 self.browse()?;
             }
             Request::Publish(now) => {
-                let first = now.is_some() && !self.played;
-                self.played |= now.is_some();
+                let playing = now.is_some();
+                self.played |= playing;
                 *lock(&self.shared.now) = now;
-                if first {
-                    self.browse()?;
+                // a search that could not start is tried again with a later report
+                let due = self.failed.is_none_or(|at| at.elapsed() >= BROWSE_AGAIN);
+                if playing && due {
+                    let started = self.browse();
+                    self.failed = started.is_err().then(Instant::now);
+                    started?;
                 }
             }
             Request::Transfer(device) if device == HERE => self.take_back().await?,
@@ -866,6 +876,17 @@ mod tests {
             .await;
         assert!(worker.browses());
         assert!(worker.daemon.is_some() || started.is_err());
+
+        // a search that is not running starts again with a later report, though not right after
+        // one that failed
+        worker.stop();
+        worker.failed = Some(Instant::now());
+        let playing = || Request::Publish(Some(Arc::new(Snapshot::default())));
+        worker.handle(playing()).await.unwrap();
+        assert!(worker.daemon.is_none());
+        worker.failed = Instant::now().checked_sub(BROWSE_AGAIN);
+        let again = worker.handle(playing()).await;
+        assert_eq!(again.is_err(), worker.daemon.is_none());
         worker.stop();
     }
 
