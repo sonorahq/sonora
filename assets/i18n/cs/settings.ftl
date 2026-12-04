@@ -416,7 +416,7 @@ settings-lyrics-for-local-files-detail = Použije metadata z místních souborů
 settings-artwork-for-local-files = Obálky pro místní soubory
 settings-artwork-for-local-files-detail = Použije metadata z místních souborů k nalezení obálky na Deezeru pro tvůj stav na Discordu
 settings-discord-upload-covers = Nahrávat obaly
-settings-discord-upload-covers-detail = Nahraje obal z tvého serveru nebo místních souborů na 3 hodiny na uguu.se, aby tvůj stav ukazoval přesně tento obrázek, a ne obrázek nalezený na internetu
+settings-discord-upload-covers-detail = Nahraje obal z tvého serveru nebo místních souborů na 3 hodiny na covers.sonorahq.org, aby tvůj stav ukazoval přesně tento obrázek, a ne obrázek nalezený na internetu
 settings-karaoke-lyrics = Karaoke
 settings-karaoke-lyrics-detail = Zvýrazňuje text slovo po slově, pokud je dostupné časování
 settings-blur-lyrics = Rozostřit neaktivní řádky
@@ -509,7 +509,10 @@ settings-choose-folder = Vybrat složku…
 settings-add-folder = Přidat složku
 settings-remove-folder = Odebrat složku
 settings-open-folder = Otevřít složku
+settings-update-metadata = Aktualizovat metadata
+settings-update-metadata-tooltip = Aktualizuje jen skladby, jejichž soubory mají nové datum změny
 settings-rescan = Znovu prohledat
+settings-rescan-tooltip = Znovu prohledat celou knihovnu
 settings-scan-walking = Prohledává se…
 settings-scan-done = Hotovo za { $seconds } s
 settings-version = Verze
@@ -525,6 +528,13 @@ settings-team = Tým
 settings-role-lead-maintainer = Hlavní správce
 settings-role-maintainer = Správce
 settings-role-contributor = Přispěvatel
+settings-team-others = { $count ->
+    [one] a { $count } další přispěvatel
+    [few] a { $count } další přispěvatelé
+    [many] a { $count } dalšího přispěvatele
+   *[other] a { $count } dalších přispěvatelů
+}
+settings-ai = Zjisti, jak při vývoji používáme AI
 settings-notice = Copyright © 2026 Přispěvatelé projektu Sonora. Sonora je poskytována bez jakýchkoli záruk. Jde o svobodný software a můžeš ji šířit za podmínek GNU General Public License verze 3 nebo novější. Sonora je neoficiální klient.
 
 # themes
@@ -604,6 +614,9 @@ settings-log-detail = Co Sonora zapsala během běhu. Přilož to k hlášení c
 settings-log-open = Otevřít protokol
 
 settings-music-folders = Hudební složky
+settings-radio-stations = Rádiové stanice
+settings-radio-stations-detail = Internetová rádia, která naladíš podle adresy streamu. Jakmile nějaké přidáš, v postranním panelu se objeví Rádio
+settings-radio-stations-none = Zatím žádné stanice
 settings-looking = Hledá se…
 settings-downloading = Stahuje se…
 settings-installing = Instaluje se…

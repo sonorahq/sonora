@@ -182,7 +182,7 @@ impl Render for HomeView {
         if session.local_only() && session.local_paths().is_empty() && !session.scanning() {
             return div()
                 .size_full()
-                .child(crate::shared::local::unconfigured("home-local-folder"))
+                .child(crate::shared::local::unconfigured("home-local-folder", cx))
                 .into_any_element();
         }
         if let Some(failure) = self.failure(cx) {

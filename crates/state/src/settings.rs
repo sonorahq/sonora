@@ -447,6 +447,11 @@ struct Values {
     discord_provider_button: bool,
     artwork_for_local_files: bool,
     discord_upload_covers: bool,
+    /// Whether covers are uploaded to the official cover server rather than
+    /// `discord_cover_server`.
+    discord_cover_official: bool,
+    /// The address of the cover server to upload to instead of the official one, as typed.
+    discord_cover_server: String,
     lyrics_for_local_files: bool,
     /// The output device to play on, as a cpal device id, or `None` to follow the system's
     /// default. Kept while the device is gone, so playback returns to it, and cleared once it is
@@ -831,6 +836,8 @@ impl Default for Values {
             discord_provider_button: true,
             artwork_for_local_files: true,
             discord_upload_covers: true,
+            discord_cover_official: true,
+            discord_cover_server: String::new(),
             lyrics_for_local_files: true,
             output_device: None,
             output_rate: None,
@@ -1356,6 +1363,16 @@ impl AppSettings {
     /// a temporary public host, so the Discord status can show it. On unless the user turns it off.
     pub fn discord_upload_covers(&self) -> bool {
         self.values.discord_upload_covers
+    }
+
+    /// Whether covers are uploaded to the official cover server.
+    pub fn discord_cover_official(&self) -> bool {
+        self.values.discord_cover_official
+    }
+
+    /// The address of the cover server to use instead of the official one, as typed.
+    pub fn discord_cover_server(&self) -> &str {
+        &self.values.discord_cover_server
     }
 
     pub fn lyrics_for_local_files(&self) -> bool {
@@ -2066,6 +2083,19 @@ impl AppSettings {
 
     pub fn set_discord_upload_covers(&mut self, enabled: bool, cx: &mut Context<Self>) {
         self.values.discord_upload_covers = enabled;
+        self.schedule_save(cx);
+    }
+
+    pub fn set_discord_cover_official(&mut self, official: bool, cx: &mut Context<Self>) {
+        self.values.discord_cover_official = official;
+        self.schedule_save(cx);
+    }
+
+    pub fn set_discord_cover_server(&mut self, server: String, cx: &mut Context<Self>) {
+        if self.values.discord_cover_server == server {
+            return;
+        }
+        self.values.discord_cover_server = server;
         self.schedule_save(cx);
     }
 

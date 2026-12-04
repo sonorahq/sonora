@@ -1631,7 +1631,7 @@ fn shared(now: &Snapshot) -> Option<&Collection> {
 }
 
 /// Builds the Spotify URI for a playback context.
-fn collection_uri(collection: &Collection, username: &str) -> String {
+pub(crate) fn collection_uri(collection: &Collection, username: &str) -> String {
     match collection {
         Collection::Album(id) => format!("spotify:album:{id}"),
         Collection::Playlist(id) => format!("spotify:playlist:{id}"),

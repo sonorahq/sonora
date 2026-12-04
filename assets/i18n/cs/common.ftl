@@ -55,6 +55,7 @@ runtime-hours = { $hours } h { $minutes } min
 
 # navigation
 nav-history = Nedávné
+nav-releases = Nová vydání
 nav-home = Domů
 nav-search = Hledat
 nav-library = Tvoje knihovna
@@ -66,6 +67,7 @@ nav-songs = Skladby
 nav-albums = Alba
 nav-playlists = Playlisty
 nav-artists = Interpreti
+nav-radio = Rádio
 nav-local = Místní hudba
 nav-back = Zpět
 nav-forward = Vpřed
@@ -153,6 +155,9 @@ column-tracks = Skladby
 filter-history = Filtrovat historii poslouchání
 history-empty = Skladby, které přehraješ, se objeví tady.
 history-not-loaded = Historii poslouchání se nepodařilo načíst.
+filter-stations = Filtrovat rádiové stanice
+stations-empty = Přidej stanici podle adresy jejího streamu, nebo importuj playlist stanic.
+stations-not-loaded = Rádiové stanice se nepodařilo načíst.
 history-clear = Vymazat historii
 history-clear-title = Vymazat historii poslouchání
 history-clear-confirm = Z tohoto zařízení se odstraní všechna přehrání. Tuto akci nelze vzít zpět.
@@ -189,6 +194,7 @@ kind-song = Skladba
 kind-artist = Interpret
 kind-album = Album
 kind-playlist = Playlist
+kind-station = Rádiová stanice
 
 # song languages
 language-ar = Arabština
@@ -214,11 +220,25 @@ count-songs =
         [few] { $count } skladby
        *[other] { $count } skladeb
     }
+count-releases =
+    { $count ->
+        [one] { $count } vydání
+        [few] { $count } vydání
+        [many] { $count } vydání
+       *[other] { $count } vydání
+    }
 count-tracks =
     { $count ->
         [one] { $count } skladba
         [few] { $count } skladby
        *[other] { $count } skladeb
+    }
+count-stations =
+    { $count ->
+        [one] { $count } stanice
+        [few] { $count } stanice
+        [many] { $count } stanice
+       *[other] { $count } stanic
     }
 
 # dates

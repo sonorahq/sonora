@@ -159,6 +159,8 @@ toast-sessions-server-saved = Sessions server saved
 toast-sessions-server-empty = Type the address of your server first
 toast-sessions-server-malformed = That does not read as a server address
 toast-sessions-server-silent = No Sonora Sessions server answers at this address, so it was not saved
+toast-cover-server-saved = Cover server saved
+toast-cover-server-empty = Type the address of your cover server first
 
 # trouble
 trouble-offline = No connection

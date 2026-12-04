@@ -155,6 +155,9 @@ enum Slot {
     Discord,
     /// The status's choices the card cannot show, as chips under it.
     DiscordOptions,
+    DiscordCoverOfficial,
+    /// The listener's own cover server, used while the official one is off.
+    DiscordCoverServer,
     /// Every scrobbling service, as cards.
     Scrobbles,
     ScrobbleProvider,
@@ -316,6 +319,8 @@ pub struct SettingsView {
     connect_name: Entity<Input>,
     /// The address of the listener's own Sonora Sessions server.
     sessions_server: Entity<Input>,
+    /// The address of the listener's own cover server for the Discord status.
+    cover_server: Entity<Input>,
     /// The service whose link dialog is open, by slug.
     scrobble_prompt: Option<&'static str>,
     /// The provider whose sign-in choice is up, by slug and name.
@@ -495,6 +500,14 @@ impl SettingsView {
         cx.observe(&sessions_server, |_, _, cx| cx.notify())
             .detach();
 
+        let cover_server =
+            cx.new(|cx| Input::new("settings-discord-cover-server-hint", cx).compact());
+        let typed = settings.read(cx).discord_cover_server().to_owned();
+        cover_server.update(cx, |input, cx| input.set_text(typed, cx));
+        // what is typed is kept only once the Save button is pressed, so no cover goes to a
+        // half-typed address
+        cx.observe(&cover_server, |_, _, cx| cx.notify()).detach();
+
         let popovers = Popovers::default();
         let output_picker = cx.new(|cx| OutputPicker::new(outputs.clone(), popovers.clone(), cx));
         let previews = preview::Previews::new(cx);
@@ -557,6 +570,7 @@ impl SettingsView {
             scrobble_second: cx.new(|cx| Input::new("settings-scrobble-secret", cx)),
             connect_name,
             sessions_server,
+            cover_server,
             scrobble_prompt: None,
             languages,
             typefaces,
@@ -1319,6 +1333,11 @@ impl SettingsView {
                 .join(" ")
                 .into(),
             ),
+            Slot::DiscordCoverOfficial => (
+                t!("settings-discord-cover-official"),
+                SharedString::default(),
+            ),
+            Slot::DiscordCoverServer => (t!("common-server-address"), SharedString::default()),
             Slot::Scrobbles => self.scrobbles_meta(cx),
             Slot::ScrobbleProvider => self.scrobble_provider_meta(cx)?,
             Slot::ScrobbleDetails(index) => self.scrobble_details_meta(index, cx)?,
@@ -1431,6 +1450,8 @@ impl SettingsView {
             Slot::SessionsServer => self.sessions_server_row(cx),
             Slot::Discord => self.discord_card(window, cx),
             Slot::DiscordOptions => self.discord_options(cx),
+            Slot::DiscordCoverOfficial => self.discord_cover_official_row(cx),
+            Slot::DiscordCoverServer => self.discord_cover_server_row(cx),
             Slot::Scrobbles => div().into_any_element(),
             Slot::ScrobbleProvider => self.scrobble_provider_row(cx),
             Slot::ScrobbleDetails(index) => self.scrobble_details_row(index, cx),

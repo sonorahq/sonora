@@ -1,8 +1,11 @@
+use gpui::prelude::*;
 use gpui::{App, ElementId, PathPromptOptions};
 use i18n::t;
 use music::Playlist;
 use state::{Outcome, Sonora, Toasts};
 use ui::{Button, Vacancy};
+
+use crate::chrome::Chrome;
 
 /// The extension an exported playlist is saved with, read as UTF-8 by every player.
 const PLAYLIST_EXTENSION: &str = "m3u8";
@@ -13,9 +16,13 @@ pub(crate) fn choose_button(id: impl Into<ElementId>) -> Button {
         .on_click(|_, _, cx| choose_folder(cx))
 }
 
-pub(crate) fn unconfigured(id: impl Into<ElementId>) -> Vacancy {
+/// The page shown while no local folder is set up. It fills its parent and centres itself in
+/// the part the player bar leaves uncovered.
+pub(crate) fn unconfigured(id: impl Into<ElementId>, cx: &App) -> Vacancy {
     let id: ElementId = id.into();
     Vacancy::new(t!("library-local-unconfigured"))
+        .size_full()
+        .pb(Chrome::bottom(cx))
         .spoken((id.clone(), "caption"))
         .icon("icons/folder-plus.svg")
         .action(choose_button(id).outline())

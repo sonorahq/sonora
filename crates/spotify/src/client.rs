@@ -5,9 +5,11 @@ use crate::session::Session;
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use music::connect::Connect;
-use music::{MediaKind, MusicApi, escape};
+use music::{MediaKind, MusicApi, Stream, escape};
 
-use crate::{albums, artists, collection, connect::sequence, playlists, profiles, search, wire};
+use crate::{
+    albums, artists, collection, connect::sequence, playlists, profiles, search, streams, wire,
+};
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, CoverSize, Genre,
     GenreDetail, HomeFeed, Playlist, PlaylistDetail, RadioSeed, SavedArtist, Track, UserDetail,
@@ -34,6 +36,10 @@ impl SpotifyClient {
 impl MusicApi for SpotifyClient {
     fn connect(&self) -> Option<Arc<Connect>> {
         Some(self.connect_handle())
+    }
+
+    async fn streamed(&self, stream: Stream) -> Result<()> {
+        streams::report(&self.session, stream).await
     }
 
     fn cover_at(&self, cover: &str, size: CoverSize) -> Option<String> {
