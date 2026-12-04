@@ -22,6 +22,9 @@ pub struct Autostart {
     io: Io,
     /// The value last handed to the system, or `None` before the first one this launch.
     applied: Option<bool>,
+    /// Counts the writes asked for, so a failure only resets the switch when nothing newer is
+    /// queued behind it.
+    asked: u64,
     task: Option<Task<()>>,
 }
 
@@ -32,6 +35,7 @@ impl Autostart {
             settings,
             io,
             applied: None,
+            asked: 0,
             task: None,
         };
         this.apply(cx);
@@ -45,6 +49,8 @@ impl Autostart {
         }
         let launch = self.applied.is_none();
         self.applied = Some(on);
+        self.asked += 1;
+        let asked = self.asked;
         let previous = self.task.take();
         let io = self.io.clone();
         self.task = Some(cx.spawn(async move |this, cx| {
@@ -53,19 +59,27 @@ impl Autostart {
                 previous.await;
             }
             let done = crate::join(io.spawn(register(on, launch))).await;
-            this.update(cx, |this, cx| this.report(on, launch, done, cx))
+            this.update(cx, |this, cx| this.report(on, launch, asked, done, cx))
                 .ok();
         }));
     }
 
     /// Says when a write failed and turns the setting back off if the entry could not be added.
-    /// Tidying a leftover at launch fails quietly, and the next launch tries again.
-    fn report(&mut self, on: bool, launch: bool, done: Result<()>, cx: &mut Context<Self>) {
+    /// Tidying a leftover at launch fails quietly, and the next launch tries again. A failure with
+    /// a newer write queued behind it is only logged, since that write decides where things end.
+    fn report(
+        &mut self,
+        on: bool,
+        launch: bool,
+        asked: u64,
+        done: Result<()>,
+        cx: &mut Context<Self>,
+    ) {
         let Err(error) = done else {
             return;
         };
         log::warn!("autostart: cannot update the login entry: {error:#}");
-        if launch && !on {
+        if (launch && !on) || asked != self.asked {
             return;
         }
         Toasts::show(Outcome::Failed, "toast-autostart-failed", cx);
@@ -122,9 +136,18 @@ fn entry(on: bool) -> Result<()> {
         .join("autostart")
         .join("sonora.desktop");
     if !on {
-        return match std::fs::read_to_string(&path) {
-            Ok(file) if !file.contains(MARKER) => Ok(()),
-            _ => remove(&path),
+        return match std::fs::read(&path) {
+            Ok(file)
+                if file
+                    .windows(MARKER.len())
+                    .any(|bytes| bytes == MARKER.as_bytes()) =>
+            {
+                remove(&path)
+            }
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                Err(error).context("cannot read the autostart entry")
+            }
+            _ => Ok(()),
         };
     }
     let program = std::env::var_os("APPIMAGE")
