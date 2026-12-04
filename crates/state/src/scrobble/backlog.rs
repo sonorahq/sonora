@@ -2,7 +2,7 @@
 //! made offline, while a service is down or just before a quit still reaches it later.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result};
@@ -139,6 +139,9 @@ pub(super) struct Sender {
     asked: mpsc::UnboundedSender<Submit>,
     /// Counts the requests other than a wake, so a drain in progress can tell one is waiting.
     turn: Arc<AtomicU64>,
+    /// Whether the user still wants this service to hear playback details, read as each slice
+    /// goes out.
+    details: Arc<AtomicBool>,
 }
 
 impl Sender {
@@ -153,12 +156,14 @@ impl Sender {
     ) -> Self {
         let (asked, heard) = mpsc::unbounded_channel::<Submit>();
         let turn = Arc::new(AtomicU64::new(0));
+        let details = Arc::new(AtomicBool::new(false));
         io.spawn(send(
             service.clone(),
             backlog.clone(),
             verdicts.clone(),
             heard,
             turn.clone(),
+            details.clone(),
         ));
         Self {
             io: io.clone(),
@@ -167,7 +172,14 @@ impl Sender {
             verdicts,
             asked,
             turn,
+            details,
         }
+    }
+
+    /// Says whether the service may still hear playback details. A listen kept while they were
+    /// on goes without them once they are off, so turning them off stops them leaving the device.
+    pub(super) fn set_details(&self, enabled: bool) {
+        self.details.store(enabled, Ordering::SeqCst);
     }
 
     /// Keeps a listen, then wakes the task to send everything waiting. `account` is used only when
@@ -216,6 +228,7 @@ async fn send(
     verdicts: mpsc::UnboundedSender<Verdict>,
     mut heard: mpsc::UnboundedReceiver<Submit>,
     turn: Arc<AtomicU64>,
+    details: Arc<AtomicBool>,
 ) {
     let id = service.id();
     // how many of the requests counted in `turn` this task has taken
@@ -261,7 +274,7 @@ async fn send(
             continue;
         };
         let turned = || turn.load(Ordering::SeqCst) != seen;
-        let drained = drain(service.as_ref(), given, &backlog, turned).await;
+        let drained = drain(service.as_ref(), given, &backlog, &details, turned).await;
         // an empty backlog asked nothing, so it says nothing about the key either
         let heard_back = !matches!(drained, Ok(false));
         let answer = drained.map(|_| ());
@@ -286,11 +299,13 @@ async fn send(
 /// attempt fails, and says whether the service was asked anything. A rejected slice of several
 /// listens goes again one at a time, so only the listen the service refuses is dropped. The
 /// failure that stops the drain is returned and its slice keeps waiting. It also stops before a
-/// slice once `turned` says a new request waits.
+/// slice once `turned` says a new request waits. A listen goes without its playback details
+/// unless `details` still allows them.
 async fn drain(
     service: &dyn Service,
     account: &Account,
     backlog: &Backlog,
+    details: &AtomicBool,
     turned: impl Fn() -> bool,
 ) -> Result<bool> {
     let id = service.id();
@@ -312,7 +327,12 @@ async fn drain(
             return Ok(asked);
         }
         asked = true;
-        let (ids, plays): (Vec<i64>, Vec<Play>) = waiting.into_iter().unzip();
+        let (ids, mut plays): (Vec<i64>, Vec<Play>) = waiting.into_iter().unzip();
+        if !details.load(Ordering::SeqCst) {
+            for play in &mut plays {
+                play.details = None;
+            }
+        }
         match service.scrobble(account, &plays).await {
             Ok(()) => {}
             Err(error) if Rejected::in_error(&error) && plays.len() > 1 => {

@@ -543,6 +543,8 @@ impl Scrobbling {
         for row in &mut self.rows {
             row.enabled = settings.scrobbling_on(row.id());
             row.details = settings.scrobbling_details(row.id());
+            row.submit
+                .set_details(row.details && row.service.takes_details());
             row.hand(false);
             if row.linking() {
                 continue;
