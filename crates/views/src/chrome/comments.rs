@@ -33,6 +33,8 @@ const LINGER: Duration = Duration::from_secs(5);
 /// How long a comment takes to rise into place, and to fade away at the end.
 const RISE: Duration = Duration::from_millis(280);
 const FADE: Duration = Duration::from_millis(360);
+/// How far below its place a comment comes in from.
+const LIFT: Pixels = px(10.);
 /// How long the comments stay up once the pointer leaves them.
 const HELD: Duration = Duration::from_millis(1500);
 /// How long a comment a pop brought into view stays lit, and how long it then takes to dim.
@@ -1450,40 +1452,55 @@ impl Render for Pops {
         let still = cx.reduce_motion();
         let now = Instant::now();
         let mut moving = false;
-        // how tall the comments stand together as they grow in and give their room back
-        let mut stack = Pixels::ZERO;
         let heights = self.heights.borrow().clone();
-        let me = cx.entity().downgrade();
-        let slots = self
+        // How far each comment has come in and gone, and the room it takes: a newer one makes
+        // its room from nothing, pushing the ones above it up as it does, and an older one gives
+        // its room back as it fades, so none of them ever jumps.
+        let shapes: Vec<(f32, f32, Pixels)> = self
             .pops
             .iter()
             .map(|pop| {
-                let key = pop.key;
                 let risen = (now.saturating_duration_since(pop.born).as_secs_f32()
                     / RISE.as_secs_f32())
                 .min(1.);
                 let left = (pop.ends.saturating_duration_since(now).as_secs_f32()
                     / FADE.as_secs_f32())
                 .min(1.);
-                let height = heights.get(&key).copied();
+                let height = heights.get(&pop.key).copied();
                 moving |= risen < 1. || left < 1. || height.is_none();
-                // a comment grows in from nothing, pushing the ones above it up as it does, and
-                // gives its room back as it fades, so none of them ever jumps
-                let (opacity, grown) = match still {
-                    true => (left, 1.),
+                let (risen, grown) = match still {
+                    true => (1., 1.),
                     false => {
                         let eased = ease_out_cubic(risen);
-                        (eased.min(left), eased.min(ease_out_cubic(left)))
+                        (eased, eased.min(ease_out_cubic(left)))
                     }
                 };
-                let tall = height.map_or(Pixels::ZERO, |height| height * grown);
-                stack += tall;
-                let measured = self.heights.clone();
-                let me = me.clone();
+                // a comment shows only once it has made some room, so it never lies over the
+                // one it pushes up, and never shows cut short
+                let opacity = (risen * risen).min(left);
+                (
+                    opacity,
+                    risen,
+                    height.map_or(Pixels::ZERO, |height| height * grown),
+                )
+            })
+            .collect();
+        // how tall the comments stand together
+        let stack: Pixels = shapes.iter().map(|(_, _, tall)| *tall).sum();
+        let me = cx.entity().downgrade();
+        // the newest stands at the foot, and each older one on the room of those after it
+        let mut under = Pixels::ZERO;
+        let mut slots = Vec::with_capacity(self.pops.len());
+        for (pop, (opacity, risen, tall)) in self.pops.iter().zip(shapes).rev() {
+            let key = pop.key;
+            let measured = self.heights.clone();
+            let me = me.clone();
+            slots.push(
                 div()
-                    .flex_none()
-                    .overflow_hidden()
-                    .h(tall)
+                    .absolute()
+                    .left(theme.metrics.pad)
+                    .right(theme.metrics.pad)
+                    .bottom(under - LIFT * (1. - risen))
                     .on_children_prepainted(move |bounds, window, _| {
                         let Some(card) = bounds.first() else {
                             return;
@@ -1498,16 +1515,19 @@ impl Render for Pops {
                         });
                     })
                     .child(
-                        div().flex_none().pt_2().child(
+                        div().pt_2().child(
                             card(&pop.comment, key, cx)
                                 .opacity(opacity)
                                 .cursor_pointer()
                                 .hover(|style| style.border_color(theme.muted_foreground))
                                 .on_click(cx.listener(move |this, _, _, cx| this.reveal(key, cx))),
                         ),
-                    )
-            })
-            .collect::<Vec<_>>();
+                    ),
+            );
+            under += tall;
+        }
+        // drawn oldest first, as they stack
+        slots.reverse();
         if moving {
             window.request_animation_frame();
         }
@@ -1529,9 +1549,7 @@ impl Render for Pops {
                 .left_0()
                 .right_0()
                 .bottom(self.below)
-                .flex()
-                .flex_col()
-                .px(theme.metrics.pad)
+                .h(stack)
                 // the list under them takes the wheel, but no press meant for a comment
                 .block_mouse_except_scroll()
                 .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
