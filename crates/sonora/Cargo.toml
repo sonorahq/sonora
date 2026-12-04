@@ -31,6 +31,7 @@ jellyfin.workspace = true
 local.workspace = true
 lyric-sources.workspace = true
 plex.workspace = true
+soundcloud.workspace = true
 spotify.workspace = true
 subsonic.workspace = true
 tidal.workspace = true

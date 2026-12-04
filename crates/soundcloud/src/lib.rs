@@ -1,0 +1,191 @@
+//! SoundCloud: sign-in with the browser's session cookies, and everything else over api-v2,
+//! the api SoundCloud's own web player uses.
+
+mod api;
+mod auth;
+mod client;
+mod comments;
+mod hls;
+mod license;
+mod links;
+mod playback;
+mod segments;
+mod transcoding;
+mod wire;
+
+use std::sync::Arc;
+
+use anyhow::{Context as _, Result};
+use async_trait::async_trait;
+use music::{
+    AccountPages, Arrival, Capabilities, InputSource, MusicProvider, PromptSink, ProviderSession,
+    RadioSeed, Shape, SignIn, SignInPrompt, WebSignIn,
+};
+
+pub use auth::CLIENT_ID_ENV;
+pub use client::{Challenged, SoundCloudClient};
+
+/// The page the sign-in window opens.
+const SIGN_IN_URL: &str = "https://soundcloud.com/signin";
+/// Once the cookies land, the window navigates here on its own.
+const LANDING: &str = "soundcloud.com";
+/// The cookie filter runs on bare domains (see `webview`'s `matches`), so no leading dot.
+const COOKIE_DOMAIN: &str = "soundcloud.com";
+
+pub struct SoundCloudProvider;
+
+impl SoundCloudProvider {
+    pub fn new() -> Self {
+        Self
+    }
+
+    /// Signs in with pasted or captured cookies and keeps them for the next launch.
+    async fn connect(input: &str) -> Result<ProviderSession> {
+        let cookies = auth::cookies(input)?;
+        let credentials = auth::Credentials {
+            cookies,
+            user: None,
+        };
+        log::info!(
+            "soundcloud: signing in with {} cookies; renews itself: {}, anti-bot cookie: {}",
+            credentials.cookies.len(),
+            credentials.renewable(),
+            credentials.cookies.contains_key(auth::DATADOME),
+        );
+        let (client, me) = SoundCloudClient::connect(credentials)
+            .await
+            .context("cannot reach soundcloud with that session")?;
+        Ok(session(client, wire::profile(&me)))
+    }
+
+    async fn restore_stored() -> Result<Option<ProviderSession>> {
+        let Some(credentials) = auth::load() else {
+            return Ok(None);
+        };
+        match SoundCloudClient::connect(credentials).await {
+            Ok((client, me)) => Ok(Some(session(client, wire::profile(&me)))),
+            Err(error) if music::trouble::offline(&format!("{error:#}")) => Err(error),
+            Err(error) => {
+                log::warn!("soundcloud: the stored session is no longer usable: {error:#}");
+                Ok(None)
+            }
+        }
+    }
+}
+
+fn session(client: SoundCloudClient, profile: music::UserProfile) -> ProviderSession {
+    ProviderSession {
+        profile,
+        api: Arc::new(client.clone()),
+        playback: playback::factory(client),
+        shape: Shape::Saved,
+        authenticated: true,
+        capabilities: Capabilities {
+            follow_artists: true,
+            radio: true,
+            collection_radio: &[RadioSeed::Artist],
+            playcounts: true,
+            // a cover can be uploaded, but api-v2 has no call that takes one off
+            playlist_covers: true,
+            fixed_covers: true,
+            playlist_order: true,
+            playlist_visibility: true,
+            // a playlist's rows carry no date, and new tracks go to the end
+            playlist_arrival: Some(Arrival::OldestFirst),
+            // a link is the item's permalink, which only api-v2 knows
+            server_shares: true,
+            comments: true,
+            comment_likes: true,
+            comment_writing: true,
+            reposts: true,
+            // anyone can upload, so every account's page is an artist page
+            account_pages: AccountPages::Artists,
+            banner_shape: wire::BANNER_SHAPE,
+            qualities: playback::QUALITIES,
+            ..Capabilities::NONE
+        },
+    }
+}
+
+impl Default for SoundCloudProvider {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[async_trait]
+impl MusicProvider for SoundCloudProvider {
+    fn name(&self) -> &'static str {
+        "SoundCloud"
+    }
+
+    fn slug(&self) -> &'static str {
+        "soundcloud"
+    }
+
+    fn reach(&self) -> Option<String> {
+        Some("api-v2.soundcloud.com".to_owned())
+    }
+
+    fn link(&self, link: &str) -> Option<music::link::Linked> {
+        links::read(link)
+    }
+
+    fn sign_in_options(&self) -> Vec<SignIn> {
+        vec![SignIn::Secret]
+    }
+
+    fn stored(&self) -> bool {
+        auth::load().is_some()
+    }
+
+    fn public_art(&self) -> bool {
+        // artwork lives on i1.sndcdn.com, open to anyone with the url
+        true
+    }
+
+    fn protected(&self) -> bool {
+        // label releases stream only under Widevine
+        true
+    }
+
+    async fn restore(&self) -> Result<Option<ProviderSession>> {
+        Self::restore_stored().await
+    }
+
+    async fn sign_in(
+        &self,
+        method: SignIn,
+        prompt: PromptSink,
+        mut input: InputSource,
+    ) -> Result<ProviderSession> {
+        match method {
+            SignIn::Secret | SignIn::Default => {
+                prompt(SignInPrompt::Secret);
+                let cookies = input.recv().await.context("sign-in was cancelled")?;
+                Self::connect(&cookies).await
+            }
+            SignIn::Anonymous => anyhow::bail!("soundcloud has no anonymous sign-in"),
+            SignIn::Path(_) => anyhow::bail!("soundcloud does not sign in with a folder path"),
+            SignIn::Credentials { .. } => {
+                anyhow::bail!("soundcloud does not sign in with a server address")
+            }
+        }
+    }
+
+    fn sign_out(&self) {
+        auth::forget();
+    }
+
+    fn web_sign_in(&self) -> Option<WebSignIn> {
+        Some(WebSignIn {
+            url: SIGN_IN_URL,
+            landing: LANDING,
+            domain: COOKIE_DOMAIN,
+            proof: auth::PROOF,
+            // DataDome scores api calls against the agent the window presented, so both say
+            // the same WebKit engine the Linux backend actually runs.
+            agent: Some(auth::AGENT),
+        })
+    }
+}

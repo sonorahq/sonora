@@ -153,6 +153,7 @@ fn main() -> ExitCode {
             Arc::new(plex::PlexProvider::new()),
             Arc::new(deezer::DeezerProvider::new()),
             Arc::new(tidal::TidalProvider::new()),
+            Arc::new(soundcloud::SoundCloudProvider::new()),
         ];
         let local_provider: Arc<dyn music::MusicProvider> = Arc::new(local::LocalProvider::new(
             dirs::cache_dir()

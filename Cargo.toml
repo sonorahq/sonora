@@ -34,6 +34,7 @@ plex = { path = "crates/plex" }
 router = { path = "crates/router" }
 scrobble = { path = "crates/scrobble" }
 soloist = { path = "crates/soloist" }
+soundcloud = { path = "crates/soundcloud" }
 sound = { path = "crates/sound" }
 spotify = { path = "crates/spotify" }
 spotifyapis = { path = "crates/spotifyapis" }
@@ -183,7 +184,10 @@ ashpd = { version = "0.13", default-features = false, features = [
 ] }
 reqwest = { version = "0.13", default-features = false, features = [
     "blocking",
+    "brotli",
+    "deflate",
     "form",
+    "gzip",
     "json",
     "query",
     "rustls-no-provider",

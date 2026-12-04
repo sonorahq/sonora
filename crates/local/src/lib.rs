@@ -20,8 +20,8 @@ use std::time::Duration;
 use anyhow::{Context as _, Result, anyhow};
 use async_trait::async_trait;
 use music::{
-    Arrival, Capabilities, Catalog, InputSource, MusicApi, MusicProvider, PlaybackFactory,
-    PromptSink, ProviderSession, ScanDepth, Shape, SignIn, Track, UserProfile,
+    AccountPages, Arrival, Capabilities, Catalog, InputSource, MusicApi, MusicProvider,
+    PlaybackFactory, PromptSink, ProviderSession, ScanDepth, Shape, SignIn, Track, UserProfile,
 };
 use storage::{Cache, Database};
 
@@ -113,6 +113,7 @@ impl LocalProvider {
                 pins: false,
                 transcode: false,
                 playlist_covers: true,
+                fixed_covers: false,
                 smart_playlists: false,
                 radio_stations: false,
                 playlist_order: true,
@@ -125,6 +126,12 @@ impl LocalProvider {
                 playlist_arrival: Some(Arrival::OldestFirst),
                 playlist_visibility: true,
                 server_shares: false,
+                comments: false,
+                comment_likes: false,
+                comment_writing: false,
+                reposts: false,
+                account_pages: AccountPages::None,
+                banner_shape: music::BANNER_SHAPE,
             },
         })
     }

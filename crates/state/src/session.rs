@@ -9,9 +9,9 @@ use gpui::{Context, Entity, EventEmitter, Task};
 use i18n::t;
 use music::link::Linked;
 use music::{
-    Capabilities, Catalog, Libraries, Library, MusicApi, MusicProvider, PlaybackFactory,
-    PromptSink, ProviderSession, ScanDepth, ScanReport, Shape, SignIn, SignInFailure,
-    SignInProblem, SignInPrompt, Track, TrackId, UserProfile,
+    AccountPages, Capabilities, Catalog, Libraries, Library, MusicApi, MusicProvider,
+    PlaybackFactory, PromptSink, ProviderSession, ScanDepth, ScanReport, Shape, SignIn,
+    SignInFailure, SignInProblem, SignInPrompt, Track, TrackId, UserProfile,
 };
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::AbortHandle;
@@ -728,6 +728,27 @@ impl Session {
         self.client.is_some() && !self.authenticated
     }
 
+    /// The id of the signed-in account, for telling what it wrote. A guest and an offline run
+    /// have none.
+    pub fn own_id(&self) -> Option<&str> {
+        let SessionState::SignedIn(profile) = &self.state else {
+            return None;
+        };
+        let signed = !self.local_only && !self.guest() && !profile.id.is_empty();
+        signed.then_some(profile.id.as_str())
+    }
+
+    /// The id of the signed-in account's own page, on a provider that keeps a page for every
+    /// account. A guest and an offline run have none.
+    pub fn own_page(&self) -> Option<&str> {
+        let SessionState::SignedIn(profile) = &self.state else {
+            return None;
+        };
+        let kept = self.capabilities().account_pages != AccountPages::None;
+        let shown = !self.local_only && !self.guest() && kept;
+        (shown && !profile.id.is_empty()).then_some(profile.id.as_str())
+    }
+
     /// What the live streaming provider can do beyond listing and playing. Nothing is offered
     /// while signed out, which is what the empty set means.
     /// What the signed-in provider can do. The stream levels are the playback factory's when it
@@ -1138,6 +1159,8 @@ impl Session {
             title: t!("login-choose-title", provider = provider.name()).to_string(),
             agent: sign_in.agent.map(str::to_owned),
             script: None,
+            shown: true,
+            sign_in: true,
         };
         match webview::Page::open(target) {
             Ok(login) => self.window = Some(login),
@@ -1207,6 +1230,8 @@ impl Session {
             .to_string(),
             agent: None,
             script: None,
+            shown: true,
+            sign_in: true,
         };
         let opened = match webview::supported() {
             true => webview::Page::open(target),

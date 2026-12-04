@@ -7,9 +7,9 @@ use futures::{StreamExt as _, stream};
 use music::connect::Connect;
 use music::cover::{self, CoverLimits};
 use music::{
-    Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Feed, Genre,
-    GenreDetail, HomeFeed, MediaKind, MusicApi, Playlist, PlaylistDetail, RadioSeed, SUGGESTIONS,
-    SavedArtist, Track, UserProfile, escape,
+    Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Comment, Feed,
+    Genre, GenreDetail, HomeFeed, MediaKind, MusicApi, Pages, Playlist, PlaylistDetail, RadioSeed,
+    SUGGESTIONS, SavedArtist, Track, UserProfile, escape,
 };
 use tokio::task::JoinSet;
 use ytmusic::YtMusic;
@@ -129,6 +129,23 @@ impl MusicApi for YouTubeClient {
             MediaKind::Playlist => format!("https://music.youtube.com/playlist?list={id}"),
         };
         Some(url)
+    }
+
+    async fn comments(&self, track: &Track) -> Result<Pages<Comment>> {
+        let id = track
+            .id
+            .as_ref()
+            .and_then(music::TrackId::provider)
+            .context("the track has no youtube id")?;
+        crate::comments::comments(self.api.clone(), id.to_owned()).await
+    }
+
+    async fn comment_replies(&self, track_id: &str, thread: &str) -> Result<Pages<Comment>> {
+        Ok(crate::comments::replies(
+            self.api.clone(),
+            track_id.to_owned(),
+            thread.to_owned(),
+        ))
     }
 
     async fn profile(&self) -> Result<UserProfile> {

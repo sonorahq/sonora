@@ -11,7 +11,7 @@ use gpui::{
 };
 use gpui::{Div, Window, deferred, div, px, rems};
 use i18n::t;
-use input::{ShowMembers, ToggleFullscreen, ToggleLyrics, ToggleQueue};
+use input::{ShowMembers, ToggleComments, ToggleFullscreen, ToggleLyrics, ToggleQueue};
 use state::{
     AppSettings, Playback, PlayerBarIsland, PlayerBarLayout, Queue, QueuePosition, SideTab, Sonora,
 };
@@ -318,6 +318,7 @@ impl PlayerBar {
                 settings.lyrics_enabled(),
             )
         };
+        let comments = Self::comments_shown(cx);
 
         let button = move |id: &'static str, icon: &'static str, hint: &'static str, side| {
             let showing = open && tab == side;
@@ -337,6 +338,7 @@ impl PlayerBar {
                         SideTab::Queue => Box::new(ToggleQueue),
                         SideTab::Lyrics => Box::new(ToggleLyrics),
                         SideTab::Members => Box::new(ShowMembers),
+                        SideTab::Comments => Box::new(ToggleComments),
                     };
                     window.dispatch_action(action, cx);
                 })
@@ -347,6 +349,14 @@ impl PlayerBar {
             .flex_none()
             .items_center()
             .gap_1()
+            .when(comments, |this| {
+                this.child(button(
+                    "player-comments",
+                    "icons/message-circle.svg",
+                    "comments-title",
+                    SideTab::Comments,
+                ))
+            })
             .when(lyrics, |this| {
                 this.child(button(
                     "player-lyrics",
@@ -577,23 +587,37 @@ impl PlayerBar {
 
     /// The clear space the island keeps around its pill, above and below as on the sheet's
     /// sides.
-    fn clear(cx: &App) -> Pixels {
+    pub(crate) fn clear(cx: &App) -> Pixels {
         cx.theme().metrics.pad * ISLAND_CLEAR
     }
 
     /// The narrowest the island's pill draws around `layout`. The minimal row counts every
     /// control, sized the way the classic bar sizes its right side, around a middle that keeps
-    /// `MINIMAL_MIDDLE` for the cover and the title. The other layouts take as much as the
-    /// narrowest window they lay out in one row.
+    /// `MINIMAL_MIDDLE` for the cover and the title. The centred layout takes as much as the
+    /// narrowest window it lays out in one row. The classic row takes that too, and never less
+    /// than its transport needs between two sides as wide as its right one, which grows with
+    /// every panel button.
     fn island_least(layout: PlayerBarLayout, window: &Window, cx: &App) -> Pixels {
-        if layout != PlayerBarLayout::Minimal {
-            return Self::one_row(layout).least();
+        let pill = Self::slim_height(cx);
+        let rem = window.rem_size();
+        match layout {
+            PlayerBarLayout::Minimal => {
+                Self::island_pad(pill, cx) * 2.
+                    + Self::transport_width(window)
+                    + rem * MINIMAL_GAP * 2.
+                    + cx.theme().metrics.cover * MINIMAL_MIDDLE
+                    + Self::rising_side(window, cx)
+            }
+            PlayerBarLayout::Centered => Self::one_row(layout).least(),
+            PlayerBarLayout::Classic | PlayerBarLayout::Compact => {
+                let row = Self::island_lead(pill, cx)
+                    + Self::island_pad(pill, cx)
+                    + rem * COLUMN_GAP * 2.
+                    + Self::transport_width(window)
+                    + Self::rising_side(window, cx) * 2.;
+                Self::one_row(layout).least().max(row)
+            }
         }
-        Self::island_pad(Self::slim_height(cx), cx) * 2.
-            + Self::transport_width(window)
-            + window.rem_size() * MINIMAL_GAP * 2.
-            + cx.theme().metrics.cover * MINIMAL_MIDDLE
-            + Self::rising_side(window, cx)
     }
 
     /// How wide the small transport stands: five icon buttons `TRANSPORT_GAP` apart.
@@ -727,9 +751,17 @@ impl PlayerBar {
     /// How many panel buttons the bar shows, none while the window has no room for the panel.
     fn panel_buttons(window: &Window, cx: &App) -> usize {
         match SidebarRight::available(window) {
-            true => 1 + usize::from(Sonora::global(cx).settings.read(cx).lyrics_enabled()),
+            true => {
+                1 + usize::from(Sonora::global(cx).settings.read(cx).lyrics_enabled())
+                    + usize::from(Self::comments_shown(cx))
+            }
             false => 0,
         }
+    }
+
+    /// Whether the bar offers the comments panel: only while the song playing can have any.
+    fn comments_shown(cx: &App) -> bool {
+        Sonora::global(cx).comments.read(cx).available(cx)
     }
 
     /// The tools for a view below `Room::Wide` that copies the bar's layout: `sessions` where the

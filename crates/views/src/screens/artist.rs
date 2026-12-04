@@ -13,7 +13,7 @@ use crate::chrome::Chrome;
 use crate::shared::blend::Joined;
 use crate::shared::cells;
 use i18n::t;
-use music::{SavedArtist, Track};
+use music::{ReleaseType, SavedArtist, Track};
 use state::{AppSettings, ArtistDetail, Origin, Playback, Shelf, Sonora};
 use ui::ActiveTheme as _;
 use ui::Listing as _;
@@ -54,9 +54,9 @@ const BANNER_BOX: f32 = 2.7;
 /// The room above the hero when only a blurred portrait stands in for the banner. The wash has
 /// no proportions to keep, so it stays this tall at any width.
 const BANNER_RISE_WASH: f32 = 0.6;
-/// The aspect the banner picture is drawn at. Spotify's banners are this wide, and the box is
-/// a little wider still, so the picture loses a strip at its top and bottom but never its sides.
-const BANNER_ASPECT: f32 = 2.33;
+/// How much of a banner wider than the box fades into the wash of its colours at its foot, as a
+/// share of its height, so its bottom edge never shows.
+const BANNER_FOOT: f32 = 0.3;
 /// How much of what the banner box cannot show is cut off above rather than below. Banners keep
 /// their subject a little above the middle.
 const BANNER_ANCHOR: f32 = 0.35;
@@ -137,6 +137,9 @@ pub(crate) struct ArtistView {
     shown: usize,
     mode: Mode,
     popular: Rc<Vec<Track>>,
+    /// Whether the popular table holds the keys the workspace walks lists with, which it lets go
+    /// once the page turns out to have nothing to list.
+    claimed: bool,
     popular_page: usize,
     popular_columns: usize,
     track_menu: ItemMenu,
@@ -288,6 +291,7 @@ impl ArtistView {
 
         Self {
             popular: Rc::new(detail.read(cx).tracks().to_vec()),
+            claimed: false,
             detail,
             playback,
             playback_status: current_playback,
@@ -377,26 +381,29 @@ impl ArtistView {
                 .left()
                 .menu(artist_menu(artist, self.playback.clone(), true, cx))
         });
+        let silent = self.silent(cx);
         let actions = div()
             .flex()
             .items_center()
             .gap_2()
-            .child(
-                HeroPlayButton::new(
-                    "play-artist",
-                    self.popular.as_ref().clone(),
-                    self.playback.clone(),
+            .when(!silent, |this| {
+                this.child(
+                    HeroPlayButton::new(
+                        "play-artist",
+                        self.popular.as_ref().clone(),
+                        self.playback.clone(),
+                    )
+                    .load_origin(self.playing_from(cx)),
                 )
-                .load_origin(self.playing_from(cx)),
-            )
-            .child(
-                HeroPlayButton::shuffle(
-                    "shuffle-artist",
-                    self.popular.as_ref().clone(),
-                    self.playback.clone(),
+                .child(
+                    HeroPlayButton::shuffle(
+                        "shuffle-artist",
+                        self.popular.as_ref().clone(),
+                        self.playback.clone(),
+                    )
+                    .load_origin(self.playing_from(cx)),
                 )
-                .load_origin(self.playing_from(cx)),
-            )
+            })
             .children(self.favorite_button(cx))
             .children(overflow);
 
@@ -451,12 +458,24 @@ impl ArtistView {
         hero: Pixels,
         cx: &App,
     ) -> Option<AnyElement> {
-        let artist = self.detail.read(cx).artist()?;
+        let detail = self.detail.read(cx);
+        let artist = detail.artist()?;
         let (url, wash) = match &artist.banner {
             Some(banner) => (banner.clone(), None),
             None if effects() => (artist.cover_large.clone()?, Some(BANNER_WASH)),
             None => return None,
         };
+        // Spotify's banners are a little narrower than the box, so they lose a strip at their top
+        // and bottom but never their sides. A provider's wider ones keep their whole width.
+        let shape = match (wash, detail.id()) {
+            (None, Some(id)) => {
+                let session = Sonora::global(cx).session.read(cx);
+                session.capabilities_of(Shelf::of(id)).banner_shape
+            }
+            _ => music::BANNER_SHAPE,
+        };
+        let aspect = shape.0 as f32 / shape.1.max(1) as f32;
+        let whole = aspect > BANNER_BOX;
         // The box stretches to the page's edges at once, while the width measured here arrives a
         // frame later, so a window being resized would show the box's edge past the picture.
         // Everything is drawn a little wider than the box, centred in it, and the box clips the
@@ -478,17 +497,29 @@ impl ArtistView {
         // Every copy reaches past the box by twice the widest blur, so no blur pulls in the
         // transparent edge, and they all share one geometry so they line up.
         let bleed = wash.unwrap_or(BANNER_BLURS[BANNER_BLURS.len() - 1].1) * 2.;
-        let natural = width / BANNER_ASPECT;
+        let natural = width / aspect;
         let tall = match wash {
             Some(_) => natural,
             None => natural.min(height * BANNER_OVERFLOW),
-        }
-        .max(height);
-        let across = (tall * BANNER_ASPECT).min(width);
+        };
+        // a banner wider than the box would have to lose its sides to cover it, so it keeps its
+        // shape and ends in the wash below it instead
+        let tall = match whole {
+            true => tall,
+            false => tall.max(height),
+        };
+        let across = (tall * aspect).min(width);
         // The fade grows from nothing with the room either side, so a page whose width sits near
         // the point where the picture stops filling it does not flick the fade on and off.
         let side = bleed + ((width - across) / 2.).min(across * BANNER_SIDE_FADE);
-        let lifted = (tall - height) * BANNER_ANCHOR;
+        let lifted = (tall - height).max(Pixels::ZERO) * BANNER_ANCHOR;
+        // The picture reaches `bleed` past the box either side. A whole banner grows by as much
+        // in height, so it keeps its shape, and stands centred on the part that shows.
+        let drawn = across + bleed * 2.;
+        let (high, over) = match whole {
+            true => (drawn / aspect, (drawn / aspect - tall) / 2.),
+            false => (tall + bleed * 2., bleed),
+        };
         // The same picture lies under the banner across the whole box, washed out like a missing
         // banner's portrait, so a picture narrower than the page has its colours either side.
         let spread = BANNER_WASH * 2.;
@@ -503,14 +534,17 @@ impl ArtistView {
             .blur(BANNER_WASH);
         let picture = |top: Pixels| {
             Artwork::new(Some(url.clone()))
-                .size(across + bleed * 2.)
-                .wide(tall + bleed * 2.)
+                .size(drawn)
+                .wide(high)
                 .overlay()
                 .absolute()
                 .left(relative(0.5))
-                .ml(-(across / 2. + bleed))
-                .top(-top - lifted - bleed)
+                .ml(-(drawn / 2.))
+                .top(-top - lifted - over)
                 .fade_sides(side, side)
+                .when(whole, |art| {
+                    art.fade_edges(Pixels::ZERO, over + tall * BANNER_FOOT)
+                })
         };
         let below = height - hero;
         let steps = BANNER_BLURS.iter().map(|&(mark, blur)| {
@@ -551,6 +585,15 @@ impl ArtistView {
                 .child(shade)
                 .into_any_element(),
         )
+    }
+
+    /// Whether the page is in and has nothing of the artist's own to play, as for an account
+    /// that only listens, which then shows no popular tracks nor a way to play them.
+    fn silent(&self, cx: &App) -> bool {
+        let detail = self.detail.read(cx);
+        // a catalogue still on its way may rank the popular tracks yet
+        let settled = !detail.is_loading() && !detail.is_filling();
+        detail.artist().is_some() && settled && self.popular.is_empty()
     }
 
     fn saved_artist(&self, cx: &App) -> Option<SavedArtist> {
@@ -754,7 +797,8 @@ impl ArtistView {
         let detail = self.detail.read(cx);
         let albums = detail.albums();
         // A discography still on its way reads as loading only while nothing of it is up.
-        let loading = detail.is_loading() || (albums.is_empty() && detail.is_filling());
+        let waiting = detail.is_filling() || detail.has_more_releases();
+        let loading = detail.is_loading() || (albums.is_empty() && waiting);
         if albums.is_empty() && !loading {
             return None;
         }
@@ -798,6 +842,11 @@ impl ArtistView {
                 let card = grid.card;
                 let opened = cx.entity().downgrade();
                 let lead = self.release_lead.clone();
+                // the grid reads on as its last rows come into sight, while it shows them all or
+                // has too few yet to fill the rows it shows folded, and only where the singles
+                // still to come would show
+                let reads_on = self.release_filter.matches(ReleaseType::Single)
+                    && (self.releases_expanded || total < columns * RELEASE_ROWS);
 
                 Deck::new("artist-releases-deck")
                     .rows(std::iter::repeat_n(height, rows))
@@ -813,6 +862,12 @@ impl ArtistView {
                         // rebuilt on every frame a scroll asks for, so cloning a release,
                         // its credits and all of its strings to get here would be the whole
                         // cost of scrolling a long discography.
+                        let detail = view.read(cx).detail.clone();
+                        if reads_on && row + 2 >= rows && detail.read(cx).has_more_releases() {
+                            cx.defer(move |cx| {
+                                detail.update(cx, |detail, cx| detail.more_releases(cx))
+                            });
+                        }
                         let held = view.read(cx);
                         let listed = held.detail.read(cx).albums();
                         let cards = (start..end).filter_map(|seat| {
@@ -896,7 +951,9 @@ impl ArtistView {
             .iter()
             .filter(|album| self.release_filter.matches(album.release_type))
             .count();
-        if count <= columns * RELEASE_ROWS {
+        let more = self.detail.read(cx).has_more_releases()
+            && self.release_filter.matches(ReleaseType::Single);
+        if count <= columns * RELEASE_ROWS && !more {
             return None;
         }
         let expanded = self.releases_expanded;
@@ -931,50 +988,88 @@ impl ArtistView {
         let detail = self.detail.read(cx);
         let filling = detail.is_filling();
         let appears = detail.appears_on().len();
-
-        vec![match appears {
-            0 if filling => Some(Rail::pending(
-                t!("artist-appears-on"),
-                card,
-                columns,
+        let playlists = detail.playlists().len();
+        // the playlists the artist put together, where the provider keeps them apart
+        let lists = (playlists > 0).then(|| {
+            let opened = self.me.clone();
+            self.rails[1].render(
+                RailSpec {
+                    tag: "artist-playlists",
+                    place: 1,
+                    title: t!("artist-playlists"),
+                    count: playlists,
+                    tile: card,
+                    columns,
+                },
                 window,
                 cx,
-            )),
-            0 => None,
-            _ => {
-                let opened = self.me.clone();
-                Some(self.rails[0].render(
-                    RailSpec {
-                        tag: "artist-appears",
-                        place: 0,
-                        title: t!("artist-appears-on"),
-                        count: appears,
-                        tile: card,
-                        columns,
-                    },
+                notify,
+                move |index, _, cx| {
+                    let Some(view) = opened.upgrade() else {
+                        return div().into_any_element();
+                    };
+                    let held = view.read(cx);
+                    let detail = held.detail.read(cx);
+                    let Some(playlist) = detail.playlists().get(index) else {
+                        return div().into_any_element();
+                    };
+                    let id = SharedString::from(format!("artist-playlist-{}", playlist.id));
+                    cards::playlist_card(id, playlist, &held.playback, cx)
+                        .tile(card)
+                        .flat()
+                        .aria_position_in_set(index + 1)
+                        .aria_size_of_set(playlists)
+                        .into_any_element()
+                },
+            )
+        });
+
+        vec![
+            lists,
+            match appears {
+                0 if filling => Some(Rail::pending(
+                    t!("artist-appears-on"),
+                    card,
+                    columns,
                     window,
                     cx,
-                    notify,
-                    move |index, _, cx| {
-                        let Some(view) = opened.upgrade() else {
-                            return div().into_any_element();
-                        };
-                        let held = view.read(cx);
-                        let detail = held.detail.read(cx);
-                        let Some(album) = detail.appears_on().get(index) else {
-                            return div().into_any_element();
-                        };
-                        let id = SharedString::from(format!("artist-appears-{}", album.id));
-                        cards::album_card(id, album, &held.playback, cx)
-                            .tile(card)
-                            .flat()
-                            .aria_position_in_set(index + 1)
-                            .aria_size_of_set(appears)
-                            .into_any_element()
-                    },
-                ))
-            }
-        }]
+                )),
+                0 => None,
+                _ => {
+                    let opened = self.me.clone();
+                    Some(self.rails[0].render(
+                        RailSpec {
+                            tag: "artist-appears",
+                            place: 0,
+                            title: t!("artist-appears-on"),
+                            count: appears,
+                            tile: card,
+                            columns,
+                        },
+                        window,
+                        cx,
+                        notify,
+                        move |index, _, cx| {
+                            let Some(view) = opened.upgrade() else {
+                                return div().into_any_element();
+                            };
+                            let held = view.read(cx);
+                            let detail = held.detail.read(cx);
+                            let Some(album) = detail.appears_on().get(index) else {
+                                return div().into_any_element();
+                            };
+                            let id = SharedString::from(format!("artist-appears-{}", album.id));
+                            cards::album_card(id, album, &held.playback, cx)
+                                .tile(card)
+                                .flat()
+                                .aria_position_in_set(index + 1)
+                                .aria_size_of_set(appears)
+                                .into_any_element()
+                        },
+                    ))
+                }
+            },
+        ]
         .into_iter()
         .flatten()
         .map(|rail| div().pt_6().child(rail).into_any_element())
@@ -1322,7 +1417,15 @@ impl Render for ArtistView {
             self.popular_columns = columns;
             self.popular_page = 0;
         }
-        if self.mode == Mode::List {
+        // an account with nothing of its own to play shows no popular tracks at all, and the
+        // table that is not there takes no keys
+        let silent = self.silent(cx);
+        let listed = self.mode == Mode::List && !silent;
+        if !listed && std::mem::take(&mut self.claimed) {
+            ui::clear_listing(cx);
+        }
+        if listed {
+            self.claimed = true;
             self.table.claim(cx);
             let viewport = page::past_border(page::viewport(&self.scrollbar, inset, window, cx));
             self.table
@@ -1344,7 +1447,6 @@ impl Render for ArtistView {
             ))
         });
 
-        let listed = self.mode == Mode::List;
         let release_padding = self.release_padding;
         let head = self.header(cx);
         let cover = theme.metrics.cover;
@@ -1363,14 +1465,16 @@ impl Render for ArtistView {
         };
         let rise = snapped(rise, window);
         let banner = self.banner(inset, margin, inset + rise + cover, inset + rise, cx);
-        let tracks = match self.mode {
-            Mode::Grid => self.popular(cx),
-            Mode::List => self.listed(cx),
+        let tracks = match (silent, self.mode) {
+            (true, _) => None,
+            (false, Mode::Grid) => Some(self.popular(cx)),
+            (false, Mode::List) => Some(self.listed(cx)),
         };
         let favorites = self.favorites_link(cx);
         let grid = self.releases(window, cx);
         let about = self.about(cx);
-        while self.rails.is_empty() {
+        // one rail for what the artist guests on and one for their playlists
+        while self.rails.len() < 2 {
             self.rails.push(Rail::new(cx.entity_id()));
         }
         for rail in &self.rails {
@@ -1414,7 +1518,7 @@ impl Render for ArtistView {
             .child(
                 div()
                     .map(|this| sides.pad(this))
-                    .child(tracks)
+                    .children(tracks)
                     .children(grid)
                     .children(rails)
                     .children(about),

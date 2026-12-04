@@ -52,6 +52,49 @@ impl Contributor {
     }
 }
 
+/// How listeners took to a track: how many liked it, reposted it and commented on it. A count
+/// the provider keeps no tally of stays empty.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Engagement {
+    pub likes: Option<u64>,
+    pub reposts: Option<u64>,
+    pub comments: Option<u64>,
+    /// Whoever uploaded the track turned its comments off, so nobody can leave one.
+    pub closed: bool,
+}
+
+/// A listener's comment on a track, as the track's own page lists it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Comment {
+    pub id: String,
+    /// Who wrote it. Their id names the page `Destination::User` opens.
+    pub author: Contributor,
+    pub body: String,
+    /// The moment of the track it was left at, for a comment pinned to one.
+    pub at: Option<Duration>,
+    /// When it was written, in seconds since the Unix epoch.
+    pub posted: Option<i64>,
+    /// How many listeners liked it, on a provider that counts likes on comments.
+    pub likes: Option<u64>,
+    /// Whether the listener liked it.
+    pub liked: bool,
+    /// The track's own artist, when they liked it.
+    pub artist_liked: Option<Contributor>,
+    /// Whether the track's own artist wrote it.
+    pub by_artist: bool,
+    /// The comment it answers, for a reply listed among the comments.
+    pub parent: Option<String>,
+    /// How many replies it has, on a provider that reads them apart through
+    /// `MusicApi::comment_replies` with `thread`. One that lists replies among the comments
+    /// leaves it at zero, and their `parent` counts them.
+    pub reply_count: usize,
+    /// What the provider needs to read its replies apart.
+    pub thread: Option<String>,
+    /// How a reply to it starts, naming whoever wrote it, such as `@permalink`, on a provider
+    /// whose replies do.
+    pub mention: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ArtistRef {
@@ -613,11 +656,16 @@ pub struct ArtistCatalogue {
     pub top_tracks: Vec<Track>,
     /// What the artist guests on, from the provider's appears-on listing.
     pub appears_on: Vec<Album>,
+    /// The playlists the artist put together, apart from their releases.
+    pub playlists: Vec<Playlist>,
 }
 
 impl ArtistCatalogue {
     pub fn is_empty(&self) -> bool {
-        self.albums.is_empty() && self.top_tracks.is_empty() && self.appears_on.is_empty()
+        self.albums.is_empty()
+            && self.top_tracks.is_empty()
+            && self.appears_on.is_empty()
+            && self.playlists.is_empty()
     }
 }
 

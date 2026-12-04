@@ -1173,6 +1173,7 @@ impl MusicApi for TidalClient {
             albums: wire::distinct(albums),
             top_tracks: Vec::new(),
             appears_on: wire::distinct(appears_on.unwrap_or_default()),
+            ..ArtistCatalogue::default()
         })
     }
 

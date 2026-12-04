@@ -23,7 +23,8 @@ use async_trait::async_trait;
 
 use crate::playback::Factory;
 use music::{
-    Capabilities, MusicApi as _, MusicProvider, PlaybackFactory, ProviderSession, RadioSeed, Shape,
+    AccountPages, Capabilities, MusicApi as _, MusicProvider, PlaybackFactory, ProviderSession,
+    RadioSeed, Shape,
 };
 
 pub use auth::AuthConfig;
@@ -83,6 +84,7 @@ impl SpotifyProvider {
                 playlist_order: true,
                 download_gap: playback::DOWNLOAD_GAP,
                 qualities: playback::QUALITIES,
+                account_pages: AccountPages::Profiles,
                 ..Capabilities::ALL
             },
         })
