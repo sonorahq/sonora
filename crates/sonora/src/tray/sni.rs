@@ -42,9 +42,8 @@ impl Icon {
         Some(Self { item, handle: None })
     }
 
-    /// Whether a status notifier watcher is on the session bus, so there is a tray to bring Sonora
-    /// back from. It asks the bus, not the watcher, so it works while the icon is out. The first
-    /// answer comes from the thread `new` started.
+    /// Checks the session bus for a tray watcher even when the icon is hidden.
+    /// The first call joins the check started by `new`.
     pub fn hosted() -> bool {
         let asking = HOSTED.lock().unwrap_or_else(PoisonError::into_inner).take();
         match asking.map(JoinHandle::join) {
