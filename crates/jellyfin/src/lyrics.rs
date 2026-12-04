@@ -25,9 +25,8 @@ impl JellyfinLyrics {
         }
     }
 
-    /// A client for the sign-in of the account `slug`, kept until the sign-in changes. This
-    /// provider has no session handle, so it reads the same file the session was restored from.
-    /// The file is read, and a new client built, on the blocking pool.
+    /// A client for the sign-in of the account `slug`, kept until the sign-in changes. It reads
+    /// the stored sign-in and builds the client on the blocking pool.
     async fn client(&self, slug: &str) -> Option<JellyfinClient> {
         let slug = slug.to_owned();
         let stored = tokio::task::spawn_blocking(move || auth::load(&slug))
