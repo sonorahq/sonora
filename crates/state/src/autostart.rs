@@ -9,15 +9,19 @@ const RUN_VALUE: &str = "Sonora";
 /// Where Windows looks for the programs to start at login.
 #[cfg(target_os = "windows")]
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+/// The line that marks a desktop entry as one Sonora wrote, so only that one is ever removed.
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+const MARKER: &str = "X-Sonora-Autostart=true";
 
-/// Keeps the system's launch-at-login entry in step with `AppSettings::launch_at_login`. Nothing
-/// is touched until the setting is first turned on, and while it stays on each launch writes the
-/// entry again, so it follows Sonora to wherever an update moved it. An entry that cannot be
-/// written turns the setting back off and says so.
+/// Keeps the system's launch-at-login entry in step with `AppSettings::launch_at_login`. Each
+/// launch applies the setting once: on writes the entry again, so it follows Sonora to wherever an
+/// update moved it, and off quietly removes one Sonora left behind. Writes land in the order they
+/// were asked for. An entry that cannot be written turns the setting back off and says so.
 pub struct Autostart {
     settings: Entity<AppSettings>,
     io: Io,
-    applied: bool,
+    /// The value last handed to the system, or `None` before the first one this launch.
+    applied: Option<bool>,
     task: Option<Task<()>>,
 }
 
@@ -27,7 +31,7 @@ impl Autostart {
         let mut this = Self {
             settings,
             io,
-            applied: false,
+            applied: None,
             task: None,
         };
         this.apply(cx);
@@ -36,38 +40,56 @@ impl Autostart {
 
     fn apply(&mut self, cx: &mut Context<Self>) {
         let on = self.settings.read(cx).launch_at_login();
-        if on == self.applied {
+        if self.applied == Some(on) {
             return;
         }
-        self.applied = on;
-        // shortcut: a toggle flipped back before the last write lands can race it, fine for a switch
-        // clicked by hand; serialise the writes if that ever shows up
-        self.task = Some(self.io.load(
-            register(on),
-            move |this: &mut Self, done, cx| {
-                let Err(error) = done else {
-                    return;
-                };
-                log::warn!("autostart: cannot update the login entry: {error:#}");
-                Toasts::show(Outcome::Failed, "toast-autostart-failed", cx);
-                if on {
-                    this.applied = false;
-                    this.settings
-                        .update(cx, |settings, cx| settings.set_launch_at_login(false, cx));
-                }
-            },
-            cx,
-        ));
+        let launch = self.applied.is_none();
+        self.applied = Some(on);
+        let previous = self.task.take();
+        let io = self.io.clone();
+        self.task = Some(cx.spawn(async move |this, cx| {
+            // the write before this one finishes first, so switching on then off cannot end on
+            if let Some(previous) = previous {
+                previous.await;
+            }
+            let done = crate::join(io.spawn(register(on, launch))).await;
+            this.update(cx, |this, cx| this.report(on, launch, done, cx))
+                .ok();
+        }));
+    }
+
+    /// Says when a write failed and turns the setting back off if the entry could not be added.
+    /// Tidying a leftover at launch fails quietly, and the next launch tries again.
+    fn report(&mut self, on: bool, launch: bool, done: Result<()>, cx: &mut Context<Self>) {
+        let Err(error) = done else {
+            return;
+        };
+        log::warn!("autostart: cannot update the login entry: {error:#}");
+        if launch && !on {
+            return;
+        }
+        Toasts::show(Outcome::Failed, "toast-autostart-failed", cx);
+        if on {
+            self.applied = Some(false);
+            self.settings
+                .update(cx, |settings, cx| settings.set_launch_at_login(false, cx));
+        }
     }
 }
 
 /// Adds Sonora's login entry when `on`, and removes it otherwise. Inside Flatpak the background
-/// portal keeps the entry, since the sandbox cannot write the host's autostart folder.
-async fn register(on: bool) -> Result<()> {
+/// portal keeps the entry, since the sandbox cannot write the host's autostart folder. `launch`
+/// marks the first write of a launch, which for off only tidies up.
+async fn register(on: bool, launch: bool) -> Result<()> {
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     if std::path::Path::new("/.flatpak-info").exists() {
+        // asking the portal to drop autostart at every launch could prompt the user each time
+        if launch && !on {
+            return Ok(());
+        }
         return portal(on).await;
     }
+    let _ = launch;
     entry(on)
 }
 
@@ -91,7 +113,8 @@ async fn portal(on: bool) -> Result<()> {
 }
 
 /// Writes or removes `~/.config/autostart/sonora.desktop`, launching the AppImage Sonora came
-/// from when there is one.
+/// from when there is one. Only an entry carrying `MARKER` is removed, since GNOME Tweaks and
+/// other tools copy the menu entry to this same name.
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
 fn entry(on: bool) -> Result<()> {
     let path = dirs::config_dir()
@@ -99,7 +122,10 @@ fn entry(on: bool) -> Result<()> {
         .join("autostart")
         .join("sonora.desktop");
     if !on {
-        return remove(&path);
+        return match std::fs::read_to_string(&path) {
+            Ok(file) if !file.contains(MARKER) => Ok(()),
+            _ => remove(&path),
+        };
     }
     let program = std::env::var_os("APPIMAGE")
         .map(std::path::PathBuf::from)
@@ -107,7 +133,7 @@ fn entry(on: bool) -> Result<()> {
         .context("cannot find the running program")?;
     let file = format!(
         "[Desktop Entry]\nType=Application\nName=Sonora\nIcon=sonora\nExec={}\n\
-         X-GNOME-Autostart-enabled=true\n",
+         X-GNOME-Autostart-enabled=true\n{MARKER}\n",
         exec_quoted(&program)
     );
     write(&path, &file)
