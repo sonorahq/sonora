@@ -593,17 +593,31 @@ impl PlayerBar {
 
     /// The narrowest the island's pill draws around `layout`. The minimal row counts every
     /// control, sized the way the classic bar sizes its right side, around a middle that keeps
-    /// `MINIMAL_MIDDLE` for the cover and the title. The other layouts take as much as the
-    /// narrowest window they lay out in one row.
+    /// `MINIMAL_MIDDLE` for the cover and the title. The centred layout takes as much as the
+    /// narrowest window it lays out in one row. The classic row takes that too, and never less
+    /// than its transport needs between two sides as wide as its right one, which grows with
+    /// every panel button.
     fn island_least(layout: PlayerBarLayout, window: &Window, cx: &App) -> Pixels {
-        if layout != PlayerBarLayout::Minimal {
-            return Self::one_row(layout).least();
+        let pill = Self::slim_height(cx);
+        let rem = window.rem_size();
+        match layout {
+            PlayerBarLayout::Minimal => {
+                Self::island_pad(pill, cx) * 2.
+                    + Self::transport_width(window)
+                    + rem * MINIMAL_GAP * 2.
+                    + cx.theme().metrics.cover * MINIMAL_MIDDLE
+                    + Self::rising_side(window, cx)
+            }
+            PlayerBarLayout::Centered => Self::one_row(layout).least(),
+            PlayerBarLayout::Classic | PlayerBarLayout::Compact => {
+                let row = Self::island_lead(pill, cx)
+                    + Self::island_pad(pill, cx)
+                    + rem * COLUMN_GAP * 2.
+                    + Self::transport_width(window)
+                    + Self::rising_side(window, cx) * 2.;
+                Self::one_row(layout).least().max(row)
+            }
         }
-        Self::island_pad(Self::slim_height(cx), cx) * 2.
-            + Self::transport_width(window)
-            + window.rem_size() * MINIMAL_GAP * 2.
-            + cx.theme().metrics.cover * MINIMAL_MIDDLE
-            + Self::rising_side(window, cx)
     }
 
     /// How wide the small transport stands: five icon buttons `TRANSPORT_GAP` apart.
