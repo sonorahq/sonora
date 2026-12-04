@@ -408,6 +408,11 @@ impl Scrollbar {
         self.target().offset()
     }
 
+    /// How far down the region can scroll at most, whichever kind of scrolling it does.
+    pub fn hidden(&self) -> Pixels {
+        self.target().hidden()
+    }
+
     /// The height of the part on screen.
     pub fn viewport(&self) -> Pixels {
         self.target().viewport()
