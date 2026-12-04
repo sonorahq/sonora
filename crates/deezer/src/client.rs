@@ -15,8 +15,8 @@ use music::cover::{self, CoverLimits};
 use music::{
     AccountChoice, Album, AlbumCatalogue, AlbumDetail, Artist, ArtistProfile, ArtistRef, Encoding,
     Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, MediaKind, MusicApi, Offer, Page, Pages,
-    Playlist, PlaylistDetail, Quality, RadioSeed, SUGGESTIONS, SavedArtist, Track, UserProfile,
-    distinct_covers, escape,
+    Playlist, PlaylistDetail, Quality, RadioSeed, ReleaseDate, SUGGESTIONS, SavedArtist, Track,
+    UpcomingRelease, UserProfile, distinct_covers, escape,
 };
 use serde_json::{Value, json};
 use tokio::sync::RwLock;
@@ -786,6 +786,25 @@ impl DeezerClient {
     /// Every track of an album in its order, with the disc and place of each. The album answer
     /// itself embeds only the first 25 tracks and leaves both numbers out, so the list is read
     /// page by page from the album's own tracklist.
+    /// When an album that is not out yet comes out, in Unix seconds. Only an album whose release
+    /// day has not passed is asked about, so a released album costs no request. The instant
+    /// comes from the gateway's tracklist, or is midnight of the release day when the gateway
+    /// does not answer.
+    async fn release_at(&self, album_id: &str, day: Option<ReleaseDate>) -> Option<i64> {
+        let day = day?;
+        if day.full_day()? < jiff::ZonedDateTime::now().date() {
+            return None;
+        }
+        let page = json!({ "alb_id": album_id, "lang": "en", "header": true, "tab": 0 });
+        match self.gw("deezer.pageAlbum", page).await {
+            Ok(page) => wire::unlocks_at(&page["SONGS"]["data"]),
+            Err(error) => {
+                log::warn!("deezer: cannot read when album {album_id} comes out: {error:#}");
+                day.upcoming_midnight()
+            }
+        }
+    }
+
     async fn album_songs(&self, album_id: &str) -> Result<Vec<Track>> {
         let mut tracks = Vec::new();
         let mut offset = 0;
@@ -1134,8 +1153,37 @@ impl MusicApi for DeezerClient {
             id: Some(artist_id.to_owned()),
             channel: false,
         };
+        let albums: Vec<Album> = albums
+            .map(|page| {
+                page.get("data")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default()
+                    .iter()
+                    .filter_map(wire::album)
+                    .map(|album| album.credit(&own))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let today = jiff::ZonedDateTime::now().date();
+        let upcoming = albums.iter().find(|album| {
+            album
+                .release_date
+                .and_then(ReleaseDate::full_day)
+                .is_some_and(|day| day >= today)
+        });
+        let upcoming_release = match upcoming {
+            Some(album) => self
+                .release_at(&album.id, album.release_date)
+                .await
+                .map(|release_at| UpcomingRelease {
+                    album: album.clone(),
+                    release_at,
+                }),
+            None => None,
+        };
         Ok(Artist {
-            upcoming_release: None,
+            upcoming_release,
             name: own.name.clone(),
             cover_large: detail
                 .get("picture_xl")
@@ -1147,18 +1195,7 @@ impl MusicApi for DeezerClient {
             monthly_listeners: wire::number(&detail, &["nb_fan"]),
             followers: None,
             top_tracks: top.map(|page| wire::track_list(&page)).unwrap_or_default(),
-            albums: albums
-                .map(|page| {
-                    page.get("data")
-                        .and_then(Value::as_array)
-                        .cloned()
-                        .unwrap_or_default()
-                        .iter()
-                        .filter_map(wire::album)
-                        .map(|album| album.credit(&own))
-                        .collect()
-                })
-                .unwrap_or_default(),
+            albums,
         })
     }
 
@@ -1533,11 +1570,17 @@ impl MusicApi for DeezerClient {
                 track.genres.clone_from(&genres);
             }
         }
-        Ok(AlbumDetail {
+        let release_at = match tracks.iter().any(|track| !track.playable) {
+            true => self.release_at(album_id, album.release_date).await,
+            false => None,
+        };
+        let mut detail = AlbumDetail {
             album,
             tracks,
-            release_at: None,
-        })
+            release_at,
+        };
+        detail.hold_unreleased();
+        Ok(detail)
     }
 
     async fn album_tracks(&self, album_id: &str) -> Result<Vec<Track>> {

@@ -1004,13 +1004,7 @@ pub fn release_at(value: &Resource) -> Option<i64> {
     if attributes.is_prerelease.as_bool() != Some(true) {
         return None;
     }
-    let day: jiff::civil::Date = attributes.release_date.as_str()?.parse().ok()?;
-    let target = day
-        .to_datetime(jiff::civil::Time::midnight())
-        .to_zoned_datetime(jiff::tz::TimeZone::system())
-        .ok()?
-        .timestamp();
-    (target > jiff::Timestamp::now()).then_some(target.as_second())
+    music::ReleaseDate::parse(attributes.release_date.as_str()?)?.upcoming_midnight()
 }
 
 /// The artist's latest release while it is still a pre-release, for the artist page to count
