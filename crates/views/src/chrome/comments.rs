@@ -514,14 +514,16 @@ impl Render for Comments {
             true => (foot + composed + pad, rest + composed + pad),
             false => (under, under),
         };
-        self.list.update(cx, |list, cx| list.set_inset(settled, cx));
-        self.pops.update(cx, |pops, _| {
+        let floating = self.pops.update(cx, |pops, cx| {
             pops.zone = zone;
             pops.below = match footed {
                 true => zone,
                 false => zone + pad,
             };
+            pops.floating(Instant::now(), cx.reduce_motion())
         });
+        self.list
+            .update(cx, |list, cx| list.set_foot(settled, floating, cx));
         let composer = footed.then(|| {
             let measured = self.composed.clone();
             let me = cx.entity().downgrade();
@@ -597,6 +599,8 @@ struct CommentList {
     lit: Option<(String, Instant)>,
     /// How far the list scrolls on past its last comment, clear of what floats at the foot.
     inset: Pixels,
+    /// How tall what floats at the foot stands right now, which the comments fade out under.
+    under: Pixels,
 }
 
 /// What a row may offer, the same for every row of the song.
@@ -628,6 +632,7 @@ impl CommentList {
             revealing: None,
             lit: None,
             inset: Pixels::ZERO,
+            under: Pixels::ZERO,
         };
         list.sync(cx);
         list
@@ -673,10 +678,11 @@ impl CommentList {
         self.ids = ids;
     }
 
-    /// Lets the list scroll `inset` on past its last comment, clear of what floats at the foot.
-    fn set_inset(&mut self, inset: Pixels, cx: &mut Context<Self>) {
-        if self.inset != inset {
-            self.inset = inset;
+    /// Lets the list scroll `inset` on past its last comment, clear of what floats at the foot
+    /// once it has come to rest, and fades the comments out under the `under` it stands now.
+    fn set_foot(&mut self, inset: Pixels, under: Pixels, cx: &mut Context<Self>) {
+        if (self.inset, self.under) != (inset, under) {
+            (self.inset, self.under) = (inset, under);
             cx.notify();
         }
     }
@@ -818,9 +824,17 @@ impl Render for CommentList {
                 false => self.lit = None,
             }
         }
+        let metrics = cx.theme().metrics;
         Scroller::listing("comments-scroll", &self.scrollbar)
             .size_full()
             .bottom_inset(self.inset)
+            // the comments melt away as they scroll up under the header, as the left sidebar's
+            // rows do
+            .fade_scrolled(metrics.inset)
+            // and under what floats at the foot, as a settings page does under its search, over
+            // a tail above it that shrinks away once the last comment rises clear of the field
+            .fade_bottom(self.under)
+            .fade_remaining(self.under + metrics.inset)
             .child(
                 div()
                     .id("comments-list")
@@ -1440,6 +1454,60 @@ impl Pops {
         cx.notify();
     }
 
+    /// How far each pop has come in and gone at `now`, as its opacity, how far it has risen and
+    /// the room it takes, and whether any of them is still on its way. A newer one makes its
+    /// room from nothing, pushing the ones above it up as it does, and an older one gives its
+    /// room back as it fades, so none of them ever jumps.
+    fn shapes(&self, now: Instant, still: bool) -> (Vec<(f32, f32, Pixels)>, bool) {
+        let mut moving = false;
+        let heights = self.heights.borrow();
+        let shapes = self
+            .pops
+            .iter()
+            .map(|pop| {
+                let risen = (now.saturating_duration_since(pop.born).as_secs_f32()
+                    / RISE.as_secs_f32())
+                .min(1.);
+                let left = (pop.ends.saturating_duration_since(now).as_secs_f32()
+                    / FADE.as_secs_f32())
+                .min(1.);
+                let height = heights.get(&pop.key).copied();
+                moving |= risen < 1. || left < 1. || height.is_none();
+                let (risen, grown) = match still {
+                    true => (1., 1.),
+                    false => {
+                        let eased = ease_out_cubic(risen);
+                        (eased, eased.min(ease_out_cubic(left)))
+                    }
+                };
+                // a comment shows only once it has made some room, so it never lies over the
+                // one it pushes up, and never shows cut short
+                let opacity = (risen * risen).min(left);
+                (
+                    opacity,
+                    risen,
+                    height.map_or(Pixels::ZERO, |height| height * grown),
+                )
+            })
+            .collect();
+        (shapes, moving)
+    }
+
+    /// How tall what floats at the panel's foot stands with pops `stack` tall over it: the
+    /// field's stretch, or a bar that runs under the panel, and the pops over that.
+    fn over(&self, stack: Pixels) -> Pixels {
+        match stack > Pixels::ZERO {
+            true => self.below + stack,
+            false => self.zone,
+        }
+    }
+
+    /// How tall what floats at the panel's foot stands at `now`, for the list to fade out under.
+    fn floating(&self, now: Instant, still: bool) -> Pixels {
+        let (shapes, _) = self.shapes(now, still);
+        self.over(shapes.iter().map(|(_, _, tall)| *tall).sum())
+    }
+
     /// Puts up the timed comments playback passed since the last check, and lets the ones
     /// that have been up long enough go.
     fn check(&mut self, cx: &mut Context<Self>) {
@@ -1558,40 +1626,7 @@ impl Render for Pops {
         }
         let still = cx.reduce_motion();
         let now = Instant::now();
-        let mut moving = false;
-        let heights = self.heights.borrow().clone();
-        // How far each comment has come in and gone, and the room it takes: a newer one makes
-        // its room from nothing, pushing the ones above it up as it does, and an older one gives
-        // its room back as it fades, so none of them ever jumps.
-        let shapes: Vec<(f32, f32, Pixels)> = self
-            .pops
-            .iter()
-            .map(|pop| {
-                let risen = (now.saturating_duration_since(pop.born).as_secs_f32()
-                    / RISE.as_secs_f32())
-                .min(1.);
-                let left = (pop.ends.saturating_duration_since(now).as_secs_f32()
-                    / FADE.as_secs_f32())
-                .min(1.);
-                let height = heights.get(&pop.key).copied();
-                moving |= risen < 1. || left < 1. || height.is_none();
-                let (risen, grown) = match still {
-                    true => (1., 1.),
-                    false => {
-                        let eased = ease_out_cubic(risen);
-                        (eased, eased.min(ease_out_cubic(left)))
-                    }
-                };
-                // a comment shows only once it has made some room, so it never lies over the
-                // one it pushes up, and never shows cut short
-                let opacity = (risen * risen).min(left);
-                (
-                    opacity,
-                    risen,
-                    height.map_or(Pixels::ZERO, |height| height * grown),
-                )
-            })
-            .collect();
+        let (shapes, moving) = self.shapes(now, still);
         // how tall the comments stand together
         let stack: Pixels = shapes.iter().map(|(_, _, tall)| *tall).sum();
         let me = cx.entity().downgrade();
@@ -1642,10 +1677,7 @@ impl Render for Pops {
         // The list blurs away under whatever floats at the foot: the field, or a bar that runs
         // under the panel, and the comments standing over them, growing and shrinking with
         // them. Above it the blur eases in over as much again as the field's stretch.
-        let floating = match stack > Pixels::ZERO {
-            true => self.below + stack,
-            false => self.zone,
-        };
+        let floating = self.over(stack);
         let lead = self.zone.max(theme.metrics.row);
         let band = (floating > Pixels::ZERO)
             .then(|| foot_fade(floating + lead, floating, theme.sidebar, window, cx));
