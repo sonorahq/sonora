@@ -24,8 +24,10 @@ pub(crate) const LARGE: &str = "t1080x1080";
 /// The size of the upload itself, which keeps its own file type.
 pub(crate) const ORIGINAL: &str = "original";
 
-/// The size of an artist's banner, the wide picture across the top of their profile.
+/// The size of an artist's banner, the wide picture across the top of their profile, which is
+/// the size the web player draws it at.
 const BANNER: &str = "t2480x520";
+pub(crate) const BANNER_SHAPE: (u32, u32) = (2480, 520);
 
 /// The sizes sndcdn names a picture by at the end of its file name, as in
 /// `artworks-…-large.jpg`. Any of them can be swapped for another.

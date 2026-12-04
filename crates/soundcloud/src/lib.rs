@@ -99,6 +99,7 @@ fn session(client: SoundCloudClient, profile: music::UserProfile) -> ProviderSes
             comment_writing: true,
             // anyone can upload, so every account's page is an artist page
             account_pages: AccountPages::Artists,
+            banner_shape: wire::BANNER_SHAPE,
             qualities: playback::QUALITIES,
             ..Capabilities::NONE
         },
