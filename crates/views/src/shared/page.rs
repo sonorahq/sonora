@@ -135,7 +135,7 @@ pub(crate) fn play_or_toggle(
     cx: &mut App,
 ) {
     let queued = tracks::ordered(table, cx);
-    let Some(track) = queued.get(display) else {
+    let Some(track) = queued.get(display).filter(|track| track.playable) else {
         return;
     };
     let current = playback.read(cx).track();

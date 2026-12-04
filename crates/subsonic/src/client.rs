@@ -1139,6 +1139,7 @@ impl MusicApi for SubsonicClient {
             .collect();
 
         Ok(Artist {
+            upcoming_release: None,
             name,
             cover_large,
             banner: None,
@@ -1677,7 +1678,11 @@ impl MusicApi for SubsonicClient {
                 .cmp(&(b.disc_number, b.track_number))
                 .then_with(|| a.name.cmp(&b.name))
         });
-        Ok(AlbumDetail { album, tracks })
+        Ok(AlbumDetail {
+            album,
+            tracks,
+            release_at: None,
+        })
     }
 
     async fn album_tracks(&self, album_id: &str) -> Result<Vec<Track>> {

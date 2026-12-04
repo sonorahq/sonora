@@ -18,6 +18,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Listens sent to ListenBrainz carry whatever Sonora knows of the song: its MusicBrainz ids, ISRC, track and disc number, every credited artist, the album artist, its genres and the service it played from, with its Spotify or YouTube ids, so servers can match them more reliably.
 - Turn on Send playback details to ListenBrainz in Scrobbling settings to also send the audio format, output device, shuffle and play position, for a server such as Tapedeck that reads them.
 - The signal path shows the format and bit rate of a song from a Subsonic server, including when the server converts it.
+- See Spotify, Apple Music and Deezer release countdowns on artist and album pages. When the countdown ends, the album's songs become playable right where they are.
 - A local artist's page lists the albums they appear on under "Appears on", such as a feature on someone else's album or a song on a compilation.
 - Songs Sonora plays from Spotify count on your Spotify account, and the albums and playlists they came from show up in its recently played, as they do from Spotify's own apps.
 
@@ -42,6 +43,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Unreleased Spotify, Apple Music and Deezer tracks stay visible without interrupting playback or entering the queue or favorites.
 - YouTube Music songs that said "could not be played" or stopped about a minute in play through again.
 - Pinned playlists, albums and artists in the sidebar show their current cover and name, where they used to keep the ones they had when pinned.
 - With Offline as the provider, an artist's menu and page have the favorite heart again.

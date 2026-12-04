@@ -99,7 +99,11 @@ pub fn album_detail(source: ytmusic::AlbumDetail) -> AlbumDetail {
             ..track(item, index as u32)
         })
         .collect();
-    AlbumDetail { album, tracks }
+    AlbumDetail {
+        album,
+        tracks,
+        release_at: None,
+    }
 }
 
 pub fn playlist(source: ytmusic::Playlist, owned: bool, public: bool) -> Playlist {
@@ -161,6 +165,7 @@ pub fn artist(source: ytmusic::Artist) -> Artist {
         .collect();
     Artist {
         name: source.name,
+        upcoming_release: None,
         cover_large: cover_large(&source.thumbnails),
         // YouTube's header picture is also the artist's portrait, so the page washes the portrait
         // out behind the hero instead of showing the same picture twice.
