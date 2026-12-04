@@ -736,7 +736,8 @@ impl Session {
         let SessionState::SignedIn(profile) = &self.state else {
             return None;
         };
-        let shown = !self.local_only && !self.guest() && self.capabilities().profiles;
+        let kept = self.capabilities().account_pages != AccountPages::None;
+        let shown = !self.local_only && !self.guest() && kept;
         (shown && !profile.id.is_empty()).then_some(profile.id.as_str())
     }
 

@@ -10,9 +10,9 @@ use gpui::{
     MouseDownEvent, Pixels, SharedString, Stateful, Task, Window, div, px, relative, rems, svg,
 };
 use i18n::t;
-use music::{ArtistRef, Contributor, SavedArtist};
+use music::{AccountPages, ArtistRef, Contributor, SavedArtist};
 use router::{Destination, Link as _, navigate};
-use state::{Playback, Sonora};
+use state::{Playback, Shelf, Sonora};
 use ui::{
     ActiveTheme as _, Artwork, Avatar, Badge, Cell, ClippedText, InlineLink, InlineLinks, Pin,
     PinKind, Pinnable, ROW_GROUP, STACKED_LEADING, Tails as _, Text, Theme, clock, tabular,
@@ -252,6 +252,17 @@ pub(crate) fn transport<F>(cell: &Cell<F>, resting: AnyElement, hover: Transport
                 ),
         )
         .into_any_element()
+}
+
+/// The page of the account `id` on `shelf`'s provider: its artist page where every account is
+/// an artist, its profile otherwise.
+pub(crate) fn account(id: impl Into<SharedString>, shelf: Shelf, cx: &App) -> Destination {
+    let id = id.into();
+    let session = Sonora::global(cx).session.read(cx);
+    match session.capabilities_of(shelf).account_pages {
+        AccountPages::Artists => Destination::Artist(id),
+        AccountPages::None | AccountPages::Profiles => Destination::User(id),
+    }
 }
 
 /// A cell whose text opens `to` when clicked. With a `menu` item the text hauls that item when
