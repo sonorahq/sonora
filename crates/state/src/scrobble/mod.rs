@@ -98,15 +98,29 @@ pub struct ScrobbleRow {
     /// Whether the service refused the stored key on its last answer. Submissions go on, so the
     /// row recovers by itself once the key is accepted again.
     refused: bool,
-    /// The queue that tells this service what plays. See [`tell`].
-    now: mpsc::UnboundedSender<Told>,
     /// Whether the service was last told that something plays, so a pause, an end or a quit
     /// has a status to take back.
     shown: bool,
-    /// Keeps this service's listens and sends them.
-    submit: backlog::Sender,
+    /// The tasks that serve the service, started the first time it has an account.
+    lines: Option<Lines>,
     /// The account the sender was last handed, `None` while it holds the listens back.
     handed: Option<Account>,
+}
+
+/// The two queues a linked service is served through, each with a task behind it. Dropping them
+/// lets both tasks finish what was queued and end.
+struct Lines {
+    /// The queue that tells this service what plays. See [`tell`].
+    now: mpsc::UnboundedSender<Told>,
+    /// Keeps this service's listens and sends them.
+    submit: backlog::Sender,
+}
+
+/// What a row needs to start its tasks once its service is linked.
+struct Wiring {
+    io: Io,
+    backlog: Backlog,
+    verdicts: mpsc::UnboundedSender<Verdict>,
 }
 
 impl ScrobbleRow {
@@ -160,10 +174,42 @@ impl ScrobbleRow {
         self.account.linked() && self.enabled
     }
 
+    /// Starts the tasks that serve this service once it has an account, so a service that was
+    /// never linked costs no task at all. They outlive an unlink, so a quick relink queues behind
+    /// what the unlink still sends rather than racing it.
+    fn start(&mut self, wiring: &Wiring) {
+        if self.lines.is_some() || !self.account.linked() {
+            return;
+        }
+        let service = &self.service;
+        self.lines = Some(Lines {
+            now: tell(&wiring.io, service.clone(), wiring.verdicts.clone()),
+            submit: backlog::Sender::new(
+                &wiring.io,
+                service.clone(),
+                wiring.backlog.clone(),
+                wiring.verdicts.clone(),
+            ),
+        });
+        self.share_details();
+    }
+
+    /// Tells the sender whether listens may still go out with their playback details.
+    fn share_details(&self) {
+        if let Some(lines) = &self.lines {
+            lines
+                .submit
+                .set_details(self.details && self.service.takes_details());
+        }
+    }
+
     /// Queues what the service should show as playing.
     fn tell(&mut self, now: Now) {
+        let Some(lines) = &self.lines else {
+            return;
+        };
         self.shown = matches!(now, Now::Playing(..) | Now::Paused(..));
-        self.now.send((self.account.clone(), now)).ok();
+        lines.now.send((self.account.clone(), now)).ok();
     }
 
     /// The play as this service hears it: with `details` when the user asked for them, and
@@ -193,7 +239,9 @@ impl ScrobbleRow {
             Some(account) => Submit::Account(account),
             None => Submit::Hold,
         };
-        self.submit.ask(submit);
+        if let Some(lines) = &self.lines {
+            lines.submit.ask(submit);
+        }
     }
 }
 
@@ -235,11 +283,14 @@ pub struct Scrobbling {
     /// When the provider last heard a report, so the next [`BEAT`] counts from a start, a pause
     /// or a seek.
     told: Instant,
-    /// The queue that sends state reports one at a time. A segue puts a stop and the next start
-    /// back to back, and the start has to land last or the server forgets the new track.
-    reports: mpsc::UnboundedSender<Reported>,
-    /// Applies what the services' answers say about the stored key. The row tasks hold the
-    /// senders, so it runs as long as they do.
+    /// The queue that sends state reports one at a time, started by the first report. A segue
+    /// puts a stop and the next start back to back, and the start has to land last or the server
+    /// forgets the new track.
+    reports: Option<mpsc::UnboundedSender<Reported>>,
+    /// What a row starts its tasks with once its service is linked.
+    wiring: Wiring,
+    /// Applies what the services' answers say about the stored key. `wiring` holds a sender, so
+    /// it runs as long as this entity does.
     _hearing: Task<()>,
     /// Reads the machine id, or makes and keeps one on the first run.
     _machine: Task<()>,
@@ -308,17 +359,10 @@ impl Scrobbling {
             .ok();
         });
 
-        let backlog = Backlog::new(database);
         let rows = scrobble::services()
             .into_iter()
             .map(|service| ScrobbleRow {
-                now: tell(&io, service.clone(), verdicts.clone()),
-                submit: backlog::Sender::new(
-                    &io,
-                    service.clone(),
-                    backlog.clone(),
-                    verdicts.clone(),
-                ),
+                lines: None,
                 handed: None,
                 service,
                 account: Account::default(),
@@ -353,7 +397,12 @@ impl Scrobbling {
             context: None,
             shuffle: false,
             told: Instant::now(),
-            reports: send_reports(&io),
+            reports: None,
+            wiring: Wiring {
+                io,
+                backlog: Backlog::new(database),
+                verdicts,
+            },
             _hearing: hearing,
             _machine: machine,
             link: None,
@@ -445,6 +494,7 @@ impl Scrobbling {
                         }
                         this.rows[index].hide();
                         this.rows[index].account = account;
+                        this.rows[index].start(&this.wiring);
                         this.rows[index].state = ScrobbleState::Off;
                         this.rows[index].refused = false;
                         this.settings
@@ -473,7 +523,9 @@ impl Scrobbling {
         scrobble::forget(service);
         if let Some(row) = self.rows.iter_mut().find(|row| row.id() == service) {
             row.hide();
-            row.submit.ask(Submit::Forget);
+            if let Some(lines) = &row.lines {
+                lines.submit.ask(Submit::Forget);
+            }
             row.handed = None;
             row.account = Account::default();
             row.refused = false;
@@ -531,6 +583,7 @@ impl Scrobbling {
 
         for row in &mut self.rows {
             row.account = scrobble::load(row.id());
+            row.start(&self.wiring);
         }
     }
 
@@ -543,8 +596,7 @@ impl Scrobbling {
         for row in &mut self.rows {
             row.enabled = settings.scrobbling_on(row.id());
             row.details = settings.scrobbling_details(row.id());
-            row.submit
-                .set_details(row.details && row.service.takes_details());
+            row.share_details();
             row.hand(false);
             if row.linking() {
                 continue;
@@ -938,8 +990,11 @@ impl Scrobbling {
                 continue;
             }
             row.sent = true;
-            row.submit
-                .play(row.account.clone(), row.spell(play, &self.details));
+            if let Some(lines) = &row.lines {
+                lines
+                    .submit
+                    .play(row.account.clone(), row.spell(play, &self.details));
+            }
         }
     }
 
@@ -962,7 +1017,10 @@ impl Scrobbling {
         let Some((client, id)) = self.provider(cx) else {
             return;
         };
-        self.reports.send((client, id, report, self.position)).ok();
+        self.reports
+            .get_or_insert_with(|| send_reports(&self.io))
+            .send((client, id, report, self.position))
+            .ok();
     }
 
     /// The client that serves the current track, and the track's id on it. Local files go to

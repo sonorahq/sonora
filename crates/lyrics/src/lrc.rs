@@ -4,7 +4,6 @@ use std::time::Duration;
 
 use music::{LyricsLane, LyricsLine, LyricsWord, Voice};
 
-use super::romanize;
 const HOMOGLYPHS: &[(char, char)] = &[
     ('а', 'a'),
     ('в', 'b'),
@@ -185,6 +184,9 @@ fn apply_shift(lines: &mut [LyricsLine], ms: i64) {
     }
 }
 
+/// Puts parsed lines in the shape every sheet is shown in: in order, closed, without section
+/// labels, stamps or spoofed letters, with bracketed asides as background lanes. Romanization is
+/// left to [`crate::romanize::Romanizer`], once a sheet is picked to be shown.
 pub fn normalize(lines: &mut Vec<LyricsLine>) {
     lines.sort_by_key(|line| line.start);
     close(lines);
@@ -219,7 +221,6 @@ pub fn normalize(lines: &mut Vec<LyricsLine>) {
     unwiden(&mut normalized);
     bracket(&mut normalized);
     recapitalize(&mut normalized);
-    romanize::apply(&mut normalized);
     *lines = normalized;
 }
 

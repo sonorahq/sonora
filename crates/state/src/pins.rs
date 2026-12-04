@@ -8,13 +8,16 @@ use music::{PinTarget, PinTargetKind, Track, TrackId};
 use ui::{Pin, PinKind};
 
 use crate::library::{Library, LibraryEvent, Shelf};
-use crate::session::Session;
+use crate::session::{Session, SessionEvent};
 use crate::settings::AppSettings;
 use crate::{Outcome, Target, Toast, Toasts};
 
 /// The slug radio station pins are kept under. Sonora keeps its own stations whichever account
 /// is signed in, and a station plays from its address alone, so its pin never leaves with one.
 const STATIONS: &str = "radio";
+/// How many pins that left with their playlist are held for an Undo. The toast that offers it
+/// goes long before this many playlists are taken out.
+const KEPT_PARTED: usize = 32;
 
 /// An automatic order for the pinned list. No sort at all means the order the user dragged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,6 +97,9 @@ impl Pins {
                 let pin = Pin::new(PinKind::Playlist, id, "");
                 if let Some(slug) = this.session.read(cx).slug_for(id) {
                     if let Some(parted) = this.part(slug, &pin, cx) {
+                        if this.parted.len() >= KEPT_PARTED {
+                            this.parted.clear();
+                        }
                         this.parted.insert(id.clone(), parted);
                     }
                     this.settings
@@ -123,6 +129,12 @@ impl Pins {
             .detach();
         cx.observe(&session, |this, _, cx| this.changed(cx))
             .detach();
+        cx.subscribe(&session, |this, _, event, _| {
+            if let SessionEvent::SignedOut = event {
+                this.parted.clear();
+            }
+        })
+        .detach();
 
         Self {
             settings,
@@ -144,6 +156,10 @@ impl Pins {
             .get_or_init(|| {
                 let slugs = self.slugs(cx);
                 let mut pinned = self.settings.read(cx).pinned(&slugs);
+                let shelved = self.shelved(cx);
+                for pin in &mut pinned {
+                    refresh(pin, &shelved);
+                }
                 self.lay_out(&mut pinned, cx);
                 Rc::new(pinned)
             })
@@ -196,28 +212,35 @@ impl Pins {
 
     fn gather_library(&self, cx: &App) -> Vec<Pin> {
         let pinned = self.dragged(cx);
+        let mut rest = self.shelved(cx);
+        rest.retain(|pin| !pinned.iter().any(|held| held.same(pin)));
+        self.lay_out(&mut rest, cx);
+        rest
+    }
+
+    /// Every album, artist and playlist the shelves in use list, named and pictured as the
+    /// library has them now, in shelf order.
+    fn shelved(&self, cx: &App) -> Vec<Pin> {
         let library = self.library.read(cx);
-        let mut rest = Vec::new();
+        let mut shelved = Vec::new();
         for shelf in [Shelf::Streaming, Shelf::Local] {
             if !self.session.read(cx).shelf_in_use(shelf) {
                 continue;
             }
             let held = library.state(shelf);
-            rest.extend(held.playlists().iter().map(|playlist| {
+            shelved.extend(held.playlists().iter().map(|playlist| {
                 Pin::new(PinKind::Playlist, &playlist.id, &playlist.name)
                     .cover(playlist.cover.clone())
             }));
-            rest.extend(held.albums().iter().map(|album| {
+            shelved.extend(held.albums().iter().map(|album| {
                 Pin::new(PinKind::Album, &album.id, &album.name)
                     .cover(album.cover_large.clone().or_else(|| album.cover.clone()))
             }));
-            rest.extend(held.artists().iter().map(|artist| {
+            shelved.extend(held.artists().iter().map(|artist| {
                 Pin::new(PinKind::Artist, &artist.id, &artist.name).cover(artist.cover.clone())
             }));
         }
-        rest.retain(|pin| !pinned.iter().any(|held| held.same(pin)));
-        self.lay_out(&mut rest, cx);
-        rest
+        shelved
     }
 
     /// The pins in the order they are stored in, whatever the current sort shows.
@@ -556,6 +579,24 @@ fn listed_station(pin: Pin, cx: &App) -> Pin {
 pub fn station_pin(track: &Track) -> Option<Pin> {
     let id = track.id.as_ref().filter(|id| id.is_station())?.to_string();
     Some(Pin::new(PinKind::Station, id, track.name.clone()).cover(track.cover.clone()))
+}
+
+/// Brings a stored pin's title and cover up to date with the library row it stands for, so a
+/// cover changed since it was pinned shows. A pin the library does not list, such as a station
+/// or a row not loaded yet, keeps what was stored. So does a row with no title, or with no cover
+/// unless it is a local playlist, since a streaming playlist has none until its mosaic is drawn
+/// while a local one with no cover-bearing track left truly has none.
+fn refresh(pin: &mut Pin, shelved: &[Pin]) {
+    let Some(live) = shelved.iter().find(|live| live.same(pin)) else {
+        return;
+    };
+    if !live.title.is_empty() {
+        pin.title.clone_from(&live.title);
+    }
+    let local_playlist = pin.kind == PinKind::Playlist && music::is_local_id(&pin.id);
+    if live.cover.is_some() || local_playlist {
+        pin.cover.clone_from(&live.cover);
+    }
 }
 
 /// The page a pin's toast links its name to.

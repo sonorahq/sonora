@@ -40,6 +40,12 @@ impl SubsonicProvider {
         Self { slug: SLUG }
     }
 
+    /// A smaller copy of a Subsonic cover that still covers `edge` physical pixels, for the
+    /// artwork cache. `None` for a url no Subsonic server handed out through this client.
+    pub fn thumbnail_at(cover: &str, edge: u32) -> Option<String> {
+        client::thumbnail_at(cover, edge)
+    }
+
     /// The account kept under `slug`, one of the provider's further accounts.
     fn slot(slug: &'static str) -> Self {
         Self { slug }

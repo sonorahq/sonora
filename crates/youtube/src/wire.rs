@@ -214,6 +214,51 @@ pub fn cover_large(thumbnails: &[ytmusic::Thumbnail]) -> Option<String> {
         .map(|thumb| resized(&thumb.url, COVER_LARGE))
 }
 
+/// Shrinks matching width and height options or a longest-side option on a Google cover URL,
+/// leaving room for a wide picture unless the URL crops it square. Returns `None` if no smaller
+/// size covers `edge`.
+pub fn thumbnail_at(url: &str, edge: u32) -> Option<String> {
+    let (base, options) = url.rsplit_once('=')?;
+    let host = base.strip_prefix("https://")?.split('/').next()?;
+    if !(host.ends_with(".googleusercontent.com") || host.ends_with(".ggpht.com"))
+        || base.contains('?')
+        || options.contains(['/', '?', '&'])
+    {
+        return None;
+    }
+    let size = |prefix: char| {
+        options
+            .split('-')
+            .find_map(|option| option.strip_prefix(prefix)?.parse::<u32>().ok())
+    };
+    let side = match (size('w'), size('h'), size('s')) {
+        (Some(width), Some(height), None) if width == height => {
+            music::cover::thumbnail_side(edge, width)?
+        }
+        (None, None, Some(longer)) => match options.split('-').any(|option| option == "c") {
+            true => music::cover::thumbnail_side(edge, longer)?,
+            false => music::cover::fitted_thumbnail_side(edge, longer)?,
+        },
+        _ => return None,
+    };
+    let options = options
+        .split('-')
+        .map(|option| {
+            let sized = ['w', 'h', 's'].into_iter().find(|prefix| {
+                option
+                    .strip_prefix(*prefix)
+                    .is_some_and(|value| value.parse::<u32>().is_ok())
+            });
+            match sized {
+                Some(prefix) => format!("{prefix}{side}"),
+                None => option.to_owned(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("-");
+    Some(format!("{base}={options}"))
+}
+
 /// Rewrites the `=w<width>-h<height>` options of a googleusercontent url so its longer edge is
 /// at least `edge`, keeping the aspect and every other option. Any other url, or one already
 /// that large, comes back unchanged.

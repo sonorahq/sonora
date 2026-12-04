@@ -28,6 +28,16 @@ pub(super) struct OutputMeter {
     /// The status as last drawn, so the signal's spectrum ticks that leave it as it was draw
     /// nothing.
     status: Status,
+    /// The status's verdict and tooltip as last spelled out, with the status and the language
+    /// they were spelled for, so the meter's reads redraw the strip without formatting them again.
+    said: Option<(Status, i18n::Language, Said)>,
+}
+
+/// The status's short verdict and the tooltip that lists every change.
+#[derive(Clone)]
+struct Said {
+    text: SharedString,
+    tip: SharedString,
 }
 
 /// The clip warning as drawn: the over in tenths of a decibel, and whether lowering the preamp
@@ -93,6 +103,7 @@ impl OutputMeter {
             level,
             status: status(signal.read(cx)),
             warning: None,
+            said: None,
         };
         meter.warning = meter.warning(cx);
         meter
@@ -108,42 +119,32 @@ impl OutputMeter {
         })
     }
 
+    /// The status's verdict and tooltip, spelled out again only once the status or the language
+    /// changed since they last were.
+    fn said(&mut self) -> Said {
+        let language = i18n::language();
+        if let Some((status, spelled, said)) = &self.said
+            && *status == self.status
+            && *spelled == language
+        {
+            return said.clone();
+        }
+        let said = spell(&self.status);
+        self.said = Some((self.status.clone(), language, said.clone()));
+        said
+    }
+
     /// The icon and short verdict at the strip's end, with every change in its tooltip.
     /// Nothing while idle.
-    fn status_element(&self, cx: &App) -> Option<AnyElement> {
+    fn status_element(&mut self, cx: &App) -> Option<AnyElement> {
         let theme = cx.theme();
         let size = theme.text(Text::Small);
-        let (icon, color, text, tip) = match &self.status {
+        let (icon, color) = match &self.status {
             Status::Idle => return None,
-            Status::Perfect { server } => (
-                "icons/circle-check.svg",
-                theme.primary,
-                t!("equalizer-status-bit-perfect"),
-                lines(
-                    std::iter::once(t!("equalizer-status-bit-perfect-detail"))
-                        .chain(server.map(|rate| t!("equalizer-status-server", khz = khz(rate)))),
-                ),
-            ),
-            Status::Altered(changes) => {
-                let labels: Vec<SharedString> = changes.iter().copied().map(label).collect();
-                let mut text = labels
-                    .iter()
-                    .take(INLINE)
-                    .map(SharedString::as_ref)
-                    .collect::<Vec<_>>()
-                    .join(&t!("equalizer-status-separator"));
-                if labels.len() > INLINE {
-                    text.push(' ');
-                    text.push_str(&t!("common-more-count", count = labels.len() - INLINE));
-                }
-                (
-                    "icons/info.svg",
-                    theme.muted_foreground,
-                    text.into(),
-                    lines(std::iter::once(t!("equalizer-status-altered")).chain(labels)),
-                )
-            }
+            Status::Perfect { .. } => ("icons/circle-check.svg", theme.primary),
+            Status::Altered(_) => ("icons/info.svg", theme.muted_foreground),
         };
+        let Said { text, tip } = self.said();
         Some(
             div()
                 .id("equalizer-signal-status")
@@ -246,6 +247,40 @@ impl From<Change> for Alter {
             Change::Volume(_) => Self::Volume,
             Change::Remixed { from, to } => Self::Remixed(from, to),
             Change::Requantized { from, to } => Self::Requantized(from, to),
+        }
+    }
+}
+
+/// The verdict and the tooltip `status` reads as in the language shown. Idle says nothing.
+fn spell(status: &Status) -> Said {
+    match status {
+        Status::Idle => Said {
+            text: SharedString::default(),
+            tip: SharedString::default(),
+        },
+        Status::Perfect { server } => Said {
+            text: t!("equalizer-status-bit-perfect"),
+            tip: lines(
+                std::iter::once(t!("equalizer-status-bit-perfect-detail"))
+                    .chain(server.map(|rate| t!("equalizer-status-server", khz = khz(rate)))),
+            ),
+        },
+        Status::Altered(changes) => {
+            let labels: Vec<SharedString> = changes.iter().copied().map(label).collect();
+            let mut text = labels
+                .iter()
+                .take(INLINE)
+                .map(SharedString::as_ref)
+                .collect::<Vec<_>>()
+                .join(&t!("equalizer-status-separator"));
+            if labels.len() > INLINE {
+                text.push(' ');
+                text.push_str(&t!("common-more-count", count = labels.len() - INLINE));
+            }
+            Said {
+                text: text.into(),
+                tip: lines(std::iter::once(t!("equalizer-status-altered")).chain(labels)),
+            }
         }
     }
 }

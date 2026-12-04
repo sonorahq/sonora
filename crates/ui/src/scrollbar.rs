@@ -150,7 +150,11 @@ pub struct Scrollbar {
     maximum: Option<Pixels>,
     hover_guard: Option<HoverGuard>,
     scroll_guard: Option<ScrollGuard>,
+    /// The one timer that fades the bar out once it has rested for `LINGER`. It stays while the
+    /// bar keeps being woken and sleeps again for whatever is left of the rest.
     linger: Option<Task<()>>,
+    /// When the bar was last woken, which the rest runs from.
+    woken: Instant,
     /// How far the bar has faded in, springing towards shown while it is awake.
     fade: Sprung,
     glide: Glide,
@@ -181,6 +185,7 @@ impl Scrollbar {
             hover_guard: None,
             scroll_guard: None,
             linger: None,
+            woken: Instant::now(),
             fade: Sprung::at(0.),
             glide: Glide::default(),
             following: false,
@@ -554,19 +559,38 @@ impl Scrollbar {
     /// Shows the bar and lets it fade out once it has rested for `LINGER`. A bar under the
     /// pointer stays, and the pointer leaving it starts the rest over.
     fn wake(&mut self, cx: &mut Context<Self>) {
-        self.awake = true;
+        self.rouse(cx);
         cx.notify();
-        self.linger = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(LINGER).await;
-            this.update(cx, |this, cx| {
-                if this.hovered() {
-                    return;
+    }
+
+    /// Shows the bar and resets the fade deadline on the shared timer. Returns whether the bar
+    /// was hidden or fading, so the caller can request a redraw.
+    fn rouse(&mut self, cx: &mut Context<Self>) -> bool {
+        self.woken = Instant::now();
+        if self.linger.is_none() {
+            self.linger = Some(cx.spawn(async move |this, cx| {
+                let mut wait = LINGER;
+                loop {
+                    cx.background_executor().timer(wait).await;
+                    let left = this.update(cx, |this, cx| {
+                        let left = LINGER.saturating_sub(this.woken.elapsed());
+                        if left.is_zero() {
+                            this.linger = None;
+                            if !this.hovered() {
+                                this.awake = false;
+                                cx.notify();
+                            }
+                        }
+                        left
+                    });
+                    match left {
+                        Ok(left) if !left.is_zero() => wait = left,
+                        _ => return,
+                    }
                 }
-                this.awake = false;
-                cx.notify();
-            })
-            .ok();
-        }));
+            }));
+        }
+        !std::mem::replace(&mut self.awake, true)
     }
 
     /// Answers the pointer coming onto the bar or leaving it. It holds a bar that shows, even one
@@ -658,10 +682,12 @@ impl Render for Scrollbar {
         let hidden = self.maximum.unwrap_or_else(|| target.hidden());
         let offset = target.offset().min(hidden);
 
+        // This frame already draws the bar where the region scrolled to, so it only has to be
+        // drawn again when it was hidden and starts to fade in.
         if offset != self.seen {
             self.seen = offset;
-            if !self.following {
-                self.wake(cx);
+            if !self.following && self.rouse(cx) {
+                cx.notify();
             }
         }
         // A followed glide lets go only once it has landed and its landing has been seen above,

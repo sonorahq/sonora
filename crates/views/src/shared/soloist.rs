@@ -184,7 +184,15 @@ impl SoloistSetup {
                         .into_any_element(),
                 );
             }
+            SoloistStep::Pairing if !self.soloist.read(cx).manual() => {
+                body.push(waiting("soloist-signing-in", t!("soloist-signing-in"), cx));
+            }
             SoloistStep::Pairing => {
+                body.push(paragraph(
+                    "soloist-pair-manual",
+                    t!("soloist-pair-manual"),
+                    cx,
+                ));
                 body.push(
                     steps([
                         t!("soloist-pair-step-open"),

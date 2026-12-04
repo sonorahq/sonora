@@ -907,16 +907,19 @@ impl SubsonicClient {
         }
     }
 
+    /// An artist's picture: the image url the server names, or its cover art at `size`, the
+    /// list size for a card and `COVER_LARGE` only for the artist page's own header.
     fn artist_cover(
         &self,
         art: Option<&str>,
         image: Option<&str>,
         fallback: &str,
+        size: i32,
     ) -> Option<String> {
         if let Some(url) = image.filter(|url| !url.is_empty()) {
             return Some(url.to_owned());
         }
-        self.cover_large(art, fallback)
+        self.cover_url(art.filter(|id| !id.is_empty()).unwrap_or(fallback), size)
     }
 
     /// Up to `SUGGESTIONS` of the artist's own albums in the chosen library, without the album
@@ -956,6 +959,7 @@ impl SubsonicClient {
                     artist.cover_art.as_deref(),
                     artist.artist_image_url.as_deref(),
                     &artist.id,
+                    COVER,
                 ),
                 id: artist.id.clone(),
                 name: artist.name.clone(),
@@ -1078,6 +1082,7 @@ impl MusicApi for SubsonicClient {
             detail.cover_art.as_deref(),
             detail.artist_image_url.as_deref(),
             artist_id,
+            COVER_LARGE,
         );
 
         let biography = self
@@ -1185,6 +1190,7 @@ impl MusicApi for SubsonicClient {
                     detail.cover_art.as_deref(),
                     detail.artist_image_url.as_deref(),
                     &id,
+                    COVER,
                 )?;
                 Some((id, cover))
             });
@@ -1611,6 +1617,7 @@ impl MusicApi for SubsonicClient {
                     artist.cover_art.as_deref(),
                     artist.artist_image_url.as_deref(),
                     &artist.id,
+                    COVER,
                 );
                 SavedArtist {
                     added_at: iso_8601_to_epoch(artist.starred.as_deref()),
@@ -1636,6 +1643,7 @@ impl MusicApi for SubsonicClient {
                     artist.cover_art.as_deref(),
                     artist.artist_image_url.as_deref(),
                     &artist.id,
+                    COVER,
                 );
                 wire::saved_artist(&artist, cover)
             })
@@ -1834,6 +1842,7 @@ impl MusicApi for SubsonicClient {
                     artist.cover_art.as_deref(),
                     artist.artist_image_url.as_deref(),
                     &artist.id,
+                    COVER,
                 );
                 wire::saved_artist(artist, cover)
             })
@@ -2298,6 +2307,18 @@ fn cover_url_at(covers: &str, cover: &str, size: CoverSize) -> Option<String> {
         CoverSize::Full => String::new(),
     };
     Some(format!("{covers}&id={id}{sized}"))
+}
+
+/// Shrinks the final size parameter on a cover URL built by this client, leaving room for wide
+/// pictures and preserving the signature. Returns `None` if no smaller size applies.
+pub fn thumbnail_at(url: &str, edge: u32) -> Option<String> {
+    let (base, size) = url.rsplit_once("&size=")?;
+    let (signed, id) = base.rsplit_once("&id=")?;
+    if id.is_empty() || id.contains('&') || !signed.contains("/rest/getCoverArt?") {
+        return None;
+    }
+    let side = music::cover::fitted_thumbnail_side(edge, size.parse().ok()?)?;
+    Some(format!("{base}&size={side}"))
 }
 
 fn source_genre(source: SourceGenre) -> Genre {

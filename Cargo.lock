@@ -7277,6 +7277,7 @@ version = "0.51.1"
 dependencies = [
  "anyhow",
  "async-trait",
+ "base64 0.23.1",
  "dirs 7.0.0",
  "flate2",
  "futures",
@@ -7284,6 +7285,7 @@ dependencies = [
  "log",
  "music",
  "percent-encoding",
+ "prost",
  "reqwest 0.13.5",
  "serde",
  "serde_json",
@@ -7299,6 +7301,7 @@ dependencies = [
  "anyhow",
  "apple",
  "block2 0.6.2",
+ "bytes",
  "cli",
  "deezer",
  "dirs 7.0.0",
@@ -10039,7 +10042,7 @@ dependencies = [
 [[package]]
 name = "ytmusic"
 version = "0.1.0"
-source = "git+https://github.com/sonorahq/ytmusic-rs?rev=a7ce546#a7ce5469f1bad5f2a3b9c430810f8e3bee0e687d"
+source = "git+https://github.com/sonorahq/ytmusic-rs?rev=f625709#f6257099c282ee1f83a2bc8197fd2ceb97126e8e"
 dependencies = [
  "anyhow",
  "async-trait",

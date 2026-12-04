@@ -182,6 +182,13 @@ pub trait MusicApi: Send + Sync {
         None
     }
 
+    /// Issues a single-use code that signs the device asking for `pairing` in as this account,
+    /// so the device needs no app of the provider's to pick it. Only a provider with a device
+    /// network answers.
+    async fn pairing_code(&self, _pairing: &connect::Pairing) -> Result<String> {
+        anyhow::bail!("this provider cannot pair devices")
+    }
+
     /// A cover url this provider handed out, at `size`. It is worked out from the url alone,
     /// so `None` means the provider cannot tell and the caller loads the album instead.
     fn cover_at(&self, _cover: &str, _size: CoverSize) -> Option<String> {
@@ -1071,6 +1078,12 @@ pub trait Player: Send + Sync {
     /// fetched next, so the caller reloads the current track. A player that reads its settings
     /// only as it starts returns false, and the caller rebuilds it.
     fn retune(&self, _tuning: Tuning) -> bool {
+        false
+    }
+
+    /// Whether the player sounds through a program of its own that stays on the device it opened
+    /// when the system's default output moves. The caller rebuilds such a player to follow it.
+    fn keeps_device(&self) -> bool {
         false
     }
 
