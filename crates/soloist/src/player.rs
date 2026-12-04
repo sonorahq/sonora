@@ -416,6 +416,12 @@ impl Player for Remote {
         Ok(())
     }
 
+    /// Soloist opens the default output as it starts and stays on it under WASAPI. Elsewhere it
+    /// plays through a sound server that moves its stream to the new default.
+    fn keeps_device(&self) -> bool {
+        cfg!(windows)
+    }
+
     fn within(&self, collection: Option<&Collection>) {
         *self.within.lock().unwrap() = collection.cloned();
     }

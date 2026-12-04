@@ -74,7 +74,7 @@ impl Outputs {
         let watch = cx.spawn(async move |this, cx| {
             while changes.changed().await.is_ok() {
                 let updated = this.update(cx, |this, cx| {
-                    this.read_device();
+                    this.read_device(cx);
                     this.failure = output::latest_device_failure();
                     this.read_direct(cx);
                     this.failing = output::failing();
@@ -165,11 +165,22 @@ impl Outputs {
         Some((&device.id, &device.name, device.sink.as_ref()))
     }
 
-    /// Reads the device Sonora plays on again.
-    fn read_device(&mut self) {
+    /// Reads the device Sonora plays on again. When its stream, following the system's default,
+    /// reopened on another device without a pick, playback is told the default moved.
+    fn read_device(&mut self, cx: &mut Context<Self>) {
         self.active = output::active_device_info();
-        if self.active.is_some() {
-            self.known.clone_from(&self.active);
+        let Some(active) = &self.active else {
+            return;
+        };
+        let moved = self
+            .known
+            .as_ref()
+            .is_some_and(|known| known.id != active.id);
+        self.known.clone_from(&self.active);
+        let picking = self.trying.is_some() || self.handover.is_some();
+        if moved && self.selected.is_none() && !picking {
+            self.playback
+                .update(cx, |playback, cx| playback.follow_default_output(cx));
         }
     }
 
