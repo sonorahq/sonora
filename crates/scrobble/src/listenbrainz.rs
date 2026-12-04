@@ -172,14 +172,18 @@ fn base(url: &str) -> String {
 }
 
 /// What MusicBrainz knows `play` as, waiting at most `wait` for a lookup and taking only what an
-/// earlier one found once that is spent. A lookup cut short is asked again by the next report.
+/// earlier one found once that is spent. A lookup cut short keeps running on its own task, so
+/// what it finds is remembered for the next report of the same play rather than asked again.
 async fn within(play: &Play, wait: Duration) -> Option<Identity> {
     if wait.is_zero() {
         return musicbrainz::known(play);
     }
-    tokio::time::timeout(wait, musicbrainz::identify(play))
+    let play = play.clone();
+    let lookup = tokio::spawn(async move { musicbrainz::identify(&play).await });
+    tokio::time::timeout(wait, lookup)
         .await
         .ok()
+        .and_then(Result::ok)
         .flatten()
 }
 
