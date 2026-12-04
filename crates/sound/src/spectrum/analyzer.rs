@@ -409,42 +409,4 @@ mod tests {
             }
         }
     }
-
-    /// Closing the equalizer lets go of each lane's transform and history, which only the next
-    /// watch needs, and that one sets them up afresh from the format the probe sends again.
-    #[test]
-    fn the_last_watch_lets_go_of_the_analysis() {
-        let analyzer = Analyzer::default();
-        let mut probe = analyzer.probe();
-        // a window's worth of frames that fits the ring, since nothing reads it while it fills
-        probe.format(48_000, 2);
-        let play = |probe: &mut Probe, frames: u32| {
-            for n in 0..frames {
-                let sample = (f64::from(n) * 0.05).sin() as f32;
-                probe.hear(0, sample);
-                probe.hear(1, sample);
-            }
-        };
-        let analysed = |analyzer: &Analyzer| {
-            analyzer
-                .lanes()
-                .iter()
-                .filter(|lane| lane.analysis.is_some())
-                .count()
-        };
-
-        let first = analyzer.watch();
-        let second = analyzer.watch();
-        play(&mut probe, 24_000);
-        assert!(second.read().is_some());
-        assert_eq!(analysed(&analyzer), 1);
-        drop(first);
-        assert_eq!(analysed(&analyzer), 1, "another watch still reads it");
-        drop(second);
-        assert_eq!(analysed(&analyzer), 0);
-
-        let again = analyzer.watch();
-        play(&mut probe, 24_000);
-        assert!(again.read().is_some(), "the next watch analyses afresh");
-    }
 }

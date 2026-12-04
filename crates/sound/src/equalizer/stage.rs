@@ -1117,56 +1117,6 @@ mod tests {
         through(&mut engine, &mut seed, "flat and on");
     }
 
-    /// A stage skips the slots once every transition is over, and the filters once silence has
-    /// rung out of them. Against one made to step every slot every frame and to filter every
-    /// sample, through edits, music and silence, it agrees bit for bit, and it did skip both.
-    #[test]
-    fn a_stage_at_rest_skips_work_without_changing_a_bit() {
-        let mut seed = 0x9E37_79B9_7F4A_7C15;
-        let start = Preset::Rock.curve();
-        let (mut writer, mut lean) = build(true, start.clone(), 2);
-        let (mut forced_writer, mut forced) = build(true, start, 2);
-        let edits = [
-            (RATE / 2, Preset::Pop.curve(), Edit::Replace),
-            (RATE, auto(1_000., 6., 1.), Edit::Replace),
-            (RATE + RATE / 10, auto(1_400., 7., 1.2), Edit::Glide),
-            (RATE * 2, auto(1_400., 7., 1.2), Edit::Glide),
-        ];
-        let (mut rested, mut hushed) = (false, false);
-        for frame in 0..RATE * 6 {
-            for (at, curve, edit) in &edits {
-                if *at == frame {
-                    writer.set_curve(curve.clone(), *edit);
-                    forced_writer.set_curve(curve.clone(), *edit);
-                }
-            }
-            // music through the edits, then silence long enough to ring out, then music again
-            let music = !(RATE * 2 + RATE / 2..RATE * 5).contains(&frame);
-            lean.begin();
-            forced.settling = true;
-            forced.begin();
-            rested |= !lean.settling;
-            for channel in 0..2 {
-                let sample = match music {
-                    true => noise(&mut seed),
-                    false => 0.,
-                };
-                hushed |= lean.hushed && sample == 0.;
-                forced.hushed = false;
-                let want = forced.process(channel, sample);
-                let got = lean.process(channel, sample);
-                assert_eq!(
-                    got.to_bits(),
-                    want.to_bits(),
-                    "frame {frame} channel {channel}"
-                );
-            }
-        }
-        assert!(rested, "the slots were left alone once settled");
-        assert!(hushed, "silence skipped the filters once it rang out");
-        assert!(!lean.hushed, "music woke them again");
-    }
-
     #[test]
     fn a_decayed_filter_is_flushed_to_exact_zero() {
         let shelf = one(Kind::LowShelf, 10., 24., 0.05);

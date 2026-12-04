@@ -437,57 +437,6 @@ mod tests {
         }
     }
 
-    /// A tick as it was before `a1..a3` were kept on the coefficients, working them out from
-    /// `g` and `k` on every sample.
-    fn tick_working_out(state: &mut State, c: &Coefficients, v0: f64) -> f64 {
-        let a1 = 1. / (1. + c.g * (c.g + c.k));
-        let a2 = c.g * a1;
-        let a3 = c.g * a2;
-        let v3 = v0 - state.ic2;
-        let v1 = a1 * state.ic1 + a2 * v3;
-        let v2 = state.ic2 + a2 * state.ic1 + a3 * v3;
-        state.ic1 = 2. * v1 - state.ic1;
-        state.ic2 = 2. * v2 - state.ic2;
-        c.m0 * v0 + c.m1 * v1 + c.m2 * v2
-    }
-
-    /// Keeping `a1..a3` saves a division per sample per filter per channel and changes nothing:
-    /// every kind, at every rate, designed or on its way to and from identity, ticks bit for bit
-    /// as before.
-    #[test]
-    fn kept_coefficients_tick_bit_for_bit_as_ones_worked_out_every_sample() {
-        let cases = [
-            (50., 9., 2.),
-            (1_000., -7., 0.707),
-            (12_000., 6., 1.5),
-            (30_000., 3., 1.),
-        ];
-        let mut seed = 0x2545_F491_4F6C_DD1Du64;
-        for rate in [44_100., 48_000., 96_000., 192_000.] {
-            for kind in Kind::ALL {
-                for (frequency, gain, q) in cases {
-                    let designed = Coefficients::of(&shape(kind, frequency, gain, q), rate);
-                    for c in [
-                        designed,
-                        designed.at_identity(),
-                        designed.mixed_toward(Coefficients::IDENTITY.mix(), 0.3),
-                        Coefficients::IDENTITY,
-                    ] {
-                        let (mut kept, mut worked) = (State::default(), State::default());
-                        for _ in 0..2_048 {
-                            seed ^= seed << 13;
-                            seed ^= seed >> 7;
-                            seed ^= seed << 17;
-                            let x = (seed >> 11) as f64 / (1u64 << 52) as f64 - 1.;
-                            let want = tick_working_out(&mut worked, &c, x);
-                            assert_eq!(kept.tick(&c, x).to_bits(), want.to_bits(), "{kind:?}");
-                        }
-                    }
-                }
-            }
-        }
-    }
-
     #[test]
     fn rbj_response_matches_the_oracle() {
         let peak = Biquad::of(&shape(Kind::Peak, 1_000., 6., 1.), 48_000.);

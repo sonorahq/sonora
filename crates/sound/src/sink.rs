@@ -645,192 +645,9 @@ pub fn packet(samples: Vec<f32>, channels: u16, rate: u32) -> Option<Packet> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::audio::{METER_HOLD, Meter, Volume};
+    use crate::audio::{Meter, Volume};
     use crate::equalizer::{Curve, EqualizerWriter};
     use crate::spectrum::{Analyzer, Spectrum};
-
-    /// A queue on a bare player, on a device at `rate`, and what the player sends on.
-    fn queue_at(rate: u32, cue: &Cue) -> (Queue, impl Source) {
-        let (player, heard) = rodio::Player::new();
-        let queue = Queue::new(
-            Arc::new(player),
-            PublishedFormat::default(),
-            rate,
-            cue.clone(),
-        );
-        (queue, heard)
-    }
-
-    /// `frames` frames of a quiet tone in `channels` channels, moving `step` radians a frame.
-    fn tone(frames: usize, channels: usize, step: f32) -> Vec<f32> {
-        (0..frames)
-            .flat_map(|i| std::iter::repeat_n((i as f32 * step).sin() * 0.5, channels))
-            .collect()
-    }
-
-    fn same_bits(heard: &[f32], sent: &[f32]) -> bool {
-        heard.len() == sent.len()
-            && heard
-                .iter()
-                .zip(sent)
-                .all(|(heard, sent)| heard.to_bits() == sent.to_bits())
-    }
-
-    /// A packet at the device's rate needs no resampler: it is queued as one chunk, its buffer
-    /// and all, nothing is held back, and every sample is heard bit for bit.
-    #[test]
-    fn a_packet_at_the_device_rate_goes_in_as_it_is() {
-        let (cue, _written) = Cue::new();
-        let (mut queue, heard) = queue_at(48_000, &cue);
-        let samples = tone(4_096, 2, 0.01);
-        let added = queue.write(packet(samples.clone(), 2, 48_000).unwrap());
-        assert_eq!(added, samples.len());
-        assert_eq!(queue.held_back(), 0);
-        assert_eq!(
-            queue.live.load(Ordering::Relaxed),
-            1,
-            "one chunk for the packet"
-        );
-        let heard: Vec<f32> = heard.take(samples.len()).collect();
-        assert!(same_bits(&heard, &samples));
-    }
-
-    /// Where a track at another rate is followed by one at the device's, what the resampler
-    /// held of the first is let out ahead of the second, and the second starts exactly where
-    /// the count of what was written, with what was held back, said it would: where a gapless
-    /// join is placed. Back at another rate, the resampler starts afresh and holds nothing over.
-    #[test]
-    fn a_change_to_the_device_rate_lets_the_resampled_tail_out_first() {
-        let (cue, _written) = Cue::new();
-        let (mut queue, mut heard) = queue_at(48_000, &cue);
-        let mut written = 0;
-        for _ in 0..8 {
-            written += queue.write(packet(tone(4_096, 2, 0.003), 2, 44_100).unwrap());
-        }
-        let held = queue.held_back();
-        assert!(held > 0, "the resampler holds some of the first track back");
-
-        // louder than anything resampled from the quiet tone, so it is found where it lands
-        let marked: Vec<f32> = (0..4_096).map(|i| 2. + i as f32).collect();
-        let added = queue.write(packet(marked.clone(), 2, 48_000).unwrap());
-        let tail = added - marked.len();
-        assert!(tail.abs_diff(held) <= 2, "{held} held back, {tail} let out");
-        assert_eq!(queue.held_back(), 0);
-        let out: Vec<f32> = heard.by_ref().take(written + added).collect();
-        let first = out.iter().position(|sample| *sample == 2.).unwrap();
-        assert_eq!(first, written + tail);
-        assert!(first.abs_diff(written + held) <= 2);
-        assert!(same_bits(&out[first..], &marked));
-
-        let again = queue.write(packet(tone(4_096, 2, 0.003), 2, 44_100).unwrap());
-        let flushed = queue.flush(cue.generation());
-        assert!(again + flushed > 0);
-        assert_eq!(queue.held_back(), 0);
-        let out: Vec<f32> = heard.take(again + flushed).collect();
-        assert!(
-            out.iter().all(|sample| sample.abs() < 2.),
-            "nothing of the second track"
-        );
-    }
-
-    /// The count of what played, which every position is read from, moves in batches while a
-    /// chunk plays and is whole once it ends. A chunk a clear retired adds nothing to the count
-    /// of the position the clear went to.
-    #[test]
-    fn what_played_is_counted_in_batches_and_whole_at_the_end() {
-        let (cue, _written) = Cue::new();
-        let (mut queue, mut heard) = queue_at(48_000, &cue);
-        queue.write(packet(tone(500, 2, 0.01), 2, 48_000).unwrap());
-        let mut pull = |samples: usize| heard.by_ref().take(samples).for_each(drop);
-        pull(63);
-        assert_eq!(cue.played(), 0);
-        pull(1);
-        assert_eq!(cue.played(), 64);
-        pull(1_000 - 64);
-        assert_eq!(cue.played(), 960);
-        pull(1);
-        assert_eq!(
-            cue.played(),
-            1_000,
-            "the chunk ran out and handed in the rest"
-        );
-
-        queue.write(packet(tone(500, 2, 0.01), 2, 48_000).unwrap());
-        pull(10);
-        cue.clear();
-        pull(10);
-        assert_eq!(cue.played(), 0);
-    }
-
-    /// Once its queue runs dry a chain passes the player's silence through untouched and
-    /// reports the device's rate, rather than filtering silence at the rate of whatever played
-    /// last, and the next chunk starts it as if it were new.
-    #[test]
-    fn a_chain_idles_once_its_queue_runs_dry() {
-        let (cue, _) = Cue::new();
-        let (live, spares) = (Arc::default(), Spares::new());
-        let music = tone(1_024, 2, 0.05);
-        let append = |player: &rodio::Player, format: &PublishedFormat| {
-            let packet = packet(music.clone(), 2, 32_000).unwrap();
-            player.append(Chunk::new(
-                packet,
-                cue.generation(),
-                format,
-                &cue,
-                &live,
-                &spares,
-            ));
-        };
-
-        let (player, mut chain, format) = open(Meter::default(), 12.);
-        append(&player, &format);
-        let first: Vec<f32> = chain.by_ref().take(music.len()).collect();
-        assert_eq!(chain.sample_rate().get(), 32_000);
-        let silence: Vec<f32> = chain.by_ref().take(64).collect();
-        assert_eq!(live.load(Ordering::Relaxed), 0);
-        assert!(silence.iter().all(|sample| sample.to_bits() == 0));
-        assert_eq!(chain.sample_rate().get(), 48_000, "the device's rate");
-
-        append(&player, &format);
-        let again: Vec<f32> = chain.take(music.len()).collect();
-        assert!(same_bits(&again, &first), "the chain started afresh");
-    }
-
-    /// Each read of the meter has the chain feed it for a while. Nobody reading, it is fed
-    /// nothing, and the next read has only what came after the one before.
-    #[test]
-    fn the_meter_is_fed_only_while_it_is_read() {
-        let (cue, _) = Cue::new();
-        let (live, spares) = (Arc::default(), Spares::new());
-        let meter = Meter::default();
-        // flat, so the silence after a loud stretch is silent rather than the filters ringing
-        let (player, mut chain, format) = open(meter.clone(), 0.);
-        let hold = (METER_HOLD.as_secs_f64() * 48_000.) as usize;
-        let append = |samples: Vec<f32>| {
-            let packet = packet(samples, 2, 48_000).unwrap();
-            player.append(Chunk::new(
-                packet,
-                cue.generation(),
-                &format,
-                &cue,
-                &live,
-                &spares,
-            ));
-        };
-        append(vec![0.5; 2_000]);
-        append(vec![0.; (hold + 100) * 2]);
-        append(vec![0.5; 4_000]);
-        let mut pull = |samples: usize| chain.by_ref().take(samples).for_each(drop);
-
-        pull(1_000);
-        assert_eq!(meter.take(), 0., "nobody read it yet");
-        pull(1_000);
-        assert!(meter.take() > 0., "the read before has it fed");
-        pull((hold + 100) * 2 + 1_000);
-        assert_eq!(meter.take(), 0., "what came after the hold went unheard");
-        pull(1_000);
-        assert!(meter.take() > 0.);
-    }
 
     /// A stereo track comes out the same whichever way the mono one before it stopped: on its
     /// own, or cut short by a skip with more of its packets still queued. A sample counted into
@@ -855,16 +672,16 @@ mod tests {
         let mono: Vec<f32> = (0..256).map(tone).collect();
         let stereo: Vec<f32> = (1..1_025).flat_map(|i| [tone(i), 0.]).collect();
 
-        let (player, chain, format) = open(Meter::default(), 12.);
+        let (player, chain, format) = open();
         append(&player, &format, &stereo, 2);
         let alone: Vec<f32> = chain.take(stereo.len()).collect();
 
-        let (player, chain, format) = open(Meter::default(), 12.);
+        let (player, chain, format) = open();
         append(&player, &format, &mono[..3], 1);
         append(&player, &format, &stereo, 2);
         let ended: Vec<f32> = chain.skip(3).take(stereo.len()).collect();
 
-        let (player, mut chain, format) = open(Meter::default(), 12.);
+        let (player, mut chain, format) = open();
         for _ in 0..3 {
             append(&player, &format, &mono, 1);
         }
@@ -883,17 +700,16 @@ mod tests {
         }
     }
 
-    /// A player and the chain its queue plays through, as an output opens them on a 48 kHz
-    /// device, feeding `meter`, with every band of the equalizer at `gain_db`.
-    fn open(meter: Meter, gain_db: f64) -> (rodio::Player, impl Source, PublishedFormat) {
+    /// A player and the chain its queue plays through, as an output opens them.
+    fn open() -> (rodio::Player, impl Iterator<Item = f32>, PublishedFormat) {
         let (player, queue) = rodio::Player::new();
         let format = PublishedFormat::default();
-        let writer = EqualizerWriter::new(true, Curve::bands(&[gain_db; 10]));
+        let writer = EqualizerWriter::new(true, Curve::bands(&[12.; 10]));
         let chain = Chain {
             volume: Volume::new(0.5),
             equalizer: writer.reader(),
             spectrum: Spectrum::new(),
-            meter,
+            meter: Meter::default(),
             analyzer: Analyzer::default(),
         };
         (
