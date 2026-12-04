@@ -158,9 +158,11 @@ impl Comments {
         // the field rises over an island that comes under the panel
         let chrome = Chrome::entity(cx);
         cx.observe(&chrome, |_, _, cx| cx.notify()).detach();
-        // the song's likes in the title take in the listener's own as it changes
+        // the song's likes and reposts in the title take in the listener's own as they change
         let library = Sonora::global(cx).library.clone();
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
+        let reposts = Sonora::global(cx).reposts.clone();
+        cx.observe(&reposts, |_, _, cx| cx.notify()).detach();
         Self {
             list,
             pops,
@@ -248,8 +250,8 @@ impl Comments {
     fn song_reposts(&self, cx: &App) -> Option<AnyElement> {
         let theme = *cx.theme();
         let thread = Sonora::global(cx).comments.read(cx);
-        let reposts = thread.reposts()?;
-        let reposted = thread.reposted();
+        let reposts = thread.reposts(cx)?;
+        let reposted = thread.reposted(cx);
         let button = Button::new("comments-song-repost")
             .icon("icons/repost.svg")
             .label(short(reposts))

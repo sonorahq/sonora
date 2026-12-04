@@ -254,6 +254,12 @@ pub trait MusicApi: Send + Sync {
         Ok(Engagement::default())
     }
 
+    /// The ids of every track the listener reposted. Only a provider whose capabilities list
+    /// `reposts` answers.
+    async fn reposted_tracks(&self) -> Result<Vec<String>> {
+        anyhow::bail!("reposting is not supported")
+    }
+
     /// Reposts a track to the listener's followers, or takes the repost back. Only a provider
     /// whose capabilities list `reposts` answers.
     async fn set_reposted(&self, _track_id: &str, _reposted: bool) -> Result<()> {

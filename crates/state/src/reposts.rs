@@ -1,0 +1,145 @@
+//! The tracks the listener reposted to their followers, where the provider lets them repost.
+//! They are read once the account signs in, and a repost changes at once on screen and then with
+//! the provider, which puts it back as it was when it refuses.
+
+use std::collections::HashSet;
+
+use gpui::{App, Context, Entity, Task};
+use music::TrackId;
+
+use crate::library::Shelf;
+use crate::{Io, Outcome, Session, SessionEvent, Toasts, join};
+
+pub struct Reposts {
+    session: Entity<Session>,
+    io: Io,
+    /// The provider's ids of the tracks the listener reposted.
+    ids: HashSet<String>,
+    read: Option<Task<()>>,
+    /// Reposts on their way to the provider.
+    writes: Vec<Task<()>>,
+}
+
+impl Reposts {
+    pub fn new(session: Entity<Session>, io: Io, cx: &mut Context<Self>) -> Self {
+        cx.subscribe(&session, |this, _, event, cx| match event {
+            SessionEvent::SignedIn => this.load(cx),
+            SessionEvent::SignedOut => {
+                this.ids.clear();
+                this.read = None;
+                cx.notify();
+            }
+            SessionEvent::Reconnected | SessionEvent::WentOffline | SessionEvent::LocalChanged => {}
+        })
+        .detach();
+        let mut reposts = Self {
+            session,
+            io,
+            ids: HashSet::new(),
+            read: None,
+            writes: Vec::new(),
+        };
+        reposts.load(cx);
+        reposts
+    }
+
+    /// Whether the listener can repost `track`: one of a provider that lets them repost.
+    pub fn can_repost(&self, track: &TrackId, cx: &App) -> bool {
+        !track.is_local()
+            && !track.is_station()
+            && self
+                .session
+                .read(cx)
+                .capabilities_of(Shelf::of_track(track))
+                .reposts
+    }
+
+    /// Whether the listener reposted `track`.
+    pub fn reposted(&self, track: &TrackId) -> bool {
+        track.provider().is_some_and(|id| self.ids.contains(id))
+    }
+
+    /// Takes in what the provider said of `track` on its own, so it holds before every repost has
+    /// been read.
+    pub fn note(&mut self, track: &TrackId, reposted: bool, cx: &mut Context<Self>) {
+        let Some(id) = track.provider() else {
+            return;
+        };
+        let changed = match reposted {
+            true => self.ids.insert(id.to_owned()),
+            false => self.ids.remove(id),
+        };
+        if changed {
+            cx.notify();
+        }
+    }
+
+    /// Reposts `track` to the listener's followers, or takes the repost back.
+    pub fn toggle(&mut self, track: &TrackId, cx: &mut Context<Self>) {
+        if !self.can_repost(track, cx) {
+            return;
+        }
+        let Some(id) = track.provider().map(str::to_owned) else {
+            return;
+        };
+        let Some(client) = self.session.read(cx).client_of(Shelf::of_track(track)) else {
+            return;
+        };
+        let reposted = !self.ids.contains(&id);
+        self.flip(&id, reposted, cx);
+        let asked = id.clone();
+        let write = self
+            .io
+            .spawn(async move { client.set_reposted(&asked, reposted).await });
+        self.writes.retain(|task| !task.is_ready());
+        self.writes.push(cx.spawn(async move |this, cx| {
+            let done = join(write).await;
+            this.update(cx, |this, cx| match crate::settled(done, cx) {
+                Ok(()) => {
+                    let key = match reposted {
+                        true => "toast-reposted",
+                        false => "toast-repost-removed",
+                    };
+                    Toasts::show(Outcome::Done, key, cx);
+                }
+                Err(reason) => {
+                    log::warn!("reposts: cannot change a repost: {reason}");
+                    this.flip(&id, !reposted, cx);
+                    Toasts::show(Outcome::Failed, "toast-repost-failed", cx);
+                }
+            })
+            .ok();
+        }));
+    }
+
+    fn flip(&mut self, id: &str, reposted: bool, cx: &mut Context<Self>) {
+        match reposted {
+            true => self.ids.insert(id.to_owned()),
+            false => self.ids.remove(id),
+        };
+        cx.notify();
+    }
+
+    /// Reads every track the listener reposted, where the streaming provider lets them repost.
+    fn load(&mut self, cx: &mut Context<Self>) {
+        let session = self.session.read(cx);
+        if !session.capabilities_of(Shelf::Streaming).reposts {
+            return;
+        }
+        let Some(client) = session.client_of(Shelf::Streaming) else {
+            return;
+        };
+        let read = self.io.spawn(async move { client.reposted_tracks().await });
+        self.read = Some(cx.spawn(async move |this, cx| {
+            let read = join(read).await;
+            this.update(cx, |this, cx| match read {
+                Ok(ids) => {
+                    this.ids = ids.into_iter().collect();
+                    cx.notify();
+                }
+                Err(error) => log::warn!("reposts: cannot read the reposts: {error:#}"),
+            })
+            .ok();
+        }));
+    }
+}
