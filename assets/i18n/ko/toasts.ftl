@@ -144,6 +144,8 @@ toast-sessions-server-saved = 세션 서버가 저장되었습니다.
 toast-sessions-server-empty = 먼저 서버 주소를 입력하세요.
 toast-sessions-server-malformed = 올바른 서버 주소 형식이 아닙니다.
 toast-sessions-server-silent = 이 주소에서 응답하는 Sonora 세션 서버가 없어 저장되지 않았습니다.
+toast-cover-server-saved = 커버 서버가 저장되었습니다.
+toast-cover-server-empty = 먼저 커버 서버 주소를 입력하세요.
 
 # trouble
 trouble-offline = 연결 없음
