@@ -125,6 +125,7 @@ type ArtworkResourceLoader = AssetLogger<ArtworkAssetLoader>;
 /// landed, because the HTTP disk cache makes a second read cheap.
 fn fetch(
     resource: Resource,
+    variant: Option<String>,
     cx: &App,
 ) -> impl std::future::Future<Output = Result<Vec<u8>, ImageCacheError>> + Send + 'static {
     let client = cx.http_client();
@@ -134,7 +135,17 @@ fn fetch(
         match resource {
             Resource::Path(path) => Ok(std::fs::read(path.as_ref())?),
             Resource::Uri(uri) => {
-                let mut response = client.get(uri.as_ref(), ().into(), true).await?;
+                let mut response = match variant {
+                    Some(variant) => {
+                        let response = client.get(&variant, ().into(), true).await?;
+                        if response.status().is_success() {
+                            response
+                        } else {
+                            client.get(uri.as_ref(), ().into(), true).await?
+                        }
+                    }
+                    None => client.get(uri.as_ref(), ().into(), true).await?,
+                };
                 let mut body = Vec::new();
                 response.body_mut().read_to_end(&mut body).await?;
                 if !response.status().is_success() {
@@ -178,14 +189,14 @@ impl Asset for ArtworkAssetLoader {
         cx: &mut App,
     ) -> impl std::future::Future<Output = Self::Output> + Send + 'static {
         let svg_renderer = cx.svg_renderer();
-        let resource = match &source.resource {
+        let variant = match &source.resource {
             Resource::Uri(uri) if source.edge > 0 && source.edge & WIDE == 0 => cx
                 .try_global::<ArtworkVariants>()
                 .and_then(|variants| (variants.0)(uri.as_ref(), source.edge))
-                .map_or(source.resource, self::resource),
-            _ => source.resource,
+                .filter(|variant| variant != uri.as_ref()),
+            _ => None,
         };
-        let bytes = fetch(resource, cx);
+        let bytes = fetch(source.resource, variant, cx);
 
         async move {
             let bytes = bytes.await?;
