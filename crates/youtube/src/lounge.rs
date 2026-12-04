@@ -107,6 +107,7 @@ struct Jar {
 struct Read {
     /// The store's modification time and length when it was read, `None` when it was missing.
     stamp: Option<(SystemTime, u64)>,
+    /// The store's `Cookie` header, `None` while there is no store.
     header: Option<String>,
 }
 
@@ -522,24 +523,30 @@ impl Jar {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
-        let (path, signed_in) = (account.cookies.clone(), account.signed_in.clone());
+        let path = account.cookies.clone();
         let last = known.as_ref().map(|read| read.stamp);
         let fresh = tokio::task::spawn_blocking(move || {
             let stamp = stamp(&path);
             (last != Some(stamp)).then(|| Read {
                 stamp,
-                header: cookies(&path, &signed_in),
+                header: stamp.and_then(|_| cookies(&path)),
             })
         })
-        .await;
-        match fresh {
-            Ok(Some(read)) => {
+        .await
+        .ok()
+        .flatten()
+        // a store that is there but cannot be read yet, mid-write say, is not remembered, so the
+        // next request reads it again rather than trusting this stamp
+        .filter(|read| read.stamp.is_none() || read.header.is_some());
+        let header = match fresh {
+            Some(read) => {
                 let header = read.header.clone();
                 *self.read.lock().unwrap_or_else(PoisonError::into_inner) = Some(read);
                 header
             }
-            _ => known.and_then(|read| read.header),
-        }
+            None => known.and_then(|read| read.header),
+        };
+        header.or_else(|| signed_in(account))
     }
 }
 
@@ -550,18 +557,21 @@ fn stamp(path: &Path) -> Option<(SystemTime, u64)> {
     Some((meta.modified().ok()?, meta.len()))
 }
 
-/// The `Cookie` header of the cookie store at `path`, or the header the session signed in
-/// with while there is no store yet. Every cookie in it is YouTube's.
-fn cookies(path: &Path, signed_in: &str) -> Option<String> {
-    let Ok(stored) = std::fs::read(path) else {
-        return Some(signed_in.to_owned()).filter(|cookies| !cookies.is_empty());
-    };
+/// The `Cookie` header in the cookie store at `path`, or `None` when it cannot be read or parsed.
+/// Every cookie in it is YouTube's.
+fn cookies(path: &Path) -> Option<String> {
+    let stored = std::fs::read(path).ok()?;
     let stored: Vec<Value> = serde_json::from_slice(&stored).ok()?;
     let pairs: Vec<&str> = stored
         .iter()
         .filter_map(|cookie| cookie["raw_cookie"].as_str()?.split(';').next())
         .collect();
     Some(pairs.join("; "))
+}
+
+/// The cookies the session signed in with, which stand in until ytmusic first writes its store.
+fn signed_in(account: &Account) -> Option<String> {
+    Some(account.signed_in.clone()).filter(|cookies| !cookies.is_empty())
 }
 
 fn check(status: StatusCode) -> Result<()> {
@@ -702,6 +712,42 @@ mod tests {
         // a rotation moves the time on, and is read
         touch(&path, written + Duration::from_secs(5));
         assert_eq!(jar.header(&account).await.as_deref(), Some("SAPISID=bbbb"));
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn a_store_that_cannot_be_read_is_read_again_without_changing() {
+        let dir = std::env::temp_dir().join(format!("sonora-lounge-{:016x}", fastrand::u64(..)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("cookies.json");
+        let account = Account {
+            cookies: path.clone(),
+            signed_in: "SAPISID=signed-in".to_owned(),
+            authuser: 0,
+        };
+        let jar = Jar::default();
+
+        // caught mid-write: the store is there, but not yet a list of cookies
+        store(&path, "aaaa");
+        let whole = std::fs::read(&path).unwrap();
+        let written = std::fs::metadata(&path).unwrap().modified().unwrap();
+        std::fs::write(&path, [&b"x"[..], &whole[1..]].concat()).unwrap();
+        touch(&path, written);
+        assert_eq!(
+            jar.header(&account).await.as_deref(),
+            Some("SAPISID=signed-in")
+        );
+
+        // the finished store has the same time and length, and is still read
+        std::fs::write(&path, &whole).unwrap();
+        touch(&path, written);
+        assert_eq!(jar.header(&account).await.as_deref(), Some("SAPISID=aaaa"));
+
+        // a later bad read keeps the cookies last read rather than the ones signed in with
+        std::fs::write(&path, [&b"x"[..], &whole[1..]].concat()).unwrap();
+        touch(&path, written + Duration::from_secs(5));
+        assert_eq!(jar.header(&account).await.as_deref(), Some("SAPISID=aaaa"));
 
         std::fs::remove_dir_all(&dir).ok();
     }

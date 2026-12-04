@@ -24,6 +24,9 @@ const MAX_DECODED_BODY: usize = 128 * 1024 * 1024;
 /// per decoded MiB, which would otherwise stall one of the runtime's four workers, and every
 /// task queued behind it, for as long.
 const INLINE_GZIP: usize = 16 * 1024;
+/// How far a smaller body may inflate on the calling task before it moves to the blocking pool,
+/// since deflate can grow a few KiB into many MiB.
+const INLINE_DECODED: u64 = 64 * 1024;
 
 /// Shares HTTPS connections for Spotify Accounts and the regional API.
 static HTTP: OnceCell<Client> = OnceCell::const_new();
@@ -322,23 +325,33 @@ async fn response_bytes(response: Response) -> Result<Bytes> {
 }
 
 /// Inflates a gzip body, reading at most one byte past `limit` so the caller can refuse a body
-/// that decodes too large without holding all of it. A small body is inflated in place and a
-/// large one on the blocking pool.
+/// that decodes too large without holding all of it. A body that stays small is inflated in
+/// place and any other on the blocking pool.
 pub(crate) async fn gunzip(body: Vec<u8>, limit: u64) -> Result<Vec<u8>> {
-    let inline = body.len() < INLINE_GZIP;
-    let inflate = move || -> Result<Vec<u8>> {
-        let mut decoded = Vec::new();
-        MultiGzDecoder::new(body.as_slice())
-            .take(limit.saturating_add(1))
-            .read_to_end(&mut decoded)?;
-        Ok(decoded)
-    };
-    if inline {
-        return inflate();
+    if body.len() < INLINE_GZIP
+        && let Some(decoded) = inflate_small(&body, limit)?
+    {
+        return Ok(decoded);
     }
-    tokio::task::spawn_blocking(inflate)
+    tokio::task::spawn_blocking(move || inflate(&body, limit))
         .await
         .context("cannot inflate the spotify response")?
+}
+
+/// `body` inflated up to one byte past `limit`.
+fn inflate(body: &[u8], limit: u64) -> Result<Vec<u8>> {
+    let mut decoded = Vec::new();
+    MultiGzDecoder::new(body)
+        .take(limit.saturating_add(1))
+        .read_to_end(&mut decoded)?;
+    Ok(decoded)
+}
+
+/// `body` inflated as [`inflate`] would, or `None` once it grows past [`INLINE_DECODED`] and
+/// has to start over on the blocking pool.
+fn inflate_small(body: &[u8], limit: u64) -> Result<Option<Vec<u8>>> {
+    let decoded = inflate(body, limit.min(INLINE_DECODED))?;
+    Ok((limit <= INLINE_DECODED || decoded.len() as u64 <= INLINE_DECODED).then_some(decoded))
 }
 
 fn api_client() -> reqwest::ClientBuilder {
@@ -385,5 +398,48 @@ pub fn media_client() -> Result<&'static Client> {
 fn initialize_tls() {
     if rustls::crypto::CryptoProvider::get_default().is_none() {
         let _ = rustls::crypto::ring::default_provider().install_default();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write as _;
+
+    use flate2::{Compression, write::GzEncoder};
+
+    use super::*;
+
+    fn gzip(bytes: &[u8]) -> Vec<u8> {
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(bytes).unwrap();
+        encoder.finish().unwrap()
+    }
+
+    #[test]
+    fn a_small_body_that_inflates_far_is_not_inflated_in_place() {
+        let zeros = vec![0; 8 * 1024 * 1024];
+        let body = gzip(&zeros);
+        assert!(body.len() < INLINE_GZIP, "{} bytes", body.len());
+        assert!(
+            inflate_small(&body, MAX_DECODED_BODY as u64)
+                .unwrap()
+                .is_none()
+        );
+
+        let message = br#"{"type":"message","payloads":["hello"]}"#.repeat(40);
+        let small = inflate_small(&gzip(&message), MAX_DECODED_BODY as u64).unwrap();
+        assert_eq!(small.as_deref(), Some(&message[..]));
+    }
+
+    #[tokio::test]
+    async fn every_body_inflates_whole_or_one_byte_past_its_limit() {
+        let zeros = vec![0; 8 * 1024 * 1024];
+        assert_eq!(
+            gunzip(gzip(&zeros), MAX_DECODED_BODY as u64).await.unwrap(),
+            zeros
+        );
+        assert_eq!(gunzip(gzip(&zeros), 1000).await.unwrap().len(), 1001);
+        let big = gunzip(gzip(&zeros), INLINE_DECODED + 10).await.unwrap();
+        assert_eq!(big.len() as u64, INLINE_DECODED + 11);
     }
 }
