@@ -77,7 +77,7 @@ pub fn start(client: JellyfinClient) -> Arc<Connect> {
     Arc::new(connect.without_jams())
 }
 
-/// What the worker and its tasks share: what this device plays and the other sessions.
+/// What the worker and its tasks share: what this device plays and when to read the sessions.
 #[derive(Default)]
 struct Shared {
     /// The last snapshot of this device's playback, which a transfer hands on.
