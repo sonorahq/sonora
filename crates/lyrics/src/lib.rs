@@ -343,6 +343,9 @@ fn artist_names(artists: &str) -> impl Iterator<Item = &str> {
 /// and one with no letter or digit, such as `☆♥`, keeps its other visible characters instead, so
 /// each still matches itself.
 pub(crate) fn undecorated(text: &str) -> String {
+    if let Some(inner) = enclosed(text.trim()) {
+        return undecorated(inner);
+    }
     let text = text.split(" - ").next().unwrap_or(text);
     let mut depth = 0usize;
     let mut bare: Vec<char> = text
@@ -376,6 +379,26 @@ pub(crate) fn undecorated(text: &str) -> String {
     bare.into_iter()
         .filter(|symbol| !symbol.is_whitespace() && !VARIATION_SELECTORS.contains(symbol))
         .collect()
+}
+
+/// The text inside one bracket pair that wraps the whole of `text`, so `(Interlude (Live))` gives
+/// `Interlude (Live)`, while `(Interlude) [Live]` gives nothing.
+fn enclosed(text: &str) -> Option<&str> {
+    if !text.starts_with(['(', '[']) {
+        return None;
+    }
+    let mut depth = 0usize;
+    for (at, letter) in text.char_indices() {
+        match letter {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth = depth.saturating_sub(1),
+            _ => continue,
+        }
+        if depth == 0 {
+            return (at + letter.len_utf8() == text.len()).then(|| &text[1..at]);
+        }
+    }
+    None
 }
 
 pub fn active(lines: &[LyricsLine], at: Duration) -> Option<usize> {
@@ -549,6 +572,24 @@ mod tests {
 
         assert_eq!(ranked.len(), 1);
         assert_eq!(ranked[0].title, "[Interlude]");
+
+        for (title, found) in [
+            (
+                "(Interlude (Acoustic Version))",
+                "Interlude (Acoustic Version)",
+            ),
+            (
+                "(Interlude - Acoustic Version)",
+                "Interlude - Acoustic Version",
+            ),
+        ] {
+            let wrapped = LyricsQuery {
+                title: title.to_owned(),
+                ..self::query()
+            };
+            let ranked = rank(&wrapped, vec![hit(found, "Spiritbox", 263, true)]);
+            assert_eq!(ranked.len(), 1, "{title} should match {found}");
+        }
     }
 
     #[test]
