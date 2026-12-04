@@ -43,6 +43,8 @@ const RADIO: &str = "50";
 const HISTORY: &str = "200";
 /// How many of an artist's uploads one page of their singles reads.
 const SINGLES: &str = "50";
+/// How many of the sets holding a track are read to find the release it came out on.
+const TRACK_SETS: &str = "20";
 /// How many of the listener's reposts one page of their ids lists, as the web player asks.
 const REPOST_IDS: &str = "200";
 
@@ -102,6 +104,77 @@ const FOLLOW_KEY: &str = "5Dpr3ubBw8LFtbvQcd4Hx6hU";
 /// Where the follow signature's hash starts.
 const FOLLOW_SEED: u32 = 7_996_111;
 
+/// What an artist's sets hold, so an upload of theirs that is one of those songs again stays
+/// out of their singles.
+struct Shelf {
+    /// The ids of every track a set holds.
+    ids: HashSet<String>,
+    /// The sets' titles, plain.
+    titles: HashSet<String>,
+    /// The tracks a set lists by no more than their id.
+    stubs: Vec<String>,
+    /// The plain titles of every song a set holds, read once an upload that names no release
+    /// of its own needs them.
+    songs: Option<HashSet<String>>,
+    /// The plain titles of the songs a set lists in full.
+    named: HashSet<String>,
+}
+
+impl Shelf {
+    fn of(sets: &[Value]) -> Self {
+        let tracks = || sets.iter().flat_map(|set| wire::rows(&set["tracks"]));
+        Self {
+            ids: tracks()
+                .filter_map(|track| wire::id(&track["id"]))
+                .collect(),
+            titles: sets
+                .iter()
+                .filter_map(|set| wire::text(set, "title"))
+                .map(wire::plain)
+                .collect(),
+            stubs: tracks()
+                .filter(|track| wire::stub(track))
+                .filter_map(|track| wire::id(&track["id"]))
+                .collect(),
+            songs: None,
+            named: tracks()
+                .filter_map(|track| wire::text(track, "title"))
+                .map(wire::plain)
+                .collect(),
+        }
+    }
+
+    /// Takes the songs a set lists by id alone, read in full.
+    fn fill<'a>(&mut self, read: impl Iterator<Item = &'a Track>) {
+        let mut songs = std::mem::take(&mut self.named);
+        songs.extend(read.map(|track| wire::plain(&track.name)));
+        self.songs = Some(songs);
+    }
+
+    /// Whether the upload `row` names no release, so only its title tells whether a set holds
+    /// it. One a set holds by its id needs nothing more.
+    fn unnamed(&self, row: &Value) -> bool {
+        wire::album_title(row).is_none()
+            && wire::id(&row["id"]).is_some_and(|id| !self.ids.contains(&id))
+    }
+
+    /// Whether the upload `row` is a song a set holds: the very track, or one uploaded again
+    /// that names a set's title as its release, or, naming none, has a set's song's title. An
+    /// old upload's note in brackets after its title does not tell it apart.
+    fn holds(&self, row: &Value) -> bool {
+        if wire::id(&row["id"]).is_some_and(|id| self.ids.contains(&id)) {
+            return true;
+        }
+        if let Some(album) = wire::album_title(row) {
+            return self.titles.contains(&wire::plain(album));
+        }
+        let title = wire::text(row, "title").unwrap_or_default();
+        self.songs.as_ref().is_some_and(|songs| {
+            songs.contains(&wire::plain(title)) || songs.contains(&wire::plain(wire::bare(title)))
+        })
+    }
+}
+
 #[async_trait]
 impl MusicApi for SoundCloudClient {
     fn alive(&self) -> bool {
@@ -130,10 +203,13 @@ impl MusicApi for SoundCloudClient {
         let item = match kind {
             MediaKind::Track => self.get(&format!("tracks/{}", numeric(id)?), &[]).await,
             MediaKind::Artist => self.get(&format!("users/{}", numeric(id)?), &[]).await,
-            MediaKind::Album => match id.strip_prefix(wire::TRACK_RELEASE) {
-                Some(track) => self.get(&format!("tracks/{}", numeric(track)?), &[]).await,
-                None => self.raw_playlist(id).await,
-            },
+            MediaKind::Album => {
+                let id = self.release(id).await?;
+                match id.strip_prefix(wire::TRACK_RELEASE) {
+                    Some(track) => self.get(&format!("tracks/{}", numeric(track)?), &[]).await,
+                    None => self.raw_playlist(&id).await,
+                }
+            }
             MediaKind::Playlist => self.raw_playlist(id).await,
         }
         .context("cannot load what to share")?;
@@ -230,7 +306,7 @@ impl MusicApi for SoundCloudClient {
             format!("users/{id}/toptracks"),
             format!("users/{id}/albums"),
         );
-        let (user, top, releases) = futures::try_join!(
+        let (user, top, sets) = futures::try_join!(
             self.get(&profile, &[]),
             self.get(&popular, &[]),
             self.get(&released, &[("limit", RELEASES)]),
@@ -256,7 +332,7 @@ impl MusicApi for SoundCloudClient {
             monthly_listeners: None,
             followers: user["followers_count"].as_u64(),
             top_tracks,
-            albums: albums(&releases),
+            albums: releases(wire::rows(&sets)),
         })
     }
 
@@ -267,8 +343,8 @@ impl MusicApi for SoundCloudClient {
             format!("users/{id}/albums"),
             format!("users/{id}/playlists_without_albums"),
         );
-        let (albums, playlists) = futures::try_join!(
-            self.all(&sets, &[], albums),
+        let (sets, playlists) = futures::try_join!(
+            self.all(&sets, &[], |page| wire::rows(page).to_vec()),
             self.all(&lists, &[], |page| {
                 wire::rows(page)
                     .iter()
@@ -278,7 +354,7 @@ impl MusicApi for SoundCloudClient {
         )
         .context("cannot load the artist's releases")?;
         Ok(ArtistCatalogue {
-            albums,
+            albums: releases(&sets),
             playlists,
             ..ArtistCatalogue::default()
         })
@@ -567,11 +643,12 @@ impl MusicApi for SoundCloudClient {
     }
 
     async fn set_album_saved(&self, album_id: &str, saved: bool) -> Result<()> {
+        let album_id = self.release(album_id).await?;
         // a single uploaded outside any set is the track itself
         if let Some(track) = album_id.strip_prefix(wire::TRACK_RELEASE) {
             return self.set_track_saved(track, saved).await;
         }
-        self.like("playlist_likes", numeric(album_id)?, saved)
+        self.like("playlist_likes", numeric(&album_id)?, saved)
             .await
             .context("cannot change the album's like")
     }
@@ -609,10 +686,11 @@ impl MusicApi for SoundCloudClient {
     }
 
     async fn album(&self, album_id: &str) -> Result<AlbumDetail> {
+        let album_id = self.release(album_id).await?;
         if let Some(track) = album_id.strip_prefix(wire::TRACK_RELEASE) {
             return self.single(track).await;
         }
-        let id = numeric(album_id)?;
+        let id = numeric(&album_id)?;
         let release = self.raw_playlist(id).await?;
         let mut album = wire::album(&release).context("soundcloud answered without the album")?;
         let mut tracks: Vec<Track> = self
@@ -880,15 +958,19 @@ impl MusicApi for SoundCloudClient {
 
 impl SoundCloudClient {
     /// The tracks the artist `id` uploaded on their own, newest first, as singles a page at a
-    /// time. A track one of their sets holds is released there already and stays out, and a page
-    /// with nothing left in it reads on, so every page that comes carries something.
+    /// time. A song one of their sets holds is released there already and stays out, uploaded
+    /// again apart from it too, and a page with nothing left in it reads on, so every page that
+    /// comes carries something.
     fn singles(&self, id: String) -> Pages<Album> {
         let (sink, pages) = tokio::sync::mpsc::channel(1);
         let client = self.clone();
         tokio::spawn(async move {
             let sets = format!("users/{id}/albums");
-            let held: HashSet<String> = match client.all(&sets, &[], wire::set_track_ids).await {
-                Ok(ids) => ids.into_iter().collect(),
+            let mut shelf = match client
+                .all(&sets, &[], |page| wire::rows(page).to_vec())
+                .await
+            {
+                Ok(sets) => Shelf::of(&sets),
                 Err(error) => {
                     sink.send(Err(error)).await.ok();
                     return;
@@ -906,9 +988,19 @@ impl SoundCloudClient {
                     }
                 };
                 let next = next_href(&page);
-                let items: Vec<Album> = wire::rows(&page)
+                let rows = wire::rows(&page);
+                if shelf.songs.is_none() && rows.iter().any(|row| shelf.unnamed(row)) {
+                    match client.batch(&shelf.stubs).await {
+                        Ok(read) => shelf.fill(read.values()),
+                        Err(error) => {
+                            sink.send(Err(error)).await.ok();
+                            return;
+                        }
+                    }
+                }
+                let items: Vec<Album> = rows
                     .iter()
-                    .filter(|row| wire::id(&row["id"]).is_none_or(|id| !held.contains(&id)))
+                    .filter(|row| !shelf.holds(row))
                     .filter_map(wire::single)
                     .collect();
                 let sent = match items.is_empty() {
@@ -922,6 +1014,51 @@ impl SoundCloudClient {
             }
         });
         pages
+    }
+
+    /// The id of the release `album_id` names. A track's pointer at the release it came out on
+    /// becomes the set whose title the track names, else a set of its uploader holding it, else
+    /// the track as a single of its own. Any other id is the release's own already.
+    async fn release(&self, album_id: &str) -> Result<String> {
+        let Some(track) = album_id.strip_prefix(wire::TRACK_ALBUM) else {
+            return Ok(album_id.to_owned());
+        };
+        let track = numeric(track)?;
+        let query = [("representation", "mini"), ("limit", TRACK_SETS)];
+        let (read, holders) = (format!("tracks/{track}"), format!("tracks/{track}/albums"));
+        let (value, sets) = futures::try_join!(self.get(&read, &[]), self.get(&holders, &query))
+            .context("cannot find the track's release")?;
+        let named = wire::album_title(&value).map(wire::plain);
+        let uploader = wire::id(&value["user"]["id"]);
+        let titled =
+            |set: &Value| named.is_some() && wire::text(set, "title").map(wire::plain) == named;
+        let owned = |set: &Value| uploader.is_some() && wire::id(&set["user"]["id"]) == uploader;
+        let sets = wire::rows(&sets);
+        let holding = sets
+            .iter()
+            .find(|set| titled(set))
+            .or_else(|| sets.iter().find(|set| owned(set)))
+            .and_then(|set| wire::id(&set["id"]));
+        if let Some(set) = holding {
+            return Ok(set);
+        }
+        // a song uploaded again apart from the set it names is still that set's song
+        if let Some(uploader) = uploader.as_deref().filter(|_| named.is_some()) {
+            let theirs = self
+                .all(&format!("users/{uploader}/albums"), &[], |page| {
+                    wire::rows(page)
+                        .iter()
+                        .filter(|set| titled(set))
+                        .filter_map(|set| wire::id(&set["id"]))
+                        .collect()
+                })
+                .await
+                .context("cannot find the track's release")?;
+            if let Some(set) = theirs.into_iter().next() {
+                return Ok(set);
+            }
+        }
+        Ok(format!("{}{track}", wire::TRACK_RELEASE))
     }
 
     /// A track uploaded outside any set, as a release of its own with the track as its one song.
@@ -1189,6 +1326,39 @@ fn tracks(page: &Value) -> Vec<Track> {
 /// Every release of a listing.
 fn albums(page: &Value) -> Vec<Album> {
     wire::rows(page).iter().filter_map(wire::album).collect()
+}
+
+/// An artist's sets as releases, less a set that shares its title with another and whose songs
+/// the others hold all of, as a bonus disc filed under the album's own name is.
+fn releases(sets: &[Value]) -> Vec<Album> {
+    let songs = |set: &Value| -> Vec<String> {
+        wire::rows(&set["tracks"])
+            .iter()
+            .filter_map(|track| wire::id(&track["id"]))
+            .collect()
+    };
+    let title = |set: &Value| wire::text(set, "title").map(wire::plain);
+    let mut kept = vec![true; sets.len()];
+    for (at, set) in sets.iter().enumerate() {
+        let others = || {
+            sets.iter()
+                .enumerate()
+                .filter(|(other, _)| *other != at && kept[*other])
+                .map(|(_, other)| other)
+        };
+        let named = title(set);
+        let twin = named.is_some() && others().any(|other| title(other) == named);
+        let held: HashSet<String> = others().flat_map(songs).collect();
+        let mine = songs(set);
+        if twin && !mine.is_empty() && mine.iter().all(|song| held.contains(song)) {
+            kept[at] = false;
+        }
+    }
+    sets.iter()
+        .zip(kept)
+        .filter(|(_, kept)| *kept)
+        .filter_map(|(set, _)| wire::album(set))
+        .collect()
 }
 
 /// The urn of a selection or an item.

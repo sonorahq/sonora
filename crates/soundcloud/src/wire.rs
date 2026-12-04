@@ -127,15 +127,15 @@ pub(crate) fn track(value: &Value) -> Option<Track> {
     let publisher = &value["publisher_metadata"];
     let credited = shown(publisher, "artist").unwrap_or(uploader);
     let released = shown(value, "release_date").or_else(|| shown(value, "display_date"));
+    let album = album_title(value);
     Some(Track {
+        album_id: album.map(|_| format!("{TRACK_ALBUM}{id}")),
         id: Some(TrackId::Provider(id)),
         name: text(value, "title").unwrap_or_default().to_owned(),
         playable: playable(value),
         artists: credited.to_owned(),
         artist_refs: credits(credited, user),
-        album: shown(publisher, "album_title")
-            .unwrap_or_default()
-            .to_owned(),
+        album: album.unwrap_or_default().to_owned(),
         cover: artwork(value, LISTED).or_else(|| avatar(user, LISTED)),
         duration: millis(value, "full_duration")
             .or_else(|| millis(value, "duration"))
@@ -322,6 +322,40 @@ pub(crate) fn album(value: &Value) -> Option<Album> {
 /// a set's id.
 pub(crate) const TRACK_RELEASE: &str = "soundcloud:tracks:";
 
+/// What names the release a track came out on, in place of a set's id, while all the track
+/// carries is the release's title. Opening it finds the set, or the track as a single.
+pub(crate) const TRACK_ALBUM: &str = "soundcloud:track-album:";
+
+/// The title of the release the publisher says `track` came out on.
+pub(crate) fn album_title(track: &Value) -> Option<&str> {
+    shown(&track["publisher_metadata"], "album_title")
+}
+
+/// A title as two uploads of one song, or a set and the release a track names, share it:
+/// lowercase, with its words one space apart.
+pub(crate) fn plain(title: &str) -> String {
+    title
+        .split_whitespace()
+        .map(str::to_lowercase)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// `title` without a note in brackets at its end, such as an old upload's "(NOW on ITUNES!!)".
+/// A title that is nothing but the note stays whole.
+pub(crate) fn bare(title: &str) -> &str {
+    let title = title.trim_end();
+    let open = match title.chars().last() {
+        Some(')') => '(',
+        Some(']') => '[',
+        _ => return title,
+    };
+    match title.rfind(open).map(|at| title[..at].trim_end()) {
+        Some(rest) if !rest.is_empty() => rest,
+        _ => title,
+    }
+}
+
 /// A track the artist uploaded outside their sets, as a single among their releases.
 pub(crate) fn single(value: &Value) -> Option<Album> {
     let track = track(value)?;
@@ -340,15 +374,6 @@ pub(crate) fn single(value: &Value) -> Option<Album> {
         release_date: track.release_date,
         ..Album::default()
     })
-}
-
-/// The ids of every track a page of sets holds, the ones listed by no more than their id too.
-pub(crate) fn set_track_ids(page: &Value) -> Vec<String> {
-    rows(page)
-        .iter()
-        .flat_map(|set| rows(&set["tracks"]))
-        .filter_map(|track| id(&track["id"]))
-        .collect()
 }
 
 /// An artist the listener follows or found: on SoundCloud any user.

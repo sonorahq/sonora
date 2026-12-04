@@ -924,6 +924,9 @@ struct AlbumRow<'a> {
     rank: Option<u32>,
     popularity: u32,
     year: i32,
+    /// Whether the row is a track's album rather than one listed as an album, so its id may be
+    /// no more than the track's pointer at it.
+    guessed: bool,
 }
 
 impl AlbumRow<'_> {
@@ -955,6 +958,7 @@ fn albums_of(
         rank: None,
         popularity: 0,
         year: album.year,
+        guessed: false,
     });
     let total = catalog.albums.len();
     let found = catalog
@@ -970,6 +974,7 @@ fn albums_of(
             rank: Some(placed(at, total)),
             popularity: 0,
             year: album.year,
+            guessed: false,
         });
     let derived = sources(library, &catalog.tracks).filter_map(|(track, rank)| {
         Some(AlbumRow {
@@ -981,14 +986,22 @@ fn albums_of(
             rank,
             popularity: track.popularity,
             year: 0,
+            guessed: true,
         })
     });
 
     let mut scored = Vec::new();
     let mut seen: HashSet<&str> = HashSet::new();
+    let mut named: HashSet<(String, String)> = HashSet::new();
     for row in saved.chain(found).chain(derived) {
         // an album already listed stays as it was first found, however this row fits
         if !seen.is_empty() && seen.contains(row.id.as_str()) {
+            continue;
+        }
+        // and so does one of the same name by the same artists, which a track's album is
+        // whatever id it points at it by
+        let name = (row.name.to_lowercase(), row.artists.to_lowercase());
+        if row.guessed && named.contains(&name) {
             continue;
         }
         let fields = [(TITLE, row.name.as_str()), (ARTIST, row.artists.as_str())];
@@ -997,6 +1010,7 @@ fn albums_of(
             continue;
         };
         seen.insert(row.id);
+        named.insert(name);
 
         scored.push(Scored {
             score,
