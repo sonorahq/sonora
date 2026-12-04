@@ -20,6 +20,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Setting up Soloist signs it in with your Spotify account by itself, so you no longer need a Spotify app on another device to pick it.
 - A local album's page lists every other release by each of its artists under "More by …", where it used to show at most ten from the exact same artist credit.
 - Similar artists sit in their own row under an album's releases instead of behind a tab.
 - The full-size cover view lightly blurs the page behind it.

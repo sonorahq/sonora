@@ -2,11 +2,11 @@
 //! turns it on.
 //!
 //! Spotify uses the built-in player until the listener sets Soloist up. The setup walks
-//! through three steps in order: consent
-//! to downloading the program from Spotify, the listener's API key, and pairing the program with
-//! the account from one of Spotify's apps. Once all three are done the playback engine is rebuilt
-//! on Soloist. The `soloist` crate runs the pairing, and this entity keeps track of where it
-//! stands.
+//! through three steps in order: consent to downloading the program from Spotify, the
+//! listener's API key, and pairing the program with the account. Pairing signs the program in
+//! with Sonora's own sign-in, and only when that fails does it wait to be picked in one of
+//! Spotify's apps. Once all three are done the playback engine is rebuilt on Soloist. The
+//! `soloist` crate runs the pairing, and this entity keeps track of where it stands.
 
 use std::time::Duration;
 
@@ -30,7 +30,8 @@ pub enum SoloistStep {
     Fetching,
     /// Taking the API key.
     Key,
-    /// The program is on the account's device list, waiting to be picked in a Spotify app.
+    /// The program is being signed in with Sonora's own sign-in, or, when [`Soloist::manual`]
+    /// says so, waits on the account's device list to be picked in a Spotify app.
     Pairing,
 }
 
@@ -82,6 +83,9 @@ pub struct Soloist {
     blocked: Option<u16>,
     /// Waits for that port and that long.
     hint: Option<Task<()>>,
+    /// Whether pairing could not sign the program in with Sonora's own sign-in and waits for
+    /// a Spotify app to pick it.
+    manual: bool,
     /// The download the listener asked for, kept apart from `task` so closing the dialog or
     /// looking at the disk again does not lose what it brings.
     download: Option<Task<()>>,
@@ -129,6 +133,7 @@ impl Soloist {
             task: None,
             blocked: None,
             hint: None,
+            manual: false,
             download: None,
             denied: false,
             asked: false,
@@ -160,6 +165,12 @@ impl Soloist {
     /// waited long enough for that to be worth saying.
     pub fn blocked_port(&self) -> Option<u16> {
         self.blocked
+    }
+
+    /// Whether pairing waits for the device to be picked in a Spotify app, because it could not
+    /// sign the program in with Sonora's own sign-in.
+    pub fn manual(&self) -> bool {
+        self.manual
     }
 
     /// Whether the setup dialog came up by itself, for an account Spotify denies audio keys.
@@ -313,7 +324,7 @@ impl Soloist {
     }
 
     /// Takes the API key and starts pairing. The key is only stored once Spotify has taken it,
-    /// which it does when the listener picks the device.
+    /// which it does when the program signs in.
     pub fn submit(&mut self, key: String, cx: &mut Context<Self>) {
         if self.state != SoloistState::Setup(SoloistStep::Key) || key.trim().is_empty() {
             return;
@@ -326,11 +337,32 @@ impl Soloist {
             SessionState::SignedIn(profile) => Some(profile.id.clone()),
             _ => None,
         };
+        let signer = self
+            .session
+            .read(cx)
+            .client()
+            .map(|client| -> soloist::Signer {
+                Box::new(move |pairing| {
+                    Box::pin(async move { client.pairing_code(&pairing).await })
+                })
+            });
         let (listening, port) = oneshot::channel();
-        let pairing = self.io.spawn(soloist::pair(key, account, listening));
+        let (manual, waiting) = oneshot::channel();
+        let pairing = self
+            .io
+            .spawn(soloist::pair(key, account, signer, listening, manual));
         let cancel = CancelPairing(pairing.abort_handle());
         self.hint = Some(cx.spawn(async move |this, cx| {
-            let Ok(port) = port.await else {
+            let (Ok(port), Ok(())) = (port.await, waiting.await) else {
+                return;
+            };
+            let shown = this.update(cx, |this, cx| {
+                let pairing = this.state == SoloistState::Setup(SoloistStep::Pairing);
+                this.manual = pairing;
+                cx.notify();
+                pairing
+            });
+            let Ok(true) = shown else {
                 return;
             };
             cx.background_executor().timer(BLOCKED_AFTER).await;
@@ -350,6 +382,7 @@ impl Soloist {
                 this.task = None;
                 this.hint = None;
                 this.blocked = None;
+                this.manual = false;
                 match paired {
                     Ok(()) => {
                         // A pairing that replaces one already in use changes nothing `settle`
@@ -493,6 +526,7 @@ impl Soloist {
             self.task = None;
             self.hint = None;
             self.blocked = None;
+            self.manual = false;
         }
     }
 

@@ -220,6 +220,15 @@ pub struct Roster {
     pub elsewhere: Option<Elsewhere>,
 }
 
+/// What a device in pairing mode asks of the account that signs it in: its own OAuth client,
+/// and the PKCE challenge and DPoP key thumbprint the code it receives has to be bound to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pairing {
+    pub client_id: String,
+    pub challenge: String,
+    pub jkt: String,
+}
+
 /// One person in a group session.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct JamMember {

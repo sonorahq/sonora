@@ -7277,6 +7277,7 @@ version = "0.51.1"
 dependencies = [
  "anyhow",
  "async-trait",
+ "base64 0.23.1",
  "dirs 7.0.0",
  "flate2",
  "futures",
@@ -7284,6 +7285,7 @@ dependencies = [
  "log",
  "music",
  "percent-encoding",
+ "prost",
  "reqwest 0.13.5",
  "serde",
  "serde_json",
