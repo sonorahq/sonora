@@ -781,10 +781,11 @@ impl ArtworkCache {
         if !self.softening.insert(key.clone()) {
             return None;
         }
-        let softening = on_decoder(move || blurred(&image).unwrap_or(image));
+        let sharp = image.clone();
+        let softening = on_decoder(move || blurred(&image));
         let this = self.this.clone();
         cx.spawn(async move |cx| {
-            let softened = softening.await;
+            let softened = softening.await.flatten().unwrap_or(sharp);
             this.update(cx, |this, cx| this.softened(key, softened, cx))
                 .ok();
         })
@@ -793,12 +794,8 @@ impl ArtworkCache {
     }
 
     /// Stores the softened copy, or the sharp cover when the blur failed, and redraws if the
-    /// cache still expects it. A decoder thread that never answered leaves the skeleton up.
-    fn softened(&mut self, key: ArtworkKey, image: Option<Arc<RenderImage>>, cx: &mut App) {
-        let Some(image) = image else {
-            log::warn!("artwork: the decoder thread dropped a soft cover");
-            return;
-        };
+    /// cache still expects it.
+    fn softened(&mut self, key: ArtworkKey, image: Arc<RenderImage>, cx: &mut App) {
         if !self.softening.remove(&key) {
             return;
         }
