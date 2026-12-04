@@ -173,18 +173,18 @@ impl Comments {
         }
     }
 
-    /// Where the field rests above the panel's foot: as far up as the island stands from the
-    /// window's foot, so the two line up beside each other, and a gap above an island or a
+    /// Where the field rests above the panel's foot: as far in from it as from the panel's
+    /// sides, so it sits evenly in the window's corner, and as far again above an island or a
     /// translucent bar that runs under the panel.
     fn rest(window: &Window, cx: &App) -> Pixels {
-        let pad = cx.theme().metrics.pad;
-        let clear = PlayerBar::clear(cx);
+        // the sides are the list's own inset, which the field keeps to line up with it
+        let inset = window.rem_size() * 0.5;
         let under = Chrome::sidebar_bottom(cx);
         match (under > Pixels::ZERO, PlayerBar::floating(window, cx)) {
-            (false, _) => clear,
+            (false, _) => inset,
             // the bar's height counts the clear space over the pill too
-            (true, true) => under - clear + pad,
-            (true, false) => under + pad,
+            (true, true) => under - PlayerBar::clear(cx) + inset,
+            (true, false) => under + inset,
         }
     }
 
