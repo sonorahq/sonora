@@ -673,13 +673,20 @@ impl Device {
         }
     }
 
-    /// Counts one more output playing, starting the stream for the first unless it still runs.
-    /// A stream that rested is looked at again at once, since the device may have changed while
-    /// its watch looked rarely.
+    /// Counts one more output playing and starts the stream if it had paused. A paused stream
+    /// whose device is no longer the one to play on is retired instead, so its outputs reopen.
     fn wake(&self) {
+        let paused = {
+            let activity = self.activity();
+            activity.playing == 0 && activity.resting.is_none()
+        };
+        if paused && self.outdated() {
+            log::info!("output: {} changed while paused, reopening", self.info.id);
+            self.retire();
+        }
         let mut activity = self.activity();
         let rested = activity.playing == 0 && activity.resting.take().is_none();
-        if rested {
+        if rested && self.live() {
             self.stream.play();
         }
         activity.playing += 1;
@@ -795,7 +802,9 @@ impl Device {
 
     /// Marks the stream stale and tells every output on it to reopen.
     fn retire(&self) {
-        self.stale.store(true, Ordering::Release);
+        if self.stale.swap(true, Ordering::AcqRel) {
+            return;
+        }
         let listeners = self
             .listeners
             .lock()
@@ -1919,6 +1928,9 @@ fn spawn_watcher(device: Weak<Device>) {
                 #[cfg(target_os = "linux")]
                 if output_host::served_id(&device.info.id) {
                     output_host::hear_changes(|| NUDGE.wake());
+                }
+                if device.stale.load(Ordering::Acquire) {
+                    return;
                 }
                 if device.outdated() {
                     log::info!("output: {} changed, reopening", device.info.id);

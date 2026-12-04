@@ -383,6 +383,10 @@ impl Paced {
             return Err(self.disconnected());
         }
         self.output.play();
+        // a stream that paused on a device the system no longer plays on retires as it wakes
+        if self.output.failed() {
+            return Err(self.disconnected());
+        }
         Ok(())
     }
 
