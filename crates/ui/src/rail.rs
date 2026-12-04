@@ -107,11 +107,9 @@ impl RenderOnce for Rail {
         glide.sync(&scroll);
 
         // Before the rail is first laid out its width is unknown, so neither arrow is wanted
-        // yet and the next frame asks again.
+        // yet. Its layout asks for one more frame once it has a width, which a rail in a column
+        // that is collapsed or hidden never gets, so there it asks for no frames at all.
         let measured = scroll.bounds().size.width > Pixels::ZERO;
-        if !measured {
-            window.request_animation_frame();
-        }
         let hidden = -scroll.offset().x;
         let wanted = [
             measured && hidden > EDGE,
@@ -170,7 +168,20 @@ impl RenderOnce for Rail {
                 }
             });
 
-        div().relative().child(row).children(arrows)
+        div()
+            .relative()
+            .when(!measured, |this| {
+                this.on_children_prepainted(|children, window, _| {
+                    if children
+                        .first()
+                        .is_some_and(|row| row.size.width > Pixels::ZERO)
+                    {
+                        window.request_animation_frame();
+                    }
+                })
+            })
+            .child(row)
+            .children(arrows)
     }
 }
 
