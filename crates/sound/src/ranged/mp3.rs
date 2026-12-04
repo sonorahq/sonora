@@ -246,24 +246,25 @@ fn scan(spool: &Spool, length: Duration, size: u64) -> Option<Option<Layout>> {
 /// Where the ID3v2 tags at the start of the file end, or zero without one. `None` while a tag
 /// header has not all arrived.
 fn tags(spool: &Spool) -> Option<usize> {
-    let mut peek = Peek::new(spool);
-    let mut at = 0usize;
-    loop {
-        let mut header = [0u8; TAG_HEADER];
-        peek.read_at(at, &mut header).ok()?;
-        let size = &header[6..];
-        if &header[..3] != b"ID3" || size.iter().any(|byte| byte & 0x80 != 0) {
-            return Some(at);
+    Peek::with(spool, |mut peek| {
+        let mut at = 0usize;
+        loop {
+            let mut header = [0u8; TAG_HEADER];
+            peek.read_at(at, &mut header).ok()?;
+            let size = &header[6..];
+            if &header[..3] != b"ID3" || size.iter().any(|byte| byte & 0x80 != 0) {
+                return Some(at);
+            }
+            let size = size
+                .iter()
+                .fold(0usize, |size, byte| (size << 7) | usize::from(*byte));
+            let footer = match header[5] & 0x10 {
+                0 => 0,
+                _ => TAG_HEADER,
+            };
+            at += TAG_HEADER + size + footer;
         }
-        let size = size
-            .iter()
-            .fold(0usize, |size, byte| (size << 7) | usize::from(*byte));
-        let footer = match header[5] & 0x10 {
-            0 => 0,
-            _ => TAG_HEADER,
-        };
-        at += TAG_HEADER + size + footer;
-    }
+    })
 }
 
 /// What the Xing or Info tag in the first frame says: the stream's length in bytes from that

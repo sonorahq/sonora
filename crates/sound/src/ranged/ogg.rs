@@ -31,38 +31,39 @@ pub fn head(spool: &Spool) -> Option<Option<usize>> {
 /// [`head`] for an Ogg file that starts at byte `start` of the spool, behind a header of its
 /// provider's own.
 pub fn head_after(spool: &Spool, start: usize) -> Option<Option<usize>> {
-    let mut peek = Peek::new(spool);
-    let mut at = start;
-    let mut serial = None;
-    loop {
-        let mut header = [0u8; PAGE_HEADER];
-        peek.read_at(at, &mut header).ok()?;
-        if &header[..4] != b"OggS" || header[4] != 0 {
-            return Some(None);
+    Peek::with(spool, |mut peek| {
+        let mut at = start;
+        let mut serial = None;
+        loop {
+            let mut header = [0u8; PAGE_HEADER];
+            peek.read_at(at, &mut header).ok()?;
+            if &header[..4] != b"OggS" || header[4] != 0 {
+                return Some(None);
+            }
+            let granule = u64::from_le_bytes(header[6..14].try_into().ok()?);
+            let stream = u32::from_le_bytes(header[14..18].try_into().ok()?);
+            match serial {
+                None if header[5] & FIRST_PAGE == 0 => return Some(None),
+                None => serial = Some(stream),
+                Some(serial) if serial != stream => return Some(None),
+                Some(_) => {}
+            }
+            if at > start && granule != 0 && granule != NO_GRANULE {
+                return Some(Some(at));
+            }
+            let mut lacing = [0u8; 255];
+            let lacing = &mut lacing[..usize::from(header[26])];
+            peek.read_at(at + PAGE_HEADER, lacing).ok()?;
+            let body = lacing
+                .iter()
+                .map(|&length| usize::from(length))
+                .sum::<usize>();
+            at += PAGE_HEADER + lacing.len() + body;
+            if at > HEADER_CEILING {
+                return Some(None);
+            }
         }
-        let granule = u64::from_le_bytes(header[6..14].try_into().ok()?);
-        let stream = u32::from_le_bytes(header[14..18].try_into().ok()?);
-        match serial {
-            None if header[5] & FIRST_PAGE == 0 => return Some(None),
-            None => serial = Some(stream),
-            Some(serial) if serial != stream => return Some(None),
-            Some(_) => {}
-        }
-        if at > start && granule != 0 && granule != NO_GRANULE {
-            return Some(Some(at));
-        }
-        let mut lacing = [0u8; 255];
-        let lacing = &mut lacing[..usize::from(header[26])];
-        peek.read_at(at + PAGE_HEADER, lacing).ok()?;
-        let body = lacing
-            .iter()
-            .map(|&length| usize::from(length))
-            .sum::<usize>();
-        at += PAGE_HEADER + lacing.len() + body;
-        if at > HEADER_CEILING {
-            return Some(None);
-        }
-    }
+    })
 }
 
 #[cfg(test)]

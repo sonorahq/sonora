@@ -19,6 +19,7 @@
 pub mod mp3;
 pub mod ogg;
 
+use std::cell::RefCell;
 use std::io::{self, Read, Seek};
 use std::iter;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -70,6 +71,11 @@ const RESYNC_WINDOW: usize = 16 * 1024;
 /// blocks together, an Ogg page header with its lacing, and the next header after a small page.
 const PEEK_WINDOW: usize = 8 * 1024;
 
+thread_local! {
+    /// Scratch space reused by header walks on this thread.
+    static PEEK_BUFFER: RefCell<[u8; PEEK_WINDOW]> = const { RefCell::new([0; PEEK_WINDOW]) };
+}
+
 /// Finds where a file's header ends in what has arrived of it, which is what a decoder entered
 /// part way needs in front of the frames. It answers `None` while too little has arrived to say
 /// and `Some(None)` when the file is not in its format.
@@ -80,16 +86,14 @@ pub type Finder = fn(&Spool) -> Option<Option<usize>>;
 /// `None` when it sees no frame it can vouch for in what it was given.
 pub type Resync = fn(&[u8]) -> Option<usize>;
 
-/// A walk over the small headers at the start of a spool, read a window at a time. A disk
-/// spool then answers the run of 4 to 255 byte reads a header walk makes with one `pread` per
-/// window rather than one each. A [`Finder`] walks the whole header again every time more of
-/// the file arrives, so the reads add up on a header that carries cover art.
+/// Serves a header walk's small reads from one window over the spool, so a disk spool answers
+/// them with one positional read per window.
 pub(crate) struct Peek<'a> {
     spool: &'a Spool,
     /// Where `window` starts in the spool, and how much of it holds the spool's bytes.
     start: usize,
     len: usize,
-    window: [u8; PEEK_WINDOW],
+    window: &'a mut [u8; PEEK_WINDOW],
 }
 
 /// Builds the request and the body for a download that starts at a byte of the file. The byte
@@ -626,14 +630,23 @@ impl<B> Clone for Ahead<B> {
     }
 }
 
-impl<'a> Peek<'a> {
-    pub(crate) fn new(spool: &'a Spool) -> Self {
-        Self {
-            spool,
-            start: 0,
-            len: 0,
-            window: [0; PEEK_WINDOW],
-        }
+impl Peek<'_> {
+    /// Runs one header walk over `spool` in this thread's scratch window, or in a fresh one
+    /// when a walk on this thread already holds it.
+    pub(crate) fn with<T>(spool: &Spool, walk: impl FnOnce(Peek<'_>) -> T) -> T {
+        PEEK_BUFFER.with(|scratch| {
+            let (mut held, mut fresh) = (None, None);
+            let window = match scratch.try_borrow_mut() {
+                Ok(borrowed) => &mut **held.insert(borrowed),
+                Err(_) => fresh.insert([0; PEEK_WINDOW]),
+            };
+            walk(Peek {
+                spool,
+                start: 0,
+                len: 0,
+                window,
+            })
+        })
     }
 
     /// Fills `out` from position `at`, failing as [`Spool::read_at`] does when that has not all
@@ -650,6 +663,7 @@ impl<'a> Peek<'a> {
         if len < out.len() {
             return self.spool.read_at(at, out);
         }
+        self.len = 0;
         self.spool.read_at(at, &mut self.window[..len])?;
         self.start = at;
         self.len = len;
@@ -863,21 +877,22 @@ pub fn ranges(response: &reqwest::Response) -> bool {
 /// Where a FLAC file's metadata ends, once enough of it has arrived to say. `Some(None)` when
 /// the file does not start the way FLAC does.
 pub fn flac_head(spool: &Spool) -> Option<Option<usize>> {
-    let mut peek = Peek::new(spool);
-    let mut marker = [0u8; 4];
-    peek.read_at(0, &mut marker).ok()?;
-    if &marker != b"fLaC" {
-        return Some(None);
-    }
-    let mut at = 4usize;
-    loop {
-        let mut block = [0u8; 4];
-        peek.read_at(at, &mut block).ok()?;
-        at += 4 + u32::from_be_bytes([0, block[1], block[2], block[3]]) as usize;
-        if block[0] & 0x80 != 0 {
-            return (at <= spool.len()).then_some(Some(at));
+    Peek::with(spool, |mut peek| {
+        let mut marker = [0u8; 4];
+        peek.read_at(0, &mut marker).ok()?;
+        if &marker != b"fLaC" {
+            return Some(None);
         }
-    }
+        let mut at = 4usize;
+        loop {
+            let mut block = [0u8; 4];
+            peek.read_at(at, &mut block).ok()?;
+            at += 4 + u32::from_be_bytes([0, block[1], block[2], block[3]]) as usize;
+            if block[0] & 0x80 != 0 {
+                return (at <= spool.len()).then_some(Some(at));
+            }
+        }
+    })
 }
 
 /// The `Range` header for a request from byte `at`, stopping before `until` when that is set.
