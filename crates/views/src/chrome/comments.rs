@@ -12,8 +12,7 @@ use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Bounds, Context, Entity, EventEmitter, Focusable as _, FontWeight, Pixels,
-    Render, ScrollHandle, SharedString, SpringConfig, StyleRefinement, Window, div,
-    linear_color_stop, linear_gradient, point, px, svg,
+    Render, ScrollHandle, SharedString, SpringConfig, StyleRefinement, Window, div, point, px, svg,
 };
 use i18n::t;
 use music::{AccountPages, Comment, TrackId};
@@ -68,9 +67,6 @@ const ROW: &str = "comment-row";
 /// and how close it has to come to its place to count as there, in pixels.
 const FOOT: SpringConfig = ui::spring(0.22, 0.);
 const FOOT_REST: f32 = 0.5;
-/// How tall the band the list blurs through at the panel's foot stands, as a multiple of what
-/// floats there.
-const FOOT_BAND: f32 = 2.;
 
 /// The panel: its title, the field the listener writes in, the comments, and the ones playback
 /// passed popping up at its foot.
@@ -407,7 +403,6 @@ impl Render for Comments {
             CommentsState::Ready if empty => Some(t!("comments-empty")),
             CommentsState::Loading | CommentsState::Ready => None,
         };
-        let listed = vacancy.is_none() && state != CommentsState::Loading;
         let content = match (vacancy, &state) {
             (Some(vacancy), _) => vacant(vacancy.clone(), cx)
                 .id("comments-empty")
@@ -451,13 +446,12 @@ impl Render for Comments {
         };
         self.list.update(cx, |list, cx| list.set_inset(settled, cx));
         self.pops.update(cx, |pops, _| {
+            pops.zone = zone;
             pops.below = match writable {
                 true => zone,
                 false => zone + pad,
             };
         });
-        let band = (zone > Pixels::ZERO)
-            .then(|| foot_fade(zone * FOOT_BAND, zone, theme.sidebar, window, cx));
         let composer = writable.then(|| {
             let measured = self.composed.clone();
             let me = cx.entity().downgrade();
@@ -489,9 +483,8 @@ impl Render for Comments {
             .flex_1()
             .min_h_0()
             .child(content)
-            .children(band)
-            // the comments playback passes stand over the blur, under the field
-            .when(listed, |this| this.child(self.pops.clone()))
+            // the blur at the foot and the comments playback passes, under the field
+            .child(self.pops.clone())
             .children(composer);
         root.child(body)
     }
@@ -1131,6 +1124,9 @@ struct Pops {
     hovered: bool,
     /// How far above the panel's foot they stand, clear of what floats there.
     below: Pixels,
+    /// How tall the stretch at the panel's foot is that the field floats in, or a bar that runs
+    /// under the panel where nobody writes. The list blurs away under it.
+    zone: Pixels,
     /// The moment the listener played the song from by pressing a comment's, and when, while
     /// the seek is on its way there. The pops of that moment are up already.
     landing: Option<(Duration, Instant)>,
@@ -1157,6 +1153,7 @@ impl Pops {
             heights: Rc::default(),
             hovered: false,
             below: Pixels::ZERO,
+            zone: Pixels::ZERO,
             landing: None,
             _beat: beat,
         }
@@ -1328,17 +1325,15 @@ impl Pops {
 impl Render for Pops {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *cx.theme();
-        let below = self.below;
         if self.pops.is_empty() {
             // the pops went, and with them the pointer resting on them
             self.hovered = false;
-            return div().into_any_element();
         }
         let still = cx.reduce_motion();
         let now = Instant::now();
         let mut moving = false;
-        // the backdrop is as strong as the clearest comment on it
-        let mut shown: f32 = 0.;
+        // how tall the comments stand together as they grow in and give their room back
+        let mut stack = Pixels::ZERO;
         let heights = self.heights.borrow().clone();
         let me = cx.entity().downgrade();
         let slots = self
@@ -1363,13 +1358,14 @@ impl Render for Pops {
                         (eased.min(left), eased.min(ease_out_cubic(left)))
                     }
                 };
-                shown = shown.max(opacity);
+                let tall = height.map_or(Pixels::ZERO, |height| height * grown);
+                stack += tall;
                 let measured = self.heights.clone();
                 let me = me.clone();
                 div()
                     .flex_none()
                     .overflow_hidden()
-                    .h(height.map_or(Pixels::ZERO, |height| height * grown))
+                    .h(tall)
                     .on_children_prepainted(move |bounds, window, _| {
                         let Some(card) = bounds.first() else {
                             return;
@@ -1398,38 +1394,34 @@ impl Render for Pops {
             window.request_animation_frame();
         }
 
-        // the list fades out under the comments, so none of its lines show between them
-        let ground = theme.sidebar;
-        div()
-            .absolute()
-            .left_0()
-            .right_0()
-            .bottom_0()
-            .flex()
-            .flex_col()
-            .opacity(shown)
-            .child(div().h(theme.metrics.row).bg(linear_gradient(
-                180.,
-                linear_color_stop(ground.opacity(0.), 0.),
-                linear_color_stop(ground, 1.),
-            )))
-            .child(
-                div()
-                    .id("comment-pops")
-                    .flex()
-                    .flex_col()
-                    .px(theme.metrics.pad)
-                    .pb(below)
-                    .bg(ground)
-                    // the list under them takes the wheel, but no press meant for a comment
-                    .block_mouse_except_scroll()
-                    .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                        this.hovered = *hovered;
-                        cx.notify();
-                    }))
-                    .children(slots),
-            )
-            .into_any_element()
+        // The list blurs away under whatever floats at the foot: the field, or a bar that runs
+        // under the panel, and the comments standing over them, growing and shrinking with
+        // them. Above it the blur eases in over as much again as the field's stretch.
+        let floating = match stack > Pixels::ZERO {
+            true => self.below + stack,
+            false => self.zone,
+        };
+        let lead = self.zone.max(theme.metrics.row);
+        let band = (floating > Pixels::ZERO)
+            .then(|| foot_fade(floating + lead, floating, theme.sidebar, window, cx));
+        div().absolute().inset_0().children(band).child(
+            div()
+                .id("comment-pops")
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom(self.below)
+                .flex()
+                .flex_col()
+                .px(theme.metrics.pad)
+                // the list under them takes the wheel, but no press meant for a comment
+                .block_mouse_except_scroll()
+                .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                    this.hovered = *hovered;
+                    cx.notify();
+                }))
+                .children(slots),
+        )
     }
 }
 
