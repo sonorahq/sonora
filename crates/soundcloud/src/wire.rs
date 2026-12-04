@@ -320,6 +320,39 @@ pub(crate) fn album(value: &Value) -> Option<Album> {
     })
 }
 
+/// What names a track standing among an artist's releases as a single of its own, in place of
+/// a set's id.
+pub(crate) const TRACK_RELEASE: &str = "soundcloud:tracks:";
+
+/// A track the artist uploaded outside their sets, as a single among their releases.
+pub(crate) fn single(value: &Value) -> Option<Album> {
+    let track = track(value)?;
+    let id = id(&value["id"])?;
+    let user = &value["user"];
+    Some(Album {
+        id: format!("{TRACK_RELEASE}{id}"),
+        name: track.name,
+        artists: track.artists,
+        artist_refs: track.artist_refs,
+        cover: track.cover,
+        cover_large: artwork(value, LARGE).or_else(|| avatar(user, LARGE)),
+        release_type: ReleaseType::Single,
+        year: track.release_date.map_or(0, |date| date.year() as i32),
+        track_count: 1,
+        release_date: track.release_date,
+        ..Album::default()
+    })
+}
+
+/// The ids of every track a page of sets holds, the ones listed by no more than their id too.
+pub(crate) fn set_track_ids(page: &Value) -> Vec<String> {
+    rows(page)
+        .iter()
+        .flat_map(|set| rows(&set["tracks"]))
+        .filter_map(|track| id(&track["id"]))
+        .collect()
+}
+
 /// An artist the listener follows or found: on SoundCloud any user.
 pub(crate) fn saved_artist(user: &Value) -> Option<SavedArtist> {
     Some(SavedArtist {

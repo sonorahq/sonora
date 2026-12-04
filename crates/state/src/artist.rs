@@ -1,9 +1,10 @@
 use std::sync::Arc;
 
 use gpui::{Context, Entity, EventEmitter, Task};
-use music::{Album, Artist, ArtistCatalogue, Track};
+use music::{Album, Artist, ArtistCatalogue, Pages, Playlist, Track};
 use tokio::task::AbortHandle;
 
+use crate::library::Shelf;
 use crate::{Io, Library, LibraryEvent, Session, SessionEvent, join};
 
 /// Signals that a local artist no longer has a page after the library changes.
@@ -24,6 +25,14 @@ pub struct ArtistDetail {
     filling: bool,
     fill: Option<Task<()>>,
     filling_request: Option<AbortHandle>,
+    /// The playlists the artist put together, filled in behind the overview.
+    playlists: Vec<Playlist>,
+    /// The rest of the releases, where the provider hands them out a page at a time, while it
+    /// may have more of them, and whether a page is on its way. It is taken while one is read.
+    releases: Option<Pages<Album>>,
+    more: bool,
+    reading: bool,
+    releases_task: Option<Task<()>>,
 }
 
 impl EventEmitter<ArtistDetailEvent> for ArtistDetail {}
@@ -88,6 +97,118 @@ impl ArtistDetail {
             filling: false,
             fill: None,
             filling_request: None,
+            playlists: Vec::new(),
+            releases: None,
+            more: false,
+            reading: false,
+            releases_task: None,
+        }
+    }
+
+    /// The playlists the artist put together.
+    pub fn playlists(&self) -> &[Playlist] {
+        &self.playlists
+    }
+
+    /// Whether the provider may have releases the page has not read yet.
+    pub fn has_more_releases(&self) -> bool {
+        self.more
+    }
+
+    /// Reads the next page of the releases, unless one is on its way or none is left.
+    pub fn more_releases(&mut self, cx: &mut Context<Self>) {
+        if self.reading {
+            return;
+        }
+        let Some(mut pages) = self.releases.take() else {
+            return;
+        };
+        self.reading = true;
+        let id = self.id.clone();
+        let read = self.io.spawn(async move {
+            let page = pages.recv().await;
+            (pages, page)
+        });
+        self.releases_task = Some(cx.spawn(async move |this, cx| {
+            let read = read.await;
+            this.update(cx, |this, cx| {
+                if this.id != id {
+                    return;
+                }
+                this.reading = false;
+                match read {
+                    Ok((pages, Some(Ok(page)))) => {
+                        this.add_releases(page.items);
+                        this.releases = Some(pages);
+                    }
+                    Ok((_, Some(Err(error)))) => {
+                        log::warn!("artist: cannot read more releases: {error:#}");
+                        this.more = false;
+                    }
+                    Ok((_, None)) => this.more = false,
+                    Err(error) => {
+                        log::warn!("artist: the releases read stopped: {error}");
+                        this.more = false;
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
+    /// Asks the provider for the releases it hands out a page at a time, once the catalogue is
+    /// in, and reads the first of them.
+    fn open_releases(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(client) = self.session.read(cx).client_of(Shelf::of(id)) else {
+            return;
+        };
+        self.more = true;
+        self.reading = true;
+        let held = id.to_owned();
+        let asked = held.clone();
+        let read = self.io.spawn(async move {
+            let Some(mut pages) = client.artist_releases(&asked).await? else {
+                return Ok(None);
+            };
+            let first = pages.recv().await.transpose()?;
+            Ok(Some((pages, first)))
+        });
+        self.releases_task = Some(cx.spawn(async move |this, cx| {
+            let opened = join(read).await;
+            this.update(cx, |this, cx| {
+                if this.id.as_deref() != Some(held.as_str()) {
+                    return;
+                }
+                this.reading = false;
+                match opened {
+                    Ok(Some((pages, Some(first)))) => {
+                        this.add_releases(first.items);
+                        this.releases = Some(pages);
+                    }
+                    Ok(_) => this.more = false,
+                    Err(error) => {
+                        log::warn!("artist: cannot read the releases: {error:#}");
+                        this.more = false;
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    /// Puts a page of releases after the ones the page shows, leaving out any it shows already.
+    fn add_releases(&mut self, releases: Vec<Album>) {
+        let Some(artist) = self.artist.as_mut() else {
+            return;
+        };
+        let artist = Arc::make_mut(artist);
+        for release in releases {
+            if artist.albums.iter().all(|held| held.id != release.id) {
+                artist.albums.push(release);
+            }
         }
     }
 
@@ -242,6 +363,7 @@ impl ArtistDetail {
         };
         if let Some(catalogue) = catalog.peek_artist_catalogue(id) {
             self.absorb(&catalogue);
+            self.open_releases(id, cx);
             return;
         }
 
@@ -281,6 +403,9 @@ impl ArtistDetail {
                     Ok(catalogue) => this.absorb(&catalogue),
                     Err(error) => log::warn!("artist: cannot fill the page: {error:#}"),
                 }
+                // the releases read a page at a time follow the catalogue, which would
+                // otherwise put its own list over them
+                this.open_releases(&id, cx);
                 cx.notify();
             })
             .ok();
@@ -306,6 +431,9 @@ impl ArtistDetail {
         if !catalogue.appears_on.is_empty() {
             self.appears_on = catalogue.appears_on.clone();
         }
+        if !catalogue.playlists.is_empty() {
+            self.playlists = catalogue.playlists.clone();
+        }
     }
 
     fn clear(&mut self) {
@@ -320,6 +448,11 @@ impl ArtistDetail {
         self.id = None;
         self.artist = None;
         self.appears_on.clear();
+        self.playlists.clear();
+        self.releases = None;
+        self.more = false;
+        self.reading = false;
+        self.releases_task = None;
         self.loading = false;
         self.filling = false;
         self.error = None;

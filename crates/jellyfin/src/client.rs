@@ -836,9 +836,8 @@ impl MusicApi for JellyfinClient {
             .filter(|album| !mine.contains(&album.id))
             .collect();
         Ok(ArtistCatalogue {
-            albums: Vec::new(),
-            top_tracks: Vec::new(),
             appears_on,
+            ..ArtistCatalogue::default()
         })
     }
 

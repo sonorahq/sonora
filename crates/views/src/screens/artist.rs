@@ -781,7 +781,8 @@ impl ArtistView {
         let detail = self.detail.read(cx);
         let albums = detail.albums();
         // A discography still on its way reads as loading only while nothing of it is up.
-        let loading = detail.is_loading() || (albums.is_empty() && detail.is_filling());
+        let waiting = detail.is_filling() || detail.has_more_releases();
+        let loading = detail.is_loading() || (albums.is_empty() && waiting);
         if albums.is_empty() && !loading {
             return None;
         }
@@ -825,6 +826,9 @@ impl ArtistView {
                 let card = grid.card;
                 let opened = cx.entity().downgrade();
                 let lead = self.release_lead.clone();
+                // the grid reads on as its last rows come into sight, while it shows them all or
+                // has too few yet to fill the rows it shows folded
+                let reads_on = self.releases_expanded || total < columns * RELEASE_ROWS;
 
                 Deck::new("artist-releases-deck")
                     .rows(std::iter::repeat_n(height, rows))
@@ -840,6 +844,12 @@ impl ArtistView {
                         // rebuilt on every frame a scroll asks for, so cloning a release,
                         // its credits and all of its strings to get here would be the whole
                         // cost of scrolling a long discography.
+                        let detail = view.read(cx).detail.clone();
+                        if reads_on && row + 2 >= rows && detail.read(cx).has_more_releases() {
+                            cx.defer(move |cx| {
+                                detail.update(cx, |detail, cx| detail.more_releases(cx))
+                            });
+                        }
                         let held = view.read(cx);
                         let listed = held.detail.read(cx).albums();
                         let cards = (start..end).filter_map(|seat| {
@@ -923,7 +933,8 @@ impl ArtistView {
             .iter()
             .filter(|album| self.release_filter.matches(album.release_type))
             .count();
-        if count <= columns * RELEASE_ROWS {
+        let more = self.detail.read(cx).has_more_releases();
+        if count <= columns * RELEASE_ROWS && !more {
             return None;
         }
         let expanded = self.releases_expanded;
@@ -958,50 +969,88 @@ impl ArtistView {
         let detail = self.detail.read(cx);
         let filling = detail.is_filling();
         let appears = detail.appears_on().len();
-
-        vec![match appears {
-            0 if filling => Some(Rail::pending(
-                t!("artist-appears-on"),
-                card,
-                columns,
+        let playlists = detail.playlists().len();
+        // the playlists the artist put together, where the provider keeps them apart
+        let lists = (playlists > 0).then(|| {
+            let opened = self.me.clone();
+            self.rails[1].render(
+                RailSpec {
+                    tag: "artist-playlists",
+                    place: 1,
+                    title: t!("artist-playlists"),
+                    count: playlists,
+                    tile: card,
+                    columns,
+                },
                 window,
                 cx,
-            )),
-            0 => None,
-            _ => {
-                let opened = self.me.clone();
-                Some(self.rails[0].render(
-                    RailSpec {
-                        tag: "artist-appears",
-                        place: 0,
-                        title: t!("artist-appears-on"),
-                        count: appears,
-                        tile: card,
-                        columns,
-                    },
+                notify,
+                move |index, _, cx| {
+                    let Some(view) = opened.upgrade() else {
+                        return div().into_any_element();
+                    };
+                    let held = view.read(cx);
+                    let detail = held.detail.read(cx);
+                    let Some(playlist) = detail.playlists().get(index) else {
+                        return div().into_any_element();
+                    };
+                    let id = SharedString::from(format!("artist-playlist-{}", playlist.id));
+                    cards::playlist_card(id, playlist, &held.playback, cx)
+                        .tile(card)
+                        .flat()
+                        .aria_position_in_set(index + 1)
+                        .aria_size_of_set(playlists)
+                        .into_any_element()
+                },
+            )
+        });
+
+        vec![
+            lists,
+            match appears {
+                0 if filling => Some(Rail::pending(
+                    t!("artist-appears-on"),
+                    card,
+                    columns,
                     window,
                     cx,
-                    notify,
-                    move |index, _, cx| {
-                        let Some(view) = opened.upgrade() else {
-                            return div().into_any_element();
-                        };
-                        let held = view.read(cx);
-                        let detail = held.detail.read(cx);
-                        let Some(album) = detail.appears_on().get(index) else {
-                            return div().into_any_element();
-                        };
-                        let id = SharedString::from(format!("artist-appears-{}", album.id));
-                        cards::album_card(id, album, &held.playback, cx)
-                            .tile(card)
-                            .flat()
-                            .aria_position_in_set(index + 1)
-                            .aria_size_of_set(appears)
-                            .into_any_element()
-                    },
-                ))
-            }
-        }]
+                )),
+                0 => None,
+                _ => {
+                    let opened = self.me.clone();
+                    Some(self.rails[0].render(
+                        RailSpec {
+                            tag: "artist-appears",
+                            place: 0,
+                            title: t!("artist-appears-on"),
+                            count: appears,
+                            tile: card,
+                            columns,
+                        },
+                        window,
+                        cx,
+                        notify,
+                        move |index, _, cx| {
+                            let Some(view) = opened.upgrade() else {
+                                return div().into_any_element();
+                            };
+                            let held = view.read(cx);
+                            let detail = held.detail.read(cx);
+                            let Some(album) = detail.appears_on().get(index) else {
+                                return div().into_any_element();
+                            };
+                            let id = SharedString::from(format!("artist-appears-{}", album.id));
+                            cards::album_card(id, album, &held.playback, cx)
+                                .tile(card)
+                                .flat()
+                                .aria_position_in_set(index + 1)
+                                .aria_size_of_set(appears)
+                                .into_any_element()
+                        },
+                    ))
+                }
+            },
+        ]
         .into_iter()
         .flatten()
         .map(|rail| div().pt_6().child(rail).into_any_element())
@@ -1397,7 +1446,8 @@ impl Render for ArtistView {
         let favorites = self.favorites_link(cx);
         let grid = self.releases(window, cx);
         let about = self.about(cx);
-        while self.rails.is_empty() {
+        // one rail for what the artist guests on and one for their playlists
+        while self.rails.len() < 2 {
             self.rails.push(Rail::new(cx.entity_id()));
         }
         for rail in &self.rails {

@@ -17,13 +17,14 @@ use music::cover::{self, CoverLimits};
 use music::{
     Album, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Comment, Contributor, CoverSize,
     Engagement, Feed, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, MediaKind, MusicApi,
-    Pages, Playlist, PlaylistDetail, RadioSeed, SavedArtist, Track, TrackId, UserProfile, order,
+    Page, Pages, Playlist, PlaylistDetail, RadioSeed, SavedArtist, Track, TrackId, UserProfile,
+    order,
 };
 use reqwest::Method;
 use serde_json::{Value, json};
 
 use crate::auth;
-use crate::client::SoundCloudClient;
+use crate::client::{PAGES, SoundCloudClient, next_href};
 use crate::wire::{self, SYSTEM};
 
 /// How many ids one `tracks?ids=` batch takes, the most api-v2 answers at once.
@@ -40,6 +41,8 @@ const RADIO: &str = "50";
 
 /// How many plays of the history are read.
 const HISTORY: &str = "200";
+/// How many of an artist's uploads one page of their singles reads.
+const SINGLES: &str = "50";
 /// How many of the listener's reposts one page of their ids lists, as the web player asks.
 const REPOST_IDS: &str = "200";
 
@@ -127,7 +130,11 @@ impl MusicApi for SoundCloudClient {
         let item = match kind {
             MediaKind::Track => self.get(&format!("tracks/{}", numeric(id)?), &[]).await,
             MediaKind::Artist => self.get(&format!("users/{}", numeric(id)?), &[]).await,
-            MediaKind::Album | MediaKind::Playlist => self.raw_playlist(id).await,
+            MediaKind::Album => match id.strip_prefix(wire::TRACK_RELEASE) {
+                Some(track) => self.get(&format!("tracks/{}", numeric(track)?), &[]).await,
+                None => self.raw_playlist(id).await,
+            },
+            MediaKind::Playlist => self.raw_playlist(id).await,
         }
         .context("cannot load what to share")?;
         wire::text(&item, "permalink_url")
@@ -252,14 +259,30 @@ impl MusicApi for SoundCloudClient {
 
     async fn artist_catalogue(&self, artist_id: &str, _known: &[Track]) -> Result<ArtistCatalogue> {
         let id = numeric(artist_id)?;
-        let albums = self
-            .all(&format!("users/{id}/albums"), &[], albums)
-            .await
-            .context("cannot load the artist's releases")?;
+        let me = self.user();
+        let (sets, lists) = (
+            format!("users/{id}/albums"),
+            format!("users/{id}/playlists_without_albums"),
+        );
+        let (albums, playlists) = futures::try_join!(
+            self.all(&sets, &[], albums),
+            self.all(&lists, &[], |page| {
+                wire::rows(page)
+                    .iter()
+                    .filter_map(|set| wire::playlist(set, me))
+                    .collect()
+            }),
+        )
+        .context("cannot load the artist's releases")?;
         Ok(ArtistCatalogue {
             albums,
+            playlists,
             ..ArtistCatalogue::default()
         })
+    }
+
+    async fn artist_releases(&self, artist_id: &str) -> Result<Option<Pages<Album>>> {
+        Ok(Some(self.singles(numeric(artist_id)?.to_owned())))
     }
 
     /// The artist's popular tracks, then every other track they uploaded, newest first.
@@ -541,6 +564,10 @@ impl MusicApi for SoundCloudClient {
     }
 
     async fn set_album_saved(&self, album_id: &str, saved: bool) -> Result<()> {
+        // a single uploaded outside any set is the track itself
+        if let Some(track) = album_id.strip_prefix(wire::TRACK_RELEASE) {
+            return self.set_track_saved(track, saved).await;
+        }
         self.like("playlist_likes", numeric(album_id)?, saved)
             .await
             .context("cannot change the album's like")
@@ -579,6 +606,9 @@ impl MusicApi for SoundCloudClient {
     }
 
     async fn album(&self, album_id: &str) -> Result<AlbumDetail> {
+        if let Some(track) = album_id.strip_prefix(wire::TRACK_RELEASE) {
+            return self.single(track).await;
+        }
         let id = numeric(album_id)?;
         let release = self.raw_playlist(id).await?;
         let mut album = wire::album(&release).context("soundcloud answered without the album")?;
@@ -846,6 +876,69 @@ impl MusicApi for SoundCloudClient {
 }
 
 impl SoundCloudClient {
+    /// The tracks the artist `id` uploaded on their own, newest first, as singles a page at a
+    /// time. A track one of their sets holds is released there already and stays out, and a page
+    /// with nothing left in it reads on, so every page that comes carries something.
+    fn singles(&self, id: String) -> Pages<Album> {
+        let (sink, pages) = tokio::sync::mpsc::channel(1);
+        let client = self.clone();
+        tokio::spawn(async move {
+            let sets = format!("users/{id}/albums");
+            let held: HashSet<String> = match client.all(&sets, &[], wire::set_track_ids).await {
+                Ok(ids) => ids.into_iter().collect(),
+                Err(error) => {
+                    sink.send(Err(error)).await.ok();
+                    return;
+                }
+            };
+            let path = format!("users/{id}/tracks");
+            let query = [("limit", SINGLES), ("linked_partitioning", "1")];
+            let mut answer = client.get(&path, &query).await;
+            for _ in 0..PAGES {
+                let page = match answer {
+                    Ok(page) => page,
+                    Err(error) => {
+                        sink.send(Err(error)).await.ok();
+                        return;
+                    }
+                };
+                let next = next_href(&page);
+                let items: Vec<Album> = wire::rows(&page)
+                    .iter()
+                    .filter(|row| wire::id(&row["id"]).is_none_or(|id| !held.contains(&id)))
+                    .filter_map(wire::single)
+                    .collect();
+                let sent = match items.is_empty() {
+                    true => Ok(()),
+                    false => sink.send(Ok(Page { total: None, items })).await,
+                };
+                let Some(next) = next.filter(|_| sent.is_ok()) else {
+                    return;
+                };
+                answer = client.get(&next, &[]).await;
+            }
+        });
+        pages
+    }
+
+    /// A track uploaded outside any set, as a release of its own with the track as its one song.
+    async fn single(&self, id: &str) -> Result<AlbumDetail> {
+        let value = self
+            .get(&format!("tracks/{}", numeric(id)?), &[])
+            .await
+            .context("cannot load the single")?;
+        let album = wire::single(&value).context("soundcloud answered without the track")?;
+        let mut track = wire::track(&value).context("soundcloud answered without the track")?;
+        track.album = album.name.clone();
+        track.album_id = Some(album.id.clone());
+        track.album_artist = album.artists.clone();
+        track.track_number = 1;
+        Ok(AlbumDetail {
+            album,
+            tracks: vec![track],
+        })
+    }
+
     /// Tracks by id, the ones this session already read from memory and the rest `BATCH` to a
     /// request and `FAN` requests at once. An id SoundCloud no longer serves is left out.
     async fn batch(&self, ids: &[String]) -> Result<HashMap<String, Track>> {
