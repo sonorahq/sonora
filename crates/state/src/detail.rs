@@ -690,9 +690,7 @@ impl Detail {
     fn preview_playlist(&mut self, batch: PlaylistPreview, cx: &mut Context<Self>) {
         if self.tracks.is_empty() {
             let mut playlist = batch.playlist;
-            if playlist.cover.is_none() {
-                playlist.cover = self.known_mosaic(&playlist, cx);
-            }
+            playlist.cover = self.playlist_cover(&playlist, cx);
             self.header = Some(playlist_header(&playlist));
             self.playlist = Some(playlist);
         }
@@ -700,12 +698,16 @@ impl Detail {
         cx.notify();
     }
 
-    fn known_mosaic(&self, playlist: &Playlist, cx: &Context<Self>) -> Option<String> {
-        self.library
-            .read(cx)
-            .playlist(&playlist.id)
-            .and_then(|known| known.cover.clone())
-            .or_else(|| mosaic::cached(&playlist.id, playlist.track_count))
+    /// Reuses a library cover or disk mosaic when the provider's playlist has no usable cover.
+    fn playlist_cover(&self, playlist: &Playlist, cx: &Context<Self>) -> Option<String> {
+        let cache = mosaic::cache();
+        playlist
+            .cover
+            .as_ref()
+            .or_else(|| self.library.read(cx).playlist(&playlist.id)?.cover.as_ref())
+            .filter(|cover| cache.available(cover))
+            .cloned()
+            .or_else(|| cache.cached(&playlist.id, playlist.track_count))
     }
 
     fn paint_mosaic(&mut self, playlist: &Playlist, tracks: &[Track], cx: &mut Context<Self>) {
@@ -773,9 +775,7 @@ impl Detail {
             }
             Loaded::Playlist(detail) => {
                 let mut playlist = detail.playlist.clone();
-                if playlist.cover.is_none() {
-                    playlist.cover = self.known_mosaic(&playlist, cx);
-                }
+                playlist.cover = self.playlist_cover(&playlist, cx);
                 if playlist.cover.is_none() {
                     self.paint_mosaic(&playlist, &detail.tracks, cx);
                 }

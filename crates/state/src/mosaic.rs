@@ -2,7 +2,8 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::time::SystemTime;
 
 use anyhow::{Context as _, Result, bail};
 use futures::AsyncReadExt as _;
@@ -18,26 +19,13 @@ const TILE: u32 = 256;
 const SIDE: u32 = TILE * 2;
 const COLUMNS: u32 = 2;
 
-/// Lets one mosaic decode or compose at a time. A library of playlists without art asks for
-/// all of them at once, and each decode briefly holds a full-size cover. Fetches wait outside
-/// it, so one stalled download does not hold up every other playlist.
+/// Limits concurrent full-size decodes to one. Cover downloads wait outside this limit.
 static BUILDS: Semaphore = Semaphore::const_new(1);
 
-/// The names of the mosaics in the cache folder, listed once and kept up to date as mosaics are
-/// written and dropped, so a list asking for every playlist's mosaic on each change touches no
-/// disk on the main thread after the first time.
-static ON_DISK: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| {
-    let names = fs::read_dir(folder())
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|entry| entry.file_name().into_string().ok())
-        .collect();
-    Mutex::new(names)
-});
+/// The last listing and the directory modification time that identifies it.
+static ON_DISK: LazyLock<Mutex<Listing>> = LazyLock::new(|| Mutex::new(Listing::default()));
 
-/// Lets one mosaic be written at a time, so a build a newer one replaced cannot list its file in
-/// [`ON_DISK`] after the newer build deleted it.
+/// Serializes mosaic writes and the removal of superseded files.
 static WRITES: Mutex<()> = Mutex::new(());
 
 /// In-flight mosaic work keyed by the playlist it serves.
@@ -45,6 +33,59 @@ pub(crate) type Tasks = HashMap<String, Rc<Task<()>>>;
 
 type Store<E> = fn(&mut E) -> &mut Tasks;
 type Paint<E> = fn(&mut E, String, u32, Vec<String>, &mut Context<E>);
+
+/// Directory timestamp and names from the last successful listing.
+#[derive(Default)]
+struct Listing {
+    modified: Option<SystemTime>,
+    cache: Arc<Cache>,
+}
+
+/// One listing of the mosaic directory, shared across every lookup in a playlist batch.
+#[derive(Default)]
+pub(crate) struct Cache {
+    names: HashSet<String>,
+}
+
+impl Cache {
+    pub(crate) fn cached(&self, id: &str, stamp: u32) -> Option<String> {
+        let name = name(id, stamp);
+        self.names
+            .contains(&name)
+            .then(|| located(&folder().join(name)))
+    }
+
+    /// External covers are usable as supplied. Mosaic covers must still be in the listing.
+    pub(crate) fn available(&self, cover: &str) -> bool {
+        let mosaic = cover
+            .strip_prefix("file://")
+            .map(Path::new)
+            .and_then(|path| path.strip_prefix(folder()).ok());
+        mosaic.is_none_or(|name| name.to_str().is_some_and(|name| self.names.contains(name)))
+    }
+}
+
+/// Checks the directory once for a batch and refreshes the listing when its entries change.
+pub(crate) fn cache() -> Arc<Cache> {
+    let mut cached = ON_DISK.lock().unwrap_or_else(PoisonError::into_inner);
+    let folder = folder();
+    let modified = fs::metadata(folder).and_then(|info| info.modified()).ok();
+    if modified != cached.modified {
+        *cached = match modified.and_then(|_| fs::read_dir(folder).ok()) {
+            Some(entries) => Listing {
+                modified,
+                cache: Arc::new(Cache {
+                    names: entries
+                        .flatten()
+                        .filter_map(|entry| entry.file_name().into_string().ok())
+                        .collect(),
+                }),
+            },
+            None => Listing::default(),
+        };
+    }
+    cached.cache.clone()
+}
 
 /// Fetches covers once for a group. A superseded row is skipped even if other rows in its
 /// batch are still waiting for the result.
@@ -144,11 +185,14 @@ pub(crate) fn paint<E: 'static>(
     })
 }
 
-fn folder() -> PathBuf {
-    dirs::cache_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("sonora")
-        .join("mosaics")
+fn folder() -> &'static Path {
+    static PATH: LazyLock<PathBuf> = LazyLock::new(|| {
+        dirs::cache_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("sonora")
+            .join("mosaics")
+    });
+    PATH.as_path()
 }
 
 fn path(id: &str, stamp: u32) -> PathBuf {
@@ -157,11 +201,6 @@ fn path(id: &str, stamp: u32) -> PathBuf {
 
 fn name(id: &str, stamp: u32) -> String {
     format!("{}-{stamp}.png", sanitised(id))
-}
-
-/// The mosaics known to be on disk, which only this module writes or drops.
-fn on_disk() -> MutexGuard<'static, HashSet<String>> {
-    ON_DISK.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn sanitised(id: &str) -> String {
@@ -175,13 +214,6 @@ fn sanitised(id: &str) -> String {
 
 fn located(path: &Path) -> String {
     format!("file://{}", path.display())
-}
-
-pub(crate) fn cached(id: &str, stamp: u32) -> Option<String> {
-    let name = name(id, stamp);
-    on_disk()
-        .contains(&name)
-        .then(|| located(&folder().join(name)))
 }
 
 pub(crate) async fn build(
@@ -207,13 +239,15 @@ pub(crate) async fn build(
         let _writing = WRITES.lock().unwrap_or_else(PoisonError::into_inner);
         let parent = path.parent().context("cannot place the mosaic")?;
         fs::create_dir_all(parent).context("cannot create the mosaic cache")?;
+        // A listing taken during the write must never see a half-written mosaic.
+        let partial = path.with_extension("png.part");
         canvas
-            .save_with_format(&path, ImageFormat::Png)
+            .save_with_format(&partial, ImageFormat::Png)
             .context("cannot write the mosaic")?;
-        if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
-            on_disk().insert(name.to_owned());
-        }
+        fs::rename(&partial, &path).context("cannot write the mosaic")?;
         forget_older(&path);
+        // A write in the same timestamp tick as the last listing leaves the folder time unchanged.
+        *ON_DISK.lock().unwrap_or_else(PoisonError::into_inner) = Listing::default();
 
         Ok(located(&path))
     })
@@ -284,12 +318,8 @@ fn forget_older(kept: &Path) {
         return;
     };
     for path in entries.flatten().map(|entry| entry.path()) {
-        if path != kept
-            && playlist(&path).as_deref() == Some(id.as_str())
-            && fs::remove_file(&path).is_ok()
-            && let Some(name) = path.file_name().and_then(|name| name.to_str())
-        {
-            on_disk().remove(name);
+        if path != kept && playlist(&path).as_deref() == Some(id.as_str()) {
+            let _ = fs::remove_file(&path);
         }
     }
 }
