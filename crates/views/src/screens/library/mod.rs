@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use crate::chrome::tools::{self, Sliders};
-use crate::chrome::{Chrome, Searchable, Toolbar, Tooled};
+use crate::chrome::{Chrome, Searchable, Tool, Toolbar, Tooled};
 use crate::shared::menus::{ItemMenu, liked_menu, new_playlist_menu};
 use crate::shared::playlist_editor::{Edit, PlaylistEditor};
 
@@ -229,6 +229,9 @@ pub struct LibraryView {
     duration: Cell<Option<(u64, Duration)>>,
     section: Section,
     views: [Mode; 4],
+    /// The mode the view toggle last offered to leave. A section without a grid keeps it, so
+    /// the toggle folds away with the icon it showed rather than swapping it on the way out.
+    toggled: Cell<Mode>,
     width: Pixels,
     card_columns: usize,
     card_tile: Pixels,
@@ -453,6 +456,7 @@ impl LibraryView {
             duration: Cell::new(None),
             section: Section::Songs,
             views,
+            toggled: Cell::new(Mode::Grid),
             width,
             card_columns: 0,
             card_tile: Pixels::ZERO,
@@ -1002,7 +1006,7 @@ impl LibraryView {
         Scroller::new("library-cards", &self.card_scrollbar)
             .bottom_inset(crate::chrome::Chrome::track_bottom(cx))
             .top_inset(crate::chrome::Chrome::sheet_corners(cx).top_right)
-            .px(crate::chrome::Chrome::margin(window, cx))
+            .map(|page| crate::chrome::Chrome::sides(Pixels::ZERO, window, cx).pad(page))
             .py(inset)
             .child(
                 div()
@@ -1094,7 +1098,7 @@ impl LibraryView {
         Scroller::new("library-cards", &self.card_scrollbar)
             .bottom_inset(crate::chrome::Chrome::track_bottom(cx))
             .top_inset(crate::chrome::Chrome::sheet_corners(cx).top_right)
-            .px(crate::chrome::Chrome::margin(window, cx))
+            .map(|page| crate::chrome::Chrome::sides(Pixels::ZERO, window, cx).pad(page))
             .pt(lead)
             .pb(inset)
             .child(
@@ -1357,14 +1361,14 @@ impl Render for LibraryView {
         let section = self.section;
         let note = self.note(cx);
         let content = match (self.section, mode) {
-            _ if self.unconfigured(cx) => local::unconfigured("configure-local-folder")
-                .size_full()
-                .into_any_element(),
+            _ if self.unconfigured(cx) => {
+                local::unconfigured("configure-local-folder", cx).into_any_element()
+            }
             (section, Mode::List) if section.listing() => {
                 Scroller::new("library-page", &self.scrollbar)
                     .bottom_inset(crate::chrome::Chrome::track_bottom(cx))
                     .top_inset(page::below_head(window, cx))
-                    .px(crate::chrome::Chrome::margin(window, cx))
+                    .map(|page| crate::chrome::Chrome::sides(Pixels::ZERO, window, cx).pad(page))
                     .pt(inset)
                     .pb(inset)
                     .child(div().px(inset).child(self.header(cx)))
@@ -1375,7 +1379,7 @@ impl Render for LibraryView {
             (_, Mode::List) => Scroller::new("library-page", &self.scrollbar)
                 .bottom_inset(crate::chrome::Chrome::track_bottom(cx))
                 .top_inset(page::below_head(window, cx))
-                .px(crate::chrome::Chrome::margin(window, cx))
+                .map(|page| crate::chrome::Chrome::sides(Pixels::ZERO, window, cx).pad(page))
                 .when(framed, |this| this.pt(inset))
                 .pb(inset)
                 .child(self.listed(framed, cx))
@@ -1383,7 +1387,9 @@ impl Render for LibraryView {
                 .into_any_element(),
             (_, Mode::Grid) if note.is_none() && self.waiting(cx) => self.pending_cards(window, cx),
             (_, Mode::Grid) => match note {
-                Some(note) => note.size_full().into_any_element(),
+                Some(note) => crate::chrome::Chrome::sides(Pixels::ZERO, window, cx)
+                    .pad(note.size_full())
+                    .into_any_element(),
                 None => self.cards(window, cx),
             },
         };
@@ -1460,13 +1466,14 @@ impl Tooled for LibraryView {
         self.toolbar.clone()
     }
 
-    fn tools(&self, cx: &App) -> Vec<AnyElement> {
+    fn tools(&self, cx: &App) -> Vec<Tool> {
         let filtered = self.me.clone();
         let sorted = self.me.clone();
         let viewed = self.me.clone();
 
         let created = self.me.clone();
-        let create = (self.section == Section::Playlists).then(|| {
+        let create = Tool::new(
+            "new-playlist",
             Button::new("new-playlist")
                 .icon("icons/plus.svg")
                 .tooltip("menu-new-playlist")
@@ -1476,42 +1483,44 @@ impl Tooled for LibraryView {
                     created
                         .update(cx, |view, cx| view.create_playlist(window, cx))
                         .ok();
-                })
-                .into_any_element()
-        });
+                }),
+        )
+        .shown(self.section == Section::Playlists);
 
-        let mut tools = Vec::new();
-        tools.extend(create);
         let switchable = !self.section.listing();
-        tools.extend(switchable.then(|| {
-            tools::views(&self.popovers, self.mode(), move |mode, cx| {
-                viewed.update(cx, |view, cx| view.set_mode(mode, cx)).ok();
-            })
-        }));
+        if switchable {
+            self.toggled.set(self.mode());
+        }
+        let views = tools::views(&self.popovers, self.toggled.get(), move |mode, cx| {
+            viewed.update(cx, |view, cx| view.set_mode(mode, cx)).ok();
+        })
+        .shown(switchable);
+
         // A section keeps its funnel while anything is narrowed, even once the axes have gone
         // with the rows, or an empty result would lock the filter that emptied it in place.
         let table = self.table(self.section);
         let filters = table.filters(cx);
-        if !filters.is_empty() || table.narrowed(cx) {
-            tools.push(tools::filters(
-                &self.popovers,
-                &self.sliders[self.section.slot()],
-                filters,
-                move |change, cx| {
-                    filtered.update(cx, |view, cx| view.filter(change, cx)).ok();
-                },
-                cx,
-            ));
-        }
-        tools.push(tools::sorts(
+        let narrowable = !filters.is_empty() || table.narrowed(cx);
+        let filters = tools::filters(
+            &self.popovers,
+            &self.sliders[self.section.slot()],
+            filters,
+            move |change, cx| {
+                filtered.update(cx, |view, cx| view.filter(change, cx)).ok();
+            },
+            cx,
+        )
+        .shown(narrowable);
+
+        let sorts = tools::sorts(
             &self.popovers,
             self.sorts(cx),
             move |key, cx| {
                 sorted.update(cx, |view, cx| view.set_sort(key, cx)).ok();
             },
             cx,
-        ));
-        tools
+        );
+        vec![create, views, filters, sorts]
     }
 }
 

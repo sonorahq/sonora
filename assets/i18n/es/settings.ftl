@@ -413,7 +413,7 @@ settings-lyrics-for-local-files-detail = Usa metadatos de archivos locales para 
 settings-artwork-for-local-files = Portadas para archivos locales
 settings-artwork-for-local-files-detail = Usa los metadatos de los archivos locales para buscar una portada en Deezer para tu estado de Discord
 settings-discord-upload-covers = Subir las portadas
-settings-discord-upload-covers-detail = Sube la portada de tu servidor o de tus archivos locales a uguu.se durante 3 horas para que tu estado muestre esa imagen exacta, en lugar de una encontrada en internet
+settings-discord-upload-covers-detail = Sube la portada de tu servidor o de tus archivos locales a covers.sonorahq.org durante 3 horas para que tu estado muestre esa imagen exacta, en lugar de una encontrada en internet
 settings-karaoke-lyrics = Karaoke
 settings-karaoke-lyrics-detail = Resalta la letra palabra por palabra cuando hay sincronización disponible
 settings-blur-lyrics = Desenfocar las líneas inactivas
@@ -529,7 +529,7 @@ settings-team-others = { $count ->
     [one] y { $count } colaborador más
    *[other] y { $count } colaboradores más
 }
-settings-notice = Copyright © 2026 Sonora Contributors. Sonora se distribuye sin ninguna garantía. Es software libre y puedes redistribuirlo según los términos de la Licencia Pública General de GNU, versión 3 o posterior. Sonora es un cliente no oficial y no está afiliado a Spotify AB.
+settings-notice = Copyright © 2026 Sonora Contributors. Sonora se distribuye sin ninguna garantía. Es software libre y puedes redistribuirlo según los términos de la Licencia Pública General de GNU, versión 3 o posterior. Sonora es un cliente no oficial.
 
 # themes
 theme-system = Sistema

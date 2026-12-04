@@ -139,6 +139,33 @@ pub enum Report {
     Stopped,
 }
 
+/// Why a stretch of playback began or ended, as `MusicApi::streamed` reports it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cause {
+    /// The listener started it, or stopped it before the track ran out.
+    Listener,
+    /// The track before it played to its end, or this one did.
+    Finished,
+    /// The listener moved on to another track.
+    Skipped,
+}
+
+/// One track playing from the moment it started until playback left it. A pause or a seek in the
+/// middle stays inside the same stream.
+#[derive(Clone, Debug)]
+pub struct Stream {
+    pub track_id: String,
+    /// The collection the track was queued from, when the device network has a name for it.
+    pub context: Option<connect::Collection>,
+    pub started: SystemTime,
+    pub ended: SystemTime,
+    /// How long it actually played. Pauses and the distance a seek jumped are not counted.
+    pub played: Duration,
+    pub began: Cause,
+    pub stopped: Cause,
+    pub shuffle: bool,
+}
+
 #[async_trait]
 pub trait MusicApi: Send + Sync {
     /// Diagnostics and reconciled moves from the last local scan, empty for streaming sources.
@@ -303,6 +330,13 @@ pub trait MusicApi: Send + Sync {
     /// own side. `playlist_id` names the playlist it came from, when there is one. A provider
     /// that keeps no history keeps the default and makes no request.
     async fn report_play(&self, _track_id: &str, _playlist_id: Option<&str>) -> Result<()> {
+        Ok(())
+    }
+
+    /// Hands over one finished stretch of playback, for a provider that counts plays from what
+    /// its own players say they streamed. It is sent once for every track the engine leaves,
+    /// however short. A provider that counts plays some other way keeps the default.
+    async fn streamed(&self, _stream: Stream) -> Result<()> {
         Ok(())
     }
 
@@ -936,6 +970,10 @@ pub enum PlaybackEvent {
     Throttled {
         id: Option<TrackId>,
     },
+    /// Another app of the service asked this engine for `command`, which the app carries out
+    /// as it does a command that reaches it over Connect. A start names the track the engine
+    /// already plays, which it keeps playing once the queue loads it.
+    Commanded(connect::Command),
     Refused,
     Gated,
     /// The provider refuses the network the app connects from, so no track will load until the
@@ -998,6 +1036,15 @@ pub trait Player: Send + Sync {
     /// the queue follows that collection's own order. An engine whose service shows its queue
     /// to the account's other devices plays the track there so they see what comes next.
     fn within(&self, _collection: Option<&connect::Collection>) {}
+
+    /// Names the provider's songs the queue plays after the current track, in its own order, for
+    /// an engine whose service shows them to the account's other apps. It comes ahead of every
+    /// load and again whenever the queue changes, often with the same songs.
+    fn lineup(&self, _upcoming: Vec<connect::QueuedTrack>) {}
+
+    /// Tells the engine how the queue repeats, for an engine whose service shows that to the
+    /// account's other apps. The queue still decides what plays.
+    fn repeat(&self, _mode: connect::Repeat) {}
     fn play(&self);
     fn pause(&self);
     /// Drops the track and everything fetched for it, as stopping a radio station does. Play
@@ -1100,6 +1147,12 @@ pub trait PlaybackFactory: Send + Sync {
     /// use can change while the account stays signed in.
     fn qualities(&self) -> Option<&'static [Offer]> {
         None
+    }
+
+    /// Whether the next engine can download, on top of what the provider signed in with. A
+    /// provider with a second way to play that keeps no downloads answers no while it is in use.
+    fn downloads(&self) -> bool {
+        true
     }
 }
 

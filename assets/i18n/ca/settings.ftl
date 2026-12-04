@@ -413,7 +413,7 @@ settings-lyrics-for-local-files-detail = Fes servir les metadades dels fitxers l
 settings-artwork-for-local-files = Portades per als fitxers locals
 settings-artwork-for-local-files-detail = Fes servir les metadades dels fitxers locals per trobar una portada a Deezer per al teu estat de Discord
 settings-discord-upload-covers = Puja les portades
-settings-discord-upload-covers-detail = Puja la portada del teu servidor o dels fitxers locals a uguu.se durant 3 hores perquè l'estat mostri aquesta mateixa imatge en comptes d'una portada trobada en línia
+settings-discord-upload-covers-detail = Puja la portada del teu servidor o dels fitxers locals a covers.sonorahq.org durant 3 hores perquè l'estat mostri aquesta mateixa imatge en comptes d'una portada trobada en línia
 settings-karaoke-lyrics = Karaoke
 settings-karaoke-lyrics-detail = Ressalta la lletra paraula per paraula quan hi hagi dades de sincronització
 settings-blur-lyrics = Difumina les línies inactives
@@ -528,7 +528,7 @@ settings-team-others = { $count ->
     [one] i { $count } col·laborador més
    *[other] i { $count } col·laboradors més
 }
-settings-notice = Copyright © 2026, col·laboradors de Sonora. Sonora es proporciona sense cap garantia. És programari lliure i el pots redistribuir d'acord amb les condicions de la Llicència Pública General de GNU, versió 3 o posterior. Sonora és una aplicació no oficial i no està afiliada a Spotify AB.
+settings-notice = Copyright © 2026, col·laboradors de Sonora. Sonora es proporciona sense cap garantia. És programari lliure i el pots redistribuir d'acord amb les condicions de la Llicència Pública General de GNU, versió 3 o posterior. Sonora és una aplicació no oficial.
 
 # themes
 theme-system = Del sistema

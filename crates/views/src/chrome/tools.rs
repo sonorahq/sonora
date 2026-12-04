@@ -1,8 +1,9 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use crate::chrome::Tool;
 use gpui::prelude::*;
-use gpui::{AnyElement, App, div};
+use gpui::{App, div};
 use ui::{
     ActiveTheme as _, Button, Filter, FilterChange, MenuItem, Mode, Picker, Popovers,
     RangeScrubber, RangeState, Sort, SortAxis, Text, eyebrow,
@@ -10,6 +11,7 @@ use ui::{
 
 const FILTERS: &str = "filters";
 const SORTS: &str = "sorts";
+const VIEWS: &str = "view-toggle";
 
 #[derive(Default)]
 pub(crate) struct Sliders(RefCell<Vec<(&'static str, RangeState)>>);
@@ -32,12 +34,12 @@ pub(crate) fn sorts(
     axes: Vec<SortAxis>,
     rank: impl Fn(&'static str, &mut App) + 'static,
     cx: &App,
-) -> AnyElement {
+) -> Tool {
     let theme = *cx.theme();
     let sorted = axes.iter().any(|axis| axis.order.is_some());
     let rank = Rc::new(rank);
 
-    Picker::icon(SORTS, group, "icons/arrow-up-down.svg")
+    let picker = Picker::icon(SORTS, group, "icons/arrow-up-down.svg")
         .tooltip("tool-sort")
         .sticky()
         .tint(match sorted {
@@ -59,8 +61,8 @@ pub(crate) fn sorts(
                 .selected(axis.order.is_some())
                 .when_some(arrow, MenuItem::icon)
                 .on_click(move |_, _, cx| rank(key, cx))
-        }))
-        .into_any_element()
+        }));
+    Tool::new(SORTS, picker)
 }
 
 pub(crate) fn filters(
@@ -69,7 +71,7 @@ pub(crate) fn filters(
     axes: Vec<Filter>,
     filter_fn: impl Fn(FilterChange, &mut App) + 'static,
     cx: &App,
-) -> AnyElement {
+) -> Tool {
     let theme = *cx.theme();
     let narrowed = axes.iter().any(|axis| axis.narrowed());
     let filter_fn = Rc::new(filter_fn);
@@ -133,7 +135,7 @@ pub(crate) fn filters(
 
     let reset = filter_fn.clone();
 
-    Picker::icon(FILTERS, group, "icons/funnel.svg")
+    let picker = Picker::icon(FILTERS, group, "icons/funnel.svg")
         .tooltip("tool-filters")
         .sticky()
         .width(Picker::WIDE)
@@ -146,29 +148,31 @@ pub(crate) fn filters(
         .item(
             MenuItem::new("filters-reset", i18n::t!("filter-reset"))
                 .on_click(move |_, _, cx| reset(FilterChange::Reset, cx)),
-        )
-        .into_any_element()
+        );
+    Tool::new(FILTERS, picker)
 }
 
 pub(crate) fn views(
     group: &Popovers,
     mode: Mode,
     shift: impl Fn(Mode, &mut App) + 'static,
-) -> AnyElement {
+) -> Tool {
     let next = match mode {
         Mode::List => Mode::Grid,
         Mode::Grid => Mode::List,
     };
     let group = group.clone();
 
-    Button::new("view-toggle")
-        .icon(next.icon())
-        .tooltip(next.key())
-        .small()
-        .ghost()
-        .on_click(move |_, _, cx| {
-            group.close();
-            shift(next, cx);
-        })
-        .into_any_element()
+    Tool::new(
+        VIEWS,
+        Button::new(VIEWS)
+            .icon(next.icon())
+            .tooltip(next.key())
+            .small()
+            .ghost()
+            .on_click(move |_, _, cx| {
+                group.close();
+                shift(next, cx);
+            }),
+    )
 }

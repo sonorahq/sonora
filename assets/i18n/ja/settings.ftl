@@ -411,7 +411,7 @@ settings-lyrics-for-local-files-detail = ローカルファイルのメタデー
 settings-artwork-for-local-files = ローカルファイルのアートワーク
 settings-artwork-for-local-files-detail = ローカルファイルのメタデータを使い、Discord のステータスに使うカバーを Deezer で探す
 settings-discord-upload-covers = カバーをアップロード
-settings-discord-upload-covers-detail = サーバーやローカルファイルのカバーを 3 時間だけ uguu.se にアップロードし、ネットで見つけた画像ではなくその画像をステータスに表示する
+settings-discord-upload-covers-detail = サーバーやローカルファイルのカバーを 3 時間だけ covers.sonorahq.org にアップロードし、ネットで見つけた画像ではなくその画像をステータスに表示する
 settings-karaoke-lyrics = カラオケ
 settings-karaoke-lyrics-detail = タイミング情報があるとき歌詞を単語ごとにハイライトする
 settings-blur-lyrics = 再生中以外の行をぼかす
@@ -518,7 +518,7 @@ settings-team = チーム
 settings-role-lead-maintainer = リードメンテナー
 settings-role-maintainer = メンテナー
 settings-role-contributor = コントリビューター
-settings-notice = Copyright © 2026 Sonora Contributors. Sonora は完全に無保証です。フリーソフトウェアであり、GNU General Public License バージョン 3 以降の条件のもとで自由に再配布できます。Sonora は非公式であり、Spotify AB とは無関係です。
+settings-notice = Copyright © 2026 Sonora Contributors. Sonora は完全に無保証です。フリーソフトウェアであり、GNU General Public License バージョン 3 以降の条件のもとで自由に再配布できます。Sonora は非公式のクライアントです。
 
 # themes
 theme-system = システム

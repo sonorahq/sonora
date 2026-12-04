@@ -13,6 +13,7 @@ pub mod casita;
 pub mod collection;
 pub mod color_lyrics;
 pub mod connect_state;
+pub mod event_sender;
 pub mod extended_metadata;
 pub mod list_read_service;
 pub(crate) mod login5;

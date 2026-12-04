@@ -7,9 +7,9 @@ use async_trait::async_trait;
 use music::cover::{self, CoverLimits};
 use music::order;
 use music::{
-    Album, AlbumCatalogue, AlbumDetail, Artist, ArtistProfile, Genre, GenreDetail, GenreItem,
-    GenreSection, HomeFeed, ImportedPlaylist, LOCAL_GENRE_PREFIX, MediaKind, MusicApi, Playlist,
-    PlaylistDetail, SavedArtist, ScanReport, Track, TrackId, TrackTags, UserProfile,
+    Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Genre, GenreDetail,
+    GenreItem, GenreSection, HomeFeed, ImportedPlaylist, LOCAL_GENRE_PREFIX, MediaKind, MusicApi,
+    Playlist, PlaylistDetail, SavedArtist, ScanReport, Track, TrackId, TrackTags, UserProfile,
     distinct_covers,
 };
 use storage::Database;
@@ -313,6 +313,33 @@ impl MusicApi for LocalClient {
                 })
                 .cloned()
                 .collect(),
+        })
+    }
+
+    /// The albums the artist only appears on: a track of theirs sits on it, but the album is
+    /// credited to someone else. Newest first.
+    async fn artist_catalogue(&self, artist_id: &str, _known: &[Track]) -> Result<ArtistCatalogue> {
+        let scanned = self.scanned.read().unwrap();
+        let credits = |refs: &[music::ArtistRef]| {
+            refs.iter()
+                .any(|artist_ref| artist_ref.id.as_deref() == Some(artist_id))
+        };
+        let guested: HashSet<&str> = scanned
+            .tracks
+            .iter()
+            .filter(|track| credits(&track.artist_refs))
+            .filter_map(|track| track.album_id.as_deref())
+            .collect();
+        let mut appears_on: Vec<Album> = scanned
+            .albums
+            .iter()
+            .filter(|album| guested.contains(album.id.as_str()) && !credits(&album.artist_refs))
+            .cloned()
+            .collect();
+        appears_on.sort_by_key(|album| std::cmp::Reverse(album.year));
+        Ok(ArtistCatalogue {
+            appears_on,
+            ..ArtistCatalogue::default()
         })
     }
 

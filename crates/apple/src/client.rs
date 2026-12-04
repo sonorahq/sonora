@@ -112,6 +112,17 @@ pub(crate) const ALBUM_ARTISTS: (&str, &str) = ("include[albums]", "artists");
 /// Asks for a playlist's `trackCount`, which Apple leaves out of a playlist unless extended.
 const TRACK_COUNT: (&str, &str) = ("extend", "trackCount");
 
+/// The kinds of thing the web player asks its Listen Now page for. Asked without them, Apple
+/// answers with a shorter page that leaves out shelves such as Replay.
+const LISTEN_NOW_TYPES: &str = "activities,albums,apple-curators,artists,concerts,curators,\
+     editorial-items,library-albums,library-playlists,music-movies,music-videos,playlists,\
+     social-profiles,social-upsells,songs,stations,tv-episodes,tv-shows,uploaded-audios,\
+     uploaded-videos";
+
+/// The shelf designs the web player says it can draw on its Listen Now page.
+const LISTEN_NOW_SHELVES: &str = "MusicCircleCoverShelf,MusicConcertsEmptyShelf,MusicCoverGrid,\
+     MusicCoverShelf,MusicNotesHeroShelf,MusicSocialCardShelf,MusicSuperHeroShelf";
+
 /// The listener's pins with everything a sidebar row shows, as the web player asks for them.
 /// The resources come back as one map rather than inline, and a library artist's artwork only
 /// exists on the catalog artist behind it.
@@ -2274,10 +2285,21 @@ impl MusicApi for AppleClient {
     /// charts underneath so the page is never empty.
     async fn home(&self) -> Result<HomeFeed> {
         let (mut sections, recents) = {
+            // Apple refuses the Listen Now page without the computer's UTC offset, as `+01:00`.
+            let timezone = jiff::ZonedDateTime::now().strftime("%:z").to_string();
             let body = self
                 .get(
                     "/me/recommendations",
-                    &[("limit", "12"), ALBUM_ARTISTS, TRACK_COUNT],
+                    &[
+                        ("name", "listen-now"),
+                        ("platform", "web"),
+                        ("timezone", &timezone),
+                        ("types", LISTEN_NOW_TYPES),
+                        ("with", "friendsMix,library,social"),
+                        ("displayFilter[kind]", LISTEN_NOW_SHELVES),
+                        ALBUM_ARTISTS,
+                        TRACK_COUNT,
+                    ],
                 )
                 .await?;
             let answered: wire::Answer = wire::answer(&body);
@@ -2290,6 +2312,12 @@ impl MusicApi for AppleClient {
                     .and_then(|attributes| attributes.title.string_for_display.as_str())
                     .unwrap_or("For you")
                     .to_owned();
+                log_left_out(&title, group.relationships.contents.rows(), |kind| {
+                    matches!(
+                        kind,
+                        "playlists" | "library-playlists" | "albums" | "library-albums" | "artists"
+                    )
+                });
                 let items: Vec<GenreItem> = group
                     .relationships
                     .contents
@@ -2297,7 +2325,12 @@ impl MusicApi for AppleClient {
                     .iter()
                     .filter_map(|row| match row.kind.as_str() {
                         Some("playlists") => wire::playlist(row).map(GenreItem::Playlist),
+                        Some("library-playlists") => {
+                            wire::library_playlist(row, OWNER).map(GenreItem::Playlist)
+                        }
                         Some("albums") => wire::album(row).map(GenreItem::Album),
+                        Some("library-albums") => wire::library_album(row).map(GenreItem::Album),
+                        Some("artists") => wire::saved_artist(row).map(GenreItem::Artist),
                         _ => None,
                     })
                     .collect();
@@ -2573,6 +2606,33 @@ fn is_recents(group: &Resource) -> bool {
         .as_ref()
         .and_then(|attributes| attributes.kind.as_str())
         == Some("recently-played")
+}
+
+/// Logs what a shelf of the home page holds that the page does not show: each row whose kind
+/// `shown` turns down, by kind, id and name.
+fn log_left_out(title: &str, rows: &[Resource], shown: impl Fn(&str) -> bool) {
+    if !log::log_enabled!(log::Level::Debug) {
+        return;
+    }
+    let left_out: Vec<String> = rows
+        .iter()
+        .filter(|row| !row.kind.as_str().is_some_and(&shown))
+        .map(|row| {
+            let name = row
+                .attributes
+                .as_ref()
+                .and_then(|attributes| attributes.name.as_str())
+                .unwrap_or("unnamed");
+            format!(
+                "{} {} ({name})",
+                row.kind.as_str().unwrap_or("untyped"),
+                row.id.as_str().unwrap_or("no id")
+            )
+        })
+        .collect();
+    if !left_out.is_empty() {
+        log::debug!("apple: home shelf {title:?} leaves out {left_out:?}");
+    }
 }
 
 #[cfg(test)]

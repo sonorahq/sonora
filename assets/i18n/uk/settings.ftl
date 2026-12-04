@@ -416,7 +416,7 @@ settings-lyrics-for-local-files-detail = Використовує метадан
 settings-artwork-for-local-files = Обкладинки для локальних файлів
 settings-artwork-for-local-files-detail = Використовує метадані локальних файлів, щоб знайти обкладинку на Deezer для статусу в Discord
 settings-discord-upload-covers = Вивантажувати обкладинки
-settings-discord-upload-covers-detail = Вивантажувати обкладинку з вашого сервера або локальних файлів на uguu.se на 3 години, щоб у статусі була саме вона, а не знайдена в інтернеті
+settings-discord-upload-covers-detail = Вивантажувати обкладинку з вашого сервера або локальних файлів на covers.sonorahq.org на 3 години, щоб у статусі була саме вона, а не знайдена в інтернеті
 settings-karaoke-lyrics = Караоке
 settings-karaoke-lyrics-detail = Підсвічувати текст слово за словом, коли є таймінги
 settings-blur-lyrics = Розмивати неактивні рядки
@@ -525,7 +525,7 @@ settings-team = Команда
 settings-role-lead-maintainer = Головний розробник
 settings-role-maintainer = Розробник
 settings-role-contributor = Контриб'ютор
-settings-notice = Copyright © 2026 Sonora Contributors. Sonora постачається без жодних гарантій. Це вільне програмне забезпечення, і ви можете поширювати його на умовах GNU General Public License версії 3 або новішої. Sonora — неофіційний клієнт і не пов'язаний зі Spotify AB.
+settings-notice = Copyright © 2026 Sonora Contributors. Sonora постачається без жодних гарантій. Це вільне програмне забезпечення, і ви можете поширювати його на умовах GNU General Public License версії 3 або новішої. Sonora — неофіційний клієнт.
 
 # themes
 theme-system = Системна

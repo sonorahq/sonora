@@ -6,8 +6,9 @@ use std::time::Duration;
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, Div, ElementId, Entity, Hsla, MouseButton, MouseDownEvent, Pixels,
-    SharedString, Stateful, Task, Window, div, px, relative, rems, svg,
+    AnyElement, App, Context, Div, ElementId, Entity, HighlightStyle, Hsla, MouseButton,
+    MouseDownEvent, Pixels, SharedString, Stateful, StyledText, Task, Window, div, px, relative,
+    rems, svg,
 };
 use i18n::t;
 use music::{ArtistRef, Contributor, SavedArtist};
@@ -470,10 +471,13 @@ pub(crate) fn count(value: u64) -> SharedString {
 }
 
 /// A track's title with its badges, and `under` on a second, smaller line when the table folded
-/// a column under the title.
+/// a column under the title. `subtitle` is the byte offset where a subtitle starts in `value`
+/// and the style it is drawn in.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn title<F>(
     cell: &Cell<F>,
     value: impl Into<SharedString>,
+    subtitle: Option<(usize, HighlightStyle)>,
     color: Option<Hsla>,
     explicit: Option<SharedString>,
     under: Option<AnyElement>,
@@ -488,7 +492,14 @@ pub(crate) fn title<F>(
         .min_w_0()
         .truncate()
         .tails()
-        .child(value);
+        .child(
+            match subtitle.filter(|(at, _)| value.is_char_boundary(*at)) {
+                Some((at, faint)) => {
+                    StyledText::new(value.clone()).with_highlights([(at..value.len(), faint)])
+                }
+                None => StyledText::new(value),
+            },
+        );
 
     let top = match under.is_some() {
         // the line is exactly as tall as its text, so a badge or the heart button beside the title

@@ -428,20 +428,14 @@ pub fn init(
             cx,
         )
     });
-    // Soloist lists itself as the local device. Sonora keeps following the other devices.
+    // Soloist is the account's device on this computer while it plays, so the app only observes
+    // the others then, and the track moves to whichever engine plays now.
     cx.subscribe(&soloist, {
         let playback = playback.clone();
         let devices = devices.clone();
         move |_, _: &SoloistSwitched, cx| {
-            let handoff = devices.read(cx).local_device_playback();
             devices.update(cx, |devices, cx| devices.apply(cx));
-            let handoff = handoff.filter(|_| !devices.read(cx).controls_local_device());
-            playback.update(cx, |playback, cx| {
-                playback.switch_engine(handoff.is_some(), cx)
-            });
-            if let Some(start) = handoff {
-                devices.update(cx, |devices, cx| devices.start(start, cx));
-            }
+            playback.update(cx, |playback, cx| playback.switch_engine(cx));
         }
     })
     .detach();

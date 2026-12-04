@@ -13,7 +13,7 @@ use music::{Album, Playlist, SavedArtist, Track};
 use router::{Destination, navigate};
 use ui::Input;
 
-use crate::chrome::Chrome;
+use crate::chrome::{Chrome, Sides};
 use crate::shared::menus::{ItemMenu, album_menu, artist_menu, playlist_menu};
 use state::{
     AlbumHit, ArtistHit, Genres, Hit, Kind, Listed, Network, Playback, PlaylistHit, Search, Sonora,
@@ -543,7 +543,7 @@ impl SearchView {
     /// The search field with its panel and the button that runs the full search. Once the page
     /// is too narrow for two columns of categories, the panel spans the button too, so the
     /// suggestions get the whole width.
-    fn field(&self, gutter: Pixels, window: &Window, cx: &Context<Self>) -> AnyElement {
+    fn field(&self, gutter: Sides, window: &Window, cx: &Context<Self>) -> AnyElement {
         let open = self.panel_open(window, cx);
         // A closed panel forgets its rows and height, so the next one unfolds from nothing.
         if !open {
@@ -604,7 +604,10 @@ impl SearchView {
                 .child(dropdown(input.into_any_element()))
                 .child(button),
         };
-        field.flex_none().px(gutter).into_any_element()
+        field
+            .flex_none()
+            .map(|this| gutter.pad(this))
+            .into_any_element()
     }
 
     fn select_next(&mut self, _: &SelectNext, window: &mut Window, cx: &mut Context<Self>) {
@@ -1054,7 +1057,7 @@ impl SearchView {
     /// so the No connection state covers the whole screen the moment it is gone, and a failed
     /// search or a failed browse shows its own reason otherwise. Asking again is the retry,
     /// since neither loader counts a failure as served.
-    fn failure(&self, asked: bool, gutter: Pixels, cx: &Context<Self>) -> Option<AnyElement> {
+    fn failure(&self, asked: bool, gutter: Sides, cx: &Context<Self>) -> Option<AnyElement> {
         if Sonora::global(cx).session.read(cx).local_only() {
             return None;
         }
@@ -1095,7 +1098,7 @@ impl SearchView {
             )
             .flex_1()
             .min_h_0()
-            .px(gutter)
+            .map(|this| gutter.pad(this))
             .into_any_element(),
         )
     }
@@ -1148,12 +1151,16 @@ impl SearchView {
                 RELEASES,
             ),
         };
-        let body = self.deck(only, RAIL, None, title.clone(), window, cx);
+        let rail = Sides {
+            left: RAIL,
+            right: RAIL,
+        };
+        let body = self.deck(only, rail, None, title.clone(), window, cx);
 
         self.shell(id, title, body, RAIL, cx)
     }
 
-    fn browse(&self, gutter: Pixels, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn browse(&self, gutter: Sides, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let found = self.genres.read(cx).genres();
         let theme = *cx.theme();
         let pad = theme.metrics.inset;
@@ -1165,7 +1172,7 @@ impl SearchView {
             .flex_col()
             .flex_1()
             .min_h_0()
-            .child(div().px(gutter).child({
+            .child(div().map(|this| gutter.pad(this)).child({
                 let label = t!("search-browse");
                 div()
                     .id("search-browse-heading")
@@ -1180,14 +1187,14 @@ impl SearchView {
                     .bottom_inset(crate::chrome::Chrome::track_bottom(cx))
                     .top_inset(crate::chrome::Chrome::sheet_corners(cx).top_right)
                     .fade_top(FADE)
-                    .px(gutter)
+                    .map(|this| gutter.pad(this))
                     .pb(pad)
                     .child(plates),
             )
             .into_any_element()
     }
 
-    fn everything(&self, gutter: Pixels, window: &Window, cx: &Context<Self>) -> AnyElement {
+    fn everything(&self, gutter: Sides, window: &Window, cx: &Context<Self>) -> AnyElement {
         let lead = div()
             .flex()
             .flex_col()
@@ -1243,7 +1250,7 @@ impl SearchView {
     fn deck(
         &self,
         only: &[Kind],
-        gutter: Pixels,
+        gutter: Sides,
         lead: Option<AnyElement>,
         label: SharedString,
         window: &Window,
@@ -1270,7 +1277,7 @@ impl SearchView {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .px(gutter)
+                    .map(|this| gutter.pad(this))
                     .child(lead)
                     .child(empty)
                     .into_any_element(),
@@ -1334,7 +1341,7 @@ impl SearchView {
                     .bottom_inset(crate::chrome::Chrome::track_bottom(cx))
                     .top_inset(crate::chrome::Chrome::sheet_corners(cx).top_right)
                     .fade_top(FADE)
-                    .px(gutter)
+                    .map(|this| gutter.pad(this))
                     .pb(theme.metrics.inset)
                     .child(div().flex().flex_col().gap_1().children(lead).child(deck)),
             )
@@ -1715,7 +1722,7 @@ impl Render for SearchView {
             }))
         });
 
-        let gutter = pad + inset + Chrome::margin(window, cx);
+        let gutter = Chrome::sides(pad + inset, window, cx);
         let results = match self.failure(asked, gutter, cx) {
             Some(failure) => failure,
             None => match (asked, stacked) {
@@ -1725,7 +1732,7 @@ impl Render for SearchView {
                     .flex()
                     .flex_1()
                     .min_h_0()
-                    .px(gutter)
+                    .map(|this| gutter.pad(this))
                     .child(self.column(Kind::Song, window, cx))
                     .child(Separator::vertical())
                     .child(self.column(Kind::Artist, window, cx))
@@ -1754,7 +1761,10 @@ impl Render for SearchView {
             .on_action(cx.listener(Self::dismiss))
             .child(self.field(gutter, window, cx))
             .when(!stacked, |this| {
-                this.children(self.best(cx).map(|best| div().px(gutter).child(best)))
+                this.children(
+                    self.best(cx)
+                        .map(|best| div().map(|this| gutter.pad(this)).child(best)),
+                )
             })
             .child(results)
             .when_some(context_menu, |this, menu| this.child(menu))

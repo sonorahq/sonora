@@ -412,7 +412,7 @@ settings-lyrics-for-local-files-detail = Şarkı sözlerini internetten getirmek
 settings-artwork-for-local-files = Yerel dosyalar için kapak
 settings-artwork-for-local-files-detail = Discord durumun için Deezer'da kapak bulmak üzere yerel dosyaların üstverisini kullan
 settings-discord-upload-covers = Kapakları yükle
-settings-discord-upload-covers-detail = Discord durumunda internetten bulunan bir görsel yerine kitaplığındaki kapağı göstermek için sunucundaki ya da yerel dosyalarındaki kapağı 3 saatliğine uguu.se adresine yükle
+settings-discord-upload-covers-detail = Discord durumunda internetten bulunan bir görsel yerine kitaplığındaki kapağı göstermek için sunucundaki ya da yerel dosyalarındaki kapağı 3 saatliğine covers.sonorahq.org adresine yükle
 settings-karaoke-lyrics = Karaoke
 settings-karaoke-lyrics-detail = Zamanlama varsa şarkı sözlerini sözcük sözcük vurgula
 settings-blur-lyrics = Etkin olmayan satırları bulanıklaştır
@@ -519,7 +519,7 @@ settings-team = Ekip
 settings-role-lead-maintainer = Baş Bakımcı
 settings-role-maintainer = Bakımcı
 settings-role-contributor = Katkıda Bulunan
-settings-notice = Copyright © 2026 Sonora Contributors. Sonora kesinlikle hiçbir garanti vermez. Bu özgür bir yazılımdır ve GNU Genel Kamu Lisansı sürüm 3 ya da sonrasının koşulları altında yeniden dağıtabilirsin. Sonora resmi değildir ve Spotify AB ile bağlantısı yoktur.
+settings-notice = Copyright © 2026 Sonora Contributors. Sonora kesinlikle hiçbir garanti vermez. Bu özgür bir yazılımdır ve GNU Genel Kamu Lisansı sürüm 3 ya da sonrasının koşulları altında yeniden dağıtabilirsin. Sonora resmi olmayan bir istemcidir.
 
 # themes
 theme-system = Sistem

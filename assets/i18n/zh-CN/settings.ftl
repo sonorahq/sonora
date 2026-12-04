@@ -412,7 +412,7 @@ settings-lyrics-for-local-files-detail = 使用本地文件的元数据从互联
 settings-artwork-for-local-files = 本地文件封面
 settings-artwork-for-local-files-detail = 使用本地文件的元数据在 Deezer 上为你的 Discord 状态查找封面
 settings-discord-upload-covers = 上传封面
-settings-discord-upload-covers-detail = 将你服务器或本地文件中的封面上传到 uguu.se 并保留 3 小时，让你的状态显示这张原图，而不是在网上找到的图片
+settings-discord-upload-covers-detail = 将你服务器或本地文件中的封面上传到 covers.sonorahq.org 并保留 3 小时，让你的状态显示这张原图，而不是在网上找到的图片
 settings-karaoke-lyrics = 逐字歌词
 settings-karaoke-lyrics-detail = 歌词有时间轴时，逐字高亮显示
 settings-blur-lyrics = 模糊非当前行
@@ -520,7 +520,7 @@ settings-team = 团队
 settings-role-lead-maintainer = 首席维护者
 settings-role-maintainer = 维护者
 settings-role-contributor = 贡献者
-settings-notice = 版权所有 © 2026 Sonora 贡献者。Sonora 不提供任何担保。它是自由软件，你可以根据 GNU 通用公共许可证第 3 版或更高版本的条款重新分发。Sonora 是非官方项目，与 Spotify AB 无关联。
+settings-notice = 版权所有 © 2026 Sonora 贡献者。Sonora 不提供任何担保。它是自由软件，你可以根据 GNU 通用公共许可证第 3 版或更高版本的条款重新分发。Sonora 是非官方客户端。
 
 # themes
 theme-system = 系统

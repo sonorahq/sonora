@@ -63,7 +63,7 @@ use crate::on_air::OnAir;
 use crate::queue::{Queue, QueuePlacement};
 use serde::{Deserialize, Serialize};
 
-use crate::devices::collection_of;
+use crate::devices::{collection_of, lined_up};
 use crate::{
     AppSettings, Devices, Elsewhere, Equalizer, Io, Network, Outcome, QueueKind, QueuePosition,
     Session, SessionEvent, SessionState, Shelf, Sonora, Target, Toast, Toasts,
@@ -810,6 +810,9 @@ impl Playback {
         cx.observe(&queue, |this, _, cx| {
             this.continue_station(cx);
             this.suggest_similar(false, cx);
+            if let Some(engine) = this.active_engine() {
+                this.line_up(engine, cx);
+            }
         })
         .detach();
 
@@ -1041,21 +1044,6 @@ impl Playback {
         true
     }
 
-    /// Sends a transport command to Soloist even while it has no active device to steer.
-    fn control_soloist(&self, command: Command, cx: &mut Context<Self>) -> bool {
-        if self.local || self.local_active() {
-            return false;
-        }
-        let Some(devices) = self.devices.as_ref().and_then(|devices| devices.upgrade()) else {
-            return false;
-        };
-        if !devices.read(cx).controls_local_device() {
-            return false;
-        }
-        devices.update(cx, |devices, _| devices.control_local_device(command));
-        true
-    }
-
     /// Has `Devices` carry out `act` on the other device that has playback, if one does, and says
     /// whether it did. The device shows the outcome at once rather than once it reports it.
     fn steer_shown(
@@ -1137,8 +1125,8 @@ impl Playback {
         )
     }
 
-    /// Sends one start to the active device, or to the paired player when the account is idle.
-    /// `tracks` are the songs it names, which the active device shows before it reports them.
+    /// Sends one start to the active device, if another one has playback. `tracks` are the songs
+    /// it names, which the active device shows before it reports them.
     fn start_elsewhere(
         &self,
         state: connect::Snapshot,
@@ -1153,32 +1141,27 @@ impl Playback {
         else {
             return false;
         };
-        let start = || connect::Start {
+        let Some(remote) = devices.read(cx).steered() else {
+            return false;
+        };
+        let start = connect::Start {
             state: Arc::new(state),
             restart: true,
             ..Default::default()
         };
-        if let Some(remote) = devices.read(cx).steered() {
-            devices.update(cx, |devices, cx| {
-                devices.start_device(&remote.device.id, start(), tracks, cx)
-            });
-            cx.notify();
-        } else if devices.read(cx).controls_local_device() {
-            devices.update(cx, |devices, _| {
-                devices.control_local_device(Command::Start(start()))
-            });
-        } else {
-            return false;
-        }
+        devices.update(cx, |devices, cx| {
+            devices.start_device(&remote.device.id, start, tracks, cx)
+        });
+        cx.notify();
         true
     }
 
-    /// The source of the current album or playlist track, even when Sonora shuffles its queue.
-    /// Tracks queued on their own have no position in that source.
+    /// The album or playlist the current track plays inside while the queue follows its own
+    /// order. A shuffled queue or a track queued on its own plays outside it.
     fn collection_for(&self, id: &TrackId, cx: &App) -> Option<connect::Collection> {
         let queue = self.queue.read(cx);
         let current = queue.current()?.id.as_ref() == Some(id);
-        if !current || queue.place().is_none() {
+        if !current || queue.shuffle() || queue.place().is_none() {
             return None;
         }
         collection_of(queue.origin()?).filter(|collection| {
@@ -1376,6 +1359,7 @@ impl Playback {
                 let Some(engine) = this.engine_for(&id) else {
                     return;
                 };
+                this.line_up(engine, cx);
                 engine.within(this.collection_for(&id, cx).as_ref());
                 if let Err(error) = engine.load(&id, at, start == Start::Segue) {
                     let reason = crate::blamed(&error, cx);
@@ -2132,10 +2116,6 @@ impl Playback {
     /// rather than repeated. Shows Loading only when nothing plays yet, so a failure
     /// mid-playback is logged rather than shown.
     fn gather(&mut self, origin: Origin, shuffled: bool, cx: &mut Context<Self>) {
-        if self.start_remote_collection(&origin, shuffled, cx) {
-            self.sought = None;
-            return;
-        }
         let Some(client) = self.client_for(Shelf::of(&origin.id), cx) else {
             return;
         };
@@ -2160,37 +2140,6 @@ impl Playback {
         });
         self.sought = Some((origin, shuffled));
         cx.notify();
-    }
-
-    /// Lets the external player fetch and start the context without loading all its tracks here.
-    fn start_remote_collection(
-        &self,
-        origin: &Origin,
-        shuffled: bool,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if music::is_local_id(&origin.id) || origin.id.starts_with(music::STATION_PREFIX) {
-            return false;
-        }
-        let Some(context @ (connect::Collection::Album(_) | connect::Collection::Playlist(_))) =
-            collection_of(origin)
-        else {
-            return false;
-        };
-        self.devices
-            .as_ref()
-            .and_then(|devices| devices.upgrade())
-            .is_some_and(|devices| devices.read(cx).controls_local_device())
-            && self.start_elsewhere(
-                connect::Snapshot {
-                    context: Some(context),
-                    playing: true,
-                    shuffle: shuffled.then_some(true),
-                    ..Default::default()
-                },
-                &[],
-                cx,
-            )
     }
 
     /// Whether a next press has a track to go to. Another device that has playback decides for
@@ -2298,6 +2247,18 @@ impl Playback {
         self.radio
     }
 
+    /// Whether similar tracks may follow the queue. Repeating the whole queue rules them out, since
+    /// the queue would never loop back to its start with suggestions after it.
+    pub fn suggestions_allowed(&self) -> bool {
+        self.repeat != Repeat::All
+    }
+
+    /// Whether similar tracks follow the queue right now, which takes radio on and a repeat that
+    /// allows them.
+    pub fn suggesting(&self) -> bool {
+        self.radio && self.suggestions_allowed()
+    }
+
     pub fn toggle_radio(&mut self, cx: &mut Context<Self>) {
         self.radio = !self.radio;
         let radio = self.radio;
@@ -2402,6 +2363,9 @@ impl Playback {
         if !self.radio {
             return;
         }
+        if !self.suggestions_allowed() {
+            return self.forget_similar(cx);
+        }
         let held = self.queue.read(cx).similar().count();
         if held > 0 && !station::runs_low(self.queue.read(cx).upcoming().len()) {
             return;
@@ -2434,7 +2398,7 @@ impl Playback {
                 anyhow::Ok(tracks)
             },
             move |this, loaded, cx| match loaded {
-                Ok(_) if !this.radio => {}
+                Ok(_) if !this.suggesting() => {}
                 Ok(tracks) => this.queue.update(cx, |queue, cx| match held {
                     0 => queue.suggest(tracks, origin, cx),
                     _ => queue.extend_similar(tracks, origin, cx),
@@ -2443,7 +2407,7 @@ impl Playback {
                     this.seeded = None;
                     log::warn!("playback: cannot load similar tracks: {error:#}");
                     crate::noted(&error, cx);
-                    if asked && this.radio {
+                    if asked && this.suggesting() {
                         Toasts::about(Outcome::Failed, "toast-similar-failed", title, cx);
                     }
                 }
@@ -2471,7 +2435,21 @@ impl Playback {
         self.unline();
         self.settings
             .update(cx, |settings, cx| settings.set_repeat(repeat, cx));
+        if let Some(engine) = &self.engine {
+            engine.repeat(repeat);
+        }
+        self.suggest_similar(false, cx);
         cx.notify();
+    }
+
+    /// Tells `engine` what the queue plays after the current track, as far as an edit from
+    /// another app reaches, ahead of a load and whenever the queue changes.
+    fn line_up(&self, engine: &dyn Player, cx: &App) {
+        let queue = self.queue.read(cx);
+        // the line ends at a song the provider cannot play, such as a local file, which another
+        // engine plays in between
+        let upcoming = queue.connect_upcoming().take(lined_up(queue)).collect();
+        engine.lineup(upcoming);
     }
 
     /// Takes back the track lined up behind the current one, for a change that alters what
@@ -2832,7 +2810,7 @@ impl Playback {
     /// Plays on. A restored track the engine does not hold yet, or one paused for longer than
     /// `STALE_PAUSE`, is loaded afresh at its position.
     pub fn resume(&mut self, cx: &mut Context<Self>) {
-        if self.steer_playing(true, cx) || self.control_soloist(Command::Play, cx) {
+        if self.steer_playing(true, cx) {
             return;
         }
         if self.can_restart_queue(cx) {
@@ -2895,6 +2873,7 @@ impl Playback {
         let Some(engine) = self.engine_for(id) else {
             return;
         };
+        self.line_up(engine, cx);
         engine.within(self.collection_for(id, cx).as_ref());
         match engine.load_paused_at(id, at) {
             Ok(()) => {
@@ -2931,17 +2910,6 @@ impl Playback {
             return;
         };
 
-        // Soloist reports its queue through Connect. A saved streaming track would send a
-        // new paused Play to the daemon and replace that queue as soon as it registers.
-        if session.soloist_account().is_some_and(soloist::ready_for)
-            && !resume
-                .current
-                .as_ref()
-                .is_some_and(|track| track.id.plays_locally())
-        {
-            return;
-        }
-
         let at = Duration::from_secs_f32(resume.position.max(0.));
         let Some(track) = self.queue.update(cx, |queue, cx| queue.revive(resume, cx)) else {
             return;
@@ -2972,7 +2940,7 @@ impl Playback {
     }
 
     pub fn pause(&mut self, cx: &mut Context<Self>) {
-        if self.steer_playing(false, cx) || self.control_soloist(Command::Pause, cx) {
+        if self.steer_playing(false, cx) {
             return;
         }
         if !self.listen_mode().holds_place() {
@@ -2991,14 +2959,7 @@ impl Playback {
             self.steer_playing(!remote.state.playing, cx);
             return;
         }
-        let playing = self
-            .devices
-            .as_ref()
-            .and_then(|devices| devices.upgrade())
-            .filter(|_| !self.local && !self.local_active())
-            .and_then(|devices| devices.read(cx).local_playing_intent())
-            .unwrap_or_else(|| self.wants_playing());
-        match playing {
+        match self.wants_playing() {
             true => self.pause(cx),
             false => self.resume(cx),
         }
@@ -3715,19 +3676,10 @@ impl Playback {
     }
 
     /// Rebuilds the streaming engine after the provider changed which engine it plays through,
-    /// and lifts a refusal the old one ran into.
-    pub(crate) fn switch_engine(&mut self, handing_off: bool, cx: &mut Context<Self>) {
+    /// and lifts a refusal the old one ran into. The track carries over where it stands.
+    pub(crate) fn switch_engine(&mut self, cx: &mut Context<Self>) {
         self.refused = None;
         self.failures = 0;
-        if handing_off {
-            self.task = None;
-            retire(self.engine.take());
-            if let Some(playback) = self.session.read(cx).playback() {
-                self.start_engine(playback, cx);
-            }
-            cx.notify();
-            return;
-        }
         self.restart_engine(cx);
     }
 
@@ -3873,6 +3825,7 @@ impl Playback {
         let (engine, events) = playback.start(self.config());
 
         self.listen(events, false, cx);
+        engine.repeat(self.repeat);
         self.engine = Some(engine);
         self.refused = None;
         if !self.local_active() {
@@ -3995,6 +3948,14 @@ impl Playback {
             self.learn_signal(id, track, cx);
             return;
         }
+        // another app asked the engine for something, which Devices carries out as it does a
+        // command over Connect. It reads playback while it runs, so it waits for this update.
+        if let BackendEvent::Commanded(command) = event {
+            if let Some(devices) = self.devices.as_ref().and_then(|devices| devices.upgrade()) {
+                cx.defer(move |cx| devices.update(cx, |devices, cx| devices.run(command, cx)));
+            }
+            return;
+        }
         if local != self.local_active() {
             return;
         }
@@ -4024,7 +3985,9 @@ impl Playback {
         }
         match event {
             // rebuilt or kept before the filters above
-            BackendEvent::OutputChanged { .. } | BackendEvent::Signal { .. } => {}
+            BackendEvent::OutputChanged { .. }
+            | BackendEvent::Signal { .. }
+            | BackendEvent::Commanded(_) => {}
             BackendEvent::Unavailable { .. }
             | BackendEvent::Throttled { .. }
             | BackendEvent::Refused
@@ -4281,7 +4244,8 @@ impl Playback {
     }
 
     /// Asks for the current track again after the provider turned it down for now. The wait
-    /// doubles with each refusal in a row and only the first one toasts. Past `THROTTLE_LIMIT`,
+    /// doubles with each refusal in a row. The first retry goes quietly, since a short burst
+    /// often clears by then, and only the second refusal toasts. Past `THROTTLE_LIMIT`,
     /// or once the user has paused, the track is held until play.
     fn throttled(&mut self, cx: &mut Context<Self>) {
         let Some(track) = self.track.clone() else {
@@ -4312,7 +4276,7 @@ impl Playback {
             track.name,
             wait.as_secs()
         );
-        if self.throttles == 1 {
+        if self.throttles == 2 {
             Toasts::about(Outcome::Failed, "toast-throttled", provider, cx);
         }
         self.blocked_until = Some(Instant::now() + wait);

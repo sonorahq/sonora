@@ -413,7 +413,9 @@ settings-lyrics-for-local-files-detail = 로컬 파일의 메타데이터를 사
 settings-artwork-for-local-files = 로컬 파일 앨범 아트 찾기
 settings-artwork-for-local-files-detail = 로컬 파일의 메타데이터를 사용하여 Discord 상태에 표시할 커버를 Deezer에서 찾습니다.
 settings-discord-upload-covers = 커버 업로드
-settings-discord-upload-covers-detail = 온라인에서 찾은 이미지 대신 정확한 앨범 커버가 상태에 표시되도록 서버나 로컬 파일의 커버를 uguu.se에 3시간 동안 업로드합니다.
+settings-discord-upload-covers-detail = 온라인에서 찾은 이미지 대신 정확한 앨범 커버가 상태에 표시되도록 서버나 로컬 파일의 커버를 covers.sonorahq.org에 3시간 동안 업로드합니다.
+settings-discord-cover-official = 공식 커버 서버 사용
+settings-discord-cover-server-hint = https://covers.example.com
 settings-karaoke-lyrics = 노래방 스타일 가사
 settings-karaoke-lyrics-detail = 타이밍 정보가 있는 경우 가사를 단어별로 강조 표시합니다.
 settings-blur-lyrics = 비활성 줄 흐리게 처리
@@ -529,7 +531,9 @@ settings-team-others = { $count ->
     [one] 외 기여자 { $count }명
    *[other] 외 기여자 { $count }명
 }
-settings-notice = Copyright © 2026 Sonora Contributors. Sonora는 어떠한 보증도 제공하지 않습니다. 본 프로그램은 자유 소프트웨어이며 GNU 일반 공중 사용 허가서(GPL) 버전 3 이상의 조건에 따라 재배포할 수 있습니다. Sonora는 비공식 앱이며 Spotify AB와 제휴 관계가 없습니다.
+# Under the team, a link to the page about how the project uses AI tools.
+settings-ai = 개발 과정에서 AI를 어떻게 사용하는지 알아보기
+settings-notice = Copyright © 2026 Sonora Contributors. Sonora는 어떠한 보증도 제공하지 않습니다. 본 프로그램은 자유 소프트웨어이며 GNU 일반 공중 사용 허가서(GPL) 버전 3 이상의 조건에 따라 재배포할 수 있습니다. Sonora는 비공식 클라이언트입니다.
 
 # themes
 theme-system = 시스템

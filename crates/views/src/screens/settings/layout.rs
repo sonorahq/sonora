@@ -24,6 +24,9 @@ pub(crate) struct Layout {
     pub(crate) margin: Pixels,
     /// How wide the content column is.
     pub(crate) width: Pixels,
+    /// How far right of the area's centre the header and the column stand, so on a wide window
+    /// they line up with a player bar centred on the window rather than on the page.
+    pub(crate) shift: Pixels,
     /// How tall the header measured last, which is where a page's title starts.
     pub(crate) top: Pixels,
     /// Whether the header has measured itself yet. Until it has, `top` is a guess.
@@ -47,7 +50,8 @@ impl Global for HeaderHeight {}
 
 impl Layout {
     /// The places for the content area as the workspace last published it. The column is as
-    /// wide as the area leaves after the margins, up to `COLUMN`.
+    /// wide as the area leaves after the margins, up to `COLUMN`, and shifts as `Chrome::shift`
+    /// moves it within the margins.
     pub(crate) fn of(window: &Window, cx: &App) -> Self {
         let metrics = cx.theme().metrics;
         let margin = match Chrome::room(window, cx) {
@@ -55,11 +59,14 @@ impl Layout {
             Room::Roomy | Room::Wide | Room::Vast | Room::Grand => metrics.inset,
         };
         let content = Chrome::content(window, cx);
+        let width = (content - margin * 2.).clamp(Pixels::ZERO, COLUMN);
         let header = cx.try_global::<HeaderHeight>().and_then(|height| height.0);
+        let shift = Chrome::shift((content - width) / 2. - margin, window, cx);
 
         Self {
             margin,
-            width: (content - margin * 2.).clamp(Pixels::ZERO, COLUMN),
+            width,
+            shift,
             top: header.unwrap_or(Pixels::ZERO),
             measured: header.is_some(),
         }
@@ -197,6 +204,8 @@ pub(crate) fn frame(
                 .items_center()
                 .child(
                     div()
+                        .relative()
+                        .left(layout.shift)
                         .flex()
                         .flex_col()
                         .flex_none()

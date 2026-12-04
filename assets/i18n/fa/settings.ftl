@@ -414,7 +414,7 @@ settings-lyrics-for-local-files-detail = برای دریافت متن ترانه
 settings-artwork-for-local-files = جلد آهنگ برای فایل‌های محلی
 settings-artwork-for-local-files-detail = برای پیدا کردن جلد در Deezer برای وضعیت Discord شما از فراداده فایل‌های محلی استفاده می‌شود
 settings-discord-upload-covers = آپلود کاورها
-settings-discord-upload-covers-detail = کاور را از سرور یا فایل‌های محلی خود به مدت ۳ ساعت در uguu.se آپلود کن تا وضعیتت دقیقاً همان تصویر را نشان دهد، نه تصویری که آنلاین پیدا شده است
+settings-discord-upload-covers-detail = کاور را از سرور یا فایل‌های محلی خود به مدت ۳ ساعت در covers.sonorahq.org آپلود کن تا وضعیتت دقیقاً همان تصویر را نشان دهد، نه تصویری که آنلاین پیدا شده است
 settings-karaoke-lyrics = کارائوکه
 settings-karaoke-lyrics-detail = وقتی زمان‌بندی موجود است، متن ترانه کلمه‌به‌کلمه برجسته می‌شود
 settings-blur-lyrics = محو کردن خط‌های غیرفعال
@@ -529,7 +529,7 @@ settings-team-others = { $count ->
     [one] و { $count } مشارکت‌کننده دیگر
    *[other] و { $count } مشارکت‌کننده دیگر
 }
-settings-notice = حق نشر © ۲۰۲۶ مشارکت‌کنندگان Sonora. Sonora هیچ ضمانتی ندارد. این نرم‌افزار آزاد است و می‌توانید آن را تحت شرایط مجوز عمومی گنو نسخه ۳ یا جدیدتر بازنشر کنید. Sonora غیررسمی است و به Spotify AB وابسته نیست.
+settings-notice = حق نشر © ۲۰۲۶ مشارکت‌کنندگان Sonora. Sonora هیچ ضمانتی ندارد. این نرم‌افزار آزاد است و می‌توانید آن را تحت شرایط مجوز عمومی گنو نسخه ۳ یا جدیدتر بازنشر کنید. Sonora یک کلاینت غیررسمی است.
 
 # themes
 theme-system = سیستم

@@ -125,25 +125,30 @@ const RISE_LEAST: f32 = 1.1;
 /// are drawn at.
 const RISE_STEP: f32 = 0.125;
 /// A syllable held this long, in seconds, starts to glow, and one held `GLOW_LONG` glows fully.
-const GLOW_SHORT: f32 = 0.9;
-const GLOW_LONG: f32 = 1.8;
+/// The strength grows evenly in between.
+const GLOW_SHORT: f32 = 0.6;
+const GLOW_LONG: f32 = 1.2;
 /// How strong the glow of a syllable held `GLOW_LONG` is.
 const GLOW: f32 = 0.25;
 /// How soft that glow is, relative to the verse size.
 const GLOW_BLUR: f32 = 0.14;
+/// The softest the glow gets however small the verse is, so the side panel's smaller text still
+/// shows a halo past the edges of its letters.
+const GLOW_BLUR_LEAST: Pixels = px(4.);
 /// A syllable held this long, in seconds, brightens over the first half of its hold up to
 /// `GLOW_MOST`.
-const GLOW_LONGEST: f32 = 2.6;
+const GLOW_LONGEST: f32 = 2.2;
 const GLOW_MOST: f32 = 0.35;
 /// How see-through a glowing letter turns at `GLOW_MOST`, so its glow shows through it the way
 /// it does in Apple Music while its outline stays sharp.
 const GLOW_SEE: f32 = 0.12;
-/// The finest step, in pixels, a swollen letter's font size moves by. Each step is drawn as text
-/// of its own, so a coarser step keeps fewer glyphs in the atlas.
-const SWELL_STEP: f32 = 0.125;
-/// How long, in seconds, a glow takes to gather at the start of its syllable and to fade before
-/// it ends.
-const GLOW_FADE: f32 = 0.7;
+/// The finest step, in pixels, the font size of a swollen letter or of a verse growing into the
+/// lead moves by. Each step is drawn as text of its own, so a coarser step keeps fewer glyphs in
+/// the atlas.
+const SIZE_STEP: f32 = 0.125;
+/// How long, in seconds, a glow takes to fade out once its syllable ends. A short syllable takes
+/// at most a third of its length.
+const GLOW_FADE: f32 = 0.4;
 /// A syllable held this long, in seconds, starts to swell, and one held `SWELL_LONG` swells
 /// fully. Shorter syllables keep their size.
 const SWELL_SHORT: f32 = 1.5;
@@ -209,8 +214,6 @@ struct Sung {
     /// The colour of the sung letters, which are drawn over the line's own letters. It fades
     /// out rather than towards the line's colour, so a finished line looks like every other.
     karaoke_tint: gpui::Hsla,
-    lift: f32,
-    from: gpui::Point<f32>,
     /// How far a fully risen letter stands above its line. It holds while the verse is sung and
     /// eases back to nothing once the verse is left behind.
     rise: Pixels,
@@ -219,6 +222,10 @@ struct Sung {
     /// Whether long held syllables swell. It holds for a worded line with animations on, also
     /// while the line settles after it is left, so a swollen letter shrinks back on its own time.
     swell: bool,
+    /// Whether the verse is drawn off the pixel grid and unhinted even where it stands still. A
+    /// worded verse with animations on always is, since its words leave the grid as they rise,
+    /// and a hinted word would change its look the moment the fill reaches it.
+    off_grid: bool,
     /// Whether long held syllables glow, which only reads on light text with effects on.
     glow: bool,
     /// The most letters a second the karaoke fill may run through, worked out from the whole song.
@@ -1140,11 +1147,14 @@ impl Aside {
                                         .small()
                                         .icon("icons/radio.svg")
                                         .tooltip("queue-radio")
-                                        .aria_toggled(Toggled::from(self.playback.read(cx).radio()))
+                                        .aria_toggled(Toggled::from(
+                                            self.playback.read(cx).suggesting(),
+                                        ))
                                         .tint(match self.playback.read(cx).radio() {
                                             true => theme.primary,
                                             false => theme.muted_foreground,
                                         })
+                                        .disabled(!self.playback.read(cx).suggestions_allowed())
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.playback.update(cx, |playback, cx| {
                                                 playback.toggle_radio(cx)
@@ -1246,6 +1256,19 @@ impl Aside {
         }
     }
 
+    /// The part of the sheet's `view` above the player bar, which is where the sung line is
+    /// pinned, so a translucent bar the sheet runs under does not lower the verses. It goes by
+    /// where the bar stands rather than by `Chrome::bottom`, since `view` is last frame's layout
+    /// and the two would disagree for a frame after the bar turns translucent.
+    fn shown(&self, mut view: Bounds<Pixels>, window: &Window, cx: &App) -> Bounds<Pixels> {
+        if !self.titled {
+            return view;
+        }
+        let foot = window.viewport_size().height - PlayerBar::height(window, cx);
+        view.size.height = (view.bottom().min(foot) - view.top()).max(Pixels::ZERO);
+        view
+    }
+
     fn verses(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *cx.theme();
         let playback = self.playback.read(cx);
@@ -1316,11 +1339,10 @@ impl Aside {
             scripts: romanization_scripts,
             theme,
             karaoke_tint: theme.foreground,
-            lift: 1.,
-            from: gpui::point(0., 0.5),
             rise: px(0.),
             rise_steps: 1.,
             swell: false,
+            off_grid: false,
             glow: effects() && theme.foreground.l > 0.5,
             pace,
             fit: 1.,
@@ -1469,7 +1491,10 @@ impl Aside {
                     true => self.sink_progress(window),
                     false => 1.,
                 };
-                let view = scroll.bounds();
+                // rows are kept and hazed down to the sheet's own foot, under a translucent bar too,
+                // while the sung line is pinned within the part above it
+                let full = scroll.bounds().size.height;
+                let view = self.shown(scroll.bounds(), window, cx);
                 if hazing && scroll.bounds_for_item(0).is_none() {
                     window.request_animation_frame();
                 }
@@ -1590,8 +1615,8 @@ impl Aside {
                         .then(|| viewport_place(&scroll, row, view, translation))
                         .flatten()
                         .filter(|place| {
-                            place.top + place.height < -view.size.height * SPARE_MARGIN
-                                || place.top > view.size.height * (1. + SPARE_MARGIN)
+                            place.top + place.height < -full * SPARE_MARGIN
+                                || place.top > full * (1. + SPARE_MARGIN)
                         });
                     self.settled.push(settled);
                     if let Some(place) = spared {
@@ -1621,13 +1646,22 @@ impl Aside {
                         animations && active && self.arrived.elapsed() < Motion::Base.span();
                     let shrinking = dimming.is_some();
                     let active_size = active_verse_size(verse);
-                    let small = verse / active_size;
-                    let big = active_size / verse;
-                    // both ways land on 1
-                    let lift = match (growing, shrinking) {
-                        (true, _) => small + (1. - small) * ramp(self.arrived, window),
-                        (_, true) => big - (big - 1.) * ramp(self.departed, window),
-                        _ => 1.,
+                    // A verse growing into the lead or shrinking out of it is drawn as text at
+                    // each size in between rather than scaled as a layer, which would soften it
+                    // and then snap sharp once the layer is gone. Both ways land on the exact
+                    // size the verse rests at.
+                    let size = match (growing, shrinking && !active) {
+                        (true, _) => {
+                            verse + stepped_size((active_size - verse) * ramp(self.arrived, window))
+                        }
+                        (_, true) => {
+                            verse
+                                + stepped_size(
+                                    (active_size - verse) * (1. - ramp(self.departed, window)),
+                                )
+                        }
+                        _ if active => active_size,
+                        _ => verse,
                     };
                     // A risen letter keeps its height until the verse is left behind or its last
                     // word has rung out, whichever comes later, and then settles with the line.
@@ -1654,21 +1688,11 @@ impl Aside {
                     };
                     let sung = Sung {
                         karaoke_tint: karaoke_tint(line, active, position, &theme),
-                        lift,
-                        from: match hugs_end(line.voice, sung.mirrored) {
-                            true => gpui::point(1., 0.5),
-                            false => gpui::point(0., 0.5),
-                        },
                         rise,
                         swell: animations && worded,
-                        fit: match active {
-                            true => 1.,
-                            false => small,
-                        },
-                        size: match active {
-                            true => active_size,
-                            false => verse,
-                        },
+                        off_grid: animations && worded,
+                        fit: size / active_size,
+                        size,
                         rise_steps: (rise.as_f32() * window.scale_factor() / RISE_STEP)
                             .ceil()
                             .max(1.),
@@ -1849,12 +1873,9 @@ impl Aside {
                             soft if soft > HAZE_LEAST => this.blur(soft),
                             _ => this,
                         });
-                    let verse_line = match (growing, shrinking, active) {
-                        (_, true, false) => verse_line.text_color(paint),
-                        (true, _, _) | (_, _, true) => {
-                            verse_line.text_size(active_size).text_color(paint)
-                        }
-                        _ => verse_line,
+                    let verse_line = match growing || shrinking || active {
+                        true => verse_line.text_size(size).text_color(paint),
+                        false => verse_line,
                     };
                     rendered.push(adrift(verse_line, translation, traded, window));
                 }
@@ -2066,7 +2087,7 @@ impl Aside {
 
     fn verse_slack(&self, count: usize, window: &Window, cx: &App) -> (Pixels, Pixels) {
         let scroll = self.verse_bar.read(cx).scroll().clone();
-        let view = scroll.bounds().size.height;
+        let view = self.shown(scroll.bounds(), window, cx).size.height;
         if view <= px(0.) {
             window.request_animation_frame();
             return (px(REST), px(REST));
@@ -2225,7 +2246,7 @@ impl Aside {
         else {
             return;
         };
-        let view = scroll.bounds();
+        let view = self.shown(scroll.bounds(), window, cx);
         // Preserve the fractional target. Spring scrolls are presented by the compositor, so the
         // text never has to walk the raster grid while the layer is settling.
         let goal = anchored_lyrics_offset(
@@ -2660,17 +2681,15 @@ fn fixed_lyrics_lane(rows: &[SharedString], voice: Voice, sung: &Sung) -> Div {
         .flex()
         .flex_col()
         .children(rows.iter().map(move |row| {
-            lifted(
-                raised(
-                    div()
-                        .relative()
-                        .w_full()
-                        .whitespace_nowrap()
-                        .when(hugs_end(voice, sung.mirrored), |this| this.text_right())
-                        .child(row.clone()),
-                    sung.rise,
-                ),
-                sung,
+            raised(
+                div()
+                    .relative()
+                    .w_full()
+                    .whitespace_nowrap()
+                    .when(hugs_end(voice, sung.mirrored), |this| this.text_right())
+                    .child(row.clone()),
+                sung.rise,
+                sung.off_grid,
             )
         }))
 }
@@ -2699,13 +2718,9 @@ pub(crate) fn verse(
         scripts: look.scripts,
         theme: *theme,
         karaoke_tint: karaoke_tint(line, look.active, position, theme),
-        lift: 1.,
-        from: match hugs_end(line.voice, mirrored) {
-            true => gpui::point(1., 0.5),
-            false => gpui::point(0., 0.5),
-        },
         rise: px(0.),
         swell: false,
+        off_grid: false,
         fit: 1.,
         size: look.size,
         rise_steps: 1.,
@@ -2726,13 +2741,10 @@ pub(crate) fn verse(
             line.voice,
             &sung,
         ),
-        _ => lifted(
-            div()
-                .w_full()
-                .when(hugs_end(line.voice, mirrored), |this| this.text_right())
-                .child(SharedString::from(line.text.clone())),
-            &sung,
-        ),
+        _ => div()
+            .w_full()
+            .when(hugs_end(line.voice, mirrored), |this| this.text_right())
+            .child(SharedString::from(line.text.clone())),
     };
     let active_size = active_verse_size(look.size);
     let haze = match effects() {
@@ -2897,32 +2909,24 @@ fn karaoke_lane(
             .children((0..plan.rows.len()).map(|row| {
                 let reveal = revealed(plan, row, &windows, position, edge_fade, sung.fit);
                 let paint = || lit(plan.text[row].clone(), reveal);
-                // A growing or shrinking verse is scaled as a layer, which keeps only what lies
-                // inside the row. Room above and below holds the risen letters and their glow.
-                let room = verse * SLICE_BLEED;
-                lifted(
-                    div()
-                        .flex()
-                        .py(room)
-                        .my(-room)
-                        .when(hugs_end(voice, sung.mirrored), |this| this.justify_end())
-                        .child(risen_row(
-                            plan,
-                            row,
-                            reveal,
-                            &paint,
-                            Letters {
-                                rise: &rise_of,
-                                glow: &glow_of,
-                                swell: &swell_of,
-                                swells: &swells_of,
-                                unit: &unit_of,
-                            },
-                            verse,
-                            sung,
-                        )),
-                    sung,
-                )
+                div()
+                    .flex()
+                    .when(hugs_end(voice, sung.mirrored), |this| this.justify_end())
+                    .child(risen_row(
+                        plan,
+                        row,
+                        reveal,
+                        &paint,
+                        Letters {
+                            rise: &rise_of,
+                            glow: &glow_of,
+                            swell: &swell_of,
+                            swells: &swells_of,
+                            unit: &unit_of,
+                        },
+                        verse,
+                        sung,
+                    ))
             })),
         true => div()
             .flex()
@@ -2947,7 +2951,11 @@ fn karaoke_lane(
                 };
                 let unit = unit_of(index);
                 let share = rise_of(unit, unit);
-                raised(lit(fragments[index].clone(), reveal), sung.rise * share)
+                raised(
+                    lit(fragments[index].clone(), reveal),
+                    sung.rise * share,
+                    sung.off_grid,
+                )
             })),
     }
 }
@@ -3110,7 +3118,7 @@ fn risen_row(
     });
     if together {
         let share = marks.first().map_or(0., |mark| mark.share);
-        return raised(paint(), sung.rise * share);
+        return raised(paint(), sung.rise * share, sung.off_grid);
     }
 
     let rtl = plan.rtl;
@@ -3121,7 +3129,13 @@ fn risen_row(
     };
     let tint = sung.karaoke_tint;
     let front = reveal.width.unwrap_or(row_width * reveal.share);
-    let blur = verse * GLOW_BLUR;
+    // the fill as the words are timed, before `revealed` stretched it to carry the soft edge past
+    // the row's ends, so a syllable's first letter starts to glow just as the syllable starts
+    let timed = match reveal.width.is_some() && row_width > px(0.) {
+        true => front * (row_width / (row_width + reveal.soft)),
+        false => front,
+    };
+    let blur = (verse * GLOW_BLUR).max(GLOW_BLUR_LEAST);
     // a right-to-left word is drawn whole, since its letters join across its syllables and
     // shaping them one by one would break them apart
     let mut pieces: Vec<(Mark, SharedString)> = Vec::with_capacity(marks.len());
@@ -3143,41 +3157,54 @@ fn risen_row(
         // which would soften it, and its box is the letter's own box at that size
         let drawn = match mark.grown > 0. {
             true => {
-                (sung.size.as_f32() * (1. + mark.grown) / SWELL_STEP).round() * SWELL_STEP
+                (sung.size.as_f32() * (1. + mark.grown) / SIZE_STEP).round() * SIZE_STEP
                     / sung.size.as_f32()
             }
             false => 1.,
         };
-        // a glowing letter lets some of its glow through
-        let lit = tint.opacity(1. - GLOW_SEE * (mark.glow / GLOW_MOST).min(1.));
         let width = mark.end - mark.start;
+        // how far past the letter's start the sweep has reached
+        let reached = front - mark.start;
+        // a letter glows as far as the fill has crossed it, so the glow follows the fill
+        let glow = match reveal.shown && width > px(0.) {
+            true => mark.glow * ease_in_out(((timed - mark.start) / width).clamp(0., 1.)),
+            false => 0.,
+        };
+        // a glowing letter lets some of its glow through
+        let lit = tint.opacity(1. - GLOW_SEE * (glow / GLOW_MOST).min(1.));
         // the letter moves away from its anchor by its exact growth rather than by the stepped
         // size it is drawn at, since one size step moves a letter far from its anchor by a
         // whole pixel or more, and the box reaches `bleed` past the letter on every side, so
         // nothing it paints is cut
         let near = mark.anchor + (mark.start - mark.anchor) * (1. + mark.grown) - bleed * drawn;
         let span = (width + bleed * 2.) * drawn;
+        // A letter that never moves, in a verse kept on the grid, stays hinted on a whole-pixel
+        // baseline as the whole row draws it, so it never shifts when a neighbour starts to glow.
+        // Every box inside keeps its fraction across, since a rounded one would shift the letter.
+        let rest = !sung.off_grid && mark.share <= 0. && drawn == 1.;
+        let grid = move |this: Div| match rest {
+            true => this.pixel_snap(true).pixel_snap_x(false),
+            false => this,
+        };
         let glyph = || {
-            place(div().absolute().top(bleed), bleed * drawn)
+            grid(place(div().absolute().top(bleed), bleed * drawn))
                 .whitespace_nowrap()
                 .child(text.clone())
         };
-        // how far past the letter's start the sweep has reached
-        let reached = front - mark.start;
         let full = reveal.shown && reached - reveal.soft >= width + bleed;
         let partly = reveal.shown && !full && reached > -bleed;
-        let halo = (mark.glow > 0.).then(|| {
+        let halo = (glow > 0.).then(|| {
             glyph()
                 .text_color(gpui::transparent_black())
                 .text_shadow([TextShadow {
-                    color: tint.opacity(mark.glow),
+                    color: tint.opacity(glow),
                     offset: Point::default(),
                     blur: blur * drawn,
                 }])
         });
         let sweep = partly.then(|| {
             let soft = reveal.soft * drawn;
-            place(div().absolute().top_0().bottom_0(), px(0.))
+            grid(place(div().absolute().top_0().bottom_0(), px(0.)))
                 .w((reached + bleed) * drawn)
                 .overflow_hidden()
                 .text_color(lit)
@@ -3187,7 +3214,7 @@ fn risen_row(
                 })
                 .child(glyph())
         });
-        let letter = place(div().absolute().top(-bleed).bottom(-bleed), near)
+        let letter = grid(place(div().absolute().top(-bleed).bottom(-bleed), near))
             .w(span)
             .when(drawn != 1., |this| this.text_size(sung.size * drawn))
             .children(halo)
@@ -3224,9 +3251,10 @@ fn risen(word: Div, rise: Pixels, above: Pixels) -> Div {
 }
 
 /// Raises an element in the flow by `rise`, in a wrapper that keeps its place on the pixel grid
-/// and lets the element inside move between pixels. An element at rest stays on the grid.
-fn raised(word: Div, rise: Pixels) -> Div {
-    match rise > px(0.) {
+/// and lets the element inside move between pixels. An element at rest stays on the grid unless
+/// `off_grid` asks it to be drawn the way it is when it moves.
+fn raised(word: Div, rise: Pixels, off_grid: bool) -> Div {
+    match rise > px(0.) || off_grid {
         true => div().pixel_snap(false).child(risen(word, rise, px(0.))),
         false => word,
     }
@@ -3300,9 +3328,10 @@ fn rising(
 }
 
 /// The opacity of the glow over a syllable sung from `start` to `end`, at `position`. Only a
-/// syllable held past `GLOW_SHORT` glows. The glow gathers over the start of the hold, keeps
-/// brightening through the first half of a hold past `GLOW_LONG`, and is gone by the time the
-/// syllable ends.
+/// syllable held past `GLOW_SHORT` glows, from the moment it starts. The glow holds through the
+/// syllable, keeps brightening through the first half of a hold past `GLOW_LONG`, and fades out
+/// once the syllable ends. Each letter shows only as much of it as the fill has reached, so the
+/// glow spreads across the word with the fill.
 fn glowing(
     start: std::time::Duration,
     end: std::time::Duration,
@@ -3310,18 +3339,17 @@ fn glowing(
 ) -> f32 {
     let held = end.saturating_sub(start);
     let secs = held.as_secs_f32();
-    let weight = ease_in_out(((secs - GLOW_SHORT) / (GLOW_LONG - GLOW_SHORT)).clamp(0., 1.));
-    if weight <= 0. {
+    let weight = ((secs - GLOW_SHORT) / (GLOW_LONG - GLOW_SHORT)).clamp(0., 1.);
+    if weight <= 0. || position < start {
         return 0.;
     }
     let fade = held
-        .mul_f32(0.5)
+        .div_f32(3.)
         .min(std::time::Duration::from_secs_f32(GLOW_FADE));
-    let gather = ease_in_out(progress_between(start, start + fade, position));
-    let gone = ease_in_out(progress_between(end.saturating_sub(fade), end, position));
+    let gone = ease_in_out(progress_between(end, end + fade, position));
     let longer = ease_in_out(((secs - GLOW_LONG) / (GLOW_LONGEST - GLOW_LONG)).clamp(0., 1.));
-    let swell = ease_in_out(progress_between(start + fade, start + held / 2, position));
-    (GLOW * weight + (GLOW_MOST - GLOW) * longer * swell) * gather * (1. - gone)
+    let swell = ease_in_out(progress_between(start, start + held / 2, position));
+    (GLOW * weight + (GLOW_MOST - GLOW) * longer * swell) * (1. - gone)
 }
 
 /// How much larger the `letter`th of the `letters` of a syllable sung from `start` to `end` is
@@ -3512,12 +3540,12 @@ fn secondary_lyrics_lane(
     let karaoke_capable = sung.karaoke && lane.worded();
     // a lane holds still while the line above it grows and rises
     let still = Sung {
-        lift: 1.,
         glow: false,
         fit: 1.,
         size,
         rise: px(0.),
         swell: false,
+        off_grid: false,
         ..*sung
     };
     let lyrics =
@@ -3773,12 +3801,10 @@ fn ramp(at: std::time::Instant, window: &mut Window) -> f32 {
     ease_out_expo(progress)
 }
 
-/// Scales one line of text without touching the space between it and the next.
-fn lifted(row: Div, sung: &Sung) -> Div {
-    match sung.lift == 1. {
-        true => row,
-        false => row.layer_scale(sung.lift).layer_scale_origin(sung.from),
-    }
+/// Rounds a font size, or the part of one a verse has grown by, to the nearest `SIZE_STEP`, so
+/// text that grows or shrinks through many sizes keeps few of them in the glyph atlas.
+fn stepped_size(size: Pixels) -> Pixels {
+    px((size.as_f32() / SIZE_STEP).round() * SIZE_STEP)
 }
 
 /// How much a window grows fullscreen lyrics past `LYRICS_FRAME`. The tighter of its width and
@@ -4283,7 +4309,10 @@ fn viewport_haze(
     let Some(place) = viewport_place(scroll, row, view, drift) else {
         return 0.;
     };
-    if place.top + place.height + margin < px(0.) || place.top - margin > view.size.height {
+    // `view` may stop above a translucent bar, and the rows under it still show through
+    if place.top + place.height + margin < px(0.)
+        || place.top - margin > scroll.bounds().size.height
+    {
         return 0.;
     }
     place.travel.abs().powf(HAZE)

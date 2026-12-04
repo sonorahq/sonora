@@ -24,7 +24,7 @@ use ui::{
 };
 
 use crate::chrome::tools;
-use crate::chrome::{Toolbar, Tooled};
+use crate::chrome::{Tool, Toolbar, Tooled};
 use crate::shared::about::{AboutArtist, about_modal};
 use crate::shared::album_grid::CardGrid;
 use crate::shared::cards::{self, ReleaseFilter};
@@ -1319,7 +1319,7 @@ impl Tooled for ArtistView {
         self.toolbar.clone()
     }
 
-    fn tools(&self, _cx: &App) -> Vec<AnyElement> {
+    fn tools(&self, _cx: &App) -> Vec<Tool> {
         let viewed = self.me.clone();
 
         vec![tools::views(&self.popovers, self.mode, move |mode, cx| {
@@ -1397,6 +1397,7 @@ impl Render for ArtistView {
             .artist()
             .is_some_and(|artist| artist.banner.is_some());
         let margin = crate::chrome::Chrome::margin(window, cx);
+        let sides = crate::chrome::Chrome::sides(Pixels::ZERO, window, cx);
         let rise = match banner_shown {
             true => ((self.width + (inset + margin) * 2.) / BANNER_BOX - inset - cover)
                 .max(cover * BANNER_RISE_LEAST)
@@ -1434,7 +1435,7 @@ impl Render for ArtistView {
             .child(
                 div()
                     .relative()
-                    .px(margin)
+                    .map(|this| sides.pad(this))
                     .pt(rise)
                     .children(banner)
                     .child(head)
@@ -1456,7 +1457,7 @@ impl Render for ArtistView {
             )
             .child(
                 div()
-                    .px(margin)
+                    .map(|this| sides.pad(this))
                     .child(tracks)
                     .children(upcoming)
                     .children(grid)

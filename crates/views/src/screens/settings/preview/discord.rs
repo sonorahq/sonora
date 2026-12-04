@@ -3,7 +3,8 @@
 //! status the way `state::discord` would send it for a track from listening history. It is also
 //! where those settings change: the status name opens a menu of names, and the provider badge
 //! and the buttons turn on and off where they stand, drawn as dashed outlines with a plus while
-//! off. Screen readers hear it as a named group of its text lines, the name's picker and a
+//! off, and a button that is on carries a cross while it can be changed. Screen readers hear it
+//! as a named group of its text lines, the name's picker and, while the card can be changed, a
 //! toggle button for the badge and for each button.
 
 use std::cell::Cell;
@@ -94,6 +95,10 @@ const GHOST_EDGE: u32 = 0xffffff4d;
 const GHOST_TEXT: u32 = 0xffffff8c;
 /// How large the plus on a badge or button that is off draws.
 const PLUS: Pixels = px(14.);
+/// The cross at the right end of a button that is on and can be changed, how large it draws and
+/// how far it sits from the button's edge.
+const CROSS: Pixels = px(12.);
+const CROSS_INSET: Pixels = px(10.);
 /// The popover key of the status name's menu, how far the header's hover fill reaches past
 /// its text, and the fill itself, white at low strength over the card.
 const NAME_MENU: &str = "discord-name";
@@ -396,9 +401,9 @@ struct Link {
     press: Option<Press>,
 }
 
-/// A button under the status the way Discord draws it while `on`, or a dashed outline with a
-/// plus while off. One that can be changed is a toggle button to screen readers, and a plain
-/// button otherwise.
+/// A button under the status the way Discord draws it while `on`, with a cross at its right end
+/// while it can be changed, or a dashed outline with a plus while off. One that can be changed
+/// is a toggle button to screen readers, and a plain button otherwise.
 fn link(link: Link) -> impl IntoElement {
     let Link {
         id,
@@ -415,6 +420,7 @@ fn link(link: Link) -> impl IntoElement {
         .when(editable, |this| {
             this.aria_toggled(gpui::accesskit::Toggled::from(on))
         })
+        .relative()
         .h(BUTTON_HEIGHT)
         .w_full()
         .flex()
@@ -440,6 +446,17 @@ fn link(link: Link) -> impl IntoElement {
                 ),
         })
         .child(label)
+        .when(on && editable, |this| {
+            this.child(
+                svg()
+                    .path(icons::path("icons/x.svg"))
+                    .absolute()
+                    .right(CROSS_INSET)
+                    .top((BUTTON_HEIGHT - CROSS) / 2.)
+                    .size(CROSS)
+                    .text_color(rgba(GHOST_TEXT)),
+            )
+        })
         .when_some(press, |this, press| {
             this.cursor_pointer()
                 .on_click(move |event, window, cx| press(event, window, cx))

@@ -671,7 +671,9 @@ impl Render for SongView {
                     .hold()
                     .bottom_inset(crate::chrome::Chrome::track_bottom(cx))
                     .top_inset(crate::chrome::Chrome::sheet_corners(cx).top_right)
-                    .px(theme.metrics.inset + crate::chrome::Chrome::margin(window, cx))
+                    .map(|page| {
+                        crate::chrome::Chrome::sides(theme.metrics.inset, window, cx).pad(page)
+                    })
                     .py(theme.metrics.inset)
                     .when(loading && track.is_none(), |this| {
                         this.child(self.loading(cx))

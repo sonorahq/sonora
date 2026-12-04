@@ -411,7 +411,7 @@ settings-lyrics-for-local-files-detail = Dùng siêu dữ liệu từ tệp cụ
 settings-artwork-for-local-files = Ảnh bìa cho tệp cục bộ
 settings-artwork-for-local-files-detail = Dùng siêu dữ liệu từ tệp cục bộ để tìm ảnh bìa trên Deezer cho trạng thái Discord của bạn
 settings-discord-upload-covers = Tải lên ảnh bìa
-settings-discord-upload-covers-detail = Tải ảnh bìa từ máy chủ hoặc tệp cục bộ của bạn lên uguu.se trong 3 giờ để trạng thái hiển thị đúng ảnh đó, thay vì ảnh tìm được trên mạng
+settings-discord-upload-covers-detail = Tải ảnh bìa từ máy chủ hoặc tệp cục bộ của bạn lên covers.sonorahq.org trong 3 giờ để trạng thái hiển thị đúng ảnh đó, thay vì ảnh tìm được trên mạng
 settings-karaoke-lyrics = Karaoke
 settings-karaoke-lyrics-detail = Làm nổi bật lời bài hát theo từng từ khi có dữ liệu thời gian
 settings-blur-lyrics = Làm mờ các dòng không hoạt động
@@ -518,7 +518,7 @@ settings-team = Nhóm
 settings-role-lead-maintainer = Người duy trì chính
 settings-role-maintainer = Người duy trì
 settings-role-contributor = Người đóng góp
-settings-notice = Bản quyền © 2026 Những người đóng góp cho Sonora. Sonora hoàn toàn không đi kèm bất kỳ bảo hành nào. Đây là phần mềm tự do và bạn được phép phân phối lại theo các điều khoản của Giấy phép Công cộng GNU phiên bản 3 trở lên. Sonora là ứng dụng không chính thức và không liên kết với Spotify AB.
+settings-notice = Bản quyền © 2026 Những người đóng góp cho Sonora. Sonora hoàn toàn không đi kèm bất kỳ bảo hành nào. Đây là phần mềm tự do và bạn được phép phân phối lại theo các điều khoản của Giấy phép Công cộng GNU phiên bản 3 trở lên. Sonora là ứng dụng khách không chính thức.
 
 # themes
 theme-system = Hệ thống

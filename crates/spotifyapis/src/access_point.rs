@@ -379,8 +379,14 @@ async fn serve(
                         let result = match command {
                             KEY => body.get(4..20).and_then(|key| <[u8; 16]>::try_from(key).ok())
                                 .context("Spotify returned an invalid audio key"),
-                            _ if body.get(4..6) == Some([0, 1].as_slice()) => Err(AudioKeyError::Denied.into()),
-                            _ => Err(AudioKeyError::Throttled.into()),
+                            _ => {
+                                let code = body.get(4..6).map(|code| u16::from_be_bytes([code[0], code[1]]));
+                                log::debug!("spotify: the access point refused an audio key with code {code:?}");
+                                match code {
+                                    Some(1) => Err(AudioKeyError::Denied.into()),
+                                    _ => Err(AudioKeyError::Throttled.into()),
+                                }
+                            }
                         };
                         if let Ok(key) = &result {
                             if cache.len() >= KEY_CACHE {
@@ -412,6 +418,7 @@ async fn serve(
                 body.extend_from_slice(&track);
                 body.extend_from_slice(&next.to_be_bytes());
                 body.extend_from_slice(&[0; 2]);
+                log::debug!("spotify: asking the access point for an audio key");
                 write_packet(&mut socket, (REQUEST_KEY, body), Some(request.deadline)).await?;
                 pending = Some((next, request));
                 next = next.wrapping_add(1);

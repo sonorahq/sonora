@@ -22,6 +22,7 @@ const AVATAR: f32 = 1.2;
 const LICENSE_URL: &str = "https://www.gnu.org/licenses/gpl-3.0.html";
 const SOURCE_URL: &str = "https://github.com/sonorahq/sonora";
 const CONTRIBUTORS_URL: &str = "https://github.com/sonorahq/sonora/graphs/contributors";
+const AI_URL: &str = "https://sonorahq.org/docs/ai";
 /// How many faces stand for the contributors outside the team.
 const FACES: usize = 6;
 /// How large a face in the stack of other contributors draws, as a share of a list thumbnail.
@@ -342,7 +343,18 @@ impl SettingsView {
                 .child(members)
                 .when_some(others, |body, others| {
                     body.child(div().flex().justify_center().child(others))
-                }),
+                })
+                .child(
+                    div().flex().justify_center().child(
+                        Button::new("settings-ai")
+                            .ghost()
+                            .small()
+                            .tint(theme.muted_foreground)
+                            .label(t!("settings-ai"))
+                            .trailing("icons/external-link.svg")
+                            .on_click(|_, _, cx| Confirm::website(AI_URL, cx)),
+                    ),
+                ),
             window,
             cx,
         )
