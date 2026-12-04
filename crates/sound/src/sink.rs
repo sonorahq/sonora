@@ -278,7 +278,7 @@ impl Iterator for Chunk {
             return None;
         };
         if self.at == 0 {
-            self.format.publish(self.rate, self.channels);
+            self.format.publish(self.rate, self.channels, self.born);
         }
         self.at += 1;
         self.unreported += 1;

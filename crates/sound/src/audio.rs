@@ -71,14 +71,15 @@ impl Meter {
     }
 }
 
-/// The rate and channel count each chunk publishes as it yields its first sample. Zero tells the
-/// chain to pass through queue silence without processing it.
+/// The rate, channel count and cue generation each chunk publishes as it yields its first sample.
+/// Zero tells the chain to pass through queue silence without processing it.
 #[derive(Clone, Default)]
 pub(crate) struct PublishedFormat(Arc<AtomicU64>);
 
 impl PublishedFormat {
-    pub(crate) fn publish(&self, rate: SampleRate, channels: ChannelCount) {
-        let word = u64::from(rate.get()) << 16 | u64::from(channels.get());
+    pub(crate) fn publish(&self, rate: SampleRate, channels: ChannelCount, born: u32) {
+        let word =
+            u64::from(born as u16) << 48 | u64::from(rate.get()) << 16 | u64::from(channels.get());
         self.0.store(word, Ordering::Relaxed);
     }
 
@@ -96,8 +97,8 @@ pub(crate) struct Frames {
     format: PublishedFormat,
     /// The word last read, so a change is noticed on the sample that brings it.
     seen: u64,
-    /// The format the stages last took up. A queue that runs dry and comes back in it keeps
-    /// their state, so an underrun adds no click to its gap.
+    /// The format and cue generation the stages last took up. A queue that runs dry and comes
+    /// back in both keeps their state, so an underrun adds no click to its gap.
     taken: u64,
     channel: u16,
 }
@@ -105,8 +106,8 @@ pub(crate) struct Frames {
 /// Where the sample just pulled sits in its frame.
 pub(crate) struct Place {
     pub channel: u16,
-    /// Whether this sample brought a format other than the one last taken up, which the stage
-    /// takes up before using it.
+    /// Whether this sample brought a format or cue generation other than the one last taken up,
+    /// which the stage takes up before using it.
     pub changed: bool,
 }
 
