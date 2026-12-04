@@ -6,7 +6,7 @@ use gpui::{AnyElement, App, Context, Div, MouseUpEvent, SharedString, Window, di
 use i18n::t;
 use music::drm::Origin;
 use music::{Codec, Encoding, Offer, Quality, Transcode};
-use state::{CdmState, Sleep, SoloistState};
+use state::{CROSSFADE_CHOICES, CdmState, Sleep, SoloistState};
 use ui::{ActiveTheme as _, Button, MenuItem, OptionCard, Picker, Scrubber, Switch, Text};
 
 use super::rows::{Announced as _, grid, segmented};
@@ -33,7 +33,7 @@ const SLEEP_LAST: usize = (SLEEP_MAX_MINUTES - SLEEP_MIN_MINUTES + 1) as usize
 impl SettingsView {
     pub(super) fn playback_groups(&self, cx: &App) -> Vec<Group> {
         let capabilities = self.session.read(cx).capabilities();
-        let mut playing = vec![Slot::Normalisation, Slot::Gapless];
+        let mut playing = vec![Slot::Normalisation, Slot::Gapless, Slot::Crossfade];
         if self.session.read(cx).provider_slug() == Some("youtube") {
             playing.push(Slot::SponsorBlock);
         }
@@ -95,6 +95,36 @@ impl SettingsView {
                         .update(cx, |playback, cx| playback.set_gapless(!on, cx));
                 }))
                 .into_any_element(),
+        )
+    }
+
+    /// How long the end of one track fades into the next, which also beat-matches the incoming
+    /// track's tempo to the outgoing one's. Off leaves the gapless join as it was.
+    pub(super) fn crossfade_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let seconds = self.playback.read(cx).crossfade().as_secs() as u32;
+
+        let control = segmented(
+            "crossfade",
+            CROSSFADE_CHOICES.map(|choice| {
+                (
+                    choice,
+                    match choice {
+                        0 => t!("settings-crossfade-off"),
+                        _ => t!("settings-crossfade-seconds", seconds = choice),
+                    },
+                )
+            }),
+            seconds,
+            cx.listener(move |this, choice: &u32, _, cx| {
+                this.playback
+                    .update(cx, |playback, cx| playback.set_crossfade(*choice, cx));
+                cx.notify();
+            }),
+        );
+
+        self.row(
+            t!("settings-crossfade"),
+            control.name(t!("settings-crossfade")).into_any_element(),
         )
     }
 

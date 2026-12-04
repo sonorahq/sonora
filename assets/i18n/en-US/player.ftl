@@ -21,6 +21,7 @@ player-shuffle = Shuffle
 player-repeat = Repeat
 player-repeat-all = Repeat all
 player-repeat-one = Repeat one
+player-crossfade = Crossfade
 player-mute = Mute
 player-unmute = Unmute
 player-previous = Previous track

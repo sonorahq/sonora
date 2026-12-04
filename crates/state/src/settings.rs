@@ -352,6 +352,11 @@ const DEFAULT_LYRICS_SCALE: f32 = 1.;
 const DEFAULT_STARTUP: &str = "home";
 /// "Whatever the platform uses".
 pub const SYSTEM_FONT: &str = "auto";
+/// The crossfade lengths a listener can pick, in seconds. Zero joins tracks without a fade, the
+/// way a gapless engine always has.
+pub const CROSSFADE_CHOICES: [u32; 6] = [0, 2, 4, 6, 8, 12];
+/// How long a crossfade comes on at before any length was ever chosen, in seconds.
+const CROSSFADE_FIRST: u32 = 6;
 /// Every lyrics source Sonora knows by the name its provider reports, in the order a fresh
 /// install prefers them.
 pub const LYRICS_SOURCES: [&str; 10] = [
@@ -393,6 +398,11 @@ struct Values {
     provider: Option<String>,
     normalisation: bool,
     gapless: bool,
+    /// How long one track fades into the next, in seconds. Zero leaves gapless playback as it is.
+    crossfade: u32,
+    /// The crossfade length it was switched off at, so switching it back on from the player
+    /// restores the length chosen rather than a fixed one.
+    crossfade_last: u32,
     sponsorblock: bool,
     /// Whether played tracks are kept, sealed, so playing one again downloads nothing.
     keep_tracks: bool,
@@ -803,6 +813,8 @@ impl Default for Values {
             provider: None,
             normalisation: false,
             gapless: true,
+            crossfade: 0,
+            crossfade_last: CROSSFADE_FIRST,
             sponsorblock: false,
             keep_tracks: true,
             offline_mode: false,
@@ -1255,6 +1267,23 @@ impl AppSettings {
 
     pub fn gapless(&self) -> bool {
         self.values.gapless
+    }
+
+    /// How long one track fades into the next, in seconds, held to one of
+    /// [`CROSSFADE_CHOICES`] whatever a hand-edited settings file says.
+    pub fn crossfade(&self) -> u32 {
+        nearest_crossfade(self.values.crossfade)
+    }
+
+    /// The length a crossfade comes back on at when a listener turns it on from the player,
+    /// in seconds: the last one they set, or [`CROSSFADE_FIRST`] before they ever have. Zero
+    /// means the fade is off, which is no length to come back on at.
+    pub fn crossfade_last(&self) -> u32 {
+        CROSSFADE_CHOICES
+            .into_iter()
+            .filter(|choice| *choice > 0)
+            .min_by_key(|choice| choice.abs_diff(self.values.crossfade_last))
+            .unwrap_or(CROSSFADE_FIRST)
     }
 
     pub fn sponsorblock(&self) -> bool {
@@ -1957,6 +1986,22 @@ impl AppSettings {
 
     pub fn set_gapless(&mut self, gapless: bool, cx: &mut Context<Self>) {
         self.values.gapless = gapless;
+        self.schedule_save(cx);
+    }
+
+    /// Sets how long one track fades into the next, in seconds. Only the choices in
+    /// [`CROSSFADE_CHOICES`] are kept.
+    pub fn set_crossfade(&mut self, crossfade: u32, cx: &mut Context<Self>) {
+        let was = nearest_crossfade(self.values.crossfade);
+        self.values.crossfade = nearest_crossfade(crossfade);
+        // Switching it off keeps the length it was, so it comes back on where it was left: the
+        // length just turned off when there was one, and the one held before it when the file
+        // held a length no one turned off through here. Already off leaves it alone.
+        if self.values.crossfade > 0 {
+            self.values.crossfade_last = self.values.crossfade;
+        } else if was > 0 {
+            self.values.crossfade_last = was;
+        }
         self.schedule_save(cx);
     }
 
@@ -3685,6 +3730,17 @@ fn place_lyrics_provider(
         order[index] = name;
     }
     true
+}
+
+/// The crossfade length nearest to `seconds`, held to one of [`CROSSFADE_CHOICES`]. Every path
+/// that takes a length, from the preference, a hand-edited file or the player bar, runs it
+/// through here, so what is compared, saved and applied to the engines is one number: eight
+/// seconds saved is eight seconds played, and never eight saved against nine heard.
+pub(crate) fn nearest_crossfade(seconds: u32) -> u32 {
+    CROSSFADE_CHOICES
+        .into_iter()
+        .min_by_key(|choice| choice.abs_diff(seconds))
+        .unwrap_or_default()
 }
 
 #[cfg(test)]

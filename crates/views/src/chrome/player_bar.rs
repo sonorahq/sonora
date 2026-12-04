@@ -596,9 +596,10 @@ impl PlayerBar {
             + Self::rising_side(window, cx)
     }
 
-    /// How wide the small transport stands: five icon buttons `TRANSPORT_GAP` apart.
+    /// How wide the small transport stands: six icon buttons `TRANSPORT_GAP` apart, the five
+    /// transport controls and the crossfade switch after them.
     fn transport_width(window: &Window) -> Pixels {
-        px(ICON_BUTTON) * 5. + window.rem_size() * TRANSPORT_GAP * 4.
+        px(ICON_BUTTON) * 6. + window.rem_size() * TRANSPORT_GAP * 5.
     }
 
     /// How wide the bar's right side stands with its volume folded into a button: the icon

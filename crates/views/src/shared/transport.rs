@@ -180,6 +180,7 @@ pub(crate) fn transport(playback: &Entity<Playback>, big: bool, cx: &App) -> imp
         .child(toggle(playback, big, frosted, cx))
         .child(next(playback, frosted, cx))
         .child(repeat(playback, frosted, cx))
+        .child(crossfade(playback, frosted, cx))
 }
 
 pub(crate) fn toggle(playback: &Entity<Playback>, big: bool, frosted: bool, cx: &App) -> Button {
@@ -264,6 +265,30 @@ fn repeat(playback: &Entity<Playback>, frosted: bool, cx: &App) -> Button {
         .disabled(live)
         .on_click(move |_, _, cx| {
             playback.update(cx, |playback, cx| playback.cycle_repeat(cx));
+        })
+}
+
+/// Whether one track fades into the next, switched on at the length last chosen rather than
+/// sent to settings for a length.
+fn crossfade(playback: &Entity<Playback>, frosted: bool, cx: &App) -> Button {
+    let theme = *cx.theme();
+    let on = !playback.read(cx).crossfade().is_zero();
+    let playback = playback.clone();
+
+    Button::new("crossfade")
+        .ghost()
+        .when(frosted, Button::frosted)
+        .small()
+        .icon("icons/blend.svg")
+        .indicator(on)
+        .aria_toggled(Toggled::from(on))
+        .tooltip_above("player-crossfade")
+        .tint(match on {
+            true => theme.primary,
+            false => theme.muted_foreground,
+        })
+        .on_click(move |_, _, cx| {
+            playback.update(cx, |playback, cx| playback.toggle_crossfade(cx));
         })
 }
 
