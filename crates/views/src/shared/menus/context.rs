@@ -100,9 +100,8 @@ pub(crate) struct ItemMenu {
     _library: Rc<Subscription>,
 }
 
-/// The Save to rows of one selection on one shelf. Testing each playlist against each named
-/// track costs playlists times tracks, so it happens once per change of the library rather than
-/// on every frame and keystroke the menu is open for.
+/// The Save to rows of one selection on one shelf, worked out again only when the selection or
+/// the library changes.
 struct SaveRows {
     changes: u64,
     shelf: Shelf,

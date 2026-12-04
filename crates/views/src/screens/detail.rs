@@ -100,7 +100,7 @@ pub(crate) struct DetailView {
     /// How long the page's tracks run together, summed when the page changes rather than on
     /// every frame.
     runtime: Duration,
-    /// Where the page's own download stands, which is all the page itself draws of downloads.
+    /// The download status and progress shown in the page header.
     download: Option<(Option<Progress>, u32)>,
     width: Pixels,
     scrollbar: Entity<Scrollbar>,
@@ -246,9 +246,6 @@ impl DetailView {
             .detach();
         }
 
-        // Progress only redraws the download button, and only the page's own. A filtered table
-        // rebuilds when what it shows may have changed, since a rebuild drops the open menu and
-        // the selection.
         let downloads = Sonora::global(cx).downloads.clone();
         cx.observe(&downloads, |this, downloads, cx| {
             let download = page_download(this.detail.read(cx), downloads.read(cx));
@@ -258,6 +255,9 @@ impl DetailView {
             }
         })
         .detach();
+        // Every change to the download list notifies, which keeps the toolbar's Downloaded
+        // filter current. A rebuild drops the open menu and the selection, so only a filtered
+        // table rebuilds.
         cx.subscribe(&downloads, |this, _, _: &DownloadsChanged, cx| {
             if this.table.narrowed(cx) {
                 this.rebuild(cx);
@@ -1063,9 +1063,8 @@ fn page_download(detail: &Detail, downloads: &Downloads) -> Option<(Option<Progr
     Some((downloads.set(kind, id), downloads.share(kind, id).to_bits()))
 }
 
-/// Redraws a page's table when the download marks on its rows move, whether a download moved
-/// them or the page reloaded under them. A download of anything the page does not list leaves it
-/// be, where `tracks::follow_downloads` redraws on every one.
+/// Redraws the table when the download marks on its rows change, whether a download or a page
+/// reload changed them.
 fn follow_marks<T: 'static>(detail: &Entity<Detail>, cx: &mut Context<T>) {
     let downloads = Sonora::global(cx).downloads.clone();
     let drawn = Rc::new(Cell::new(marks(detail.read(cx), downloads.read(cx))));

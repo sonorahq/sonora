@@ -246,9 +246,8 @@ impl Group {
     }
 }
 
-/// Everything the settings pages draw from `Playback`. A notify that changes none of it, such
-/// as a volume step or a buffering report, leaves them be. A row or a preview that reads more of
-/// Playback adds it here.
+/// Everything the settings pages draw from `Playback`, so a volume step or a buffering report
+/// leaves them be. A row or a preview that reads more of Playback adds it here.
 #[derive(PartialEq)]
 struct Drawn {
     normalisation: bool,

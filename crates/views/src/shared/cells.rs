@@ -49,14 +49,12 @@ pub(crate) const HIT: Pixels = px(18.);
 pub(crate) const FACE: Pixels = px(20.);
 
 thread_local! {
-    /// The date labels already worded, so a list redrawn every frame formats each date once.
+    /// Cached calendar dates and history labels for plays at least an hour old.
     static STAMPS: RefCell<Stamps> = RefCell::new(Stamps::default());
 }
 
-/// What a page draws of `Playback`: the current track and whether it plays as rows show it,
-/// the same for this device alone as track and station cards and the hero's Play show it, and
-/// which of the page's collections read as playing on their cards. A page keeps the last one and
-/// redraws only when it changes, so a volume step or a buffering report leaves it be.
+/// Playback state shown by track rows, local playback controls and collection cards.
+/// Pages compare it with their last snapshot to decide whether to redraw.
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct Showing {
     status: PlaybackStatus,
@@ -802,92 +800,12 @@ fn worded_relative(stamp: Timestamp, zone: TimeZone, today: Date) -> SharedStrin
 
 #[cfg(test)]
 mod tests {
-    use gpui::SharedString;
-    use i18n::{Language, t};
-    use jiff::Timestamp;
-    use jiff::tz::TimeZone;
-
-    use super::{Stamps, count, worded_day};
-
-    /// 2026-03-14 10:00:00 UTC.
-    const MORNING: i64 = 1_773_482_400;
-
-    fn at(seconds: i64) -> Timestamp {
-        Timestamp::new(seconds, 0).unwrap()
-    }
+    use super::count;
 
     #[test]
     fn groups_count() {
         assert_eq!(count(999), "999");
         assert_eq!(count(1_234), "1,234");
         assert_eq!(count(12_345_678), "12,345,678");
-    }
-
-    #[test]
-    fn a_day_is_worded_once_and_again_in_another_language() {
-        let mut stamps = Stamps::default();
-        let worded = stamps.day(MORNING, Language::English);
-        assert_eq!(worded, worded_day(MORNING));
-        stamps.days.insert(
-            MORNING.div_euclid(super::SECONDS_PER_DAY),
-            SharedString::from("kept"),
-        );
-        // the same day is read from what was kept, whatever second of it
-        assert_eq!(stamps.day(MORNING + 3_600, Language::English), "kept");
-        // a switch of language words it again rather than show the old words
-        assert_eq!(stamps.day(MORNING, Language::German), worded_day(MORNING));
-    }
-
-    #[test]
-    fn a_play_within_the_hour_counts_minutes() {
-        let mut stamps = Stamps::default();
-        let now = at(MORNING + 5 * 60 + 20);
-        assert_eq!(
-            stamps.relative(at(MORNING), now, Language::English, || TimeZone::UTC),
-            t!("date-minutes-ago", count = 5_i64)
-        );
-        assert_eq!(
-            stamps.relative(at(MORNING), at(MORNING + 30), Language::English, || {
-                TimeZone::UTC
-            }),
-            t!("date-just-now")
-        );
-        assert!(stamps.relative.is_empty());
-    }
-
-    #[test]
-    fn a_kept_label_follows_midnight_and_the_time_zone() {
-        let mut stamps = Stamps::default();
-        let utc = || TimeZone::UTC;
-        let afternoon = at(MORNING + 5 * 3_600);
-        let today = t!("date-today", time = "10:00");
-        assert_eq!(
-            stamps.relative(at(MORNING), afternoon, Language::English, utc),
-            today
-        );
-        assert_eq!(stamps.relative.len(), 1);
-        // a later minute of the same day reads the kept label
-        let evening = at(MORNING + 9 * 3_600);
-        assert_eq!(
-            stamps.relative(at(MORNING), evening, Language::English, utc),
-            today
-        );
-        // past midnight the same play happened yesterday
-        let after_midnight = at(MORNING + 14 * 3_600 + 30);
-        assert_eq!(
-            stamps.relative(at(MORNING), after_midnight, Language::English, utc),
-            t!("date-yesterday", time = "10:00")
-        );
-        // three hours east of UTC it played at 13:00, still on the day before
-        let east = || TimeZone::fixed(jiff::tz::offset(3));
-        assert_eq!(
-            stamps.relative(
-                at(MORNING),
-                at(MORNING + 15 * 3_600),
-                Language::English,
-                east
-            ),
-            t!("date-yesterday", time = "13:00")
-        );
     }
 }

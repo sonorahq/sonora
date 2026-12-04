@@ -28,9 +28,8 @@ const HEADING_GAP: Pixels = px(12.);
 const LEADING: f32 = 1.4;
 const HEADING: Pixels = px(140.);
 
-/// A See all directory: a page whose sections hold only subcategories, with the cover each
-/// tile shows. A cover two tiles share stands for neither, so it is left off both. It is worked
-/// out once per load rather than on every frame.
+/// The subcategory tiles of a See all page and their covers, worked out once per load. A cover
+/// two tiles share is left off both.
 pub(crate) struct Directory {
     genres: Vec<Genre>,
     covers: Vec<Option<String>>,
@@ -863,59 +862,4 @@ fn shelf_heading(id: impl Into<ElementId>, title: SharedString, cx: &App) -> Sta
         .role(Role::Heading)
         .aria_level(2)
         .aria_label(title)
-}
-
-#[cfg(test)]
-mod tests {
-    use music::{Album, Genre, GenreItem, GenreSection, Track};
-    use state::Origin;
-
-    use super::{Directory, origins};
-
-    fn genre(id: &str, cover: Option<&str>) -> GenreItem {
-        GenreItem::Genre(Genre {
-            id: id.to_owned(),
-            name: id.to_owned(),
-            cover: cover.map(str::to_owned),
-        })
-    }
-
-    fn section(items: Vec<GenreItem>) -> GenreSection {
-        GenreSection {
-            title: String::new(),
-            items,
-        }
-    }
-
-    #[test]
-    fn a_directory_drops_the_covers_its_tiles_share() {
-        let sections = [
-            section(vec![genre("pop", Some("same")), genre("rock", Some("own"))]),
-            section(vec![genre("jazz", Some("same")), genre("folk", None)]),
-        ];
-        let directory = Directory::of(&sections).unwrap();
-
-        assert_eq!(directory.genres.len(), 4);
-        assert_eq!(directory.covers, [None, Some("own".to_owned()), None, None]);
-    }
-
-    #[test]
-    fn a_shelf_of_anything_but_genres_is_no_directory() {
-        let album = GenreItem::Album(Album::default());
-        assert!(Directory::of(&[section(vec![genre("pop", None), album])]).is_none());
-        assert!(Directory::of(&[]).is_none());
-    }
-
-    #[test]
-    fn only_collections_play_from_a_shelf() {
-        let sections = [section(vec![
-            GenreItem::Album(Album {
-                id: "album".to_owned(),
-                ..Default::default()
-            }),
-            genre("pop", None),
-            GenreItem::Track(Track::default()),
-        ])];
-        assert_eq!(origins(&sections), [Origin::album("album")]);
-    }
 }

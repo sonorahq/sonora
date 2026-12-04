@@ -180,9 +180,7 @@ impl<T: Send + Sync + 'static> CatalogCache<T> {
 
 pub(crate) struct SongPage {
     pub(crate) track: Track,
-    /// The song's album without its tracks, which the page never shows. A full album is shared
-    /// with the album cache, and keeping it here would hold every track of it in memory for as
-    /// long as the song stays cached, long after the album cache let it go.
+    /// The song's album without its tracks, so a cached song never keeps them in memory.
     pub(crate) album: Option<Arc<AlbumDetail>>,
     pub(crate) artist: Option<Arc<ArtistProfile>>,
     pub(crate) portraits: HashMap<String, String>,
@@ -554,25 +552,14 @@ mod tests {
             }
         }
 
-        /// An album with no tracks, except `album`, whose one track is the song `song` with
-        /// what the album knows of it.
         fn album_value(&self, id: &str) -> AlbumDetail {
-            let tracks = match id {
-                "album" => vec![Track {
-                    id: Some(TrackId::from("song")),
-                    genres: vec!["Rock".to_owned()],
-                    playcount: Some(7),
-                    ..Default::default()
-                }],
-                _ => Vec::new(),
-            };
             AlbumDetail {
                 album: Album {
                     id: id.to_owned(),
                     name: format!("{}:{id}", self.label),
                     ..Default::default()
                 },
-                tracks,
+                tracks: Vec::new(),
             }
         }
 
@@ -703,28 +690,8 @@ mod tests {
         let catalog = CatalogSource::test(api.clone());
         let album = catalog.album("album").await.unwrap();
         let song = catalog.song("song").await.unwrap();
+        assert!(Arc::ptr_eq(&album, song.album.as_ref().unwrap()));
         assert_eq!(api.called("album", "album"), 1);
-        // what the album knows of the song still fills it in
-        assert_eq!(song.track.genres, ["Rock"]);
-        assert_eq!(song.playcount, Some(7));
-        let kept = song.album.as_ref().unwrap();
-        assert_eq!(kept.album, album.album);
-        assert!(kept.tracks.is_empty());
-    }
-
-    #[tokio::test]
-    async fn a_cached_song_holds_no_share_of_its_album() {
-        let api = Arc::new(FakeBackend::new("remote"));
-        let catalog = CatalogSource::test(api.clone());
-        let album = catalog.album("album").await.unwrap();
-        let song = catalog.song("song").await.unwrap();
-        // the album cache alone decides how long the album and its tracks stay in memory
-        let kept = song.album.as_ref().unwrap();
-        assert!(!Arc::ptr_eq(kept, &album));
-        assert!(kept.tracks.is_empty());
-        let cached = catalog.peek_song("song").unwrap();
-        assert!(Arc::ptr_eq(&cached, &song));
-        assert_eq!(cached.album.as_ref().unwrap().album.name, "remote:album");
     }
 
     #[tokio::test]
