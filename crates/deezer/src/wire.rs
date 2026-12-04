@@ -596,3 +596,20 @@ pub fn explore(page: &Value) -> Vec<Genre> {
         .filter(|genre| genre.id != "channels/podcasts")
         .collect()
 }
+
+/// When the songs a gateway tracklist still holds back unlock, in Unix seconds, while that is
+/// ahead. Deezer stamps the instant on the streaming rights of each held-back song.
+pub fn unlocks_at(songs: &Value) -> Option<i64> {
+    let now = jiff::Timestamp::now().as_second();
+    songs
+        .as_array()?
+        .iter()
+        .filter_map(|song| {
+            let rights = song.get("RIGHTS")?;
+            ["STREAM_SUB_TIMESTAMP", "STREAM_ADS_TIMESTAMP"]
+                .iter()
+                .find_map(|key| rights.get(key)?.as_i64())
+        })
+        .filter(|at| *at > now)
+        .max()
+}

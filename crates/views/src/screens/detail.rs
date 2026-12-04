@@ -2,7 +2,7 @@ use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, ClickEvent, Context, Entity, Hsla, Pixels, Point, Render, ScrollHandle,
-    SharedString, WeakEntity, Window, div, px,
+    SharedString, Task, WeakEntity, Window, div, px,
 };
 
 use std::rc::Rc;
@@ -39,7 +39,7 @@ use crate::shared::shelves::{Rail, RailSpec};
 use crate::shared::tracks::{
     PlaybackStatus, TrackField, TrackSource, Tracks, drop_picked, playback_status, playlist_columns,
 };
-use crate::shared::{cells, page};
+use crate::shared::{cells, countdown, page};
 
 const PINNED: [&str; 3] = ["cover", "title", "name"];
 
@@ -105,6 +105,7 @@ pub(crate) struct DetailView {
     shown: Option<String>,
     context_menu: Option<Point<Pixels>>,
     cover_viewer: Entity<CoverViewer>,
+    countdown_tick: Option<Task<()>>,
     toolbar: Entity<Toolbar>,
     popovers: Popovers,
     sliders: Sliders,
@@ -307,6 +308,7 @@ impl DetailView {
             shown: None,
             context_menu: None,
             cover_viewer,
+            countdown_tick: None,
             toolbar,
             popovers: Popovers::default(),
             sliders: Sliders::default(),
@@ -691,7 +693,14 @@ impl DetailView {
                             return;
                         };
                         let tracks = page.tracks().to_vec();
-                        downloads.download_album(AlbumDetail { album, tracks }, cx);
+                        downloads.download_album(
+                            AlbumDetail {
+                                album,
+                                tracks,
+                                release_at: None,
+                            },
+                            cx,
+                        );
                     }
                     (None | Some(Progress::Failed), None, Some(playlist)) => {
                         downloads.download_playlist_by_id(playlist, cx);
@@ -903,6 +912,17 @@ impl Render for DetailView {
             weak.update(cx, |_, cx| cx.notify()).ok();
         });
         let rails = self.recommended(window, &notify, cx);
+        let release_at = self
+            .detail
+            .read(cx)
+            .header()
+            .and_then(|header| header.release_at);
+        let countdown = countdown::left(release_at, &mut self.countdown_tick, cx);
+        if release_at.is_some() && countdown.is_none() {
+            let detail = self.detail.clone();
+            cx.defer(move |cx| detail.update(cx, |detail, cx| detail.reload_released_album(cx)));
+        }
+        let countdown = countdown.map(|left| countdown::pill("album-release-countdown", left, cx));
 
         div()
             .relative()
@@ -916,6 +936,9 @@ impl Render for DetailView {
                     .pt(inset)
                     .pb(inset)
                     .child(div().px(inset).child(self.header(window, cx)))
+                    .when_some(countdown, |this, pill| {
+                        this.child(div().flex().px(inset).pb_6().child(pill))
+                    })
                     .child(page::bleed(table(&self.table), framed, cx))
                     .children(self.notices(cx))
                     .child(

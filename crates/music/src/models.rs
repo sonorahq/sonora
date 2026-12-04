@@ -399,6 +399,21 @@ fn is_no_label(label: &str) -> bool {
 pub struct AlbumDetail {
     pub album: Album,
     pub tracks: Vec<Track>,
+    /// The provider's countdown target, in Unix seconds, when it publishes one.
+    pub release_at: Option<i64>,
+}
+
+impl AlbumDetail {
+    /// Keeps the tracks a pre-release cannot play yet listed without an id, so nobody can save,
+    /// queue or download them before the album comes out.
+    pub fn hold_unreleased(&mut self) {
+        if self.release_at.is_none() {
+            return;
+        }
+        for track in self.tracks.iter_mut().filter(|track| !track.playable) {
+            track.id = None;
+        }
+    }
 }
 
 /// What an album page fills in once its tracks are already on screen: the releases the
@@ -603,6 +618,15 @@ pub struct Artist {
     pub followers: Option<u64>,
     pub top_tracks: Vec<Track>,
     pub albums: Vec<Album>,
+    pub upcoming_release: Option<UpcomingRelease>,
+}
+
+/// A release the provider puts on an artist page while its countdown runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UpcomingRelease {
+    pub album: Album,
+    /// The provider's countdown target in Unix seconds.
+    pub release_at: i64,
 }
 
 /// What an artist page fills in once its overview is already on screen. Every list

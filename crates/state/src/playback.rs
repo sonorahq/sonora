@@ -1372,7 +1372,7 @@ impl Playback {
         }));
     }
 
-    /// Replaces the queue with `tracks` and plays the one at `index`.
+    /// Replaces the queue with `tracks` and plays the one at `index` if it is playable.
     pub fn start(
         &mut self,
         tracks: Vec<Track>,
@@ -1380,6 +1380,9 @@ impl Playback {
         origin: Option<Origin>,
         cx: &mut Context<Self>,
     ) {
+        if tracks.get(index).is_some_and(|track| !track.playable) {
+            return;
+        }
         self.fetch = None;
         self.begin(tracks, index, origin, cx);
     }
@@ -2075,6 +2078,11 @@ impl Playback {
         shuffled: bool,
         cx: &mut Context<Self>,
     ) {
+        // The collection fetch is done. A track will set Loading again if it can start.
+        if self.is_loading() && self.track.is_none() {
+            self.state = PlaybackState::Idle;
+            cx.notify();
+        }
         if shuffled && !tracks.is_empty() {
             self.queue
                 .update(cx, |queue, cx| queue.set_shuffle(true, cx));
@@ -2094,10 +2102,8 @@ impl Playback {
         self.dry = 0;
     }
 
-    /// Hands a fetched collection to the queue, every track tagged with `origin`, and plays the
-    /// chosen one. While another device has playback it starts the track there instead and leaves
-    /// the queue alone, which is when this returns `false`. A chosen track that cannot play here
-    /// while the network is gone leaves the queue alone too, and says why.
+    /// Starts a collection at `index` and returns whether the local queue took it. A remote start
+    /// or an unavailable track leaves the local queue alone.
     fn begin(
         &mut self,
         tracks: Vec<Track>,
@@ -2108,19 +2114,27 @@ impl Playback {
         if self.hand_over(&tracks, index, origin.as_ref(), cx) {
             return false;
         }
+        let selected = tracks.get(index);
         // A track that cannot play here leaves the queue and whatever plays as they were.
-        if let Some(reason) = tracks
-            .get(index)
-            .and_then(|track| self.unreachable_reason(track, cx))
-        {
+        if let Some(reason) = selected.and_then(|track| self.unreachable_reason(track, cx)) {
             Self::unreachable(reason, Start::Pick, cx);
             return false;
         }
+        let name = selected
+            .map(|track| track.name.clone())
+            .or_else(|| origin.as_ref()?.name.as_ref().map(ToString::to_string));
         let Some(track) = self
             .queue
             .update(cx, |queue, cx| queue.start(tracks, index, origin, cx))
         else {
-            return true;
+            if !self.has_active_playback() {
+                let problem = match name {
+                    Some(name) => format!("{name} is not available to stream"),
+                    None => "no tracks are available to stream".to_owned(),
+                };
+                self.failed(problem, cx);
+            }
+            return false;
         };
         self.leave_station();
         self.play(&track, cx);
@@ -2151,6 +2165,8 @@ impl Playback {
             false => None,
         };
         if !self.has_active_playback() && self.steering(cx).is_none() {
+            // A collection fetch has no current track until it finds one to start.
+            self.track = None;
             self.state = PlaybackState::Loading;
         }
         self.fetch = Some(match running {

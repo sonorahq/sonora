@@ -4,6 +4,7 @@ use gpui::{Context, Entity, EventEmitter, Task};
 use music::{Album, Artist, ArtistCatalogue, Track};
 use tokio::task::AbortHandle;
 
+use crate::catalog::album_release_ended;
 use crate::{Io, Library, LibraryEvent, Session, SessionEvent, join};
 
 /// Signals that a local artist no longer has a page after the library changes.
@@ -24,6 +25,8 @@ pub struct ArtistDetail {
     filling: bool,
     fill: Option<Task<()>>,
     filling_request: Option<AbortHandle>,
+    /// The quiet reload of the page once the countdown of its upcoming release ends.
+    release: Option<Task<()>>,
 }
 
 impl EventEmitter<ArtistDetailEvent> for ArtistDetail {}
@@ -88,6 +91,7 @@ impl ArtistDetail {
             filling: false,
             fill: None,
             filling_request: None,
+            release: None,
         }
     }
 
@@ -168,6 +172,62 @@ impl ArtistDetail {
         self.clear();
         self.id = Some(id.clone());
         self.load(id, true, cx);
+    }
+
+    /// Fetches the artist again once the countdown of their upcoming release has ended, so the
+    /// release joins the discography. The page keeps what it shows until the new overview and
+    /// discography have both landed, and never goes back to its loading state.
+    pub fn reload_released(&mut self, cx: &mut Context<Self>) {
+        let Some(artist) = self.artist.as_mut().filter(|artist| {
+            artist
+                .upcoming_release
+                .as_ref()
+                .is_some_and(|release| album_release_ended(Some(release.release_at)))
+        }) else {
+            return;
+        };
+        Arc::make_mut(artist).upcoming_release = None;
+        cx.notify();
+        let Some(id) = self.id.clone() else {
+            return;
+        };
+        let Some(catalog) = self.session.read(cx).catalog(&id) else {
+            return;
+        };
+        let request = self.io.spawn({
+            let id = id.clone();
+            async move {
+                catalog.invalidate_artist(&id).await;
+                let artist = catalog.artist(&id).await?;
+                // Nobody reads the batches, since the page swaps in only the finished discography.
+                let (preview, _) = tokio::sync::mpsc::channel(1);
+                let catalogue = catalog
+                    .artist_catalogue(&id, &artist.top_tracks, preview)
+                    .await;
+                anyhow::Ok((artist, catalogue))
+            }
+        });
+        self.release = Some(cx.spawn(async move |this, cx| {
+            let loaded = join(request).await;
+
+            this.update(cx, |this, cx| {
+                if this.id.as_deref() != Some(id.as_str()) {
+                    return;
+                }
+                match loaded {
+                    Ok((artist, catalogue)) => {
+                        this.artist = Some(artist);
+                        match catalogue {
+                            Ok(catalogue) => this.absorb(&catalogue),
+                            Err(error) => log::warn!("artist: cannot fill the page: {error:#}"),
+                        }
+                    }
+                    Err(error) => log::warn!("artist: cannot reload a release: {error:#}"),
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
     }
 
     /// Fetches the artist's overview and fills the rest of the page once it lands. A `fresh`
@@ -311,6 +371,7 @@ impl ArtistDetail {
     fn clear(&mut self) {
         self.task = None;
         self.fill = None;
+        self.release = None;
         for request in [self.request.take(), self.filling_request.take()]
             .into_iter()
             .flatten()

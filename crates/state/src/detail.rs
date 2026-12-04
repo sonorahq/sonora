@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{App, Context, Entity, EventEmitter, Task};
 use music::{
@@ -9,10 +10,17 @@ use music::{
 use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
 
+use crate::catalog::album_release_ended;
 use crate::{
     Io, Library, LibraryEvent, Network, Outcome, Session, SessionEvent, SessionState, Shelf,
     Sonora, Toasts, join, mosaic,
 };
+
+/// How long a released album waits before asking again while its provider still holds tracks
+/// back.
+const RELEASE_RETRY: Duration = Duration::from_secs(30);
+/// How many times a released album is fetched again before the page settles for what it has.
+const RELEASE_TRIES: u32 = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Collection {
@@ -71,6 +79,8 @@ pub struct Header {
     pub artist_refs: Vec<ArtistRef>,
     pub owner: Option<Contributor>,
     pub release_date: Option<music::ReleaseDate>,
+    /// The instant the album's countdown ends, in Unix seconds.
+    pub release_at: Option<i64>,
     /// The owner's name when the provider gives no id to link it to.
     pub owner_name: Option<String>,
     /// Zero when the provider does not report a count.
@@ -111,6 +121,10 @@ pub struct Detail {
     fill: Option<Task<()>>,
     filling_request: Option<AbortHandle>,
     mosaic: Option<Task<()>>,
+    /// The quiet reload of an album whose countdown just ended.
+    release: Option<Task<()>>,
+    /// How many quiet reloads the released album has had.
+    release_tries: u32,
     /// Whether a load of the playlist was put off while its new order waits to be written, so it
     /// runs once the order is written.
     reload_after_order: bool,
@@ -272,6 +286,8 @@ impl Detail {
             fill: None,
             filling_request: None,
             mosaic: None,
+            release: None,
+            release_tries: 0,
             reload_after_order: false,
         }
     }
@@ -517,6 +533,64 @@ impl Detail {
         self.load(kind, id, true, cx);
     }
 
+    /// Fetches the album again once its countdown has ended. The header and rows stay on screen
+    /// and the released copy replaces them when it lands, so the page never shows its loading
+    /// state. Nothing happens while the countdown still runs.
+    pub fn reload_released_album(&mut self, cx: &mut Context<Self>) {
+        let Some(header) = self
+            .header
+            .as_mut()
+            .filter(|header| album_release_ended(header.release_at))
+        else {
+            return;
+        };
+        header.release_at = None;
+        self.release_tries = 0;
+        self.reload_released(Duration::ZERO, cx);
+        cx.notify();
+    }
+
+    /// Asks the provider for the released album after `wait`, and again every
+    /// [`RELEASE_RETRY`] while some of its tracks still cannot play, up to [`RELEASE_TRIES`]
+    /// times. A provider often unlocks the tracks a little after the announced instant.
+    fn reload_released(&mut self, wait: Duration, cx: &mut Context<Self>) {
+        let (Some(Collection::Album), Some(id)) = (self.kind, self.id.clone()) else {
+            return;
+        };
+        let Some(catalog) = self.session.read(cx).catalog(&id) else {
+            return;
+        };
+        let io = self.io.clone();
+        self.release = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let request = io.spawn({
+                let id = id.clone();
+                async move {
+                    catalog.invalidate_album(&id).await;
+                    catalog.album(&id).await
+                }
+            });
+            let loaded = join(request).await;
+
+            this.update(cx, |this, cx| {
+                if this.kind != Some(Collection::Album) || this.id.as_deref() != Some(&id) {
+                    return;
+                }
+                match loaded {
+                    Ok(detail) => this.adopt(Loaded::Album(detail), cx),
+                    Err(error) => log::warn!("detail: cannot reload a released album: {error:#}"),
+                }
+                this.release_tries += 1;
+                let held = this.tracks.iter().any(|track| !track.playable);
+                if held && this.release_tries < RELEASE_TRIES {
+                    this.reload_released(RELEASE_RETRY, cx);
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
     pub fn open_album(&mut self, id: &str, cx: &mut Context<Self>) {
         let library = self.library.read(cx);
         let known = library.album(id).cloned();
@@ -554,6 +628,7 @@ impl Detail {
         cx: &mut Context<Self>,
     ) -> bool {
         if self.shows(kind, id) {
+            self.reload_released_album(cx);
             return false;
         }
 
@@ -749,6 +824,7 @@ impl Detail {
         match loaded {
             Loaded::Album(detail) => {
                 let mut header = album_header(&detail.album);
+                header.release_at = detail.release_at;
                 if let Some(previous) = self.header.as_ref().and_then(|header| header.cover.clone())
                 {
                     if header.cover.is_none() {
@@ -800,6 +876,8 @@ impl Detail {
             request.abort();
         }
         self.mosaic = None;
+        self.release = None;
+        self.release_tries = 0;
         self.id = None;
         self.header = None;
         self.kind = None;
@@ -896,6 +974,7 @@ fn album_header(album: &Album) -> Header {
         release_date: album
             .release_date
             .or_else(|| music::ReleaseDate::from_parts(album.year, 0, 0)),
+        release_at: None,
         owner_name: None,
         track_count: album.track_count,
         cover: album.cover_large.clone().or_else(|| album.cover.clone()),
@@ -930,6 +1009,7 @@ fn playlist_header(playlist: &Playlist) -> Header {
         artist_refs: Vec::new(),
         owner,
         release_date: None,
+        release_at: None,
         owner_name,
         track_count: playlist.track_count,
         cover: playlist.cover.clone(),

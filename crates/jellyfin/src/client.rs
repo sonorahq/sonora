@@ -811,6 +811,7 @@ impl MusicApi for JellyfinClient {
             Vec::new()
         });
         Ok(Artist {
+            upcoming_release: None,
             cover_large: self.covers.artist_large(&artist),
             biography: artist.overview.clone().filter(|bio| !bio.trim().is_empty()),
             name: artist.name.unwrap_or_default(),
@@ -1185,7 +1186,11 @@ impl MusicApi for JellyfinClient {
         if album.track_count == 0 {
             album.track_count = tracks.len() as u32;
         }
-        Ok(AlbumDetail { album, tracks })
+        Ok(AlbumDetail {
+            album,
+            tracks,
+            release_at: None,
+        })
     }
 
     async fn album_tracks(&self, album_id: &str) -> Result<Vec<Track>> {

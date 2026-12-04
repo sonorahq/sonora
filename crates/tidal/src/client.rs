@@ -1148,6 +1148,7 @@ impl MusicApi for TidalClient {
         );
         let detail = detail.context("cannot load the artist")?;
         Ok(Artist {
+            upcoming_release: None,
             name: wire::text(&detail, "name").unwrap_or_default().to_owned(),
             cover_large: wire::portrait(&detail, wire::PORTRAIT_LARGE),
             banner: None,
@@ -1471,7 +1472,11 @@ impl MusicApi for TidalClient {
             wire::album(&detail).with_context(|| format!("cannot read the album {album_id}"))?;
         let mut tracks = tracks.with_context(|| format!("cannot load the tracks of {album_id}"))?;
         album.date_tracks(&mut tracks);
-        Ok(AlbumDetail { album, tracks })
+        Ok(AlbumDetail {
+            album,
+            tracks,
+            release_at: None,
+        })
     }
 
     async fn album_tracks(&self, album_id: &str) -> Result<Vec<Track>> {

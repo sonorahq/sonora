@@ -33,10 +33,11 @@ pub(super) async fn hydrate_saved_albums(
 
 /// Loads the album and its ordered track IDs together, then hydrates tracks in batches.
 pub(super) async fn album(session: &Session, album_id: &str) -> Result<AlbumDetail> {
-    let (album, uris) = read_album(session, album_id, |uri, message| {
+    let (album, uris, release_at) = read_album(session, album_id, |uri, message| {
         (
             album_from(uri, message),
             track_uris(message).collect::<Vec<_>>(),
+            prerelease_end(message),
         )
     })
     .await?;
@@ -50,7 +51,19 @@ pub(super) async fn album(session: &Session, album_id: &str) -> Result<AlbumDeta
             track.cover.clone_from(&album.cover);
         }
     }
-    Ok(AlbumDetail { album, tracks })
+    let mut detail = AlbumDetail {
+        album,
+        tracks,
+        release_at,
+    };
+    detail.hold_unreleased();
+    Ok(detail)
+}
+
+/// Keeps only a valid release instant that is still in the future.
+pub(super) fn prerelease_end(album: &AlbumMessage) -> Option<i64> {
+    let target = jiff::Timestamp::from_second(album.prerelease_end_date?).ok()?;
+    (target > jiff::Timestamp::now()).then_some(target.as_second())
 }
 
 /// Lists the track identifiers carried by an album's disc data.

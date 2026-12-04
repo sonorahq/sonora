@@ -353,6 +353,7 @@ impl MusicApi for LocalClient {
             .cloned()
             .ok_or_else(|| anyhow!("cannot find local artist {artist_id}"))?;
         Ok(Artist {
+            upcoming_release: None,
             name: artist.name,
             cover_large: artist.cover,
             banner: None,
@@ -702,6 +703,7 @@ impl MusicApi for LocalClient {
         Ok(AlbumDetail {
             album,
             tracks: self.album_songs(&album_id),
+            release_at: None,
         })
     }
 

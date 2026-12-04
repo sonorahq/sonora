@@ -906,8 +906,17 @@ impl<O: Clone + PartialEq> Order<O> {
         }
     }
 
-    /// Makes `tracks` the queue, all of them queued from `origin`, and plays the one at `index`.
+    /// Plays the track at `index` and queues the collection from `origin`, leaving out preview slots.
     pub fn start(&mut self, tracks: Vec<Track>, index: usize, origin: Option<O>) -> Option<Track> {
+        let included = |track: &Track| track.playable || track.id.is_some();
+        if !included(tracks.get(index)?) {
+            return None;
+        }
+        let index = tracks[..index]
+            .iter()
+            .filter(|track| included(track))
+            .count();
+        let tracks = tracks.into_iter().filter(included);
         self.fill(tagged(tracks, origin, QueueKind::Context).collect(), index)
     }
 
