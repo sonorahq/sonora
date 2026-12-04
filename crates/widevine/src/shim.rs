@@ -89,11 +89,9 @@ impl Shim {
         }
     }
 
-    /// Decrypts one CENC buffer with the loaded keys straight into `out`, which is as long as
-    /// `data` since CENC cleartext is as long as its ciphertext. `subs` holds the clear and
-    /// cipher byte count of each subsample one after the other, and is empty when the whole
-    /// buffer is encrypted. A cleartext of any other length fails, with `out` left partly
-    /// written or not at all.
+    /// Decrypts a CENC sample into `out`, which must match `data` in length and may be
+    /// partly written on error. Pass clear and cipher byte counts in pairs in `subs`, or an
+    /// empty slice when the whole sample is encrypted.
     pub fn decrypt(
         &self,
         data: &[u8],

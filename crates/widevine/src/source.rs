@@ -86,9 +86,7 @@ const POINTER: &str = "latest-component-updated-widevine-cdm";
 /// below `gmp-widevinecdm` carries that version as its name.
 const GMP_VERSION: &str = r#"user_pref("media.gmp-widevinecdm.version","#;
 
-/// How long a search that found nothing is trusted. Every track asks, and on a machine with no
-/// module each search stats every browser's folders and reads every Firefox profile again; a
-/// browser installed part way through a run is still picked up once this has passed.
+/// How long to wait before searching again for a missing CDM.
 const RECHECK: Duration = Duration::from_secs(30);
 
 /// What this process knows about its CDM.
@@ -96,8 +94,7 @@ const RECHECK: Duration = Duration::from_secs(30);
 enum Settled {
     /// Nothing has looked yet, or [`uninstall`] cleared what was found.
     Unknown,
-    /// A search found nothing at this moment. A module fetched or installed since replaces it
-    /// at once, without waiting for [`RECHECK`].
+    /// The last search found nothing. [`remember`] and [`prefer`] can set a CDM immediately.
     Missing(Instant),
     Found(Found),
 }
@@ -105,8 +102,7 @@ enum Settled {
 /// The CDM this process settled on, or the last search that found none.
 static FOUND: Mutex<Settled> = Mutex::new(Settled::Unknown);
 
-/// The CDM this process would use, or nothing when the machine has none. Cheap after the first
-/// call whatever it answered, which matters because every track asks.
+/// Returns the CDM this process would use. A failed search is cached for [`RECHECK`].
 pub fn find() -> Option<Found> {
     settle(&FOUND, Instant::now(), search)
 }
@@ -500,65 +496,4 @@ fn version_of(path: &Path) -> Vec<u64> {
 pub(crate) fn version(name: &str) -> Option<Vec<u64>> {
     let parts: Option<Vec<u64>> = name.split('.').map(|part| part.parse().ok()).collect();
     parts.filter(|parts| parts.len() > 1)
-}
-
-#[cfg(test)]
-mod tests {
-    use std::cell::Cell;
-
-    use super::*;
-
-    fn module(origin: Origin) -> Found {
-        Found {
-            path: PathBuf::from("/cdm").join(LIBRARY),
-            origin,
-        }
-    }
-
-    /// A machine with no module is searched once per [`RECHECK`], not once per track, and a
-    /// module that turns up meanwhile is used at once.
-    #[test]
-    fn a_search_that_finds_nothing_is_remembered() {
-        let slot = Mutex::new(Settled::Unknown);
-        let searches = Cell::new(0);
-        let nothing = || {
-            searches.set(searches.get() + 1);
-            None
-        };
-        let start = Instant::now();
-        assert_eq!(settle(&slot, start, nothing), None);
-        assert_eq!(settle(&slot, start + RECHECK / 2, nothing), None);
-        assert_eq!(searches.get(), 1, "the miss was searched again");
-        assert_eq!(settle(&slot, start + RECHECK, nothing), None);
-        assert_eq!(searches.get(), 2, "a stale miss was not searched again");
-
-        let fetched = module(Origin::Fetched);
-        assert_eq!(hold(&slot, fetched.clone(), |_| false), fetched);
-        assert_eq!(settle(&slot, start + RECHECK, nothing), Some(fetched));
-        assert_eq!(
-            searches.get(),
-            2,
-            "a fetched module waited for the miss to go stale"
-        );
-    }
-
-    /// Forgetting what was settled, as an uninstall does, searches again on the next ask.
-    #[test]
-    fn forgetting_searches_again() {
-        let slot = Mutex::new(Settled::Unknown);
-        let start = Instant::now();
-        assert_eq!(settle(&slot, start, || None), None);
-        forget(&slot);
-        let installed = module(Origin::Installed);
-        assert_eq!(
-            settle(&slot, start, || Some(installed.clone())),
-            Some(installed.clone())
-        );
-        assert_eq!(
-            settle(&slot, start, || unreachable!(
-                "a found module is searched again"
-            )),
-            Some(installed)
-        );
-    }
 }

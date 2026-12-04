@@ -80,9 +80,8 @@ impl Decoded {
         Self(Inner::Whole(decoder))
     }
 
-    /// The samples of `decoder` from `skip` on, and only the `take` that follow when it is
-    /// given, as [`Trimmed`] cuts them. With nothing to cut this is [`Decoded::new`], which
-    /// spares every sample the trim's bookkeeping.
+    /// Skips `skip` and limits output to `take` when given. With zero skip and no limit,
+    /// the decoder runs without a trim wrapper.
     pub fn trimmed(
         decoder: rodio::Decoder<'static, Media>,
         skip: Duration,

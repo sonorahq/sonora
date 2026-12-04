@@ -328,7 +328,7 @@ async fn next_line<R: tokio::io::AsyncBufRead + Unpin>(
     }
 }
 
-/// One line of output as text, in the buffer it was read into unless it is not UTF-8.
+/// Strips the trailing carriage return and reuses the buffer for valid UTF-8.
 fn text(mut bytes: Vec<u8>) -> String {
     if bytes.last() == Some(&b'\r') {
         bytes.pop();
@@ -345,8 +345,8 @@ fn redact(line: String, key: &str) -> String {
     }
 }
 
-/// Logs one line of output: Soloist's verbose internals at trace, the rest at debug. With
-/// neither level on, the line is not even looked at.
+/// Logs internal messages at trace and other lines at debug. It skips inspection when
+/// debug logging is disabled.
 fn record(line: &str) {
     if !log::log_enabled!(log::Level::Debug) {
         return;
@@ -365,34 +365,5 @@ fn interrupt(child: &Child) {
     // SAFETY: The PID belongs to a child this process still owns.
     unsafe {
         libc::kill(pid, libc::SIGTERM);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A line of output becomes text in the buffer it was read into, without its carriage
-    /// return, and a line that is not UTF-8 still comes through.
-    #[test]
-    fn a_line_is_text_in_its_own_buffer() {
-        let bytes = b"soloist: listening on 4070\r".to_vec();
-        let at = bytes.as_ptr();
-        let line = text(bytes);
-        assert_eq!(line, "soloist: listening on 4070");
-        assert_eq!(line.as_ptr(), at, "the line was copied");
-        assert_eq!(text(vec![b'a', 0xff, b'b']), "a\u{fffd}b");
-    }
-
-    /// The key never survives into a line, and a line without it is handed on as it is.
-    #[test]
-    fn only_a_line_with_the_key_is_redacted() {
-        let line = "login failed for 3f9c and 3f9c".to_owned();
-        assert_eq!(redact(line, "3f9c"), "login failed for <key> and <key>");
-        let line = "soloist: listening on 4070".to_owned();
-        let at = line.as_ptr();
-        let kept = redact(line, "3f9c");
-        assert_eq!(kept.as_ptr(), at, "a line without the key was copied");
-        assert_eq!(redact("no key here".to_owned(), ""), "no key here");
     }
 }

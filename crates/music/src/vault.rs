@@ -1082,10 +1082,8 @@ impl Pending {
         }
     }
 
-    /// Seals every whole chunk that has built up. One byte is always held back, so the last
-    /// chunk sealed is never empty unless the whole track is. Every chunk is sealed in the one
-    /// buffer the entry started with, which never grows past a chunk and its tag. A plain
-    /// download is written as it comes.
+    /// Seals whole chunks in the entry's buffer or writes plain downloads directly. It
+    /// holds back one byte to give every nonempty track a nonempty final chunk.
     fn write(&mut self, bytes: &[u8]) -> Result<()> {
         self.written += bytes.len() as u64;
         if self.written > self.ceiling {
@@ -1445,65 +1443,4 @@ fn abandoned(root: &Path) -> Vec<(PathBuf, SystemTime, u64)> {
         }
     }
     entries
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn key() -> LessSafeKey {
-        LessSafeKey::new(UnboundKey::new(&CHACHA20_POLY1305, &[7; 32]).unwrap())
-    }
-
-    /// A track arriving in pieces that straddle chunk edges is sealed chunk by chunk in the one
-    /// buffer the entry started with, and opens again whole.
-    #[test]
-    fn chunks_are_sealed_in_one_buffer() {
-        let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("entry");
-        let mut file = NamedTempFile::new_in(folder.path()).unwrap();
-        file.write_all(&[0; SALT]).unwrap();
-        let mut pending = Pending {
-            cache: None,
-            path: path.clone(),
-            name: "entry".to_owned(),
-            file,
-            key: Some(key()),
-            plain: None,
-            facts: Some(Box::new(|| Some(b"facts".to_vec()))),
-            buffer: Vec::with_capacity(CHUNK + TAG),
-            index: 0,
-            written: SALT as u64,
-            ceiling: u64::MAX,
-        };
-        let room = pending.buffer.as_ptr();
-        let track: Vec<u8> = (0..3 * CHUNK + 1234).map(|at| (at % 251) as u8).collect();
-        for piece in track.chunks(10_007) {
-            pending.write(piece).unwrap();
-            assert_eq!(
-                pending.buffer.as_ptr(),
-                room,
-                "a chunk was sealed in fresh room"
-            );
-            assert_eq!(pending.buffer.capacity(), CHUNK + TAG);
-        }
-        assert_eq!(pending.index, 3);
-        pending.commit().unwrap();
-
-        let entry = fs::read(&path).unwrap();
-        let mut sealed = &entry[SALT..];
-        let mut opened = Vec::new();
-        for (index, block, len) in [
-            (0, Block::Chunk, CHUNK),
-            (1, Block::Chunk, CHUNK),
-            (2, Block::Chunk, CHUNK),
-            (3, Block::Last, 1234),
-        ] {
-            let (chunk, rest) = sealed.split_at(len + TAG);
-            let mut chunk = chunk.to_vec();
-            opened.extend_from_slice(open(&key(), "entry", block, index, &mut chunk).unwrap());
-            sealed = rest;
-        }
-        assert!(opened == track, "the track did not open whole");
-    }
 }

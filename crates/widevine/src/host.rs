@@ -63,9 +63,8 @@ pub fn serve(module: &Path) -> Result<()> {
     }
 }
 
-/// Runs one request against the module and leaves its answer in `body`. `subs` and `body` are
-/// kept between requests, so once they have grown to fit a run, decrypting one allocates
-/// nothing here: every sample is decrypted straight into its place in `body`.
+/// Runs a request and leaves its answer in `body`. The caller can reuse `body` and `subs`
+/// across requests to retain their capacity.
 fn answer(
     shim: &Shim,
     op: u8,

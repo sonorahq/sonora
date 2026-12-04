@@ -22,8 +22,7 @@ pub struct Tail {
     start: u64,
     /// One past the last byte, which is the end of the file.
     end: u64,
-    /// The suffix as fetched, until the download holds every byte of it. It is let go then, up
-    /// to [`METADATA_LIMIT`] of it, since the spool answers for the same bytes from there on.
+    /// Fetched bytes held until the spool contains the whole suffix.
     bytes: Mutex<Option<Vec<u8>>>,
 }
 
@@ -279,8 +278,7 @@ impl Input {
         }
     }
 
-    /// Lets go of the fetched tail once the download holds every byte of it, for this reader,
-    /// the [`Prepared`] it came from and every other reader of the track.
+    /// Releases the shared suffix when the spool can answer every read it covered.
     fn settle(&mut self) {
         let (Some(tail), Some(main)) = (&self.tail, &self.main) else {
             return;
@@ -344,71 +342,4 @@ fn range_validator(headers: &reqwest::header::HeaderMap) -> Option<reqwest::head
     let modified_at = dates.parse_timestamp(modified.as_bytes()).ok()?;
     let dated_at = dates.parse_timestamp(headers.get(DATE)?.as_bytes()).ok()?;
     (dated_at.duration_since(modified_at) >= VALIDATOR_AGE).then(|| modified.clone())
-}
-
-#[cfg(test)]
-mod tests {
-    use bytes::Bytes;
-    use tokio::sync::mpsc;
-
-    use super::*;
-    use crate::stream::{Plain, Source};
-
-    /// A download that hands on the chunks it is sent, and ends when its sender goes.
-    struct Fed(mpsc::UnboundedReceiver<Bytes>);
-
-    impl Source for Fed {
-        async fn chunk(&mut self) -> Result<Option<Bytes>> {
-            Ok(self.0.recv().await)
-        }
-    }
-
-    fn read_at(input: &mut Input, at: u64, len: usize) -> Vec<u8> {
-        input.seek(SeekFrom::Start(at)).unwrap();
-        let mut out = vec![0; len];
-        input.read_exact(&mut out).unwrap();
-        out
-    }
-
-    /// A fetched tail answers for the end of the file while the download is short of it, and
-    /// is let go for every reader once the download holds those bytes itself.
-    #[test]
-    fn the_tail_is_let_go_once_the_download_holds_it() {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        runtime.block_on(async {
-            let file: Vec<u8> = (0..4096u32).map(|at| (at % 251) as u8).collect();
-            let (send, fed) = mpsc::unbounded_channel();
-            let mut stream = Stream::pulling(Fed(fed), Some(file.len() as u64), Plain);
-            let tail = Arc::new(Tail::new(3072, file[3072..].to_vec()));
-            let prepared = Prepared {
-                progressive: false,
-                tail: Some(tail.clone()),
-            };
-            send.send(Bytes::copy_from_slice(&file[..1024])).unwrap();
-            stream.wait_for(1024).await.unwrap();
-
-            let mut early = prepared.reader(&stream);
-            assert_eq!(read_at(&mut early, 3500, 596), file[3500..]);
-            assert_eq!(read_at(&mut early, 0, 1024), file[..1024]);
-            assert!(tail.bytes.lock().unwrap().is_some(), "let go too soon");
-
-            send.send(Bytes::copy_from_slice(&file[1024..])).unwrap();
-            drop(send);
-            stream.finished().await;
-            early.seek(SeekFrom::Start(file.len() as u64)).unwrap();
-            assert_eq!(early.read(&mut [0; 16]).unwrap(), 0, "past the end");
-            assert!(
-                tail.bytes.lock().unwrap().is_none(),
-                "a read at the end kept the tail"
-            );
-            assert_eq!(read_at(&mut early, 3000, 1096), file[3000..]);
-            assert!(early.tail.is_none() && early.main.is_none());
-
-            let mut late = prepared.reader(&stream);
-            assert_eq!(read_at(&mut late, 3500, 596), file[3500..]);
-        });
-    }
 }

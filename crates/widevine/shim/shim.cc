@@ -47,8 +47,7 @@ namespace {
 // few bytes all fit the one buffer the host keeps.
 constexpr uint32_t kBufferStep = 4096;
 
-// Heap-backed cdm::Buffer the CDM uses for its outputs. Its bytes start uninitialized: the CDM
-// writes every byte it reports through SetSize, and nothing reads past that.
+// Holds the CDM's output on the heap. The CDM initializes the bytes it reports through SetSize.
 class HeapBuffer : public Buffer {
  public:
   explicit HeapBuffer(uint32_t cap) : data_(new uint8_t[cap]), capacity_(cap), size_(0) {}
@@ -63,10 +62,8 @@ class HeapBuffer : public Buffer {
   uint32_t size_;
 };
 
-// The largest buffer the CDM has given back, kept for its next Allocate the way Chromium's own
-// allocator pools them. Every sample asks for about the same capacity, so a track decrypts
-// through one buffer rather than allocating and freeing one per sample. The host drives the
-// CDM from one thread and the CDM calls back on it, so nothing here is locked.
+// Holds the largest returned buffer for the next Allocate. The CDM calls back on the host's
+// thread, which owns this buffer pool.
 HeapBuffer* g_spare = nullptr;
 
 // Keeps the larger of this buffer and the spare for the next Allocate and frees the other.
@@ -325,8 +322,7 @@ int ch_decrypt(const uint8_t* data, uint32_t data_size,
                const uint32_t* subs, uint32_t num_subs,
                uint8_t* out, uint32_t out_cap, uint32_t* out_len) {
   if (!g_session) return 30;
-  // Kept between calls, so a run of samples builds its subsample list without allocating. Only
-  // the host's one thread decrypts.
+  // The host's decryption thread reuses this vector across calls.
   static std::vector<SubsampleEntry> subsamples;
   subsamples.clear();
   for (uint32_t i = 0; i < num_subs; ++i) {
