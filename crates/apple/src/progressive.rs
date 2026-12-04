@@ -138,8 +138,7 @@ struct Run {
     /// Each sample's index and its framing, in the order its bytes sit in `data`.
     samples: Vec<(usize, Sample)>,
     data: Vec<u8>,
-    /// The room the CDM's view of the samples is listed in, empty between runs. The parts
-    /// borrow from `samples`, so only the allocation is kept.
+    /// Holds the CDM's views into `samples` and is empty between runs.
     parts: Vec<Part<'static>>,
 }
 
@@ -800,10 +799,8 @@ fn decrypt(keys: &Keys, run: &mut Run) -> io::Result<Duration> {
     Ok(began.elapsed())
 }
 
-/// Empties a list of parts and hands its allocation to a list of another lifetime, which is how
-/// [`Run::parts`] outlives the samples each run's parts borrow. Collecting a vector's own
-/// iterator into elements of the same layout reuses its allocation, and an empty list maps no
-/// element.
+/// Empties `parts` and gives the empty vector a new borrow lifetime. The allocation survives
+/// only because std's in-place collect reuses it today, which std does not promise.
 fn relabel<'to>(mut parts: Vec<Part<'_>>) -> Vec<Part<'to>> {
     parts.clear();
     parts.into_iter().map(|_| unreachable!()).collect()
