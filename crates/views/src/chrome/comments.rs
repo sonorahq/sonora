@@ -27,6 +27,7 @@ use ui::{
 
 use crate::chrome::{Chrome, PlayerBar, foot_fade, jam};
 use crate::shared::cells;
+use crate::shared::confirm::{Confirm, Kind};
 
 /// How long a comment playback passed stays up.
 const LINGER: Duration = Duration::from_secs(5);
@@ -44,6 +45,8 @@ const DIM: Duration = Duration::from_millis(900);
 const SHOWN: usize = 3;
 /// How often playback is checked for the comments it passed.
 const BEAT: Duration = Duration::from_millis(150);
+/// How often the moment at the field's end is brought in line with playback.
+const MOMENT_BEAT: Duration = Duration::from_millis(250);
 /// A move further than this between two checks is a seek, which passes no comment.
 const JUMP: Duration = Duration::from_millis(1500);
 /// How long a seek to a comment's moment may take to land before the pops stop waiting on it.
@@ -92,6 +95,9 @@ pub(crate) struct Comments {
     foot: Option<Sprung>,
     /// How tall the field and what stands over it were in the last frame.
     composed: Rc<Cell<Pixels>>,
+    /// The song the comments are of, so a reply in progress goes with the song it answers.
+    track: Option<TrackId>,
+    _moment: gpui::Task<()>,
 }
 
 /// What the list asks of the panel around it.
@@ -116,6 +122,11 @@ impl Comments {
             // a comment that went through empties the field, and a new song drops the reply
             let posted = thread.posted();
             let track = thread.track().cloned();
+            // a reply goes with the song it answers, and with the comment while it is there
+            let gone = this
+                .replying
+                .as_ref()
+                .is_some_and(|comment| !thread.holds(&comment.id));
             if posted != this.posted {
                 this.posted = posted;
                 this.replying = None;
@@ -124,7 +135,12 @@ impl Comments {
                     field.set_hint("comments-write-hint", cx);
                 });
             }
-            if this.replying.is_some() && track.is_none() {
+            if track != this.track {
+                this.track = track;
+                if this.replying.is_some() {
+                    this.cancel_reply(cx);
+                }
+            } else if gone {
                 this.cancel_reply(cx);
             }
             cx.notify();
@@ -138,6 +154,7 @@ impl Comments {
                 .update(cx, |pops, cx| pops.show(comment.clone(), cx)),
             ListEvent::Reply(comment) => {
                 this.replying = Some(comment.clone());
+                this.show_moment(cx);
                 this.focusing = true;
                 this.field
                     .update(cx, |field, cx| field.set_hint("comments-reply-hint", cx));
@@ -154,7 +171,12 @@ impl Comments {
         .detach();
         // the field floats over the list as frosted glass, the way the settings search does
         let field = cx.new(|cx| Input::new("comments-write-hint", cx).blurred());
-        cx.observe(&field, |_, _, cx| cx.notify()).detach();
+        cx.observe(&field, |this: &mut Self, _, cx| {
+            // the moment shows as soon as something is written, and goes with it
+            this.show_moment(cx);
+            cx.notify();
+        })
+        .detach();
         // the field rises over an island that comes under the panel
         let chrome = Chrome::entity(cx);
         cx.observe(&chrome, |_, _, cx| cx.notify()).detach();
@@ -172,7 +194,31 @@ impl Comments {
             focusing: false,
             foot: None,
             composed: Rc::new(Cell::new(cx.theme().metrics.control)),
+            track: thread.read(cx).track().cloned(),
+            // the field says where a comment written now lands, which moves as the song plays
+            _moment: cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(MOMENT_BEAT).await;
+                    if this.update(cx, |this, cx| this.show_moment(cx)).is_err() {
+                        break;
+                    }
+                }
+            }),
         }
+    }
+
+    /// Shows at the field's end the moment a comment written now lands at, once there is
+    /// something written: the moment playing, or the one of the comment a reply answers, which
+    /// the reply goes to.
+    fn show_moment(&mut self, cx: &mut Context<Self>) {
+        let written = !self.field.read(cx).text().trim().is_empty();
+        let at = match self.replying.as_ref().and_then(|comment| comment.at) {
+            Some(at) => at,
+            None => Sonora::global(cx).playback.read(cx).live_position(),
+        };
+        let moment = written.then(|| clock(at));
+        self.field
+            .update(cx, |field, cx| field.set_trailing(moment, cx));
     }
 
     /// Where the field rests above the panel's foot: as far in from it as from the panel's
@@ -284,6 +330,7 @@ impl Comments {
 
     fn cancel_reply(&mut self, cx: &mut Context<Self>) {
         self.replying = None;
+        self.show_moment(cx);
         self.field
             .update(cx, |field, cx| field.set_hint("comments-write-hint", cx));
         cx.notify();
@@ -300,16 +347,24 @@ impl Comments {
         let written = !self.field.read(cx).text().trim().is_empty();
         let replying = self.replying.as_ref().map(|comment| {
             let name = comment.author.name.as_str();
-            div()
+            // frosted as the field is, so it reads over the list blurring away under it, and as
+            // wide as what it says
+            popover_surface(div(), cx)
                 .flex()
                 .items_center()
                 .gap_1()
+                .self_start()
+                .max_w_full()
                 .min_w_0()
+                .pl_2()
+                .rounded(theme.radius)
+                .border_1()
+                .border_color(theme.border)
+                .shadow_sm()
                 .text_size(theme.text(Text::Small))
                 .text_color(theme.muted_foreground)
                 .child(
                     div()
-                        .flex_1()
                         .min_w_0()
                         .truncate()
                         .child(t!("comments-replying", name = name)),
@@ -534,10 +589,8 @@ struct CommentList {
     rows: ListState,
     /// The song the list shows, so a new one starts at the top.
     track: Option<TrackId>,
-    /// How many comments the rows hold, and the first of them, so a page read later is added
-    /// to the end and a comment the listener wrote to the top.
-    held: usize,
-    first: Option<String>,
+    /// The comments the rows hold, by id, so only what changed is laid out again.
+    ids: Vec<String>,
     /// The comment to scroll into view on the next frame.
     revealing: Option<String>,
     /// The comment a pop brought into view, lit for a moment from when it was asked for.
@@ -571,8 +624,7 @@ impl CommentList {
             playback: Sonora::global(cx).playback.clone(),
             rows,
             track: None,
-            held: 0,
-            first: None,
+            ids: Vec::new(),
             revealing: None,
             lit: None,
             inset: Pixels::ZERO,
@@ -581,26 +633,44 @@ impl CommentList {
         list
     }
 
-    /// Brings the rows in line with the comments read: a new song starts over at the top, a
-    /// page read later adds its rows at the end, and a comment the listener wrote adds its row
-    /// at the top.
+    /// Brings the rows in line with the comments read: a new song starts over at the top, and
+    /// otherwise only the rows that changed are laid out again, so a page read later, a comment
+    /// the listener wrote and one they deleted leave the rest where they stand.
     fn sync(&mut self, cx: &mut Context<Self>) {
         let thread = Sonora::global(cx).comments.read(cx);
         let track = thread.track().cloned();
-        let comments = thread.comments();
-        let count = comments.len();
-        let first = comments.first().map(|comment| comment.id.clone());
-        let held = self.held;
-        match () {
-            _ if track != self.track || count < held => self.rows.reset(count + 1),
-            _ if count > held && first == self.first => self.rows.splice(held..held, count - held),
-            _ if count == held + 1 => self.rows.splice(0..0, 1),
-            _ if count != held || first != self.first => self.rows.reset(count + 1),
-            _ => {}
+        let ids: Vec<String> = thread
+            .comments()
+            .iter()
+            .map(|comment| comment.id.clone())
+            .collect();
+        if track != self.track {
+            // a comment a pop asked for on the song before is nowhere in this one
+            self.revealing = None;
+            self.lit = None;
+            self.rows.reset(ids.len() + 1);
+        } else {
+            let held = &self.ids;
+            let same = held
+                .iter()
+                .zip(&ids)
+                .take_while(|(was, is)| was == is)
+                .count();
+            let tail = held.len().min(ids.len()) - same;
+            let kept = held
+                .iter()
+                .rev()
+                .zip(ids.iter().rev())
+                .take(tail)
+                .take_while(|(was, is)| was == is)
+                .count();
+            if same + kept != held.len() || same + kept != ids.len() {
+                self.rows
+                    .splice(same..held.len() - kept, ids.len() - same - kept);
+            }
         }
         self.track = track;
-        self.held = count;
-        self.first = first;
+        self.ids = ids;
     }
 
     /// Lets the list scroll `inset` on past its last comment, clear of what floats at the foot.
@@ -665,7 +735,7 @@ impl CommentList {
     /// nothing more.
     fn read_ahead(&self, cx: &mut Context<Self>) {
         let top = self.rows.logical_scroll_top().item_ix;
-        if top + AHEAD < self.held {
+        if top + AHEAD < self.ids.len() {
             return;
         }
         let thread = Sonora::global(cx).comments.clone();
@@ -909,6 +979,29 @@ impl CommentList {
                 cx,
             )
         });
+        // a comment the listener wrote goes, once they say so, for everyone
+        let thread = Sonora::global(cx).comments.read(cx);
+        let delete = thread.wrote(comment, cx).then(|| {
+            let id = comment.id.clone();
+            inline(
+                // a bin rather than a word, so the line keeps its room for the likes
+                Button::new(SharedString::from(format!("comment-delete-{key}")))
+                    .icon("icons/trash-2.svg")
+                    .tooltip("comments-delete")
+                    .on_click(move |_, _, cx| {
+                        let id = id.clone();
+                        Confirm::ask(
+                            Kind::Comment,
+                            move |cx| {
+                                let thread = Sonora::global(cx).comments.clone();
+                                thread.update(cx, |thread, cx| thread.delete(&id, cx));
+                            },
+                            cx,
+                        );
+                    }),
+                cx,
+            )
+        });
         let likes = comment.likes.unwrap_or(0);
         let heart = match comment.liked {
             true => "icons/heart-filled.svg",
@@ -968,6 +1061,7 @@ impl CommentList {
             .text_color(theme.muted_foreground)
             .when(!written.is_empty(), |this| this.child(written))
             .children(reply)
+            .children(delete)
             .child(div().flex_1())
             .children(hearted(comment, cx))
             .children(like)
@@ -1212,7 +1306,7 @@ struct Pops {
     /// Where each run of the song's timed comments starts, and how many timed comments they
     /// were worked out from.
     runs: Vec<usize>,
-    ran: usize,
+    ran: (usize, usize),
     _beat: gpui::Task<()>,
 }
 
@@ -1239,7 +1333,7 @@ impl Pops {
             zone: Pixels::ZERO,
             landing: None,
             runs: Vec::new(),
-            ran: 0,
+            ran: (0, 0),
             _beat: beat,
         }
     }
@@ -1253,6 +1347,13 @@ impl Pops {
         };
         let now = Instant::now();
         let thread = Sonora::global(cx).comments.clone();
+        // a check that has not seen this song yet would take the pops for the last one's, and
+        // the runs of the last song are none of this one's
+        let track = thread.read(cx).track().cloned();
+        if track != self.track {
+            self.track = track;
+            self.runs.clear();
+        }
         let timed = thread.read(cx).timed();
         self.chart(timed);
         let mut shown = match timed.iter().position(|it| it.id == comment.id) {
@@ -1279,10 +1380,13 @@ impl Pops {
     /// A run takes in every comment within `RUN` of its first, and the next one starts at the
     /// first comment after it, so the runs depend on the comments alone.
     fn chart(&mut self, timed: &[Comment]) {
-        if self.ran == timed.len() && !self.runs.is_empty() {
+        // the listing changes, from the comments read so far to the ones the provider pins,
+        // whenever its length or where it lies does
+        let listing = (timed.as_ptr() as usize, timed.len());
+        if self.ran == listing && !self.runs.is_empty() {
             return;
         }
-        self.ran = timed.len();
+        self.ran = listing;
         self.runs.clear();
         let mut opened: Option<Duration> = None;
         for (index, comment) in timed.iter().enumerate() {
@@ -1343,6 +1447,7 @@ impl Pops {
         let thread = sonora.comments.read(cx);
         if !thread.wanted() || *thread.state() != CommentsState::Ready {
             self.track = None;
+            self.runs.clear();
             if !self.pops.is_empty() {
                 self.pops.clear();
                 cx.notify();

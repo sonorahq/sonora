@@ -165,14 +165,13 @@ impl SoundCloudClient {
             }
             None => (body.to_owned(), at),
         };
-        let millis = u64::try_from(at.as_millis()).unwrap_or(u64::MAX);
+        let millis = u64::try_from(at.as_millis())
+            .unwrap_or(u64::MAX)
+            .to_string();
+        // the web player saves a comment as form fields, its own two with no wrapper around them
+        let form = [("body", body.as_str()), ("timestamp", millis.as_str())];
         let written = self
-            .send(
-                Method::POST,
-                &format!("tracks/{track}/comments"),
-                &[],
-                Some(&json!({ "comment": { "body": body, "timestamp": millis } })),
-            )
+            .send_form(Method::POST, &format!("tracks/{track}/comments"), &form)
             .await
             .context("cannot leave the comment")?;
         let mut comment =

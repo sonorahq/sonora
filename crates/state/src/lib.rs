@@ -438,8 +438,16 @@ pub fn init(
         )
     });
     let cover = cx.new(|cx| Cover::new(session.clone(), playback.clone(), io.clone(), cx));
-    let comments = cx.new(|cx| Comments::new(playback.clone(), session.clone(), io.clone(), cx));
     let reposts = cx.new(|cx| Reposts::new(session.clone(), io.clone(), cx));
+    let comments = cx.new(|cx| {
+        Comments::new(
+            playback.clone(),
+            session.clone(),
+            reposts.clone(),
+            io.clone(),
+            cx,
+        )
+    });
     let drm = cx.new(|cx| Drm::new(session.clone(), io.clone(), cx));
     let soloist = cx.new(|cx| Soloist::new(session.clone(), io.clone(), cx));
     let updates = cx.new(|cx| Updates::new(settings.clone(), io.clone(), cx));

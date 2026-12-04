@@ -200,7 +200,7 @@ impl SoundCloudClient {
     /// A GET of an api-v2 path (without the leading slash) or of a whole url such as a
     /// listing's `next_href`.
     pub async fn get(&self, path: &str, query: &[(&str, &str)]) -> Result<Value> {
-        self.call(Method::GET, path, query, None).await
+        self.call(Method::GET, path, query, Payload::None).await
     }
 
     /// A call with a JSON body. Answers `Value::Null` for an empty answer.
@@ -211,7 +211,19 @@ impl SoundCloudClient {
         query: &[(&str, &str)],
         body: Option<&Value>,
     ) -> Result<Value> {
+        let body = body.map_or(Payload::None, Payload::Json);
         self.call(method, path, query, body).await
+    }
+
+    /// A call that sends `form` as form fields, the way the web player saves what names no JSON
+    /// format, such as a comment.
+    pub async fn send_form(
+        &self,
+        method: Method,
+        path: &str,
+        form: &[(&str, &str)],
+    ) -> Result<Value> {
+        self.call(method, path, &[], Payload::Form(form)).await
     }
 
     /// Every row of a listing, read `PAGE` rows at a time by following `next_href`.
@@ -278,7 +290,7 @@ impl SoundCloudClient {
         method: Method,
         path: &str,
         query: &[(&str, &str)],
-        body: Option<&Value>,
+        body: Payload<'_>,
     ) -> Result<Value> {
         let mut renewed = false;
         let mut reread_id = false;
@@ -318,15 +330,23 @@ impl SoundCloudClient {
             if !jar.is_empty() {
                 request = request.header(header::COOKIE, &jar);
             }
-            if let Some(body) = body {
-                request = request.json(body);
-            }
+            request = match body {
+                Payload::None => request,
+                Payload::Json(body) => request.json(body),
+                Payload::Form(form) => request.form(form),
+            };
             let response = request
                 .send()
                 .await
                 .with_context(|| format!("cannot reach soundcloud for {}", shown(path)))?;
             let status = response.status();
-            self.absorb(response.headers()).await;
+            // A challenge's cookie belongs to the check it starts. Taken in, a stale challenge
+            // that lands after another call passed the check would put back a refused cookie.
+            let challenge =
+                status == StatusCode::FORBIDDEN && response.headers().contains_key("x-datadome");
+            if !challenge {
+                self.absorb(response.headers()).await;
+            }
             if status.is_success() {
                 if method != Method::GET {
                     log::debug!("soundcloud: {} {} went through", method, shown(path));
@@ -388,8 +408,9 @@ impl SoundCloudClient {
                 }
                 if !challenged && !url.is_empty() {
                     challenged = true;
-                    let refused = self.inner.credentials.read().await.datadome();
-                    if self.pass(&url, refused).await {
+                    // the cookie this call went out with is the one refused, so a check another
+                    // call passed meanwhile counts as passed for this one too
+                    if self.pass(&url, datadome.clone()).await {
                         continue;
                     }
                 }
@@ -613,6 +634,14 @@ fn http() -> Result<reqwest::Client> {
         .connect_timeout(Duration::from_secs(10))
         .build()
         .context("cannot build the soundcloud http client")
+}
+
+/// What a call sends along: nothing, a JSON body, or form fields.
+#[derive(Clone, Copy)]
+enum Payload<'a> {
+    None,
+    Json(&'a Value),
+    Form(&'a [(&'a str, &'a str)]),
 }
 
 /// A listing's query with paging asked for.

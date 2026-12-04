@@ -172,6 +172,14 @@ impl MusicApi for SoundCloudClient {
         Ok(Some(self.waveform_comments(numeric(id)?).await?))
     }
 
+    async fn delete_comment(&self, _track_id: &str, comment_id: &str) -> Result<()> {
+        let path = format!("comments/{}", numeric(comment_id)?);
+        self.send(Method::DELETE, &path, &[], None)
+            .await
+            .context("cannot delete the comment")?;
+        Ok(())
+    }
+
     async fn set_comment_liked(&self, track_id: &str, comment_id: &str, liked: bool) -> Result<()> {
         self.like_comment(numeric(track_id)?, comment_id, liked)
             .await
@@ -190,16 +198,11 @@ impl MusicApi for SoundCloudClient {
     }
 
     async fn engagement(&self, track_id: &str) -> Result<Engagement> {
-        let id = numeric(track_id)?;
-        let path = format!("tracks/{id}");
-        let (track, reposted) = futures::join!(self.get(&path, &[]), self.reposted(id));
-        let track = track.context("cannot load the track's counts")?;
-        // the counts stand without it, as they would for a track nobody reposted
-        let reposted = reposted.unwrap_or_else(|error| {
-            log::warn!("soundcloud: cannot tell whether the track was reposted: {error:#}");
-            false
-        });
-        Ok(wire::engagement(&track, reposted))
+        let track = self
+            .get(&format!("tracks/{}", numeric(track_id)?), &[])
+            .await
+            .context("cannot load the track's counts")?;
+        Ok(wire::engagement(&track))
     }
 
     async fn reposted_tracks(&self) -> Result<Vec<String>> {
@@ -1043,11 +1046,6 @@ impl SoundCloudClient {
         self.send(Method::PUT, &format!("playlists/{id}"), &[], Some(&body))
             .await?;
         Ok(())
-    }
-
-    /// Whether the listener reposted the track `id`.
-    async fn reposted(&self, id: &str) -> Result<bool> {
-        Ok(self.reposted_ids().await?.iter().any(|held| held == id))
     }
 
     /// The ids of every track the listener reposted, read the way the web player reads them.
