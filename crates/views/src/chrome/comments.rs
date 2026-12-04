@@ -137,6 +137,9 @@ impl Comments {
         .detach();
         let field = cx.new(|cx| Input::new("comments-write-hint", cx).compact());
         cx.observe(&field, |_, _, cx| cx.notify()).detach();
+        // the song's likes in the title take in the listener's own as it changes
+        let library = Sonora::global(cx).library.clone();
+        cx.observe(&library, |_, _, cx| cx.notify()).detach();
         Self {
             list,
             pops,
@@ -145,6 +148,88 @@ impl Comments {
             posted: thread.read(cx).posted(),
             focusing: false,
         }
+    }
+
+    /// The panel's title, and beside it how many comments the song has where its provider says.
+    fn title(&self, cx: &App) -> impl IntoElement {
+        let theme = cx.theme();
+        let count = Sonora::global(cx).comments.read(cx).comment_count();
+        div()
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .min_w_0()
+            .child(eyebrow(t!("comments-title"), cx))
+            .children(count.map(|count| {
+                div()
+                    .id("comments-count")
+                    .role(Role::Label)
+                    .aria_label(t!("comments-count", count = count))
+                    .text_size(theme.text(Text::Small))
+                    .text_color(theme.muted_foreground)
+                    .font_features(tabular())
+                    .child(short(count))
+            }))
+    }
+
+    /// How many listeners liked the song, as the heart that likes it, filled while the listener
+    /// does. It shows only where the provider counts the song's likes.
+    fn song_likes(&self, cx: &App) -> Option<AnyElement> {
+        let theme = *cx.theme();
+        let sonora = Sonora::global(cx);
+        let likes = sonora.comments.read(cx).likes(cx)?;
+        let track = sonora.comments.read(cx).track().cloned()?;
+        let library = sonora.library.clone();
+        let liked = library.read(cx).saved(&track);
+        let playback = sonora.playback.clone();
+        let button = Button::new("comments-song-like")
+            .icon(match liked {
+                true => "icons/heart-filled.svg",
+                false => "icons/heart.svg",
+            })
+            .label(short(likes))
+            .name(t!("comments-likes", count = likes))
+            .tooltip(match liked {
+                true => "menu-remove-from-library",
+                false => "menu-add-to-library",
+            })
+            .on_click(move |_, _, cx| {
+                if let Some(track) = playback.read(cx).shown_track(cx) {
+                    library.update(cx, |library, cx| library.toggle(track, cx));
+                }
+            });
+        Some(
+            inline(button, cx)
+                .when(liked, |this| this.tint(theme.primary))
+                .into_any_element(),
+        )
+    }
+
+    /// How many listeners reposted the song, as the button that reposts it where the listener
+    /// can, lit while they have.
+    fn song_reposts(&self, cx: &App) -> Option<AnyElement> {
+        let theme = *cx.theme();
+        let thread = Sonora::global(cx).comments.read(cx);
+        let reposts = thread.reposts()?;
+        let reposted = thread.reposted();
+        let button = Button::new("comments-song-repost")
+            .icon("icons/repost.svg")
+            .label(short(reposts))
+            .name(t!("comments-reposts", count = reposts))
+            .tooltip(match reposted {
+                true => "comments-unrepost",
+                false => "comments-repost",
+            })
+            .disabled(!thread.can_repost(cx))
+            .on_click(|_, _, cx| {
+                let thread = Sonora::global(cx).comments.clone();
+                thread.update(cx, |thread, cx| thread.repost(cx));
+            });
+        Some(
+            inline(button, cx)
+                .when(reposted, |this| this.tint(theme.primary))
+                .into_any_element(),
+        )
     }
 
     /// Sends what the field holds, as a reply when the listener is replying.
@@ -265,11 +350,15 @@ impl Render for Comments {
             .flex()
             .flex_none()
             .items_center()
+            .gap_2()
             .h(snapped(theme.metrics.header, window))
             // The title starts where the queue's section labels do.
             .pl_4()
             .pr_2()
-            .child(eyebrow(t!("comments-title"), cx));
+            .child(self.title(cx))
+            .child(div().flex_1())
+            .children(self.song_likes(cx))
+            .children(self.song_reposts(cx));
         let root = div()
             .id("comments")
             .role(Role::Complementary)

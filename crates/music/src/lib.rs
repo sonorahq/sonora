@@ -241,6 +241,18 @@ pub trait MusicApi: Send + Sync {
         anyhow::bail!("writing comments is not supported")
     }
 
+    /// How listeners took to the track `track_id`. A provider that counts nothing answers
+    /// nothing known.
+    async fn engagement(&self, _track_id: &str) -> Result<Engagement> {
+        Ok(Engagement::default())
+    }
+
+    /// Reposts a track to the listener's followers, or takes the repost back. Only a provider
+    /// whose capabilities list `reposts` answers.
+    async fn set_reposted(&self, _track_id: &str, _reposted: bool) -> Result<()> {
+        anyhow::bail!("reposting is not supported")
+    }
+
     async fn artist(&self, artist_id: &str) -> Result<Artist>;
 
     /// The rest of an artist page, fetched once `artist` has put the overview up: the whole

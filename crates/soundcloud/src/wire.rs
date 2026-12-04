@@ -6,8 +6,8 @@
 use std::time::Duration;
 
 use music::{
-    Album, ArtistProfile, ArtistRef, Comment, Contributor, Genre, GenreItem, Playlist, ReleaseDate,
-    ReleaseType, SavedArtist, Track, TrackId, UserProfile, calendar,
+    Album, ArtistProfile, ArtistRef, Comment, Contributor, Engagement, Genre, GenreItem, Playlist,
+    ReleaseDate, ReleaseType, SavedArtist, Track, TrackId, UserProfile, calendar,
 };
 use serde_json::Value;
 
@@ -104,6 +104,17 @@ pub(crate) fn rows(answer: &Value) -> &[Value] {
 /// first few. The rest has to come from a batch read of the ids.
 pub(crate) fn stub(track: &Value) -> bool {
     track.get("title").is_none()
+}
+
+/// How listeners took to `track`, by the counts it carries, and whether the listener `reposted`
+/// it.
+pub(crate) fn engagement(track: &Value, reposted: bool) -> Engagement {
+    Engagement {
+        likes: track["likes_count"].as_u64(),
+        reposts: track["reposts_count"].as_u64(),
+        comments: track["comment_count"].as_u64(),
+        reposted,
+    }
 }
 
 /// A track, or `None` for a [`stub`].

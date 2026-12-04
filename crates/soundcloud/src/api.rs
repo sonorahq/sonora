@@ -16,8 +16,8 @@ use futures::{StreamExt as _, TryStreamExt as _};
 use music::cover::{self, CoverLimits};
 use music::{
     Album, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Comment, Contributor, CoverSize,
-    Feed, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, MediaKind, MusicApi, Pages,
-    Playlist, PlaylistDetail, RadioSeed, SavedArtist, Track, TrackId, UserProfile, order,
+    Engagement, Feed, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, MediaKind, MusicApi,
+    Pages, Playlist, PlaylistDetail, RadioSeed, SavedArtist, Track, TrackId, UserProfile, order,
 };
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -40,6 +40,8 @@ const RADIO: &str = "50";
 
 /// How many plays of the history are read.
 const HISTORY: &str = "200";
+/// How many of the listener's reposts one page of their ids lists, as the web player asks.
+const REPOST_IDS: &str = "200";
 
 /// How many popular tracks an artist page opens with.
 const TOP: usize = 10;
@@ -169,6 +171,31 @@ impl MusicApi for SoundCloudClient {
     ) -> Result<Comment> {
         self.write_comment(numeric(track_id)?, body, at, reply_to)
             .await
+    }
+
+    async fn engagement(&self, track_id: &str) -> Result<Engagement> {
+        let id = numeric(track_id)?;
+        let path = format!("tracks/{id}");
+        let (track, reposted) = futures::join!(self.get(&path, &[]), self.reposted(id));
+        let track = track.context("cannot load the track's counts")?;
+        // the counts stand without it, as they would for a track nobody reposted
+        let reposted = reposted.unwrap_or_else(|error| {
+            log::warn!("soundcloud: cannot tell whether the track was reposted: {error:#}");
+            false
+        });
+        Ok(wire::engagement(&track, reposted))
+    }
+
+    async fn set_reposted(&self, track_id: &str, reposted: bool) -> Result<()> {
+        let method = match reposted {
+            true => Method::PUT,
+            false => Method::DELETE,
+        };
+        let path = format!("me/track_reposts/{}", numeric(track_id)?);
+        self.send(method, &path, &[], None)
+            .await
+            .context("cannot change the track's repost")?;
+        Ok(())
     }
 
     async fn artist(&self, artist_id: &str) -> Result<Artist> {
@@ -908,6 +935,17 @@ impl SoundCloudClient {
         self.send(Method::PUT, &format!("playlists/{id}"), &[], Some(&body))
             .await?;
         Ok(())
+    }
+
+    /// Whether the listener reposted the track `id`, from the ids of every track they reposted,
+    /// read the way the web player reads them.
+    async fn reposted(&self, id: &str) -> Result<bool> {
+        let ids = self
+            .all("me/track_reposts/ids", &[("limit", REPOST_IDS)], |page| {
+                wire::rows(page).iter().filter_map(wire::id).collect()
+            })
+            .await?;
+        Ok(ids.iter().any(|held| held == id))
     }
 
     /// Likes or unlikes on the listener's behalf. `kind` is the listing the like goes into:

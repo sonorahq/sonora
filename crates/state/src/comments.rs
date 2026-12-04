@@ -8,10 +8,10 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use gpui::{App, Context, Entity, Task};
-use music::{Comment, Pages, TrackId};
+use music::{Comment, Engagement, Pages, TrackId};
 
 use crate::library::Shelf;
-use crate::{Io, Playback, Session, SessionEvent, join};
+use crate::{Io, Playback, Session, SessionEvent, Sonora, join};
 
 /// What the panel has to show for the song playing.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,6 +66,10 @@ pub struct Comments {
     posted: usize,
     /// Likes and comments on their way to the provider.
     writes: Vec<Task<()>>,
+    /// How listeners took to the song, once its provider answered, with whether the listener
+    /// had liked it then, which the likes counted then take in.
+    engagement: Option<(Engagement, bool)>,
+    counting: Option<Task<()>>,
 }
 
 impl Comments {
@@ -103,7 +107,80 @@ impl Comments {
             refused: None,
             posted: 0,
             writes: Vec::new(),
+            engagement: None,
+            counting: None,
         }
+    }
+
+    /// How many listeners liked the song, the listener's own like taken in as it stands now.
+    pub fn likes(&self, cx: &App) -> Option<u64> {
+        let (engagement, liked) = self.engagement.as_ref()?;
+        let likes = engagement.likes?;
+        let track = self.track.as_ref()?;
+        let liking = Sonora::global(cx).library.read(cx).saved(track);
+        Some(match (liked, liking) {
+            (false, true) => likes + 1,
+            (true, false) => likes.saturating_sub(1),
+            _ => likes,
+        })
+    }
+
+    /// How many listeners reposted the song.
+    pub fn reposts(&self) -> Option<u64> {
+        self.engagement.as_ref()?.0.reposts
+    }
+
+    /// How many comments the song has, replies included.
+    pub fn comment_count(&self) -> Option<u64> {
+        self.engagement.as_ref()?.0.comments
+    }
+
+    /// Whether the listener reposted the song.
+    pub fn reposted(&self) -> bool {
+        self.engagement
+            .as_ref()
+            .is_some_and(|(engagement, _)| engagement.reposted)
+    }
+
+    /// Whether the listener can repost the song playing.
+    pub fn can_repost(&self, cx: &App) -> bool {
+        self.capabilities(cx).reposts
+    }
+
+    /// Reposts the song to the listener's followers, or takes the repost back, at once on screen
+    /// and then with the provider, which puts it back as it was when it refuses.
+    pub fn repost(&mut self, cx: &mut Context<Self>) {
+        let Some((track, client)) = self.target(cx) else {
+            return;
+        };
+        let Some((engagement, _)) = self.engagement.as_mut() else {
+            return;
+        };
+        let reposted = !engagement.reposted;
+        flip(engagement, reposted);
+        cx.notify();
+        let write = self
+            .io
+            .spawn(async move { client.set_reposted(&track, reposted).await });
+        let held = self.track.clone();
+        self.writes.retain(|task| !task.is_ready());
+        self.writes.push(cx.spawn(async move |this, cx| {
+            let done = join(write).await;
+            this.update(cx, |this, cx| {
+                let Err(error) = done else {
+                    return;
+                };
+                log::warn!("comments: cannot change a repost: {error:#}");
+                if this.track != held {
+                    return;
+                }
+                if let Some((engagement, _)) = this.engagement.as_mut() {
+                    flip(engagement, !reposted);
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
     }
 
     pub fn state(&self) -> &CommentsState {
@@ -350,6 +427,9 @@ impl Comments {
                     Ok(comment) => {
                         this.posted += 1;
                         this.place(comment);
+                        if let Some((engagement, _)) = this.engagement.as_mut() {
+                            engagement.comments = engagement.comments.map(|count| count + 1);
+                        }
                     }
                     Err(reason) => {
                         log::warn!("comments: cannot write a comment: {reason}");
@@ -403,6 +483,7 @@ impl Comments {
             return;
         };
         self.state = CommentsState::Loading;
+        self.count(&track, client.clone(), cx);
         let read = self.io.spawn(async move {
             let mut pages = client.comments(&listed).await?;
             let first = pages.recv().await.transpose()?;
@@ -432,6 +513,39 @@ impl Comments {
             .ok();
         }));
         cx.notify();
+    }
+
+    /// Reads how listeners took to the song `track`, beside its comments.
+    fn count(
+        &mut self,
+        track: &TrackId,
+        client: std::sync::Arc<dyn music::MusicApi>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(id) = track.provider().map(str::to_owned) else {
+            return;
+        };
+        let read = self.io.spawn(async move { client.engagement(&id).await });
+        let held = track.clone();
+        self.counting = Some(cx.spawn(async move |this, cx| {
+            let counted = join(read).await;
+            this.update(cx, |this, cx| {
+                if this.track.as_ref() != Some(&held) {
+                    return;
+                }
+                match counted {
+                    Ok(engagement) => {
+                        let liked = Sonora::global(cx).library.read(cx).saved(&held);
+                        this.engagement = Some((engagement, liked));
+                    }
+                    Err(error) => {
+                        log::warn!("comments: cannot count the song's listeners: {error:#}")
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
     }
 
     /// Adds a page to what was read: a reply to its thread, any other comment to the list, and
@@ -572,5 +686,16 @@ impl Comments {
         self.pages = None;
         self.reading = false;
         self.task = None;
+        self.engagement = None;
+        self.counting = None;
     }
+}
+
+/// Marks `engagement` as reposted by the listener or not, counting them in or out.
+fn flip(engagement: &mut Engagement, reposted: bool) {
+    engagement.reposted = reposted;
+    engagement.reposts = engagement.reposts.map(|count| match reposted {
+        true => count + 1,
+        false => count.saturating_sub(1),
+    });
 }

@@ -117,6 +117,16 @@ comments-likes = { $count ->
     [one] { $count } like
    *[other] { $count } likes
 }
+comments-count = { $count ->
+    [one] { $count } comment
+   *[other] { $count } comments
+}
+comments-reposts = { $count ->
+    [one] { $count } repost
+   *[other] { $count } reposts
+}
+comments-repost = Repost
+comments-unrepost = Remove repost
 comments-count-thousands = { $value }K
 comments-count-millions = { $value }M
 comments-write-hint = Write a comment
