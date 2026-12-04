@@ -347,6 +347,10 @@ pub(crate) fn undecorated(text: &str) -> String {
         return undecorated(inner);
     }
     let text = text.split(" - ").next().unwrap_or(text);
+    // a wrapped title can still carry a suffix, as in `(Interlude (Live)) - Single`
+    if let Some(inner) = enclosed(text.trim()) {
+        return undecorated(inner);
+    }
     let mut depth = 0usize;
     let mut bare: Vec<char> = text
         .chars()
@@ -581,6 +585,10 @@ mod tests {
             (
                 "(Interlude - Acoustic Version)",
                 "Interlude - Acoustic Version",
+            ),
+            (
+                "(Interlude (Acoustic Version))",
+                "(Interlude (Acoustic Version)) - Single",
             ),
         ] {
             let wrapped = LyricsQuery {
