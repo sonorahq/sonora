@@ -39,7 +39,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - Unreleased Spotify and Apple Music tracks stay visible without interrupting playback or entering the queue or favorites.
+- Pinned playlists, albums and artists in the sidebar show their current cover and name, where they used to keep the ones they had when pinned.
 - With Offline as the provider, an artist's menu and page have the favorite heart again.
+- With Soloist on Windows and the output set to System default, Spotify moves to the new device when the Windows default output changes.
 - Skipping quickly through Spotify songs no longer gets stuck on "Spotify is limiting playback".
 - A local song's menu no longer offers Start radio, which only played that one song.
 - Import playlist… opens M3U and M3U8 files again on Windows and Linux, and Playlist from folder… turns a folder of music into a playlist.

@@ -3690,6 +3690,20 @@ impl Playback {
         self.restart_output(true, None, cx);
     }
 
+    /// Rebuilds the streaming engine when it plays through a program that stays on the device it
+    /// opened, so it moves to the system's new default output as Sonora's own stream did.
+    pub(crate) fn follow_default_output(&mut self, cx: &mut Context<Self>) {
+        if !self
+            .engine
+            .as_ref()
+            .is_some_and(|engine| engine.keeps_device())
+        {
+            return;
+        }
+        log::info!("playback: the system default output moved, restarting the streaming engine");
+        self.restart_output(false, None, cx);
+    }
+
     /// Rebuilds the local or the streaming engine, if it is running, on the audio device it
     /// should play on now. The engine of the current track reloads it where the clock stood,
     /// playing if it was and held paused there if it was not; the other one, or one with nothing
