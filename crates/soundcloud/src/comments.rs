@@ -12,7 +12,7 @@ use music::{Comment, Contributor, Page, Pages};
 use reqwest::Method;
 use serde_json::{Value, json};
 
-use crate::client::{PAGE, PAGES, SoundCloudClient, next_href};
+use crate::client::{PAGES, SoundCloudClient, next_href};
 use crate::wire;
 
 /// Where the web player asks GraphQL, which keeps the likes of comments.
@@ -23,7 +23,12 @@ const LIKE: &str = "sc:interactiontypevalue:like";
 /// How many comments one GraphQL question counts the likes of.
 const COUNTED: usize = 50;
 /// How many pages wait ahead of their reader.
-const AHEAD: usize = 2;
+const AHEAD: usize = 1;
+/// How many comments a page of the listing holds. A short page puts the first comments up
+/// quickly, and the next one is read only as the listener scrolls near the end.
+const COMMENT_PAGE: &str = "50";
+/// How many of a track's comments its waveform carries, as many as the web player pins on it.
+const WAVEFORM: &str = "200";
 
 const COUNT_LIKES: &str = "query UserInteractions($parentUrn: String!, $interactionTypeUrn: String!, $targetUrns: [String!]!, $createdByProfileUrn: String) {
   user: userInteractions(parentUrn: $parentUrn, interactionTypeUrn: $interactionTypeUrn, targetUrns: $targetUrns) {
@@ -61,7 +66,7 @@ impl SoundCloudClient {
                 ("threaded", "1"),
                 ("filter_replies", "0"),
                 ("sort", "newest"),
-                ("limit", PAGE),
+                ("limit", COMMENT_PAGE),
                 ("linked_partitioning", "1"),
             ];
             let mut answer = client.get(&path, &query).await;
@@ -101,6 +106,24 @@ impl SoundCloudClient {
             }
         });
         pages
+    }
+
+    /// The comments the web player pins along `track`'s waveform, the newest few hundred, read
+    /// at once the way it reads them. Replies stay in their threads.
+    pub(crate) async fn waveform_comments(&self, track: &str) -> Result<Vec<Comment>> {
+        let path = format!("tracks/{track}/comments");
+        let query = [
+            ("threaded", "0"),
+            ("filter_replies", "1"),
+            ("limit", WAVEFORM),
+        ];
+        let page = self
+            .get(&path, &query)
+            .await
+            .context("cannot load the waveform's comments")?;
+        let mut comments = wire::comments(&page);
+        comments.retain(|comment| comment.at.is_some() && !comment.body.starts_with('@'));
+        Ok(comments)
     }
 
     /// Likes a comment on `track`, or takes the like back.

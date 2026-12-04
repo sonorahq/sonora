@@ -212,6 +212,13 @@ pub trait MusicApi: Send + Sync {
         anyhow::bail!("comments are not supported")
     }
 
+    /// The comments the provider's own player pins along `track`, read at once, which the
+    /// panel pops up as playback passes them. `None` where the provider keeps no such listing
+    /// apart, and the timed comments of `comments` stand in as they are read.
+    async fn timed_comments(&self, _track: &Track) -> Result<Option<Vec<Comment>>> {
+        Ok(None)
+    }
+
     /// The replies to a comment a page at a time, oldest first. `thread` is the comment's own.
     async fn comment_replies(&self, _track_id: &str, _thread: &str) -> Result<Pages<Comment>> {
         anyhow::bail!("comment replies are not supported")
