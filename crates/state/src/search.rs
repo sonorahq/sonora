@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque, hash_map::Entry};
 use std::mem::DropGuard;
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,8 +17,7 @@ use tokio::task::AbortHandle;
 use crate::{Io, Library, Network, RadioStations, Session, SessionEvent, Shelf, Sonora, join};
 
 const DEBOUNCE: Duration = Duration::from_millis(250);
-/// How many artists' portraits are remembered between searches. Past this they start over, and
-/// a portrait still wanted is fetched again with the next search that shows it.
+/// How many artists' portraits are remembered between searches.
 const KEPT_PORTRAITS: usize = 512;
 const LIMIT: usize = 20;
 const EXACT: u32 = 100;
@@ -252,6 +251,45 @@ impl Folded {
     }
 }
 
+/// The portrait URLs and known misses for recent searches, in insertion order.
+#[derive(Default)]
+struct Portraits {
+    urls: HashMap<String, String>,
+    oldest_first: VecDeque<String>,
+}
+
+impl Portraits {
+    /// Updates a portrait in place or evicts the oldest entry to make room for a new one.
+    fn remember(&mut self, id: String, url: String) {
+        match self.urls.entry(id) {
+            Entry::Occupied(mut entry) => {
+                entry.insert(url);
+            }
+            Entry::Vacant(entry) => {
+                self.oldest_first.push_back(entry.key().clone());
+                entry.insert(url);
+                if self.oldest_first.len() > KEPT_PORTRAITS
+                    && let Some(oldest) = self.oldest_first.pop_front()
+                {
+                    self.urls.remove(&oldest);
+                }
+            }
+        }
+    }
+
+    fn clear(&mut self) {
+        self.urls.clear();
+        self.oldest_first.clear();
+    }
+}
+
+/// The lists to rank, with one slice per library shelf.
+struct SearchRows<'a> {
+    tracks: &'a [&'a [Track]],
+    albums: &'a [&'a [Album]],
+    playlists: &'a [&'a [Playlist]],
+}
+
 /// A search against the provider and the library, ranked into hits as the answers land. The
 /// search page holds two: one for the results of a submitted query and one that suggests hits
 /// while the query is typed.
@@ -263,7 +301,7 @@ pub struct Search {
     /// The resolved item kept ahead of ordinary matches for the same name.
     linked: Option<Hit>,
     catalog: Catalog,
-    portraits: HashMap<String, String>,
+    portraits: Portraits,
     hits: Vec<Hit>,
     preview_hits: Option<Vec<Hit>>,
     preview_columns: bool,
@@ -313,7 +351,7 @@ impl Search {
             matching: String::new(),
             linked: None,
             catalog: Catalog::default(),
-            portraits: HashMap::new(),
+            portraits: Portraits::default(),
             hits: Vec::new(),
             preview_hits: None,
             preview_columns: false,
@@ -584,7 +622,7 @@ impl Search {
                 Hit::Artist(_) => None,
                 Hit::Song(_) | Hit::Album(_) | Hit::Playlist(_) | Hit::Station(_) => None,
             })
-            .filter(|id| !self.portraits.contains_key(id))
+            .filter(|id| !self.portraits.urls.contains_key(id))
             .collect();
 
         if wanted.is_empty() {
@@ -620,14 +658,15 @@ impl Search {
             }
 
             this.update(cx, |this, cx| {
-                if this.portraits.len() > KEPT_PORTRAITS {
-                    this.portraits.clear();
-                }
                 for (asked, found) in answered {
                     for id in asked {
-                        this.portraits.entry(id).or_default();
+                        if !found.contains_key(&id) && !this.portraits.urls.contains_key(&id) {
+                            this.portraits.remember(id, String::new());
+                        }
                     }
-                    this.portraits.extend(found);
+                    for (id, url) in found {
+                        this.portraits.remember(id, url);
+                    }
                 }
                 this.rank(cx);
             })
@@ -656,7 +695,8 @@ impl Search {
     /// local files too, so a local song turns up beside the provider's.
     fn ranked(&self, catalog: &Catalog, cx: &Context<Self>) -> Vec<Hit> {
         let held = self.library.read(cx);
-        let shelves = match self.session.read(cx).local_only() {
+        let local_only = self.session.read(cx).local_only();
+        let shelves = match local_only {
             true => vec![held.state(Shelf::Local)],
             false => vec![held.state(Shelf::Streaming), held.state(Shelf::Local)],
         };
@@ -665,18 +705,19 @@ impl Search {
         let playlists: Vec<&[Playlist]> = shelves.iter().map(|state| state.playlists()).collect();
         let stations = self.stations.read(cx).stations();
         let stations: Vec<&RadioStation> = stations.iter().map(|listed| &listed.station).collect();
-        let local_only = self.session.read(cx).local_only();
         let kept = |id: &TrackId| {
             (!local_only || Shelf::of_track(id) == Shelf::Local) && held.track_in_library(id)
         };
         rank_kept(
-            &tracks,
+            SearchRows {
+                tracks: &tracks,
+                albums: &albums,
+                playlists: &playlists,
+            },
             &kept,
-            &albums,
-            &playlists,
             &stations,
             catalog,
-            &self.portraits,
+            &self.portraits.urls,
             self.matching.trim(),
         )
     }
@@ -756,10 +797,12 @@ pub(crate) fn rank(
     asked: &str,
 ) -> Vec<Hit> {
     rank_kept(
-        library,
+        SearchRows {
+            tracks: library,
+            albums,
+            playlists,
+        },
         &|id| kept(library, id),
-        albums,
-        playlists,
         stations,
         catalog,
         portraits,
@@ -767,14 +810,10 @@ pub(crate) fn rank(
     )
 }
 
-/// [`rank`], where `kept` tells whether the library holds a song the provider found. The search
-/// page asks the library's own index, rather than walking every list for each such song.
-#[allow(clippy::too_many_arguments)]
+/// Ranks search hits using `kept` to skip provider songs the library already holds.
 fn rank_kept(
-    library: &[&[Track]],
+    rows: SearchRows<'_>,
     kept: &dyn Fn(&TrackId) -> bool,
-    albums: &[&[Album]],
-    playlists: &[&[Playlist]],
     stations: &[&RadioStation],
     catalog: &Catalog,
     portraits: &HashMap<String, String>,
@@ -786,18 +825,24 @@ fn rank_kept(
     }
 
     let mut folded = Folded::default();
-    let mut all = songs(library, kept, &catalog.tracks, &query, &mut folded);
+    let mut all = songs(rows.tracks, kept, &catalog.tracks, &query, &mut folded);
     all.extend(artists(
-        library,
+        rows.tracks,
         catalog,
-        albums,
+        rows.albums,
         portraits,
         &query,
         &mut folded,
     ));
-    all.extend(albums_of(albums, library, catalog, &query, &mut folded));
+    all.extend(albums_of(
+        rows.albums,
+        rows.tracks,
+        catalog,
+        &query,
+        &mut folded,
+    ));
     all.extend(playlists_of(
-        playlists,
+        rows.playlists,
         &catalog.playlists,
         &query,
         &mut folded,

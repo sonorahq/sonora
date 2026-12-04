@@ -353,10 +353,8 @@ fn is_remote(cover: &str) -> bool {
     cover.starts_with("http://") || cover.starts_with("https://")
 }
 
-/// The cached file for a cover url, downloaded on first sight. The bytes have to open as an image
-/// of a format the widget draws before they are kept. Only the header is read for that, since
-/// nothing here needs the pixels. The disk is only touched on a blocking thread, so a slow one
-/// never holds up the network work sharing the runtime's few workers.
+/// Returns a cached cover file, downloading it on first use and validating its image header.
+/// Disk access runs on a blocking thread.
 async fn artwork(url: &str) -> Result<PathBuf> {
     let dir = dirs::cache_dir()
         .unwrap_or_else(std::env::temp_dir)

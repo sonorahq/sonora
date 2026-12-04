@@ -2238,10 +2238,8 @@ impl Playback {
         self.preload_upcoming(true, cx);
     }
 
-    /// Asks the engine to fetch the track that plays after this one. With `segue` it is also
-    /// lined up to follow gaplessly, which waits for the end because the queue can still change.
-    /// Runs on every position report near the end of a track, so the next track is read where
-    /// the queue holds it rather than copied out.
+    /// Asks the engine to fetch the next track, borrowing it from the queue.
+    /// With `segue` it also queues that track for gapless playback near the end of the current track.
     fn preload_upcoming(&mut self, segue: bool, cx: &Context<Self>) {
         let queue = self.queue.clone();
         let queue = queue.read(cx);

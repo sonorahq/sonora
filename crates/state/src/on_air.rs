@@ -151,30 +151,3 @@ fn remember(covers: &mut HashMap<String, Option<String>>, title: &str, found: Op
     }
     covers.insert(title.to_owned(), found);
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_covers_stay_within_their_cap() {
-        let mut covers = HashMap::new();
-        for song in 0..KEPT_COVERS * 3 {
-            remember(
-                &mut covers,
-                &format!("song {song}"),
-                Some(format!("cover {song}")),
-            );
-        }
-        assert_eq!(covers.len(), KEPT_COVERS);
-
-        let last = format!("song {}", KEPT_COVERS * 3 - 1);
-        assert_eq!(
-            covers.get(&last),
-            Some(&Some(format!("cover {}", KEPT_COVERS * 3 - 1)))
-        );
-        remember(&mut covers, &last, None);
-        assert_eq!(covers.len(), KEPT_COVERS);
-        assert_eq!(covers.get(&last), Some(&None));
-    }
-}

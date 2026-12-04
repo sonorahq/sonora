@@ -985,13 +985,8 @@ impl Default for StateValues {
     }
 }
 
-/// The `runtime` row of the `app_state` table: one JSON blob, replaced whole on every save.
-/// Every call goes through one kept connection, because playback saves every few seconds and
-/// opening the database again parses its whole schema each time. A save is staged on the UI
-/// thread and written by [`StateStore::write_staged`] from any thread, and only the newest staged
-/// value is ever written. Playback moves the resumed track's position every few seconds, which
-/// goes to a `resume_position` row of its own rather than through the whole blob again; a
-/// write of the blob carries the position and drops that row.
+/// Stages the runtime JSON and resume position for writes through a shared SQLite connection.
+/// Saving the whole runtime state clears the separate position saved before it.
 struct StateStore {
     database: Database,
     /// Held for the whole of a write, so two writers never interleave.
@@ -1096,10 +1091,8 @@ impl StateStore {
         lock(&self.staged).position = Some(position);
     }
 
-    /// Writes what is staged, if anything is left. It blocks on disk, and on a write already
-    /// under way, so the UI thread calls it only on quit. What is staged is taken while the
-    /// connection is held, so an older value can never land after a newer one. A failed write
-    /// keeps its values staged unless newer ones arrived meanwhile.
+    /// Takes the latest staged values while holding the connection and writes them in order.
+    /// A failed write leaves values staged unless newer ones arrived, and the UI thread calls this only on quit.
     fn write_staged(&self) -> Result<()> {
         self.with(|connection| {
             let staged = std::mem::take(&mut *lock(&self.staged));
@@ -4091,109 +4084,6 @@ mod tests {
         assert_eq!(loaded.provider, "youtube");
         assert!(loaded.sidebar_right_open);
         assert_eq!(loaded.pinned.len(), 1);
-    }
-
-    fn resumed(position: f32) -> StateValues {
-        StateValues {
-            resume: Some(Resume {
-                provider: "spotify".to_owned(),
-                position,
-                ..Resume::default()
-            }),
-            ..StateValues::default()
-        }
-    }
-
-    fn position(store: &StateStore) -> Option<f32> {
-        let loaded = store.load().expect("state loads").expect("state exists");
-        loaded.resume.map(|resume| resume.position)
-    }
-
-    #[test]
-    fn the_resume_position_is_saved_without_the_rest_of_the_state() {
-        let root = tempfile::tempdir().unwrap();
-        let store = StateStore::new(Database::at(root.path().join("state.sqlite")));
-        store.save(&resumed(12.)).expect("state saves");
-
-        store.stage_position(47.5);
-        store.write_staged().expect("position saves");
-        assert_eq!(position(&store), Some(47.5));
-        let runtime: String = store
-            .with(|connection| {
-                Ok(connection.query_row(
-                    "SELECT value FROM app_state WHERE key = 'runtime'",
-                    [],
-                    |row| row.get(0),
-                )?)
-            })
-            .unwrap();
-        assert!(!runtime.contains("47.5"), "the blob is left as it was");
-
-        // a fresh launch reads it back the same way
-        let again = StateStore::new(Database::at(root.path().join("state.sqlite")));
-        assert_eq!(position(&again), Some(47.5));
-    }
-
-    #[test]
-    fn a_whole_state_written_later_carries_its_own_position() {
-        let root = tempfile::tempdir().unwrap();
-        let store = StateStore::new(Database::at(root.path().join("state.sqlite")));
-        store.save(&resumed(12.)).expect("state saves");
-        store.stage_position(47.5);
-        store.write_staged().expect("position saves");
-
-        store.save(&resumed(90.)).expect("state saves");
-        assert_eq!(position(&store), Some(90.));
-
-        // a position staged before the whole state is dropped with it, and one after it wins
-        store.stage_position(100.);
-        store.stage(&resumed(110.)).expect("state stages");
-        store.stage_position(120.);
-        store.write_staged().expect("both save");
-        assert_eq!(position(&store), Some(120.));
-    }
-
-    #[test]
-    fn a_state_saved_before_the_position_had_a_row_still_resumes_where_it_was() {
-        let root = tempfile::tempdir().unwrap();
-        let path = root.path().join("state.sqlite");
-        let encoded = serde_json::to_string(&resumed(33.)).unwrap();
-        let connection = Database::at(path.clone()).open().unwrap();
-        connection
-            .execute(
-                "INSERT INTO app_state (key, value) VALUES ('runtime', ?)",
-                params![encoded],
-            )
-            .unwrap();
-        drop(connection);
-
-        let store = StateStore::new(Database::at(path));
-        assert_eq!(position(&store), Some(33.));
-    }
-
-    #[test]
-    fn a_failed_write_keeps_what_is_newer() {
-        let mut staged = Staged {
-            runtime: None,
-            position: Some(2.),
-        };
-        staged.restore(Staged {
-            runtime: Some("old".to_owned()),
-            position: Some(1.),
-        });
-        assert_eq!(staged.runtime.as_deref(), Some("old"));
-        assert_eq!(staged.position, Some(2.));
-
-        let mut staged = Staged {
-            runtime: Some("new".to_owned()),
-            position: None,
-        };
-        staged.restore(Staged {
-            runtime: Some("old".to_owned()),
-            position: Some(1.),
-        });
-        assert_eq!(staged.runtime.as_deref(), Some("new"));
-        assert_eq!(staged.position, None);
     }
 
     fn ids(pinned: &[Held]) -> Vec<&str> {

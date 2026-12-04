@@ -1742,9 +1742,10 @@ impl Session {
                             let tracks = session
                                 .update(cx, |this, _| std::mem::take(&mut this.local_tracks))
                                 .unwrap_or_default();
+                            let trim = io.clone();
                             drop(io.spawn_blocking(move || {
                                 drop(tracks);
-                                crate::trim_heap();
+                                trim.trim_heap_after_burst();
                             }));
                         });
                         if asked && this.local_report.issues.is_empty() {

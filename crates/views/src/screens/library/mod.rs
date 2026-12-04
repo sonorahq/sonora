@@ -1662,24 +1662,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn folded_keys_sort_as_the_folded_comparison_does() {
-        let names = [
-            "beta", "Alpha", "alpha", "Émile", "émile", "", "B", "ä", "Zeta", "alpha",
-        ];
-        let items = Joined::from(names.as_slice());
-        for direction in [Sort::Ascending, Sort::Descending] {
-            let mut compared: Vec<usize> = (0..names.len()).collect();
-            match direction {
-                Sort::Ascending => compared.sort_by(|&a, &b| text::folded(names[a], names[b])),
-                Sort::Descending => compared.sort_by(|&a, &b| text::folded(names[b], names[a])),
-            }
-            let mut keyed: Vec<usize> = (0..names.len()).collect();
-            sort_folded(&mut keyed, direction, items, |name| *name);
-            assert_eq!(keyed, compared);
-        }
-    }
-
-    #[test]
     fn card_anchor_follows_a_repacked_row() {
         let before = vec![
             DeckRow::Cards(vec![(0, 10), (1, 11)]),

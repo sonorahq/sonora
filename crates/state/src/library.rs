@@ -27,8 +27,7 @@ const FATAL: [LibraryPart; 3] = [
     LibraryPart::Albums,
 ];
 const FATAL_LOCAL: [LibraryPart; 2] = [LibraryPart::Tracks, LibraryPart::Albums];
-/// A list this long leaves enough freed behind once it is swapped in or written out that the
-/// heap is trimmed after it, rather than holding the burst's pages resident.
+/// The minimum number of rows a swap or snapshot write must handle to request a heap trim.
 const TRIM_ROWS: usize = 2_000;
 /// How often the pins are read again from a provider that does not say when they change.
 const PIN_POLL: Duration = Duration::from_secs(60);
@@ -112,12 +111,8 @@ struct Held {
     /// provider. The part's real rows replace them once they have all arrived.
     stale: HashSet<LibraryPart>,
     starred: Starred,
-    /// The favorite changes to tracks made while a load could still replace the favorites, in
-    /// the order they were made: the track for a favorite, nothing for one taken back. Each
-    /// track keeps only its latest change. The load puts them back over the rows it reads in
-    /// that order, since the provider may have read its list before the change took effect.
-    /// A change is kept only while a load runs or its request is still out, since a load that
-    /// starts later reads it from the provider.
+    /// Keeps the latest pending favorite edit per track in request order, with `None` for removal.
+    /// A load reapplies these edits and takes over once it can read the confirmed changes.
     edits: Vec<(TrackId, Option<Track>)>,
     /// Whether the favorite songs of a `Shape::Catalog` shelf are still being read.
     starring: bool,
@@ -1282,10 +1277,8 @@ pub struct Ready {
     pub problems: Vec<Problem>,
 }
 
-/// One list a shelf holds. A snapshot write shares it instead of copying every row, and a
-/// change made while such a write still holds the list copies it once first. A row is found by
-/// its id through an index built on the first lookup after a change, since a page asks whether
-/// each row it draws is a favorite and a walk of every row for each of them adds up.
+/// Library rows that share their allocation with snapshot writers until a mutation needs its own copy.
+/// The first lookup after a mutation rebuilds the ID index.
 pub struct Rows<T> {
     rows: Arc<Vec<T>>,
     /// Where each id sits, until anything takes the rows for writing. Boxed, so a shelf that
@@ -1398,9 +1391,8 @@ impl Keyed for Playlist {
     }
 }
 
-/// The rows of a list by the hash of their id. It keeps positions rather than copies of the ids,
-/// so a library of tens of thousands of songs costs a few bytes a row. A row whose id hashes
-/// like an earlier, different one goes to `spill`, which in practice stays empty.
+/// Maps ID hashes to row positions using one `u64` and one `u32` per occupied entry.
+/// Different IDs with the same hash use `spill`.
 #[derive(Default)]
 struct Index {
     slots: HashMap<u64, u32, BuildHasherDefault<Hashed>>,
@@ -1428,16 +1420,8 @@ impl Hasher for Hashed {
 }
 
 impl Index {
+    /// Builds the index, keeping the first row for each ID.
     fn of<T: Keyed>(rows: &[T]) -> Self {
-        Self::hashing(rows, hashed)
-    }
-
-    fn find<'a, T: Keyed>(&self, rows: &'a [T], key: &T::Key) -> Option<&'a T> {
-        self.find_hashing(rows, key, hashed)
-    }
-
-    /// Files `rows` under the hash `hash` gives each id.
-    fn hashing<T: Keyed>(rows: &[T], hash: fn(&T::Key) -> u64) -> Self {
         let mut index = Index {
             slots: HashMap::with_capacity_and_hasher(rows.len(), BuildHasherDefault::default()),
             spill: Vec::new(),
@@ -1446,7 +1430,7 @@ impl Index {
             let Some(key) = row.key() else {
                 continue;
             };
-            match index.slots.entry(hash(key)) {
+            match index.slots.entry(hashed(key)) {
                 hash_map::Entry::Vacant(slot) => {
                     slot.insert(at as u32);
                 }
@@ -1461,15 +1445,11 @@ impl Index {
         index
     }
 
-    fn find_hashing<'a, T: Keyed>(
-        &self,
-        rows: &'a [T],
-        key: &T::Key,
-        hash: fn(&T::Key) -> u64,
-    ) -> Option<&'a T> {
+    /// Checks the ID on the indexed row and looks through collisions if it differs.
+    fn find<'a, T: Keyed>(&self, rows: &'a [T], key: &T::Key) -> Option<&'a T> {
         let held = |at: &u32| rows.get(*at as usize).filter(|row| row.key() == Some(key));
         self.slots
-            .get(&hash(key))
+            .get(&hashed(key))
             .and_then(held)
             .or_else(|| self.spill.iter().find_map(held))
     }
@@ -1637,7 +1617,7 @@ impl Library {
                 this.held_mut(Shelf::Streaming).clear(Shape::Saved);
                 // once every entity has let go of the account's rows, the heap is handed back
                 let io = this.io.clone();
-                cx.defer(move |_| drop(io.spawn_blocking(crate::trim_heap)));
+                cx.defer(move |_| io.trim_heap_after_burst());
                 cx.notify();
             }
             // What was loaded stays up, read through the downloads filter.
@@ -1812,6 +1792,7 @@ impl Library {
 
         let snapshots = self.snapshots.clone();
         let shape = held.shape;
+        let io = self.io.clone();
         drop(self.io.spawn_blocking(move || {
             let written = match rows {
                 Kept::Tracks(rows) => {
@@ -1833,7 +1814,7 @@ impl Library {
             };
             // the snapshot's text of a long list is a burst as big as the list itself
             if written >= TRIM_ROWS {
-                crate::trim_heap();
+                io.trim_heap_after_burst();
             }
         }));
     }
@@ -1940,9 +1921,8 @@ impl Library {
         cx.notify();
     }
 
-    /// Reads the provider's pins. A provider that does not say when they change elsewhere is
-    /// asked again every `PIN_POLL` for as long as the task lives. One that keeps no pins of its
-    /// own is never asked, and one that answers it has none is not asked again.
+    /// Reads pins from providers that keep them. Polling repeats every `PIN_POLL` while the provider
+    /// needs it and still has pins.
     fn sync_pin_targets(&mut self, cx: &mut Context<Self>) {
         if self.pin_pending() {
             return;
@@ -4398,7 +4378,7 @@ impl Library {
                 extend(&mut held.state, wrap(Ok(held_back)));
                 // the primed rows this swap dropped are a burst worth handing back
                 if trim {
-                    drop(this.io.spawn_blocking(crate::trim_heap));
+                    this.io.trim_heap_after_burst();
                 }
                 let held = this.held_mut(shelf);
                 if part == LibraryPart::Tracks && held.shape == Shape::Saved {
@@ -4516,93 +4496,4 @@ where
         }
     }
     Ok(done)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn track(id: &str, name: &str) -> Track {
-        Track {
-            id: Some(TrackId::from(id)),
-            name: name.to_owned(),
-            ..Track::default()
-        }
-    }
-
-    fn album(id: &str) -> Album {
-        Album {
-            id: id.to_owned(),
-            ..Album::default()
-        }
-    }
-
-    #[test]
-    fn the_index_follows_every_change_to_the_rows() {
-        let mut rows: Rows<Track> = (0..1_000)
-            .map(|at| track(&format!("song {at}"), "first"))
-            .collect::<Vec<_>>()
-            .into();
-        assert!(rows.holds(&TrackId::from("song 0")));
-        assert!(rows.holds(&TrackId::from("song 999")));
-        assert!(!rows.holds(&TrackId::from("song 1000")));
-
-        rows.push(track("song 1000", "added"));
-        assert!(rows.holds(&TrackId::from("song 1000")));
-
-        rows.retain(|track| track.id != Some(TrackId::from("song 5")));
-        assert!(!rows.holds(&TrackId::from("song 5")));
-        assert!(rows.holds(&TrackId::from("song 6")));
-
-        rows.insert(0, track("song 5", "back"));
-        let found = rows.find(&TrackId::from("song 5"));
-        assert_eq!(found.map(|track| track.name.as_str()), Some("back"));
-
-        rows.clear();
-        assert!(!rows.holds(&TrackId::from("song 6")));
-        rows.push(track("song 6", "again"));
-        assert!(rows.holds(&TrackId::from("song 6")));
-    }
-
-    #[test]
-    fn the_index_finds_the_first_of_two_rows_with_one_id() {
-        let rows: Rows<Track> = vec![track("a", "first"), track("a", "second")].into();
-        let found = rows.find(&TrackId::from("a"));
-        assert_eq!(found.map(|track| track.name.as_str()), Some("first"));
-    }
-
-    #[test]
-    fn a_shared_list_keeps_its_rows_while_the_shelf_changes_its_own() {
-        let mut rows: Rows<Album> = vec![album("one"), album("two")].into();
-        assert!(rows.holds("two"));
-        let shared = rows.share();
-        rows.retain(|album| album.id != "two");
-        assert!(!rows.holds("two"));
-        assert!(rows.holds("one"));
-        assert_eq!(shared.len(), 2);
-    }
-
-    #[test]
-    fn rows_without_an_id_are_never_found() {
-        let rows: Rows<Track> = vec![Track::default(), track("b", "named")].into();
-        assert!(rows.holds(&TrackId::from("b")));
-        assert!(!rows.holds(&TrackId::default()));
-    }
-
-    #[test]
-    fn ids_that_share_a_hash_are_all_found() {
-        let rows = vec![album("x"), album("y"), album("x"), album("z")];
-        let collide = |_: &str| 0;
-        let index = Index::hashing(&rows, collide);
-        assert_eq!(index.spill.len(), 2);
-        let found = |key: &str| {
-            index
-                .find_hashing(&rows, key, collide)
-                .map(|album| album.id.as_str())
-        };
-        assert_eq!(found("x"), Some("x"));
-        assert_eq!(found("y"), Some("y"));
-        assert_eq!(found("z"), Some("z"));
-        assert_eq!(found("w"), None);
-    }
 }

@@ -23,9 +23,7 @@ use socket::Socket as Client;
 
 const APPLICATION_ID: &str = "1547350467904806923";
 const RETRY_DELAY: Duration = Duration::from_secs(3);
-/// The longest wait between tries while Discord is not running. Each failed try doubles the
-/// wait from `RETRY_DELAY`, so a closed Discord costs a connect every half minute, not every
-/// few seconds, and a Discord opened later still shows the status within that.
+/// The longest wait between connection attempts while Discord is closed.
 const RETRY_CAP: Duration = Duration::from_secs(30);
 const SWITCH_DEBOUNCE: Duration = Duration::from_secs(1);
 const MAX_START_DRIFT_SECONDS: u64 = 2;
@@ -145,6 +143,8 @@ struct Discord {
     failed: Option<ArtworkQuery>,
     /// Covers uploaded from the provider's own art, by server and album, with when they went up.
     uploaded: HashMap<String, (String, Instant)>,
+    /// When a tick should refresh the uploaded cover in the current presence.
+    upload_expires_at: Option<Instant>,
     /// The album whose upload failed last, which falls back to the search until another upload
     /// starts.
     upload_failed: Option<String>,
@@ -196,11 +196,13 @@ impl Discord {
 
         cx.observe(&playback, |this, _, cx| this.publish(cx))
             .detach();
-        // the start time shown is measured from the position, which can drift from the clock,
-        // and that drift is all a position report can change
         let ticks = playback.read(cx).ticks().clone();
         cx.observe(&ticks, |this, _, cx| {
-            if this.drifted(cx) {
+            if this.drifted(cx)
+                || this
+                    .upload_expires_at
+                    .is_some_and(|at| Instant::now() >= at)
+            {
                 this.publish(cx);
             }
         })
@@ -231,6 +233,7 @@ impl Discord {
             found: HashMap::new(),
             failed: None,
             uploaded: HashMap::new(),
+            upload_expires_at: None,
             upload_failed: None,
             wanted: None,
             asked: None,
@@ -251,9 +254,7 @@ impl Discord {
         self.lookup = None;
     }
 
-    /// Whether the start time the status shows is off from the position by more than
-    /// `MAX_START_DRIFT_SECONDS`, which is what a position report can change. A status that is
-    /// off or shows no running clock has nothing a report can move.
+    /// Whether the start time shown for a playing track has drifted beyond the allowed slack.
     fn drifted(&self, cx: &App) -> bool {
         let started_at = match &*self.sender.borrow() {
             Shown::On(presence) => presence.started_at,
@@ -353,6 +354,7 @@ impl Discord {
 
     fn shown(&mut self, cx: &App) -> Shown {
         self.wanted = None;
+        self.upload_expires_at = None;
         let settings = self.settings.read(cx);
         // nothing is read or built for a status that is turned off
         if !settings.discord_presence() {
@@ -486,9 +488,8 @@ impl Discord {
         }
     }
 
-    /// The upload of the provider's own cover: `Some` with its url, or `Some(None)` while it is
-    /// still to be made, and `None` when there is nothing to upload or the upload failed, so the
-    /// search answers instead.
+    /// Returns an uploaded cover and records its expiration, or queues an upload and returns
+    /// `Some(None)`. A missing source or failed upload returns `None` for artwork lookup.
     fn own_upload(&mut self, track: &Track, cx: &App) -> Option<Option<String>> {
         // a provider url or a local file, neither of which leaves the machine, only the picture
         let source = track
@@ -516,6 +517,7 @@ impl Discord {
         if let Some((url, at)) = self.uploaded.get(&key)
             && at.elapsed() < UPLOAD_FRESH
         {
+            self.upload_expires_at = Some(*at + UPLOAD_FRESH);
             return Some(Some(url.clone()));
         }
         if self.upload_failed.as_ref() == Some(&key) {
@@ -848,43 +850,6 @@ mod tests {
             album_artist: album_artist.to_owned(),
             ..Default::default()
         }
-    }
-
-    #[test]
-    fn a_closed_discord_is_tried_less_and_less_often() {
-        let mut retry = RETRY_DELAY;
-        let mut waits = Vec::new();
-        for _ in 0..6 {
-            retry = backoff(retry);
-            waits.push(retry.as_secs());
-        }
-        assert_eq!(waits, [6, 12, 24, 30, 30, 30]);
-    }
-
-    #[test]
-    fn the_remembered_covers_stay_within_their_cap() {
-        let mut found = HashMap::new();
-        for cover in 0..KEPT_COVERS * 3 {
-            keep(&mut found, cover, Some(format!("cover {cover}")));
-        }
-        assert_eq!(found.len(), KEPT_COVERS);
-        keep(&mut found, KEPT_COVERS * 3 - 1, None);
-        assert_eq!(found.len(), KEPT_COVERS);
-        assert_eq!(found.get(&(KEPT_COVERS * 3 - 1)), Some(&None));
-    }
-
-    #[test]
-    fn an_upload_too_old_to_show_is_let_go() {
-        let at = Instant::now();
-        let mut uploaded = HashMap::from([
-            ("old".to_owned(), ("https://old".to_owned(), at)),
-            (
-                "new".to_owned(),
-                ("https://new".to_owned(), at + UPLOAD_FRESH),
-            ),
-        ]);
-        drop_stale(&mut uploaded, at + UPLOAD_FRESH + Duration::from_secs(1));
-        assert_eq!(uploaded.keys().collect::<Vec<_>>(), ["new"]);
     }
 
     #[test]

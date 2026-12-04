@@ -1790,10 +1790,8 @@ impl Devices {
         cx.notify();
     }
 
-    /// Whether a position report leaves the last report to the other devices standing. A report
-    /// only moves the clock, since a change of track, queue or play state reaches `publish`
-    /// through the playback and queue observers. So the queue is copied into a new snapshot
-    /// only once the clock strays from the reported one past what `Snapshot::change` lets go.
+    /// Checks whether the position still agrees with the last Connect snapshot within the allowed slack.
+    /// The playback and queue observers publish other changes.
     fn steady(&self, cx: &App) -> bool {
         let Some(sent) = self.sent.as_ref() else {
             return false;
