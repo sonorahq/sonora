@@ -730,6 +730,16 @@ impl Session {
         self.client.is_some() && !self.authenticated
     }
 
+    /// The id of the signed-in account, for telling what it wrote. A guest and an offline run
+    /// have none.
+    pub fn own_id(&self) -> Option<&str> {
+        let SessionState::SignedIn(profile) = &self.state else {
+            return None;
+        };
+        let signed = !self.local_only && !self.guest() && !profile.id.is_empty();
+        signed.then_some(profile.id.as_str())
+    }
+
     /// The id of the signed-in account's own page, on a provider that keeps a page for every
     /// account. A guest and an offline run have none.
     pub fn own_page(&self) -> Option<&str> {

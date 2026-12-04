@@ -472,6 +472,16 @@ impl Render for Input {
                         .child(i18n::lookup(&key, None)),
                 )
             })
+            .when_some(self.trailing.clone(), |this, text| {
+                this.child(
+                    div()
+                        .flex_none()
+                        .text_size(theme.text(crate::Text::Label))
+                        .text_color(theme.muted_foreground)
+                        .font_features(crate::tabular())
+                        .child(text),
+                )
+            })
             .when(self.clearable && !self.content.is_empty(), |this| {
                 this.child(
                     Button::new("input-clear")

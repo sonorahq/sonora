@@ -268,10 +268,16 @@ pub trait MusicApi: Send + Sync {
 
     async fn artist(&self, artist_id: &str) -> Result<Artist>;
 
-    /// The rest of an artist's releases a page at a time, after the ones `artist_catalogue`
-    /// answered, where the discography is too long to read at once. The page asks for the next
-    /// one as the listener nears the end of what it shows. `None` where the catalogue holds every
-    /// release.
+    /// Deletes a comment the listener wrote on a track. Only a provider whose capabilities list
+    /// `comment_writing` answers.
+    async fn delete_comment(&self, _track_id: &str, _comment_id: &str) -> Result<()> {
+        anyhow::bail!("deleting comments is not supported")
+    }
+
+    /// The singles an artist uploaded on their own a page at a time, after the releases
+    /// `artist_catalogue` answered, where there are too many to read at once. The page asks for
+    /// the next one as the listener nears the end of what it shows. `None` where the catalogue
+    /// holds every release.
     async fn artist_releases(&self, _artist_id: &str) -> Result<Option<Pages<Album>>> {
         Ok(None)
     }

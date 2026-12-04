@@ -106,14 +106,12 @@ pub(crate) fn stub(track: &Value) -> bool {
     track.get("title").is_none()
 }
 
-/// How listeners took to `track`, by the counts it carries, and whether the listener `reposted`
-/// it.
-pub(crate) fn engagement(track: &Value, reposted: bool) -> Engagement {
+/// How listeners took to `track`, by the counts it carries.
+pub(crate) fn engagement(track: &Value) -> Engagement {
     Engagement {
         likes: track["likes_count"].as_u64(),
         reposts: track["reposts_count"].as_u64(),
         comments: track["comment_count"].as_u64(),
-        reposted,
         closed: track["commentable"].as_bool() == Some(false),
     }
 }

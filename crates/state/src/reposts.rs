@@ -13,8 +13,9 @@ use crate::{Io, Outcome, Session, SessionEvent, Toasts, join};
 pub struct Reposts {
     session: Entity<Session>,
     io: Io,
-    /// The provider's ids of the tracks the listener reposted.
+    /// The provider's ids of the tracks the listener reposted, and whether all of them are read.
     ids: HashSet<String>,
+    loaded: bool,
     read: Option<Task<()>>,
     /// Reposts on their way to the provider.
     writes: Vec<Task<()>>,
@@ -23,10 +24,16 @@ pub struct Reposts {
 impl Reposts {
     pub fn new(session: Entity<Session>, io: Io, cx: &mut Context<Self>) -> Self {
         cx.subscribe(&session, |this, _, event, cx| match event {
-            SessionEvent::SignedIn => this.load(cx),
+            SessionEvent::SignedIn => {
+                this.writes.clear();
+                this.load(cx);
+            }
+            // a repost still on its way belongs to the account that left
             SessionEvent::SignedOut => {
                 this.ids.clear();
+                this.loaded = false;
                 this.read = None;
+                this.writes.clear();
                 cx.notify();
             }
             SessionEvent::Reconnected | SessionEvent::WentOffline | SessionEvent::LocalChanged => {}
@@ -36,6 +43,7 @@ impl Reposts {
             session,
             io,
             ids: HashSet::new(),
+            loaded: false,
             read: None,
             writes: Vec::new(),
         };
@@ -54,24 +62,14 @@ impl Reposts {
                 .reposts
     }
 
+    /// Whether every track the listener reposted is read, so `reposted` tells for any of them.
+    pub fn loaded(&self) -> bool {
+        self.loaded
+    }
+
     /// Whether the listener reposted `track`.
     pub fn reposted(&self, track: &TrackId) -> bool {
         track.provider().is_some_and(|id| self.ids.contains(id))
-    }
-
-    /// Takes in what the provider said of `track` on its own, so it holds before every repost has
-    /// been read.
-    pub fn note(&mut self, track: &TrackId, reposted: bool, cx: &mut Context<Self>) {
-        let Some(id) = track.provider() else {
-            return;
-        };
-        let changed = match reposted {
-            true => self.ids.insert(id.to_owned()),
-            false => self.ids.remove(id),
-        };
-        if changed {
-            cx.notify();
-        }
     }
 
     /// Reposts `track` to the listener's followers, or takes the repost back.
@@ -134,7 +132,9 @@ impl Reposts {
             let read = join(read).await;
             this.update(cx, |this, cx| match read {
                 Ok(ids) => {
-                    this.ids = ids.into_iter().collect();
+                    // a repost the listener made while the list was on its way stays
+                    this.ids.extend(ids);
+                    this.loaded = true;
                     cx.notify();
                 }
                 Err(error) => log::warn!("reposts: cannot read the reposts: {error:#}"),

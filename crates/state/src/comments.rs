@@ -11,7 +11,7 @@ use gpui::{App, Context, Entity, Task};
 use music::{Comment, Engagement, Pages, TrackId};
 
 use crate::library::Shelf;
-use crate::{Io, Playback, Session, SessionEvent, Sonora, join};
+use crate::{Io, Outcome, Playback, Reposts, Session, SessionEvent, Sonora, Toasts, join};
 
 /// What the panel has to show for the song playing.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -23,6 +23,15 @@ pub enum CommentsState {
     Loading,
     Ready,
     Failed(String),
+}
+
+/// How listeners took to the song, with whether the listener had liked and reposted it when it
+/// was counted, which the counts take in then. Whether they had reposted it is unknown until
+/// every repost is read.
+struct Counted {
+    engagement: Engagement,
+    liked: bool,
+    reposted: Option<bool>,
 }
 
 /// The replies under one comment.
@@ -68,7 +77,7 @@ pub struct Comments {
     writes: Vec<Task<()>>,
     /// How listeners took to the song, once its provider answered, with whether the listener
     /// had liked it then, which the likes counted then take in.
-    engagement: Option<(Engagement, bool)>,
+    engagement: Option<Counted>,
     counting: Option<Task<()>>,
     /// The comments the provider's own player pins along the song, in the song's order, where
     /// it keeps them apart from the listing. They stand in for the timed comments read so far.
@@ -80,9 +89,22 @@ impl Comments {
     pub fn new(
         playback: Entity<Playback>,
         session: Entity<Session>,
+        reposts: Entity<Reposts>,
         io: Io,
         cx: &mut Context<Self>,
     ) -> Self {
+        // counts that landed before every repost was read learn the listener's own once it is
+        cx.observe(&reposts, |this, reposts, cx| {
+            let reposts = reposts.read(cx);
+            let Some(track) = this.track.clone().filter(|_| reposts.loaded()) else {
+                return;
+            };
+            if let Some(counted) = this.engagement.as_mut().filter(|it| it.reposted.is_none()) {
+                counted.reposted = Some(reposts.reposted(&track));
+                cx.notify();
+            }
+        })
+        .detach();
         cx.observe(&playback, |this, _, cx| this.follow(cx))
             .detach();
         cx.subscribe(&session, |this, _, event, cx| match event {
@@ -120,7 +142,9 @@ impl Comments {
 
     /// How many listeners liked the song, the listener's own like taken in as it stands now.
     pub fn likes(&self, cx: &App) -> Option<u64> {
-        let (engagement, liked) = self.engagement.as_ref()?;
+        let Counted {
+            engagement, liked, ..
+        } = self.engagement.as_ref()?;
         let likes = engagement.likes?;
         let track = self.track.as_ref()?;
         let liking = Sonora::global(cx).library.read(cx).saved(track);
@@ -134,18 +158,23 @@ impl Comments {
     /// How many listeners reposted the song, the listener's own repost taken in as it stands
     /// now.
     pub fn reposts(&self, cx: &App) -> Option<u64> {
-        let (engagement, _) = self.engagement.as_ref()?;
+        let Counted {
+            engagement,
+            reposted,
+            ..
+        } = self.engagement.as_ref()?;
         let reposts = engagement.reposts?;
-        Some(match (engagement.reposted, self.reposted(cx)) {
-            (false, true) => reposts + 1,
-            (true, false) => reposts.saturating_sub(1),
+        // until every repost is read, the count stands as the provider gave it
+        Some(match (*reposted, self.reposted(cx)) {
+            (Some(false), true) => reposts + 1,
+            (Some(true), false) => reposts.saturating_sub(1),
             _ => reposts,
         })
     }
 
     /// How many comments the song has, replies included.
     pub fn comment_count(&self) -> Option<u64> {
-        self.engagement.as_ref()?.0.comments
+        self.engagement.as_ref()?.engagement.comments
     }
 
     /// Whether the listener reposted the song.
@@ -230,11 +259,86 @@ impl Comments {
         self.capabilities(cx).comment_writing && !self.closed()
     }
 
+    /// Whether the listener wrote `comment`, which they can delete where they can write.
+    pub fn wrote(&self, comment: &Comment, cx: &App) -> bool {
+        self.can_write(cx)
+            && self
+                .session
+                .read(cx)
+                .own_id()
+                .is_some_and(|me| me == comment.author.id)
+    }
+
+    /// Deletes a comment the listener wrote, taking it off the song once the provider has.
+    pub fn delete(&mut self, comment: &str, cx: &mut Context<Self>) {
+        let Some((track, client)) = self.target(cx) else {
+            return;
+        };
+        let id = comment.to_owned();
+        let asked = id.clone();
+        let write = self
+            .io
+            .spawn(async move { client.delete_comment(&track, &asked).await });
+        let held = self.track.clone();
+        self.writes.retain(|task| !task.is_ready());
+        self.writes.push(cx.spawn(async move |this, cx| {
+            let done = join(write).await;
+            this.update(cx, |this, cx| {
+                match crate::settled(done, cx) {
+                    Ok(()) if this.track == held => this.remove(&id),
+                    Ok(()) => {}
+                    Err(reason) => {
+                        log::warn!("comments: cannot delete a comment: {reason}");
+                        Toasts::show(Outcome::Failed, "toast-comment-delete-failed", cx);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    /// Takes the comment `id` off the song: off the list or its thread, and off the moments
+    /// it pops up at, one fewer counted.
+    fn remove(&mut self, id: &str) {
+        // one the song does not hold, as after a change of song, leaves it as it is
+        let Some(found) = self.find(id) else {
+            return;
+        };
+        let parent = found.parent.clone();
+        self.comments.retain(|comment| comment.id != id);
+        self.threads.remove(id);
+        self.timed.retain(|comment| comment.id != id);
+        if let Some(pinned) = self.pinned.as_mut() {
+            pinned.retain(|comment| comment.id != id);
+        }
+        for thread in self.threads.values_mut() {
+            thread.replies.retain(|comment| comment.id != id);
+        }
+        // the thread it answered counts one reply fewer
+        if let Some(parent) = parent.and_then(|parent| self.find(&parent)) {
+            parent.reply_count = parent.reply_count.saturating_sub(1);
+        }
+        if let Some(counted) = self.engagement.as_mut() {
+            let comments = &mut counted.engagement.comments;
+            *comments = comments.map(|count| count.saturating_sub(1));
+        }
+    }
+
+    /// Whether the song holds the comment `id`, among the comments or the replies.
+    pub fn holds(&self, id: &str) -> bool {
+        self.comments.iter().any(|comment| comment.id == id)
+            || self
+                .threads
+                .values()
+                .any(|thread| thread.replies.iter().any(|comment| comment.id == id))
+    }
+
     /// Whether whoever uploaded the song turned its comments off.
     pub fn closed(&self) -> bool {
         self.engagement
             .as_ref()
-            .is_some_and(|(engagement, _)| engagement.closed)
+            .is_some_and(|counted| counted.engagement.closed)
     }
 
     /// Whether a comment the listener wrote is on its way.
@@ -422,8 +526,9 @@ impl Comments {
                     Ok(comment) => {
                         this.posted += 1;
                         this.place(comment);
-                        if let Some((engagement, _)) = this.engagement.as_mut() {
-                            engagement.comments = engagement.comments.map(|count| count + 1);
+                        if let Some(counted) = this.engagement.as_mut() {
+                            let comments = &mut counted.engagement.comments;
+                            *comments = comments.map(|count| count + 1);
                         }
                     }
                     Err(reason) => {
@@ -568,14 +673,14 @@ impl Comments {
                 }
                 match counted {
                     Ok(engagement) => {
+                        // the counts take in the listener's own like and repost as they stood
                         let sonora = Sonora::global(cx);
-                        let liked = sonora.library.read(cx).saved(&held);
-                        // the provider's word on this song holds before every repost is read
-                        let reposts = sonora.reposts.clone();
-                        reposts.update(cx, |reposts, cx| {
-                            reposts.note(&held, engagement.reposted, cx);
+                        let reposts = sonora.reposts.read(cx);
+                        this.engagement = Some(Counted {
+                            engagement,
+                            liked: sonora.library.read(cx).saved(&held),
+                            reposted: reposts.loaded().then(|| reposts.reposted(&held)),
                         });
-                        this.engagement = Some((engagement, liked));
                     }
                     Err(error) => {
                         log::warn!("comments: cannot count the song's listeners: {error:#}")
@@ -670,7 +775,13 @@ impl Comments {
                     }
                     // the replies ended
                     Ok(_) => {}
-                    Err(error) => log::warn!("comments: cannot read replies: {error:#}"),
+                    Err(error) => {
+                        log::warn!("comments: cannot read replies: {error:#}");
+                        // a thread that never opened asks again the next time it opens
+                        if thread.replies.is_empty() {
+                            thread.asked = false;
+                        }
+                    }
                 }
                 cx.notify();
             })

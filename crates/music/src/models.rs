@@ -54,14 +54,13 @@ impl Contributor {
     }
 }
 
-/// How listeners took to a track: how many liked it, reposted it and commented on it, and
-/// whether the listener reposted it. A count the provider keeps no tally of stays empty.
+/// How listeners took to a track: how many liked it, reposted it and commented on it. A count
+/// the provider keeps no tally of stays empty.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Engagement {
     pub likes: Option<u64>,
     pub reposts: Option<u64>,
     pub comments: Option<u64>,
-    pub reposted: bool,
     /// Whoever uploaded the track turned its comments off, so nobody can leave one.
     pub closed: bool,
 }
