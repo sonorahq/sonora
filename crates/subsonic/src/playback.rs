@@ -331,7 +331,8 @@ impl Fetch for Subsonic {
 }
 
 /// What the stream Sonora decodes is encoded as, and what the file the server keeps is encoded
-/// as when the server converted it on the way. A stream of another codec than the file, or of
+/// as when the server converted it on the way. Without the file's own details only the stream's
+/// codec is known, and nothing is said of a conversion. A stream of another codec than the file, or of
 /// the same lossy codec at a lower bit rate than the file's, is a converted one. `sent` is the
 /// MIME type the stream came as, which an Ogg or MP4 container leaves ambiguous, so the codec
 /// asked for or the file's own settles it.
@@ -366,16 +367,22 @@ fn encodings(
             .map(|_| kept),
         _ => None,
     };
-    match converted {
-        Some(streamed) => {
+    match (converted, kept) {
+        (Some(streamed), _) => {
             let delivered = encoding(streamed, transcode.bitrate, &Kept::default());
             (Some(delivered), original)
         }
-        None => (original, None),
+        // the file is unknown, so whether the stream is a conversion of it is too
+        (None, None) => (
+            streamed.map(|kind| encoding(kind, transcode.bitrate, &Kept::default())),
+            None,
+        ),
+        (None, Some(_)) => (original, None),
     }
 }
 
-/// The codec of a file, by its extension and then by its MIME type. An MP4 file holds Apple
+/// The codec of a file, by its extension and then by its MIME type. An `.ogg` file whose MIME
+/// type names Opus is Opus. An MP4 file holds Apple
 /// Lossless or AAC, and servers report a bit depth for both, so its bit rate tells them apart:
 /// AAC never comes near [`LOSSLESS_KBPS`]. An MP4 file of unknown bit rate stays unknown.
 fn file_kind(file: &Kept) -> Option<Kind> {
@@ -391,7 +398,11 @@ fn file_kind(file: &Kept) -> Option<Kind> {
             "aac" => Some(Kind::Aac),
             "wav" | "wave" | "aif" | "aiff" | "aifc" => Some(Kind::Pcm),
             "mp3" => Some(Kind::Mp3),
-            "ogg" | "oga" => Some(Kind::Vorbis),
+            // an Ogg file is Vorbis unless its MIME type names Opus
+            "ogg" | "oga" => match file.content_type.as_deref().map(mime_kinds) {
+                Some([Kind::Opus]) => Some(Kind::Opus),
+                _ => Some(Kind::Vorbis),
+            },
             "opus" => Some(Kind::Opus),
             _ => None,
         };
