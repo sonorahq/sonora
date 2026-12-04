@@ -11,9 +11,10 @@ use crate::theme::ActiveTheme as _;
 
 /// How long one turn takes.
 const TURN: Duration = Duration::from_millis(900);
-/// How many times a second a spinner redraws. It still turns smoothly at 30 Hz, and every
-/// redraw renders the view that holds it.
+/// The redraw rate while a spinner moves.
 const TURN_RATE: f32 = 30.;
+/// How long a `Spin` holds each angle before its next redraw.
+const STEP: Duration = Duration::from_nanos(1_000_000_000 / TURN_RATE as u64);
 /// The spinner's size, the same as a button's icon.
 const SIZE: Pixels = px(16.);
 /// How close to rest, in turns, a settling icon has to come before it counts as still.
@@ -75,21 +76,23 @@ impl RenderOnce for Spinner {
     }
 }
 
-/// The angle of an icon that turns while work runs and springs to rest when the work ends. The
-/// owner calls `start` and `stop` as the work comes and goes and reads `turn` on every render.
-/// Like a spinner, it redraws its view `TURN_RATE` times a second while it moves.
+/// Turns an icon while work runs and springs it to rest when the work ends. The owner calls
+/// `start` and `stop` as work comes and goes and reads `turn` on every render.
 #[derive(Default)]
 pub struct Spin {
     phase: Phase,
+    /// The angle at the start of the current clock, in turns.
+    start_turn: f32,
     /// The redraw asked for and when it is due. Dropping it cancels it.
     wake: Option<(Instant, Task<()>)>,
 }
 
+/// A spin at rest, in motion or on its way back to rest.
 #[derive(Default)]
 enum Phase {
     #[default]
     Still,
-    /// Turning since `origin`, the moment it would have stood at rest.
+    /// Turning since the clock started at `origin`.
     Turning { origin: Instant },
     /// Still turning from `origin` until `LEAD` short of the whole turn `to`, then springing the
     /// rest of the way, which takes `span`.
@@ -103,13 +106,13 @@ enum Phase {
 impl Spin {
     /// Starts turning, or carries on from the angle a settling icon has reached.
     pub fn start(&mut self) {
-        let turned = match self.phase {
+        self.start_turn = match self.phase {
             Phase::Turning { .. } => return,
             Phase::Still => 0.,
-            Phase::Settling { .. } => self.angle().rem_euclid(1.),
+            Phase::Settling { origin, .. } => self.angle(step_elapsed(origin)).rem_euclid(1.),
         };
         self.phase = Phase::Turning {
-            origin: Instant::now() - SPIN.mul_f32(turned),
+            origin: Instant::now(),
         };
     }
 
@@ -121,7 +124,7 @@ impl Spin {
         };
         self.phase = Phase::Settling {
             origin,
-            to: (self.angle() + LEAD).ceil(),
+            to: (self.angle(step_elapsed(origin)) + LEAD).ceil(),
             span: Springs::SETTLE.settle_time(landing(), 0., REST),
         };
     }
@@ -132,26 +135,32 @@ impl Spin {
         if !motion::animates(cx) {
             self.phase = Phase::Still;
         }
-        if let Phase::Settling { origin, to, span } = self.phase
-            && origin.elapsed() >= SPIN.mul_f32(to - LEAD) + span
+        let origin = match self.phase {
+            Phase::Turning { origin } | Phase::Settling { origin, .. } => origin,
+            Phase::Still => {
+                self.wake = None;
+                return 0.;
+            }
+        };
+        let elapsed = step_elapsed(origin);
+        if let Phase::Settling { to, span, .. } = self.phase
+            && elapsed.as_secs_f32()
+                >= (to - LEAD - self.start_turn) * SPIN.as_secs_f32() + span.as_secs_f32()
         {
             self.phase = Phase::Still;
+            self.wake = None;
+            return 0.;
         }
-        match self.phase {
-            Phase::Still => self.wake = None,
-            _ => self.redraw(window, cx),
-        }
-        self.angle()
+
+        self.redraw(origin + elapsed + STEP, window, cx);
+        self.angle(elapsed)
     }
 
-    /// Asks for the view being rendered to redraw one step from now, unless a redraw is already
-    /// on its way. Every redraw renders the whole view, so a turning icon steps at `TURN_RATE`
-    /// rather than on every frame the display offers.
-    fn redraw(&mut self, window: &Window, cx: &App) {
-        let now = Instant::now();
-        let Some(due) = next_step(self.wake.as_ref().map(|(due, _)| *due), now) else {
+    /// Schedules a redraw for the next step on the spin's clock.
+    fn redraw(&mut self, due: Instant, window: &Window, cx: &App) {
+        if self.wake.as_ref().is_some_and(|(asked, _)| *asked == due) {
             return;
-        };
+        }
         let view = window.current_view();
         let wake = window.spawn(cx, async move |cx| {
             // a timer can fire early, and a redraw before the step would show the same angle
@@ -167,13 +176,14 @@ impl Spin {
         self.wake = Some((due, wake));
     }
 
-    fn angle(&self) -> f32 {
-        let turns = |origin: Instant| origin.elapsed().as_secs_f32() / SPIN.as_secs_f32();
+    /// Samples the turning angle or settling spring at the given step.
+    fn angle(&self, elapsed: Duration) -> f32 {
+        let turns = self.start_turn + elapsed.as_secs_f32() / SPIN.as_secs_f32();
         match self.phase {
             Phase::Still => 0.,
-            Phase::Turning { origin } => turns(origin),
-            Phase::Settling { origin, to, .. } => match turns(origin) - (to - LEAD) {
-                coasting if coasting < 0. => turns(origin),
+            Phase::Turning { .. } => turns,
+            Phase::Settling { to, .. } => match turns - (to - LEAD) {
+                coasting if coasting < 0. => turns,
                 landed => {
                     let since = landed * SPIN.as_secs_f32();
                     to + Springs::SETTLE.step(landing(), 0., since).position
@@ -183,12 +193,11 @@ impl Spin {
     }
 }
 
-/// When the next step's redraw is due, or `None` while one asked for earlier is still on its way.
-fn next_step(asked: Option<Instant>, now: Instant) -> Option<Instant> {
-    match asked {
-        Some(due) if due > now => None,
-        _ => Some(now + Duration::from_secs_f32(1. / TURN_RATE)),
-    }
+/// Rounds elapsed time down to a step on the spin's clock.
+fn step_elapsed(origin: Instant) -> Duration {
+    let elapsed = origin.elapsed();
+    let remainder = (elapsed.as_nanos() % STEP.as_nanos()) as u64;
+    elapsed - Duration::from_nanos(remainder)
 }
 
 /// Where the settling spring takes over: `LEAD` short of the target, at the turning speed.
@@ -196,39 +205,5 @@ fn landing() -> SpringState {
     SpringState {
         position: -LEAD,
         velocity: 1. / SPIN.as_secs_f32(),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::time::{Duration, Instant};
-
-    use super::{TURN_RATE, next_step};
-
-    #[test]
-    fn a_turning_icon_asks_for_its_next_step_one_step_ahead() {
-        let now = Instant::now();
-        let step = Duration::from_secs_f32(1. / TURN_RATE);
-
-        assert_eq!(next_step(None, now), Some(now + step));
-    }
-
-    #[test]
-    fn a_redraw_on_its_way_is_not_asked_for_again() {
-        let now = Instant::now();
-
-        assert_eq!(next_step(Some(now + Duration::from_millis(5)), now), None);
-    }
-
-    #[test]
-    fn a_redraw_that_came_asks_for_the_next() {
-        let now = Instant::now();
-        let step = Duration::from_secs_f32(1. / TURN_RATE);
-
-        assert_eq!(next_step(Some(now), now), Some(now + step));
-        assert_eq!(
-            next_step(Some(now - Duration::from_millis(40)), now),
-            Some(now + step)
-        );
     }
 }
