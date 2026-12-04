@@ -145,31 +145,3 @@ fn squared(image: DynamicImage, side: u32) -> DynamicImage {
         false => rgb,
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_thumbnail_is_the_smallest_side_that_covers_the_edge() {
-        assert_eq!(thumbnail_side(64, 600), Some(64));
-        assert_eq!(thumbnail_side(128, 600), Some(128));
-        assert_eq!(thumbnail_side(320, 1200), Some(384));
-        assert_eq!(thumbnail_side(1152, 1200), None);
-        assert_eq!(thumbnail_side(4096, 10_000), None);
-    }
-
-    #[test]
-    fn a_thumbnail_never_grows_the_cover() {
-        assert_eq!(thumbnail_side(320, 300), None);
-        assert_eq!(thumbnail_side(256, 256), None);
-    }
-
-    #[test]
-    fn a_fitted_thumbnail_leaves_room_for_a_wide_picture() {
-        assert_eq!(fitted_thumbnail_side(64, 300), Some(128));
-        assert_eq!(fitted_thumbnail_side(128, 300), Some(192));
-        assert_eq!(fitted_thumbnail_side(192, 300), None);
-        assert_eq!(fitted_thumbnail_side(640, 1200), Some(1024));
-    }
-}

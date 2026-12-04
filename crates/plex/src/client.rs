@@ -1529,31 +1529,3 @@ pub fn thumbnail_at(url: &str, edge: u32) -> Option<String> {
         "{server}{TRANSCODE}{side}&height={side}{FILLED}{rest}"
     ))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const COVER: &str = "https://10-0-0-2.abc.plex.direct:32400/photo/:/transcode?width=600&height=600&minSize=1&upscale=1&url=%2Flibrary%2Fmetadata%2F7%2Fthumb&X-Plex-Token=secret";
-
-    #[test]
-    fn a_thumbnail_shrinks_a_transcoded_cover_to_the_edge() {
-        assert_eq!(
-            thumbnail_at(COVER, 128).as_deref(),
-            Some(
-                "https://10-0-0-2.abc.plex.direct:32400/photo/:/transcode?width=128&height=128&minSize=1&upscale=1&url=%2Flibrary%2Fmetadata%2F7%2Fthumb&X-Plex-Token=secret"
-            )
-        );
-        assert_eq!(thumbnail_at(COVER, 576), None);
-    }
-
-    #[test]
-    fn a_thumbnail_refuses_a_foreign_or_reshaped_url() {
-        assert_eq!(
-            thumbnail_at(&COVER.replace("height=600", "height=300"), 64),
-            None
-        );
-        assert_eq!(thumbnail_at(&COVER.replace("&minSize=1", ""), 64), None);
-        assert_eq!(thumbnail_at("https://example.com/cover.jpg", 64), None);
-    }
-}

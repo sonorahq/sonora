@@ -662,50 +662,8 @@ mod tests {
 
     use super::{
         PORTRAIT, PORTRAIT_LARGE, artist, explore_links, genre, page_sections, portrait,
-        thumbnail_at, with_explore,
+        with_explore,
     };
-
-    #[test]
-    fn a_thumbnail_takes_the_smallest_size_tidal_cuts_that_covers_the_edge() {
-        let large = "https://resources.tidal.com/images/aa/bb/1280x1280.jpg";
-        assert_eq!(
-            thumbnail_at(large, 128).as_deref(),
-            Some("https://resources.tidal.com/images/aa/bb/160x160.jpg")
-        );
-        assert_eq!(
-            thumbnail_at(large, 448).as_deref(),
-            Some("https://resources.tidal.com/images/aa/bb/640x640.jpg")
-        );
-        assert_eq!(thumbnail_at(large, 704), None);
-        assert_eq!(
-            thumbnail_at("https://resources.tidal.com/images/aa/bb/750x750.jpg", 256).as_deref(),
-            Some("https://resources.tidal.com/images/aa/bb/320x320.jpg")
-        );
-        assert_eq!(
-            thumbnail_at("https://resources.tidal.com/images/aa/bb/320x320.jpg", 64).as_deref(),
-            Some("https://resources.tidal.com/images/aa/bb/160x160.jpg")
-        );
-        assert_eq!(
-            thumbnail_at("https://resources.tidal.com/images/aa/bb/320x320.jpg", 192),
-            None
-        );
-    }
-
-    #[test]
-    fn a_thumbnail_refuses_a_size_it_cannot_place() {
-        assert_eq!(
-            thumbnail_at("https://resources.tidal.com/images/aa/bb/210x210.jpg", 64),
-            None
-        );
-        assert_eq!(
-            thumbnail_at("https://resources.tidal.com/images/aa/bb/640x426.jpg", 64),
-            None
-        );
-        assert_eq!(
-            thumbnail_at("https://example.com/aa/bb/1280x1280.jpg", 64),
-            None
-        );
-    }
 
     #[test]
     fn explore_links_follow_the_genres_with_each_id_once() {

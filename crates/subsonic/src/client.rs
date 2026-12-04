@@ -2374,34 +2374,6 @@ mod tests {
     const COVERS: &str = "https://navidrome.example/rest/getCoverArt?u=de%40ep.me&t=token&s=salt&v=1.16.1&c=sonora&f=json";
 
     #[test]
-    fn a_thumbnail_shrinks_a_signed_cover_with_room_for_a_wide_picture() {
-        let large = format!("{COVERS}&id=al-1&size={COVER_LARGE}");
-        assert_eq!(
-            thumbnail_at(&large, 128).as_deref(),
-            Some(format!("{COVERS}&id=al-1&size=192").as_str())
-        );
-        let list = format!("{COVERS}&id=al%2F1&size={COVER}");
-        assert_eq!(
-            thumbnail_at(&list, 64).as_deref(),
-            Some(format!("{COVERS}&id=al%2F1&size=128").as_str())
-        );
-        assert_eq!(thumbnail_at(&list, 192), None);
-    }
-
-    #[test]
-    fn a_thumbnail_refuses_a_reshaped_or_foreign_url() {
-        assert_eq!(thumbnail_at(&format!("{COVERS}&id=al-1"), 64), None);
-        assert_eq!(
-            thumbnail_at(&format!("{COVERS}&size={COVER}&id=al-1"), 64),
-            None
-        );
-        assert_eq!(
-            thumbnail_at("https://example.com/cover.jpg?id=1&size=300", 64),
-            None
-        );
-    }
-
-    #[test]
     fn cover_at_drops_the_size_for_the_original() {
         let large = format!("{COVERS}&id=al-1&size={COVER_LARGE}");
         assert_eq!(

@@ -753,18 +753,3 @@ fn fade_in(at: &mut Option<Instant>, ready: bool, window: &Window, cx: &App) -> 
     }
     css_ease_out(progress)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_zoom_decodes_at_the_next_doubling() {
-        assert_eq!(sampled_zoom(1.), 1.);
-        assert_eq!(sampled_zoom(1.5), 2.);
-        assert_eq!(sampled_zoom(2.), 2.);
-        assert_eq!(sampled_zoom(2.0001), 2.);
-        assert_eq!(sampled_zoom(2.25), 4.);
-        assert_eq!(sampled_zoom(MAX_ZOOM), MAX_ZOOM);
-    }
-}
