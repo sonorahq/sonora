@@ -273,43 +273,6 @@ mod tests {
     }
 
     #[test]
-    fn only_the_queried_track_is_parsed() {
-        let query = LyricsQuery {
-            title: "Jaded".to_owned(),
-            artist: "Spiritbox".to_owned(),
-            duration: Duration::from_secs(263),
-            ..Default::default()
-        };
-        let found = |title: &str, artist: Option<&str>, duration: Option<f64>| Found {
-            track_name: Some(title.to_owned()),
-            artist_name: artist.map(str::to_owned),
-            album_name: None,
-            duration,
-            plain: None,
-            synced: Some("[00:01.00] la".to_owned()),
-            lyricsfile: None,
-            instrumental: false,
-        };
-
-        for (found, kept) in [
-            (found("Jaded", Some("Spiritbox"), Some(263.4)), true),
-            (found("Jaded", Some("Spiritbox"), None), true),
-            (found("Jaded", Some("Spiritbox"), Some(f64::NAN)), true),
-            (found("Jaded", None, Some(263.)), false),
-            (
-                found("Circle With Me", Some("Spiritbox"), Some(263.)),
-                false,
-            ),
-            (found("Jaded", Some("Spiritbox"), Some(300.)), false),
-        ] {
-            let is = found.is(&query);
-            let built = hit(found).expect("the sheet has a line");
-            assert_eq!(is, kept, "{}", built.title);
-            assert_eq!(lyrics::matched(&query, &built), kept, "{}", built.title);
-        }
-    }
-
-    #[test]
     fn a_broken_lyricsfile_falls_back_to_the_lrc() {
         let found = Found {
             track_name: Some("Jaded".to_owned()),

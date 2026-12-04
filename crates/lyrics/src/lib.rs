@@ -19,8 +19,8 @@ use music::{Lyrics, LyricsHit, LyricsLine, LyricsQuery, LyricsWord};
 /// The provider that reads a local file's own tags.
 pub const LOCAL: &str = "Local";
 
-/// Plain unsynced lyrics. An LRC header left in the text is dropped. The romanization is added by
-/// [`romanize::Romanizer`] once the sheet is picked to be shown.
+/// Plain unsynced lyrics without an LRC header left in the text. [`romanize::Romanizer`] adds
+/// the romanization once the sheet is shown.
 pub fn plain(text: impl Into<String>) -> Lyrics {
     Lyrics::Plain {
         text: lrc::untagged(&text.into()),
