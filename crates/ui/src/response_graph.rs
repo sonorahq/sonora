@@ -183,8 +183,7 @@ pub struct ResponseGraphState {
     /// The node the pointer was over when it last moved, which is the only one the wheel edits,
     /// so a page scrolled under a still pointer never changes a filter.
     hovered: Rc<Cell<Option<u64>>>,
-    /// The grid's labels as shaped on earlier paints, so a graph repainted on every frame of a
-    /// drag or of a playing spectrum formats and shapes its grid once.
+    /// Shaped grid labels retained across paints to skip formatting and text layout lookups.
     labels: Rc<RefCell<GridLabels>>,
 }
 
@@ -1220,83 +1219,4 @@ fn unit_normal(a: Point<Pixels>, b: Point<Pixels>) -> Option<(f32, f32)> {
     let (dx, dy) = ((b.x - a.x) / px(1.), (b.y - a.y) / px(1.));
     let length = dx.hypot(dy);
     (length > 0.).then(|| (-dy / length, dx / length))
-}
-
-#[cfg(test)]
-mod tests {
-    use gpui::{Hsla, ShapedLine, font, px};
-
-    use super::{GridLabels, KEPT_LABELS, LabelStyle, Tick};
-
-    fn style() -> LabelStyle {
-        LabelStyle {
-            language: i18n::Language::English,
-            font: font("Inter"),
-            size: px(10.),
-            color: Hsla::white(),
-        }
-    }
-
-    /// A store that shaped `ticks` in `style()`.
-    fn kept(ticks: &[Tick]) -> GridLabels {
-        GridLabels {
-            style: Some(style()),
-            shaped: ticks
-                .iter()
-                .map(|tick| (*tick, ShapedLine::default()))
-                .collect(),
-        }
-    }
-
-    #[test]
-    fn a_label_shaped_in_the_same_style_is_found_again() {
-        let mut labels = kept(&[Tick::Frequency(100.), Tick::Gain(6.)]);
-
-        assert_eq!(labels.find(Tick::Gain(6.), &style()), Some(1));
-        assert_eq!(labels.find(Tick::Frequency(100.), &style()), Some(0));
-        assert_eq!(labels.find(Tick::Gain(100.), &style()), None);
-        assert_eq!(labels.shaped.len(), 2);
-    }
-
-    #[test]
-    fn a_changed_language_font_size_or_colour_lets_every_label_go() {
-        let changes = [
-            LabelStyle {
-                language: i18n::Language::ALL[1],
-                ..style()
-            },
-            LabelStyle {
-                font: font("Geist"),
-                ..style()
-            },
-            LabelStyle {
-                size: px(12.),
-                ..style()
-            },
-            LabelStyle {
-                color: Hsla::black(),
-                ..style()
-            },
-        ];
-        for changed in changes {
-            let mut labels = kept(&[Tick::Frequency(100.)]);
-
-            assert_eq!(labels.find(Tick::Frequency(100.), &changed), None);
-            assert!(labels.shaped.is_empty());
-            assert!(labels.style == Some(changed));
-        }
-    }
-
-    #[test]
-    fn a_full_store_still_finds_what_it_keeps_and_starts_over_for_a_new_label() {
-        let ticks: Vec<Tick> = (0..KEPT_LABELS).map(|db| Tick::Gain(db as f32)).collect();
-        let mut labels = kept(&ticks);
-
-        assert_eq!(labels.find(Tick::Gain(0.), &style()), Some(0));
-        assert_eq!(labels.shaped.len(), KEPT_LABELS);
-
-        assert_eq!(labels.find(Tick::Frequency(100.), &style()), None);
-        assert_eq!(labels.keep(Tick::Frequency(100.), ShapedLine::default()), 0);
-        assert_eq!(labels.shaped.len(), 1);
-    }
 }

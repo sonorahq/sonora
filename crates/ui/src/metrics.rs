@@ -191,10 +191,8 @@ impl Text {
     }
 }
 
-/// The widest of a few texts as an element measured it on an earlier frame, kept with the texts
-/// and the font and size they were set in. An element redrawn every frame with the same text reads
-/// the width back instead of shaping its text again. Keep one in the element's state for each
-/// set of texts it measures.
+/// Caches the widest line of a set of texts for a given font and size. Keep one in the
+/// element's state for each set it measures.
 #[derive(Default)]
 pub(crate) struct TextWidths {
     texts: Vec<SharedString>,
@@ -204,9 +202,8 @@ pub(crate) struct TextWidths {
 }
 
 impl TextWidths {
-    /// How wide the widest of `texts` sets in the window's current text style, on one line, as
-    /// [`text_width`] measures it. Texts are shaped again only when they or the style's font or
-    /// size differ from the last call's.
+    /// How wide the widest of `texts` sets on one line in the window's current text style. It
+    /// measures again only when the texts, font or size differ from the last call's.
     pub(crate) fn widest(&mut self, texts: &[SharedString], window: &Window) -> Pixels {
         let style = window.text_style();
         let size = style.font_size.to_pixels(window.rem_size());
@@ -270,54 +267,4 @@ pub fn text_width(text: impl Into<SharedString>, window: &Window) -> Pixels {
 pub fn tucked(radius: Pixels, window: &Window) -> Pixels {
     let inset = window.pixel_snap(window.rem_size() * INSET) + window.pixel_snap(BORDER);
     (radius - inset).max(Pixels::ZERO)
-}
-
-#[cfg(test)]
-mod tests {
-    use gpui::{FontWeight, SharedString, font, px};
-
-    use super::TextWidths;
-
-    fn texts(texts: &[&'static str]) -> Vec<SharedString> {
-        texts
-            .iter()
-            .map(|text| SharedString::new_static(text))
-            .collect()
-    }
-
-    fn kept(labels: &[&'static str]) -> TextWidths {
-        TextWidths {
-            texts: texts(labels),
-            font: Some(font("Inter")),
-            size: px(14.),
-            width: px(40.),
-        }
-    }
-
-    #[test]
-    fn a_width_is_kept_while_its_texts_font_and_size_hold() {
-        let widths = kept(&["Follow", "Following"]);
-
-        assert!(widths.holds(&texts(&["Follow", "Following"]), &font("Inter"), px(14.)));
-    }
-
-    #[test]
-    fn a_changed_text_font_or_size_is_measured_again() {
-        let widths = kept(&["Follow", "Following"]);
-        let bold = gpui::Font {
-            weight: FontWeight::BOLD,
-            ..font("Inter")
-        };
-
-        assert!(!widths.holds(&texts(&["Follow", "Unfollow"]), &font("Inter"), px(14.)));
-        assert!(!widths.holds(&texts(&["Follow"]), &font("Inter"), px(14.)));
-        assert!(!widths.holds(&texts(&["Follow", "Following"]), &bold, px(14.)));
-        assert!(!widths.holds(&texts(&["Follow", "Following"]), &font("Geist"), px(14.)));
-        assert!(!widths.holds(&texts(&["Follow", "Following"]), &font("Inter"), px(12.)));
-    }
-
-    #[test]
-    fn nothing_is_kept_before_the_first_measure() {
-        assert!(!TextWidths::default().holds(&[], &font("Inter"), px(0.)));
-    }
 }

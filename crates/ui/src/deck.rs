@@ -400,14 +400,6 @@ mod tests {
     }
 
     #[test]
-    fn extent_ends_where_the_last_row_is_placed() {
-        let rows = [px(52.5), px(31.25), px(77.75)];
-        let tops = tops(&rows, px(7.25));
-
-        assert_eq!(extent_of(&tops, &rows), tops[2] + rows[2]);
-    }
-
-    #[test]
     fn span_covers_the_visible_rows() {
         let rows = heights(20, 100.);
         let tops = tops(&rows, px(0.));

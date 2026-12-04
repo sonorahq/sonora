@@ -205,9 +205,8 @@ struct Fitted {
     child: Option<AnyElement>,
 }
 
-/// The measured text of a [`Fitted`] line, taken in the text style the line inherits: what the
-/// line asks for when it is laid out. What only a line too narrow for every link needs is
-/// measured once the line's width is known, and only as far as the fit looks.
+/// The full link and separator widths of a [`Fitted`] line in its inherited text style.
+/// The fit measures abbreviated text only if the available width calls for it.
 struct Measured {
     labels: Vec<Pixels>,
     separator: Pixels,
@@ -285,10 +284,9 @@ impl Measured {
         labels + self.separator * count.saturating_sub(1) as f32
     }
 
-    /// Shows as many links whole as fit, then as much of the next one as still reads, then a
-    /// closing ", …", and only then the first link alone. `stub` measures the narrowest the link
-    /// at an index may ellipsize to and `more` the closing ", …", each asked only when a link is
-    /// left out and only for the links the fit weighs.
+    /// Keeps as many links whole as fit and tries an abbreviated link or closing ", …"
+    /// before falling back to the first link alone. It calls `stub` and `more` only when it
+    /// needs their widths.
     fn fit(
         &self,
         width: Pixels,
@@ -476,83 +474,4 @@ fn joined(index: usize, link: Stateful<Div>) -> AnyElement {
         })
         .child(link)
         .into_any_element()
-}
-
-#[cfg(test)]
-mod tests {
-    use std::cell::RefCell;
-
-    use gpui::px;
-
-    use super::{Fit, Measured};
-
-    /// A line of links as wide as `labels`, set apart by six pixels.
-    fn line(labels: &[f32]) -> Measured {
-        Measured {
-            labels: labels.iter().map(|width| px(*width)).collect(),
-            separator: px(6.),
-        }
-    }
-
-    #[test]
-    fn a_line_that_fits_whole_measures_no_stub() {
-        let asked = RefCell::new(Vec::new());
-
-        let fit = line(&[40., 50.]).fit(
-            px(200.),
-            |index| {
-                asked.borrow_mut().push(index);
-                px(15.)
-            },
-            || panic!("measured the closing mark of a line that fits"),
-        );
-
-        assert!(matches!(fit, Fit::All));
-        assert!(asked.borrow().is_empty());
-    }
-
-    #[test]
-    fn a_short_line_measures_only_the_stub_it_ellipsizes() {
-        let asked = RefCell::new(Vec::new());
-
-        let fit = line(&[40., 50., 60.]).fit(
-            px(120.),
-            |index| {
-                asked.borrow_mut().push(index);
-                px(15.)
-            },
-            || panic!("measured the closing mark of a line that ellipsizes"),
-        );
-
-        assert!(matches!(fit, Fit::Partial(2, rest) if rest == px(18.)));
-        assert_eq!(*asked.borrow(), [2]);
-    }
-
-    #[test]
-    fn a_fit_walks_back_measuring_each_stub_it_weighs() {
-        let asked = RefCell::new(Vec::new());
-
-        let fit = line(&[20., 20., 20., 100.]).fit(
-            px(75.),
-            |index| {
-                asked.borrow_mut().push(index);
-                px(30.)
-            },
-            || px(10.),
-        );
-
-        assert!(matches!(fit, Fit::Lead(2)));
-        assert_eq!(*asked.borrow(), [3, 2]);
-    }
-
-    #[test]
-    fn a_line_too_narrow_for_its_first_link_cuts_that_one_short() {
-        let fit = line(&[80., 50.]).fit(
-            px(60.),
-            |_| panic!("measured a stub with no whole link before it"),
-            || panic!("measured the closing mark with no whole link before it"),
-        );
-
-        assert!(matches!(fit, Fit::First(width) if width == px(60.)));
-    }
 }

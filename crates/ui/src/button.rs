@@ -84,9 +84,9 @@ struct Shape {
     inset: Option<Sprung>,
     /// The hover fill, which outlasts the pointer by a short fade.
     glow: Glow,
-    /// How wide the label sets and how wide the widest reserved label sets, kept from the frame
-    /// that measured them, so a redraw with the same labels shapes none of them.
+    /// The cached width of the current label.
     label_width: TextWidths,
+    /// The cached width of the widest reserved label.
     slot_width: TextWidths,
 }
 
