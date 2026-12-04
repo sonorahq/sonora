@@ -5,6 +5,7 @@ use gpui::{
     SharedString, WeakEntity, Window, div, px,
 };
 
+use std::cell::Cell;
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::rc::Rc;
 use std::time::Duration;
@@ -1062,20 +1063,30 @@ fn page_download(detail: &Detail, downloads: &Downloads) -> Option<(Option<Progr
     Some((downloads.set(kind, id), downloads.share(kind, id).to_bits()))
 }
 
-/// Redraws a page's table when the download marks on its rows move. A download of anything
-/// the page does not list leaves it be, where `tracks::follow_downloads` redraws on every one.
+/// Redraws a page's table when the download marks on its rows move, whether a download moved
+/// them or the page reloaded under them. A download of anything the page does not list leaves it
+/// be, where `tracks::follow_downloads` redraws on every one.
 fn follow_marks<T: 'static>(detail: &Entity<Detail>, cx: &mut Context<T>) {
     let downloads = Sonora::global(cx).downloads.clone();
-    let detail = detail.clone();
-    let mut drawn = marks(detail.read(cx), downloads.read(cx));
-    cx.observe(&downloads, move |_, downloads, cx| {
-        let now = marks(detail.read(cx), downloads.read(cx));
-        if drawn != now {
-            drawn = now;
-            cx.notify();
+    let drawn = Rc::new(Cell::new(marks(detail.read(cx), downloads.read(cx))));
+    let redraw = {
+        let detail = detail.clone();
+        let downloads = downloads.clone();
+        move |drawn: &Cell<u64>, cx: &mut Context<T>| {
+            let now = marks(detail.read(cx), downloads.read(cx));
+            if drawn.replace(now) != now {
+                cx.notify();
+            }
         }
+    };
+    cx.observe(&downloads, {
+        let drawn = drawn.clone();
+        let redraw = redraw.clone();
+        move |_, _, cx| redraw(&drawn, cx)
     })
     .detach();
+    cx.observe(detail, move |_, _, cx| redraw(&drawn, cx))
+        .detach();
 }
 
 /// A digest of the download marks the rows of `detail` carry, with the page they belong to.
