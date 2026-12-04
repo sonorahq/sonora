@@ -39,6 +39,10 @@ const FORGOTTEN: [StatusCode; 3] = [
     StatusCode::UNAUTHORIZED,
     StatusCode::GONE,
 ];
+/// How old the cookie store's modification time must be before its stamp is trusted. Two writes
+/// of the same length within one tick of the file system's clock leave the same stamp, so a store
+/// written moments ago is read again on the next request.
+const SETTLED: Duration = Duration::from_secs(2);
 
 /// The account a remote signs in to the lounge with: the cookie store ytmusic keeps current as
 /// Google rotates the session, and which of the signed-in accounts it uses.
@@ -109,6 +113,8 @@ struct Read {
     stamp: Option<(SystemTime, u64)>,
     /// The store's `Cookie` header, `None` while there is no store.
     header: Option<String>,
+    /// Whether the stamp was old enough to trust, see [`SETTLED`].
+    settled: bool,
 }
 
 /// What identifies the bound session, and where its counters stand.
@@ -524,12 +530,19 @@ impl Jar {
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
         let path = account.cookies.clone();
-        let last = known.as_ref().map(|read| read.stamp);
+        let last = known
+            .as_ref()
+            .filter(|read| read.settled)
+            .map(|read| read.stamp);
         let fresh = tokio::task::spawn_blocking(move || {
             let stamp = stamp(&path);
+            // judged before the read, so a settled stamp means the read began well after the write
+            let settled =
+                stamp.is_none_or(|(written, _)| written.elapsed().is_ok_and(|age| age >= SETTLED));
             (last != Some(stamp)).then(|| Read {
                 stamp,
                 header: stamp.and_then(|_| cookies(&path)),
+                settled,
             })
         })
         .await
@@ -700,11 +713,12 @@ mod tests {
             jar.header(&account).await.as_deref(),
             Some("SAPISID=signed-in")
         );
+        let written = SystemTime::now() - Duration::from_secs(60);
         store(&path, "aaaa");
+        touch(&path, written);
         assert_eq!(jar.header(&account).await.as_deref(), Some("SAPISID=aaaa"));
 
         // the same time and length is the same store, so it is not read again
-        let written = std::fs::metadata(&path).unwrap().modified().unwrap();
         store(&path, "bbbb");
         touch(&path, written);
         assert_eq!(jar.header(&account).await.as_deref(), Some("SAPISID=aaaa"));
@@ -712,6 +726,16 @@ mod tests {
         // a rotation moves the time on, and is read
         touch(&path, written + Duration::from_secs(5));
         assert_eq!(jar.header(&account).await.as_deref(), Some("SAPISID=bbbb"));
+
+        // a store written just now may be written again within the same tick, so it is read
+        // again even though its time and length stay the same
+        let now = SystemTime::now();
+        store(&path, "cccc");
+        touch(&path, now);
+        assert_eq!(jar.header(&account).await.as_deref(), Some("SAPISID=cccc"));
+        store(&path, "dddd");
+        touch(&path, now);
+        assert_eq!(jar.header(&account).await.as_deref(), Some("SAPISID=dddd"));
 
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -731,7 +755,7 @@ mod tests {
         // caught mid-write: the store is there, but not yet a list of cookies
         store(&path, "aaaa");
         let whole = std::fs::read(&path).unwrap();
-        let written = std::fs::metadata(&path).unwrap().modified().unwrap();
+        let written = SystemTime::now() - Duration::from_secs(60);
         std::fs::write(&path, [&b"x"[..], &whole[1..]].concat()).unwrap();
         touch(&path, written);
         assert_eq!(
