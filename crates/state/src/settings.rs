@@ -514,6 +514,9 @@ struct Values {
     update_channel: String,
     close_to_tray: bool,
     tray_icon: bool,
+    /// Whether Sonora starts by itself when the user logs in. `Autostart` keeps the system's
+    /// entry in step with it.
+    launch_at_login: bool,
     stay_awake: bool,
     /// Whether a file handed in by the OS goes straight to the now playing view.
     now_playing_on_file_open: bool,
@@ -866,6 +869,7 @@ impl Default for Values {
             update_channel: String::new(),
             close_to_tray: true,
             tray_icon: true,
+            launch_at_login: false,
             stay_awake: true,
             now_playing_on_file_open: true,
             taskbar_progress: true,
@@ -1506,6 +1510,10 @@ impl AppSettings {
 
     pub fn tray_icon(&self) -> bool {
         self.values.tray_icon
+    }
+
+    pub fn launch_at_login(&self) -> bool {
+        self.values.launch_at_login
     }
 
     /// Whether music keeps the system awake and, in fullscreen, the display.
@@ -2229,6 +2237,11 @@ impl AppSettings {
 
     pub fn set_tray_icon(&mut self, tray_icon: bool, cx: &mut Context<Self>) {
         self.values.tray_icon = tray_icon;
+        self.schedule_save(cx);
+    }
+
+    pub fn set_launch_at_login(&mut self, launch_at_login: bool, cx: &mut Context<Self>) {
+        self.values.launch_at_login = launch_at_login;
         self.schedule_save(cx);
     }
 
