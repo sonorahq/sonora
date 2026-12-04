@@ -120,10 +120,8 @@ pub fn image(uuid: Option<&str>, size: u32) -> Option<String> {
     ))
 }
 
-/// A smaller copy of a `resources.tidal.com` picture that still covers `edge` pixels, for the
-/// artwork cache. Tidal cuts each kind of picture at a fixed set of sizes and the url does not
-/// say which kind it is, so a cover is only swapped for a size every kind that is asked for at
-/// its current size is served at. `None` for any other url, or one already as small.
+/// Chooses a smaller Tidal cover that still covers `edge` and exists for every image kind
+/// served at the URL's current size. Returns `None` if no such size applies.
 pub fn thumbnail_at(url: &str, edge: u32) -> Option<String> {
     let rest = url.strip_prefix(TIDAL_IMAGES)?;
     let (path, file) = rest.rsplit_once('/')?;

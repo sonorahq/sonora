@@ -1513,10 +1513,8 @@ fn interleave(own: Vec<Item>, related: Vec<Item>) -> Vec<Item> {
     }
 }
 
-/// A smaller copy of a Plex picture that still covers `edge` pixels, for the artwork cache. Only
-/// a `/photo/:/transcode` url shaped the way `image` makes them is touched. Plex fills the square
-/// it is asked for there, so the new side only has to cover `edge`. `None` for any other url, or
-/// one already no larger.
+/// Chooses a smaller square size that still covers `edge` for a transcode URL built by `image`.
+/// Returns `None` if the URL has no supported size or cannot shrink.
 pub fn thumbnail_at(url: &str, edge: u32) -> Option<String> {
     let (server, query) = url.split_once(TRANSCODE)?;
     let (width, rest) = query.split_once("&height=")?;

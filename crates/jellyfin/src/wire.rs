@@ -565,11 +565,8 @@ fn credits(item: &Item, artists: &[ArtistRef]) -> Vec<Credit> {
         .collect()
 }
 
-/// A smaller copy of a Jellyfin picture url that still covers `edge` pixels, for the artwork
-/// cache. Only a url shaped the way [`Covers`] makes them is touched, with its square
-/// `maxWidth` and `maxHeight` last. Jellyfin fits a picture inside those rather than filling
-/// them, so the new side leaves room for a picture that is not square. `None` for any other url,
-/// or one already no larger.
+/// Shrinks the size limits on an image URL built by [`Covers`], leaving room for a wide picture.
+/// Returns `None` if the URL has no supported size limits or cannot shrink.
 pub fn thumbnail_at(url: &str, edge: u32) -> Option<String> {
     let (base, sides) = url.rsplit_once("&maxWidth=")?;
     let (width, height) = sides.split_once("&maxHeight=")?;

@@ -119,10 +119,8 @@ pub fn image(kind: &str, md5: Option<&str>, size: u32) -> Option<String> {
     ))
 }
 
-/// A smaller copy of a `dzcdn.net` picture that still covers `edge` pixels, for the artwork
-/// cache. Deezer's image server cuts a picture at any square size, so only the
-/// `<side>x<side>` the file name starts with is touched. `None` for any other url, or one
-/// already no larger.
+/// Chooses a smaller square size that still covers `edge` for a supported Deezer image URL.
+/// Returns `None` if no smaller size applies.
 pub fn thumbnail_at(url: &str, edge: u32) -> Option<String> {
     let (host, path) = url.strip_prefix("https://")?.split_once('/')?;
     if !matches!(host, "cdn-images.dzcdn.net" | "e-cdns-images.dzcdn.net") {

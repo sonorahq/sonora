@@ -2269,11 +2269,8 @@ fn cover_url_at(covers: &str, cover: &str, size: CoverSize) -> Option<String> {
     Some(format!("{covers}&id={id}{sized}"))
 }
 
-/// A smaller copy of a `getCoverArt` url that still covers `edge` pixels, for the artwork cache.
-/// Only a url shaped the way this client makes them is touched, with its `id` and then its
-/// `size` last, and the signature before them stays as it was. A Subsonic server fits a cover
-/// inside the size it is asked for rather than filling it, so the new size leaves room for a
-/// picture that is not square. `None` for any other url, or one already no larger.
+/// Shrinks the final size parameter on a cover URL built by this client, leaving room for wide
+/// pictures and preserving the signature. Returns `None` if no smaller size applies.
 pub fn thumbnail_at(url: &str, edge: u32) -> Option<String> {
     let (base, size) = url.rsplit_once("&size=")?;
     let (signed, id) = base.rsplit_once("&id=")?;

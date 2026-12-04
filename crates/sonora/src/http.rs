@@ -244,10 +244,8 @@ struct DiskCache {
     sweeping: Mutex<()>,
 }
 
-/// The most bytes the cache can hold, unknown until the first sweep has counted them, and when
-/// the last sweep ran. Writes add to the total and only a sweep lowers it, so however a write or
-/// a removal crosses a sweep, the total can only be left too high, which brings the next sweep
-/// sooner.
+/// Tracks the last sweep and the estimated bytes on disk once the first sweep has counted them.
+/// Only a sweep can lower the estimate, so concurrent writes or removals can leave it too high.
 struct Ledger {
     bytes: Option<u64>,
     swept: Instant,
@@ -333,11 +331,9 @@ impl DiskCache {
         }
     }
 
-    /// Drops every expired image and, once the cache holds more than `max_bytes`, the least
-    /// recently used ones down to `low_bytes`, then counts what is left. A sweep already under
-    /// way makes this one return at once. Writes that land meanwhile are added on top of the
-    /// count, since it may have passed their files, and when they take the cache back over
-    /// `max_bytes` this sweep goes round again for them, since each skipped its own.
+    /// Drops expired images and evicts the least recently used images down to `low_bytes` if the
+    /// cache exceeds `max_bytes`. One sweep runs at a time and repeats if concurrent writes take
+    /// the total back over the limit.
     fn sweep(&self) {
         let sweeping = match self.sweeping.try_lock() {
             Ok(guard) => guard,

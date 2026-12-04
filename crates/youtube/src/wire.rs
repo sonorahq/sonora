@@ -214,11 +214,9 @@ pub fn cover_large(thumbnails: &[ytmusic::Thumbnail]) -> Option<String> {
         .map(|thumb| resized(&thumb.url, COVER_LARGE))
 }
 
-/// A smaller copy of a cover on Google's image server that still covers `edge` pixels, for the
-/// artwork cache. The server scales a picture to any size, so only the square size options are
-/// touched: a matching `w` and `h`, or an `s` for the longer side, which leaves room for a wide
-/// picture unless a `c` option crops it square. `None` for any other url, or one already no
-/// larger.
+/// Shrinks matching width and height options or a longest-side option on a Google cover URL,
+/// leaving room for a wide picture unless the URL crops it square. Returns `None` if no smaller
+/// size covers `edge`.
 pub fn thumbnail_at(url: &str, edge: u32) -> Option<String> {
     let (base, options) = url.rsplit_once('=')?;
     let host = base.strip_prefix("https://")?.split('/').next()?;

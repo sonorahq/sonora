@@ -802,10 +802,8 @@ pub fn artwork(attributes: &Attributes, size: u32) -> Option<String> {
     Some(sized(template, size, size))
 }
 
-/// A smaller copy of an `mzstatic.com` cover that still covers `edge` pixels, for the artwork
-/// cache. Apple scales its art to any size, so only the square `<side>x<side>` the last path
-/// segment starts with is touched, and the query, whose signature a generated cover needs,
-/// stays as it was. `None` for any other url, or one already no larger.
+/// Chooses a smaller square size that still covers `edge` for a supported Apple Music image URL.
+/// Returns `None` if no smaller size applies and preserves any signature in the query.
 pub fn thumbnail_at(url: &str, edge: u32) -> Option<String> {
     let (host, _) = url.strip_prefix("https://")?.split_once('/')?;
     if !host.ends_with(".mzstatic.com") {
