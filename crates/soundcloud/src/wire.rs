@@ -114,6 +114,7 @@ pub(crate) fn engagement(track: &Value, reposted: bool) -> Engagement {
         reposts: track["reposts_count"].as_u64(),
         comments: track["comment_count"].as_u64(),
         reposted,
+        closed: track["commentable"].as_bool() == Some(false),
     }
 }
 

@@ -60,6 +60,8 @@ pub struct Engagement {
     pub reposts: Option<u64>,
     pub comments: Option<u64>,
     pub reposted: bool,
+    /// Whoever uploaded the track turned its comments off, so nobody can leave one.
+    pub closed: bool,
 }
 
 /// A listener's comment on a track, as the track's own page lists it.

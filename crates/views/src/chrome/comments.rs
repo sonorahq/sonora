@@ -46,9 +46,9 @@ const BEAT: Duration = Duration::from_millis(150);
 const JUMP: Duration = Duration::from_millis(1500);
 /// How long a seek to a comment's moment may take to land before the pops stop waiting on it.
 const LANDING: Duration = Duration::from_secs(2);
-/// The least time between two changes of what is up, so a dense stretch of the song does not
-/// flicker. The comments playback passes in between wait, and only the latest few come up.
-const SETTLE: Duration = Duration::from_secs(2);
+/// How much of the song a run of timed comments takes in from its first, so a dense stretch
+/// does not flicker. What is up changes at most once a run, and only a run's first few come up.
+const RUN: Duration = Duration::from_secs(2);
 /// How many comments from the end of the list the next page is asked for.
 const AHEAD: usize = 20;
 /// How far past the list's edges comments are laid out unseen, so a scroll finds them ready.
@@ -402,10 +402,15 @@ impl Render for Comments {
         let state = thread.state().clone();
         let empty = thread.comments().is_empty();
         let writable = state == CommentsState::Ready && thread.can_write(cx);
+        // where whoever uploaded the song turned its comments off, the panel says so in place
+        // of the field, or of the list when there is nothing in it
+        let closed = state == CommentsState::Ready && thread.closed();
+        let footed = writable || (closed && !empty);
         let vacancy = match state {
             CommentsState::Idle => Some(t!("comments-nothing")),
             CommentsState::Unsupported => Some(t!("comments-unsupported")),
             CommentsState::Failed(_) => Some(t!("comments-failed")),
+            CommentsState::Ready if empty && closed => Some(t!("comments-closed")),
             CommentsState::Ready if empty => Some(t!("comments-empty")),
             CommentsState::Loading | CommentsState::Ready => None,
         };
@@ -433,7 +438,7 @@ impl Render for Comments {
         // where nobody writes, is where the list blurs away and what it scrolls clear of.
         let pad = theme.metrics.pad;
         let rest = Self::rest(window, cx);
-        let foot = match writable {
+        let foot = match footed {
             true => {
                 let target = rest / px(1.);
                 let spring = self.foot.get_or_insert_with(|| Sprung::at(target));
@@ -446,19 +451,19 @@ impl Render for Comments {
         };
         let composed = self.composed.get();
         let under = Chrome::sidebar_bottom(cx);
-        let (zone, settled) = match writable {
+        let (zone, settled) = match footed {
             true => (foot + composed + pad, rest + composed + pad),
             false => (under, under),
         };
         self.list.update(cx, |list, cx| list.set_inset(settled, cx));
         self.pops.update(cx, |pops, _| {
             pops.zone = zone;
-            pops.below = match writable {
+            pops.below = match footed {
                 true => zone,
                 false => zone + pad,
             };
         });
-        let composer = writable.then(|| {
+        let composer = footed.then(|| {
             let measured = self.composed.clone();
             let me = cx.entity().downgrade();
             div()
@@ -480,7 +485,26 @@ impl Render for Comments {
                         me.update(cx, |_, cx| cx.notify()).ok();
                     });
                 })
-                .child(self.composer(window, cx))
+                .child(match writable {
+                    true => self.composer(window, cx).into_any_element(),
+                    // drawn as the field would be, frosted the same way, with nothing to write in
+                    false => popover_surface(div(), cx)
+                        .id("comments-closed")
+                        .role(Role::Label)
+                        .aria_label(t!("comments-closed"))
+                        .flex()
+                        .items_center()
+                        .h(theme.metrics.control)
+                        .px_3()
+                        .rounded(theme.radius)
+                        .border_1()
+                        .border_color(theme.border)
+                        .shadow_sm()
+                        .text_size(theme.text(Text::Small))
+                        .text_color(theme.muted_foreground)
+                        .child(t!("comments-closed"))
+                        .into_any_element(),
+                })
         });
         let body = div()
             .relative()
@@ -583,23 +607,34 @@ impl CommentList {
         }
     }
 
-    /// Scrolls `comment` into view and lights it for a moment.
+    /// Scrolls `comment` into view and lights it for a moment, reading pages on until it is
+    /// among them.
     fn reveal(&mut self, comment: String, cx: &mut Context<Self>) {
-        self.lit = Some((comment.clone(), Instant::now()));
         self.revealing = Some(comment);
         cx.notify();
     }
 
     /// Glides the list so the comment asked for stands a third of the way down it, clear of
-    /// what floats at its foot.
+    /// what floats at its foot. One not read yet waits for the next page, which this asks for,
+    /// and one the listing never reaches is let go.
     fn scroll_to_revealed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(comment) = self.revealing.take() else {
             return;
         };
-        let thread = Sonora::global(cx).comments.read(cx);
-        let Some(index) = thread.comments().iter().position(|it| it.id == comment) else {
+        let thread = Sonora::global(cx).comments.clone();
+        let Some(index) = thread
+            .read(cx)
+            .comments()
+            .iter()
+            .position(|it| it.id == comment)
+        else {
+            if thread.read(cx).has_more() {
+                self.revealing = Some(comment);
+                cx.defer(move |cx| thread.update(cx, |thread, cx| thread.more(cx)));
+            }
             return;
         };
+        self.lit = Some((comment, Instant::now()));
         // the list knows where a row starts only by going there, so it goes and comes back
         let from = self.rows.scroll_px_offset_for_scrollbar();
         self.rows.scroll_to(ListOffset {
@@ -1148,8 +1183,9 @@ struct Pop {
     key: usize,
 }
 
-/// The comments playback passed, popping up at the foot of the panel. Pressing one finds it in
-/// the list, and they stay up while the pointer rests on them.
+/// The comments playback passed, popping up at the foot of the panel a run at a time, so every
+/// pass through the song pops up the same ones. Pressing one finds it in the list, and nothing
+/// changes while the pointer rests on them.
 struct Pops {
     pops: Vec<Pop>,
     /// The song and the position the last check saw.
@@ -1169,10 +1205,10 @@ struct Pops {
     /// The moment the listener played the song from by pressing a comment's, and when, while
     /// the seek is on its way there. The pops of that moment are up already.
     landing: Option<(Duration, Instant)>,
-    /// The comments playback passed since what is up last changed, waiting for `SETTLE` to
-    /// pass, and when it changed.
-    waiting: Vec<Comment>,
-    settled: Option<Instant>,
+    /// Where each run of the song's timed comments starts, and how many timed comments they
+    /// were worked out from.
+    runs: Vec<usize>,
+    ran: usize,
     _beat: gpui::Task<()>,
 }
 
@@ -1198,40 +1234,67 @@ impl Pops {
             below: Pixels::ZERO,
             zone: Pixels::ZERO,
             landing: None,
-            waiting: Vec::new(),
-            settled: None,
+            runs: Vec::new(),
+            ran: 0,
             _beat: beat,
         }
     }
 
-    /// Puts up the comments of the moment the listener played the song from by pressing
-    /// `comment`'s, in place of whatever was up: every comment left in that second, as many as
-    /// stay up at once, the pressed one among them. A seek passes no comment, so they would not
-    /// come up otherwise.
+    /// Puts up the run of the moment the listener played the song from by pressing `comment`'s,
+    /// in place of whatever was up, the pressed one always among them. A seek passes no comment,
+    /// so they would not come up otherwise.
     fn show(&mut self, comment: Comment, cx: &mut Context<Self>) {
         let Some(at) = comment.at else {
             return;
         };
         let now = Instant::now();
-        let second = at.as_secs();
-        let thread = Sonora::global(cx).comments.read(cx);
-        let mut moment: Vec<Comment> = thread
-            .timed()
-            .iter()
-            .filter(|it| it.id != comment.id && it.at.is_some_and(|at| at.as_secs() == second))
-            .take(SHOWN - 1)
-            .cloned()
-            .collect();
-        moment.push(comment);
-        moment.sort_by_key(|it| it.at);
+        let thread = Sonora::global(cx).comments.clone();
+        let timed = thread.read(cx).timed();
+        self.chart(timed);
+        let mut shown = match timed.iter().position(|it| it.id == comment.id) {
+            Some(index) => {
+                let run = self.runs.partition_point(|start| *start <= index) - 1;
+                self.run(timed, run)
+            }
+            None => Vec::new(),
+        };
+        if shown.iter().all(|it| it.id != comment.id) {
+            shown.truncate(SHOWN - 1);
+            shown.push(comment);
+            shown.sort_by_key(|it| it.at);
+        }
         self.pops.clear();
-        self.waiting.clear();
-        for comment in moment {
+        for comment in shown {
             self.put_up(comment, now);
         }
-        self.settled = Some(now);
         self.landing = Some((at, now));
         cx.notify();
+    }
+
+    /// Works out where the runs of `timed` start, unless they are known for as many comments.
+    /// A run takes in every comment within `RUN` of its first, and the next one starts at the
+    /// first comment after it, so the runs depend on the comments alone.
+    fn chart(&mut self, timed: &[Comment]) {
+        if self.ran == timed.len() && !self.runs.is_empty() {
+            return;
+        }
+        self.ran = timed.len();
+        self.runs.clear();
+        let mut opened: Option<Duration> = None;
+        for (index, comment) in timed.iter().enumerate() {
+            let at = comment.at.unwrap_or_default();
+            if opened.is_none_or(|start| at >= start + RUN) {
+                self.runs.push(index);
+                opened = Some(at);
+            }
+        }
+    }
+
+    /// The comments the run `run` of `timed` pops up: its first few.
+    fn run(&self, timed: &[Comment], run: usize) -> Vec<Comment> {
+        let start = self.runs[run];
+        let end = self.runs.get(run + 1).copied().unwrap_or(timed.len());
+        timed[start..end].iter().take(SHOWN).cloned().collect()
     }
 
     /// Puts `comment` up at the foot of the others. One already up stays where it is, up for as
@@ -1288,12 +1351,14 @@ impl Pops {
             self.track = track;
             self.last = position;
             self.pops.clear();
-            self.waiting.clear();
+            self.runs.clear();
             cx.notify();
             return;
         }
         let now = Instant::now();
         let mut changed = false;
+        let timed = thread.timed();
+        self.chart(timed);
         let passed: Vec<Comment> = match self.landing {
             // the moment a pressed comment played the song from has its comments up already,
             // and until the seek lands, playback still reports where it was
@@ -1308,13 +1373,15 @@ impl Pops {
                 position.checked_sub(self.last),
                 self.last.checked_sub(position),
             ) {
+                // the runs playback came to the start of come up, the latest few at most
                 (Some(step), _) if step <= JUMP => {
-                    let timed = thread.timed();
                     let at = |comment: &Comment| comment.at.unwrap_or_default();
                     let from = timed.partition_point(|comment| at(comment) <= self.last);
                     let to = timed.partition_point(|comment| at(comment) <= position);
-                    // a crowd at one moment shows only its last few
-                    let passed = &timed[from..to];
+                    let first = self.runs.partition_point(|start| *start < from);
+                    let last = self.runs.partition_point(|start| *start < to);
+                    let passed: Vec<Comment> =
+                        (first..last).flat_map(|run| self.run(timed, run)).collect();
                     passed[passed.len().saturating_sub(SHOWN)..].to_vec()
                 }
                 // a small step back is the position settling between reports
@@ -1325,40 +1392,18 @@ impl Pops {
                         pop.ends = pop.ends.min(now + FADE);
                     }
                     changed = !self.pops.is_empty();
-                    self.waiting.clear();
                     Vec::new()
                 }
             },
         };
         self.last = position;
 
-        // one still up only stays up longer, and the rest wait their turn
-        for comment in passed {
-            let up = self
-                .pops
-                .iter_mut()
-                .find(|pop| pop.comment.id == comment.id && pop.ends > now + FADE);
-            match up {
-                Some(pop) => pop.ends = pop.ends.max(now + LINGER),
-                None if self.waiting.iter().all(|it| it.id != comment.id) => {
-                    self.waiting.push(comment)
-                }
-                None => {}
-            }
-        }
-        let due = self
-            .settled
-            .is_none_or(|settled| now.duration_since(settled) >= SETTLE);
-        if due && !self.waiting.is_empty() {
-            let waiting = std::mem::take(&mut self.waiting);
-            for comment in waiting[waiting.len().saturating_sub(SHOWN)..]
-                .iter()
-                .cloned()
-            {
+        // nothing changes under the pointer: a run that comes meanwhile is let go
+        if !self.hovered {
+            changed |= !passed.is_empty();
+            for comment in passed {
                 self.put_up(comment, now);
             }
-            self.settled = Some(now);
-            changed = true;
         }
 
         // what the pointer rests on stays up, and goes a moment after it leaves
