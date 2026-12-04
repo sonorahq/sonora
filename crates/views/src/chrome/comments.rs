@@ -3,7 +3,7 @@
 //! them the way the provider's own player shows them. `state::Comments` reads them, and this
 //! only draws them.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -12,8 +12,8 @@ use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Bounds, Context, Entity, EventEmitter, Focusable as _, FontWeight, Pixels,
-    Render, ScrollHandle, SharedString, StyleRefinement, Window, div, linear_color_stop,
-    linear_gradient, point, px, svg,
+    Render, ScrollHandle, SharedString, SpringConfig, StyleRefinement, Window, div,
+    linear_color_stop, linear_gradient, point, px, svg,
 };
 use i18n::t;
 use music::{AccountPages, Comment, TrackId};
@@ -21,11 +21,11 @@ use router::Link as _;
 use state::{CommentsState, Playback, Shelf, Sonora};
 use ui::{
     ActiveTheme as _, Button, Dismiss, FORM_CONTEXT, Glowing as _, Input, Perch, Scrollbar,
-    Scroller, Skeleton, Submit, Text, Tipped as _, clock, ease_out_cubic, eyebrow, popover_surface,
-    snapped, tabular, vacant,
+    Scroller, Skeleton, Sprung, Submit, Text, Tipped as _, clock, ease_out_cubic, eyebrow,
+    popover_surface, snapped, tabular, vacant,
 };
 
-use crate::chrome::{Chrome, jam};
+use crate::chrome::{Chrome, PlayerBar, foot_fade, jam};
 use crate::shared::cells;
 
 /// How long a comment playback passed stays up.
@@ -44,6 +44,8 @@ const SHOWN: usize = 3;
 const BEAT: Duration = Duration::from_millis(150);
 /// A move further than this between two checks is a seek, which passes no comment.
 const JUMP: Duration = Duration::from_millis(1500);
+/// How long a seek to a comment's moment may take to land before the pops stop waiting on it.
+const LANDING: Duration = Duration::from_secs(2);
 /// How many rows from the end of the list the next page is asked for.
 const AHEAD: f32 = 12.;
 /// How many rows stand in for the comments while the first page loads.
@@ -62,6 +64,13 @@ const HEARTED_HEART: f32 = 0.6;
 const HEARTED_INK: f32 = 0.75;
 /// The group a comment's row is, so what sits on it can follow it under the pointer.
 const ROW: &str = "comment-row";
+/// How the field glides up over an island that comes under the panel, and back down once it goes,
+/// and how close it has to come to its place to count as there, in pixels.
+const FOOT: SpringConfig = ui::spring(0.22, 0.);
+const FOOT_REST: f32 = 0.5;
+/// How tall the band the list blurs through at the panel's foot stands, as a multiple of what
+/// floats there.
+const FOOT_BAND: f32 = 2.;
 
 /// The panel: its title, the field the listener writes in, the comments, and the ones playback
 /// passed popping up at its foot.
@@ -75,6 +84,10 @@ pub(crate) struct Comments {
     posted: usize,
     /// Whether the field takes the focus on the next frame, after Reply was pressed.
     focusing: bool,
+    /// How far above the panel's foot the field stands, on its way to where it rests.
+    foot: Option<Sprung>,
+    /// How tall the field and what stands over it were in the last frame.
+    composed: Rc<Cell<Pixels>>,
 }
 
 /// What the list asks of the panel around it.
@@ -135,8 +148,12 @@ impl Comments {
                 .update(cx, |list, cx| list.reveal(comment.clone(), cx)),
         })
         .detach();
-        let field = cx.new(|cx| Input::new("comments-write-hint", cx).compact());
+        // the field floats over the list as frosted glass, the way the settings search does
+        let field = cx.new(|cx| Input::new("comments-write-hint", cx).blurred());
         cx.observe(&field, |_, _, cx| cx.notify()).detach();
+        // the field rises over an island that comes under the panel
+        let chrome = Chrome::entity(cx);
+        cx.observe(&chrome, |_, _, cx| cx.notify()).detach();
         // the song's likes in the title take in the listener's own as it changes
         let library = Sonora::global(cx).library.clone();
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
@@ -147,6 +164,23 @@ impl Comments {
             replying: None,
             posted: thread.read(cx).posted(),
             focusing: false,
+            foot: None,
+            composed: Rc::new(Cell::new(cx.theme().metrics.control)),
+        }
+    }
+
+    /// Where the field rests above the panel's foot: as far up as the island stands from the
+    /// window's foot, so the two line up beside each other, and a gap above an island or a
+    /// translucent bar that runs under the panel.
+    fn rest(window: &Window, cx: &App) -> Pixels {
+        let pad = cx.theme().metrics.pad;
+        let clear = PlayerBar::clear(cx);
+        let under = Chrome::sidebar_bottom(cx);
+        match (under > Pixels::ZERO, PlayerBar::floating(window, cx)) {
+            (false, _) => clear,
+            // the bar's height counts the clear space over the pill too
+            (true, true) => under - clear + pad,
+            (true, false) => under + pad,
         }
     }
 
@@ -297,16 +331,8 @@ impl Comments {
                 }
             }))
             .flex()
-            .flex_none()
             .flex_col()
             .gap_1()
-            // inset as the list insets its comments, so the field lines up with them
-            .px_2()
-            .pt_2()
-            // it sits at the very foot of the panel, clear of a player bar that runs under it
-            .pb(Chrome::sidebar_bottom(cx) + window.rem_size() * 0.5)
-            .border_t_1()
-            .border_color(theme.border)
             .children(replying)
             .child(
                 div()
@@ -381,7 +407,8 @@ impl Render for Comments {
             CommentsState::Ready if empty => Some(t!("comments-empty")),
             CommentsState::Loading | CommentsState::Ready => None,
         };
-        let body = match (vacancy, &state) {
+        let listed = vacancy.is_none() && state != CommentsState::Loading;
+        let content = match (vacancy, &state) {
             (Some(vacancy), _) => vacant(vacancy.clone(), cx)
                 .id("comments-empty")
                 .role(Role::Label)
@@ -393,21 +420,80 @@ impl Render for Comments {
                 .min_h_0()
                 .child(places(cx))
                 .into_any_element(),
-            (None, _) => div()
-                .relative()
-                .flex_1()
-                .min_h_0()
-                .child(
-                    self.list
-                        .clone()
-                        .cached(StyleRefinement::default().size_full()),
-                )
-                .child(self.pops.clone())
+            (None, _) => self
+                .list
+                .clone()
+                .cached(StyleRefinement::default().size_full())
                 .into_any_element(),
         };
-        // the field the listener writes in stays at the foot, under the comments
-        let composer = writable.then(|| self.composer(window, cx).into_any_element());
-        root.child(body).children(composer)
+
+        // The field floats over the list at the panel's foot, gliding up over an island that
+        // comes under the panel. The stretch it floats in, or a bar that runs under the panel
+        // where nobody writes, is where the list blurs away and what it scrolls clear of.
+        let pad = theme.metrics.pad;
+        let rest = Self::rest(window, cx);
+        let foot = match writable {
+            true => {
+                let target = rest / px(1.);
+                let spring = self.foot.get_or_insert_with(|| Sprung::at(target));
+                px(spring.follow(target, FOOT, FOOT_REST, window, cx))
+            }
+            false => {
+                self.foot = None;
+                Pixels::ZERO
+            }
+        };
+        let composed = self.composed.get();
+        let under = Chrome::sidebar_bottom(cx);
+        let (zone, settled) = match writable {
+            true => (foot + composed + pad, rest + composed + pad),
+            false => (under, under),
+        };
+        self.list.update(cx, |list, cx| list.set_inset(settled, cx));
+        self.pops.update(cx, |pops, _| {
+            pops.below = match writable {
+                true => zone,
+                false => zone + pad,
+            };
+        });
+        let band = (zone > Pixels::ZERO)
+            .then(|| foot_fade(zone * FOOT_BAND, zone, theme.sidebar, window, cx));
+        let composer = writable.then(|| {
+            let measured = self.composed.clone();
+            let me = cx.entity().downgrade();
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom(foot)
+                // inset as the list insets its comments, so the field lines up with them
+                .px_2()
+                .on_children_prepainted(move |bounds, window, _| {
+                    let Some(height) = bounds.first().map(|it| it.size.height) else {
+                        return;
+                    };
+                    if measured.replace(height) == height {
+                        return;
+                    }
+                    let me = me.clone();
+                    window.on_next_frame(move |_, cx| {
+                        me.update(cx, |_, cx| cx.notify()).ok();
+                    });
+                })
+                .child(self.composer(window, cx))
+        });
+        let body = div()
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .child(content)
+            .children(band)
+            // the comments playback passes stand over the blur, under the field
+            .when(listed, |this| this.child(self.pops.clone()))
+            .children(composer);
+        root.child(body)
     }
 }
 
@@ -424,6 +510,8 @@ struct CommentList {
     revealing: Option<String>,
     /// The comment a pop brought into view, lit for a moment from when it was asked for.
     lit: Option<(String, Instant)>,
+    /// How far the list scrolls on past its last comment, clear of what floats at the foot.
+    inset: Pixels,
 }
 
 /// What a row may offer, the same for every row of the song.
@@ -451,9 +539,6 @@ impl CommentList {
             cx.notify();
         })
         .detach();
-        // its foot follows the player bar, which moves as the window resizes
-        let chrome = Chrome::entity(cx);
-        cx.observe(&chrome, |_, _, cx| cx.notify()).detach();
         Self {
             scrollbar: cx.new(|_| Scrollbar::new(ScrollHandle::new()).watching(me)),
             playback: Sonora::global(cx).playback.clone(),
@@ -461,6 +546,15 @@ impl CommentList {
             rows: Rc::default(),
             revealing: None,
             lit: None,
+            inset: Pixels::ZERO,
+        }
+    }
+
+    /// Lets the list scroll `inset` on past its last comment, clear of what floats at the foot.
+    fn set_inset(&mut self, inset: Pixels, cx: &mut Context<Self>) {
+        if self.inset != inset {
+            self.inset = inset;
+            cx.notify();
         }
     }
 
@@ -570,11 +664,7 @@ impl Render for CommentList {
 
         Scroller::new("comments-scroll", &self.scrollbar)
             .size_full()
-            .bottom_inset(match offers.replies {
-                // the field under the list keeps it clear of the player bar
-                true => Pixels::ZERO,
-                false => Chrome::sidebar_bottom(cx),
-            })
+            .bottom_inset(self.inset)
             .child(
                 div()
                     .on_children_prepainted(move |bounds, _, _| *measured.borrow_mut() = bounds)
@@ -1039,6 +1129,11 @@ struct Pops {
     heights: Rc<RefCell<HashMap<usize, Pixels>>>,
     /// Whether the pointer rests on the pops.
     hovered: bool,
+    /// How far above the panel's foot they stand, clear of what floats there.
+    below: Pixels,
+    /// The moment the listener played the song from by pressing a comment's, and when, while
+    /// the seek is on its way there. The pops of that moment are up already.
+    landing: Option<(Duration, Instant)>,
     _beat: gpui::Task<()>,
 }
 
@@ -1061,14 +1156,37 @@ impl Pops {
             next: 0,
             heights: Rc::default(),
             hovered: false,
+            below: Pixels::ZERO,
+            landing: None,
             _beat: beat,
         }
     }
 
-    /// Pops `comment` up, as when the listener plays the song from its moment. A seek passes no
-    /// comment, so the one whose moment it went to would not come up otherwise.
+    /// Puts up the comments of the moment the listener played the song from by pressing
+    /// `comment`'s, in place of whatever was up: every comment left in that second, as many as
+    /// stay up at once, the pressed one among them. A seek passes no comment, so they would not
+    /// come up otherwise.
     fn show(&mut self, comment: Comment, cx: &mut Context<Self>) {
-        self.put_up(comment, Instant::now());
+        let Some(at) = comment.at else {
+            return;
+        };
+        let now = Instant::now();
+        let second = at.as_secs();
+        let thread = Sonora::global(cx).comments.read(cx);
+        let mut moment: Vec<Comment> = thread
+            .timed()
+            .iter()
+            .filter(|it| it.id != comment.id && it.at.is_some_and(|at| at.as_secs() == second))
+            .take(SHOWN - 1)
+            .cloned()
+            .collect();
+        moment.push(comment);
+        moment.sort_by_key(|it| it.at);
+        self.pops.clear();
+        for comment in moment {
+            self.put_up(comment, now);
+        }
+        self.landing = Some((at, now));
         cx.notify();
     }
 
@@ -1129,23 +1247,46 @@ impl Pops {
             cx.notify();
             return;
         }
-        // a step back, or one far ahead, is a seek and passes nothing
-        let passed: Vec<Comment> = match position.checked_sub(self.last) {
-            Some(step) if !step.is_zero() && step <= JUMP => {
-                let timed = thread.timed();
-                let at = |comment: &Comment| comment.at.unwrap_or_default();
-                let from = timed.partition_point(|comment| at(comment) <= self.last);
-                let to = timed.partition_point(|comment| at(comment) <= position);
-                // a crowd at one moment shows only its last few
-                let passed = &timed[from..to];
-                passed[passed.len().saturating_sub(SHOWN)..].to_vec()
+        let now = Instant::now();
+        let mut changed = false;
+        let passed: Vec<Comment> = match self.landing {
+            // the moment a pressed comment played the song from has its comments up already,
+            // and until the seek lands, playback still reports where it was
+            Some((target, since)) => {
+                let landed = position.abs_diff(target) <= JUMP;
+                if landed || now.duration_since(since) > LANDING {
+                    self.landing = None;
+                }
+                Vec::new()
             }
-            _ => Vec::new(),
+            None => match (
+                position.checked_sub(self.last),
+                self.last.checked_sub(position),
+            ) {
+                (Some(step), _) if step <= JUMP => {
+                    let timed = thread.timed();
+                    let at = |comment: &Comment| comment.at.unwrap_or_default();
+                    let from = timed.partition_point(|comment| at(comment) <= self.last);
+                    let to = timed.partition_point(|comment| at(comment) <= position);
+                    // a crowd at one moment shows only its last few
+                    let passed = &timed[from..to];
+                    passed[passed.len().saturating_sub(SHOWN)..].to_vec()
+                }
+                // a small step back is the position settling between reports
+                (None, Some(back)) if back <= JUMP => Vec::new(),
+                // a seek leaves where playback was, and its comments go with it
+                _ => {
+                    for pop in &mut self.pops {
+                        pop.ends = pop.ends.min(now + FADE);
+                    }
+                    changed = !self.pops.is_empty();
+                    Vec::new()
+                }
+            },
         };
         self.last = position;
 
-        let now = Instant::now();
-        let mut changed = !passed.is_empty();
+        changed |= !passed.is_empty();
         for comment in passed {
             self.put_up(comment, now);
         }
@@ -1157,7 +1298,8 @@ impl Pops {
             }
         }
 
-        // past the few that stay up, one more may fade away; any older one goes at once
+        // no more than a few stay up: the one a newer comment sends away fades, and any older
+        // one goes at once
         let crowd = self.pops.len().saturating_sub(SHOWN);
         if crowd > 1 {
             self.pops.drain(..crowd - 1);
@@ -1186,11 +1328,7 @@ impl Pops {
 impl Render for Pops {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *cx.theme();
-        // over the field the listener writes in, or over the player bar where there is none
-        let below = match Sonora::global(cx).comments.read(cx).can_write(cx) {
-            true => Pixels::ZERO,
-            false => Chrome::sidebar_bottom(cx),
-        };
+        let below = self.below;
         if self.pops.is_empty() {
             // the pops went, and with them the pointer resting on them
             self.hovered = false;
@@ -1281,7 +1419,7 @@ impl Render for Pops {
                     .flex()
                     .flex_col()
                     .px(theme.metrics.pad)
-                    .pb(below + theme.metrics.pad)
+                    .pb(below)
                     .bg(ground)
                     // the list under them takes the wheel, but no press meant for a comment
                     .block_mouse_except_scroll()

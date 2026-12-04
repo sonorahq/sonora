@@ -587,7 +587,7 @@ impl PlayerBar {
 
     /// The clear space the island keeps around its pill, above and below as on the sheet's
     /// sides.
-    fn clear(cx: &App) -> Pixels {
+    pub(crate) fn clear(cx: &App) -> Pixels {
         cx.theme().metrics.pad * ISLAND_CLEAR
     }
 
