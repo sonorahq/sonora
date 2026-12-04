@@ -11,7 +11,7 @@ use gpui::http_client::{AsyncBody, HttpClient};
 use gpui::{App, AppContext as _, Context, Entity, Global, SharedString, Task};
 use i18n::t;
 use router::Destination;
-use state::{Outcome, PlaybackState, Repeat, Sonora, Toasts};
+use state::{Io, Outcome, PlaybackState, Repeat, Sonora, Toasts};
 use tokio::sync::mpsc::{self, UnboundedReceiver};
 
 #[cfg(any(target_os = "macos", windows))]
@@ -250,8 +250,9 @@ impl Tray {
 
     fn load(&self, cover: String, cx: &mut Context<Self>) -> Task<()> {
         let http = cx.http_client();
+        let io = Io::global(cx);
         cx.spawn(async move |this, cx| {
-            let art = match cx.background_spawn(art(cover, http)).await {
+            let art = match cx.background_spawn(art(cover, http, io)).await {
                 Ok(art) => art,
                 Err(error) => return log::warn!("tray: cannot draw the cover: {error:#}"),
             };
@@ -276,11 +277,23 @@ fn open(cx: &mut App) {
 
 /// Reads a cover, over http or from the disk, and scales it down to a menu row. An unreadable
 /// cover leaves the caption on its own rather than holding up the rest of the menu.
-async fn art(cover: String, http: Arc<dyn HttpClient>) -> Result<Art> {
-    let bytes = match cover.starts_with("http://") || cover.starts_with("https://") {
-        true => fetch(&http, &cover).await?,
-        false => {
-            let path = cover.strip_prefix("file://").unwrap_or(&cover);
+async fn art(cover: String, http: Arc<dyn HttpClient>, io: Io) -> Result<Art> {
+    let fetched = match cover.starts_with("http://") || cover.starts_with("https://") {
+        true => Some(fetch(&http, &cover).await?),
+        false => None,
+    };
+    io.spawn_blocking(move || thumbnail(&cover, fetched))
+        .await
+        .context("cannot draw the cover")?
+}
+
+/// Scales a cover to fit a menu row and reads it from disk if needed.
+/// Call it on a blocking thread for disk I/O and decoding.
+fn thumbnail(cover: &str, fetched: Option<Vec<u8>>) -> Result<Art> {
+    let bytes = match fetched {
+        Some(bytes) => bytes,
+        None => {
+            let path = cover.strip_prefix("file://").unwrap_or(cover);
             std::fs::read(path).context("cannot read the cover")?
         }
     };
