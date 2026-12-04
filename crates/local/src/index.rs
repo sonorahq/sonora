@@ -26,9 +26,7 @@ pub struct Seen {
     pub portrait: Option<String>,
 }
 
-/// Everything the last scan recorded, laid out for a walk: entries by path, and the children of
-/// every folder, so a folder whose time has not moved can be listed from memory instead of from
-/// the disk.
+/// Indexed files and folders by path, with cached listings for unchanged folders.
 #[derive(Default)]
 pub struct Remembered {
     pub files: HashMap<PathBuf, Known>,
@@ -50,9 +48,8 @@ impl Remembered {
         self.children.get(folder)
     }
 
-    /// Whether a folder is recorded with exactly this modification time, which is what makes it
-    /// safe to list from memory. A folder's time moves when an entry is added, removed or
-    /// renamed, so only an edit in place hides from it.
+    /// Whether the folder timestamp matches the one recorded by the last scan. On Unix this is
+    /// the inode change time, which also changes when the folder's permissions change.
     pub fn unchanged(&self, folder: &Path, mtime: i64) -> bool {
         !self.distrusted
             && self
@@ -61,9 +58,8 @@ impl Remembered {
                 .is_some_and(|seen| seen.mtime == mtime)
     }
 
-    /// Stops trusting every folder's modification time, so the walk lists each folder and stats
-    /// each file. This is what Update metadata and Rescan mean. The folder records stay, so a
-    /// folder that cannot be reached keeps its art and portrait.
+    /// Forces the walk to list each folder and stat each file. Unreachable folders keep their
+    /// recorded art and portrait.
     pub fn distrust(&mut self) {
         self.distrusted = true;
     }

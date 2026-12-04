@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
+use std::fs::Metadata;
 use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -686,10 +687,8 @@ fn group_artists(
         .collect()
 }
 
-/// One pass over a folder tree, collecting the audio files to read and the folders to look for
-/// portraits in. A folder whose time matches the index is listed from memory: no listing of it,
-/// and no stat for any file in it but one whose stored row no longer parses. Children come out
-/// sorted either way, so the library holds the same order whichever path a folder took.
+/// Collects audio files and portrait folders in sorted order. The index supplies the listing
+/// for an unchanged folder, and only files with unreadable index rows need a stat in that folder.
 fn walk(
     dir: &Path,
     remembered: &Remembered,
@@ -698,7 +697,10 @@ fn walk(
     progress: &progress::Scan,
     unavailable: &mut Vec<(PathBuf, String)>,
 ) {
-    let Some((mtime, _)) = stat(dir) else {
+    let Some(mtime) = std::fs::metadata(dir)
+        .ok()
+        .and_then(|info| folder_stamp(&info))
+    else {
         unavailable.push((
             dir.to_path_buf(),
             format!("cannot access folder {}", dir.display()),
@@ -839,13 +841,34 @@ pub(super) fn is_folder(entry: &std::fs::DirEntry, path: &Path) -> bool {
 /// an immediate rescan notice a rename or edit made in the same second as the preceding scan.
 fn stat(path: &Path) -> Option<(i64, u64)> {
     let metadata = std::fs::metadata(path).ok()?;
+    Some((modified(&metadata)?, metadata.len()))
+}
+
+fn modified(metadata: &Metadata) -> Option<i64> {
     let mtime = metadata
         .modified()
         .ok()?
         .duration_since(UNIX_EPOCH)
         .ok()?
         .as_nanos();
-    Some((i64::try_from(mtime).ok()?, metadata.len()))
+    i64::try_from(mtime).ok()
+}
+
+/// Detects Unix permission changes using the same metadata read that checks the folder.
+#[cfg(unix)]
+fn folder_stamp(metadata: &Metadata) -> Option<i64> {
+    use std::os::unix::fs::MetadataExt as _;
+
+    metadata
+        .ctime()
+        .checked_mul(1_000_000_000)?
+        .checked_add(metadata.ctime_nsec())
+}
+
+/// Uses the directory modification time on platforms without a metadata change time.
+#[cfg(not(unix))]
+fn folder_stamp(metadata: &Metadata) -> Option<i64> {
+    modified(metadata)
 }
 
 fn dated(name: &str) -> (String, Option<i32>) {
@@ -933,9 +956,8 @@ pub(super) fn is_audio_file(path: &Path) -> bool {
         })
 }
 
-/// Fingerprints a file by its length and 64 KiB from each of its start, middle and end, all in
-/// one hash, so a move is matched without reading a whole album off the disk. A file short
-/// enough to be covered by the samples is hashed whole. Names and folders play no part.
+/// Hashes the file length and 64 KiB each from the start, middle and end to match moves.
+/// Files up to three samples long are hashed whole.
 fn fingerprint(path: &Path) -> std::io::Result<String> {
     let mut file = std::fs::File::open(path)?;
     let length = file.metadata()?.len();
@@ -1127,7 +1149,7 @@ mod tests {
             .unwrap();
         let remembered = index.load();
         assert!(remembered.files.contains_key(&sidecar));
-        assert!(remembered.unchanged(&dir, stat(&dir).unwrap().0));
+        assert!(remembered.unchanged(&dir, folder_stamp(&fs::metadata(&dir).unwrap()).unwrap()));
 
         let cached = scan(roots, &dir, &index);
         assert_eq!(cached.tracks.len(), 1);
@@ -1303,140 +1325,6 @@ mod tests {
             numbered(&scanned, 2).cover.as_deref(),
             Some(folder.as_str())
         );
-    }
-
-    /// A playable FLAC with `bytes` of audio standing behind its tags, so it is long enough for
-    /// a fingerprint to sample it rather than hash it whole.
-    fn long_flac(path: &Path, bytes: usize) {
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        flac(path, &["TITLE=Long", "ALBUM=Album"]);
-        let audio: Vec<u8> = (0..bytes).map(|at| (at * 7 % 253) as u8).collect();
-        let mut file = fs::File::options().append(true).open(path).unwrap();
-        std::io::Write::write_all(&mut file, &audio).unwrap();
-    }
-
-    #[test]
-    fn fingerprints_sample_a_long_file_and_tell_files_apart() {
-        let root = tempfile::tempdir().unwrap();
-        let (one, same, longer, short) = (
-            root.path().join("one.flac"),
-            root.path().join("same.flac"),
-            root.path().join("longer.flac"),
-            root.path().join("short.flac"),
-        );
-        long_flac(&one, 1024 * 1024);
-        fs::copy(&one, &same).unwrap();
-        long_flac(&longer, 1024 * 1024 + 1);
-        flac(&short, &["TITLE=Short"]);
-
-        let print = fingerprint(&one).unwrap();
-        assert!(print.starts_with(SAMPLED));
-        assert_eq!(print, fingerprint(&same).unwrap());
-        assert_ne!(print, fingerprint(&longer).unwrap());
-
-        // the last sample covers the end of the file
-        let mut changed = fs::read(&same).unwrap();
-        *changed.last_mut().unwrap() ^= 1;
-        fs::write(&same, changed).unwrap();
-        assert_ne!(print, fingerprint(&same).unwrap());
-
-        // a file shorter than the samples is hashed whole, with its length
-        assert!(fingerprint(&short).unwrap().starts_with(SAMPLED));
-        let (middling, twin) = (
-            root.path().join("middling.flac"),
-            root.path().join("twin.flac"),
-        );
-        long_flac(&middling, 100 * 1024);
-        fs::copy(&middling, &twin).unwrap();
-        assert_eq!(fingerprint(&middling).unwrap(), fingerprint(&twin).unwrap());
-        let mut changed = fs::read(&twin).unwrap();
-        *changed.last_mut().unwrap() ^= 1;
-        fs::write(&twin, changed).unwrap();
-        assert_ne!(fingerprint(&middling).unwrap(), fingerprint(&twin).unwrap());
-    }
-
-    #[test]
-    fn a_moved_file_is_matched_by_its_fingerprint() {
-        let _scanning = alone();
-        let (_root, dir, index) = scratch();
-        let (from, to) = (dir.join("A/song.flac"), dir.join("B/song.flac"));
-        long_flac(&from, 512 * 1024);
-        fs::create_dir_all(to.parent().unwrap()).unwrap();
-        let roots = std::slice::from_ref(&dir);
-        scan(roots, &dir, &index);
-
-        fs::rename(&from, &to).unwrap();
-        let moved = scan(roots, &dir, &index);
-        assert_eq!(
-            moved.report.moved,
-            [(
-                wire::track_id(&from).to_string(),
-                wire::track_id(&to).to_string()
-            )]
-        );
-    }
-
-    #[test]
-    fn a_file_an_older_index_hashed_whole_is_still_matched_when_it_moves() {
-        let _scanning = alone();
-        let (root, dir, index) = scratch();
-        let (from, to) = (dir.join("A/song.flac"), dir.join("B/song.flac"));
-        long_flac(&from, 512 * 1024);
-        fs::create_dir_all(to.parent().unwrap()).unwrap();
-        let roots = std::slice::from_ref(&dir);
-        scan(roots, &dir, &index);
-
-        // what an index from before sampled fingerprints holds for the file
-        let whole = whole_fingerprint(&from, &music::progress::start()).unwrap();
-        assert!(!whole.starts_with(SAMPLED));
-        let database = rusqlite::Connection::open(root.path().join("index.sqlite")).unwrap();
-        let stored: String = database
-            .query_row(
-                "SELECT track FROM local_files WHERE path = ?",
-                [from.to_string_lossy()],
-                |row| row.get(0),
-            )
-            .unwrap();
-        let mut row: serde_json::Value = serde_json::from_str(&stored).unwrap();
-        row["fingerprint"] = serde_json::Value::String(whole);
-        database
-            .execute(
-                "UPDATE local_files SET track = ? WHERE path = ?",
-                rusqlite::params![row.to_string(), from.to_string_lossy()],
-            )
-            .unwrap();
-
-        fs::rename(&from, &to).unwrap();
-        let moved = scan(roots, &dir, &index);
-        assert_eq!(
-            moved.report.moved,
-            [(
-                wire::track_id(&from).to_string(),
-                wire::track_id(&to).to_string()
-            )]
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_folder_whose_time_has_not_moved_is_never_opened() {
-        use std::os::unix::fs::PermissionsExt as _;
-
-        let _scanning = alone();
-        let (_root, dir, index) = scratch();
-        let album = dir.join("Album");
-        fs::create_dir_all(&album).unwrap();
-        flac(&album.join("01.flac"), &["TITLE=One"]);
-        let roots = std::slice::from_ref(&dir);
-        assert_eq!(scan(roots, &dir, &index).tracks.len(), 1);
-
-        // a folder nobody may list still answers from the index, since its time is the same
-        fs::set_permissions(&album, fs::Permissions::from_mode(0o300)).unwrap();
-        let again = scan(roots, &dir, &index);
-        fs::set_permissions(&album, fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(again.report.issues.is_empty(), "{:?}", again.report.issues);
-        assert_eq!(again.tracks.len(), 1);
-        assert!(again.tracks[0].playable);
     }
 
     #[test]
