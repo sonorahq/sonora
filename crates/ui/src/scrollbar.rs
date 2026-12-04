@@ -563,9 +563,8 @@ impl Scrollbar {
         cx.notify();
     }
 
-    /// Shows the bar and starts its rest over without drawing it again. Answers whether it was
-    /// hidden or fading, which is the only case a frame that already draws it has to notify for.
-    /// The rest keeps one timer for as long as the bar is woken, rather than a new one each time.
+    /// Shows the bar and resets the fade deadline on the shared timer. Returns whether the bar
+    /// was hidden or fading, so the caller can request a redraw.
     fn rouse(&mut self, cx: &mut Context<Self>) -> bool {
         self.woken = Instant::now();
         if self.linger.is_none() {
