@@ -678,7 +678,7 @@ impl Scrobbling {
             .map(str::to_owned);
         let mut details = Details {
             machine: self.machine.clone(),
-            shuffle: self.settings.read(cx).shuffle(),
+            shuffle: self.shuffle,
             queue: playback
                 .origin(cx)
                 .and_then(|origin| origin.name.as_ref())
