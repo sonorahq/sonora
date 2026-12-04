@@ -748,18 +748,28 @@ impl ArtistView {
         scroll.set_offset(point(Pixels::ZERO, -at));
     }
 
-    /// Links to the album Spotify highlights while its countdown is active.
-    fn upcoming_release(&mut self, cx: &Context<Self>) -> Option<AnyElement> {
+    /// Links to the album the provider highlights while its countdown is active. Once the
+    /// countdown ends the page fetches the artist again, which brings the release into the
+    /// discography.
+    fn upcoming_release(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let release_at = self
+            .detail
+            .read(cx)
+            .artist()
+            .and_then(|artist| artist.upcoming_release.as_ref())
+            .map(|release| release.release_at);
+        let Some(remaining) = countdown::label(release_at, &mut self.countdown_tick, cx) else {
+            if release_at.is_some() {
+                let detail = self.detail.clone();
+                cx.defer(move |cx| detail.update(cx, |detail, cx| detail.reload_released(cx)));
+            }
+            return None;
+        };
         let release = self
             .detail
             .read(cx)
             .artist()
             .and_then(|artist| artist.upcoming_release.as_ref());
-        let remaining = countdown::label(
-            release.map(|release| release.release_at),
-            &mut self.countdown_tick,
-            cx,
-        )?;
         let album = &release?.album;
         let opened = SharedString::from(album.id.clone());
         let id = (gpui::ElementId::from("upcoming-release"), opened.clone());

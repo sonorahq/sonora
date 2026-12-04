@@ -1293,7 +1293,7 @@ impl AppleClient {
                 &[
                     (
                         "views",
-                        "top-songs,full-albums,live-albums,compilation-albums,singles",
+                        "top-songs,full-albums,live-albums,compilation-albums,singles,latest-release",
                     ),
                     ("include[songs]", "artists,albums"),
                     ALBUM_ARTISTS,
@@ -1933,11 +1933,18 @@ impl MusicApi for AppleClient {
         };
         let album = album.context("cannot read the apple album")?;
         album.date_tracks(&mut tracks);
-        Ok(AlbumDetail {
+        // A pre-added album sits in the library, and only its catalog copy says it is not out yet.
+        let release_at = wire::release_at(match Self::is_mine(album_id) {
+            true => wire::catalog_album(found).unwrap_or(found),
+            false => found,
+        });
+        let mut detail = AlbumDetail {
             album,
             tracks,
-            release_at: None,
-        })
+            release_at,
+        };
+        detail.hold_unreleased();
+        Ok(detail)
     }
 
     async fn album_tracks(&self, album_id: &str) -> Result<Vec<Track>> {

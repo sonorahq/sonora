@@ -920,7 +920,7 @@ impl Render for DetailView {
         let countdown = countdown::left(release_at, &mut self.countdown_tick, cx);
         if release_at.is_some() && countdown.is_none() {
             let detail = self.detail.clone();
-            cx.defer(move |cx| detail.update(cx, |detail, cx| detail.refresh_released_album(cx)));
+            cx.defer(move |cx| detail.update(cx, |detail, cx| detail.reload_released_album(cx)));
         }
         let countdown = countdown.map(|left| countdown::pill("album-release-countdown", left, cx));
 

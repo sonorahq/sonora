@@ -44,10 +44,6 @@ pub(super) async fn album(session: &Session, album_id: &str) -> Result<AlbumDeta
     let mut tracks = collection::ordered_tracks(session, &uris, collection::TRACK_DETAILS).await?;
     album.date_tracks(&mut tracks);
     for track in &mut tracks {
-        // Keep the preview slot visible without exposing a song the listener can save or queue.
-        if release_at.is_some() && !track.playable {
-            track.id = None;
-        }
         track.album.clone_from(&album.name);
         track.album_artist.clone_from(&album.artists);
         track.album_id = Some(album.id.clone());
@@ -55,11 +51,13 @@ pub(super) async fn album(session: &Session, album_id: &str) -> Result<AlbumDeta
             track.cover.clone_from(&album.cover);
         }
     }
-    Ok(AlbumDetail {
+    let mut detail = AlbumDetail {
         album,
         tracks,
         release_at,
-    })
+    };
+    detail.hold_unreleased();
+    Ok(detail)
 }
 
 /// Keeps only a valid release instant that is still in the future.

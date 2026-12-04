@@ -403,6 +403,19 @@ pub struct AlbumDetail {
     pub release_at: Option<i64>,
 }
 
+impl AlbumDetail {
+    /// Keeps the tracks a pre-release cannot play yet listed without an id, so nobody can save,
+    /// queue or download them before the album comes out.
+    pub fn hold_unreleased(&mut self) {
+        if self.release_at.is_none() {
+            return;
+        }
+        for track in self.tracks.iter_mut().filter(|track| !track.playable) {
+            track.id = None;
+        }
+    }
+}
+
 /// What an album page fills in once its tracks are already on screen: the releases the
 /// provider lists as related, with more from the same artist first and similar artists'
 /// releases topping the rail up, plus the similar artists themselves for the rail's
@@ -608,7 +621,7 @@ pub struct Artist {
     pub upcoming_release: Option<UpcomingRelease>,
 }
 
-/// A release the artist highlights before it appears in the discography.
+/// A release the provider puts on an artist page while its countdown runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UpcomingRelease {
     pub album: Album,

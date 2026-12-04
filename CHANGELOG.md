@@ -15,7 +15,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Search and the quick search (Ctrl+K) find your radio stations by name or website, and a station plays from there with the rest queued around it.
 - Click the cover on a song's page to see it full size, the same way as on album and artist pages.
 - On Windows, Direct to hardware in the output picker plays in WASAPI exclusive mode, past the Windows mixer, and Match sample rate switches the device to each track's rate.
-- See Spotify release countdowns on artist and album pages.
+- See Spotify and Apple Music release countdowns on artist and album pages. When the countdown ends, the album's songs become playable right where they are.
 - A local artist's page lists the albums they appear on under "Appears on", such as a feature on someone else's album or a song on a compilation.
 - Songs Sonora plays from Spotify count on your Spotify account, and the albums and playlists they came from show up in its recently played, as they do from Spotify's own apps.
 
@@ -38,7 +38,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- Unreleased Spotify tracks stay visible without interrupting playback or entering the queue or favorites.
+- Unreleased Spotify and Apple Music tracks stay visible without interrupting playback or entering the queue or favorites.
 - With Offline as the provider, an artist's menu and page have the favorite heart again.
 - Skipping quickly through Spotify songs no longer gets stuck on "Spotify is limiting playback".
 - A local song's menu no longer offers Start radio, which only played that one song.
