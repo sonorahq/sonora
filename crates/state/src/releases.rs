@@ -741,7 +741,7 @@ fn within(catalogue: ArtistCatalogue, older: bool, wanted: Wanted) -> (ArtistCat
         ArtistCatalogue {
             albums,
             appears_on,
-            top_tracks: Vec::new(),
+            ..ArtistCatalogue::default()
         },
         older || dropped,
     )
@@ -771,8 +771,8 @@ fn remembered(
             Some((
                 ArtistCatalogue {
                     albums: stored.albums,
-                    top_tracks: Vec::new(),
                     appears_on: stored.appears_on,
+                    ..ArtistCatalogue::default()
                 },
                 stored.older,
                 stored.saved,

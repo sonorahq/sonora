@@ -19,6 +19,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Song pages list who wrote, produced, mixed and mastered the song on Spotify, Apple Music, Deezer, Tidal, YouTube Music and Navidrome, and from the credit tags of local files.
 - Classical albums from Navidrome group their movements under the name of each work, such as a symphony or suite.
 - Sign in to SoundCloud to play your likes, playlists, albums and followed artists, search the catalog, and like, follow and edit playlists from Sonora.
+- A SoundCloud artist's page shows every track they uploaded among their releases, read on as you scroll, and their playlists.
 - Read what listeners say about a SoundCloud or YouTube Music song in the Comments panel, opened from the player bar, with their likes and replies and the ones the artist liked, while comments left at a moment of the song pop up as it plays. On SoundCloud you can like comments, reply to them and write your own, see how many comments, likes and reposts the song has, and repost it from there or from any SoundCloud song's menu. Pressing a comment that popped up finds it in the list.
 - View account at the top of the account menu opens your own Spotify or SoundCloud profile.
 

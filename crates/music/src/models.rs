@@ -919,11 +919,16 @@ pub struct ArtistCatalogue {
     pub top_tracks: Vec<Track>,
     /// What the artist guests on, from the provider's appears-on listing.
     pub appears_on: Vec<Album>,
+    /// The playlists the artist put together, apart from their releases.
+    pub playlists: Vec<Playlist>,
 }
 
 impl ArtistCatalogue {
     pub fn is_empty(&self) -> bool {
-        self.albums.is_empty() && self.top_tracks.is_empty() && self.appears_on.is_empty()
+        self.albums.is_empty()
+            && self.top_tracks.is_empty()
+            && self.appears_on.is_empty()
+            && self.playlists.is_empty()
     }
 }
 

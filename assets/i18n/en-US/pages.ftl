@@ -125,6 +125,7 @@ release-countdown-seconds = { $count ->
 artist-filter-all = All
 artist-filter-singles = Singles
 artist-filter-eps = EPs
+artist-playlists = Playlists
 artist-appears-on = Appears on
 album-also-like = You might also like
 album-more-by = More by { $artist }

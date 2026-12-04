@@ -268,6 +268,14 @@ pub trait MusicApi: Send + Sync {
 
     async fn artist(&self, artist_id: &str) -> Result<Artist>;
 
+    /// The rest of an artist's releases a page at a time, after the ones `artist_catalogue`
+    /// answered, where the discography is too long to read at once. The page asks for the next
+    /// one as the listener nears the end of what it shows. `None` where the catalogue holds every
+    /// release.
+    async fn artist_releases(&self, _artist_id: &str) -> Result<Option<Pages<Album>>> {
+        Ok(None)
+    }
+
     /// The rest of an artist page, fetched once `artist` has put the overview up: the whole
     /// discography and the popular tracks that only the discography can rank. `known` is the
     /// top tracks already on the page, so the provider can rank around them. A provider whose
