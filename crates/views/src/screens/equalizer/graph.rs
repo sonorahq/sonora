@@ -534,7 +534,6 @@ impl EqualizerSpectrum {
                 this.from = this.shown(cx);
                 this.arrived = Instant::now();
                 this.levels = levels.to_vec();
-                this.frame = None;
                 cx.notify();
             }
         })
@@ -549,18 +548,30 @@ impl EqualizerSpectrum {
         }
     }
 
-    /// Redraws once the current `SPECTRUM_FRAME` is over, unless a redraw is due already.
+    /// Redraws once the current `SPECTRUM_FRAME` is over, unless a redraw is due already. A read
+    /// that arrives meanwhile draws the spectrum itself, so the wait then runs on from that read
+    /// rather than being dropped and started again on every one.
     fn redraw(&mut self, cx: &mut Context<Self>) {
         if self.frame.is_some() {
             return;
         }
         self.frame = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(SPECTRUM_FRAME).await;
-            this.update(cx, |this, cx| {
-                this.frame = None;
-                cx.notify();
-            })
-            .ok();
+            let mut wait = SPECTRUM_FRAME;
+            loop {
+                cx.background_executor().timer(wait).await;
+                let left = this.update(cx, |this, cx| {
+                    let left = SPECTRUM_FRAME.saturating_sub(this.arrived.elapsed());
+                    if left.is_zero() {
+                        this.frame = None;
+                        cx.notify();
+                    }
+                    left
+                });
+                match left {
+                    Ok(left) if !left.is_zero() => wait = left,
+                    _ => return,
+                }
+            }
         }));
     }
 

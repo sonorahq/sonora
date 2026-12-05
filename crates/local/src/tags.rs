@@ -20,9 +20,12 @@ use super::wire;
 
 const BREAKS: [char; 2] = ['\n', '\r'];
 
+/// The tags the editor and the lyrics read. Pictures are left in the file, since a cover of
+/// several megabytes is none of theirs.
 pub fn read(path: &Path) -> Result<TrackTags> {
     let tagged = Probe::open(path)
         .with_context(|| format!("cannot open {}", path.display()))?
+        .options(ParseOptions::new().read_cover_art(false))
         .read()
         .with_context(|| format!("cannot read the tags in {}", path.display()))?;
     let Some(tag) = tagged.primary_tag().or_else(|| tagged.first_tag()) else {
@@ -164,7 +167,7 @@ fn synchronized(path: &Path) -> Option<Vec<LyricsLine>> {
         return None;
     }
     let mut file = File::open(path).ok()?;
-    let mpeg = MpegFile::read_from(&mut file, ParseOptions::new()).ok()?;
+    let mpeg = MpegFile::read_from(&mut file, ParseOptions::new().read_cover_art(false)).ok()?;
     let frame = mpeg
         .id3v2()?
         .into_iter()

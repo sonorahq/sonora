@@ -13,6 +13,7 @@ use cli::wire::{
 };
 use futures::future;
 use gpui::{App, Context, Entity, Subscription, Task};
+use lyrics::romanize::{Romanizer, Scripts};
 use music::link::Linked;
 use music::{
     Found, Lyrics as Sheet, LyricsHit, MediaKind, MusicApi, MusicProvider, RadioSeed, Track,
@@ -196,7 +197,7 @@ impl Control {
             Request::Provider(command) => return self.provider(command, reply, cx),
             Request::Search(query) => return self.search(query, reply, cx),
             Request::Session(command) => session(command, cx),
-            Request::Lyrics => Reply::Value(Value::Lyrics(lyrics(self.playback.read(cx), cx))),
+            Request::Lyrics => return lyrics(self.playback.read(cx), reply, cx),
             Request::Like(switch) => return self.like(switch, reply, cx),
             // a watch is answered as a stream, by `watch`, and never reaches here
             Request::Watch(_) => Reply::Failed(Failure::Malformed),
@@ -1114,22 +1115,24 @@ fn queue_snapshot(playback: &Playback, cx: &App) -> QueueSnapshot {
     QueueSnapshot::bounded(previous, current, upcoming)
 }
 
-/// The lyrics of the current track as `sonora lyrics` prints them. It reads only what `Lyrics`
-/// already holds for the track shown, on the steered device when there is one, and never asks
-/// a source for anything.
-fn lyrics(playback: &Playback, cx: &App) -> wire::LyricsSnapshot {
+/// Sends the held lyrics at the current playback position, including on a steered device.
+/// The snapshot is built in the background because the CLI romanizes every supported script.
+fn lyrics(playback: &Playback, reply: oneshot::Sender<Reply>, cx: &App) {
     let sonora = Sonora::global(cx);
     let held = sonora.lyrics.read(cx);
     let at = match playback.steered(cx) {
         Some(steered) => steered.state.live_position(),
         None => playback.live_position(),
     };
-    lyrics_snapshot(
-        held.state(),
-        sonora.settings.read(cx).lyrics_enabled(),
-        held.current(),
-        at,
-    )
+    let state = held.state().clone();
+    let enabled = sonora.settings.read(cx).lyrics_enabled();
+    let hit = held.current().cloned();
+    cx.background_executor()
+        .spawn(async move {
+            let snapshot = lyrics_snapshot(&state, enabled, hit.as_ref(), at);
+            reply.send(Reply::Value(Value::Lyrics(snapshot))).ok();
+        })
+        .detach();
 }
 
 /// What `state` and the lyrics on show say at `at` into the track. Lyrics that are not ready
@@ -1159,7 +1162,9 @@ fn lyrics_snapshot(
         instrumental: hit.instrumental,
         ..snapshot
     };
-    match &hit.lyrics {
+    let mut sheet = hit.lyrics.clone();
+    Romanizer::new(Scripts::ALL).sheet(&mut sheet);
+    match &sheet {
         Sheet::Plain { text, romanized } => {
             let romanized: Vec<&str> = romanized
                 .iter()

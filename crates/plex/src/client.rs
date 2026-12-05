@@ -6,6 +6,7 @@ use std::time::{Duration, SystemTime};
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use engine::Loudness;
+use music::features::{CollectionRadio, Radio};
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, ArtistRef, Genre,
     GenreDetail, GenreItem, GenreSection, HomeFeed, MediaKind, MusicApi, Page, Pages, Playlist,
@@ -21,6 +22,10 @@ use crate::wire::{Container, Envelope, Item, Stream, Tag};
 
 /// Plex's own name for the library every client reads and writes ratings and plays through.
 const IDENTIFIER: &str = "com.plexapp.plugins.library";
+/// The start of a picture url `image` makes, up to its width, and what follows its height. Plex
+/// scales a picture to cover the square named and never hands out the original scan.
+const TRANSCODE: &str = "/photo/:/transcode?width=";
+const FILLED: &str = "&minSize=1&upscale=1&url=";
 /// The numbers Plex gives the kinds of item a music library lists.
 const ARTISTS: &str = "8";
 const ALBUMS: &str = "9";
@@ -349,7 +354,7 @@ impl PlexClient {
     fn image(&self, path: Option<&str>, size: u32) -> Option<String> {
         let path = path.filter(|path| !path.is_empty())?;
         Some(format!(
-            "{}/photo/:/transcode?width={size}&height={size}&minSize=1&upscale=1&url={}&X-Plex-Token={}",
+            "{}{TRANSCODE}{size}&height={size}{FILLED}{}&X-Plex-Token={}",
             self.base(),
             escape::component(path),
             escape::component(&self.inner.stored.server.token),
@@ -819,6 +824,7 @@ impl MusicApi for PlexClient {
         );
         let item = item.context("cannot load the artist")?;
         Ok(Artist {
+            upcoming_release: None,
             cover_large: self.image(item.thumb.as_deref(), 600),
             banner: None,
             followers: None,
@@ -1043,10 +1049,6 @@ impl MusicApi for PlexClient {
         Ok(())
     }
 
-    async fn set_playlist_public(&self, _playlist_id: &str, _public: bool) -> Result<()> {
-        anyhow::bail!("plex playlists cannot be made public")
-    }
-
     async fn add_track_to_playlist(&self, playlist_id: &str, track_id: &str) -> Result<()> {
         let uri = self.uri_of(&[track_id]);
         self.request(
@@ -1151,7 +1153,11 @@ impl MusicApi for PlexClient {
         if album.track_count == 0 {
             album.track_count = tracks.len() as u32;
         }
-        Ok(AlbumDetail { album, tracks })
+        Ok(AlbumDetail {
+            album,
+            tracks,
+            release_at: None,
+        })
     }
 
     async fn album_tracks(&self, album_id: &str) -> Result<Vec<Track>> {
@@ -1226,52 +1232,6 @@ impl MusicApi for PlexClient {
     async fn playlist_covers(&self, playlist_id: &str, wanted: usize) -> Result<Vec<String>> {
         let tracks = self.playlist_tracks(playlist_id).await?;
         Ok(distinct_covers(&tracks, wanted))
-    }
-
-    /// The tracks that sound like `track_id`. A server with Plex Pass that has analysed the
-    /// library answers that itself. Without it the station mixes the track's artist with related
-    /// artists from the library, and random tracks fill what is still missing.
-    async fn track_radio(
-        &self,
-        track_id: &str,
-        _from: Option<&str>,
-    ) -> Result<(Vec<Track>, Option<String>)> {
-        let nearest = self
-            .items(
-                &format!("/library/metadata/{}/nearest", escape::component(track_id)),
-                &[("limit", RADIO_COUNT)],
-            )
-            .await;
-        if let Ok(items) = nearest
-            && !items.is_empty()
-        {
-            return Ok((
-                items.into_iter().map(|item| self.track(item)).collect(),
-                None,
-            ));
-        }
-        let picked = self.kin_tracks(track_id).await.unwrap_or_else(|error| {
-            log::info!("plex: cannot mix a station for {track_id}: {error:#}");
-            Vec::new()
-        });
-        let seen = HashSet::from([track_id.to_owned()]);
-        Ok((self.filled(picked, seen).await?, None))
-    }
-
-    /// The artist's station, which mixes the artist with related artists the way a track's
-    /// station does without Plex Pass. Plex keeps none for an album or a playlist, so theirs is
-    /// blended, and an artist with no related tracks at all is blended too.
-    async fn collection_radio(
-        &self,
-        _seed: RadioSeed,
-        id: &str,
-        _from: Option<&str>,
-    ) -> Result<(Vec<Track>, Option<String>)> {
-        let picked = self.artist_kin(id).await?;
-        if picked.is_empty() {
-            return Ok((Vec::new(), None));
-        }
-        Ok((self.filled(picked, HashSet::new()).await?, None))
     }
 
     async fn search(&self, query: &str) -> Result<Vec<Track>> {
@@ -1438,6 +1398,62 @@ impl MusicApi for PlexClient {
     }
 }
 
+#[async_trait]
+impl Radio for PlexClient {
+    /// The tracks that sound like `track_id`. A server with Plex Pass that has analysed the
+    /// library answers that itself. Without it the station mixes the track's artist with related
+    /// artists from the library, and random tracks fill what is still missing.
+    async fn track_radio(
+        &self,
+        track_id: &str,
+        _from: Option<&str>,
+    ) -> Result<(Vec<Track>, Option<String>)> {
+        let nearest = self
+            .items(
+                &format!("/library/metadata/{}/nearest", escape::component(track_id)),
+                &[("limit", RADIO_COUNT)],
+            )
+            .await;
+        if let Ok(items) = nearest
+            && !items.is_empty()
+        {
+            return Ok((
+                items.into_iter().map(|item| self.track(item)).collect(),
+                None,
+            ));
+        }
+        let picked = self.kin_tracks(track_id).await.unwrap_or_else(|error| {
+            log::info!("plex: cannot mix a station for {track_id}: {error:#}");
+            Vec::new()
+        });
+        let seen = HashSet::from([track_id.to_owned()]);
+        Ok((self.filled(picked, seen).await?, None))
+    }
+}
+
+#[async_trait]
+impl CollectionRadio for PlexClient {
+    fn seeds(&self) -> &'static [RadioSeed] {
+        &[RadioSeed::Artist]
+    }
+
+    /// The artist's station, which mixes the artist with related artists the way a track's
+    /// station does without Plex Pass. Plex keeps none for an album or a playlist, so theirs is
+    /// blended, and an artist with no related tracks at all is blended too.
+    async fn collection_radio(
+        &self,
+        _seed: RadioSeed,
+        id: &str,
+        _from: Option<&str>,
+    ) -> Result<(Vec<Track>, Option<String>)> {
+        let picked = self.artist_kin(id).await?;
+        if picked.is_empty() {
+            return Ok((Vec::new(), None));
+        }
+        Ok((self.filled(picked, HashSet::new()).await?, None))
+    }
+}
+
 /// The length, loudness, file and label of a track, from what the server says about it.
 fn details_of(item: &Item) -> Details {
     let part = item.media.iter().flat_map(|media| &media.part).next();
@@ -1507,4 +1523,19 @@ fn interleave(own: Vec<Item>, related: Vec<Item>) -> Vec<Item> {
         }
         mixed.extend(round);
     }
+}
+
+/// Chooses a smaller square size that still covers `edge` for a transcode URL built by `image`.
+/// Returns `None` if the URL has no supported size or cannot shrink.
+pub fn thumbnail_at(url: &str, edge: u32) -> Option<String> {
+    let (server, query) = url.split_once(TRANSCODE)?;
+    let (width, rest) = query.split_once("&height=")?;
+    let (height, rest) = rest.split_once(FILLED)?;
+    if width != height {
+        return None;
+    }
+    let side = music::cover::thumbnail_side(edge, width.parse().ok()?)?;
+    Some(format!(
+        "{server}{TRANSCODE}{side}&height={side}{FILLED}{rest}"
+    ))
 }

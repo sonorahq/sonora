@@ -128,8 +128,13 @@ use music::{LyricsProvider, MusicProvider};
 use tokio::runtime::Runtime;
 use tokio::task::JoinHandle;
 
+/// The shared runtime for network and blocking work in state.
 #[derive(Clone)]
-pub struct Io(Arc<Runtime>);
+pub struct Io {
+    runtime: Arc<Runtime>,
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    heap_trim: tokio::sync::watch::Sender<()>,
+}
 
 impl Global for Io {}
 
@@ -144,6 +149,9 @@ const BLOCKING: usize = 8;
 /// How long an idle blocking thread lingers before it exits. A burst of cover reads should not
 /// leave its threads parked for the default ten seconds.
 const LINGER: Duration = Duration::from_secs(2);
+/// How long library work can go quiet before its freed pages are returned to the kernel.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+const TRIM_QUIET: Duration = Duration::from_secs(2);
 
 impl Io {
     pub fn new() -> Result<Self> {
@@ -155,7 +163,17 @@ impl Io {
             .enable_all()
             .build()?;
 
-        Ok(Self(Arc::new(runtime)))
+        #[cfg(all(target_os = "linux", target_env = "gnu"))]
+        let heap_trim = {
+            let (requests, receiver) = tokio::sync::watch::channel(());
+            drop(runtime.spawn(trim_when_quiet(receiver)));
+            requests
+        };
+        Ok(Self {
+            runtime: Arc::new(runtime),
+            #[cfg(all(target_os = "linux", target_env = "gnu"))]
+            heap_trim,
+        })
     }
 
     pub fn global(cx: &App) -> Self {
@@ -163,7 +181,7 @@ impl Io {
     }
 
     pub fn handle(&self) -> tokio::runtime::Handle {
-        self.0.handle().clone()
+        self.runtime.handle().clone()
     }
 
     pub fn spawn<F>(&self, future: F) -> JoinHandle<F::Output>
@@ -171,7 +189,7 @@ impl Io {
         F: Future + Send + 'static,
         F::Output: Send + 'static,
     {
-        self.0.spawn(future)
+        self.runtime.spawn(future)
     }
 
     /// Loads on tokio and applies the result on the entity's thread. The caller retains the task.
@@ -193,7 +211,13 @@ impl Io {
         F: FnOnce() -> R + Send + 'static,
         R: Send + 'static,
     {
-        self.0.spawn_blocking(func)
+        self.runtime.spawn_blocking(func)
+    }
+
+    /// Schedules a single glibc heap trim when requests from library work stop arriving.
+    pub(crate) fn trim_heap_after_burst(&self) {
+        #[cfg(all(target_os = "linux", target_env = "gnu"))]
+        self.heap_trim.send_replace(());
     }
 }
 
@@ -201,9 +225,23 @@ pub(crate) async fn join<T>(handle: JoinHandle<Result<T>>) -> Result<T> {
     handle.await?
 }
 
-/// Hands the free pages of the malloc heap back to the kernel after a burst of short-lived
-/// allocations. The app runs on one malloc arena, which otherwise keeps what a burst freed resident.
-/// It locks the heap while it walks it, so call it off the main thread and only once a burst is over.
+/// Waits for library work to go quiet before taking the allocator lock on a blocking thread.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+async fn trim_when_quiet(mut requests: tokio::sync::watch::Receiver<()>) {
+    while requests.changed().await.is_ok() {
+        loop {
+            match tokio::time::timeout(TRIM_QUIET, requests.changed()).await {
+                Ok(Ok(())) => continue,
+                Ok(Err(_)) => return,
+                Err(_) => break,
+            }
+        }
+        tokio::task::spawn_blocking(trim_heap).await.ok();
+    }
+}
+
+/// Returns free glibc heap pages to the kernel. Call it off the main thread, since it locks the
+/// heap while it walks it.
 pub(crate) fn trim_heap() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     unsafe {

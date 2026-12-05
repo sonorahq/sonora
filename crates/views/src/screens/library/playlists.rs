@@ -9,7 +9,7 @@ use state::{
     Collection, Library, LibraryPart, LibraryState, Network, Origin, Playback, Shelf, Sonora,
 };
 use ui::rank::{ESSENTIAL, HANDY, NICE, SPARE};
-use ui::{Cell, ColumnSpec, Menu, Pin, TableSource, Width};
+use ui::{Cell, ColumnSpec, Menu, Pin, Sort, TableSource, Width};
 
 use crate::shared::blend::{self, Joined, Reach};
 use crate::shared::cells::{self, DATE, NUMBER, TRAILING};
@@ -18,6 +18,7 @@ use crate::shared::pins::Pinned as _;
 use crate::shared::text::{folded, holds};
 
 use super::albums::stops;
+use super::sort_folded;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum PlaylistField {
@@ -169,6 +170,17 @@ impl TableSource for PlaylistSource {
                     || downloaded(&playlist.id, cx))
                 && (holds(&playlist.name, query) || holds(&playlist.owner, query))
         })
+    }
+
+    fn sort(&self, field: PlaylistField, direction: Sort, rows: &mut [usize], cx: &App) {
+        match field {
+            PlaylistField::Name => sort_folded(rows, direction, self.playlists(cx), |p| &p.name),
+            PlaylistField::Owner => sort_folded(rows, direction, self.playlists(cx), |p| &p.owner),
+            _ => match direction {
+                Sort::Ascending => rows.sort_by(|&a, &b| self.compare(field, a, b, cx)),
+                Sort::Descending => rows.sort_by(|&a, &b| self.compare(field, b, a, cx)),
+            },
+        }
     }
 
     fn filter_axes(&self, cx: &App) -> Vec<Filter> {

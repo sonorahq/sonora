@@ -399,6 +399,21 @@ fn is_no_label(label: &str) -> bool {
 pub struct AlbumDetail {
     pub album: Album,
     pub tracks: Vec<Track>,
+    /// The provider's countdown target, in Unix seconds, when it publishes one.
+    pub release_at: Option<i64>,
+}
+
+impl AlbumDetail {
+    /// Keeps the tracks a pre-release cannot play yet listed without an id, so nobody can save,
+    /// queue or download them before the album comes out.
+    pub fn hold_unreleased(&mut self) {
+        if self.release_at.is_none() {
+            return;
+        }
+        for track in self.tracks.iter_mut().filter(|track| !track.playable) {
+            track.id = None;
+        }
+    }
 }
 
 /// What an album page fills in once its tracks are already on screen: the releases the
@@ -514,6 +529,24 @@ impl GenreDetail {
     }
 }
 
+/// A section of a track to skip, such as a sponsor read in a video, with an exclusive end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SkipSegment {
+    pub start: Duration,
+    pub end: Duration,
+    /// The length of the recording the section was marked on, which may differ from the track.
+    pub recording: Duration,
+}
+
+impl SkipSegment {
+    /// Whether the section was marked on a recording of `duration`, give or take rounding. An
+    /// unknown or different length must never cause an automatic seek.
+    pub fn matches_duration(&self, duration: Duration) -> bool {
+        const TOLERANCE: Duration = Duration::from_secs(2);
+        !duration.is_zero() && self.recording.abs_diff(duration) <= TOLERANCE
+    }
+}
+
 /// What reading a playlist file into the library came to.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ImportedPlaylist {
@@ -603,6 +636,15 @@ pub struct Artist {
     pub followers: Option<u64>,
     pub top_tracks: Vec<Track>,
     pub albums: Vec<Album>,
+    pub upcoming_release: Option<UpcomingRelease>,
+}
+
+/// A release the provider puts on an artist page while its countdown runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UpcomingRelease {
+    pub album: Album,
+    /// The provider's countdown target in Unix seconds.
+    pub release_at: i64,
 }
 
 /// What an artist page fills in once its overview is already on screen. Every list

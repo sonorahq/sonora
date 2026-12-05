@@ -24,8 +24,12 @@ use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
+use music::features::{
+    Downloads, EditableLibrary, Keeps, NewReleases, Pins, PlaylistArrival, Qualities, Radio,
+    SongArrival,
+};
 use music::{
-    Arrival, Capabilities, Catalog, InputSource, MusicApi as _, MusicProvider, PromptSink,
+    Arrival, Catalog, Features, InputSource, MusicApi as _, MusicProvider, PromptSink,
     ProviderSession, Shape, SignIn, SignInFailure, SignInProblem, SignInPrompt, WebSignIn,
 };
 
@@ -52,6 +56,12 @@ pub struct AppleProvider;
 impl AppleProvider {
     pub fn new() -> Self {
         Self
+    }
+
+    /// A smaller copy of an Apple Music cover that still covers `edge` physical pixels, for the
+    /// artwork cache. `None` for a url Apple's image server did not hand out.
+    pub fn thumbnail_at(cover: &str, edge: u32) -> Option<String> {
+        wire::thumbnail_at(cover, edge)
     }
 
     async fn connect(secret: &str) -> Result<ProviderSession> {
@@ -111,9 +121,9 @@ fn session(client: AppleClient, profile: music::UserProfile) -> ProviderSession 
         // Metadata still works, so the account is worth keeping; only playback will refuse.
         log::warn!("apple: no widevine module is here yet, so tracks cannot be decrypted");
     }
+    let api = Arc::new(client.clone());
     ProviderSession {
         profile,
-        api: Arc::new(client.clone()),
         playback: playback::factory(client),
         // The library is what the listener added, and favorites are a separate set on top of
         // it. Songs and albums go into it apart from the star, and a favorited song still
@@ -122,23 +132,22 @@ fn session(client: AppleClient, profile: music::UserProfile) -> ProviderSession 
         shape: Shape::Catalog(Catalog::Editable),
         authenticated: true,
         // Apple keeps no play counts. Stations it does have, through the same endpoint the web
-        // player's autoplay uses. An artist can be favorited like anything else, and pins live
-        // behind `me/library/pins`. A download only saves the fetch, since every play still
-        // needs a license. A library song or one in your own playlist carries no date, but both
-        // are listed in the order they were added. The library comes newest first because its
-        // listing asks Apple to sort that way, and your own playlists come oldest first.
-        capabilities: Capabilities {
-            radio: true,
-            follow_artists: true,
-            new_releases: true,
-            pins: true,
-            keeps: true,
-            downloads: true,
-            qualities: stream::QUALITIES,
-            song_arrival: Some(Arrival::NewestFirst),
-            playlist_arrival: Some(Arrival::OldestFirst),
-            ..Capabilities::NONE
-        },
+        // player's autoplay uses. Pins live behind `me/library/pins`. A download only saves the
+        // fetch, since every play still needs a license. A library song or one in your own
+        // playlist carries no date, but both are listed in the order they were added. The
+        // library comes newest first because its listing asks Apple to sort that way, and your
+        // own playlists come oldest first.
+        features: Features::default()
+            .with::<dyn Radio>(api.clone())
+            .with::<dyn NewReleases>(api.clone())
+            .with::<dyn Pins>(api.clone())
+            .with::<dyn EditableLibrary>(api.clone())
+            .fact(Keeps)
+            .fact(Downloads)
+            .fact(Qualities(stream::QUALITIES))
+            .fact(SongArrival(Arrival::NewestFirst))
+            .fact(PlaylistArrival(Arrival::OldestFirst)),
+        api,
     }
 }
 

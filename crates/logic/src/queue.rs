@@ -631,9 +631,10 @@ impl<O: Clone + PartialEq> Order<O> {
         }
     }
 
-    /// Swaps in a newer copy of each track `fresh` knows, keeping every entry's place, kind and
-    /// origin. Returns whether anything changed.
+    /// Updates tracks in place without changing their order, kind or origin, and reports whether any
+    /// entry changed. Entries that shared a track continue to share its replacement.
     pub fn refresh<'a>(&mut self, fresh: impl Fn(&TrackId) -> Option<&'a Track>) -> bool {
+        let mut copies: HashMap<*const Track, Arc<Track>> = HashMap::new();
         let mut changed = false;
         for entry in self
             .past
@@ -646,7 +647,10 @@ impl<O: Clone + PartialEq> Order<O> {
                 continue;
             };
             if entry.track.as_ref() != track {
-                entry.track = Arc::new(track.clone());
+                let copy = copies
+                    .entry(std::ptr::from_ref(track))
+                    .or_insert_with(|| Arc::new(track.clone()));
+                entry.track = Arc::clone(copy);
                 changed = true;
             }
         }
@@ -902,8 +906,17 @@ impl<O: Clone + PartialEq> Order<O> {
         }
     }
 
-    /// Makes `tracks` the queue, all of them queued from `origin`, and plays the one at `index`.
+    /// Plays the track at `index` and queues the collection from `origin`, leaving out preview slots.
     pub fn start(&mut self, tracks: Vec<Track>, index: usize, origin: Option<O>) -> Option<Track> {
+        let included = |track: &Track| track.playable || track.id.is_some();
+        if !included(tracks.get(index)?) {
+            return None;
+        }
+        let index = tracks[..index]
+            .iter()
+            .filter(|track| included(track))
+            .count();
+        let tracks = tracks.into_iter().filter(included);
         self.fill(tagged(tracks, origin, QueueKind::Context).collect(), index)
     }
 

@@ -890,20 +890,26 @@ impl Render for SidebarLeft {
             .grip_above(super::Chrome::bottom(cx))
             .clears_scrollbar(!rail)
             .on_resize(cx.listener(|this, width: &Pixels, _, cx| this.resize(*width, cx)))
-            .on_drag_move(cx.listener(|this, _: &DragMoveEvent<DraggedPin>, _, cx| {
-                if this.dropping {
-                    return;
-                }
-                this.dropping = true;
-                // A drag has nowhere to land while the section is closed, so open it.
-                if !this.pinned_open {
-                    this.pinned_open = true;
-                    this.settings.update(cx, |settings, cx| {
-                        settings.set_sidebar_pinned_open(true, cx)
-                    });
-                }
-                cx.notify();
-            }))
+            .on_drag_move(
+                cx.listener(|this, event: &DragMoveEvent<DraggedPin>, _, cx| {
+                    // The sidebar takes any pin, so a row dropped here stays where it came from.
+                    event
+                        .drag(cx)
+                        .mark_taken(event.bounds.contains(&event.event.position));
+                    if this.dropping {
+                        return;
+                    }
+                    this.dropping = true;
+                    // A drag has nowhere to land while the section is closed, so open it.
+                    if !this.pinned_open {
+                        this.pinned_open = true;
+                        this.settings.update(cx, |settings, cx| {
+                            settings.set_sidebar_pinned_open(true, cx)
+                        });
+                    }
+                    cx.notify();
+                }),
+            )
             .on_drop(cx.listener(|this, dragged: &DraggedPin, window, cx| {
                 let gap = this.drop_gap.take();
                 this.dropping = false;

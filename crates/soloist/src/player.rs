@@ -265,7 +265,7 @@ async fn supervise(supervised: Supervised<'_>, launched: &watch::Sender<u64>) {
         let started = Instant::now();
         // a port left by an earlier run would point the connection at nothing
         std::fs::remove_file(data.join(PORT_FILE)).ok();
-        let exit = match launch(api_key, data, flags) {
+        let exit = match launch(api_key, data, flags).await {
             Ok(daemon) => {
                 launched.send_modify(|launches| *launches += 1);
                 child

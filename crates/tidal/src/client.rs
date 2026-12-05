@@ -17,6 +17,7 @@ use engine::Loudness;
 use futures::stream::{self, StreamExt as _};
 use md5::{Digest as _, Md5};
 use music::cover::{self, CoverLimits};
+use music::features::{CollectionRadio, PlaylistCovers, PlaylistVisibility, Radio};
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Encoding, Genre,
     GenreDetail, GenreItem, GenreSection, HomeFeed, MediaKind, MusicApi, Offer, Page, Pages,
@@ -41,6 +42,8 @@ const OPENAPI: &str = "https://openapi.tidal.com/v2";
 /// When Tidal retires it the home feed stops loading, and the current one is in the
 /// `x-tidal-client-version` header the web player at listen.tidal.com sends.
 const CLIENT_VERSION: &str = "2025.7.16";
+/// Where an account without a subscription gets a plan Tidal streams full tracks to.
+const PLANS: &str = "https://tidal.com/pricing";
 
 /// The levels Tidal serves, best first. Hi-res comes as DASH segments of FLAC, lossless as one
 /// FLAC file, high as AAC at 320 kbps and low as HE-AAC at 96 kbps.
@@ -1015,7 +1018,10 @@ impl TidalClient {
         };
         let manifest = |answer: &Value| -> Result<Manifest> {
             if wire::text(answer, "assetPresentation") == Some("PREVIEW") {
-                bail!("the tidal plan only plays a preview of {track_id}");
+                return Err(
+                    anyhow::anyhow!("the tidal plan only plays a preview of {track_id}")
+                        .context(music::Unsubscribed { upgrade: PLANS }),
+                );
             }
             let mime = wire::text(answer, "manifestMimeType").unwrap_or_default();
             Manifest::read(
@@ -1148,6 +1154,7 @@ impl MusicApi for TidalClient {
         );
         let detail = detail.context("cannot load the artist")?;
         Ok(Artist {
+            upcoming_release: None,
             name: wire::text(&detail, "name").unwrap_or_default().to_owned(),
             cover_large: wire::portrait(&detail, wire::PORTRAIT_LARGE),
             banner: None,
@@ -1350,49 +1357,6 @@ impl MusicApi for TidalClient {
         }
     }
 
-    async fn set_playlist_public(&self, playlist_id: &str, public: bool) -> Result<()> {
-        let change = match public {
-            true => "set-public",
-            false => "set-private",
-        };
-        self.call(
-            Method::PUT,
-            &format!("{V2}/playlists/{}/{change}", escape::component(playlist_id)),
-            &[],
-            Payload::Empty,
-            None,
-        )
-        .await
-        .context("cannot change the playlist's visibility")?;
-        Ok(())
-    }
-
-    /// Points the playlist's cover art at a freshly uploaded artwork, or at none, which Tidal
-    /// takes as going back to its own cover.
-    async fn set_playlist_cover(&self, playlist_id: &str, image: Option<&[u8]>) -> Result<()> {
-        let data = match image {
-            Some(image) => {
-                let jpeg = cover::square_jpeg(image, COVER_LIMITS)?;
-                let artwork = self.upload_artwork(jpeg).await?;
-                json!([{ "type": "artworks", "id": artwork }])
-            }
-            None => json!([]),
-        };
-        self.call(
-            Method::PATCH,
-            &format!(
-                "{OPENAPI}/playlists/{}/relationships/coverArt",
-                escape::component(playlist_id)
-            ),
-            &[],
-            Payload::Json(&json!({ "data": data })),
-            None,
-        )
-        .await
-        .context("cannot change the playlist's cover")?;
-        Ok(())
-    }
-
     async fn add_track_to_playlist(&self, playlist_id: &str, track_id: &str) -> Result<()> {
         self.add_tracks_to_playlist(playlist_id, &[track_id.to_owned()])
             .await
@@ -1471,7 +1435,11 @@ impl MusicApi for TidalClient {
             wire::album(&detail).with_context(|| format!("cannot read the album {album_id}"))?;
         let mut tracks = tracks.with_context(|| format!("cannot load the tracks of {album_id}"))?;
         album.date_tracks(&mut tracks);
-        Ok(AlbumDetail { album, tracks })
+        Ok(AlbumDetail {
+            album,
+            tracks,
+            release_at: None,
+        })
     }
 
     async fn album_tracks(&self, album_id: &str) -> Result<Vec<Track>> {
@@ -1590,46 +1558,6 @@ impl MusicApi for TidalClient {
         Ok(distinct_covers(&tracks, wanted))
     }
 
-    /// The track's station, or the mix Tidal keeps for it when the station is not served.
-    async fn track_radio(
-        &self,
-        track_id: &str,
-        _from: Option<&str>,
-    ) -> Result<(Vec<Track>, Option<String>)> {
-        let radio = self
-            .get(
-                &format!("/tracks/{}/radio", escape::component(track_id)),
-                &[("limit", RADIO)],
-            )
-            .await
-            .map(|page| wire::track_list(&page));
-        let tracks = match radio {
-            Ok(tracks) if !tracks.is_empty() => tracks,
-            Ok(_) | Err(_) => self.track_mix(track_id).await.unwrap_or_else(|error| {
-                log::warn!("tidal: no track radio for {track_id}: {error:#}");
-                Vec::new()
-            }),
-        };
-        Ok((tracks, None))
-    }
-
-    /// The artist's station. Tidal keeps none for an album or a playlist, so theirs is blended.
-    async fn collection_radio(
-        &self,
-        _seed: RadioSeed,
-        id: &str,
-        _from: Option<&str>,
-    ) -> Result<(Vec<Track>, Option<String>)> {
-        let page = self
-            .get(
-                &format!("/artists/{}/radio", escape::component(id)),
-                &[("limit", RADIO)],
-            )
-            .await
-            .context("cannot load the artist radio")?;
-        Ok((wire::track_list(&page), None))
-    }
-
     /// Leaves out what cannot play, which in a search is mostly Atmos copies listed beside the
     /// stereo track they duplicate.
     async fn search(&self, query: &str) -> Result<Vec<Track>> {
@@ -1718,6 +1646,113 @@ impl MusicApi for TidalClient {
             return Ok(None);
         }
         Ok(self.explore_page(genre_id).await?.cover())
+    }
+}
+
+#[async_trait]
+impl Radio for TidalClient {
+    /// The track's station, or the mix Tidal keeps for it when the station is not served.
+    async fn track_radio(
+        &self,
+        track_id: &str,
+        _from: Option<&str>,
+    ) -> Result<(Vec<Track>, Option<String>)> {
+        let radio = self
+            .get(
+                &format!("/tracks/{}/radio", escape::component(track_id)),
+                &[("limit", RADIO)],
+            )
+            .await
+            .map(|page| wire::track_list(&page));
+        let tracks = match radio {
+            Ok(tracks) if !tracks.is_empty() => tracks,
+            Ok(_) | Err(_) => self.track_mix(track_id).await.unwrap_or_else(|error| {
+                log::warn!("tidal: no track radio for {track_id}: {error:#}");
+                Vec::new()
+            }),
+        };
+        Ok((tracks, None))
+    }
+}
+
+#[async_trait]
+impl CollectionRadio for TidalClient {
+    fn seeds(&self) -> &'static [RadioSeed] {
+        &[RadioSeed::Artist]
+    }
+
+    /// The artist's station. Tidal keeps none for an album or a playlist, so theirs is blended.
+    async fn collection_radio(
+        &self,
+        _seed: RadioSeed,
+        id: &str,
+        _from: Option<&str>,
+    ) -> Result<(Vec<Track>, Option<String>)> {
+        let page = self
+            .get(
+                &format!("/artists/{}/radio", escape::component(id)),
+                &[("limit", RADIO)],
+            )
+            .await
+            .context("cannot load the artist radio")?;
+        Ok((wire::track_list(&page), None))
+    }
+}
+
+#[async_trait]
+impl PlaylistCovers for TidalClient {
+    /// Points the playlist's cover art at a freshly uploaded artwork, or at none, which Tidal
+    /// takes as going back to its own cover.
+    async fn edit_playlist_appearance(
+        &self,
+        playlist_id: &str,
+        name: Option<&str>,
+        image: Option<&[u8]>,
+    ) -> Result<Option<String>> {
+        let data = match image {
+            Some(image) => {
+                let jpeg = cover::square_jpeg(image, COVER_LIMITS)?;
+                let artwork = self.upload_artwork(jpeg).await?;
+                json!([{ "type": "artworks", "id": artwork }])
+            }
+            None => json!([]),
+        };
+        self.call(
+            Method::PATCH,
+            &format!(
+                "{OPENAPI}/playlists/{}/relationships/coverArt",
+                escape::component(playlist_id)
+            ),
+            &[],
+            Payload::Json(&json!({ "data": data })),
+            None,
+        )
+        .await
+        .context("cannot change the playlist's cover")?;
+        if let Some(name) = name {
+            self.rename_playlist(playlist_id, name).await?;
+        }
+        Ok(music::features::current_cover(self, playlist_id).await)
+    }
+}
+
+#[async_trait]
+impl PlaylistVisibility for TidalClient {
+    async fn set_playlist_public(&self, playlist_id: &str, public: bool) -> Result<()> {
+        let change = match public {
+            true => "set-public",
+            false => "set-private",
+        };
+        self.call(
+            Method::PUT,
+            &format!("{V2}/playlists/{}/{change}", escape::component(playlist_id)),
+            &[],
+            Payload::Empty,
+            None,
+        )
+        .await
+        .context("cannot change the playlist's visibility")?;
+        Ok(())
     }
 }
 

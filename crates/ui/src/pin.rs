@@ -1,3 +1,6 @@
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui::prelude::*;
 use gpui::{Context, Pixels, Point, Render, SharedString, Window};
 use serde::{Deserialize, Serialize};
@@ -134,6 +137,10 @@ pub struct DraggedPin {
     pub pin: Pin,
     from: Option<Spot>,
     position: Point<Pixels>,
+    /// Whether the row's own list lets go of it on a drop here. Every copy of one drag shares it.
+    discard: Rc<Cell<bool>>,
+    /// Whether the pointer is over a place that takes the pin. Every copy of one drag shares it.
+    taken: Rc<Cell<bool>>,
 }
 
 impl DraggedPin {
@@ -142,11 +149,30 @@ impl DraggedPin {
             pin,
             from,
             position: Point::default(),
+            discard: Rc::default(),
+            taken: Rc::default(),
         }
     }
 
     pub fn spot(&self, list: &str) -> Option<Spot> {
         self.from.filter(|spot| spot.list == list)
+    }
+
+    /// Marks whether dropping here would discard the row, unless a place that takes the pin
+    /// lies under the pointer.
+    pub fn mark_discard(&self, discard: bool) {
+        self.discard.set(discard);
+    }
+
+    /// Marks whether the pointer is over a place that takes the pin, which keeps the row in its
+    /// list. Each listener writes only its own mark, so the order they run in does not matter.
+    pub fn mark_taken(&self, taken: bool) {
+        self.taken.set(taken);
+    }
+
+    /// Whether letting go now discards the row from its list.
+    pub fn discards(&self) -> bool {
+        self.discard.get() && !self.taken.get()
     }
 
     fn at(mut self, position: Point<Pixels>) -> Self {
@@ -157,15 +183,17 @@ impl DraggedPin {
 
 impl Render for DraggedPin {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        // Only a row that names where it came from can be moved, so only it shows the choice.
-        let badge = self
-            .pin
-            .origin
-            .as_ref()
-            .map(|_| match window.modifiers().shift {
-                true => "icons/arrow-right-left.svg",
-                false => "icons/copy.svg",
-            });
+        let badge = match self.discards() {
+            true => Some("icons/trash-2.svg"),
+            false => self
+                .pin
+                .origin
+                .as_ref()
+                .map(|_| match window.modifiers().shift {
+                    true => "icons/arrow-right-left.svg",
+                    false => "icons/copy.svg",
+                }),
+        };
 
         Ghost::new(self.position, self.pin.label())
             .art(self.pin.cover.clone())

@@ -6,6 +6,9 @@
 //! rather than on the heap, and the kernel can drop it under pressure where it could never drop
 //! a buffer. Memory is the fallback for a system where no such file can be made.
 //!
+//! A stream that never ends, such as a radio station, keeps only its latest bytes, in a spool
+//! that is a ring of a fixed size, so it can play for days in the room of a few minutes.
+//!
 //! Every provider that streams a file over HTTP uses this. What differs between them is where
 //! the bytes come from, which is [`Source`], and what happens to them, which is [`Body`].
 //! Subsonic and YouTube Music take them as they come, Deezer decrypts each Blowfish stripe as
@@ -90,6 +93,12 @@ pub trait Body: Send + 'static {
     fn ceiling(&self) -> usize {
         CEILING
     }
+
+    /// How many recent bytes to keep in a ring, or `None` to spool the whole track up to its
+    /// ceiling. A reader that falls behind the ring resumes at the oldest byte still held.
+    fn window(&self) -> Option<usize> {
+        None
+    }
 }
 
 /// A body that is already what it should be.
@@ -118,9 +127,13 @@ impl Source for reqwest::Response {
 /// an unlinked file in the cache directory, which goes away with the last handle to it, or in
 /// memory when no such file can be made or written or the body is [`Body::confidential`].
 pub struct Spool {
+    /// How many bytes have arrived, which is also where the next one goes.
     len: usize,
     /// The body length the server announced, which a body can size its own bookkeeping by.
     announced: Option<usize>,
+    /// For a stream that never ends, the size of the ring the store is: byte `at` lives at
+    /// `at % ring`, and only the last `ring` bytes are kept.
+    ring: Option<usize>,
     store: Store,
 }
 
@@ -131,35 +144,36 @@ enum Store {
 
 impl Spool {
     /// A spool on disk, or in memory sized for `total` when the disk will not have one. The
-    /// track may spool up to `ceiling` bytes.
-    fn new(total: Option<u64>, ceiling: usize) -> Self {
+    /// track may spool up to `ceiling` bytes, or keeps its last `ring` bytes when it has one.
+    fn new(total: Option<u64>, ceiling: usize, ring: Option<usize>) -> Self {
         match spool_file() {
             Ok(file) => Self {
                 len: 0,
                 announced: announced(total, ceiling),
+                ring,
                 store: Store::File(file),
             },
             Err(error) => {
                 log::warn!("playback: cannot spool to disk, buffering in memory: {error}");
-                Self::held(total, ceiling)
+                Self::held(total, ceiling, ring)
             }
         }
     }
 
     /// A spool in memory for a track under the default ceiling, for a test to fill by hand.
     pub fn in_memory(total: Option<u64>) -> Self {
-        Self::held(total, CEILING)
+        Self::held(total, CEILING, None)
     }
 
-    /// A spool in memory, with room reserved for `total` bytes when that is known and for the
-    /// preroll when it is not. A body of unknown length then starts out big enough to be mapped
-    /// on its own, rather than growing through a run of heap blocks that each leave a hole. The
-    /// reservation never passes the default ceiling, whatever `ceiling` the track may grow to.
-    fn held(total: Option<u64>, ceiling: usize) -> Self {
+    /// A spool in memory that reserves the known body length or enough for preroll. The initial
+    /// reservation respects the default ceiling and the ring size.
+    fn held(total: Option<u64>, ceiling: usize, ring: Option<usize>) -> Self {
         let room = total.map_or(PREROLL, |total| usize::try_from(total).unwrap_or(CEILING));
+        let room = ring.map_or(room, |ring| room.min(ring));
         Self {
             len: 0,
             announced: announced(total, ceiling),
+            ring,
             store: Store::Memory(Vec::with_capacity(room.min(CEILING))),
         }
     }
@@ -178,16 +192,26 @@ impl Spool {
         self.len == 0
     }
 
-    /// Fills `out` from position `at`. Asking for anything past what has arrived is an error.
+    /// The oldest byte still kept: zero, unless a stream that never ends has let go of what came
+    /// before.
+    pub fn start(&self) -> usize {
+        self.ring.map_or(0, |ring| self.len.saturating_sub(ring))
+    }
+
+    /// Fills `out` from position `at`. Asking for anything past what has arrived, or for what a
+    /// ring has let go of, is an error.
     pub fn read_at(&self, at: usize, out: &mut [u8]) -> io::Result<()> {
-        let end = self.check(at, out.len())?;
-        match &self.store {
-            Store::File(file) => read_exact_at(file, out, at as u64),
-            Store::Memory(held) => {
-                out.copy_from_slice(&held[at..end]);
-                Ok(())
+        self.check(at, out.len())?;
+        let mut done = 0;
+        for (place, len) in self.runs(at, out.len()) {
+            let out = &mut out[done..done + len];
+            match &self.store {
+                Store::File(file) => read_exact_at(file, out, place as u64)?,
+                Store::Memory(held) => out.copy_from_slice(&held[place..place + len]),
             }
+            done += len;
         }
+        Ok(())
     }
 
     /// A copy of `range`, which must lie within what has arrived.
@@ -200,55 +224,85 @@ impl Spool {
     /// The bytes of `range`, which must lie within what has arrived. A spool in memory lends
     /// them where they are, and only one on disk pays for a copy.
     pub fn view(&self, range: Range<usize>) -> io::Result<Cow<'_, [u8]>> {
-        match &self.store {
-            Store::Memory(held) => {
-                let end = self.check(range.start, range.end.saturating_sub(range.start))?;
-                Ok(Cow::Borrowed(&held[range.start..end]))
+        let len = range.end.saturating_sub(range.start);
+        match (&self.store, self.runs(range.start, len)) {
+            (Store::Memory(held), [(place, len), (_, 0)]) => {
+                self.check(range.start, len)?;
+                Ok(Cow::Borrowed(&held[place..place + len]))
             }
-            Store::File(_) => self.bytes(range).map(Cow::Owned),
+            _ => self.bytes(range).map(Cow::Owned),
         }
     }
 
     /// Overwrites the bytes at `at` with `bytes`, which must lie within what has arrived.
     pub fn write_at(&mut self, at: usize, bytes: &[u8]) -> io::Result<()> {
-        let end = self.check(at, bytes.len())?;
-        match &mut self.store {
-            Store::File(file) => write_all_at(file, bytes, at as u64),
-            Store::Memory(held) => {
-                held[at..end].copy_from_slice(bytes);
-                Ok(())
-            }
-        }
+        self.check(at, bytes.len())?;
+        self.put(at, bytes)
     }
 
-    /// Adds `bytes` to the end. A disk that stops taking them moves the spool into memory
-    /// rather than breaking the track.
+    /// Appends bytes, overwriting the oldest bytes in a full ring. If a file write fails, moves
+    /// the spool into memory and retries the write.
     pub fn append(&mut self, bytes: &[u8]) -> io::Result<()> {
-        if let Store::File(file) = &self.store {
-            match write_all_at(file, bytes, self.len as u64) {
-                Ok(()) => {
-                    self.len += bytes.len();
-                    return Ok(());
-                }
-                Err(error) => {
-                    log::warn!("playback: cannot spool to disk, buffering in memory: {error}");
-                    let mut held = vec![0; self.len];
-                    read_exact_at(file, &mut held, 0)?;
-                    self.store = Store::Memory(held);
+        let skip = self.ring.map_or(0, |ring| bytes.len().saturating_sub(ring));
+        let (at, bytes) = (self.len + skip, &bytes[skip..]);
+        if let Err(error) = self.put(at, bytes) {
+            let Store::File(file) = &self.store else {
+                return Err(error);
+            };
+            log::warn!("playback: cannot spool to disk, buffering in memory: {error}");
+            let kept = self.ring.map_or(self.len, |ring| self.len.min(ring));
+            let mut held = vec![0; kept];
+            read_exact_at(file, &mut held, 0)?;
+            self.store = Store::Memory(held);
+            self.put(at, bytes)?;
+        }
+        self.len = at + bytes.len();
+        Ok(())
+    }
+
+    /// Writes `bytes` where position `at` lives in the store. A store in memory grows as it is
+    /// appended to, a ring only until it has filled once.
+    fn put(&mut self, at: usize, bytes: &[u8]) -> io::Result<()> {
+        let mut done = 0;
+        for (place, len) in self.runs(at, bytes.len()) {
+            let bytes = &bytes[done..done + len];
+            match &mut self.store {
+                Store::File(file) => write_all_at(file, bytes, place as u64)?,
+                Store::Memory(held) if place == held.len() => held.extend_from_slice(bytes),
+                Store::Memory(held) => {
+                    if held.len() < place + len {
+                        held.resize(place + len, 0);
+                    }
+                    held[place..place + len].copy_from_slice(bytes);
                 }
             }
-        }
-        if let Store::Memory(held) = &mut self.store {
-            held.extend_from_slice(bytes);
-            self.len = held.len();
+            done += len;
         }
         Ok(())
     }
 
-    /// The end of `len` bytes from `at`, when all of them have arrived.
-    fn check(&self, at: usize, len: usize) -> io::Result<usize> {
+    /// Where `len` bytes from position `at` lie in the store: one run, or two where a ring wraps
+    /// round, each as where it starts and how long it is. The second is empty when there is one.
+    fn runs(&self, at: usize, len: usize) -> [(usize, usize); 2] {
+        let Some(ring) = self.ring else {
+            return [(at, len), (0, 0)];
+        };
+        let place = at % ring;
+        let first = len.min(ring - place);
+        [(place, first), (0, len - first)]
+    }
+
+    /// Checks that all of the `len` bytes from `at` have arrived and are still kept.
+    fn check(&self, at: usize, len: usize) -> io::Result<()> {
+        if at < self.start() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "a read reaches back past what the stream keeps",
+            ));
+        }
         at.checked_add(len)
             .filter(|end| *end <= self.len)
+            .map(drop)
             .ok_or_else(|| {
                 io::Error::new(
                     io::ErrorKind::UnexpectedEof,
@@ -339,9 +393,10 @@ impl<B: Body> Stream<B> {
     /// be copied out of another spool that already holds the track as a reader sees it. `total`
     /// counts the head too.
     pub fn seeded(head: &[u8], source: impl Source, total: Option<u64>, body: B) -> Self {
+        let (ceiling, ring) = (body.ceiling(), body.window());
         let mut spool = match body.confidential() {
-            true => Spool::held(total, body.ceiling()),
-            false => Spool::new(total, body.ceiling()),
+            true => Spool::held(total, ceiling, ring),
+            false => Spool::new(total, ceiling, ring),
         };
         let failed = match head.is_empty() {
             true => None,
@@ -574,10 +629,11 @@ async fn pump<S: Source, B: Body>(
             };
             let Buffered { spool, body, .. } = &mut *state;
             let ceiling = body.ceiling();
-            if spool
-                .len()
-                .checked_add(chunk.len())
-                .is_none_or(|end| end > ceiling)
+            if body.window().is_none()
+                && spool
+                    .len()
+                    .checked_add(chunk.len())
+                    .is_none_or(|end| end > ceiling)
             {
                 drop(state);
                 shared.finish(Some(format!("the track is longer than {ceiling} bytes")));
@@ -664,6 +720,10 @@ impl<B: Body> Read for Reader<B> {
                 total,
                 ..
             } = &mut *state;
+            // a ring has let go of where this cursor was, so it goes on from the oldest byte kept
+            if self.place(self.at) < spool.start() as u64 {
+                self.at = self.presented(spool.start());
+            }
             let limit = self.presented(body.limit(spool, *complete));
             if self.at < limit {
                 // A read never crosses a splice: the bytes on either side of it are nowhere

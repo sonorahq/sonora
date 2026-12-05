@@ -87,6 +87,37 @@ artist-favorite-songs-count = { $count ->
    *[other] { $count } cançons als preferits
 }
 artist-releases = Publicacions
+release-countdown-heading = Compte enrere per al llançament
+release-countdown-left =
+    Es publica d'aquí a { $days ->
+        [one] { $days } dia
+       *[other] { $days } dies
+    }, { $hours ->
+        [one] { $hours } hora
+       *[other] { $hours } hores
+    }, { $minutes ->
+        [one] { $minutes } minut
+       *[other] { $minutes } minuts
+    } i { $seconds ->
+        [one] { $seconds } segon
+       *[other] { $seconds } segons
+    }
+release-countdown-days = { $count ->
+        [one] Dia
+       *[other] Dies
+    }
+release-countdown-hours = { $count ->
+        [one] Hora
+       *[other] Hores
+    }
+release-countdown-minutes = { $count ->
+        [one] Minut
+       *[other] Minuts
+    }
+release-countdown-seconds = { $count ->
+        [one] Segon
+       *[other] Segons
+    }
 artist-filter-all = Tot
 artist-filter-singles = Senzills
 artist-filter-eps = EP

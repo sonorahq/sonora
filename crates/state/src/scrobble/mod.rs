@@ -88,15 +88,29 @@ pub struct ScrobbleRow {
     /// Whether the service refused the stored key on its last answer. Submissions go on, so the
     /// row recovers by itself once the key is accepted again.
     refused: bool,
-    /// The queue that tells this service what plays. See [`tell`].
-    now: mpsc::UnboundedSender<Told>,
     /// Whether the service was last told that something plays, so a pause, an end or a quit
     /// has a status to take back.
     shown: bool,
-    /// Keeps this service's listens and sends them.
-    submit: backlog::Sender,
+    /// The tasks that serve the service, started the first time it has an account.
+    lines: Option<Lines>,
     /// The account the sender was last handed, `None` while it holds the listens back.
     handed: Option<Account>,
+}
+
+/// The two queues a linked service is served through, each with a task behind it. Dropping them
+/// lets both tasks finish what was queued and end.
+struct Lines {
+    /// The queue that tells this service what plays. See [`tell`].
+    now: mpsc::UnboundedSender<Told>,
+    /// Keeps this service's listens and sends them.
+    submit: backlog::Sender,
+}
+
+/// What a row needs to start its tasks once its service is linked.
+struct Wiring {
+    io: Io,
+    backlog: Backlog,
+    verdicts: mpsc::UnboundedSender<Verdict>,
 }
 
 impl ScrobbleRow {
@@ -139,10 +153,32 @@ impl ScrobbleRow {
         self.account.linked() && self.enabled
     }
 
+    /// Starts the tasks that serve this service once it has an account, so a service that was
+    /// never linked costs no task at all. They outlive an unlink, so a quick relink queues behind
+    /// what the unlink still sends rather than racing it.
+    fn start(&mut self, wiring: &Wiring) {
+        if self.lines.is_some() || !self.account.linked() {
+            return;
+        }
+        let service = &self.service;
+        self.lines = Some(Lines {
+            now: tell(&wiring.io, service.clone(), wiring.verdicts.clone()),
+            submit: backlog::Sender::new(
+                &wiring.io,
+                service.clone(),
+                wiring.backlog.clone(),
+                wiring.verdicts.clone(),
+            ),
+        });
+    }
+
     /// Queues what the service should show as playing.
     fn tell(&mut self, now: Now) {
+        let Some(lines) = &self.lines else {
+            return;
+        };
         self.shown = matches!(now, Now::Playing(..));
-        self.now.send((self.account.clone(), now)).ok();
+        lines.now.send((self.account.clone(), now)).ok();
     }
 
     /// Takes back a status this service still shows.
@@ -164,7 +200,9 @@ impl ScrobbleRow {
             Some(account) => Submit::Account(account),
             None => Submit::Hold,
         };
-        self.submit.ask(submit);
+        if let Some(lines) = &self.lines {
+            lines.submit.ask(submit);
+        }
     }
 }
 
@@ -199,11 +237,14 @@ pub struct Scrobbling {
     /// When the provider last heard a report, so the next [`BEAT`] counts from a start, a pause
     /// or a seek.
     told: Instant,
-    /// The queue that sends state reports one at a time. A segue puts a stop and the next start
-    /// back to back, and the start has to land last or the server forgets the new track.
-    reports: mpsc::UnboundedSender<Reported>,
-    /// Applies what the services' answers say about the stored key. The row tasks hold the
-    /// senders, so it runs as long as they do.
+    /// The queue that sends state reports one at a time, started by the first report. A segue
+    /// puts a stop and the next start back to back, and the start has to land last or the server
+    /// forgets the new track.
+    reports: Option<mpsc::UnboundedSender<Reported>>,
+    /// What a row starts its tasks with once its service is linked.
+    wiring: Wiring,
+    /// Applies what the services' answers say about the stored key. `wiring` holds a sender, so
+    /// it runs as long as this entity does.
     _hearing: Task<()>,
     link: Option<Task<()>>,
     waiting: Option<AbortHandle>,
@@ -246,17 +287,10 @@ impl Scrobbling {
             }
         });
 
-        let backlog = Backlog::new(database);
         let rows = scrobble::services()
             .into_iter()
             .map(|service| ScrobbleRow {
-                now: tell(&io, service.clone(), verdicts.clone()),
-                submit: backlog::Sender::new(
-                    &io,
-                    service.clone(),
-                    backlog.clone(),
-                    verdicts.clone(),
-                ),
+                lines: None,
                 handed: None,
                 service,
                 account: Account::default(),
@@ -287,12 +321,17 @@ impl Scrobbling {
             context: None,
             shuffle: false,
             told: Instant::now(),
-            reports: send_reports(&io),
+            reports: None,
+            wiring: Wiring {
+                io,
+                backlog: Backlog::new(database),
+                verdicts,
+            },
             _hearing: hearing,
             link: None,
             waiting: None,
         };
-        scrobbling.load(cx);
+        scrobbling.load();
         scrobbling.rebuild(cx);
         scrobbling
     }
@@ -352,6 +391,7 @@ impl Scrobbling {
                         let id = this.rows[index].id();
                         this.rows[index].hide();
                         this.rows[index].account = account;
+                        this.rows[index].start(&this.wiring);
                         this.rows[index].state = ScrobbleState::Off;
                         this.rows[index].refused = false;
                         this.settings
@@ -380,7 +420,9 @@ impl Scrobbling {
         scrobble::forget(service);
         if let Some(row) = self.rows.iter_mut().find(|row| row.id() == service) {
             row.hide();
-            row.submit.ask(Submit::Forget);
+            if let Some(lines) = &row.lines {
+                lines.submit.ask(Submit::Forget);
+            }
             row.handed = None;
             row.account = Account::default();
             row.refused = false;
@@ -412,30 +454,11 @@ impl Scrobbling {
         }
     }
 
-    /// Reads every service's account from the accounts folder, first moving the ones an older
-    /// Sonora left in `settings.json` there. An account that cannot move stays in settings for
-    /// the next launch to try again, and its service reads as unlinked until then.
-    // TODO(0.52.0): drop the move out of settings.json and only read the accounts.
-    fn load(&mut self, cx: &mut Context<Self>) {
-        let legacy = self.settings.read(cx).legacy_scrobbling().clone();
-        let mut moved = Vec::new();
-        for (service, old) in legacy {
-            match scrobble::store(&service, &old.account) {
-                Ok(()) => {
-                    log::info!("scrobble: moved the {service} account out of settings.json");
-                    moved.push((service, old.enabled));
-                }
-                Err(error) => log::warn!(
-                    "scrobble: cannot move the {service} account out of settings.json: {error:#}"
-                ),
-            }
-        }
-        self.settings.update(cx, |settings, cx| {
-            settings.forget_legacy_scrobbling(&moved, cx)
-        });
-
+    /// Reads every service's account from the accounts folder.
+    fn load(&mut self) {
         for row in &mut self.rows {
             row.account = scrobble::load(row.id());
+            row.start(&self.wiring);
         }
     }
 
@@ -702,7 +725,9 @@ impl Scrobbling {
                 continue;
             }
             row.sent = true;
-            row.submit.play(row.account.clone(), play.clone());
+            if let Some(lines) = &row.lines {
+                lines.submit.play(row.account.clone(), play.clone());
+            }
         }
     }
 
@@ -725,7 +750,10 @@ impl Scrobbling {
         let Some((client, id)) = self.provider(cx) else {
             return;
         };
-        self.reports.send((client, id, report, self.position)).ok();
+        self.reports
+            .get_or_insert_with(|| send_reports(&self.io))
+            .send((client, id, report, self.position))
+            .ok();
     }
 
     /// The client that serves the current track, and the track's id on it. Local files go to

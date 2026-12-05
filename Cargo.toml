@@ -4,7 +4,7 @@ members = ["crates/*"]
 exclude = ["vendor"]
 
 [workspace.package]
-version = "0.51.1"
+version = "0.52.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/sonorahq/sonora"
@@ -247,6 +247,7 @@ opensubsonic = { version = "0.7", default-features = false, features = ["rustls-
 tokio = { version = "1.54", features = [
     "rt-multi-thread",
     "net",
+    "fs",
     "io-util",
     "macros",
     "process",

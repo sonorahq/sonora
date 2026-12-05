@@ -13,6 +13,7 @@ use gpui::{
     canvas, div, ease_in_out, px, relative, size, svg, uniform_list,
 };
 use i18n::t;
+use music::features::Radio;
 use music::{Contributor, RadioSeed, Shape, Track, Voice};
 use router::{Destination, LibraryTab, Link as _};
 use state::{
@@ -116,6 +117,9 @@ const KARAOKE_HZ: u32 = 45;
 const KARAOKE_FRAME: std::time::Duration =
     std::time::Duration::from_nanos(1_000_000_000 / KARAOKE_HZ as u64);
 const LANDING: f32 = 0.2;
+/// How many frames in a row the panel asks for to measure a list its last frame left without
+/// bounds, so one laid out with no room never draws every frame waiting for some.
+const REMEASURE: u8 = 4;
 /// How far a sung letter of a karaoke verse stands above its line, relative to the verse size.
 const LETTER_RISE: f32 = 0.07;
 /// The shortest time, in seconds, a word takes to rise. A word starts its rise the moment the
@@ -354,6 +358,8 @@ pub(crate) struct Aside {
     context_menu: Option<ContextMenuState>,
     track_menu: ItemMenu,
     drop_gap: Option<usize>,
+    /// The queue row being dragged, kept so a release outside the panel can remove it.
+    dragged_queue: Option<(Spot, DraggedPin)>,
     scroll: UniformListScrollHandle,
     scrollbar: Entity<Scrollbar>,
     past_len: usize,
@@ -407,11 +413,26 @@ pub(crate) struct Aside {
     /// Set once the sheet has been laid out, and taken by the next render, so rows are only stood
     /// in for while the bounds the scroll handle holds are the last frame's.
     laid: Rc<Cell<bool>>,
+    /// What the render could not measure, which the layout of its frame asks another frame for.
+    remeasure: Rc<Remeasure>,
+    /// Whether the panel is drawn anywhere. A hidden one leaves the position, playback and the
+    /// lyrics alone, and draws once as it shows again to catch up with them.
+    shown: bool,
     sheet_layout: Option<SheetLayout>,
     /// Which rows this frame drew with nothing about them in motion, by row.
     settled: Vec<bool>,
     /// The same for the frame before, which the scroll handle's bounds describe.
     was_settled: Vec<bool>,
+}
+
+/// What a render of the panel found it could not measure yet, which the layout of the same frame
+/// answers by asking for one more, a few times in a row at most.
+#[derive(Default)]
+struct Remeasure {
+    /// Set by a render that found a list without bounds, and taken by the layout after it.
+    wanted: Cell<bool>,
+    /// How many frames in a row were asked for, cleared by a render that measured everything.
+    asked: Cell<u8>,
 }
 
 impl Aside {
@@ -431,20 +452,21 @@ impl Aside {
                 this.track_menu.reset(cx);
                 this.context_menu = None;
             }
-            cx.notify();
+            this.redraw(cx);
         })
         .detach();
-        cx.observe(&playback, |_, _, cx| cx.notify()).detach();
+        cx.observe(&playback, |this, _, cx| this.redraw(cx))
+            .detach();
         // only the lyrics follow the position as it moves
         let ticks = playback.read(cx).ticks().clone();
         cx.observe(&ticks, |this, _, cx| {
             if this.tab == SideTab::Lyrics {
-                cx.notify();
+                this.redraw(cx);
             }
         })
         .detach();
         let chrome = Chrome::entity(cx);
-        cx.observe(&chrome, |_, _, cx| cx.notify()).detach();
+        cx.observe(&chrome, |this, _, cx| this.redraw(cx)).detach();
 
         let me = cx.entity_id();
         let scroll = UniformListScrollHandle::new();
@@ -454,14 +476,15 @@ impl Aside {
         let library = Sonora::global(cx).library.clone();
         cx.observe(&library, |this, _, cx| {
             if this.context_menu.is_some() {
-                cx.notify();
+                this.redraw(cx);
             }
         })
         .detach();
         let lyrics = Sonora::global(cx).lyrics.clone();
-        cx.observe(&lyrics, |_, _, cx| cx.notify()).detach();
+        cx.observe(&lyrics, |this, _, cx| this.redraw(cx)).detach();
         let settings = Sonora::global(cx).settings.clone();
-        cx.observe(&settings, |_, _, cx| cx.notify()).detach();
+        cx.observe(&settings, |this, _, cx| this.redraw(cx))
+            .detach();
         let verse_bar = cx.new(|_| {
             Scrollbar::new(ScrollHandle::new())
                 .spring(Springs::LYRICS_SCROLL)
@@ -489,6 +512,7 @@ impl Aside {
             context_menu: None,
             track_menu: ItemMenu::new(playlist_scrollbar, cx),
             drop_gap: None,
+            dragged_queue: None,
             scroll,
             scrollbar,
             past_len: 0,
@@ -532,6 +556,8 @@ impl Aside {
             resolving: false,
             credit: None,
             laid: Rc::new(Cell::new(false)),
+            remeasure: Rc::default(),
+            shown: true,
             sheet_layout: None,
             settled: Vec::new(),
             was_settled: Vec::new(),
@@ -540,6 +566,26 @@ impl Aside {
 
     pub(crate) fn strip(&mut self) {
         self.titled = false;
+    }
+
+    /// Says whether the panel is drawn anywhere. A hidden one stops redrawing as the position,
+    /// playback and the lyrics move, and draws as it shows again to catch up with them.
+    pub(crate) fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
+        if self.shown == shown {
+            return;
+        }
+        self.shown = shown;
+        if shown {
+            self.remeasure.asked.set(0);
+            cx.notify();
+        }
+    }
+
+    /// Draws the panel again for something it shows, but only while it is drawn anywhere.
+    fn redraw(&mut self, cx: &mut Context<Self>) {
+        if self.shown {
+            cx.notify();
+        }
     }
 
     /// Ends the panel's scrollbars `clearance` above its bottom, so they stop short of a control
@@ -897,6 +943,29 @@ impl Aside {
         cx.notify();
     }
 
+    /// Removes the dragged row only if it was released past the panel, away from any place that
+    /// takes it, and still names the same occurrence in Sonora's queue.
+    fn remove_dragged(&mut self, cx: &mut Context<Self>) {
+        let Some((spot, dragged)) = self.dragged_queue.take() else {
+            return;
+        };
+        if !cx.has_active_drag() || !dragged.discards() {
+            return;
+        }
+        let queue = self.queue.read(cx);
+        if queue.revision() != spot.revision {
+            return;
+        }
+        let Some(uid) = queue
+            .uid(QueuePosition::Upcoming(spot.index))
+            .map(str::to_owned)
+        else {
+            return;
+        };
+        self.playback
+            .update(cx, |playback, cx| playback.remove_queued(&uid, cx));
+    }
+
     fn dismiss_menu(&mut self, cx: &mut Context<Self>) {
         self.track_menu.reset(cx);
         self.context_menu = None;
@@ -1138,7 +1207,11 @@ impl Aside {
                         // Only where a station exists to keep the queue going, and never under
                         // an internet radio station, which has no end for it to follow.
                         .when(
-                            Sonora::global(cx).session.read(cx).capabilities().radio
+                            Sonora::global(cx)
+                                .session
+                                .read(cx)
+                                .features_of(Shelf::Streaming)
+                                .has::<dyn Radio>()
                                 && !self.playback.read(cx).listen_mode().live(),
                             |this| {
                                 this.child(
@@ -1496,7 +1569,7 @@ impl Aside {
                 let full = scroll.bounds().size.height;
                 let view = self.shown(scroll.bounds(), window, cx);
                 if hazing && scroll.bounds_for_item(0).is_none() {
-                    window.request_animation_frame();
+                    self.remeasure.wanted.set(true);
                 }
                 let mut rendered = Vec::with_capacity(lyric_row_count(lines) + 1);
 
@@ -2077,6 +2150,25 @@ impl Aside {
         }
     }
 
+    /// An empty element over the whole panel that, once its frame is laid out with room for the
+    /// panel, asks for one more frame to measure what the render could not. It asks at most
+    /// `REMEASURE` frames in a row, and none for a panel laid out with no room at all.
+    fn remeasurer(&self) -> impl IntoElement {
+        let remeasure = self.remeasure.clone();
+        canvas(
+            move |bounds, window, _| {
+                let asked = remeasure.asked.get();
+                if remeasure.wanted.take() && !bounds.is_empty() && asked < REMEASURE {
+                    remeasure.asked.set(asked + 1);
+                    window.request_animation_frame();
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full()
+    }
+
     /// An empty element that marks the sheet as laid out once the frame it renders in has been.
     fn witness(&self) -> impl IntoElement {
         let laid = self.laid.clone();
@@ -2089,7 +2181,7 @@ impl Aside {
         let scroll = self.verse_bar.read(cx).scroll().clone();
         let view = self.shown(scroll.bounds(), window, cx).size.height;
         if view <= px(0.) {
-            window.request_animation_frame();
+            self.remeasure.wanted.set(true);
             return (px(REST), px(REST));
         }
         let tail = count
@@ -2290,7 +2382,7 @@ impl Aside {
 
         let handle = self.scroll.0.borrow().base_handle.clone();
         if handle.bounds().size.height <= px(0.) {
-            window.request_animation_frame();
+            self.remeasure.wanted.set(true);
             return;
         }
 
@@ -2487,6 +2579,7 @@ impl Aside {
 
 impl Render for Aside {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.remeasure.wanted.set(false);
         self.scrollbar.read(cx).sync();
         let listing = self.playback.read(cx).shown_queue(cx);
         let sections = listing.sections.clone();
@@ -2494,6 +2587,7 @@ impl Render for Aside {
         let empty = sections.is_empty();
         if !cx.has_active_drag() {
             self.drop_gap = None;
+            self.dragged_queue = None;
         }
 
         if self.past_len != sections.past {
@@ -2514,7 +2608,7 @@ impl Render for Aside {
             self.pin(&sections, window, cx);
         }
 
-        div()
+        let aside = div()
             .id("aside")
             .role(Role::Complementary)
             .aria_label(match self.tab {
@@ -2527,11 +2621,29 @@ impl Render for Aside {
             .size_full()
             .min_h_0()
             .min_w_0()
-            .on_drag_move(cx.listener(|this, _: &DragMoveEvent<DraggedPin>, _, cx| {
-                if this.drop_gap.take().is_some() {
-                    cx.notify();
-                }
-            }))
+            .on_drag_move(
+                cx.listener(move |this, event: &DragMoveEvent<DraggedPin>, _, cx| {
+                    if this.drop_gap.take().is_some() {
+                        cx.notify();
+                    }
+                    let dragged = event.drag(cx);
+                    let spot = dragged.spot(QUEUE).filter(|spot| {
+                        !remote
+                            && this.tab == SideTab::Queue
+                            && this.queue.read(cx).revision() == spot.revision
+                    });
+                    this.dragged_queue = spot.map(|spot| (spot, dragged.clone()));
+                    dragged.mark_discard(
+                        spot.is_some() && !event.bounds.contains(&event.event.position),
+                    );
+                }),
+            )
+            .when(self.tab == SideTab::Queue && !remote, |this| {
+                this.on_mouse_up_out(
+                    gpui::MouseButton::Left,
+                    cx.listener(|this, _, _, cx| this.remove_dragged(cx)),
+                )
+            })
             .on_drag_move(
                 cx.listener(|this, _: &DragMoveEvent<ExternalPaths>, _, cx| {
                     if this.drop_gap.take().is_some() {
@@ -2614,7 +2726,11 @@ impl Render for Aside {
                             .children(self.recall(&sections, window, cx))
                     }),
             )
-            .children(self.menu(cx))
+            .children(self.menu(cx));
+        if !self.remeasure.wanted.get() {
+            self.remeasure.asked.set(0);
+        }
+        aside.child(self.remeasurer())
     }
 }
 

@@ -74,8 +74,8 @@ login-offline-use = 오프라인으로 계속하기
 # artist page
 artist-eyebrow = 아티스트
 artist-monthly-listeners = { $count ->
-    [one] 월별 리스너 { $value }명
-   *[other] 월별 리스너 { $value }명
+    [one] 월간 리스너 { $value }명
+   *[other] 월간 리스너 { $value }명
 }
 artist-followers = { $count ->
     [one] 팔로워 { $value }명
@@ -89,6 +89,24 @@ artist-favorite-songs-count = { $count ->
    *[other] 즐겨찾기에 있는 { $count }곡
 }
 artist-releases = 발매작
+release-countdown-heading = 발매 카운트다운
+release-countdown-left = 발매까지 { $days }일 { $hours }시간 { $minutes }분 { $seconds }초 남음
+release-countdown-days = { $count ->
+        [one] 일
+       *[other] 일
+    }
+release-countdown-hours = { $count ->
+        [one] 시간
+       *[other] 시간
+    }
+release-countdown-minutes = { $count ->
+        [one] 분
+       *[other] 분
+    }
+release-countdown-seconds = { $count ->
+        [one] 초
+       *[other] 초
+    }
 artist-filter-all = 전체
 artist-filter-singles = 싱글
 artist-filter-eps = EP

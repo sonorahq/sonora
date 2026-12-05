@@ -17,9 +17,12 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
+use music::features::{
+    CollectionRadio, Downloads, Keeps, PlaylistCovers, PlaylistVisibility, Qualities, Radio,
+};
 use music::{
-    Capabilities, InputSource, MusicApi as _, MusicProvider, PlaybackFactory, PromptSink,
-    ProviderSession, RadioSeed, Shape, SignIn, SignInFailure, SignInProblem,
+    Features, InputSource, MusicApi as _, MusicProvider, PlaybackFactory, PromptSink,
+    ProviderSession, Shape, SignIn, SignInFailure, SignInProblem,
 };
 
 use crate::auth::{Credentials, Lane};
@@ -32,6 +35,12 @@ pub struct TidalProvider;
 impl TidalProvider {
     pub fn new() -> Self {
         Self
+    }
+
+    /// A smaller copy of a Tidal cover that still covers `edge` physical pixels, for the
+    /// artwork cache. `None` for a url Tidal's image server did not hand out.
+    pub fn thumbnail_at(cover: &str, edge: u32) -> Option<String> {
+        wire::thumbnail_at(cover, edge)
     }
 
     /// Opens the stored sign-in. When Tidal refuses it, the stored sign-in is forgotten and the
@@ -178,19 +187,21 @@ async fn open(http: &reqwest::Client, credentials: Credentials) -> Result<TidalC
 
 async fn session(client: TidalClient) -> Result<ProviderSession> {
     let profile = client.profile().await?;
+    let api = Arc::new(client.clone());
     Ok(ProviderSession {
         profile,
-        api: Arc::new(client.clone()),
         playback: playback::factory(client),
         shape: Shape::Saved,
         authenticated: true,
-        capabilities: Capabilities {
-            collection_radio: &[RadioSeed::Artist],
-            playcounts: false,
-            playlist_covers: true,
-            qualities: client::QUALITIES,
-            ..Capabilities::ALL
-        },
+        features: Features::default()
+            .with::<dyn Radio>(api.clone())
+            .with::<dyn CollectionRadio>(api.clone())
+            .with::<dyn PlaylistCovers>(api.clone())
+            .with::<dyn PlaylistVisibility>(api.clone())
+            .fact(Keeps)
+            .fact(Downloads)
+            .fact(Qualities(client::QUALITIES)),
+        api,
     })
 }
 

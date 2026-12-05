@@ -19,6 +19,7 @@ use anyhow::{Context as _, Result, anyhow, bail};
 use async_trait::async_trait;
 use engine::Loudness;
 use futures::stream::{self, StreamExt as _, TryStreamExt as _};
+use music::features::{EditableLibrary, NewReleases, Pins, PlaylistVisibility, Radio};
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Found, Genre,
     GenreDetail, GenreItem, GenreSection, HomeFeed, MediaKind, MusicApi, Page, Pages, PinOutcome,
@@ -1293,7 +1294,7 @@ impl AppleClient {
                 &[
                     (
                         "views",
-                        "top-songs,full-albums,live-albums,compilation-albums,singles",
+                        "top-songs,full-albums,live-albums,compilation-albums,singles,latest-release",
                     ),
                     ("include[songs]", "artists,albums"),
                     ALBUM_ARTISTS,
@@ -1768,77 +1769,6 @@ impl MusicApi for AppleClient {
         .await
     }
 
-    /// The listener's pins in pin order, all of them pinned. The rest of the library is left
-    /// out, and `pin_uri` names anything else that can be pinned.
-    async fn pin_targets(&self) -> Result<Option<Vec<PinTarget>>> {
-        let limit = PAGE.to_string();
-        let mut query = PINS_QUERY.to_vec();
-        query.push(("limit", &limit));
-        let body = self.get(PINS, &query).await?;
-        let answered: wire::Answer = wire::answer(&body);
-        let mut pins = wire::pins(&answered, OWNER);
-        let count = answered.data.len();
-        let mut links = self.remembered().links.clone();
-        self.link_pins(&mut pins, &mut links).await;
-        *self.remembered() = Pinned {
-            ids: pins
-                .iter()
-                .map(|(id, target)| (target.uri.clone(), id.clone()))
-                .collect(),
-            count,
-            links,
-        };
-        Ok(Some(pins.into_iter().map(|(_, target)| target).collect()))
-    }
-
-    /// Pins or unpins through Apple's own pins, which only hold what is in the library. A pin
-    /// already listed reuses its library id, and a catalog id is resolved to one. Anything not
-    /// in the library comes back as `Outside`, and a pin past Apple's limit as `LimitReached`.
-    async fn set_pinned(&self, uri: &str, pinned: bool) -> Result<PinOutcome> {
-        let (_, rest) = uri
-            .split_once(':')
-            .context("cannot pin an item without a provider")?;
-        let (kind, id) = rest
-            .split_once(':')
-            .context("cannot pin an item without a kind")?;
-        let kind = match kind {
-            "playlist" => "playlists",
-            "album" => "albums",
-            "artist" => "artists",
-            _ => bail!("that kind of item cannot be pinned"),
-        };
-        if pinned && self.remembered().count >= PIN_LIMIT {
-            return Ok(PinOutcome::LimitReached);
-        }
-        let listed = self.remembered().ids.get(uri).cloned();
-        let item = match (listed, Self::is_mine(id), kind) {
-            (Some(item), _, _) => Some(item),
-            (None, true, _) => Some(id.to_owned()),
-            (None, false, "artists") => self.library_artist(id).await?,
-            (None, false, _) => self.mine(kind, id).await?,
-        };
-        let Some(item) = item else {
-            return Ok(PinOutcome::Outside);
-        };
-        let path = format!("{PINS}/{item}");
-        if !pinned {
-            return self.delete(&path, &[]).await.map(|_| PinOutcome::Updated);
-        }
-        match self.post(&path, &[], None).await {
-            Ok(_) => Ok(PinOutcome::Updated),
-            // A pin made elsewhere since the last look can fill the list, so a refusal is
-            // measured against a fresh one.
-            Err(error) => match self.pin_targets().await {
-                Ok(_) if self.remembered().count >= PIN_LIMIT => Ok(PinOutcome::LimitReached),
-                _ => Err(error),
-            },
-        }
-    }
-
-    fn pin_uri(&self, kind: PinTargetKind, id: &str) -> Option<String> {
-        wire::pin_uri(kind, id)
-    }
-
     async fn set_track_saved(&self, track_id: &str, saved: bool) -> Result<()> {
         self.favorite("songs", track_id, saved).await
     }
@@ -1849,46 +1779,6 @@ impl MusicApi for AppleClient {
 
     async fn set_artist_saved(&self, artist_id: &str, saved: bool) -> Result<()> {
         self.favorite("artists", artist_id, saved).await
-    }
-
-    /// Adding works on a catalog id, so a library copy, such as the one an album page opened
-    /// from a pin holds, is first looked up for the catalog id behind it. Apple then brings the
-    /// same library copy back. Removing needs the library id, which only the catalog resource
-    /// can point at, so it is one request to find and one to remove.
-    async fn set_in_library(&self, kind: MediaKind, id: &str, present: bool) -> Result<()> {
-        let kind = match kind {
-            MediaKind::Track => "songs",
-            MediaKind::Album => "albums",
-            MediaKind::Artist => {
-                bail!("apple music derives the library artists from the music added")
-            }
-            MediaKind::Playlist => bail!("a playlist joins the library through its own call"),
-        };
-        match present {
-            true if Self::is_mine(id) => {
-                let Some(catalog) = self.catalog_copy(kind, id).await? else {
-                    bail!("apple music has no catalog copy of {id} to add back");
-                };
-                self.add(kind, &catalog).await
-            }
-            true => self.add(kind, id).await,
-            false => {
-                let mine = match Self::is_mine(id) {
-                    true => Some(id.to_owned()),
-                    false => self.mine(kind, id).await?,
-                };
-                match mine {
-                    Some(mine) => {
-                        self.delete(
-                            &format!("/me/library/{kind}/{}", escape::component(&mine)),
-                            &[],
-                        )
-                        .await
-                    }
-                    None => Ok(()),
-                }
-            }
-        }
     }
 
     async fn album(&self, album_id: &str) -> Result<AlbumDetail> {
@@ -1933,7 +1823,18 @@ impl MusicApi for AppleClient {
         };
         let album = album.context("cannot read the apple album")?;
         album.date_tracks(&mut tracks);
-        Ok(AlbumDetail { album, tracks })
+        // A pre-added album sits in the library, and only its catalog copy says it is not out yet.
+        let release_at = wire::release_at(match Self::is_mine(album_id) {
+            true => wire::catalog_album(found).unwrap_or(found),
+            false => found,
+        });
+        let mut detail = AlbumDetail {
+            album,
+            tracks,
+            release_at,
+        };
+        detail.hold_unreleased();
+        Ok(detail)
     }
 
     async fn album_tracks(&self, album_id: &str) -> Result<Vec<Track>> {
@@ -1957,22 +1858,6 @@ impl MusicApi for AppleClient {
 
     async fn artist_catalogue(&self, artist_id: &str, _known: &[Track]) -> Result<ArtistCatalogue> {
         recommend::artist_catalogue(self, artist_id).await
-    }
-
-    async fn releases_since(
-        &self,
-        artist_ids: &[String],
-        since: jiff::civil::Date,
-        appearances: bool,
-    ) -> Result<Vec<Result<(ArtistCatalogue, bool)>>> {
-        let reads: Vec<_> = artist_ids
-            .iter()
-            .map(|id| recommend::artist_releases(self, id, since, appearances))
-            .collect();
-        Ok(stream::iter(reads)
-            .buffered(RELEASES_AT_ONCE)
-            .collect()
-            .await)
     }
 
     async fn artist_tracks(&self, artist_id: &str) -> Result<Vec<Track>> {
@@ -2174,14 +2059,6 @@ impl MusicApi for AppleClient {
         self.delete(
             &format!("/me/library/playlists/{}", escape::component(playlist_id)),
             &[],
-        )
-        .await
-    }
-
-    async fn set_playlist_public(&self, playlist_id: &str, public: bool) -> Result<()> {
-        self.patch(
-            &format!("/me/library/playlists/{}", escape::component(playlist_id)),
-            serde_json::json!({ "attributes": { "isPublic": public } }),
         )
         .await
     }
@@ -2440,7 +2317,29 @@ impl MusicApi for AppleClient {
             .flat_map(wire::Relation::rows)
             .find_map(|row| wire::album(row)?.cover))
     }
+}
 
+#[async_trait]
+impl NewReleases for AppleClient {
+    async fn releases_since(
+        &self,
+        artist_ids: &[String],
+        since: jiff::civil::Date,
+        appearances: bool,
+    ) -> Result<Vec<Result<(ArtistCatalogue, bool)>>> {
+        let reads: Vec<_> = artist_ids
+            .iter()
+            .map(|id| recommend::artist_releases(self, id, since, appearances))
+            .collect();
+        Ok(stream::iter(reads)
+            .buffered(RELEASES_AT_ONCE)
+            .collect()
+            .await)
+    }
+}
+
+#[async_trait]
+impl Radio for AppleClient {
     /// The station a track seeds, as a queue's worth of tracks.
     ///
     /// Asked again for the same track, this carries on through the station it already built
@@ -2483,6 +2382,134 @@ impl MusicApi for AppleClient {
         });
         log::debug!("apple: station {station} gave {} tracks", tracks.len());
         Ok((tracks, None))
+    }
+}
+
+#[async_trait]
+impl Pins for AppleClient {
+    /// The listener's pins in pin order, all of them pinned. The rest of the library is left
+    /// out, and `pin_uri` names anything else that can be pinned.
+    async fn pin_targets(&self) -> Result<Vec<PinTarget>> {
+        let limit = PAGE.to_string();
+        let mut query = PINS_QUERY.to_vec();
+        query.push(("limit", &limit));
+        let body = self.get(PINS, &query).await?;
+        let answered: wire::Answer = wire::answer(&body);
+        let mut pins = wire::pins(&answered, OWNER);
+        let count = answered.data.len();
+        let mut links = self.remembered().links.clone();
+        self.link_pins(&mut pins, &mut links).await;
+        *self.remembered() = Pinned {
+            ids: pins
+                .iter()
+                .map(|(id, target)| (target.uri.clone(), id.clone()))
+                .collect(),
+            count,
+            links,
+        };
+        Ok(pins.into_iter().map(|(_, target)| target).collect())
+    }
+
+    /// Pins or unpins through Apple's own pins, which only hold what is in the library. A pin
+    /// already listed reuses its library id, and a catalog id is resolved to one. Anything not
+    /// in the library comes back as `Outside`, and a pin past Apple's limit as `LimitReached`.
+    async fn set_pinned(&self, uri: &str, pinned: bool) -> Result<PinOutcome> {
+        let (_, rest) = uri
+            .split_once(':')
+            .context("cannot pin an item without a provider")?;
+        let (kind, id) = rest
+            .split_once(':')
+            .context("cannot pin an item without a kind")?;
+        let kind = match kind {
+            "playlist" => "playlists",
+            "album" => "albums",
+            "artist" => "artists",
+            _ => bail!("that kind of item cannot be pinned"),
+        };
+        if pinned && self.remembered().count >= PIN_LIMIT {
+            return Ok(PinOutcome::LimitReached);
+        }
+        let listed = self.remembered().ids.get(uri).cloned();
+        let item = match (listed, Self::is_mine(id), kind) {
+            (Some(item), _, _) => Some(item),
+            (None, true, _) => Some(id.to_owned()),
+            (None, false, "artists") => self.library_artist(id).await?,
+            (None, false, _) => self.mine(kind, id).await?,
+        };
+        let Some(item) = item else {
+            return Ok(PinOutcome::Outside);
+        };
+        let path = format!("{PINS}/{item}");
+        if !pinned {
+            return self.delete(&path, &[]).await.map(|_| PinOutcome::Updated);
+        }
+        match self.post(&path, &[], None).await {
+            Ok(_) => Ok(PinOutcome::Updated),
+            // A pin made elsewhere since the last look can fill the list, so a refusal is
+            // measured against a fresh one.
+            Err(error) => match self.pin_targets().await {
+                Ok(_) if self.remembered().count >= PIN_LIMIT => Ok(PinOutcome::LimitReached),
+                _ => Err(error),
+            },
+        }
+    }
+
+    fn pin_uri(&self, kind: PinTargetKind, id: &str) -> Option<String> {
+        wire::pin_uri(kind, id)
+    }
+}
+
+#[async_trait]
+impl EditableLibrary for AppleClient {
+    /// Adding works on a catalog id, so a library copy, such as the one an album page opened
+    /// from a pin holds, is first looked up for the catalog id behind it. Apple then brings the
+    /// same library copy back. Removing needs the library id, which only the catalog resource
+    /// can point at, so it is one request to find and one to remove.
+    async fn set_in_library(&self, kind: MediaKind, id: &str, present: bool) -> Result<()> {
+        let kind = match kind {
+            MediaKind::Track => "songs",
+            MediaKind::Album => "albums",
+            MediaKind::Artist => {
+                bail!("apple music derives the library artists from the music added")
+            }
+            MediaKind::Playlist => bail!("a playlist joins the library through its own call"),
+        };
+        match present {
+            true if Self::is_mine(id) => {
+                let Some(catalog) = self.catalog_copy(kind, id).await? else {
+                    bail!("apple music has no catalog copy of {id} to add back");
+                };
+                self.add(kind, &catalog).await
+            }
+            true => self.add(kind, id).await,
+            false => {
+                let mine = match Self::is_mine(id) {
+                    true => Some(id.to_owned()),
+                    false => self.mine(kind, id).await?,
+                };
+                match mine {
+                    Some(mine) => {
+                        self.delete(
+                            &format!("/me/library/{kind}/{}", escape::component(&mine)),
+                            &[],
+                        )
+                        .await
+                    }
+                    None => Ok(()),
+                }
+            }
+        }
+    }
+}
+
+#[async_trait]
+impl PlaylistVisibility for AppleClient {
+    async fn set_playlist_public(&self, playlist_id: &str, public: bool) -> Result<()> {
+        self.patch(
+            &format!("/me/library/playlists/{}", escape::component(playlist_id)),
+            serde_json::json!({ "attributes": { "isPublic": public } }),
+        )
+        .await
     }
 }
 

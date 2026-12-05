@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui::{App, EntityId, SpringConfig, SpringState, Task, Window};
+use gpui::{App, EntityId, SpringConfig, SpringState, Subscription, Task, Window};
 use music::{Listening, Spectrum};
 use ui::Levels;
 
@@ -27,6 +27,8 @@ const HEARTBEAT: Duration = Duration::from_millis(500);
 /// How close a drawn level has to come to its target to be put on it, so a paused track comes
 /// to rest instead of easing towards zero forever.
 const REST: f32 = 1e-3;
+/// A spectrum fully in view and going nowhere.
+const SHOWN: SpringState = at(1.);
 
 /// Holds the eased levels and the next timed update without keeping its view alive.
 #[derive(Default)]
@@ -35,6 +37,10 @@ struct State {
     spectrum: Spectrum,
     listening: Option<Listening>,
     armed: bool,
+    /// Whether what the spectrum shows plays, which is the only time its levels can move.
+    playing: bool,
+    /// Whether the updates stopped over a paused spectrum that fell flat, until playback moves.
+    resting: bool,
     /// The last render that asked for this visualizer, shown or hidden.
     seen: Option<Instant>,
     visible: bool,
@@ -43,6 +49,8 @@ struct State {
     drawn: Option<Instant>,
     /// Owns the next update without retaining a hidden or dropped visualizer.
     pacing: Option<Task<()>>,
+    /// Waits for the window to become visible so rendering can resume the updates.
+    visibility: Option<Subscription>,
     /// How far the spectrum has come into view, from 0 hidden to 1 at full height.
     presence: SpringState,
 }
@@ -72,37 +80,62 @@ impl VisualizerDrive {
         self.state.borrow().presence.position.clamp(0., 1.)
     }
 
-    /// Marks the visualizer as on screen in `watch` and starts stepping it if it is not
-    /// already. Call it from every render that draws the visualizer.
-    pub fn show(&self, watch: EntityId, spectrum: Spectrum, window: &mut Window) {
+    /// Call from each render that shows the visualizer. A paused spectrum stops updating
+    /// once it settles and resumes when playback does.
+    pub fn show(&self, watch: EntityId, spectrum: Spectrum, playing: bool, window: &mut Window) {
         let mut state = self.state.borrow_mut();
         state.visible = true;
+        state.playing = playing;
         state.seen = Some(Instant::now());
+        state.visibility.get_or_insert_with(|| {
+            window.observe_window_visibility(move |visibility, _, cx| {
+                if visibility.is_visible() {
+                    cx.notify(watch);
+                }
+            })
+        });
+        if !window.is_visible() || (state.resting && !playing) {
+            return;
+        }
+        state.resting = false;
         state.listening = Some(spectrum.listen());
         state.spectrum = spectrum;
         if state.armed {
             return;
         }
-        state.armed = true;
-        state.beat = None;
-        state.drawn = None;
         drop(state);
-
-        let drive = self.clone();
-        window.on_next_frame(move |window, cx| drive.step(watch, window, cx));
+        self.arm(watch, window);
     }
 
     /// Sends the spectrum sinking out of view. The updates go on until it has sunk, so call it
     /// from every render that leaves the visualizer out.
-    pub fn hide(&self) {
+    pub fn hide(&self, watch: EntityId, window: &mut Window) {
         let mut state = self.state.borrow_mut();
         state.visible = false;
         state.seen = Some(Instant::now());
+        // A spectrum whose updates stopped while in view still has its sink to run.
+        state.resting = false;
+        if state.armed || state.presence == HIDDEN || !window.is_visible() {
+            return;
+        }
+        drop(state);
+        self.arm(watch, window);
     }
 
-    /// Samples the analyzer, moves the spectrum in or out of view and schedules the next update
-    /// independently of drawing. It stops once the view no longer renders or the spectrum has
-    /// sunk away.
+    /// Starts the updates from the next frame.
+    fn arm(&self, watch: EntityId, window: &mut Window) {
+        {
+            let mut state = self.state.borrow_mut();
+            state.armed = true;
+            state.beat = None;
+            state.drawn = None;
+        }
+        let drive = self.clone();
+        window.on_next_frame(move |window, cx| drive.step(watch, window, cx));
+    }
+
+    /// Samples the analyzer and advances the spectrum's animation independently of draws.
+    /// Updates stop when the view goes away or the spectrum reaches rest.
     fn step(&self, watch: EntityId, window: &mut Window, cx: &mut App) {
         let now = Instant::now();
         let redraw = {
@@ -110,11 +143,15 @@ impl VisualizerDrive {
             let gone = state
                 .seen
                 .is_none_or(|seen| now.duration_since(seen) > HEARTBEAT + STALL);
-            if gone {
+            // A covered window draws nothing, so the updates stop until it shows again and its
+            // visibility observer has the owner draw.
+            if gone || !window.is_visible() {
                 state.armed = false;
                 state.listening = None;
                 state.pacing = None;
-                state.presence = HIDDEN;
+                if gone {
+                    state.presence = HIDDEN;
+                }
                 return;
             }
             let since = state
@@ -155,6 +192,24 @@ impl VisualizerDrive {
             };
             let left = ease(&mut state.shown.left, spectrum.left(), rate);
             let right = ease(&mut state.shown.right, spectrum.right(), rate);
+            // Paused, with every bar fallen flat and the spectrum fully in view, nothing can move
+            // until playback does, so the updates stop rather than ticking over a still picture.
+            let flat = |bands: &[f32]| bands.iter().all(|band| *band <= REST);
+            if state.visible
+                && !state.playing
+                && !left
+                && !right
+                && state.presence == SHOWN
+                && before == SHOWN
+                && flat(&state.shown.left)
+                && flat(&state.shown.right)
+            {
+                state.armed = false;
+                state.resting = true;
+                state.listening = None;
+                state.pacing = None;
+                return;
+            }
             let redraw = left
                 || right
                 || state.presence != before

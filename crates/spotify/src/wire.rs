@@ -12,10 +12,20 @@ const IMAGE_PREFIXES: [&str; 3] = [
 ];
 const ALBUM_COVER: &str = "ab67616d0000";
 const ARTIST_PORTRAIT: &str = "ab6761610000";
+/// What an editorial playlist picture's id starts with, such as Today's Top Hits.
+const EDITORIAL: &str = "ab67706f0000";
+const MOSAIC: &str = "https://mosaic.scdn.co/";
 /// The size codes that follow `ALBUM_COVER` in an album cover id.
 const LARGE: &str = "b273";
 const MEDIUM: &str = "1e02";
 const ORIGINAL: &str = "82c1";
+/// The sides in pixels each kind of picture is served at, and the code that names each. The
+/// original upload has no known side, so it is never swapped for a smaller copy.
+const ALBUM_SIZES: [(u32, &str); 3] = [(64, "4851"), (300, MEDIUM), (640, LARGE)];
+const PORTRAIT_SIZES: [(u32, &str); 3] = [(160, "f178"), (320, "5174"), (640, "e5eb")];
+const EDITORIAL_SIZES: [(u32, &str); 4] =
+    [(64, "0001"), (300, "0002"), (640, "0003"), (1280, "0004")];
+const MOSAIC_SIZES: [(u32, &str); 3] = [(64, "64"), (300, "300"), (640, "640")];
 const BLEND: &str = "blend";
 const BY_SIZE: [&str; 4] = ["xlarge", "large", "default", "small"];
 
@@ -84,22 +94,39 @@ pub fn cover_at(url: &str, size: music::CoverSize) -> Option<String> {
     Some(format!("{IMAGE_CDN}{ALBUM_COVER}{code}{hash}"))
 }
 
-/// Uses a verified Spotify CDN size that covers the requested physical pixels.
+/// The smallest copy Spotify's image server holds of an album cover, artist portrait, editorial
+/// playlist picture or playlist mosaic that still covers `edge` pixels. `None` for any other url,
+/// or when the url already names the smallest copy that does.
 pub(super) fn thumbnail_at(url: &str, edge: u32) -> Option<String> {
-    if let Some((code, hash)) = album_cover_id(url) {
-        return (code == LARGE && edge <= 300)
-            .then(|| format!("{IMAGE_CDN}{ALBUM_COVER}{MEDIUM}{hash}"));
+    if let Some(grid) = url.strip_prefix(MOSAIC) {
+        let (current, ids) = grid.split_once('/')?;
+        if ids.len() != 160 || !ids.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return None;
+        }
+        let smaller = smaller(&MOSAIC_SIZES, current, edge)?;
+        return Some(format!("{MOSAIC}{smaller}/{ids}"));
     }
-    let (current, hash) = sized_image_id(url, ARTIST_PORTRAIT)?;
-    let (pixels, _) = [(160, "f178"), (320, "5174"), (640, "e5eb")]
-        .into_iter()
-        .find(|&(_, code)| code == current)?;
-    let smaller = match edge {
-        0..=160 if pixels > 160 => "f178",
-        161..=320 if pixels > 320 => "5174",
-        _ => return None,
-    };
-    Some(format!("{IMAGE_CDN}{ARTIST_PORTRAIT}{smaller}{hash}"))
+    [
+        (ALBUM_COVER, &ALBUM_SIZES[..]),
+        (ARTIST_PORTRAIT, &PORTRAIT_SIZES[..]),
+        (EDITORIAL, &EDITORIAL_SIZES[..]),
+    ]
+    .into_iter()
+    .find_map(|(kind, sizes)| {
+        let (current, hash) = sized_image_id(url, kind)?;
+        let smaller = smaller(sizes, current, edge)?;
+        Some(format!("{IMAGE_CDN}{kind}{smaller}{hash}"))
+    })
+}
+
+/// The code of the smallest of `sizes` that covers `edge` and is smaller than the one `current`
+/// names, when `current` is one of them.
+fn smaller<'a>(sizes: &[(u32, &'a str)], current: &str, edge: u32) -> Option<&'a str> {
+    let (pixels, _) = sizes.iter().find(|(_, code)| *code == current)?;
+    sizes
+        .iter()
+        .find(|(side, _)| *side >= edge && side < pixels)
+        .map(|(_, code)| *code)
 }
 
 fn album_cover_id(url: &str) -> Option<(&str, &str)> {

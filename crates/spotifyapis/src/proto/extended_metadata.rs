@@ -126,8 +126,9 @@ pub struct Album {
     // pub localized_name: Vec<LocalizedName>,
     // #[prost(int64, optional, tag = "30")]
     // pub index_version: Option<i64>,
-    // #[prost(int64, optional, tag = "42")]
-    // pub prerelease_end_date: Option<i64>,
+    /// The instant a countdown ends, in Unix seconds.
+    #[prost(int64, optional, tag = "42")]
+    pub prerelease_end_date: Option<i64>,
     // #[prost(message, optional, tag = "44")]
     // pub content_access_status: Option<ContentAccessStatus>,
 }
@@ -604,8 +605,23 @@ pub enum ExtensionKind {
     VisualIdentity = 179,
     OnPlatformReputation = 185,
     ListMetadataV2 = 205,
+    ArtistHeadline = 206,
     AudioAttributesV2 = 222,
     SearchGenreMetadata = 280,
+}
+
+/// A promoted release on the artist's page, when Spotify supplies one.
+#[derive(prost::Message)]
+pub struct ArtistHeadline {
+    #[prost(message, optional, tag = "1")]
+    pub release: Option<HeadlineRelease>,
+}
+
+/// The album reached from the headline.
+#[derive(prost::Message)]
+pub struct HeadlineRelease {
+    #[prost(string, tag = "1")]
+    pub uri: String,
 }
 
 // #[derive(prost::Message)]
