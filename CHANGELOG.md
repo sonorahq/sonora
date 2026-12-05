@@ -42,10 +42,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Playing with the equalizer on takes about half the CPU it did, and Sonora does far less in the background while nothing plays.
 - With Soloist, Spotify songs offer no download, since Soloist cannot keep them.
 - With Soloist on Linux, pause and resume stop and start the song at once instead of fading.
-- Search suggestions show songs, artists and albums as each arrives instead of waiting for the slowest, and pressing Enter shows what they found at once while the full results load.
+- Search suggestions show songs, artists and albums as each arrives instead of waiting for the slowest, SoundCloud's from one quicker search across everything, and pressing Enter shows what they found at once while the full results load.
 
 ### Fixed
 
+- Search suggestions no longer offer an artist that opens nothing, such as a name credited on someone else's song, and such a name counts toward the account of the same name.
 - YouTube Music songs that said "could not be played" or stopped about a minute in play through again.
 - Pinned playlists, albums and artists in the sidebar show their current cover and name, where they used to keep the ones they had when pinned.
 - With Offline as the provider, an artist's menu and page have the favorite heart again.
