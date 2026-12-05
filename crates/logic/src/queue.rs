@@ -1203,11 +1203,12 @@ impl<O: Clone + PartialEq> Order<O> {
         }
         let mut tracks = tracks.into_iter().peekable();
         let mut at = self.mixed_end();
+        let mut end = self.context_end();
         let mut counted = 0;
         let mut mixed = false;
-        while at < self.context_end() && tracks.peek().is_some() {
-            let entry = &self.upcoming[at];
-            let song = entry.kind == QueueKind::Context && !entry.recommended;
+        let known: HashSet<&str> = self.source.iter().map(|entry| entry.uid.as_str()).collect();
+        while at < end && tracks.peek().is_some() {
+            let song = known.contains(self.upcoming[at].uid.as_str());
             at += 1;
             if !song {
                 continue;
@@ -1224,6 +1225,7 @@ impl<O: Clone + PartialEq> Order<O> {
             entry.recommended = true;
             self.upcoming.insert(at, entry);
             at += 1;
+            end += 1;
             mixed = true;
         }
         if mixed {
@@ -1232,11 +1234,13 @@ impl<O: Clone + PartialEq> Order<O> {
     }
 
     /// How many of the collection's songs are ahead after the last recommendation smart shuffle
-    /// mixed in, which is how far its recommendations still have to reach.
+    /// mixed in, which is how far its recommendations still have to reach. Songs added by hand
+    /// are not the collection's, so they never count.
     pub fn unmixed(&self) -> usize {
+        let known: HashSet<&str> = self.source.iter().map(|entry| entry.uid.as_str()).collect();
         self.upcoming
             .range(self.mixed_end()..self.context_end())
-            .filter(|entry| entry.kind == QueueKind::Context && !entry.recommended)
+            .filter(|entry| known.contains(entry.uid.as_str()))
             .count()
     }
 

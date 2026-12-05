@@ -2678,8 +2678,17 @@ impl Playback {
                 let mut from = from;
                 let mut picks = Vec::new();
                 for _ in 0..SMART_STRETCHES {
+                    // a stretch that fails after others landed keeps their picks, and the
+                    // continuation it failed at is tried again on the next fetch
                     let (mut tracks, next) =
-                        radio.station(&*client, &features, from.as_deref()).await?;
+                        match radio.station(&*client, &features, from.as_deref()).await {
+                            Ok(stretch) => stretch,
+                            Err(error) if !picks.is_empty() => {
+                                log::warn!("playback: smart shuffle stopped early: {error:#}");
+                                break;
+                            }
+                            Err(error) => return Err(error),
+                        };
                     unheard(&mut tracks, &heard);
                     heard.extend(tracks.iter().filter_map(|track| track.id.clone()));
                     picks.extend(tracks);
@@ -2692,11 +2701,13 @@ impl Playback {
             },
             move |this, loaded, cx| {
                 this.mixing = None;
-                let (picks, next) = match loaded {
+                // a failed fetch leaves the continuation alone, so the next queue change retries
+                let (mut picks, next) = match loaded {
                     Ok(loaded) => loaded,
                     Err(error) => {
-                        log::warn!("playback: cannot load smart shuffle's picks: {error:#}");
-                        (Vec::new(), None)
+                        return log::warn!(
+                            "playback: cannot load smart shuffle's picks: {error:#}"
+                        );
                     }
                 };
                 log::debug!("playback: smart shuffle picked {} songs", picks.len());
@@ -2707,6 +2718,8 @@ impl Playback {
                 };
                 let current = this.queue.read(cx).context_origin() == Some(&playlist);
                 if this.smart && current {
+                    // the queue may have gained some of them while the radio was read
+                    unheard(&mut picks, &this.queue.read(cx).ids());
                     this.queue
                         .update(cx, |queue, cx| queue.recommend(picks, playlist, cx));
                 }
