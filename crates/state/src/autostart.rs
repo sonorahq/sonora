@@ -108,7 +108,8 @@ impl Autostart {
 
 /// Adds Sonora's login entry when `on`, and removes it otherwise. Inside Flatpak the background
 /// portal keeps the entry, since the sandbox cannot write the host's autostart folder. `launch`
-/// marks the first write of a launch, which for off only tidies up.
+/// marks the first write of a launch, which for off only tidies up and on Windows leaves a Task
+/// Manager disable in place.
 async fn register(on: bool, launch: bool) -> Result<()> {
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     if std::path::Path::new("/.flatpak-info").exists() {
