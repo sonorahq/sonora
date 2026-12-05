@@ -368,7 +368,7 @@ pub(crate) fn undecorated(text: &str) -> String {
         .collect();
     let shallowest = nested
         .iter()
-        .filter(|(_, letter)| !letter.is_whitespace())
+        .filter(|(_, letter)| !letter.is_whitespace() && !VARIATION_SELECTORS.contains(letter))
         .map(|&(depth, _)| depth)
         .min()
         .unwrap_or(0);
@@ -549,6 +549,7 @@ mod tests {
         for (title, found, matches) in [
             ("(Interlude)", "[Interlude]", true),
             ("(Interlude)", "(Outro)", false),
+            ("((Interlude)\u{fe0f})", "Interlude", true),
             ("(Interlude (Acoustic))", "Interlude (Acoustic)", true),
             ("(Interlude - Acoustic)", "Interlude - Acoustic", true),
             (
