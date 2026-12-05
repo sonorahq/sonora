@@ -1204,14 +1204,12 @@ impl TableSource for TrackSource {
 
     /// An album sections its tracks by disc when it spans more than one, and by work within a
     /// disc. A section is keyed by the row of its first track, which the heading reads its text
-    /// from. A track of a single-disc album that belongs to no work stands under no heading.
+    /// from. Tracks of a single-disc album that belong to no work stand under a heading of their
+    /// own, so they never read as part of the work above them.
     fn section(&self, row: usize, cx: &App) -> Option<u32> {
         let discs = self.headed(cx)?;
         let tracks = self.provider.tracks(cx);
         let own = section_key(tracks.get(row)?, discs);
-        if own == (None, None) {
-            return None;
-        }
         let start = (0..row)
             .rev()
             .find(|&at| {
@@ -1231,18 +1229,23 @@ impl TableSource for TrackSource {
                 Some(work) => t!("album-disc-work", number = disc(track), work = work),
                 None => t!("album-disc", number = disc(track)),
             },
-            (Some(track), false) => track.meta.work.clone().unwrap_or_default().into(),
+            (Some(track), false) => match track.meta.work.as_deref() {
+                Some(work) => work.to_owned().into(),
+                None => t!("album-other-tracks"),
+            },
             (None, _) => SharedString::default(),
         }
     }
 
+    /// A heading that names only a disc shows the disc icon, and one over a work or the other
+    /// tracks beside the works shows a list.
     fn heading_icon(&self, section: u32, cx: &App) -> Option<&'static str> {
         let work = self
             .provider
             .tracks(cx)
             .get(section as usize)
             .is_some_and(|track| track.meta.work.is_some());
-        match work {
+        match work || self.headed(cx) == Some(false) {
             true => Some("icons/list-music.svg"),
             false => Some("icons/disc-3.svg"),
         }
