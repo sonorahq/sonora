@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use music::{
-    Album, ArtistRef, Playlist, ReleaseType, SavedArtist, Track, TrackId, UserProfile,
+    Album, ArtistRef, Playlist, ReleaseType, SavedArtist, Track, TrackId, TrackMeta, UserProfile,
     iso_8601_to_epoch,
 };
 use opensubsonic::data::{AlbumId3, ArtistId3, Child, ItemDate, ItemGenre, RecordLabel};
@@ -26,23 +26,27 @@ pub fn track(song: Child, cover: Option<String>) -> Track {
         id: Some(TrackId::Provider(song.id.clone())),
         name: song.title,
         playable: !song.is_video.unwrap_or(false),
-        artists,
-        artist_refs,
-        album: song.album.unwrap_or_default(),
-        album_artist,
-        album_id: song.album_id.filter(|id| !id.is_empty()),
-        cover,
+        artists: artists.into(),
+        artist_refs: artist_refs.into(),
+        album: song.album.unwrap_or_default().into(),
+        album_artist: album_artist.into(),
+        album_id: song.album_id.filter(|id| !id.is_empty()).map(Into::into),
+        cover: cover.map(Into::into),
         duration: Duration::from_secs(song.duration.unwrap_or(0).max(0) as u64),
         added_at: iso_8601_to_epoch(song.created.as_deref()),
         release_date: music::ReleaseDate::from_parts(song.year.unwrap_or_default(), 0, 0),
-        playcount: song.play_count.map(|count| count as u64),
         explicit: song.explicit_status.as_deref() == Some("explicit"),
         track_number: song.track.unwrap_or(0).max(0) as u32,
         disc_number: song.disc_number.unwrap_or(1).max(1) as u32,
         genres: genres(song.genres.as_deref(), song.genre),
-        tags: song.groupings.unwrap_or_default(),
-        moods: song.moods.unwrap_or_default(),
-        bpm: song.bpm.filter(|bpm| *bpm > 0).map(|bpm| bpm as f32),
+        meta: TrackMeta {
+            playcount: song.play_count.map(|count| count as u64),
+            tags: song.groupings.unwrap_or_default(),
+            moods: song.moods.unwrap_or_default(),
+            bpm: song.bpm.filter(|bpm| *bpm > 0).map(|bpm| bpm as f32),
+            ..TrackMeta::default()
+        }
+        .into(),
         ..Track::default()
     }
 }
@@ -235,20 +239,20 @@ mod tests {
             song(serde_json::json!({ "displayAlbumArtist": "New Order" })),
             None,
         );
-        assert_eq!(shown.album_artist, "New Order");
+        assert_eq!(&*shown.album_artist, "New Order");
         let listed = serde_json::json!({ "albumArtists": [{ "id": "a", "name": "New Order" }] });
-        assert_eq!(track(song(listed), None).album_artist, "New Order");
+        assert_eq!(&*track(song(listed), None).album_artist, "New Order");
         let blank = serde_json::json!({
             "displayAlbumArtist": " ",
             "albumArtists": [{ "id": "a", "name": "New Order" }],
         });
-        assert_eq!(track(song(blank), None).album_artist, "New Order");
+        assert_eq!(&*track(song(blank), None).album_artist, "New Order");
     }
 
     #[test]
     fn a_plain_subsonic_song_leaves_the_album_artist_empty() {
         let plain = track(song(serde_json::json!({})), None);
-        assert_eq!(plain.album_artist, "");
-        assert_eq!(plain.artists, "New Order, Arthur Baker");
+        assert_eq!(&*plain.album_artist, "");
+        assert_eq!(&*plain.artists, "New Order, Arthur Baker");
     }
 }

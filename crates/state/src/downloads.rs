@@ -464,7 +464,7 @@ impl Downloads {
                 Some(Active {
                     subject: Subject::Song,
                     id: id.clone(),
-                    cover: track.cover.clone(),
+                    cover: track.cover.as_deref().map(str::to_owned),
                     name: track.name.clone().into(),
                     left: vec![pending],
                 })
@@ -593,7 +593,7 @@ impl Downloads {
                     Head::Playlist(_) => &[],
                 };
                 head.iter()
-                    .chain(set.tracks.iter().flat_map(|track| &track.artist_refs))
+                    .chain(set.tracks.iter().flat_map(|track| track.artist_refs.iter()))
             })
             .filter_map(|artist| artist.id.as_deref())
     }

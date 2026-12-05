@@ -1,6 +1,7 @@
 use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow};
 use async_trait::async_trait;
@@ -76,7 +77,7 @@ struct Lookup {
     albums: HashMap<String, usize>,
     artists: HashMap<String, usize>,
     /// Each album's tracks in scan order.
-    album_tracks: HashMap<String, Vec<usize>>,
+    album_tracks: HashMap<Arc<str>, Vec<usize>>,
     /// The first place each old track id moved to.
     moved: HashMap<String, String>,
     /// The first place each old album id moved to.
@@ -311,7 +312,11 @@ fn playlist_from(stored: Stored, tracks: &[impl Borrow<Track>]) -> Playlist {
         collaborative: false,
         blend: false,
         public: false,
-        cover: own.or_else(|| tracks.iter().find_map(|track| track.borrow().cover.clone())),
+        cover: own.or_else(|| {
+            tracks
+                .iter()
+                .find_map(|track| track.borrow().cover.as_deref().map(str::to_owned))
+        }),
         track_count: tracks.len() as u32,
         modified_at: Some(stored.modified_at / 1_000),
         read_only: false,
@@ -644,7 +649,7 @@ impl MusicApi for LocalClient {
             .tracks
             .iter()
             .filter(|track| {
-                [&track.name, &track.artists, &track.album]
+                [&*track.name, &*track.artists, &*track.album]
                     .into_iter()
                     .any(|text| holds(text, &query, &mut folded))
             })
@@ -682,14 +687,14 @@ impl MusicApi for LocalClient {
         let scanned = &self.scanned;
         let mut genres = HashMap::new();
         for track in &scanned.tracks {
-            for tag in &track.tags {
+            for tag in &track.meta.tags {
                 let genre = genres.entry(tag.to_lowercase()).or_insert_with(|| Genre {
                     id: format!("{LOCAL_GENRE_PREFIX}{}", tag.to_lowercase()),
                     name: tag.clone(),
                     cover: None,
                 });
                 if genre.cover.is_none() {
-                    genre.cover = track.cover.clone();
+                    genre.cover = track.cover.as_deref().map(str::to_owned);
                 }
             }
         }
@@ -706,11 +711,17 @@ impl MusicApi for LocalClient {
         let tracks: Vec<&Track> = scanned
             .tracks
             .iter()
-            .filter(|track| track.tags.iter().any(|name| name.to_lowercase() == tag))
+            .filter(|track| {
+                track
+                    .meta
+                    .tags
+                    .iter()
+                    .any(|name| name.to_lowercase() == tag)
+            })
             .collect();
         let name = tracks
             .iter()
-            .flat_map(|track| &track.tags)
+            .flat_map(|track| &track.meta.tags)
             .find(|name| name.to_lowercase() == tag)
             .cloned()
             .unwrap_or_else(|| tag.to_owned());
@@ -1111,28 +1122,22 @@ mod tests {
             id: Some(TrackId::from(id)),
             name: name.to_owned(),
             playable: true,
-            artists: artists.to_owned(),
-            artist_refs: vec![ArtistRef {
+            artists: artists.into(),
+            artist_refs: [ArtistRef {
                 name: artists.to_owned(),
                 id: None,
                 channel: false,
-            }],
-            album: album.to_owned(),
-            album_artist: String::new(),
+            }]
+            .into(),
+            album: album.into(),
             album_id: None,
             cover: None,
             duration: Duration::from_secs(180),
             added_at: None,
-            added_by: None,
-            playcount: None,
             popularity: 50,
             explicit: false,
             track_number: 1,
             disc_number: 1,
-            isrc: None,
-            tags: Vec::new(),
-            languages: Vec::new(),
-            credits: Vec::new(),
             ..Track::default()
         }
     }

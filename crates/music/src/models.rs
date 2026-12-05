@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+use std::hash::Hash;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -52,7 +54,7 @@ impl Contributor {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ArtistRef {
     pub name: String,
@@ -102,6 +104,11 @@ pub struct ScanReport {
 
 /// A song or episode as a provider lists it. The default is an unplayable track with no id, so a
 /// caller that builds one from `..Default::default()` sets `playable` itself.
+///
+/// A library holds tens of thousands of these, and every queue, history and page holds clones,
+/// so the album, cover and artist text is shared rather than owned: tracks of one album point at
+/// one copy once [`share_text`] has run over them, and a clone copies no text. What only some
+/// providers fill in lives in [`TrackMeta`], boxed only when a provider fills any of it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Track {
@@ -113,31 +120,117 @@ pub struct Track {
     /// `mark_subtitle`. Zero when there is none.
     pub subtitle_len: u16,
     pub playable: bool,
-    pub artists: String,
-    pub artist_refs: Vec<ArtistRef>,
-    pub album: String,
+    pub artists: Arc<str>,
+    pub artist_refs: Arc<[ArtistRef]>,
+    pub album: Arc<str>,
     /// Who the album is credited to, as the provider names it. Empty when the provider does not
     /// say, rather than the track's own artists.
-    pub album_artist: String,
-    pub album_id: Option<String>,
-    pub cover: Option<String>,
+    pub album_artist: Arc<str>,
+    pub album_id: Option<Arc<str>>,
+    pub cover: Option<Arc<str>>,
     pub duration: Duration,
     pub added_at: Option<i64>,
-    pub added_by: Option<Arc<Contributor>>,
     #[serde(deserialize_with = "crate::calendar::lenient")]
     pub release_date: Option<ReleaseDate>,
-    pub playcount: Option<u64>,
     pub popularity: u32,
     pub explicit: bool,
     pub track_number: u32,
     pub disc_number: u32,
-    pub isrc: Option<String>,
+    /// Kept beside the list fields rather than in `meta`, since a local or Apple Music library
+    /// tags nearly every track with one.
     pub genres: Vec<String>,
+    /// Stored as the top-level fields it always was, so rows written by any build read back.
+    #[serde(flatten)]
+    pub meta: Meta,
+}
+
+/// What only some providers know about a track. YouTube Music and Tidal list tracks with none of
+/// it, so a [`Track`] keeps it in a [`Meta`] that boxes it only when some of it is known.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TrackMeta {
+    pub added_by: Option<Arc<Contributor>>,
+    pub playcount: Option<u64>,
+    pub isrc: Option<String>,
     pub tags: Vec<String>,
     pub moods: Vec<String>,
     pub bpm: Option<f32>,
     pub languages: Vec<String>,
     pub credits: Vec<Credit>,
+}
+
+/// What a track with no [`TrackMeta`] reads as.
+static NO_META: TrackMeta = TrackMeta {
+    added_by: None,
+    playcount: None,
+    isrc: None,
+    tags: Vec::new(),
+    moods: Vec::new(),
+    bpm: None,
+    languages: Vec::new(),
+    credits: Vec::new(),
+};
+
+impl TrackMeta {
+    /// Whether the provider knew none of it.
+    pub fn is_empty(&self) -> bool {
+        *self == NO_META
+    }
+}
+
+/// A track's [`TrackMeta`], boxed only while some of it is known: it never holds an empty box,
+/// so a track that knows none of it costs a pointer. It reads as the meta itself, empty when
+/// nothing is known, and changes through [`Meta::edit`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Meta(Option<Box<TrackMeta>>);
+
+impl Meta {
+    /// Changes the meta, boxing it only when some of it is known afterwards. Clearing the last
+    /// known field drops the box, and a change to a track that knows nothing allocates nothing
+    /// unless it adds something.
+    pub fn edit(&mut self, edit: impl FnOnce(&mut TrackMeta)) {
+        match &mut self.0 {
+            Some(meta) => {
+                edit(meta);
+                if meta.is_empty() {
+                    self.0 = None;
+                }
+            }
+            None => {
+                let mut meta = TrackMeta::default();
+                edit(&mut meta);
+                *self = meta.into();
+            }
+        }
+    }
+}
+
+impl From<TrackMeta> for Meta {
+    fn from(meta: TrackMeta) -> Self {
+        Self((!meta.is_empty()).then(|| Box::new(meta)))
+    }
+}
+
+impl std::ops::Deref for Meta {
+    type Target = TrackMeta;
+
+    fn deref(&self) -> &TrackMeta {
+        self.0.as_deref().unwrap_or(&NO_META)
+    }
+}
+
+/// Writes every field even when nothing is known, as builds before the box did. The local index
+/// tells its current rows by their `moods` key.
+impl Serialize for Meta {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        (**self).serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for Meta {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        TrackMeta::deserialize(deserializer).map(Self::from)
+    }
 }
 
 impl Track {
@@ -186,6 +279,37 @@ impl Track {
     }
 }
 
+/// Points the album, cover and artist text that `tracks` repeat at one copy each. A provider
+/// builds every track's text apart, so a batch of whole albums holds a copy per track until this
+/// runs over it. Run it on a batch that is kept, such as a library or a long playlist.
+pub fn share_text<'a>(tracks: impl IntoIterator<Item = &'a mut Track>) {
+    // Seeded with the empty values, which share a static copy and never allocate.
+    let mut text = HashSet::from([Arc::<str>::default()]);
+    let mut artists = HashSet::from([Arc::<[ArtistRef]>::default()]);
+    for track in tracks {
+        let fields = [
+            &mut track.artists,
+            &mut track.album,
+            &mut track.album_artist,
+        ];
+        let optional = [&mut track.album_id, &mut track.cover];
+        for field in fields.into_iter().chain(optional.into_iter().flatten()) {
+            share(&mut text, field);
+        }
+        share(&mut artists, &mut track.artist_refs);
+    }
+}
+
+/// Swaps `value` for the copy `seen` holds of it, or keeps it as that copy.
+fn share<T: Eq + Hash + ?Sized>(seen: &mut HashSet<Arc<T>>, value: &mut Arc<T>) {
+    match seen.get(&**value) {
+        Some(kept) => value.clone_from(kept),
+        None => {
+            seen.insert(Arc::clone(value));
+        }
+    }
+}
+
 /// An internet radio station: a name and the address of a stream that never ends. Sonora keeps
 /// stations of its own, and a server such as Navidrome can list more.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -210,7 +334,7 @@ impl RadioStation {
         Track {
             id: Some(TrackId::Station(self.address.clone())),
             name: self.name.clone(),
-            cover: self.cover.clone(),
+            cover: self.cover.as_deref().map(Arc::from),
             playable: true,
             ..Track::default()
         }
@@ -973,5 +1097,177 @@ mod tests {
                 "{types:?}"
             );
         }
+    }
+
+    /// Tracks as v0.52.0 wrote them, before the rare fields moved into a box: a default track,
+    /// a track that fills every field and a radio station.
+    const V0_52_0: [&str; 3] = [
+        r#"{"id":null,"name":"","subtitle_len":0,"playable":false,"artists":"","artist_refs":[],"album":"","album_artist":"","album_id":null,"cover":null,"duration":{"secs":0,"nanos":0},"added_at":null,"added_by":null,"release_date":null,"playcount":null,"popularity":0,"explicit":false,"track_number":0,"disc_number":0,"isrc":null,"genres":[],"tags":[],"moods":[],"bpm":null,"languages":[],"credits":[]}"#,
+        r#"{"id":"4uLU6hMCjMI75M1A2tKUQC","name":"Blue Monday (Remastered)","subtitle_len":12,"playable":true,"artists":"New Order, Arthur Baker","artist_refs":[{"name":"New Order","id":"0yNLKJebCb8Aueb54LYya3"},{"name":"Arthur Baker","id":null,"channel":true}],"album":"Power, Corruption & Lies","album_artist":"New Order","album_id":"2Gq5U3rDvaJfvKpUnHfJ5d","cover":"https://i.scdn.co/image/ab67616d00001e02cover","duration":{"secs":447,"nanos":500000000},"added_at":1700000000,"added_by":{"id":"sleeper","name":"Sleeper","avatar":"https://avatar"},"release_date":"1983-03-07","playcount":123456789,"popularity":71,"explicit":true,"track_number":1,"disc_number":2,"isrc":"GBAAP0300011","genres":["Synth-pop","New wave"],"tags":["Dance"],"moods":["Energetic"],"bpm":130.5,"languages":["en"],"credits":[{"name":"New Order","role":"Main artist","id":"0yNLKJebCb8Aueb54LYya3"},{"name":"Stephen Morris","role":"Composer","id":null}]}"#,
+        r#"{"id":"station:https://stream.example/radio","name":"Radio","subtitle_len":0,"playable":true,"artists":"","artist_refs":[],"album":"","album_artist":"","album_id":null,"cover":null,"duration":{"secs":0,"nanos":0},"added_at":null,"added_by":null,"release_date":null,"playcount":null,"popularity":0,"explicit":false,"track_number":0,"disc_number":0,"isrc":null,"genres":[],"tags":[],"moods":[],"bpm":null,"languages":[],"credits":[]}"#,
+    ];
+
+    /// The second of [`V0_52_0`], built by hand.
+    fn blue_monday() -> Track {
+        Track {
+            id: Some(TrackId::Provider("4uLU6hMCjMI75M1A2tKUQC".to_owned())),
+            name: "Blue Monday (Remastered)".to_owned(),
+            subtitle_len: 12,
+            playable: true,
+            artists: "New Order, Arthur Baker".into(),
+            artist_refs: Arc::from([
+                ArtistRef {
+                    name: "New Order".to_owned(),
+                    id: Some("0yNLKJebCb8Aueb54LYya3".to_owned()),
+                    channel: false,
+                },
+                ArtistRef {
+                    name: "Arthur Baker".to_owned(),
+                    id: None,
+                    channel: true,
+                },
+            ]),
+            album: "Power, Corruption & Lies".into(),
+            album_artist: "New Order".into(),
+            album_id: Some("2Gq5U3rDvaJfvKpUnHfJ5d".into()),
+            cover: Some("https://i.scdn.co/image/ab67616d00001e02cover".into()),
+            duration: Duration::from_millis(447_500),
+            added_at: Some(1_700_000_000),
+            release_date: ReleaseDate::from_parts(1983, 3, 7),
+            popularity: 71,
+            explicit: true,
+            track_number: 1,
+            disc_number: 2,
+            genres: vec!["Synth-pop".to_owned(), "New wave".to_owned()],
+            meta: TrackMeta {
+                added_by: Some(Arc::new(Contributor {
+                    id: "sleeper".to_owned(),
+                    name: "Sleeper".to_owned(),
+                    avatar: Some("https://avatar".to_owned()),
+                })),
+                playcount: Some(123_456_789),
+                isrc: Some("GBAAP0300011".to_owned()),
+                tags: vec!["Dance".to_owned()],
+                moods: vec!["Energetic".to_owned()],
+                bpm: Some(130.5),
+                languages: vec!["en".to_owned()],
+                credits: vec![
+                    Credit {
+                        name: "New Order".to_owned(),
+                        role: "Main artist".to_owned(),
+                        id: Some("0yNLKJebCb8Aueb54LYya3".to_owned()),
+                    },
+                    Credit {
+                        name: "Stephen Morris".to_owned(),
+                        role: "Composer".to_owned(),
+                        id: None,
+                    },
+                ],
+            }
+            .into(),
+        }
+    }
+
+    #[test]
+    fn a_track_reads_and_writes_as_v0_52_0_stored_it() {
+        let [default, full, station] = V0_52_0.map(|stored| {
+            let track: Track = serde_json::from_str(stored).unwrap();
+            let written = serde_json::to_value(&track).unwrap();
+            assert_eq!(
+                written,
+                serde_json::from_str::<serde_json::Value>(stored).unwrap()
+            );
+            track
+        });
+        assert_eq!(default, Track::default());
+        assert!(default.meta.0.is_none());
+        assert_eq!(full, blue_monday());
+        assert_eq!(
+            station,
+            RadioStation {
+                name: "Radio".to_owned(),
+                address: "https://stream.example/radio".to_owned(),
+                ..RadioStation::default()
+            }
+            .track()
+        );
+        // the local index tells a current row by this key, so it is written even when empty
+        assert!(
+            serde_json::to_string(&default)
+                .unwrap()
+                .contains(r#""moods":["#)
+        );
+    }
+
+    #[test]
+    fn a_row_without_the_rare_fields_boxes_nothing() {
+        let track: Track =
+            serde_json::from_str(r#"{"name":"Blue Monday","genres":["Synth-pop"]}"#).unwrap();
+        assert_eq!(track.genres, ["Synth-pop"]);
+        assert!(track.meta.0.is_none());
+    }
+
+    #[test]
+    fn a_track_stays_small() {
+        // 432 bytes each before the rare fields were boxed and the album text was shared.
+        assert!(size_of::<Track>() <= 240, "{}", size_of::<Track>());
+        assert!(size_of::<GenreItem>() <= 240, "{}", size_of::<GenreItem>());
+    }
+
+    #[test]
+    fn a_default_track_owns_nothing() {
+        let (one, two) = (Track::default(), Track::default());
+        assert!(Arc::ptr_eq(&one.album, &two.album));
+        assert!(Arc::ptr_eq(&one.artist_refs, &two.artist_refs));
+        assert!(one.meta.0.is_none());
+    }
+
+    #[test]
+    fn an_empty_meta_is_never_boxed() {
+        assert!(Meta::from(TrackMeta::default()).0.is_none());
+        let mut meta = Meta::default();
+        meta.edit(|meta| meta.isrc = None);
+        assert!(meta.0.is_none());
+        meta.edit(|meta| meta.isrc = Some("GBAAP0300011".to_owned()));
+        assert_eq!(meta.isrc.as_deref(), Some("GBAAP0300011"));
+        assert_ne!(meta, Meta::default());
+        meta.edit(|meta| meta.isrc = None);
+        assert!(meta.0.is_none());
+        assert_eq!(meta, Meta::default());
+    }
+
+    #[test]
+    fn repeated_text_is_shared_once() {
+        let track = |album: &str| Track {
+            artists: "New Order".into(),
+            artist_refs: Arc::from([ArtistRef {
+                name: "New Order".to_owned(),
+                id: Some("0yNLKJebCb8Aueb54LYya3".to_owned()),
+                channel: false,
+            }]),
+            album: album.into(),
+            album_artist: "".into(),
+            cover: Some(format!("https://cover/{album}").into()),
+            ..Track::default()
+        };
+        let mut tracks = [track("Low-Life"), track("Low-Life"), track("Brotherhood")];
+        assert!(!Arc::ptr_eq(&tracks[0].album, &tracks[1].album));
+
+        share_text(&mut tracks);
+        let [first, second, third] = &tracks;
+        assert!(Arc::ptr_eq(&first.album, &second.album));
+        assert!(Arc::ptr_eq(
+            first.cover.as_ref().unwrap(),
+            second.cover.as_ref().unwrap()
+        ));
+        assert!(!Arc::ptr_eq(&first.album, &third.album));
+        assert_eq!(&*third.album, "Brotherhood");
+        assert!(Arc::ptr_eq(&first.artists, &third.artists));
+        assert!(Arc::ptr_eq(&first.artist_refs, &third.artist_refs));
+        // an empty text goes back to the one every default track shares
+        assert!(Arc::ptr_eq(
+            &first.album_artist,
+            &Track::default().album_artist
+        ));
     }
 }

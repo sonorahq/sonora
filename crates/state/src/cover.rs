@@ -24,8 +24,8 @@ struct Art {
 pub struct Cover {
     session: Entity<Session>,
     playback: Entity<Playback>,
-    album: Option<String>,
-    thumbnail: Option<String>,
+    album: Option<Arc<str>>,
+    thumbnail: Option<Arc<str>>,
     large: Option<String>,
     full: Option<String>,
     cache: HashMap<String, Art>,
@@ -113,7 +113,7 @@ impl Cover {
             self.album = album.clone();
         }
 
-        let cached = album.as_ref().and_then(|id| self.cache.get(id)).cloned();
+        let cached = album.as_deref().and_then(|id| self.cache.get(id)).cloned();
         self.large = large.or_else(|| cached.as_ref().map(|art| art.large.clone()));
         self.full = full.or_else(|| cached.and_then(|art| art.full));
         cx.notify();
@@ -124,7 +124,7 @@ impl Cover {
         if self.large.is_some() || self.task.is_some() {
             return;
         }
-        self.load(id, cx);
+        self.load(id.to_string(), cx);
     }
 
     fn load(&mut self, id: String, cx: &mut Context<Self>) {

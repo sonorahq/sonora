@@ -119,8 +119,8 @@ impl SongView {
                 .as_ref()
                 .is_some_and(|url| url.starts_with("file://"));
         match local {
-            true => track.cover.clone().or(album_cover),
-            false => album_cover.or_else(|| track.cover.clone()),
+            true => track.cover.as_deref().map(str::to_owned).or(album_cover),
+            false => album_cover.or_else(|| track.cover.as_deref().map(str::to_owned)),
         }
     }
 
@@ -144,7 +144,7 @@ impl SongView {
 
         let mut meta = HeroMetaStrip::new().item(cells::artist_links(
             "song-artists",
-            track.artist_refs.clone(),
+            &track.artist_refs,
             track.artists.clone(),
             theme.muted_foreground,
         ));
@@ -271,7 +271,7 @@ impl SongView {
         let album = self.detail.read(cx).album();
         let album_name = album
             .map(|detail| detail.album.name.clone())
-            .unwrap_or_else(|| track.album.clone());
+            .unwrap_or_else(|| track.album.to_string());
         let release = self
             .release_label(track, cx)
             .unwrap_or_else(|| t!("common-unknown"));
@@ -323,7 +323,7 @@ impl SongView {
                                     )
                                 }),
                         )
-                        .chain(track.isrc.as_ref().map(|isrc| {
+                        .chain(track.meta.isrc.as_ref().map(|isrc| {
                             (
                                 "song-fact-isrc",
                                 t!("tags-isrc"),
@@ -341,7 +341,7 @@ impl SongView {
 
     fn credits(&self, track: &Track, cx: &Context<Self>) -> AnyElement {
         let theme = *cx.theme();
-        let rows: Vec<_> = if track.credits.is_empty() {
+        let rows: Vec<_> = if track.meta.credits.is_empty() {
             track
                 .artist_refs
                 .iter()
@@ -352,7 +352,7 @@ impl SongView {
                 })
                 .collect()
         } else {
-            track.credits.clone()
+            track.meta.credits.clone()
         };
         let portraits = self.detail.read(cx).portraits().clone();
         InfoCard::new(t!("song-credits"))
@@ -435,11 +435,11 @@ impl SongView {
             true => t!("common-not-available"),
             false => SharedString::from(track.genres.join(", ")),
         };
-        let languages = match track.languages.is_empty() {
+        let meta = &track.meta;
+        let languages = match meta.languages.is_empty() {
             true => t!("common-not-provided"),
             false => SharedString::from(
-                track
-                    .languages
+                meta.languages
                     .iter()
                     .map(|language| Self::language_label(language))
                     .collect::<Vec<_>>()
@@ -454,7 +454,7 @@ impl SongView {
                     .flex_col()
                     .gap_1()
                     .child(Fact::new(t!("song-genres"), genres).spoken("song-fact-genres"))
-                    .when_some(track.bpm, |this, bpm| {
+                    .when_some(meta.bpm, |this, bpm| {
                         this.child(
                             Fact::new(
                                 t!("song-tempo"),
@@ -463,15 +463,15 @@ impl SongView {
                             .spoken("song-fact-tempo"),
                         )
                     })
-                    .when(!track.tags.is_empty(), |this| {
+                    .when(!meta.tags.is_empty(), |this| {
                         this.child(
-                            Fact::new(t!("song-tags"), track.tags.join(", "))
+                            Fact::new(t!("song-tags"), meta.tags.join(", "))
                                 .spoken("song-fact-tags"),
                         )
                     })
-                    .when(!track.moods.is_empty(), |this| {
+                    .when(!meta.moods.is_empty(), |this| {
                         this.child(
-                            Fact::new(t!("song-moods"), track.moods.join(", "))
+                            Fact::new(t!("song-moods"), meta.moods.join(", "))
                                 .spoken("song-fact-moods"),
                         )
                     })

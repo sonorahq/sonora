@@ -1,7 +1,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui::accesskit::{Role, Toggled};
+use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, ClickEvent, Context, Entity, FontWeight, Pixels, Point, Render, ScrollEvent,
@@ -20,8 +20,8 @@ use ui::ActiveTheme as _;
 use ui::Listing as _;
 use ui::{
     Artwork, Button, Card, Deck, MIN_CONTENT, Modal, Mode, Pending, Picker, Pin, PinKind, Popovers,
-    Popup, Scrollbar, Scroller, TableDelegate, TableEvent, TableState, Text, effects, scrolled,
-    snapped, spoken, table,
+    Popup, Scrollbar, Scroller, TabBar, TableDelegate, TableEvent, TableState, Text, effects,
+    scrolled, snapped, spoken, table,
 };
 
 use crate::chrome::tools;
@@ -43,8 +43,6 @@ const SECTION: &str = "artist";
 const RELEASE_ROWS: usize = 2;
 const LISTED: usize = 5;
 const LISTED_MAX: usize = 10;
-/// The outline of a release filter chip, above and below its label.
-const CHIP_OUTLINE: Pixels = px(1.);
 /// The favorites dialog gives two song columns enough room for titles and controls.
 const FAVORITES_WIDTH: f32 = 5.;
 /// The least and the most room the banner adds above the hero, as shares of the cover's edge.
@@ -906,34 +904,25 @@ impl ArtistView {
                         .child(label)
                 })
                 .when(!filters.is_empty(), |this| {
-                    this.child(
-                        div()
-                            .flex()
-                            .gap_1()
-                            .children(filters.into_iter().map(|filter| {
-                                Button::new(filter.id())
-                                    .label(filter.label())
-                                    .small()
-                                    .outline()
-                                    // The label's line fills the chip inside its outline, so
-                                    // the label sits on whole pixels in the middle of it.
-                                    .line_height(theme.metrics.control_small - CHIP_OUTLINE * 2.)
-                                    .selected(self.release_filter == filter)
-                                    .aria_toggled(Toggled::from(self.release_filter == filter))
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        if this.release_filter == filter {
-                                            return;
-                                        }
-                                        this.set_release_view(
-                                            filter,
-                                            false,
-                                            grid.columns,
-                                            window,
-                                            cx,
-                                        );
-                                    }))
-                            })),
-                    )
+                    let chosen = self.release_filter;
+                    let bar = TabBar::new("artist-release-filters")
+                        .name(t!("artist-releases"))
+                        .max_w_full()
+                        .items(filters.into_iter().map(|filter| {
+                            Button::new(filter.id())
+                                .label(filter.label())
+                                .small()
+                                .ghost()
+                                .selected(chosen == filter)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    if this.release_filter == filter {
+                                        return;
+                                    }
+                                    this.set_release_view(filter, false, grid.columns, window, cx);
+                                }))
+                        }));
+                    // The column would stretch the bar to its full width.
+                    this.child(div().flex().child(bar))
                 })
                 .child(releases)
                 .children(self.release_toggle(grid.columns, cx))

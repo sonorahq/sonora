@@ -120,6 +120,12 @@ impl Snapshots {
             remembered.note(LibraryPart::Artists, kept.total);
             remembered.artists = kept.rows;
         }
+        music::share_text(
+            remembered
+                .tracks
+                .iter_mut()
+                .chain(&mut remembered.starred_tracks),
+        );
         Some(remembered)
     }
 

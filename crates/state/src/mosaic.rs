@@ -1,9 +1,9 @@
 use std::collections::{HashMap, HashSet};
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
+use std::{fs, io};
 
 use anyhow::{Context as _, Result, bail};
 use futures::AsyncReadExt as _;
@@ -19,11 +19,16 @@ const TILE: u32 = 256;
 const SIDE: u32 = TILE * 2;
 const COLUMNS: u32 = 2;
 
+/// How long after the folder last changed a listing of it serves one batch only. A change in the
+/// same tick as the listing leaves the folder's time as it was, and the coarsest filesystems keep
+/// that time to two seconds.
+const SETTLING: Duration = Duration::from_secs(2);
+
 /// Limits concurrent full-size decodes to one. Cover downloads wait outside this limit.
 static BUILDS: Semaphore = Semaphore::const_new(1);
 
-/// The last listing and the directory modification time that identifies it.
-static ON_DISK: LazyLock<Mutex<Listing>> = LazyLock::new(|| Mutex::new(Listing::default()));
+/// The last listing worth keeping for the next batch.
+static ON_DISK: Mutex<Option<Listing>> = Mutex::new(None);
 
 /// Serializes mosaic writes and the removal of superseded files.
 static WRITES: Mutex<()> = Mutex::new(());
@@ -34,57 +39,97 @@ pub(crate) type Tasks = HashMap<String, Rc<Task<()>>>;
 type Store<E> = fn(&mut E) -> &mut Tasks;
 type Paint<E> = fn(&mut E, String, u32, Vec<String>, &mut Context<E>);
 
-/// Directory timestamp and names from the last successful listing.
-#[derive(Default)]
+/// A listing of the mosaic folder, which holds while the folder's time stays `modified`.
 struct Listing {
-    modified: Option<SystemTime>,
+    modified: SystemTime,
     cache: Arc<Cache>,
 }
 
-/// One listing of the mosaic directory, shared across every lookup in a playlist batch.
-#[derive(Default)]
+/// One look at the mosaic folder, shared across every lookup in a playlist batch.
 pub(crate) struct Cache {
-    names: HashSet<String>,
+    folder: PathBuf,
+    /// The names the folder held, or `None` when it could not be listed, so each lookup checks
+    /// its own file instead.
+    names: Option<HashSet<String>>,
 }
 
 impl Cache {
     pub(crate) fn cached(&self, id: &str, stamp: u32) -> Option<String> {
         let name = name(id, stamp);
-        self.names
-            .contains(&name)
-            .then(|| located(&folder().join(name)))
+        self.holds(&name).then(|| located(&self.folder.join(name)))
     }
 
-    /// External covers are usable as supplied. Mosaic covers must still be in the listing.
+    /// External covers are usable as supplied. Mosaic covers must still be on disk.
     pub(crate) fn available(&self, cover: &str) -> bool {
         let mosaic = cover
             .strip_prefix("file://")
             .map(Path::new)
-            .and_then(|path| path.strip_prefix(folder()).ok());
-        mosaic.is_none_or(|name| name.to_str().is_some_and(|name| self.names.contains(name)))
+            .and_then(|path| path.strip_prefix(&self.folder).ok());
+        mosaic.is_none_or(|name| name.to_str().is_some_and(|name| self.holds(name)))
+    }
+
+    fn holds(&self, name: &str) -> bool {
+        match &self.names {
+            Some(names) => names.contains(name),
+            None => self.folder.join(name).is_file(),
+        }
     }
 }
 
 /// Checks the directory once for a batch and refreshes the listing when its entries change.
 pub(crate) fn cache() -> Arc<Cache> {
-    let mut cached = ON_DISK.lock().unwrap_or_else(PoisonError::into_inner);
-    let folder = folder();
-    let modified = fs::metadata(folder).and_then(|info| info.modified()).ok();
-    if modified != cached.modified {
-        *cached = match modified.and_then(|_| fs::read_dir(folder).ok()) {
-            Some(entries) => Listing {
-                modified,
-                cache: Arc::new(Cache {
-                    names: entries
-                        .flatten()
-                        .filter_map(|entry| entry.file_name().into_string().ok())
-                        .collect(),
-                }),
-            },
-            None => Listing::default(),
-        };
+    let mut held = ON_DISK.lock().unwrap_or_else(PoisonError::into_inner);
+    look(folder(), &mut held, SystemTime::now())
+}
+
+/// Looks at `folder` at `now`, reusing the listing `held` while the folder's time still matches
+/// it. A listing taken too soon after the folder changed to trust its time serves this batch
+/// alone.
+fn look(folder: &Path, held: &mut Option<Listing>, now: SystemTime) -> Arc<Cache> {
+    let modified = match fs::metadata(folder).and_then(|info| info.modified()) {
+        Ok(modified) => modified,
+        Err(error) => return unlisted(folder, held, error),
+    };
+    if let Some(listing) = held.as_ref().filter(|listing| listing.modified == modified) {
+        return listing.cache.clone();
     }
-    cached.cache.clone()
+    let entries = match fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(error) => return unlisted(folder, held, error),
+    };
+    let names = entries
+        .flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .collect();
+    let cache = Arc::new(Cache {
+        folder: folder.to_path_buf(),
+        names: Some(names),
+    });
+    let settled = now
+        .duration_since(modified)
+        .is_ok_and(|age| age >= SETTLING);
+    *held = settled.then(|| Listing {
+        modified,
+        cache: cache.clone(),
+    });
+    cache
+}
+
+/// The cache for a folder `error` kept from being listed: one holding nothing when the folder is
+/// not there, and otherwise one that checks each file itself. Nothing is kept for next time.
+fn unlisted(folder: &Path, held: &mut Option<Listing>, error: io::Error) -> Arc<Cache> {
+    *held = None;
+    let names = match error.kind() {
+        io::ErrorKind::NotFound => Some(HashSet::new()),
+        _ => {
+            log::debug!("mosaic: cannot list the cache folder: {error}");
+            None
+        }
+    };
+    Arc::new(Cache {
+        folder: folder.to_path_buf(),
+        names,
+    })
 }
 
 /// Fetches covers once for a group. A superseded row is skipped even if other rows in its
@@ -247,7 +292,7 @@ pub(crate) async fn build(
         fs::rename(&partial, &path).context("cannot write the mosaic")?;
         forget_older(&path);
         // A write in the same timestamp tick as the last listing leaves the folder time unchanged.
-        *ON_DISK.lock().unwrap_or_else(PoisonError::into_inner) = Listing::default();
+        *ON_DISK.lock().unwrap_or_else(PoisonError::into_inner) = None;
 
         Ok(located(&path))
     })
@@ -327,6 +372,42 @@ fn forget_older(kept: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A mosaic deleted within the tick its folder was listed in leaves the folder's time as it
+    /// was, and is still not found on the next look.
+    #[cfg(unix)]
+    #[test]
+    fn a_mosaic_deleted_as_its_folder_is_listed_is_not_found_again() {
+        let folder = tempfile::tempdir().unwrap();
+        let mosaic = folder.path().join(name("playlist", 4));
+        fs::write(&mosaic, b"png").unwrap();
+        let changed = fs::metadata(folder.path()).unwrap().modified().unwrap();
+        let mut held = None;
+        let first = look(folder.path(), &mut held, changed);
+        assert!(first.cached("playlist", 4).is_some());
+
+        fs::remove_file(&mosaic).unwrap();
+        let handle = fs::File::open(folder.path()).unwrap();
+        handle.set_modified(changed).unwrap();
+        let later = look(folder.path(), &mut held, changed + Duration::from_secs(60));
+        assert_eq!(later.cached("playlist", 4), None);
+    }
+
+    /// A folder that is there but cannot be listed still finds the mosaics in it.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_cannot_be_listed_is_checked_file_by_file() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let folder = tempfile::tempdir().unwrap();
+        fs::write(folder.path().join(name("playlist", 4)), b"png").unwrap();
+        let mode = |mode| fs::set_permissions(folder.path(), fs::Permissions::from_mode(mode));
+        mode(0o300).unwrap();
+        let cache = look(folder.path(), &mut None, SystemTime::now());
+        let found = cache.cached("playlist", 4);
+        mode(0o700).unwrap();
+        assert!(found.is_some());
+    }
 
     #[test]
     fn a_path_never_escapes_the_cache_directory() {

@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
 use gpui::{App, Context, Entity, Task};
-use music::{Track, TrackId};
+use music::{Track, TrackId, TrackMeta};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 pub use wire::Member;
@@ -1106,7 +1106,11 @@ fn outgoing(track: &Track, public_art: bool) -> Track {
         cover: track.cover.clone().filter(|_| public_art),
         duration: track.duration,
         explicit: track.explicit,
-        isrc: track.isrc.clone(),
+        meta: TrackMeta {
+            isrc: track.meta.isrc.clone(),
+            ..TrackMeta::default()
+        }
+        .into(),
         ..Track::default()
     }
 }

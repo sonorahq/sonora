@@ -69,6 +69,8 @@ trait CatalogBackend: Send + Sync {
     ) -> Result<GenreDetail>;
 }
 
+/// The signed-in provider. An album or playlist it hands over is kept in the cache and copied
+/// into every queue it plays from, so its tracks share their repeated text on the way in.
 struct ApiBackend(Arc<dyn MusicApi>);
 
 #[async_trait]
@@ -99,7 +101,9 @@ impl CatalogBackend for ApiBackend {
         self.0.track(id).await
     }
     async fn album(&self, id: &str) -> Result<AlbumDetail> {
-        self.0.album(id).await
+        let mut album = self.0.album(id).await?;
+        music::share_text(&mut album.tracks);
+        Ok(album)
     }
     async fn song_album(&self, id: &str) -> Result<Option<Album>> {
         self.0.song_album(id).await
@@ -112,14 +116,18 @@ impl CatalogBackend for ApiBackend {
         self.0.album_catalogue(album_id, artist_id).await
     }
     async fn playlist(&self, id: &str) -> Result<PlaylistDetail> {
-        self.0.playlist(id).await
+        let mut playlist = self.0.playlist(id).await?;
+        music::share_text(&mut playlist.tracks);
+        Ok(playlist)
     }
     async fn playlist_with_preview(
         &self,
         id: &str,
         preview: mpsc::Sender<PlaylistPreview>,
     ) -> Result<PlaylistDetail> {
-        self.0.playlist_with_preview(id, preview).await
+        let mut playlist = self.0.playlist_with_preview(id, preview).await?;
+        music::share_text(&mut playlist.tracks);
+        Ok(playlist)
     }
     async fn playlist_continuation(
         &self,
@@ -386,6 +394,7 @@ impl CatalogSource {
                     .first()
                     .and_then(|artist| artist.id.clone());
                 let mut credit_ids = track
+                    .meta
                     .credits
                     .iter()
                     .filter_map(|credit| credit.id.clone())
@@ -440,27 +449,29 @@ impl CatalogSource {
                         .find(|album_track| album_track.id == track.id)
                 });
                 let playcount = album_track
-                    .and_then(|track| track.playcount)
-                    .or(track.playcount);
+                    .and_then(|track| track.meta.playcount)
+                    .or(track.meta.playcount);
                 if let Some(album_track) = album_track {
                     if track.genres.is_empty() {
                         track.genres.clone_from(&album_track.genres);
                     }
-                    if track.tags.is_empty() {
-                        track.tags.clone_from(&album_track.tags);
-                    }
-                    if track.moods.is_empty() {
-                        track.moods.clone_from(&album_track.moods);
-                    }
+                    track.meta.edit(|meta| {
+                        if meta.tags.is_empty() {
+                            meta.tags.clone_from(&album_track.meta.tags);
+                        }
+                        if meta.moods.is_empty() {
+                            meta.moods.clone_from(&album_track.meta.moods);
+                        }
+                        meta.bpm = meta.bpm.or(album_track.meta.bpm);
+                    });
                     if track.album_artist.is_empty() {
                         track.album_artist.clone_from(&album_track.album_artist);
                     }
-                    track.bpm = track.bpm.or(album_track.bpm);
                 }
                 if track.album_artist.is_empty()
                     && let Some(album) = &album
                 {
-                    track.album_artist.clone_from(&album.album.artists);
+                    track.album_artist = album.album.artists.as_str().into();
                 }
                 Ok(SongPage {
                     track,
@@ -547,14 +558,14 @@ mod tests {
                 id: Some(TrackId::from(id)),
                 name: format!("{}:{id}", self.label),
                 playable: true,
-                artists: "Artist".to_owned(),
-                artist_refs: vec![ArtistRef {
+                artists: "Artist".into(),
+                artist_refs: Arc::from([ArtistRef {
                     name: "Artist".to_owned(),
                     id: Some("artist".to_owned()),
                     channel: false,
-                }],
-                album: "Album".to_owned(),
-                album_id: Some("album".to_owned()),
+                }]),
+                album: "Album".into(),
+                album_id: Some("album".into()),
                 track_number: 1,
                 disc_number: 1,
                 ..Default::default()

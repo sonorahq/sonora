@@ -894,8 +894,8 @@ fn songs(
 
         let fields = [
             (TITLE, track.name.as_str()),
-            (ARTIST, track.artists.as_str()),
-            (ALBUM, track.album.as_str()),
+            (ARTIST, &*track.artists),
+            (ALBUM, &*track.album),
         ];
         let Some(score) = favored(fit(&fields, query, folded), rank).max(rank) else {
             continue;
@@ -916,11 +916,11 @@ fn songs(
 
 /// An album as one of the lists `albums_of` draws from holds it, borrowed until it makes the cut.
 struct AlbumRow<'a> {
-    id: &'a String,
-    name: &'a String,
-    artists: &'a String,
+    id: &'a str,
+    name: &'a str,
+    artists: &'a str,
     artist_refs: &'a [ArtistRef],
-    cover: &'a Option<String>,
+    cover: Option<&'a str>,
     rank: Option<u32>,
     popularity: u32,
     year: i32,
@@ -929,11 +929,11 @@ struct AlbumRow<'a> {
 impl AlbumRow<'_> {
     fn hit(&self) -> Hit {
         Hit::Album(AlbumHit {
-            id: self.id.clone(),
-            name: self.name.clone(),
-            artists: self.artists.clone(),
+            id: self.id.to_owned(),
+            name: self.name.to_owned(),
+            artists: self.artists.to_owned(),
             artist_refs: self.artist_refs.to_vec(),
-            cover: self.cover.clone(),
+            cover: self.cover.map(str::to_owned),
             year: self.year,
         })
     }
@@ -951,7 +951,7 @@ fn albums_of(
         name: &album.name,
         artists: &album.artists,
         artist_refs: &album.artist_refs,
-        cover: &album.cover,
+        cover: album.cover.as_deref(),
         rank: None,
         popularity: 0,
         year: album.year,
@@ -966,18 +966,18 @@ fn albums_of(
             name: &album.name,
             artists: &album.artists,
             artist_refs: &album.artist_refs,
-            cover: &album.cover,
+            cover: album.cover.as_deref(),
             rank: Some(placed(at, total)),
             popularity: 0,
             year: album.year,
         });
     let derived = sources(library, &catalog.tracks).filter_map(|(track, rank)| {
         Some(AlbumRow {
-            id: track.album_id.as_ref()?,
+            id: track.album_id.as_deref()?,
             name: &track.album,
             artists: &track.artists,
             artist_refs: &track.artist_refs,
-            cover: &track.cover,
+            cover: track.cover.as_deref(),
             rank,
             popularity: track.popularity,
             year: 0,
@@ -988,10 +988,10 @@ fn albums_of(
     let mut seen: HashSet<&str> = HashSet::new();
     for row in saved.chain(found).chain(derived) {
         // an album already listed stays as it was first found, however this row fits
-        if !seen.is_empty() && seen.contains(row.id.as_str()) {
+        if !seen.is_empty() && seen.contains(row.id) {
             continue;
         }
-        let fields = [(TITLE, row.name.as_str()), (ARTIST, row.artists.as_str())];
+        let fields = [(TITLE, row.name), (ARTIST, row.artists)];
         let Some(score) = favored(fit(&fields, query, folded), row.rank).max(inherited(row.rank))
         else {
             continue;
@@ -1461,7 +1461,7 @@ mod tests {
             id: Some(TrackId::from(format!("{name}:{artists}"))),
             name: name.to_owned(),
             playable: true,
-            artists: artists.to_owned(),
+            artists: artists.into(),
             artist_refs: artists
                 .split(", ")
                 .map(|name| ArtistRef {
@@ -1470,8 +1470,8 @@ mod tests {
                     channel: false,
                 })
                 .collect(),
-            album: album.to_owned(),
-            album_id: Some(album.to_owned()),
+            album: album.into(),
+            album_id: Some(album.into()),
             ..Default::default()
         }
     }
@@ -1584,7 +1584,7 @@ mod tests {
         let Some(Hit::Song(first)) = hits.first() else {
             panic!("expected a song first");
         };
-        assert_eq!(first.artists, "Peggy Lee");
+        assert_eq!(&*first.artists, "Peggy Lee");
     }
 
     #[test]
@@ -1599,9 +1599,9 @@ mod tests {
     #[test]
     fn artists_with_the_same_name_keep_separate_ids() {
         let mut first = track("One", "Echo", "First");
-        first.artist_refs[0].id = Some("artist-one".to_owned());
+        Arc::make_mut(&mut first.artist_refs)[0].id = Some("artist-one".to_owned());
         let mut second = track("Two", "Echo", "Second");
-        second.artist_refs[0].id = Some("artist-two".to_owned());
+        Arc::make_mut(&mut second.artist_refs)[0].id = Some("artist-two".to_owned());
 
         let hits = rank(&[], &[], &[first, second], "echo");
         let ids: Vec<_> = hits
@@ -1619,8 +1619,8 @@ mod tests {
     #[test]
     fn artist_pictures_come_from_portraits() {
         let mut portrait = track("One", "Echo", "First");
-        portrait.artist_refs[0].id = Some("artist-one".to_owned());
-        portrait.cover = Some("https://album-cover".to_owned());
+        Arc::make_mut(&mut portrait.artist_refs)[0].id = Some("artist-one".to_owned());
+        portrait.cover = Some("https://album-cover".into());
 
         let portraits = HashMap::from([("artist-one".to_owned(), "https://portrait".to_owned())]);
         let hits = super::rank(

@@ -993,15 +993,12 @@ impl Output {
     /// Pauses the sink, and the shared stream once no other output plays and it has played out.
     pub fn pause(&self) {
         self.sink.pause();
-        if self.playing.swap(false, Ordering::Relaxed) {
-            self.device.rest();
-        }
+        self.rest();
     }
 
-    /// Rests the output while letting the sink drain retired chunks. Once the queue empties,
-    /// the chain skips the silence it supplies to the mixer.
-    pub fn stop(&self) {
-        self.sink.play();
+    /// Stops counting this output as playing, leaving the sink as it is, so the shared stream
+    /// pauses once no other output plays and it has played out.
+    pub fn rest(&self) {
         if self.playing.swap(false, Ordering::Relaxed) {
             self.device.rest();
         }

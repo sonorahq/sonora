@@ -54,16 +54,16 @@ pub struct Resume<O> {
 pub struct Stub {
     pub id: TrackId,
     pub name: String,
-    pub artists: String,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub credited: Vec<ArtistRef>,
-    pub album: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub album_artist: String,
+    pub artists: Arc<str>,
+    #[serde(skip_serializing_if = "<[ArtistRef]>::is_empty")]
+    pub credited: Arc<[ArtistRef]>,
+    pub album: Arc<str>,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    pub album_artist: Arc<str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub album_id: Option<String>,
+    pub album_id: Option<Arc<str>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub cover: Option<String>,
+    pub cover: Option<Arc<str>>,
     pub seconds: f32,
     pub explicit: bool,
     /// Which of the resume's `origins` the track was queued from.
@@ -1435,6 +1435,7 @@ fn connect_entry<O>(entry: &Entry<O>) -> Option<QueuedTrack> {
         recommended: entry.recommended,
         added_by: entry
             .track
+            .meta
             .added_by
             .as_ref()
             .map(|person| person.id.clone()),
@@ -1698,8 +1699,8 @@ mod tests {
     #[test]
     fn a_saved_track_keeps_what_the_player_bar_shows() {
         let mut source = track("abc");
-        source.artists = "One, Two".to_owned();
-        source.artist_refs = vec![
+        source.artists = "One, Two".into();
+        source.artist_refs = Arc::from([
             ArtistRef {
                 name: "One".to_owned(),
                 id: Some("a1".to_owned()),
@@ -1710,10 +1711,10 @@ mod tests {
                 id: None,
                 channel: false,
             },
-        ];
-        source.album = "Album".to_owned();
-        source.album_id = Some("al".to_owned());
-        source.cover = Some("https://cover".to_owned());
+        ]);
+        source.album = "Album".into();
+        source.album_id = Some("al".into());
+        source.cover = Some("https://cover".into());
         source.explicit = true;
 
         let saved = stub(&source).expect("a track with an id");

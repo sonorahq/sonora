@@ -9,7 +9,7 @@ use std::time::Duration;
 use music::escape;
 use music::{
     Album, ArtistRef, CoverSize, Credit, Encoding, Genre, LyricsLine, LyricsWord, Playlist,
-    ReleaseType, SavedArtist, Track, TrackId, UserProfile, Voice, iso_8601_to_epoch,
+    ReleaseType, SavedArtist, Track, TrackId, TrackMeta, UserProfile, Voice, iso_8601_to_epoch,
 };
 use serde::Deserialize;
 
@@ -316,29 +316,34 @@ impl Covers {
             id: Some(TrackId::Provider(item.id.clone())),
             name: item.name.clone().unwrap_or_default(),
             playable: true,
-            artists,
-            artist_refs,
-            album: item.album.clone().unwrap_or_default(),
-            album_artist: item.album_artist.clone().unwrap_or_default(),
-            album_id: item.album_id.clone().filter(|id| !id.is_empty()),
-            cover,
+            artists: artists.into(),
+            artist_refs: artist_refs.into(),
+            album: item.album.as_deref().unwrap_or_default().into(),
+            album_artist: item.album_artist.as_deref().unwrap_or_default().into(),
+            album_id: item
+                .album_id
+                .as_deref()
+                .filter(|id| !id.is_empty())
+                .map(Into::into),
+            cover: cover.map(Into::into),
             duration: item.duration(),
             added_at: iso_8601_to_epoch(item.date_created.as_deref()),
-            added_by: None,
             release_date: item
                 .premiere_date
                 .as_deref()
                 .and_then(music::ReleaseDate::parse)
                 .or_else(|| music::ReleaseDate::from_parts(item.production_year?, 0, 0)),
-            playcount: item.user_data.as_ref().and_then(|data| data.play_count),
             popularity: 0,
             explicit: false,
             track_number: item.index_number.unwrap_or(0),
             disc_number: item.parent_index_number.unwrap_or(1).max(1),
-            isrc: None,
             genres: item.genres,
-            languages: Vec::new(),
-            credits,
+            meta: TrackMeta {
+                playcount: item.user_data.as_ref().and_then(|data| data.play_count),
+                credits,
+                ..TrackMeta::default()
+            }
+            .into(),
             ..Track::default()
         }
     }

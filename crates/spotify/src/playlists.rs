@@ -417,7 +417,7 @@ async fn hydrate_tracks(
                 .as_ref()
                 .map(|stamp| stamp.seconds)
                 .filter(|&seconds| seconds > 0);
-            track.added_by = show_contributors
+            let added_by = show_contributors
                 .then(|| profiles::username(item.added_by_username.as_deref().unwrap_or_default()))
                 .filter(|id| !id.is_empty())
                 .map(|id| {
@@ -426,6 +426,7 @@ async fn hydrate_tracks(
                         .cloned()
                         .unwrap_or_else(|| Arc::new(Contributor::unnamed(id)))
                 });
+            track.meta.edit(|meta| meta.added_by = added_by);
             tracks.push(track);
         }
         if !pending.is_empty()
@@ -441,12 +442,14 @@ async fn hydrate_tracks(
         }
     }
     if playlist.is_some_and(|playlist| !playlist.blend) && show_contributors {
-        let mut contributors = tracks.iter().filter_map(|track| track.added_by.as_ref());
+        let mut contributors = tracks
+            .iter()
+            .filter_map(|track| track.meta.added_by.as_ref());
         if let Some(first) = contributors.next()
             && contributors.all(|added| added.id == first.id)
         {
             for track in &mut tracks {
-                track.added_by = None;
+                track.meta.edit(|meta| meta.added_by = None);
             }
         }
     }

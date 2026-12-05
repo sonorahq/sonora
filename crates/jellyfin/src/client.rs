@@ -1215,7 +1215,9 @@ impl MusicApi for JellyfinClient {
         let mut playlist = self.playlist_rights(self.covers.playlist(playlist)).await;
         playlist.track_count = tracks.len() as u32;
         if playlist.cover.is_none() {
-            playlist.cover = tracks.iter().find_map(|track| track.cover.clone());
+            playlist.cover = tracks
+                .iter()
+                .find_map(|track| track.cover.as_deref().map(str::to_owned));
         }
         Ok(PlaylistDetail {
             playlist,
@@ -1966,7 +1968,7 @@ mod tests {
         let track = &detail.tracks[0];
         assert_eq!(track.provider_id(), Some("t1"));
         assert_eq!(track.duration, Duration::from_millis(255_000));
-        assert_eq!(track.artists, "Björk");
+        assert_eq!(&*track.artists, "Björk");
         assert!(
             track
                 .cover
