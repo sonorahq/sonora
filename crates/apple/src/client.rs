@@ -1550,6 +1550,7 @@ impl MusicApi for AppleClient {
                 .iter()
                 .filter_map(wire::similar_artist)
                 .collect()),
+            mixed: None,
         }
     }
 

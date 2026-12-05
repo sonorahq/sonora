@@ -574,6 +574,7 @@ pub trait MusicApi: Send + Sync {
             albums,
             playlists,
             artists,
+            mixed: None,
         }
     }
 
