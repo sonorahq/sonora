@@ -91,12 +91,45 @@ artist-favorite-songs-count =
        *[other] { $count } آهنگ در علاقه‌مندی‌های شما
     }
 artist-releases = انتشارها
+release-countdown-heading = شمارش معکوس انتشار
+release-countdown-left =
+    در { $days ->
+        [one] { $days } روز
+       *[other] { $days } روز
+    }، { $hours ->
+        [one] { $hours } ساعت
+       *[other] { $hours } ساعت
+    }، { $minutes ->
+        [one] { $minutes } دقیقه
+       *[other] { $minutes } دقیقه
+    } و { $seconds ->
+        [one] { $seconds } ثانیه
+       *[other] { $seconds } ثانیه
+    } منتشر می‌شود
+release-countdown-days = { $count ->
+        [one] روز
+       *[other] روز
+    }
+release-countdown-hours = { $count ->
+        [one] ساعت
+       *[other] ساعت
+    }
+release-countdown-minutes = { $count ->
+        [one] دقیقه
+       *[other] دقیقه
+    }
+release-countdown-seconds = { $count ->
+        [one] ثانیه
+       *[other] ثانیه
+    }
 artist-filter-all = همه
 artist-filter-singles = تک‌آهنگ‌ها
 artist-filter-eps = ئی‌پی‌ها
 artist-appears-on = حضور در
 album-also-like = شاید این‌ها را هم بپسندید
-album-label = ℗ { $label }
+album-more-by = بیشتر از ⁨{ $artist }⁩
+album-similar-artists = هنرمندان مشابه
+album-label = ℗ ⁨{ $label }⁩
 album-disc = دیسک { $number }
 
 # user profile page
@@ -141,6 +174,7 @@ search-no-matches = نتیجه‌ای نیست
 search-results = نتایج
 search-artists = هنرمندان
 search-albums-playlists = آلبوم‌ها و لیست‌های پخش
+search-songs-stations = آهنگ‌ها و ایستگاه‌های رادیویی
 search-tag = { $kind } ·
 search-saved =
     { $count ->
@@ -202,3 +236,21 @@ tags-composer = آهنگساز
 tags-publisher = ناشر
 tags-isrc = ISRC
 tags-comment = نظر
+
+# New releases
+releases-eyebrow = از هنرمندانی که دنبال می‌کنید
+releases-checking = در حال بررسی { $done } از { $total } هنرمند
+releases-filters = نوع انتشار
+releases-filter-albums = آلبوم‌ها
+releases-filter-singles = تک‌آهنگ‌ها و ئی‌پی‌ها
+releases-filter-compilations = مجموعه‌ها
+releases-filter-appears-on = حضور در
+releases-empty = در این بازه انتشاری از هنرمندانی که دنبال می‌کنید نیست.
+releases-no-artists = هنرمندان را دنبال کنید تا انتشارهای تازه‌شان را اینجا ببینید.
+releases-filtered = انتشاری از این نوع‌ها نیست.
+releases-not-loaded = انتشارهای تازه بارگذاری نشدند.
+releases-load-more = بارگذاری بیشتر
+releases-unsupported = این سرویس هنوز از انتشارهای تازه پشتیبانی نمی‌کند.
+releases-guest = انتشارهای تازه در حالت مهمان در دسترس نیست. بدون ورود به حساب، سونورا نمی‌داند کدام هنرمندان را دنبال می‌کنید.
+releases-offline = برای کامل شدن بارگذاری انتشارهای تازه، دوباره وصل شوید.
+releases-incomplete = انتشارهای بعضی هنرمندان بارگذاری نشد.

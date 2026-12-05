@@ -350,8 +350,11 @@ impl ArtistView {
 
     fn set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
         self.mode = mode;
-        if mode == Mode::List {
-            self.table.clone().set_width(self.width, cx);
+        match mode {
+            Mode::List => self.table.clone().set_width(self.width, cx),
+            Mode::Grid => self
+                .scrollbar
+                .update(cx, |bar, cx| bar.clear_table_marker(cx)),
         }
         self.track_context = None;
         self.settings

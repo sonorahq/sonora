@@ -12,8 +12,21 @@ use gpui::{
 use crate::glide::Glide;
 use crate::motion::{Glowing as _, Sprung, paced, spring};
 use crate::theme::ActiveTheme as _;
+use crate::tooltip::{Perch, Tipped as _};
 
 const BAR: Pixels = px(6.);
+/// The thickness of the tick that marks the playing row.
+const TICK: Pixels = px(2.);
+/// How far the tick reaches past the bar on each side.
+const TICK_OVERHANG: Pixels = px(2.);
+/// The area around the tick that takes the pointer, since the tick alone is too thin to hit. It
+/// reaches from the region's edge inward past the bar.
+const TICK_HIT: Pixels = px(20.);
+const TICK_HIT_WIDTH: Pixels = px(24.);
+const TICK_GROUP: &str = "scrollbar-tick";
+/// How many screens long a region must be before it marks the playing row, since a shorter one
+/// reaches the row in a flick of the wheel.
+const TICK_SCREENS: f32 = 3.;
 const REACH: Pixels = px(2.);
 const THUMB_INSET: Pixels = px(4.);
 const MIN_THUMB: Pixels = px(24.);
@@ -127,6 +140,18 @@ pub fn scrolled(scroll: &ScrollHandle) -> Pixels {
     (-scroll.offset().y).clamp(Pixels::ZERO, scroll.max_offset().y)
 }
 
+/// A row a scrollbar marks on its track, in the scrolled content's own coordinates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RowMarker {
+    /// The middle of the row, measured from the top of the scrolled content.
+    pub center: Pixels,
+    /// How much of the top of the region a sticky header covers, so a row under it counts as
+    /// off screen.
+    pub covered_top: Pixels,
+    /// How much of the bottom of the region chrome such as a see-through player bar covers.
+    pub covered_bottom: Pixels,
+}
+
 pub struct Scrollbar {
     scroll: ScrollHandle,
     list: Option<ListState>,
@@ -142,6 +167,8 @@ pub struct Scrollbar {
     always_visible: bool,
     /// Whether the bar only shows where the region is while it scrolls and takes no pointer.
     passive: bool,
+    /// The playing row a table asked to mark, if any.
+    marker: Option<RowMarker>,
     track_inset: Pixels,
     /// How far the thumb stands in from the region's side edge.
     edge_inset: Pixels,
@@ -177,6 +204,7 @@ impl Scrollbar {
             on_thumb: false,
             always_visible: false,
             passive: false,
+            marker: None,
             track_inset: Pixels::ZERO,
             edge_inset: THUMB_INSET,
             track_top: Pixels::ZERO,
@@ -205,6 +233,24 @@ impl Scrollbar {
         let mut scrollbar = Self::new(ScrollHandle::new());
         scrollbar.list = Some(list);
         scrollbar
+    }
+
+    /// Marks a table row on the track until the row itself scrolls into view.
+    pub fn set_table_marker(&mut self, marker: Option<RowMarker>, cx: &mut Context<Self>) {
+        if self.marker == marker {
+            return;
+        }
+        self.marker = marker;
+        cx.notify();
+    }
+
+    /// Clears the marker when a shared region stops displaying a table.
+    pub fn clear_table_marker(&mut self, cx: &mut Context<Self>) {
+        if self.marker.is_none() {
+            return;
+        }
+        self.marker = None;
+        cx.notify();
     }
 
     pub fn always_visible(mut self) -> Self {
@@ -717,6 +763,23 @@ impl Render for Scrollbar {
         };
         let resting = RESTING * shown;
 
+        // The tick sits where the thumb's middle would be with the row centred, so scrolling to
+        // the row brings the thumb onto it even when the thumb is held at its minimum length.
+        // It goes away while the row is on screen clear of whatever covers the region's edges,
+        // and a short region never shows it.
+        let current = self
+            .marker
+            .filter(|_| content >= viewport * TICK_SCREENS)
+            .filter(|marker| {
+                marker.center < offset + marker.covered_top
+                    || marker.center > offset + viewport - marker.covered_bottom
+            })
+            .map(|marker| {
+                let centred = ((marker.center - viewport / 2.) / hidden).clamp(0., 1.);
+                let top = (travel * centred + thumb / 2. - TICK_HIT / 2.)
+                    .clamp(Pixels::ZERO, (track - TICK_HIT).max(Pixels::ZERO));
+                (marker.center, top)
+            });
         let jump = target.clone();
         let drag = target.clone();
         let started = target.clone();
@@ -795,6 +858,60 @@ impl Render for Scrollbar {
                     this.moved(offset, cx);
                 }),
             )
+            .when_some(current, |this, (position, top)| {
+                let jump_to_marker =
+                    move |bar: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                        bar.stirred();
+                        bar.aim(
+                            -(position - viewport / 2.).clamp(Pixels::ZERO, hidden),
+                            window,
+                        );
+                        cx.notify();
+                    };
+                this.child(deferred(
+                    div()
+                        .id("scrollbar-current-row")
+                        .absolute()
+                        .top(top)
+                        .right(REACH)
+                        .w(TICK_HIT_WIDTH)
+                        .h(TICK_HIT)
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .pr((self.edge_inset - TICK_OVERHANG).max(Pixels::ZERO))
+                        .group(TICK_GROUP)
+                        .child(
+                            div()
+                                .w(BAR + TICK_OVERHANG * 2.)
+                                .h(TICK)
+                                .rounded(TICK / 2.)
+                                .bg(theme.primary)
+                                .group_hover(TICK_GROUP, move |style| {
+                                    style.bg(theme.primary_hover)
+                                }),
+                        )
+                        .cursor_pointer()
+                        .role(gpui::accesskit::Role::Button)
+                        .aria_label(i18n::lookup("queue-now-playing", None))
+                        .tip("queue-now-playing", Perch::Below)
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                                window.prevent_default();
+                                cx.stop_propagation();
+                                jump_to_marker(this, window, cx);
+                            }),
+                        )
+                        .on_a11y_action(gpui::accesskit::Action::Click, {
+                            let bar = bar.clone();
+                            move |_, window, cx| {
+                                bar.update(cx, |this, cx| jump_to_marker(this, window, cx))
+                                    .ok();
+                            }
+                        }),
+                ))
+            })
             .child(
                 div()
                     .id(("scrollbar-thumb", cx.entity_id()))
