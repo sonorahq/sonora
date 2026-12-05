@@ -1119,9 +1119,9 @@ impl<O: Clone + PartialEq> Order<O> {
         let mut tail = Vec::new();
         let mut kept = Vec::new();
         let known: HashSet<&str> = self.source.iter().map(|entry| entry.uid.as_str()).collect();
-        // the collection's songs the session names keep their occurrence ids, so the source
-        // still knows them for unshuffle and smart shuffle
-        let mut reused: HashMap<TrackId, VecDeque<String>> = HashMap::new();
+        // the collection's songs and smart shuffle's picks the session names keep their
+        // occurrence ids and markers, so the source still knows the one and not the other
+        let mut reused: HashMap<TrackId, VecDeque<(String, bool)>> = HashMap::new();
         for entry in self.upcoming.drain(..) {
             if entry.kind == QueueKind::Suggested || entry.is_local() {
                 kept.push(entry);
@@ -1130,15 +1130,18 @@ impl<O: Clone + PartialEq> Order<O> {
             let named = last.is_some() && entry.id() == last.as_ref();
             if beyond && entry.kind == QueueKind::Context {
                 tail.push(entry);
-            } else if known.contains(entry.uid.as_str())
-                && let Some(id) = entry.id()
+            } else if (entry.recommended || known.contains(entry.uid.as_str()))
+                && let Some(id) = entry.id().cloned()
             {
-                reused.entry(id.clone()).or_default().push_back(entry.uid);
+                reused
+                    .entry(id)
+                    .or_default()
+                    .push_back((entry.uid, entry.recommended));
             }
             beyond |= named;
         }
         let shared = tracks.into_iter().map(|(track, queued)| {
-            let uid = match queued {
+            let matched = match queued {
                 true => None,
                 false => track
                     .id
@@ -1149,7 +1152,10 @@ impl<O: Clone + PartialEq> Order<O> {
                 true => QueueKind::Queued,
                 false => QueueKind::Context,
             };
-            Entry::with_uid(uid.unwrap_or_else(queue_uid), track, origin.clone(), kind)
+            let (uid, recommended) = matched.unwrap_or_else(|| (queue_uid(), false));
+            let mut entry = Entry::with_uid(uid, track, origin.clone(), kind);
+            entry.recommended = recommended;
+            entry
         });
         self.upcoming = shared.chain(tail).chain(kept).collect();
         self.suggested += 1;
@@ -1390,6 +1396,9 @@ impl<O: Clone + PartialEq> Order<O> {
         let mut entries = std::mem::take(&mut self.past);
         entries.extend(self.current.take());
         entries.extend(self.upcoming.drain(..));
+        // smart shuffle's picks would be shuffled in as the collection's songs, so they go and
+        // the next loop is mixed afresh
+        entries.retain(|entry| !entry.recommended);
         for entry in &mut entries {
             entry.kind = QueueKind::Context;
         }
