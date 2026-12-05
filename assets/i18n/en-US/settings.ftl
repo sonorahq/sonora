@@ -643,6 +643,7 @@ settings-song-api-port = Port
 settings-song-api-token = Authentication token
 settings-song-api-show-token = Show token
 settings-song-api-hide-token = Hide token
+settings-song-api-external-change = Settings changed elsewhere. Saving will keep your edits.
 settings-song-api-status = Server status
 settings-song-api-status-stopped = Not running
 settings-song-api-status-starting = Starting…
