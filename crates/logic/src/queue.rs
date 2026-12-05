@@ -19,6 +19,8 @@ pub use sections::{QueuePosition, QueueSections, QueueSlot};
 const PAST_LIMIT: usize = 500;
 const KEPT_PAST: usize = 20;
 const KEPT_UPCOMING: usize = 200;
+/// How many of the collection's songs play between two of smart shuffle's recommendations.
+pub const SMART_SPACING: usize = 3;
 
 /// A queue as it is saved for the next launch. `O` is how the app names the collection a track
 /// was queued from.
@@ -1190,6 +1192,61 @@ impl<O: Clone + PartialEq> Order<O> {
         self.source.extend(entries.iter().cloned());
         self.insert_entries(at, entries);
         self.changed();
+    }
+
+    /// Mixes `tracks` into what is ahead as smart shuffle's recommendations, one after every
+    /// [`SMART_SPACING`] of the collection's songs, carrying on after the ones mixed in before.
+    /// Only a shuffled order takes them, and what does not fit before the suggestions is dropped.
+    pub fn recommend(&mut self, tracks: Vec<Track>, origin: O) {
+        if !self.shuffle {
+            return;
+        }
+        let mut tracks = tracks.into_iter().peekable();
+        let mut at = self.mixed_end();
+        let mut counted = 0;
+        let mut mixed = false;
+        while at < self.context_end() && tracks.peek().is_some() {
+            let entry = &self.upcoming[at];
+            let song = entry.kind == QueueKind::Context && !entry.recommended;
+            at += 1;
+            if !song {
+                continue;
+            }
+            counted += 1;
+            if counted < SMART_SPACING {
+                continue;
+            }
+            counted = 0;
+            let Some(track) = tracks.next() else {
+                break;
+            };
+            let mut entry = Entry::new(track, Some(origin.clone()), QueueKind::Context);
+            entry.recommended = true;
+            self.upcoming.insert(at, entry);
+            at += 1;
+            mixed = true;
+        }
+        if mixed {
+            self.changed();
+        }
+    }
+
+    /// How many of the collection's songs are ahead after the last recommendation smart shuffle
+    /// mixed in, which is how far its recommendations still have to reach.
+    pub fn unmixed(&self) -> usize {
+        self.upcoming
+            .range(self.mixed_end()..self.context_end())
+            .filter(|entry| entry.kind == QueueKind::Context && !entry.recommended)
+            .count()
+    }
+
+    /// The gap right after the last recommendation ahead, or the start when there is none, which
+    /// says how far ahead smart shuffle's recommendations reach.
+    pub fn mixed_end(&self) -> usize {
+        self.upcoming
+            .iter()
+            .rposition(|entry| entry.recommended)
+            .map_or(0, |at| at + 1)
     }
 
     /// Inserts `entries` at `at`, keeping their order.
