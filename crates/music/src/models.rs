@@ -522,6 +522,20 @@ pub struct Found {
     pub albums: anyhow::Result<Vec<Album>>,
     pub playlists: anyhow::Result<Vec<Playlist>>,
     pub artists: anyhow::Result<Vec<SavedArtist>>,
+    /// Where each row stood in the provider's one ranking across every kind, for a search that
+    /// mixes them. `None` where each kind was ranked on its own.
+    pub mixed: Option<Mixed>,
+}
+
+/// The places the rows of a mixed search held in the provider's one ranking, counted from the
+/// top. Each list follows the rows of its kind in `Found`, so `tracks[2]` is where the third
+/// song stood.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Mixed {
+    pub tracks: Vec<usize>,
+    pub albums: Vec<usize>,
+    pub playlists: Vec<usize>,
+    pub artists: Vec<usize>,
 }
 
 impl Found {
@@ -533,6 +547,7 @@ impl Found {
             playlists: Err(again()),
             artists: Err(again()),
             tracks: Err(error),
+            mixed: None,
         }
     }
 
@@ -564,6 +579,7 @@ impl Found {
             albums,
             playlists,
             artists,
+            mixed: None,
         }
     }
 }

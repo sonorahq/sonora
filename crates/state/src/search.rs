@@ -8,8 +8,8 @@ use anyhow::Result;
 use gpui::{App, Context, Entity, Task};
 use music::link::{self, Linked};
 use music::{
-    Album, ArtistRef, Found, MusicApi, Playlist, RadioStation, SavedArtist, SearchPart, Track,
-    TrackId,
+    Album, ArtistRef, Found, Mixed, MusicApi, Playlist, RadioStation, SavedArtist, SearchPart,
+    Track, TrackId,
 };
 use serde::{Deserialize, Serialize};
 use tokio::task::AbortHandle;
@@ -173,6 +173,9 @@ pub(crate) struct Catalog {
     pub(crate) albums: Vec<Album>,
     pub(crate) playlists: Vec<Playlist>,
     pub(crate) artists: Vec<SavedArtist>,
+    /// Where each row stood in the provider's one ranking across every kind, when its search
+    /// mixed them. The rows then keep that order rather than being ranked here.
+    pub(crate) mixed: Option<Mixed>,
 }
 
 impl Catalog {
@@ -181,6 +184,7 @@ impl Catalog {
         self.albums.clear();
         self.playlists.clear();
         self.artists.clear();
+        self.mixed = None;
     }
 
     fn is_empty(&self) -> bool {
@@ -190,8 +194,10 @@ impl Catalog {
             && self.artists.is_empty()
     }
 
-    /// Takes in the kind a search handed over early, in place of what that kind held.
+    /// Takes in the kind a search handed over early, in place of what that kind held. The rows of
+    /// a mixed search lose their places then, since the kinds no longer come from one ranking.
     fn put(&mut self, part: SearchPart) {
+        self.mixed = None;
         match part {
             SearchPart::Tracks(rows) => self.tracks = rows,
             SearchPart::Albums(rows) => self.albums = rows,
@@ -616,12 +622,15 @@ impl Search {
                     albums: kept_albums,
                     playlists: kept_playlists,
                     artists: kept_artists,
+                    ..
                 } = std::mem::take(&mut this.catalog);
                 this.catalog = Catalog {
                     tracks: salvaged(found.tracks, tracks, &mut trouble),
                     albums: salvaged(found.albums, kept_albums, &mut trouble),
                     playlists: salvaged(found.playlists, kept_playlists, &mut trouble),
                     artists: salvaged(found.artists, kept_artists, &mut trouble),
+                    // a kind kept from before has no place in the new ranking
+                    mixed: found.mixed.filter(|_| trouble.is_empty()),
                 };
                 match trouble.first() {
                     Some(reason) if !local => Network::failed(reason, cx),
@@ -854,6 +863,9 @@ fn rank_kept(
     if query.terms.is_empty() {
         return Vec::new();
     }
+    if let Some(mixed) = &catalog.mixed {
+        return in_provider_order(rows, kept, stations, catalog, mixed, portraits, asked);
+    }
 
     let mut folded = Folded::default();
     let mut all = songs(rows.tracks, kept, &catalog.tracks, &query, &mut folded);
@@ -882,6 +894,88 @@ fn rank_kept(
     order(&mut all);
 
     all.into_iter().map(|scored| scored.hit).collect()
+}
+
+/// The hits of a search the provider ranked across every kind at once: what the library and the
+/// stations hold that fits `asked` first, ranked as `rank_kept` ranks them, then the provider's
+/// rows in its own order, less those already listed. No artist or album is drawn from the
+/// provider's songs, since its ranking already picked the ones that fit.
+fn in_provider_order(
+    rows: SearchRows<'_>,
+    kept: &dyn Fn(&TrackId) -> bool,
+    stations: &[&RadioStation],
+    catalog: &Catalog,
+    mixed: &Mixed,
+    portraits: &HashMap<String, String>,
+    asked: &str,
+) -> Vec<Hit> {
+    let mut hits = rank_kept(rows, kept, stations, &Catalog::default(), portraits, asked);
+    let mut listed: HashSet<String> = hits.iter().map(Hit::key).collect();
+
+    let mut found: Vec<(usize, Hit)> = Vec::new();
+    found.extend(
+        mixed
+            .tracks
+            .iter()
+            .zip(&catalog.tracks)
+            .map(|(&at, track)| (at, Hit::Song(Box::new(track.clone())))),
+    );
+    found.extend(
+        mixed
+            .albums
+            .iter()
+            .zip(&catalog.albums)
+            .map(|(&at, album)| {
+                let hit = Hit::Album(AlbumHit {
+                    id: album.id.clone(),
+                    name: album.name.clone(),
+                    artists: album.artists.clone(),
+                    artist_refs: album.artist_refs.clone(),
+                    cover: album.cover.clone(),
+                    year: album.year,
+                });
+                (at, hit)
+            }),
+    );
+    found.extend(
+        mixed
+            .playlists
+            .iter()
+            .zip(&catalog.playlists)
+            .map(|(&at, list)| {
+                let hit = Hit::Playlist(PlaylistHit {
+                    id: list.id.clone(),
+                    name: list.name.clone(),
+                    owner: list.owner.clone(),
+                    cover: list.cover.clone(),
+                });
+                (at, hit)
+            }),
+    );
+    found.extend(
+        mixed
+            .artists
+            .iter()
+            .zip(&catalog.artists)
+            .map(|(&at, artist)| {
+                let hit = Hit::Artist(ArtistHit {
+                    name: artist.name.clone(),
+                    id: Some(artist.id.clone()),
+                    cover: pictured(artist.cover.as_ref(), Some(&artist.id), portraits)
+                        .map(str::to_owned),
+                    saved: 0,
+                });
+                (at, hit)
+            }),
+    );
+    found.sort_by_key(|(at, _)| *at);
+    hits.extend(
+        found
+            .into_iter()
+            .map(|(_, hit)| hit)
+            .filter(|hit| listed.insert(hit.key())),
+    );
+    hits
 }
 
 /// The hits of `kind` for `asked` in the local library alone, best first and at most `take` of

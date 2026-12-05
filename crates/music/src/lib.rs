@@ -41,7 +41,7 @@ pub use models::{
     Album, AlbumCatalogue, AlbumDetail, Arrival, Artist, ArtistCatalogue, ArtistProfile, ArtistRef,
     Comment, Contributor, CoverSize, Credit, Engagement, Fan, Fans, Found, Genre, GenreDetail,
     GenreItem, GenreSection, HomeFeed, ImportedPlaylist, Lyrics, LyricsHit, LyricsLane, LyricsLine,
-    LyricsQuery, LyricsWord, PinOutcome, PinTarget, PinTargetKind, Playlist, PlaylistDetail,
+    LyricsQuery, LyricsWord, Mixed, PinOutcome, PinTarget, PinTargetKind, Playlist, PlaylistDetail,
     RadioStation, ReleaseType, RomanizedText, SavedArtist, ScanDepth, ScanReport, StationDraft,
     Track, TrackKey, TrackTags, UserDetail, UserProfile, Voice, WritingSystem,
 };
@@ -729,6 +729,7 @@ pub trait MusicApi: Send + Sync {
             albums,
             playlists,
             artists,
+            mixed: None,
         }
     }
 

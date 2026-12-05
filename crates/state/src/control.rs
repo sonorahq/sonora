@@ -703,12 +703,14 @@ impl Control {
             albums,
             playlists,
             artists,
+            ..
         } = found;
         let catalog = Catalog {
             tracks: tracks.unwrap_or_default(),
             albums: albums.unwrap_or_default(),
             playlists: playlists.unwrap_or_default(),
             artists: artists.unwrap_or_default(),
+            mixed: None,
         };
         let library = self.library.read(cx).state(Shelf::Streaming);
         let ranked = search::rank(

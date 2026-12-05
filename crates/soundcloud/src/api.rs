@@ -17,8 +17,8 @@ use music::cover::{self, CoverLimits};
 use music::{
     Album, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Comment, Contributor, CoverSize,
     Engagement, Fans, Feed, Found, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed,
-    MediaKind, MusicApi, Page, Pages, Playlist, PlaylistDetail, RadioSeed, SavedArtist, SearchPart,
-    Track, TrackId, UserProfile, order,
+    MediaKind, Mixed, MusicApi, Page, Pages, Playlist, PlaylistDetail, RadioSeed, SavedArtist,
+    SearchPart, Track, TrackId, UserProfile, order,
 };
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -900,19 +900,36 @@ impl MusicApi for SoundCloudClient {
             Ok(found) => found,
             Err(error) => return Found::failed(error),
         };
-        let rows = wire::rows(&found);
-        let of = |kind: &'static str| rows.iter().filter(move |row| row["kind"] == kind);
+        // each row keeps the place SoundCloud gave it, which is the order the panel shows
+        let (mut tracks, mut albums, mut playlists, mut artists) = Default::default();
+        let mut mixed = Mixed::default();
+        for (at, row) in wire::rows(&found).iter().enumerate() {
+            match row["kind"].as_str() {
+                Some("track") => placed(&mut tracks, &mut mixed.tracks, at, wire::track(row)),
+                Some("playlist") if wire::is_album(row) => {
+                    placed(&mut albums, &mut mixed.albums, at, wire::album(row));
+                }
+                Some("playlist") => placed(
+                    &mut playlists,
+                    &mut mixed.playlists,
+                    at,
+                    wire::playlist(row, self.user()),
+                ),
+                Some("user") => placed(
+                    &mut artists,
+                    &mut mixed.artists,
+                    at,
+                    wire::saved_artist(row),
+                ),
+                _ => {}
+            }
+        }
         Found {
-            tracks: Ok(of("track").filter_map(wire::track).collect()),
-            albums: Ok(of("playlist")
-                .filter(|set| wire::is_album(set))
-                .filter_map(wire::album)
-                .collect()),
-            playlists: Ok(of("playlist")
-                .filter(|set| !wire::is_album(set))
-                .filter_map(|set| wire::playlist(set, self.user()))
-                .collect()),
-            artists: Ok(of("user").filter_map(wire::saved_artist).collect()),
+            tracks: Ok(tracks),
+            albums: Ok(albums),
+            playlists: Ok(playlists),
+            artists: Ok(artists),
+            mixed: Some(mixed),
         }
     }
 
@@ -1364,6 +1381,14 @@ impl SoundCloudClient {
 /// Every track of a listing.
 fn tracks(page: &Value) -> Vec<Track> {
     wire::rows(page).iter().filter_map(wire::track).collect()
+}
+
+/// Keeps a row of a mixed search that read, with the place `at` it held.
+fn placed<T>(rows: &mut Vec<T>, places: &mut Vec<usize>, at: usize, row: Option<T>) {
+    if let Some(row) = row {
+        rows.push(row);
+        places.push(at);
+    }
 }
 
 /// Every release of a listing.
