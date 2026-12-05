@@ -475,9 +475,13 @@ impl Render for TitleBar {
             .when(
                 !self.options.transparent && (self.options.sheet || !theme.transparent),
                 |this| {
-                    this.bg(match self.options.sheet {
-                        true => theme.sidebar,
-                        false => theme.background,
+                    let on_home = self.options.sheet
+                        && !theme.transparent
+                        && Sonora::global(cx).settings.read(cx).home_backdrop();
+                    this.bg(match (self.options.sheet, on_home) {
+                        (true, true) => theme.sidebar.opacity(0.38),
+                        (true, false) => theme.sidebar,
+                        (false, _) => theme.background,
                     })
                 },
             )

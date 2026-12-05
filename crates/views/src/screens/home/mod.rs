@@ -1,4 +1,5 @@
 use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::chrome::Chrome;
 use crate::shared::menus::{Item, ItemMenu};
@@ -6,12 +7,12 @@ use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Context, Entity, MouseDownEvent, Pixels, Point, Render, ScrollHandle,
-    WeakEntity, Window, div, px,
+    SpringConfig, Task, WeakEntity, Window, div, linear_color_stop, linear_gradient, px,
 };
 use i18n::t;
 use music::GenreItem;
-use state::{Home, Network, Playback, Sonora};
-use ui::{ActiveTheme as _, Lazy, Mode, Popup, Scrollbar, Scroller};
+use state::{Home, Network, Playback, PlaybackState, Sonora};
+use ui::{ActiveTheme as _, CoverPalette, Lazy, Mode, Popup, Scrollbar, Scroller, Sprung, palette};
 
 use crate::shared::picks::{Picks, Shape};
 use crate::shared::shelves::Shelves;
@@ -19,6 +20,22 @@ use crate::shared::tracks::{PlaybackStatus, playback_status};
 use crate::shared::trouble;
 
 const STEADY: Pixels = px(0.5);
+/// Total height of the soft faded gradient backdrop at the top of the window.
+pub(crate) const BACKDROP_HEIGHT: Pixels = px(840.);
+/// Accent glow at the top of the window when cover art colours are sampled.
+const HERO_ART_GLOW: f32 = 0.18;
+/// Secondary tint at the top of the window when cover art colours are sampled.
+const HERO_ART_BASE: f32 = 0.24;
+/// Default accent glow when no song is playing or paused.
+const HERO_FALLBACK_GLOW: f32 = 0.14;
+/// Default secondary tint when no song is playing or paused.
+const HERO_FALLBACK_BASE: f32 = 0.22;
+/// Vertical point (0..1) where the backdrop finishes fading into the page ground.
+const HERO_FADE_END: f32 = 0.96;
+/// Spring for crossfading between Home backdrop gradients when the active track changes.
+const HERO_FADE_SPRING: SpringConfig = ui::spring(0.55, 0.);
+/// Threshold at which the backdrop crossfade spring counts as settled.
+const HERO_FADE_REST: f32 = 1e-3;
 
 pub(crate) struct HomeView {
     home: Entity<Home>,
@@ -31,6 +48,114 @@ pub(crate) struct HomeView {
     /// The submenu state of a track's context menu.
     menus: ItemMenu,
     context_menu: Option<(Item, Point<Pixels>)>,
+}
+
+/// Crossfading window backdrop view, cached once settled so window moves do not re-paint.
+pub(crate) struct Backdrop {
+    playback: Entity<Playback>,
+    cover: Option<Arc<str>>,
+    palette: CoverPalette,
+    prev_palette: Option<CoverPalette>,
+    fade: Option<Sprung>,
+    task: Option<Task<()>>,
+}
+
+impl Backdrop {
+    /// Creates a backdrop view observing playback and theme changes.
+    pub(crate) fn new(playback: Entity<Playback>, cx: &mut Context<Self>) -> Self {
+        cx.observe(&playback, |this, _, cx| this.sync_cover(cx))
+            .detach();
+        cx.observe_global::<ui::Theme>(|_, cx| cx.notify()).detach();
+
+        let mut backdrop = Self {
+            playback,
+            cover: None,
+            palette: CoverPalette::default(),
+            prev_palette: None,
+            fade: None,
+            task: None,
+        };
+        backdrop.sync_cover(cx);
+        backdrop
+    }
+
+    /// Whether the backdrop is currently crossfading and should bypass the view cache.
+    pub(crate) fn is_fading(&self) -> bool {
+        self.fade.is_some()
+    }
+
+    fn sync_cover(&mut self, cx: &mut Context<Self>) {
+        let next = active_cover(&self.playback, cx);
+        if next == self.cover {
+            return;
+        }
+        self.cover = next.clone();
+
+        let Some(cover) = next else {
+            self.task = None;
+            self.start_fade(CoverPalette::default(), cx);
+            return;
+        };
+
+        let sampled = palette(cover.clone(), cx);
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let palette = sampled.await;
+            this.update(cx, |this, cx| {
+                if this.cover.as_ref() == Some(&cover) {
+                    this.start_fade(palette, cx);
+                }
+            })
+            .ok();
+        }));
+    }
+
+    fn start_fade(&mut self, next: CoverPalette, cx: &mut Context<Self>) {
+        if (next.primary, next.secondary) == (self.palette.primary, self.palette.secondary) {
+            return;
+        }
+        if cx.reduce_motion() {
+            self.prev_palette = None;
+            self.fade = None;
+        } else {
+            self.prev_palette = Some(self.palette);
+            self.fade = Some(Sprung::at(0.));
+        }
+        self.palette = next;
+        cx.notify();
+    }
+}
+
+impl Render for Backdrop {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let progress = match &mut self.fade {
+            Some(spring) => {
+                let value = spring
+                    .follow(1., HERO_FADE_SPRING, HERO_FADE_REST, window, cx)
+                    .clamp(0., 1.);
+                if spring.resting() {
+                    self.prev_palette = None;
+                    self.fade = None;
+                    1.
+                } else {
+                    value
+                }
+            }
+            None => 1.,
+        };
+
+        let theme = cx.theme();
+        let fading = self.fade.is_some();
+
+        div()
+            .size_full()
+            .overflow_hidden()
+            .when(fading, |this| {
+                this.when_some(self.prev_palette, |this, prev| {
+                    this.child(backdrop_layer(prev, theme).opacity(1. - progress))
+                })
+            })
+            .child(backdrop_layer(self.palette, theme).when(fading, |this| this.opacity(progress)))
+    }
 }
 
 #[derive(Default)]
@@ -126,10 +251,14 @@ impl HomeView {
         let opened = items.clone();
         let home = cx.entity().downgrade();
 
+        let home_state = self.home.read(cx);
+        let loading = home_state.is_loading(cx) || home_state.is_feeding();
+
         Picks::mixed("quick-picks", items, self.playback.clone(), width, page)
             .title("home-quick-picks")
             .vacancy("home-quick-picks-empty")
-            .loading(self.home.read(cx).is_loading(cx))
+            .faded()
+            .loading(loading)
             .on_previous(cx.listener(|this, _, _, cx| {
                 this.quick_picks.page = this.quick_picks.page.saturating_sub(1);
                 this.context_menu = None;
@@ -219,12 +348,16 @@ impl Render for HomeView {
         let sections = self.home.read(cx).sections();
         let feeding = self.home.read(cx).is_feeding();
         let width = self.width;
-        let shelves = self
-            .shelves
-            .update(cx, |shelves, cx| match sections.is_empty() && feeding {
-                true => shelves.pending(width, window, cx),
-                false => vec![shelves.render(sections, Mode::Grid, width, window, cx)],
-            });
+        let shelves = self.shelves.update(cx, |shelves, cx| {
+            let mut list = Vec::new();
+            if !sections.is_empty() {
+                list.push(shelves.render(sections, Mode::Grid, width, window, cx));
+            }
+            if feeding {
+                list.extend(shelves.pending(width, window, cx));
+            }
+            list
+        });
 
         Scroller::new("home-page", &self.scrollbar)
             .hold()
@@ -244,6 +377,38 @@ impl Render for HomeView {
             .when_some(context_menu, |this, menu| this.child(menu))
             .into_any_element()
     }
+}
+
+/// Returns the cover URL of the currently playing or paused track, if any.
+fn active_cover(playback: &Entity<Playback>, cx: &App) -> Option<Arc<str>> {
+    let playback = playback.read(cx);
+    if !matches!(
+        playback.state(),
+        PlaybackState::Playing | PlaybackState::Paused | PlaybackState::Loading
+    ) {
+        return None;
+    }
+    playback.track()?.cover.clone()
+}
+
+/// Renders one gradient layer for the Home backdrop so two layers can crossfade cleanly.
+fn backdrop_layer(palette: CoverPalette, theme: &ui::Theme) -> gpui::Div {
+    let wash_top = match (palette.primary, palette.secondary) {
+        (Some(primary), secondary) => secondary
+            .unwrap_or(primary)
+            .opacity(HERO_ART_BASE)
+            .blend(primary.opacity(HERO_ART_GLOW)),
+        (None, _) => theme
+            .secondary
+            .opacity(HERO_FALLBACK_BASE)
+            .blend(theme.primary.opacity(HERO_FALLBACK_GLOW)),
+    };
+
+    div().absolute().inset_0().bg(linear_gradient(
+        180.,
+        linear_color_stop(wash_top, 0.),
+        linear_color_stop(wash_top.opacity(0.), HERO_FADE_END),
+    ))
 }
 
 fn open_item_menu(

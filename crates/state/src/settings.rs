@@ -752,6 +752,7 @@ impl PageWidth {
 struct Appearance {
     theme: String,
     adaptive_theme: bool,
+    home_backdrop: bool,
     ambient: bool,
     ambient_motion: bool,
     visualizer: bool,
@@ -1160,6 +1161,7 @@ impl Default for Appearance {
         Self {
             theme: "dark".to_owned(),
             adaptive_theme: false,
+            home_backdrop: true,
             ambient: true,
             ambient_motion: true,
             visualizer: true,
@@ -1766,6 +1768,10 @@ impl AppSettings {
 
     pub fn adaptive_theme(&self) -> bool {
         self.values.appearance.adaptive_theme
+    }
+
+    pub fn home_backdrop(&self) -> bool {
+        self.values.appearance.home_backdrop
     }
 
     /// The arrangement of the workspace's playback controls. Unknown saved ids use Classic, and
@@ -2807,6 +2813,11 @@ impl AppSettings {
 
     pub fn set_adaptive_theme(&mut self, adaptive: bool, cx: &mut Context<Self>) {
         self.values.appearance.adaptive_theme = adaptive;
+        self.schedule_save(cx);
+    }
+
+    pub fn set_home_backdrop(&mut self, home_backdrop: bool, cx: &mut Context<Self>) {
+        self.values.appearance.home_backdrop = home_backdrop;
         self.schedule_save(cx);
     }
 
