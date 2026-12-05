@@ -221,7 +221,8 @@ pub trait TableSource: 'static {
     }
 
     /// The section source `row` belongs to, such as the disc an album track sits on. A table
-    /// shown in the source's own order draws a heading over the first row of every section.
+    /// shown in the source's own order draws a heading over the first row of every run of rows
+    /// with one section.
     fn section(&self, _row: usize, _cx: &App) -> Option<u32> {
         None
     }
@@ -231,8 +232,8 @@ pub trait TableSource: 'static {
         SharedString::default()
     }
 
-    /// The icon drawn in the first column of every heading row.
-    fn heading_icon(&self) -> Option<&'static str> {
+    /// The icon drawn in the first column of the heading over `section`.
+    fn heading_icon(&self, _section: u32, _cx: &App) -> Option<&'static str> {
         None
     }
 
@@ -2259,7 +2260,7 @@ impl<S: TableSource> TableState<S> {
         let theme = cx.theme();
         let section = self.delegate.headings[ix].section;
         let label = self.delegate.source.heading(section, cx);
-        let glyph = self.delegate.source.heading_icon().map(|icon| {
+        let glyph = self.delegate.source.heading_icon(section, cx).map(|icon| {
             svg()
                 .path(icons::path(icon))
                 .flex_none()

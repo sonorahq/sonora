@@ -130,6 +130,8 @@ album-more-by = More by { $artist }
 album-similar-artists = Similar artists
 album-label = ℗ { $label }
 album-disc = Disc { $number }
+album-disc-work = Disc { $number } · { $work }
+album-other-tracks = Other tracks
 
 # user profile page
 user-eyebrow = Profile
