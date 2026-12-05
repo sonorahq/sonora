@@ -503,6 +503,8 @@ struct Values {
     song_api_token: String,
     /// Whether the Song API listener starts with Sonora.
     song_api_auto_start: bool,
+    /// Whether the Song API serves the current track's artwork bytes.
+    song_api_share_artwork: bool,
     discord_presence: bool,
     discord_name: DiscordName,
     discord_show_paused: bool,
@@ -881,6 +883,7 @@ impl Default for Values {
             song_api_port: 8750,
             song_api_token: String::new(),
             song_api_auto_start: false,
+            song_api_share_artwork: false,
             discord_presence: false,
             discord_name: DiscordName::Sonora,
             discord_show_paused: false,
@@ -1412,6 +1415,10 @@ impl AppSettings {
 
     pub fn song_api_auto_start(&self) -> bool {
         self.values.song_api_auto_start
+    }
+
+    pub fn song_api_share_artwork(&self) -> bool {
+        self.values.song_api_share_artwork
     }
 
     /// Whether the playing track is published to a local Discord client.
@@ -2159,6 +2166,14 @@ impl AppSettings {
             return;
         }
         self.values.song_api_auto_start = enabled;
+        self.schedule_save(cx);
+    }
+
+    pub fn set_song_api_share_artwork(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.values.song_api_share_artwork == enabled {
+            return;
+        }
+        self.values.song_api_share_artwork = enabled;
         self.schedule_save(cx);
     }
 

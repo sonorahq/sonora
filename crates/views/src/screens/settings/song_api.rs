@@ -53,6 +53,19 @@ impl SettingsView {
                 .into_any_element(),
         );
 
+        let share_artwork = self.settings.read(cx).song_api_share_artwork();
+        let artwork = self.row(
+            t!("settings-song-api-share-artwork"),
+            Switch::new("song-api-share-artwork", share_artwork)
+                .name(t!("settings-song-api-share-artwork"))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.settings.update(cx, |settings, cx| {
+                        settings.set_song_api_share_artwork(!share_artwork, cx)
+                    });
+                }))
+                .into_any_element(),
+        );
+
         let host = Form::new("song-api-host-form")
             .name(t!("settings-song-api-host"))
             .w(Picker::WIDE)
@@ -149,6 +162,7 @@ impl SettingsView {
             .gap_3()
             .child(enable)
             .child(startup)
+            .child(artwork)
             .child(status_row)
             .child(host_row)
             .child(port_row)

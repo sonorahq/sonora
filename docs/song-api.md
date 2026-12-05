@@ -9,7 +9,7 @@ The API runs inside Sonora; no separate daemon or external service is required.
 - Current track metadata: ID, title, artist, album, artwork URL, and duration.
 - Playback state and current position.
 - Plain and synchronized lyrics, including line and word timestamps when provided by the lyrics source.
-- HTTP endpoints for playback snapshots, lyrics, and listener health.
+- HTTP endpoints for playback snapshots, lyrics, listener health, and optional artwork bytes.
 - WebSocket events for track changes, pause/resume, seeks, lyric changes, and position updates.
 - Optional bearer-token authentication.
 
@@ -20,7 +20,8 @@ The API is read-only. It does not expose playback controls, provider credentials
 1. Open **Settings → Now Playing → Song API**.
 2. Set the bind address, port, and optional authentication token.
 3. Press **Save** to apply the configuration.
-4. Turn on **Enable Song API server**.
+4. Optionally enable **Share current artwork as image bytes** to let clients download the playing track's cover from `/api/v1/artwork`.
+5. Turn on **Enable Song API server**.
 
 To start the server automatically when Sonora launches, enable **Start Song API when Sonora launches**. Otherwise, the listener remains stopped until enabled manually. Saving new network settings while the server is running restarts it with the updated configuration.
 
@@ -31,24 +32,26 @@ To start the server automatically when Sonora launches, enable **Start Song API 
 | Bind address | An IP address to listen on, such as **127.0.0.1**, **0.0.0.0**, or an IPv6 address. Hostnames such as **localhost** are not accepted. |
 | Port | A TCP port from **1** to **65535**. The default is **8750**. |
 | Authentication token | Optional shared secret required by requests when set. |
+| Share current artwork as image bytes | Off by default. When enabled, `/api/v1/artwork` serves the current track's cover as image bytes. |
 
 By default, the server listens on **127.0.0.1:8750** and is reachable only from the same computer.
 
 Use **0.0.0.0** to listen on all IPv4 network interfaces, or **::** for all IPv6 interfaces. This can make the API reachable by other devices on your network. Use a strong token, restrict access with your firewall, and only expose it on networks you trust.
 
-The server uses plain HTTP and WebSocket (**http://** and **ws://**), not TLS. Do not expose it directly to an untrusted network or the public internet. Authentication does not encrypt traffic.
+The server uses plain HTTP and WebSocket (**http://** and **ws://**), not TLS. Do not expose it directly to an untrusted network or the public internet. Authentication does not encrypt traffic. Artwork sharing is off by default; when enabled, the server reads local `file://` artwork or fetches the current cover URL on demand, caches it until the source changes, and refuses images larger than 10 MiB. HTTP redirects are not followed.
 
 When the configured address is a wildcard (**0.0.0.0** or **::**), the URLs shown in Settings use **127.0.0.1** for local access. To connect from another device, replace that host with the computer's LAN IP address.
 
 ## HTTP REST API
 
-All endpoints use **GET** and return JSON.
+All endpoints use **GET**. The playback, lyrics, and health endpoints return JSON; the artwork endpoint returns the image itself.
 
 | Endpoint | Description |
 | --- | --- |
 | **GET /api/v1/current** | Complete current playback snapshot, including lyrics when available. |
 | **GET /api/v1/lyrics** | Current lyrics object, or **null** when lyrics are unavailable. |
 | **GET /api/v1/health** | Returns **{"ok":true}** while the listener is available. |
+| **GET /api/v1/artwork** | Current track's image bytes. Available only when artwork sharing is enabled. |
 
 ### Requests
 
@@ -68,6 +71,12 @@ Check the listener:
 
 ~~~sh
 curl http://127.0.0.1:8750/api/v1/health
+~~~
+
+Download the current track's artwork:
+
+~~~sh
+curl http://127.0.0.1:8750/api/v1/artwork --output artwork
 ~~~
 
 When authentication is enabled, send the token in the **Authorization** header:
@@ -94,10 +103,12 @@ Prefer the authorization header for HTTP clients. Query-string tokens can leak t
 | **204 No Content** | An OPTIONS preflight request was accepted. |
 | **400 Bad Request** | The WebSocket handshake is invalid. |
 | **401 Unauthorized** | The configured token is missing or incorrect. |
-| **404 Not Found** | The requested endpoint does not exist. |
+| **403 Forbidden** | Artwork sharing is disabled. |
+| **404 Not Found** | The endpoint does not exist or the current track has no artwork. |
 | **405 Method Not Allowed** | The endpoint does not support the requested method. |
+| **502 Bad Gateway** | The artwork could not be fetched or is not a supported image. |
 
-When authentication is enabled, it applies to the health endpoint as well as the playback and lyrics endpoints.
+When authentication is enabled, it applies to every endpoint, including artwork.
 
 ## Snapshot format
 

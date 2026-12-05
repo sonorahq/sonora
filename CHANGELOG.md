@@ -10,6 +10,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - Share the current track, playback state and synchronized lyrics with local apps.
+- Let local clients fetch the current track's cover as image bytes through the Song API.
 - Turn on Open at login in Settings → General to have Sonora start when you log in to your computer.
 - Pick the small picture on your Discord status: the service the song came from, the artist's picture or Sonora's icon. Click the badge on the status preview under Settings → Discord to choose.
 - Long song lists mark the playing song on the scrollbar while it is off screen, and clicking the mark scrolls to it.

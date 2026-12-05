@@ -1,6 +1,6 @@
 use std::{
     collections::HashMap,
-    io,
+    io::{self, Read},
     net::{IpAddr, SocketAddr},
     sync::{Arc, RwLock},
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -13,7 +13,7 @@ use serde::Serialize;
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufStream},
     net::{TcpListener, TcpStream},
-    sync::{broadcast, watch},
+    sync::{broadcast, watch, Mutex},
     task::{JoinHandle, JoinSet},
 };
 use tokio_tungstenite::{
@@ -30,6 +30,7 @@ use crate::{AppSettings, Io, Lyrics, Playback, PlaybackEvent, PlaybackState};
 
 const EVENT_BUFFER: usize = 64;
 const MAX_HEADER_BYTES: usize = 16 * 1024;
+const MAX_ARTWORK_BYTES: usize = 10 * 1024 * 1024;
 
 /// The state of the locally hosted Song API listener.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,6 +46,7 @@ struct ServerConfig {
     host: String,
     port: u16,
     token: String,
+    share_artwork: bool,
 }
 
 pub struct SongApi {
@@ -56,6 +58,7 @@ pub struct SongApi {
     config: ServerConfig,
     snapshot: SongSnapshot,
     latest: Arc<RwLock<Arc<SongSnapshot>>>,
+    artwork_cache: Arc<Mutex<Option<CachedArtwork>>>,
     outgoing: broadcast::Sender<String>,
     status: SongApiStatus,
     status_tx: watch::Sender<SongApiStatus>,
@@ -73,6 +76,7 @@ impl SongApi {
     ) -> Self {
         let snapshot = snapshot(&playback, &lyrics, cx);
         let latest = Arc::new(RwLock::new(Arc::new(snapshot.clone())));
+        let artwork_cache = Arc::new(Mutex::new(None));
         let (outgoing, _) = broadcast::channel(EVENT_BUFFER);
         let (status_tx, mut status_rx) = watch::channel(SongApiStatus::Stopped);
 
@@ -101,6 +105,7 @@ impl SongApi {
             config,
             snapshot,
             latest,
+            artwork_cache,
             outgoing,
             status: SongApiStatus::Stopped,
             status_tx,
@@ -176,6 +181,8 @@ impl SongApi {
 
         let config = self.config.clone();
         let latest = self.latest.clone();
+        let artwork_cache = self.artwork_cache.clone();
+        let share_artwork = config.share_artwork;
         let outgoing = self.outgoing.clone();
         let status = self.status_tx.clone();
         status.send_replace(SongApiStatus::Starting);
@@ -210,6 +217,7 @@ impl SongApi {
                         match accepted {
                             Ok((stream, _)) => {
                                 let latest = latest.clone();
+                                let artwork_cache = artwork_cache.clone();
                                 let outgoing = outgoing.clone();
                                 let token = config.token.clone();
                                 clients.spawn(async move {
@@ -218,6 +226,8 @@ impl SongApi {
                                         latest,
                                         outgoing,
                                         token,
+                                        share_artwork,
+                                        artwork_cache,
                                     ).await {
                                         log::debug!("song-api: client disconnected: {error:#}");
                                     }
@@ -286,6 +296,7 @@ impl ServerConfig {
             host: settings.song_api_host().to_owned(),
             port: settings.song_api_port(),
             token: settings.song_api_token().to_owned(),
+            share_artwork: settings.song_api_share_artwork(),
         }
     }
 }
@@ -553,6 +564,8 @@ async fn handle_connection(
     latest: Arc<RwLock<Arc<SongSnapshot>>>,
     outgoing: broadcast::Sender<String>,
     token: String,
+    share_artwork: bool,
+    artwork_cache: Arc<Mutex<Option<CachedArtwork>>>,
 ) -> anyhow::Result<()> {
     let mut stream = BufStream::new(stream);
     let mut request_line = String::new();
@@ -664,6 +677,54 @@ async fn handle_connection(
         .await?);
     }
 
+    if path == "/api/v1/artwork" {
+        if !share_artwork {
+            return Ok(respond(
+                &mut stream,
+                "403 Forbidden",
+                "application/json",
+                r#"{"error":"artwork_sharing_disabled"}"#,
+            )
+            .await?);
+        }
+        let source = latest_snapshot(&latest)
+            .track
+            .as_ref()
+            .and_then(|track| track.artwork.clone());
+        let Some(source) = source else {
+            return Ok(respond(
+                &mut stream,
+                "404 Not Found",
+                "application/json",
+                r#"{"error":"artwork_unavailable"}"#,
+            )
+            .await?);
+        };
+
+        return match cached_artwork(&source, &artwork_cache).await {
+            Ok(artwork) => {
+                respond_bytes(
+                    &mut stream,
+                    "200 OK",
+                    artwork.content_type,
+                    artwork.bytes.as_ref(),
+                )
+                .await?;
+                Ok(())
+            }
+            Err(error) => {
+                log::debug!("song-api: cannot share current artwork: {error:#}");
+                Ok(respond(
+                    &mut stream,
+                    "502 Bad Gateway",
+                    "application/json",
+                    r#"{"error":"artwork_unavailable"}"#,
+                )
+                .await?)
+            }
+        };
+    }
+
     let body = match path {
         "/api/v1/current" => serde_json::to_string(&*latest_snapshot(&latest))?,
         "/api/v1/lyrics" => serde_json::to_string(&latest_snapshot(&latest).lyrics)?,
@@ -687,11 +748,120 @@ async fn handle_connection(
     .await?)
 }
 
+#[derive(Clone)]
+struct CachedArtwork {
+    source: String,
+    content_type: &'static str,
+    bytes: Arc<[u8]>,
+}
+
+async fn cached_artwork(
+    source: &str,
+    cache: &Mutex<Option<CachedArtwork>>,
+) -> anyhow::Result<CachedArtwork> {
+    let mut cached = cache.lock().await;
+    if let Some(artwork) = cached.as_ref().filter(|artwork| artwork.source == source) {
+        return Ok(artwork.clone());
+    }
+
+    let artwork = fetch_artwork(source).await?;
+    *cached = Some(artwork.clone());
+    Ok(artwork)
+}
+
+async fn fetch_artwork(source: &str) -> anyhow::Result<CachedArtwork> {
+    let url = reqwest::Url::parse(source).context("invalid artwork address")?;
+    let bytes = match url.scheme() {
+        "file" => {
+            let path = url
+                .to_file_path()
+                .map_err(|_| anyhow::anyhow!("invalid local artwork path"))?;
+            tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<u8>> {
+                let mut file = std::fs::File::open(path)?;
+                let mut bytes = Vec::new();
+                file.by_ref()
+                    .take((MAX_ARTWORK_BYTES + 1) as u64)
+                    .read_to_end(&mut bytes)?;
+                anyhow::ensure!(
+                    bytes.len() <= MAX_ARTWORK_BYTES,
+                    "artwork exceeds the size limit"
+                );
+                Ok(bytes)
+            })
+            .await??
+        }
+        "http" | "https" => {
+            let client = reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(Duration::from_secs(10))
+                .build()?;
+            let mut response = client
+                .get(url)
+                .send()
+                .await
+                .map_err(reqwest::Error::without_url)?;
+            anyhow::ensure!(
+                response.status().is_success(),
+                "artwork source returned an unsuccessful status"
+            );
+            anyhow::ensure!(
+                response
+                    .content_length()
+                    .is_none_or(|length| length <= MAX_ARTWORK_BYTES as u64),
+                "artwork exceeds the size limit"
+            );
+            let mut bytes = Vec::new();
+            while let Some(chunk) = response
+                .chunk()
+                .await
+                .map_err(reqwest::Error::without_url)?
+            {
+                anyhow::ensure!(
+                    bytes.len().saturating_add(chunk.len()) <= MAX_ARTWORK_BYTES,
+                    "artwork exceeds the size limit"
+                );
+                bytes.extend_from_slice(&chunk);
+            }
+            bytes
+        }
+        _ => anyhow::bail!("unsupported artwork address scheme"),
+    };
+
+    let content_type = artwork_content_type(&bytes)?;
+    Ok(CachedArtwork {
+        source: source.to_owned(),
+        content_type,
+        bytes: bytes.into(),
+    })
+}
+
+fn artwork_content_type(bytes: &[u8]) -> anyhow::Result<&'static str> {
+    Ok(match image::guess_format(bytes)? {
+        image::ImageFormat::Jpeg => "image/jpeg",
+        image::ImageFormat::Png => "image/png",
+        image::ImageFormat::Gif => "image/gif",
+        image::ImageFormat::WebP => "image/webp",
+        image::ImageFormat::Bmp => "image/bmp",
+        image::ImageFormat::Tiff => "image/tiff",
+        image::ImageFormat::Ico => "image/vnd.microsoft.icon",
+        _ => anyhow::bail!("unsupported artwork format"),
+    })
+}
+
 async fn respond(
     stream: &mut BufStream<TcpStream>,
     status: &str,
     content_type: &str,
     body: &str,
+) -> io::Result<()> {
+    respond_bytes(stream, status, content_type, body.as_bytes()).await
+}
+
+async fn respond_bytes(
+    stream: &mut BufStream<TcpStream>,
+    status: &str,
+    content_type: &str,
+    body: &[u8],
 ) -> io::Result<()> {
     let header = format!(
         "HTTP/1.1 {status}\r\n\
@@ -705,7 +875,7 @@ async fn respond(
         body.len()
     );
     stream.write_all(header.as_bytes()).await?;
-    stream.write_all(body.as_bytes()).await?;
+    stream.write_all(body).await?;
     stream.flush().await
 }
 
@@ -816,6 +986,20 @@ fn percent_decode(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn artwork_content_type_accepts_common_image_formats() {
+        assert_eq!(
+            artwork_content_type(b"\x89PNG\r\n\x1a\n").unwrap(),
+            "image/png"
+        );
+        assert_eq!(artwork_content_type(b"GIF89a").unwrap(), "image/gif");
+    }
+
+    #[test]
+    fn artwork_content_type_rejects_non_images() {
+        assert!(artwork_content_type(b"not an image").is_err());
+    }
 
     #[test]
     fn bind_address_rejects_invalid_ips_and_zero_ports() {

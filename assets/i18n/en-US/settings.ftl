@@ -637,6 +637,7 @@ settings-song-api = Song API
 settings-song-api-detail = Share the currently playing track and synchronized lyrics over a local HTTP and WebSocket API
 settings-song-api-enable = Enable Song API server
 settings-song-api-auto-start = Start Song API when Sonora launches
+settings-song-api-share-artwork = Share current artwork as image bytes
 settings-song-api-host = Bind address
 settings-song-api-port = Port
 settings-song-api-token = Authentication token
