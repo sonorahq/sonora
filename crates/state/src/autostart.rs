@@ -16,7 +16,7 @@ const MARKER: &str = "X-Sonora-Autostart=true";
 /// Keeps the system's launch-at-login entry in step with `AppSettings::launch_at_login`. Each
 /// launch applies the setting once: on writes the entry again, so it follows Sonora to wherever an
 /// update moved it, and off quietly removes one Sonora left behind. Writes land in the order they
-/// were asked for. An entry that cannot be written turns the setting back off and says so.
+/// were asked for. A write that fails flips the setting back and says so.
 pub struct Autostart {
     settings: Entity<AppSettings>,
     io: Io,
