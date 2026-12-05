@@ -71,9 +71,10 @@ impl Autostart {
         }));
     }
 
-    /// Says when a write failed and turns the setting back off if the entry could not be added.
-    /// Tidying a leftover at launch fails quietly, and the next launch tries again. A failure with
-    /// a newer write queued behind it is only logged, since that write decides where things end.
+    /// Says when a write failed and flips the setting back, so the switch shows what the system
+    /// still does. Tidying a leftover at launch fails quietly, and the next launch tries again. A
+    /// failure with a newer write queued behind it is only logged, since that write decides where
+    /// things end.
     fn report(
         &mut self,
         on: bool,
@@ -90,11 +91,9 @@ impl Autostart {
             return;
         }
         Toasts::show(Outcome::Failed, "toast-autostart-failed", cx);
-        if on {
-            self.applied = Some(false);
-            self.settings
-                .update(cx, |settings, cx| settings.set_launch_at_login(false, cx));
-        }
+        self.applied = Some(!on);
+        self.settings
+            .update(cx, |settings, cx| settings.set_launch_at_login(!on, cx));
     }
 }
 
@@ -250,8 +249,13 @@ fn entry(on: bool) -> Result<()> {
     }
 }
 
+/// Writes the entry unless it already holds `file`, since macOS announces a rewritten LaunchAgent
+/// as a new background item.
 #[cfg(not(target_os = "windows"))]
 fn write(path: &std::path::Path, file: &str) -> Result<()> {
+    if std::fs::read(path).is_ok_and(|held| held == file.as_bytes()) {
+        return Ok(());
+    }
     if let Some(folder) = path.parent() {
         std::fs::create_dir_all(folder).context("cannot create the autostart folder")?;
     }
