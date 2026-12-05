@@ -8,6 +8,7 @@ use gpui::{
 };
 
 use crate::pin::{Pin, Pinnable};
+use crate::tooltip::{ClippedText, Perch, Tipped as _};
 
 /// What a truncated line puts between its links.
 const SEPARATOR: &str = ", ";
@@ -47,6 +48,9 @@ struct Handlers {
     pin: Option<PinFor>,
     /// The pin of each link, by its place in the line, resolved from `pin` once a render.
     pins: Rc<[Option<Pin>]>,
+    /// Whether a cut-short link or the closing "…" keeps its full text to itself, for a line
+    /// under an element whose own tooltip says more.
+    quiet: bool,
 }
 
 /// A comma-separated line of links, such as a track's artists. A truncated line shows the leading
@@ -90,6 +94,13 @@ impl InlineLinks {
 
     pub fn truncate(mut self) -> Self {
         self.clip = true;
+        self
+    }
+
+    /// With `quiet`, a truncated line shows no tooltip with what it cut, for a line under an
+    /// element whose own tooltip says more.
+    pub fn quiet(mut self, quiet: bool) -> Self {
+        self.handlers.quiet = quiet;
         self
     }
 
@@ -160,12 +171,17 @@ impl RenderOnce for InlineLinks {
                     .role(gpui::accesskit::Role::Label)
                     .aria_value(fallback.clone());
                 match clip {
-                    true => links.child(spoken.min_w_0().text_ellipsis().child(fallback)),
+                    true => links.child(
+                        spoken
+                            .min_w_0()
+                            .text_ellipsis()
+                            .child(ClippedText::new("label", fallback).quiet(handlers.quiet)),
+                    ),
                     false => links.child(spoken.child(fallback)),
                 }
             }
             (1, _) => links.children(items.into_iter().map(|item| {
-                link(&id, 0, 1, item, handlers.clone(), clip)
+                link(&id, 0, 1, item, handlers.clone(), clip, None)
                     .flex_shrink(1.)
                     .into_any_element()
             })),
@@ -173,7 +189,7 @@ impl RenderOnce for InlineLinks {
             (_, false) => links.children(items.into_iter().enumerate().map(|(index, item)| {
                 joined(
                     index,
-                    link(&id, index, count, item, handlers.clone(), false),
+                    link(&id, index, count, item, handlers.clone(), false, None),
                 )
             })),
         };
@@ -243,6 +259,14 @@ impl Fitted {
             .w(size.width)
             .h(size.height)
             .children(self.items[..shown].iter().enumerate().map(|(index, item)| {
+                // the link cut short is the last that shows, so its tooltip names the left-out
+                // links after it too
+                let cut = matches!(fit, Fit::First(_))
+                    || matches!(fit, Fit::Partial(lead, _) if index == lead);
+                let left_out = cut && !hidden.is_empty();
+                let tip = left_out
+                    .then(|| SharedString::from(format!("{}{SEPARATOR}{hidden}", item.label)));
+                // a screen reader hears the left-out links here, as it does on a closing "…"
                 let link = link(
                     &self.id,
                     index,
@@ -250,7 +274,11 @@ impl Fitted {
                     item.clone(),
                     self.handlers.clone(),
                     true,
-                );
+                    tip,
+                )
+                .when(left_out, |this| {
+                    this.aria_description(SharedString::from(hidden.clone()))
+                });
                 match fit {
                     Fit::First(width) => link.flex_shrink(1.).max_w(width).into_any_element(),
                     Fit::Partial(lead, width) if index == lead => div()
@@ -268,9 +296,18 @@ impl Fitted {
                     div()
                         .id((ElementId::Name(self.id.clone()), "more"))
                         .role(gpui::accesskit::Role::Label)
-                        .aria_value(hidden)
+                        .aria_value(hidden.clone())
                         .flex_none()
-                        .child(MORE),
+                        .map(|this| match self.handlers.quiet {
+                            true => this.child(MORE),
+                            // keyed by the names, so a new line never shows the old ones
+                            false => this.child(
+                                div()
+                                    .id(ElementId::Name(hidden.clone().into()))
+                                    .child(MORE)
+                                    .tip_label(hidden, Perch::Below),
+                            ),
+                        }),
                 )
             })
             .into_any_element()
@@ -301,7 +338,8 @@ impl Measured {
         for lead in (1..=whole).rev() {
             let rest = width - self.lead(lead) - self.separator;
             if rest + SLACK >= self.stubs[lead] {
-                return Fit::Partial(lead, rest);
+                // cut short even when it would fit whole, so the line still ends in "…"
+                return Fit::Partial(lead, rest.min(self.labels[lead] - SLACK));
             }
             if self.lead(lead) + self.more <= room {
                 return Fit::Lead(lead);
@@ -397,7 +435,8 @@ impl Element for Fitted {
     }
 }
 
-/// One link of the line, a link when it has a value and a click handler, a label otherwise.
+/// One link of the line, a link when it has a value and a click handler, a label otherwise. A
+/// clipped label cut short shows `tip` in its tooltip when given, or else its own text.
 fn link(
     id: &SharedString,
     index: usize,
@@ -405,9 +444,18 @@ fn link(
     item: InlineLink,
     handlers: Handlers,
     clip: bool,
+    tip: Option<SharedString>,
 ) -> Stateful<Div> {
     let InlineLink { label, value } = item;
     let linking = handlers.click.is_some();
+    let quiet = handlers.quiet;
+    let shown = move |label: SharedString| match clip {
+        true => ClippedText::new("label", label)
+            .quiet(quiet)
+            .tip(tip.clone())
+            .into_any_element(),
+        false => label.into_any_element(),
+    };
     let item = div()
         .id(ElementId::NamedInteger(id.clone(), index as u64))
         .aria_position_in_set(index + 1)
@@ -441,11 +489,11 @@ fn link(
                     handler(value.clone(), cx);
                 })
             })
-            .child(label),
+            .child(shown(label)),
         None => item
             .role(gpui::accesskit::Role::Label)
             .aria_value(label.clone())
-            .child(label),
+            .child(shown(label)),
     }
 }
 

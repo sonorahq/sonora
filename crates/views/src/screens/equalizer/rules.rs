@@ -131,7 +131,12 @@ impl EqualizerView {
                     .min_w_0()
                     .items_center()
                     .gap_2()
-                    .child(div().min_w_0().truncate().child(label))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .child(ui::ClippedText::new("label", label)),
+                    )
                     .when_some(marker, |line, marker| {
                         line.child(
                             div()
@@ -153,7 +158,12 @@ impl EqualizerView {
                     .gap_2()
                     .w(theme.metrics.cover * SOUND_COLUMN)
                     .children(shape)
-                    .child(div().min_w_0().truncate().child(sound)),
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .child(ui::ClippedText::new("sound", sound)),
+                    ),
             )
             .child(remove)
             .into_any_element()

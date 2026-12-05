@@ -160,7 +160,7 @@ impl DownloadsButton {
                                     .id("download-name")
                                     .min_w_0()
                                     .truncate()
-                                    .child(name.clone())
+                                    .child(ui::ClippedText::new("text", name.clone()))
                                     .glowed_text(theme.muted_foreground, theme.foreground),
                             )
                             .on_click(move |_, _, cx| {
@@ -204,7 +204,7 @@ impl DownloadsButton {
                                     .flex_none()
                                     .max_w_full()
                                     .truncate()
-                                    .child(pending.name.clone()),
+                                    .child(ui::ClippedText::new("name", pending.name.clone())),
                             )
                             .when(*credit && !pending.artists.is_empty(), |this| {
                                 this.child(
@@ -213,7 +213,10 @@ impl DownloadsButton {
                                         .min_w_0()
                                         .truncate()
                                         .text_color(theme.muted_foreground)
-                                        .child(format!("{BULLET} {}", pending.artists)),
+                                        .child(ui::ClippedText::new(
+                                            "artists",
+                                            format!("{BULLET} {}", pending.artists),
+                                        )),
                                 )
                             }),
                     )

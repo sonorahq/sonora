@@ -29,7 +29,7 @@ use crate::popup::Popup;
 use crate::scrollbar::Scrollbar;
 use crate::skeleton::Skeleton;
 use crate::theme::ActiveTheme as _;
-use crate::tooltip::{Perch, Tipped as _};
+use crate::tooltip::{ClippedText, Perch, Tipped as _};
 use crate::{Filter, SortAxis};
 
 pub use layout::{ColumnSpec, Layout, Sort, Sorting, Width, rank};
@@ -113,6 +113,8 @@ pub struct Cell<F> {
     pub row: usize,
     /// The folded column this cell draws on a second line under its own value.
     pub carries: Option<F>,
+    /// Whether the row shows a tooltip of its own, which the cell's clipped text leaves alone.
+    pub tipped: bool,
     /// Whether the row folds a column under its title, so a text column can step down a size and
     /// let the title lead.
     pub stacked: bool,
@@ -2124,6 +2126,7 @@ impl<S: TableSource> TableState<S> {
             false => row_height,
         };
         let stacked = self.delegate.stacked();
+        let tip = self.delegate.source.tip(row, cx);
         let cells: Vec<AnyElement> = (0..self.delegate.columns.len())
             .map(|ix| {
                 let column = &self.delegate.columns[ix];
@@ -2135,6 +2138,7 @@ impl<S: TableSource> TableState<S> {
                     display,
                     row,
                     carries: column.carries.map(|spec| spec.field),
+                    tipped: tip.is_some(),
                     stacked,
                     sectioned,
                 };
@@ -2181,9 +2185,7 @@ impl<S: TableSource> TableState<S> {
                         this.land(dragged, display, cx)
                     })),
             })
-            .when_some(self.delegate.source.tip(row, cx), |this, text| {
-                this.tip_label(text, Perch::Follow)
-            })
+            .when_some(tip, |this, text| this.tip_label(text, Perch::Follow))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
@@ -2303,7 +2305,12 @@ impl<S: TableSource> TableState<S> {
                     .items_center()
                     .gap_2()
                     .children(inline_glyph)
-                    .child(div().min_w_0().truncate().child(label)),
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .child(ClippedText::new("label", label)),
+                    ),
             )
             .into_any_element()
     }
@@ -2349,6 +2356,7 @@ impl<S: TableSource> TableState<S> {
                     display,
                     row,
                     carries: None,
+                    tipped: false,
                     stacked: false,
                     sectioned: false,
                 };

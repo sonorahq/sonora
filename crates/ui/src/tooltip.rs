@@ -1,13 +1,15 @@
 use std::cell::Cell;
+use std::ops::Range;
 use std::panic::Location;
 use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    Anchor, AnyElement, App, Bounds, Context, DispatchPhase, Display, ElementId, EntityId,
-    GlobalElementId, InspectorElementId, LayoutId, MouseMoveEvent, Pixels, Position, SharedString,
-    Style, TextLayout, Window, anchored, canvas, div, point, px,
+    Anchor, AnyElement, App, Bounds, Context, DispatchPhase, Display, ElementId, ElementTooltip,
+    EntityId, GlobalElementId, HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId,
+    LayoutId, MouseMoveEvent, Pixels, Position, SharedString, Style, StyledText, TooltipId, Window,
+    anchored, canvas, div, point, px,
 };
 
 use crate::metrics::Text;
@@ -45,8 +47,6 @@ pub struct Tooltip {
     perch: Perch,
     /// The owning element in window coordinates. A following tooltip ignores it.
     host: Bounds<Pixels>,
-    /// Draws nothing, for a clipped tooltip whose text showed in full when the pointer arrived.
-    hidden: bool,
 }
 
 /// Attaches a tooltip to an element with the show delay its perch calls for. A tooltip perched
@@ -56,9 +56,27 @@ pub trait Tipped: Sized {
     fn tip(self, key: impl Into<SharedString>, perch: Perch) -> Self;
     /// Shows `text` on hover as it is, without a Fluent lookup.
     fn tip_label(self, text: impl Into<SharedString>, perch: Perch) -> Self;
-    /// Shows `text` on hover as it is, but only when `layout` drew it cut short, such as a title
-    /// that ends in an ellipsis. `layout` is the handle of the `StyledText` that renders `text`.
-    fn tip_clipped(self, text: impl Into<SharedString>, layout: TextLayout, perch: Perch) -> Self;
+}
+
+/// A line of text that shows itself in full in a tooltip when a truncating parent cut it short,
+/// such as a title that ends in an ellipsis. Text that fits takes no hitbox, listener or element
+/// state, so it costs what plain text costs. `id` keeps the tooltip's state across frames and
+/// only has to be unique among the siblings under the nearest parent with an id.
+pub struct ClippedText {
+    id: ElementId,
+    text: SharedString,
+    styled: StyledText,
+    perch: Perch,
+    quiet: bool,
+    /// What the tooltip says in place of the text itself.
+    tip: Option<SharedString>,
+}
+
+/// What a `ClippedText` keeps from prepaint to paint while its text is cut short.
+pub struct ClippedTip {
+    tooltip: ElementTooltip,
+    tooltip_id: Option<TooltipId>,
+    hitbox: Hitbox,
 }
 
 /// Places a tooltip bubble centred against its host, on the preferred side when the window has
@@ -71,23 +89,159 @@ struct Beside {
 
 impl<E: StatefulInteractiveElement + ParentElement> Tipped for E {
     fn tip(self, key: impl Into<SharedString>, perch: Perch) -> Self {
-        attach(self, key.into(), false, None, perch)
+        attach(self, key.into(), false, perch)
     }
 
     fn tip_label(self, text: impl Into<SharedString>, perch: Perch) -> Self {
-        attach(self, text.into(), true, None, perch)
+        attach(self, text.into(), true, perch)
+    }
+}
+
+impl ClippedText {
+    pub fn new(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Self {
+        let text = text.into();
+        Self {
+            id: id.into(),
+            styled: StyledText::new(text.clone()),
+            text,
+            perch: Perch::Below,
+            quiet: false,
+            tip: None,
+        }
     }
 
-    fn tip_clipped(self, text: impl Into<SharedString>, layout: TextLayout, perch: Perch) -> Self {
-        attach(self, text.into(), true, Some(layout), perch)
+    /// Styles byte ranges of the text, as `StyledText::with_highlights` does.
+    pub fn highlights(
+        mut self,
+        highlights: impl IntoIterator<Item = (Range<usize>, HighlightStyle)>,
+    ) -> Self {
+        self.styled = self.styled.with_highlights(highlights);
+        self
+    }
+
+    /// Where the tooltip sits. `Perch::Follow` is not meant for it and falls back to below.
+    pub fn perch(mut self, perch: Perch) -> Self {
+        self.perch = perch;
+        self
+    }
+
+    /// With `quiet`, draws the text without a tooltip, for text under an element whose own
+    /// tooltip says something more useful.
+    pub fn quiet(mut self, quiet: bool) -> Self {
+        self.quiet = quiet;
+        self
+    }
+
+    /// Shows `tip` in the tooltip in place of the text, such as the names a cut-short line of
+    /// links left out after this one.
+    pub fn tip(mut self, tip: Option<SharedString>) -> Self {
+        self.tip = tip;
+        self
+    }
+}
+
+impl Element for ClippedText {
+    type RequestLayoutState = ();
+    type PrepaintState = Option<ClippedTip>;
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        self.styled.request_layout(None, inspector_id, window, cx)
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        state: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        self.styled
+            .prepaint(None, inspector_id, bounds, state, window, cx);
+        if self.quiet || !self.styled.layout().truncated() {
+            return None;
+        }
+        // The global id and the element state are only made for text that is cut short. A
+        // tooltip left over from a frame when it was is dropped with the unvisited state, and
+        // one raised for other text is dropped when the text changes.
+        let text = self.tip.clone().unwrap_or_else(|| self.text.clone());
+        window.with_global_id(self.id.clone(), |global_id, window| {
+            window.with_element_state(
+                global_id,
+                |state: Option<(SharedString, ElementTooltip)>, window| {
+                    let tooltip = state
+                        .filter(|(shown, _)| *shown == text)
+                        .map(|(_, tooltip)| tooltip)
+                        .unwrap_or_default();
+                    let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
+                    let tip = ClippedTip {
+                        tooltip_id: tooltip.prepaint(&hitbox, window),
+                        hitbox,
+                        tooltip: tooltip.clone(),
+                    };
+                    (Some(tip), (text, tooltip))
+                },
+            )
+        })
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        state: &mut Self::RequestLayoutState,
+        tip: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.styled
+            .paint(None, inspector_id, bounds, state, &mut (), window, cx);
+        let Some(tip) = tip.take() else {
+            return;
+        };
+        let text = self.tip.clone().unwrap_or_else(|| self.text.clone());
+        let perch = match self.perch {
+            Perch::Follow => Perch::Below,
+            perch => perch,
+        };
+        tip.tooltip.paint(
+            tip.tooltip_id,
+            &tip.hitbox,
+            Some(DELAY),
+            move |host, _, cx| {
+                let text = text.clone();
+                cx.new(|_| Tooltip {
+                    text,
+                    raw: true,
+                    perch,
+                    host,
+                })
+                .into()
+            },
+            window,
+            cx,
+        );
     }
 }
 
 impl Render for Tooltip {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.hidden {
-            return div().into_any_element();
-        }
         let theme = *cx.theme();
         let follow = self.perch == Perch::Follow;
         let bubble = div()
@@ -216,25 +370,21 @@ impl Element for Beside {
 }
 
 /// Wires a tooltip into `element`. A perched tooltip also lays a recorder over the element so
-/// the tooltip knows where the element stood, and a following one drops the hover delay. With
-/// `clip`, the tooltip stays empty unless that layout drew a shorter text than `text`.
-fn attach<E>(element: E, text: SharedString, raw: bool, clip: Option<TextLayout>, perch: Perch) -> E
+/// the tooltip knows where the element stood, and a following one drops the hover delay.
+fn attach<E>(element: E, text: SharedString, raw: bool, perch: Perch) -> E
 where
     E: StatefulInteractiveElement + ParentElement,
 {
-    let hidden = move |text: &str| clip.as_ref().is_some_and(|layout| layout.text() == text);
     match perch {
         Perch::Follow => element
             .tooltip_show_delay(Duration::ZERO)
             .tooltip(move |_, cx| {
                 let text = text.clone();
-                let hidden = hidden(&text);
                 cx.new(|_| Tooltip {
                     text,
                     raw,
                     perch,
                     host: Bounds::default(),
-                    hidden,
                 })
                 .into()
             }),
@@ -245,7 +395,6 @@ where
                 .tooltip_show_delay(DELAY)
                 .tooltip(move |window, cx| {
                     let text = text.clone();
-                    let hidden = hidden(&text);
                     let host = host.get().unwrap_or_else(|| {
                         Bounds::new(window.mouse_position(), Default::default())
                     });
@@ -254,7 +403,6 @@ where
                         raw,
                         perch,
                         host,
-                        hidden,
                     })
                     .into()
                 })

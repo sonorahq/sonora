@@ -328,7 +328,7 @@ impl SettingsView {
                             .truncate()
                             .text_size(theme.text(Text::Small))
                             .font_weight(FontWeight::MEDIUM)
-                            .child(member.login),
+                            .child(ui::ClippedText::new("login", member.login)),
                     )
                     .glowed(theme.secondary_hover)
             }));

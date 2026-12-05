@@ -58,7 +58,11 @@ impl SettingsView {
 
         self.row(
             title,
-            ui::spoken("settings-output-failure", detail)
+            div()
+                .id("settings-output-failure")
+                .role(gpui::accesskit::Role::Label)
+                .aria_value(detail.clone())
+                .child(ui::ClippedText::new("text", detail))
                 .max_w(theme.metrics.cover * 2.)
                 .truncate()
                 .text_size(theme.text(Text::Label))

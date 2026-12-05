@@ -1614,7 +1614,7 @@ fn subtitle(hit: &Hit, place: usize, compact: bool, theme: &Theme) -> AnyElement
             list.owner.clone().into(),
         ),
         Hit::Artist(_) | Hit::Playlist(_) | Hit::Station(_) => {
-            return meta(hit, compact).into_any_element();
+            return ui::ClippedText::new("meta", meta(hit, compact)).into_any_element();
         }
     };
 

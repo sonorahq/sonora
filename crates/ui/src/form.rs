@@ -10,6 +10,7 @@ use gpui::{
 
 use crate::metrics::Text;
 use crate::theme::ActiveTheme as _;
+use crate::tooltip::ClippedText;
 
 actions!(form, [Submit, NextField, PreviousField]);
 
@@ -296,7 +297,7 @@ impl RenderOnce for Field {
                         .line_height(body)
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(foreground)
-                        .child(label)
+                        .child(ClippedText::new("label", label))
                 }))
                 .children(aside)
         });

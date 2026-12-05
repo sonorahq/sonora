@@ -677,6 +677,7 @@ impl TrackSource {
             track.explicit.then(|| t!("song-explicit")),
             self.names_artists(cell, track, cx).then(|| {
                 cells::artists_under(
+                    cell.tipped,
                     &track.artist_refs,
                     track.artists.clone(),
                     detail,

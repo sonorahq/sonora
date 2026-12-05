@@ -15,7 +15,7 @@ use crate::metrics::{Text, text_width};
 use crate::motion::{Glow, PRESS_SCALE, Springs, Sprung, glow_fill, pressing, solid_fill};
 use crate::panel::Side;
 use crate::theme::ActiveTheme as _;
-use crate::tooltip::{Perch, Tipped as _};
+use crate::tooltip::{ClippedText, Perch, Tipped as _};
 
 const FADED: f32 = 0.55;
 /// How much of a white tint a frosted ghost or outline button shows when hovered
@@ -517,6 +517,8 @@ impl RenderOnce for Button {
             on_click,
             on_hover,
         } = self;
+        // a button with a tooltip of its own keeps a cut-short label from raising a second one
+        let tipped = tooltip.is_some();
 
         let shape = window.use_keyed_state(
             ElementId::NamedChild(Arc::new(id.clone()), "shape".into()),
@@ -984,7 +986,7 @@ impl RenderOnce for Button {
                         .when(resizing.is_some() && trailing.is_none(), |this| {
                             this.flex_none()
                         })
-                        .child(label),
+                        .child(ClippedText::new("label", label).quiet(tipped)),
                 ),
             })
             .when_some(detail, |this, detail| {
@@ -995,7 +997,7 @@ impl RenderOnce for Button {
                         .truncate()
                         .text_size(theme.text(Text::Label))
                         .text_color(theme.muted_foreground)
-                        .child(detail),
+                        .child(ClippedText::new("detail", detail).quiet(tipped)),
                 )
             })
             .when_some(aside, |this, aside| {
