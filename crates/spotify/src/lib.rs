@@ -36,7 +36,9 @@ pub struct SpotifyProvider {
 }
 
 impl SpotifyProvider {
-    /// Selects a smaller Spotify album cover when it fits the physical thumbnail size.
+    /// A smaller copy of a Spotify cover, portrait or playlist picture that still covers `edge`
+    /// physical pixels, for the artwork cache. `None` for a url Spotify's image server did not
+    /// hand out.
     pub fn thumbnail_at(cover: &str, edge: u32) -> Option<String> {
         wire::thumbnail_at(cover, edge)
     }

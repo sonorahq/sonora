@@ -43,6 +43,23 @@ struct Found {
     lyricsfile: Option<String>,
 }
 
+impl Found {
+    /// Whether this is the queried track, judged as the lookup judges the hit built from it.
+    fn is(&self, query: &LyricsQuery) -> bool {
+        lyrics::matches(
+            query,
+            self.track_name.as_deref().unwrap_or_default(),
+            self.artist_name.as_deref().unwrap_or_default(),
+            self.length(),
+        )
+    }
+
+    fn length(&self) -> Option<Duration> {
+        self.duration
+            .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
+    }
+}
+
 #[derive(Deserialize)]
 struct LyricsFile {
     #[serde(default)]
@@ -91,7 +108,13 @@ impl LyricsProvider for LrcLib {
             .json()
             .await
             .context("cannot read the lrclib response")?;
-        Ok(found.into_iter().filter_map(hit).collect())
+        // a search lists other songs by the artist too, whose sheets the lookup would drop, so
+        // they are never parsed
+        Ok(found
+            .into_iter()
+            .filter(|found| found.is(query))
+            .filter_map(hit)
+            .collect())
     }
 }
 
@@ -120,6 +143,7 @@ fn hit(found: Found) -> Option<LyricsHit> {
                 .filter(|lyrics| !lyrics.is_empty())
         });
     let instrumental = found.instrumental || (sheet.is_none() && labelled);
+    let duration = found.length();
     let lyrics = match (sheet, instrumental) {
         (Some(lyrics), _) => lyrics,
         (None, true) => lyrics::plain(""),
@@ -134,9 +158,7 @@ fn hit(found: Found) -> Option<LyricsHit> {
         title: found.track_name.unwrap_or_default(),
         artist: found.artist_name.unwrap_or_default(),
         album: found.album_name.filter(|name| !name.is_empty()),
-        duration: found
-            .duration
-            .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok()),
+        duration,
         writers: Vec::new(),
     })
 }

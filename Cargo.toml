@@ -246,6 +246,7 @@ opensubsonic = { version = "0.7", default-features = false, features = ["rustls-
 tokio = { version = "1.54", features = [
     "rt-multi-thread",
     "net",
+    "fs",
     "io-util",
     "macros",
     "process",

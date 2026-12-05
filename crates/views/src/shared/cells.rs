@@ -222,8 +222,6 @@ pub(crate) fn transport<F>(cell: &Cell<F>, resting: AnyElement, hover: Transport
                 .child(
                     div()
                         .id(("transport", cell.row))
-                        .role(Role::Button)
-                        .aria_label(label)
                         .absolute()
                         .top_0()
                         .left_0()
@@ -237,7 +235,7 @@ pub(crate) fn transport<F>(cell: &Cell<F>, resting: AnyElement, hover: Transport
                         .child(Glyph { icon, color })
                         .when_else(
                             enabled,
-                            |this| this.cursor_pointer(),
+                            |this| this.role(Role::Button).aria_label(label).cursor_pointer(),
                             |this| this.cursor_not_allowed(),
                         )
                         .when_some(press, |this, press| {

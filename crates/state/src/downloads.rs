@@ -204,7 +204,8 @@ pub struct Downloads {
     provider: Option<&'static str>,
     tracks: HashMap<String, Entry>,
     sets: HashMap<(Collection, String), Set>,
-    /// The songs picked one by one this run, so the list of running downloads can name them.
+    /// The songs picked one by one this run while they are still to download, so the list of
+    /// running downloads can name them. A song leaves once it is in or taken off.
     songs: HashMap<String, Track>,
     queue: VecDeque<String>,
     /// The downloads under way, each with how far it has got.
@@ -605,6 +606,7 @@ impl Downloads {
         Some(AlbumDetail {
             album: album.clone(),
             tracks: set.tracks.clone(),
+            release_at: None,
         })
     }
 
@@ -632,7 +634,10 @@ impl Downloads {
         let tracks: Vec<Track> = tracks.into_iter().filter(downloadable).collect();
         for track in &tracks {
             self.enlist(track, true);
-            if let Some(id) = track.provider_id().map(str::to_owned) {
+            // a song already in never finishes again, so its name would stay for good
+            if let Some(id) = track.provider_id().map(str::to_owned)
+                && self.tracks.get(&id).is_some_and(|entry| !entry.done)
+            {
                 self.songs.insert(id, track.clone());
             }
         }
@@ -830,6 +835,7 @@ impl Downloads {
     /// removed again as they end.
     pub fn remove_all(&mut self, cx: &mut Context<Self>) {
         self.tracks.clear();
+        self.songs.clear();
         self.sets.clear();
         self.queue.clear();
         for (_, run) in self.running.drain() {
@@ -1235,6 +1241,7 @@ impl Downloads {
                 if self.finished_at.len() > PACE_WINDOW {
                     self.finished_at.pop_front();
                 }
+                self.songs.remove(&id);
                 if let Some(entry) = self.tracks.get_mut(&id)
                     && let Some(provider) = self.provider
                 {
@@ -1369,6 +1376,7 @@ impl Downloads {
         let playback = self.playback.read(cx);
         for id in ids {
             self.tracks.remove(id);
+            self.songs.remove(id);
             if let Some(run) = self.running.remove(id) {
                 self.abandoned.insert(run.serial, run.task);
             }
@@ -1467,6 +1475,8 @@ impl Downloads {
         }));
     }
 
+    /// Forgets the lists of the provider that was up. The names of songs picked one by one stay,
+    /// since the list read when that provider is back names only their ids.
     fn clear(&mut self, cx: &mut Context<Self>) {
         self.provider = None;
         self.tracks.clear();

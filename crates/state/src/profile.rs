@@ -132,14 +132,19 @@ impl Profile {
             return Vec::new();
         };
 
+        let cache = mosaic::cache();
         let mut wanted = Vec::new();
         for playlist in Arc::make_mut(user).playlists.iter_mut() {
-            if playlist.cover.is_some() {
+            if playlist
+                .cover
+                .as_deref()
+                .is_some_and(|cover| cache.available(cover))
+            {
                 continue;
             }
-            match mosaic::cached(&playlist.id, playlist.track_count) {
-                Some(cover) => playlist.cover = Some(cover),
-                None => wanted.push((playlist.id.clone(), playlist.track_count)),
+            playlist.cover = cache.cached(&playlist.id, playlist.track_count);
+            if playlist.cover.is_none() {
+                wanted.push((playlist.id.clone(), playlist.track_count));
             }
         }
 

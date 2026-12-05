@@ -15,6 +15,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Search and the quick search (Ctrl+K) find your radio stations by name or website, and a station plays from there with the rest queued around it.
 - Click the cover on a song's page to see it full size, the same way as on album and artist pages.
 - On Windows, Direct to hardware in the output picker plays in WASAPI exclusive mode, past the Windows mixer, and Match sample rate switches the device to each track's rate.
+- See Spotify, Apple Music and Deezer release countdowns on artist and album pages. When the countdown ends, the album's songs become playable right where they are.
 - A local artist's page lists the albums they appear on under "Appears on", such as a feature on someone else's album or a song on a compilation.
 - Songs Sonora plays from Spotify count on your Spotify account, and the albums and playlists they came from show up in its recently played, as they do from Spotify's own apps.
 
@@ -33,11 +34,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The Discord status shows covers from local files and your own server again, uploaded to Sonora's own cover server. Turn off "Use the official cover server" in the Discord settings to upload to one you run yourself.
 - Repeating the whole queue turns similar tracks off, so the queue loops back to its first song instead of playing suggestions after the last one.
 - With Soloist, Sonora's own queue decides what plays next, so skips, shuffle, repeat and queue edits behave the same as without it, and other Spotify apps show that queue and can change it.
+- Playing with the equalizer on takes about half the CPU it did, and Sonora does far less in the background while nothing plays.
 - With Soloist, Spotify songs offer no download, since Soloist cannot keep them.
 - With Soloist on Linux, pause and resume stop and start the song at once instead of fading.
 
 ### Fixed
 
+- Unreleased Spotify, Apple Music and Deezer tracks stay visible without interrupting playback or entering the queue or favorites.
 - YouTube Music songs that said "could not be played" or stopped about a minute in play through again.
 - Pinned playlists, albums and artists in the sidebar show their current cover and name, where they used to keep the ones they had when pinned.
 - Lyrics load for songs whose whole title is in brackets, such as (Interlude).
@@ -58,6 +61,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Deezer favorites past the first 2000 show up under Songs, and their songs have a filled heart everywhere.
 - Songs played from YouTube Music show up in your YouTube Music history and count towards your Recap.
 - YouTube Music goes through a SOCKS proxy set in `ALL_PROXY`, `HTTPS_PROXY` or `HTTP_PROXY` too, instead of failing to load.
+- An internet radio station plays for as long as you listen, where it used to stop after a few hours.
+- A song paused in its last seconds with nothing queued after it plays on when you resume it, instead of staying stuck.
 
 ## [0.51.1] - 2026-12-01
 

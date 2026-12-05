@@ -9,6 +9,10 @@ use music::Track;
 
 use crate::{Io, join};
 
+/// How many songs' covers are remembered. A station that runs all day names a few hundred songs,
+/// and one that comes round again past this costs only another lookup.
+const KEPT_COVERS: usize = 256;
+
 /// The song a station names over the station itself, and the covers found for its songs.
 #[derive(Default)]
 pub(crate) struct OnAir {
@@ -85,6 +89,11 @@ impl OnAir {
         }
     }
 
+    /// Forgets the covers found so far, as signing out does.
+    pub(crate) fn forget_covers(&mut self) {
+        self.covers = HashMap::new();
+    }
+
     /// The station `id` as listed, from before a song was laid over it.
     pub(crate) fn bare(&self, id: &str) -> Option<&Track> {
         self.station.as_ref().filter(|station| station.has_id(id))
@@ -109,7 +118,7 @@ impl OnAir {
                 return None;
             }
         };
-        self.covers.insert(title.to_owned(), found.clone());
+        remember(&mut self.covers, title, found.clone());
         self.lookup = None;
         found.filter(|_| self.title.as_deref() == Some(title))
     }
@@ -129,4 +138,16 @@ impl Lookup {
         let searched = Io::global(cx).spawn(async move { search.find(&query).await });
         async move { (title, join(searched).await) }
     }
+}
+
+/// Notes the cover found for `title`, first letting another song's go once `KEPT_COVERS` are
+/// held. Which one goes does not matter, since it only costs a lookup when it plays again.
+fn remember(covers: &mut HashMap<String, Option<String>>, title: &str, found: Option<String>) {
+    if covers.len() >= KEPT_COVERS && !covers.contains_key(title) {
+        let evicted = covers.keys().next().cloned();
+        if let Some(evicted) = evicted {
+            covers.remove(&evicted);
+        }
+    }
+    covers.insert(title.to_owned(), found);
 }

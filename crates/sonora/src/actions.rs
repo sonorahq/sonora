@@ -51,7 +51,11 @@ pub fn register(lingers: bool, cx: &mut App) {
         }
         let close_to_tray = hiding || Sonora::global(cx).settings.read(cx).close_to_tray();
         match lingers && close_to_tray {
-            true => crate::dock::show(false),
+            // Nothing draws a cover in the tray, so their pixels go until a window opens again.
+            true => {
+                ui::clear_artwork_cache(cx);
+                crate::dock::show(false);
+            }
             false => cx.quit(),
         }
     })

@@ -564,3 +564,15 @@ fn credits(item: &Item, artists: &[ArtistRef]) -> Vec<Credit> {
         .chain(others)
         .collect()
 }
+
+/// Shrinks the size limits on an image URL built by [`Covers`], leaving room for a wide picture.
+/// Returns `None` if the URL has no supported size limits or cannot shrink.
+pub fn thumbnail_at(url: &str, edge: u32) -> Option<String> {
+    let (base, sides) = url.rsplit_once("&maxWidth=")?;
+    let (width, height) = sides.split_once("&maxHeight=")?;
+    if width != height || !base.contains("/Images/Primary?tag=") {
+        return None;
+    }
+    let side = music::cover::fitted_thumbnail_side(edge, width.parse().ok()?)?;
+    Some(format!("{base}&maxWidth={side}&maxHeight={side}"))
+}

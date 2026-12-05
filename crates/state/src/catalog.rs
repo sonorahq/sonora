@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Weak};
+use std::time::UNIX_EPOCH;
 
 use anyhow::{Result, anyhow};
 use async_trait::async_trait;
@@ -261,10 +262,18 @@ impl CatalogSource {
     }
 
     pub(crate) fn peek_album(&self, id: &str) -> Option<Arc<AlbumDetail>> {
-        self.albums.peek(id)
+        self.albums
+            .peek(id)
+            .filter(|album| !album_release_ended(album.release_at))
     }
 
+    /// Loads the album again when the cache still holds its prerelease track list.
     pub(crate) async fn album(&self, id: &str) -> Result<Arc<AlbumDetail>> {
+        let album = self.albums.load(id, self.backend.album(id)).await?;
+        if !album_release_ended(album.release_at) {
+            return Ok(album);
+        }
+        self.invalidate_album(id).await;
         self.albums.load(id, self.backend.album(id)).await
     }
 
@@ -277,6 +286,7 @@ impl CatalogSource {
             Some(album) => Ok(Arc::new(AlbumDetail {
                 album,
                 tracks: Vec::new(),
+                release_at: None,
             })),
             None => self.album(id).await,
         }
@@ -464,6 +474,17 @@ impl CatalogSource {
     }
 }
 
+/// A prerelease snapshot becomes stale at the provider's announced instant.
+pub(crate) fn album_release_ended(release_at: Option<i64>) -> bool {
+    release_at.is_some_and(|release_at| {
+        u64::try_from(release_at).is_ok_and(|deadline| {
+            UNIX_EPOCH
+                .elapsed()
+                .is_ok_and(|now| now.as_secs() >= deadline)
+        })
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
@@ -548,6 +569,7 @@ mod tests {
                     ..Default::default()
                 },
                 tracks: Vec::new(),
+                release_at: None,
             }
         }
 
@@ -680,6 +702,35 @@ mod tests {
         let song = catalog.song("song").await.unwrap();
         assert!(Arc::ptr_eq(&album, song.album.as_ref().unwrap()));
         assert_eq!(api.called("album", "album"), 1);
+    }
+
+    #[tokio::test]
+    async fn an_expired_album_reloads_while_an_upcoming_album_stays_cached() {
+        let api = Arc::new(FakeBackend::new("remote"));
+        let catalog = CatalogSource::test(api.clone());
+        for (id, release_at) in [("released", 0), ("upcoming", i64::MAX)] {
+            let snapshot = catalog
+                .albums
+                .load(id, async {
+                    Ok(AlbumDetail {
+                        release_at: Some(release_at),
+                        ..api.album_value(id)
+                    })
+                })
+                .await
+                .unwrap();
+            let peek = catalog.peek_album(id);
+            let opened = catalog.album(id).await.unwrap();
+            if id == "released" {
+                assert!(peek.is_none());
+                assert_eq!(opened.release_at, None);
+                assert_eq!(api.called("album", id), 1);
+            } else {
+                assert!(Arc::ptr_eq(&peek.unwrap(), &snapshot));
+                assert!(Arc::ptr_eq(&opened, &snapshot));
+                assert_eq!(api.called("album", id), 0);
+            }
+        }
     }
 
     #[tokio::test]

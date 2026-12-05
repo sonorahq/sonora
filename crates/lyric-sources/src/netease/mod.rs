@@ -79,6 +79,25 @@ struct Song {
     album: Option<Named>,
 }
 
+impl Song {
+    /// Whether this is the queried track, judged as the lookup judges the hit built from it.
+    fn is(&self, query: &LyricsQuery) -> bool {
+        lyrics::matches(query, &self.name, &self.artist(), self.length())
+    }
+
+    fn artist(&self) -> String {
+        self.artists
+            .iter()
+            .filter_map(|artist| artist.name.clone())
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    fn length(&self) -> Option<Duration> {
+        (self.duration > 0).then(|| Duration::from_millis(self.duration))
+    }
+}
+
 #[derive(Deserialize)]
 struct Named {
     name: Option<String>,
@@ -125,7 +144,11 @@ impl LyricsProvider for NetEase {
         let songs = answer.result.map(|result| result.songs).unwrap_or_default();
 
         let mut tasks = JoinSet::new();
-        for song in shortlist(songs, query.duration) {
+        // a song the lookup would drop for not being the track is never asked for its sheet
+        for song in shortlist(songs, query.duration)
+            .into_iter()
+            .filter(|song| song.is(query))
+        {
             let netease = Self {
                 http: self.http.clone(),
             };
@@ -200,14 +223,9 @@ fn hit(song: &Song, sheet: &Sheet) -> Option<LyricsHit> {
         lyrics,
         instrumental: quiet,
         title: song.name.clone(),
-        artist: song
-            .artists
-            .iter()
-            .filter_map(|artist| artist.name.clone())
-            .collect::<Vec<_>>()
-            .join(", "),
+        artist: song.artist(),
         album: song.album.as_ref().and_then(|album| album.name.clone()),
-        duration: (song.duration > 0).then(|| Duration::from_millis(song.duration)),
+        duration: song.length(),
         writers: [&sheet.yrc, &sheet.lrc]
             .into_iter()
             .filter_map(lyric)

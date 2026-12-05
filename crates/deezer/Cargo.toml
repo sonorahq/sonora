@@ -11,6 +11,7 @@ blowfish.workspace = true
 cbc.workspace = true
 engine.workspace = true
 fastrand.workspace = true
+jiff.workspace = true
 futures.workspace = true
 log.workspace = true
 md-5.workspace = true

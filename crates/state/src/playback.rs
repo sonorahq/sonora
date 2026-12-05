@@ -143,6 +143,8 @@ struct Warm {
     loaded: Option<(Vec<Track>, Option<String>, Instant)>,
     /// The fetch while it runs unclaimed. A press moves it to the playback's `fetch`.
     fetch: Option<Task<()>>,
+    /// Drops `loaded` once `WARM_TTL` is up, so tracks no press can use any more are not held.
+    expiry: Option<Task<()>>,
 }
 
 impl Warm {
@@ -1370,7 +1372,7 @@ impl Playback {
         }));
     }
 
-    /// Replaces the queue with `tracks` and plays the one at `index`.
+    /// Replaces the queue with `tracks` and plays the one at `index` if it is playable.
     pub fn start(
         &mut self,
         tracks: Vec<Track>,
@@ -1378,6 +1380,9 @@ impl Playback {
         origin: Option<Origin>,
         cx: &mut Context<Self>,
     ) {
+        if tracks.get(index).is_some_and(|track| !track.playable) {
+            return;
+        }
         self.fetch = None;
         self.begin(tracks, index, origin, cx);
     }
@@ -1720,18 +1725,22 @@ impl Playback {
                 if let Some(previous) = previous_open {
                     previous.await;
                 }
-                let mut tracks = Vec::new();
-                let mut unread = Vec::new();
-                for path in paths {
-                    match provider.track_from_path(&path) {
-                        Some(track) => tracks.push(track),
-                        None => {
-                            log::warn!("local: cannot open {}", path.display());
-                            unread.push(Unread::of(&path));
+                // reading the tags blocks on the disk, which a tokio worker must not
+                let read = tokio::task::spawn_blocking(move || {
+                    let mut tracks = Vec::new();
+                    let mut unread = Vec::new();
+                    for path in paths {
+                        match provider.track_from_path(&path) {
+                            Some(track) => tracks.push(track),
+                            None => {
+                                log::warn!("local: cannot open {}", path.display());
+                                unread.push(Unread::of(&path));
+                            }
                         }
                     }
-                }
-                anyhow::Ok((tracks, unread))
+                    (tracks, unread)
+                });
+                anyhow::Ok(read.await?)
             },
             move |this, loaded, cx| match loaded {
                 Ok((tracks, unread)) => {
@@ -1949,7 +1958,25 @@ impl Playback {
             origin: origin.clone(),
             loaded: None,
             fetch: Some(self.collect(origin.clone(), client, WARM_DWELL, cx)),
+            expiry: None,
         });
+    }
+
+    /// Lets go of the warmed collection `origin` once no press can use it any more.
+    fn expire_warm(origin: Origin, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(WARM_TTL).await;
+            this.update(cx, |this, _| {
+                if this
+                    .warm
+                    .as_ref()
+                    .is_some_and(|warm| warm.origin == origin && warm.fetch.is_none())
+                {
+                    this.warm = None;
+                }
+            })
+            .ok();
+        })
     }
 
     /// Fetches the tracks of `origin` after `dwell` and hands them to `collected`.
@@ -1988,36 +2015,42 @@ impl Playback {
             false => None,
         };
         let held = self.warm.as_ref().is_some_and(|warm| warm.origin == origin);
-        match loaded {
-            Ok((tracks, next)) => {
-                let kept = Some((tracks.clone(), next.clone(), Instant::now()));
+        match (loaded, pressed) {
+            // the press takes the tracks, and the queue holds them from here
+            (Ok((tracks, next)), Some(shuffled)) => {
+                if held {
+                    self.warm = None;
+                }
+                self.arrive(origin, tracks, next, shuffled, cx);
+            }
+            (Ok((tracks, next)), None) => {
+                if !self.queue.read(cx).shuffle()
+                    && let Some(index) = self.opener(&tracks, cx)
+                {
+                    self.preload(&tracks[index]);
+                }
+                let kept = Some((tracks, next, Instant::now()));
+                let expiry = Some(Self::expire_warm(origin.clone(), cx));
                 match &mut self.warm {
                     Some(warm) if held => {
                         warm.loaded = kept;
                         warm.fetch = None;
+                        warm.expiry = expiry;
                     }
                     // another collection is being fetched for the pointer, so this one is
                     // not kept
                     Some(warm) if warm.fetch.is_some() => {}
                     _ => {
                         self.warm = Some(Warm {
-                            origin: origin.clone(),
+                            origin,
                             loaded: kept,
                             fetch: None,
+                            expiry,
                         })
                     }
                 }
-                match pressed {
-                    Some(shuffled) => self.arrive(origin, tracks, next, shuffled, cx),
-                    None if !self.queue.read(cx).shuffle() => {
-                        if let Some(index) = self.opener(&tracks, cx) {
-                            self.preload(&tracks[index]);
-                        }
-                    }
-                    None => {}
-                }
             }
-            Err(error) => {
+            (Err(error), pressed) => {
                 if held {
                     self.warm = None;
                 }
@@ -2045,6 +2078,11 @@ impl Playback {
         shuffled: bool,
         cx: &mut Context<Self>,
     ) {
+        // The collection fetch is done. A track will set Loading again if it can start.
+        if self.is_loading() && self.track.is_none() {
+            self.state = PlaybackState::Idle;
+            cx.notify();
+        }
         if shuffled && !tracks.is_empty() {
             self.queue
                 .update(cx, |queue, cx| queue.set_shuffle(true, cx));
@@ -2064,10 +2102,8 @@ impl Playback {
         self.dry = 0;
     }
 
-    /// Hands a fetched collection to the queue, every track tagged with `origin`, and plays the
-    /// chosen one. While another device has playback it starts the track there instead and leaves
-    /// the queue alone, which is when this returns `false`. A chosen track that cannot play here
-    /// while the network is gone leaves the queue alone too, and says why.
+    /// Starts a collection at `index` and returns whether the local queue took it. A remote start
+    /// or an unavailable track leaves the local queue alone.
     fn begin(
         &mut self,
         tracks: Vec<Track>,
@@ -2078,19 +2114,27 @@ impl Playback {
         if self.hand_over(&tracks, index, origin.as_ref(), cx) {
             return false;
         }
+        let selected = tracks.get(index);
         // A track that cannot play here leaves the queue and whatever plays as they were.
-        if let Some(reason) = tracks
-            .get(index)
-            .and_then(|track| self.unreachable_reason(track, cx))
-        {
+        if let Some(reason) = selected.and_then(|track| self.unreachable_reason(track, cx)) {
             Self::unreachable(reason, Start::Pick, cx);
             return false;
         }
+        let name = selected
+            .map(|track| track.name.clone())
+            .or_else(|| origin.as_ref()?.name.as_ref().map(ToString::to_string));
         let Some(track) = self
             .queue
             .update(cx, |queue, cx| queue.start(tracks, index, origin, cx))
         else {
-            return true;
+            if !self.has_active_playback() {
+                let problem = match name {
+                    Some(name) => format!("{name} is not available to stream"),
+                    None => "no tracks are available to stream".to_owned(),
+                };
+                self.failed(problem, cx);
+            }
+            return false;
         };
         self.leave_station();
         self.play(&track, cx);
@@ -2108,14 +2152,21 @@ impl Playback {
         if self.awaits(&origin) {
             return;
         }
-        let warm = self.warm.as_mut().filter(|warm| warm.serves(&origin));
-        if let Some((tracks, next, _)) = warm.as_ref().and_then(|warm| warm.loaded.clone()) {
+        let serves = self.warm.as_ref().is_some_and(|warm| warm.serves(&origin));
+        let loaded = serves && self.warm.as_ref().is_some_and(|warm| warm.loaded.is_some());
+        // the queue holds the tracks once they start it, so the warm copy is let go
+        if loaded && let Some((tracks, next, _)) = self.warm.take().and_then(|warm| warm.loaded) {
             self.fetch = None;
             self.sought = None;
             return self.arrive(origin, tracks, next, shuffled, cx);
         }
-        let running = warm.and_then(|warm| warm.fetch.take());
+        let running = match serves {
+            true => self.warm.as_mut().and_then(|warm| warm.fetch.take()),
+            false => None,
+        };
         if !self.has_active_playback() && self.steering(cx).is_none() {
+            // A collection fetch has no current track until it finds one to start.
+            self.track = None;
             self.state = PlaybackState::Loading;
         }
         self.fetch = Some(match running {
@@ -2203,10 +2254,11 @@ impl Playback {
         self.preload_upcoming(true, cx);
     }
 
-    /// Asks the engine to fetch the track that plays after this one. With `segue` it is also
-    /// lined up to follow gaplessly, which waits for the end because the queue can still change.
+    /// Asks the engine to fetch the next track, borrowing it from the queue.
+    /// With `segue` it also queues that track for gapless playback near the end of the current track.
     fn preload_upcoming(&mut self, segue: bool, cx: &Context<Self>) {
-        let queue = self.queue.read(cx);
+        let queue = self.queue.clone();
+        let queue = queue.read(cx);
         let next = match self.repeat {
             // nothing plays after the track a sleep request ends on
             _ if self.sleep == Some(Sleep::EndOfTrack) => None,
@@ -2215,16 +2267,15 @@ impl Playback {
             Repeat::All if queue.ahead() == 0 => queue
                 .past()
                 .chain(queue.current())
-                .find(|track| track.playable)
-                .cloned(),
-            _ => queue.upcoming().next().cloned(),
+                .find(|track| track.playable),
+            _ => queue.upcoming().next(),
         };
         let Some(next) = next else {
             self.preloaded = None;
             return;
         };
 
-        self.preload_internal(&next, segue);
+        self.preload_internal(next, segue);
     }
 
     pub fn radio(&self) -> bool {
@@ -3735,10 +3786,12 @@ impl Playback {
             .filter(|(id, _)| current.as_ref().and_then(|track| track.id.as_ref()) == Some(id))
             .map(|(_, at)| at)
             .unwrap_or_else(|| self.live_position());
+        // a play the engine has yet to confirm, as when the output it woke had to reopen,
+        // still plays on the new one
         let playing = match self.state {
             PlaybackState::Playing => Some(true),
-            PlaybackState::Loading => Some(self.intent == Intent::Play),
-            PlaybackState::Paused | PlaybackState::Idle => Some(false),
+            PlaybackState::Loading | PlaybackState::Paused => Some(self.intent == Intent::Play),
+            PlaybackState::Idle => Some(false),
             PlaybackState::Failed(_) => None,
         };
         // the engine holds a paused track where it stood as it starts, as it does a restored one
@@ -4200,6 +4253,7 @@ impl Playback {
         self.task = None;
         self.engine = None;
         self.signals.retain(|(id, _)| id.plays_locally());
+        self.on_air.forget_covers();
 
         if !self.local_active() {
             self.load = None;

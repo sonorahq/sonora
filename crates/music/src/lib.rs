@@ -40,7 +40,7 @@ pub use models::{
     ImportedPlaylist, Lyrics, LyricsHit, LyricsLane, LyricsLine, LyricsQuery, LyricsWord,
     PinOutcome, PinTarget, PinTargetKind, Playlist, PlaylistDetail, RadioStation, ReleaseType,
     RomanizedText, SavedArtist, ScanDepth, ScanReport, StationDraft, Track, TrackKey, TrackTags,
-    UserDetail, UserProfile, Voice, WritingSystem,
+    UpcomingRelease, UserDetail, UserProfile, Voice, WritingSystem,
 };
 pub use redact::redact;
 pub use smart::{

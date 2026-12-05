@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result};
@@ -418,6 +418,27 @@ impl Store {
 
         rows.collect::<rusqlite::Result<Vec<_>>>()
             .context("cannot read a local playlist")
+    }
+
+    /// The tracks of every playlist in order, by playlist id, read in one query.
+    pub fn every_track(&self) -> Result<HashMap<String, Vec<String>>> {
+        let connection = self.open()?;
+        let mut query = connection
+            .prepare(
+                "SELECT playlist_id, track_id FROM playlist_tracks ORDER BY playlist_id, position",
+            )
+            .context("cannot read the local playlists")?;
+        let rows = query
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .context("cannot read the local playlists")?;
+        let mut tracks: HashMap<String, Vec<String>> = HashMap::new();
+        for row in rows {
+            let (playlist, track) = row.context("cannot read the local playlists")?;
+            tracks.entry(playlist).or_default().push(track);
+        }
+        Ok(tracks)
     }
 }
 

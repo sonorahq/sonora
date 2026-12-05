@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use music::{
     Album, Artist, ArtistProfile, ArtistRef, PinTarget, PinTargetKind, Playlist, ReleaseType,
-    SavedArtist, Track, TrackId, calendar,
+    SavedArtist, Track, TrackId, UpcomingRelease, calendar,
 };
 use serde::Deserialize;
 use serde::de::value::MapAccessDeserializer;
@@ -180,6 +180,8 @@ pub struct Attributes<'a> {
     pub track_count: Leaf<'a>,
     pub is_single: Leaf<'a>,
     pub is_compilation: Leaf<'a>,
+    /// Whether an album is announced but not out yet, which Apple sends as a pre-release.
+    pub is_prerelease: Leaf<'a>,
     pub can_edit: Leaf<'a>,
     pub has_collaboration: Leaf<'a>,
     pub is_public: Leaf<'a>,
@@ -322,6 +324,9 @@ pub struct Views<'a> {
     related_albums: Relation<'a>,
     #[serde(rename = "similar-artists", deserialize_with = "loose")]
     similar_artists: Relation<'a>,
+    /// The artist's newest release, which Apple puts here before it comes out too.
+    #[serde(rename = "latest-release", deserialize_with = "loose")]
+    latest_release: Relation<'a>,
 }
 
 /// The members of an object in the order Apple sent them, each read as `V`.
@@ -693,6 +698,7 @@ impl<'a> Views<'a> {
             "appears-on-albums" => &self.appears_on_albums,
             "related-albums" => &self.related_albums,
             "similar-artists" => &self.similar_artists,
+            "latest-release" => &self.latest_release,
             _ => return &[],
         };
         view.rows()
@@ -800,6 +806,29 @@ fn number(field: &Leaf) -> u32 {
 pub fn artwork(attributes: &Attributes, size: u32) -> Option<String> {
     let template = attributes.artwork.url.as_str()?;
     Some(sized(template, size, size))
+}
+
+/// Chooses a smaller square size that still covers `edge` for a supported Apple Music image URL.
+/// Returns `None` if no smaller size applies and preserves any signature in the query.
+pub fn thumbnail_at(url: &str, edge: u32) -> Option<String> {
+    let (host, _) = url.strip_prefix("https://")?.split_once('/')?;
+    if !host.ends_with(".mzstatic.com") {
+        return None;
+    }
+    let end = url.find('?').unwrap_or(url.len());
+    let start = url[..end].rfind('/')? + 1;
+    let (width, rest) = url[start..end].split_once('x')?;
+    let height = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    let (height, tail) = rest.split_at(height);
+    if width != height || !tail.contains('.') || !width.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let side = music::cover::thumbnail_side(edge, width.parse().ok()?)?;
+    Some(format!(
+        "{}{side}x{side}{tail}{}",
+        &url[..start],
+        &url[end..]
+    ))
 }
 
 /// The first editorial picture of an artist that Apple sent, at no more than `BANNER` across
@@ -990,6 +1019,26 @@ pub fn album(value: &Resource) -> Option<Album> {
     })
 }
 
+/// When a pre-release album comes out, in Unix seconds, while that is still ahead. Apple gives
+/// only the day, and an album unlocks at midnight local time, so this is midnight of that day in
+/// the time zone of this computer.
+pub fn release_at(value: &Resource) -> Option<i64> {
+    let attributes = value.attributes.as_ref()?;
+    if attributes.is_prerelease.as_bool() != Some(true) {
+        return None;
+    }
+    music::ReleaseDate::parse(attributes.release_date.as_str()?)?.upcoming_midnight()
+}
+
+/// The artist's latest release while it is still a pre-release, for the artist page to count
+/// down to.
+fn upcoming(value: &Resource) -> Option<UpcomingRelease> {
+    Some(UpcomingRelease {
+        release_at: release_at(value)?,
+        album: album(value)?,
+    })
+}
+
 /// One library album, which opens through the catalog release it came from, found through its
 /// tracks when Apple dropped the album's own link, or its library id when not in the catalog.
 /// An album Apple says holds no songs and that has no catalog release is skipped. It is what
@@ -1122,6 +1171,7 @@ pub fn artist(value: &Resource, root: &str) -> Option<Artist> {
     Some(Artist {
         name: text(&attributes.name)?,
         cover_large: artwork(attributes, HERO),
+        upcoming_release: view(value, "latest-release").first().and_then(upcoming),
         banner: banner(attributes),
         biography: text(&notes.text)
             .or_else(|| text(&notes.standard))
@@ -1171,6 +1221,7 @@ pub fn library_artist_page(value: &Resource, root: &str) -> Option<Artist> {
     Some(Artist {
         name: text(&attributes.name)?,
         cover_large,
+        upcoming_release: None,
         banner: banner(attributes),
         biography: None,
         monthly_listeners: None,

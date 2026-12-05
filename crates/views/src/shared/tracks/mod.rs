@@ -5,7 +5,7 @@ mod sort;
 use i18n::t;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
-use std::hash::{BuildHasher as _, RandomState};
+use std::hash::{BuildHasher as _, DefaultHasher, Hash as _, Hasher as _, RandomState};
 use std::rc::Rc;
 use ui::{ActiveTheme as _, Filter, FilterChange, FlagAxis, RangeAxis, Unit};
 
@@ -215,6 +215,11 @@ pub(crate) struct TrackSource {
     table: Option<WeakEntity<TableState<TrackSource>>>,
     sieve: TrackSieve,
     spread: RefCell<Option<Spread>>,
+    /// Which columns hold anything, kept for the rows they were worked out for, since the table
+    /// asks for every column on each step of a resize.
+    filled: RefCell<Option<Filled>>,
+    /// The first row the playing track sits on, kept for the rows and the track it was found for.
+    playing: RefCell<Option<(Stamp, TrackId, Option<usize>)>>,
     /// Keys the Random sort, so the shuffle holds still until the page is opened again or
     /// refreshed.
     seed: RandomState,
@@ -223,6 +228,70 @@ pub(crate) struct TrackSource {
 struct Spread {
     stamp: usize,
     extent: Option<(f32, f32)>,
+}
+
+/// What tells one list of rows from another without reading them all: how many there are,
+/// where the first and the last sit and what their ids hash to. A list that is replaced, grows,
+/// shrinks or takes a new first or last row reads differently.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Stamp {
+    rows: usize,
+    first: *const Track,
+    last: *const Track,
+    ends: u64,
+}
+
+impl Stamp {
+    fn of(tracks: Joined<'_, Track>) -> Self {
+        let first = tracks.first();
+        let last = tracks.get(tracks.len().saturating_sub(1));
+        let mut hasher = DefaultHasher::new();
+        first.map(|track| &track.id).hash(&mut hasher);
+        last.map(|track| &track.id).hash(&mut hasher);
+        let at = |track: Option<&Track>| track.map_or(std::ptr::null(), std::ptr::from_ref);
+        Self {
+            rows: tracks.len(),
+            first: at(first),
+            last: at(last),
+            ends: hasher.finish(),
+        }
+    }
+}
+
+/// The columns worked out for the rows `stamp` tells, by field bit: those asked about so far in
+/// `known`, and the ones among them that hold anything in `filled`.
+struct Filled {
+    stamp: Stamp,
+    known: u16,
+    filled: u16,
+}
+
+impl Filled {
+    /// What is known of `field` for rows that read as `stamp`.
+    fn of(this: &Option<Self>, stamp: Stamp, field: TrackField) -> Option<bool> {
+        let bit = 1 << field as u16;
+        this.as_ref()
+            .filter(|filled| filled.stamp == stamp && filled.known & bit != 0)
+            .map(|filled| filled.filled & bit != 0)
+    }
+
+    /// Notes whether `field` holds anything in rows that read as `stamp`.
+    fn note(this: &mut Option<Self>, stamp: Stamp, field: TrackField, any: bool) {
+        let bit = 1 << field as u16;
+        if this.as_ref().is_none_or(|filled| filled.stamp != stamp) {
+            *this = Some(Self {
+                stamp,
+                known: 0,
+                filled: 0,
+            });
+        }
+        if let Some(filled) = this {
+            filled.known |= bit;
+            if any {
+                filled.filled |= bit;
+            }
+        }
+    }
 }
 
 /// What the number at the head of a row counts.
@@ -272,6 +341,8 @@ impl TrackSource {
             table: None,
             sieve: TrackSieve::default(),
             spread: RefCell::new(None),
+            filled: RefCell::new(None),
+            playing: RefCell::new(None),
             seed: RandomState::new(),
         }
     }
@@ -716,14 +787,34 @@ impl TrackSource {
     /// Whether the current track is playing locally or remotely, for its first row only.
     pub(crate) fn now_playing(&self, row: usize, cx: &App) -> Option<bool> {
         let (current, playing) = track_playback(self.playback.read(cx), cx);
-        let current = current.as_ref()?;
+        let current = current?;
         let tracks = self.provider.tracks(cx);
-        if tracks.get(row)?.id.as_ref() != Some(current) {
+        if tracks.get(row)?.id.as_ref() != Some(&current) {
             return None;
         }
-        let sole = tracks
-            .iter()
-            .position(|track| track.id.as_ref() == Some(current))?;
+        // the playing row is drawn every frame, so where it first sits is found once per list,
+        // and found again once a reorder in place has put another track there
+        let stamp = Stamp::of(tracks);
+        let kept = self
+            .playing
+            .borrow()
+            .as_ref()
+            .filter(|(seen, id, _)| *seen == stamp && *id == current)
+            .map(|(_, _, sole)| *sole)
+            .filter(|sole| {
+                sole.and_then(|sole| tracks.get(sole))
+                    .is_none_or(|track| track.id.as_ref() == Some(&current))
+            });
+        let sole = match kept {
+            Some(sole) => sole,
+            None => {
+                let sole = tracks
+                    .iter()
+                    .position(|track| track.id.as_ref() == Some(&current));
+                *self.playing.borrow_mut() = Some((stamp, current, sole));
+                sole
+            }
+        }?;
 
         playing.filter(|_| sole == row)
     }
@@ -772,7 +863,12 @@ impl TableSource for TrackSource {
             return true;
         }
 
-        match field {
+        // a column nothing fills is read to its last row, so the answer is kept for the rows
+        let stamp = Stamp::of(tracks);
+        if let Some(any) = Filled::of(&self.filled.borrow(), stamp, field) {
+            return any;
+        }
+        let any = match field {
             TrackField::Artists => tracks.iter().any(|track| !track.artists.is_empty()),
             TrackField::Album => tracks.iter().any(|track| !track.album.is_empty()),
             TrackField::Genre => tracks.iter().any(|track| !track.genres.is_empty()),
@@ -782,8 +878,10 @@ impl TableSource for TrackSource {
             TrackField::PlayedAt => tracks.iter().any(|track| track.added_at.is_some()),
             TrackField::AddedBy => tracks.iter().any(|track| track.added_by.is_some()),
             TrackField::Plays => tracks.iter().any(|track| track.playcount.is_some()),
-            _ => true,
-        }
+            _ => return true,
+        };
+        Filled::note(&mut self.filled.borrow_mut(), stamp, field, any);
+        any
     }
 
     fn directed(&self, field: TrackField) -> bool {
@@ -926,13 +1024,17 @@ impl TableSource for TrackSource {
     /// The track's title and artists, which is what a screen reader announces for its row.
     fn name(&self, row: usize, cx: &App) -> Option<SharedString> {
         let track = self.provider.tracks(cx).get(row)?;
-        Some(match track.artists.is_empty() {
+        let name = match track.artists.is_empty() {
             true => SharedString::from(track.name.clone()),
             false => t!(
                 "track-row-name",
                 title = track.name.as_str(),
                 artists = track.artists.as_str()
             ),
+        };
+        Some(match track.playable {
+            true => name,
+            false => t!("common-unavailable", name = &name),
         })
     }
 

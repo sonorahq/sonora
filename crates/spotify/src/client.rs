@@ -190,11 +190,19 @@ impl MusicApi for SpotifyClient {
     }
 
     async fn album_tracks(&self, album_id: &str) -> Result<Vec<Track>> {
-        let uris = albums::read_album(&self.session, album_id, |_, album| {
-            albums::track_uris(album).collect::<Vec<_>>()
+        let (uris, prerelease) = albums::read_album(&self.session, album_id, |_, album| {
+            (
+                albums::track_uris(album).collect::<Vec<_>>(),
+                albums::prerelease_end(album).is_some(),
+            )
         })
         .await?;
-        collection::ordered_tracks(&self.session, &uris, collection::TRACK_DETAILS).await
+        let mut tracks =
+            collection::ordered_tracks(&self.session, &uris, collection::TRACK_DETAILS).await?;
+        if prerelease {
+            tracks.retain(|track| track.playable);
+        }
+        Ok(tracks)
     }
 
     async fn album_catalogue(

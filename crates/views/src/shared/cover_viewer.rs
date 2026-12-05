@@ -503,6 +503,9 @@ impl Render for CoverViewer {
                 .follow(f32::from(open.pan.y), Springs::RESIZE, PAN_REST, window, cx)),
         );
         let side = stage.fit * drawn;
+        // Keep the larger decode while the spring zooms out. Round up to the next doubling
+        // so the cache can reuse it across frames.
+        let sample = stage.fit * sampled_zoom(drawn.max(zoom));
         let origin = stage.center + pan - point(side / 2., side / 2.);
         let page = match open.round {
             true => theme.metrics.cover / 2.,
@@ -520,14 +523,14 @@ impl Render for CoverViewer {
         let full = open.full.clone();
         let large_in = fade_in(
             &mut open.large_at,
-            Artwork::decoded(&large, side, window, cx),
+            Artwork::decoded(&large, sample, window, cx),
             window,
             cx,
         );
         let full_in = full.as_ref().map_or(0., |full| {
             fade_in(
                 &mut open.full_at,
-                Artwork::decoded(full, side, window, cx),
+                Artwork::decoded(full, sample, window, cx),
                 window,
                 cx,
             )
@@ -536,6 +539,7 @@ impl Render for CoverViewer {
             div().absolute().top_0().left_0().opacity(opacity).child(
                 Artwork::new(Some(url))
                     .size(side)
+                    .sampled_at(sample)
                     .contain()
                     .corner_radius(radius)
                     .overlay(),
@@ -718,6 +722,15 @@ fn veil<E: Styled + FluentBuilder>(element: E, background: Hsla, shown: f32, cx:
         .when(blur > BLUR_LEAST && ui::blurring(cx), |this| {
             this.backdrop_blur(px(blur))
         })
+}
+
+/// The zoom the sharper copies decode for at `zoom`: the next doubling of the fit at or above it,
+/// so a zoom decodes the cover at most once per doubling and never past `MAX_ZOOM`.
+fn sampled_zoom(zoom: f32) -> f32 {
+    (zoom.max(1.).log2() - ZOOM_REST)
+        .ceil()
+        .exp2()
+        .min(MAX_ZOOM)
 }
 
 /// How far a sharper copy of the cover has faded in: nothing until `ready` first holds, then

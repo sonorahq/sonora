@@ -164,7 +164,8 @@ pub struct Session {
     /// Retains folder ordering across multiple outstanding removal Undo actions.
     local_order: Vec<PathBuf>,
     local_client: Option<Arc<dyn MusicApi>>,
-    /// The latest local metadata and exact move aliases, applied to already queued songs.
+    /// The songs a scan just read, held only until the queue has taken the fresh tags of the
+    /// ones it holds from them, since the library keeps its own copy of every song.
     local_tracks: HashMap<TrackId, Track>,
     local_report: ScanReport,
     local_catalog: Option<Arc<CatalogSource>>,
@@ -1697,7 +1698,13 @@ impl Session {
         self.local_task = Some(cx.spawn(async move |this, cx| {
             let signed_in = join(io.spawn(async move {
                 let session = provider.scan(folders, ticket, depth).await?;
-                let tracks = session.api.all_tracks().await?;
+                let tracks: HashMap<TrackId, Track> = session
+                    .api
+                    .all_tracks()
+                    .await?
+                    .into_iter()
+                    .filter_map(|track| Some((track.id.clone()?, track)))
+                    .collect();
                 let report = session.api.scan_report();
                 anyhow::Ok((session, tracks, report))
             }))
@@ -1712,10 +1719,7 @@ impl Session {
                 match signed_in {
                     Ok((session, tracks, report)) => {
                         let songs = tracks.len();
-                        this.local_tracks = tracks
-                            .into_iter()
-                            .filter_map(|track| Some((track.id.clone()?, track)))
-                            .collect();
+                        this.local_tracks = tracks;
                         this.local_report = report;
                         if !this.local_report.issues.is_empty() {
                             for issue in &this.local_report.issues {
@@ -1730,6 +1734,20 @@ impl Session {
                             ));
                         }
                         this.local_signed_in(session, cx);
+                        // the queue reads the fresh tags as it hears `LocalChanged`, which is
+                        // handled before this, so the second copy of the library goes after it
+                        let io = this.io.clone();
+                        let session = cx.weak_entity();
+                        cx.defer(move |cx| {
+                            let tracks = session
+                                .update(cx, |this, _| std::mem::take(&mut this.local_tracks))
+                                .unwrap_or_default();
+                            let trim = io.clone();
+                            drop(io.spawn_blocking(move || {
+                                drop(tracks);
+                                trim.trim_heap_after_burst();
+                            }));
+                        });
                         if asked && this.local_report.issues.is_empty() {
                             Scan::global(cx).update(cx, |scan, cx| scan.finished(songs, cx));
                         }

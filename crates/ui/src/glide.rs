@@ -322,7 +322,10 @@ impl Glide {
             }
             None => window.refresh(),
         }
-        self.schedule_frame(scroll, window);
+        // A glide that has landed asks for no frame, since the next would find nothing to do.
+        if self.drift.borrow().gliding {
+            self.schedule_frame(scroll, window);
+        }
     }
 }
 
