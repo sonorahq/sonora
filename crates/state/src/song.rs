@@ -24,10 +24,8 @@ pub struct SongDetail {
     lyrics_task: Option<Task<()>>,
     /// Who played the song the most, where its provider ranks fans.
     fans: Option<Fans>,
-    /// The people around the listener who liked the song, the ones they follow first.
+    /// The people the listener follows who liked the song.
     likers: Vec<Contributor>,
-    /// How many listeners liked the song in all, where its provider counts them.
-    likes: Option<u64>,
     audience_task: Option<Task<()>>,
 }
 
@@ -67,7 +65,6 @@ impl SongDetail {
             lyrics_task: None,
             fans: None,
             likers: Vec::new(),
-            likes: None,
             audience_task: None,
         }
     }
@@ -103,14 +100,9 @@ impl SongDetail {
         self.fans.as_ref()
     }
 
-    /// The people around the listener who liked the song, the ones they follow first.
+    /// The people the listener follows who liked the song.
     pub fn likers(&self) -> &[Contributor] {
         &self.likers
-    }
-
-    /// How many listeners liked the song in all, where its provider counts them.
-    pub fn likes(&self) -> Option<u64> {
-        self.likes
     }
     pub fn error(&self) -> Option<&str> {
         self.error.as_deref()
@@ -225,7 +217,8 @@ impl SongDetail {
         }));
     }
 
-    /// Reads who played the open song the most and who around the listener liked it. Neither is
+    /// Reads who played the open song the most and who of the people the listener follows liked
+    /// it. Neither is
     /// part of the page, which the catalog keeps, since both change with every play and like.
     fn read_audience(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.id.clone() else {
@@ -238,15 +231,11 @@ impl SongDetail {
             return;
         };
         let read = self.io.spawn(async move {
-            let (fans, likers, counts) = tokio::join!(
-                client.fans(&track),
-                client.related_likers(&track),
-                client.engagement(&track)
-            );
-            anyhow::Ok((fans, likers, counts))
+            let (fans, likers) = tokio::join!(client.fans(&track), client.followed_likers(&track));
+            anyhow::Ok((fans, likers))
         });
         self.audience_task = Some(cx.spawn(async move |this, cx| {
-            let Ok((fans, likers, counts)) = join(read).await else {
+            let Ok((fans, likers)) = join(read).await else {
                 return;
             };
             this.update(cx, |this, cx| {
@@ -261,8 +250,6 @@ impl SongDetail {
                     Ok(likers) => this.likers = likers,
                     Err(error) => log::warn!("song: cannot read who liked the song: {error:#}"),
                 }
-                // the count only rounds out the likers' line, so a refused one goes unsaid
-                this.likes = counts.ok().and_then(|counts| counts.likes);
                 cx.notify();
             })
             .ok();
@@ -286,7 +273,6 @@ impl SongDetail {
         self.error = None;
         self.fans = None;
         self.likers.clear();
-        self.likes = None;
         self.audience_task = None;
     }
 }

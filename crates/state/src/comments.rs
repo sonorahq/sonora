@@ -79,7 +79,7 @@ pub struct Comments {
     /// had liked it then, which the likes counted then take in.
     engagement: Option<Counted>,
     counting: Option<Task<()>>,
-    /// The people around the listener who liked the song, the ones they follow first.
+    /// The people the listener follows who liked the song.
     likers: Vec<Contributor>,
     liking: Option<Task<()>>,
     /// The comments the provider's own player pins along the song, in the song's order, where
@@ -177,8 +177,8 @@ impl Comments {
         })
     }
 
-    /// The people around the listener who liked the song, the ones they follow first. Empty
-    /// where the provider cannot tell or nobody near them did.
+    /// The people the listener follows who liked the song. Empty where the provider cannot tell
+    /// or none of them did.
     pub fn likers(&self) -> &[Contributor] {
         &self.likers
     }
@@ -704,7 +704,8 @@ impl Comments {
         }));
     }
 
-    /// Reads who around the listener liked the song `track`, whose provider id is `id`.
+    /// Reads who of the people the listener follows liked the song `track`, whose provider id is
+    /// `id`.
     fn read_likers(
         &mut self,
         id: &str,
@@ -715,7 +716,7 @@ impl Comments {
         let id = id.to_owned();
         let read = self
             .io
-            .spawn(async move { client.related_likers(&id).await });
+            .spawn(async move { client.followed_likers(&id).await });
         let held = track.clone();
         self.liking = Some(cx.spawn(async move |this, cx| {
             let likers = join(read).await;

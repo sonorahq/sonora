@@ -1,4 +1,4 @@
-//! Who played a track the most, and who of the people around the listener liked it, both read
+//! Who played a track the most, and who of the people the listener follows liked it, both read
 //! from the GraphQL service behind the side column of the web player's track page.
 
 use anyhow::Result;
@@ -38,9 +38,10 @@ impl SoundCloudClient {
         Ok(fans(&data["topFans"]))
     }
 
-    /// The people around the listener who liked the track `track`, a numeric id, the ones they
-    /// follow first. GraphQL answers this only to a signed-in listener.
-    pub(crate) async fn likers_around(&self, track: &str) -> Result<Vec<Contributor>> {
+    /// The people the listener follows who liked the track `track`, a numeric id, in the order
+    /// SoundCloud gives. Its list holds people who follow the listener as well, who are left out.
+    /// GraphQL answers this only to a signed-in listener.
+    pub(crate) async fn followed_likers(&self, track: &str) -> Result<Vec<Contributor>> {
         let urn = format!("soundcloud:tracks:{track}");
         let input = json!({ "allTracksInput": { "trackKeys": [{ "urn": urn }] } });
         let data = self
@@ -50,13 +51,11 @@ impl SoundCloudClient {
             .as_array()
             .map(Vec::as_slice)
             .unwrap_or_default();
-        let mut likers: Vec<(bool, Contributor)> = users
+        Ok(users
             .iter()
-            .filter_map(|user| Some((user["followed"].as_bool() == Some(true), person(user)?)))
-            .collect();
-        // a stable sort, so each half keeps the order SoundCloud gave
-        likers.sort_by_key(|(followed, _)| !followed);
-        Ok(likers.into_iter().map(|(_, person)| person).collect())
+            .filter(|user| user["followed"].as_bool() == Some(true))
+            .filter_map(person)
+            .collect())
     }
 }
 
