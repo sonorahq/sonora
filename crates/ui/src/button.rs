@@ -99,6 +99,8 @@ pub struct Button {
     icon: Option<SharedString>,
     /// A small element drawn after the icon and before the label, as a picker's curve sketch.
     leading: Option<AnyElement>,
+    /// A small element drawn right after the label, as an info hint about the row.
+    beside: Option<AnyElement>,
     detail: Option<SharedString>,
     /// A small element drawn where the muted detail goes, as the marks of the services a row
     /// stands for.
@@ -154,6 +156,7 @@ impl Button {
             name: None,
             icon: None,
             leading: None,
+            beside: None,
             detail: None,
             aside: None,
             trailing: None,
@@ -232,6 +235,13 @@ impl Button {
 
     pub fn leading(mut self, leading: impl IntoElement) -> Self {
         self.leading = Some(leading.into_any_element());
+        self
+    }
+
+    /// An element shown right after the label, such as a `Hint` that explains the row. It is
+    /// drawn as its own node, so the caller names it for screen readers itself.
+    pub fn beside(mut self, beside: impl IntoElement) -> Self {
+        self.beside = Some(beside.into_any_element());
         self
     }
 
@@ -488,6 +498,7 @@ impl RenderOnce for Button {
             name,
             icon,
             leading,
+            beside,
             detail,
             aside,
             trailing,
@@ -544,6 +555,7 @@ impl RenderOnce for Button {
         let fits = label.is_some()
             && reserve.is_empty()
             && leading.is_none()
+            && beside.is_none()
             && detail.is_none()
             && aside.is_none()
             && sized_by_content(base.style());
@@ -966,8 +978,9 @@ impl RenderOnce for Button {
                 // as the room grows. The label leaves the pixel grid the box leaves only across:
                 // text off it both ways is drawn unhinted on a fractional baseline and would drop
                 // as the box starts to move and jump back as it lands.
-                None => this.child(
-                    div()
+                None => {
+                    let grows = trailing.is_some() || detail.is_some() || aside.is_some();
+                    let text = div()
                         .min_w_0()
                         .when_else(
                             resizing.is_some(),
@@ -979,15 +992,27 @@ impl RenderOnce for Button {
                             },
                             |this| this.truncate(),
                         )
-                        .when(
-                            trailing.is_some() || detail.is_some() || aside.is_some(),
-                            |this| this.flex_1(),
-                        )
+                        .when(grows && beside.is_none(), |this| this.flex_1())
                         .when(resizing.is_some() && trailing.is_none(), |this| {
                             this.flex_none()
                         })
-                        .child(ClippedText::new("label", label).quiet(tipped)),
-                ),
+                        .child(ClippedText::new("label", label).quiet(tipped));
+                    // The label and what stands beside it share the label's room, so the
+                    // element follows the text and the text gives way first when room runs out.
+                    match beside {
+                        Some(beside) => this.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1p5()
+                                .min_w_0()
+                                .when(grows, |this| this.flex_1())
+                                .child(text)
+                                .child(div().flex_none().flex().items_center().child(beside)),
+                        ),
+                        None => this.child(text),
+                    }
+                }
             })
             .when_some(detail, |this, detail| {
                 this.child(

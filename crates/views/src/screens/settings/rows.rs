@@ -1,14 +1,13 @@
 use std::rc::Rc;
-use std::time::Duration;
 
 use gpui::accesskit::{Role, Toggled};
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Div, ElementId, Hsla, PathBuilder, Pixels, SharedString, Stateful, Window,
-    canvas, div, point, px, svg,
+    AnyElement, App, Div, ElementId, Hsla, PathBuilder, Pixels, SharedString, Window, canvas, div,
+    point, px,
 };
 use i18n::t;
-use ui::{ActiveTheme as _, Button, OptionCard, Perch, Room, TabBar, Tipped as _};
+use ui::{ActiveTheme as _, Button, OptionCard, Room, TabBar};
 
 use super::SettingsView;
 
@@ -105,22 +104,17 @@ impl RenderOnce for Row {
         } = self;
         let theme = *cx.theme();
         let info = detail.map(|detail| {
-            mark(
+            ui::Hint::new(
                 SharedString::from(format!("settings-row-detail-{title}")),
-                "icons/info.svg",
-                theme.muted_foreground,
                 detail,
-                cx,
             )
         });
         let warning = warning.map(|warning| {
-            mark(
+            ui::Hint::new(
                 SharedString::from(format!("settings-row-warning-{title}")),
-                "icons/triangle-alert.svg",
-                theme.status_error,
                 warning,
-                cx,
             )
+            .warning()
         });
 
         div()
@@ -179,35 +173,6 @@ impl RenderOnce for Row {
                     .child(control),
             )
     }
-}
-
-/// A small mark of `icon` in `color` that shows `words` the moment the pointer reaches it, for
-/// a description or a warning that would crowd the page written out. Screen readers hear it as
-/// an image named by its words.
-pub(crate) fn mark(
-    id: SharedString,
-    icon: &'static str,
-    color: Hsla,
-    words: SharedString,
-    cx: &App,
-) -> Stateful<Div> {
-    let theme = cx.theme();
-
-    div()
-        .id(id)
-        .role(Role::Image)
-        .aria_label(words.clone())
-        .flex_none()
-        .flex()
-        .items_center()
-        .child(
-            svg()
-                .path(icons::path(icon))
-                .size(theme.text(ui::Text::Label))
-                .text_color(color),
-        )
-        .tip_label(words, Perch::Below)
-        .tooltip_show_delay(Duration::ZERO)
 }
 
 impl SettingsView {

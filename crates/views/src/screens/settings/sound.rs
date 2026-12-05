@@ -259,15 +259,7 @@ impl SettingsView {
                     .truncate()
                     .child(t!("settings-equalizer")),
             )
-            .children(note.map(|note| {
-                super::rows::mark(
-                    "settings-equalizer-soloist".into(),
-                    "icons/triangle-alert.svg",
-                    theme.status_error,
-                    note,
-                    cx,
-                )
-            }))
+            .children(note.map(|note| ui::Hint::new("settings-equalizer-soloist", note).warning()))
             .child(
                 div()
                     .flex_none()
