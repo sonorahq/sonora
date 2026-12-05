@@ -41,6 +41,8 @@ const OPENAPI: &str = "https://openapi.tidal.com/v2";
 /// When Tidal retires it the home feed stops loading, and the current one is in the
 /// `x-tidal-client-version` header the web player at listen.tidal.com sends.
 const CLIENT_VERSION: &str = "2025.7.16";
+/// Where an account without a subscription gets a plan Tidal streams full tracks to.
+const PLANS: &str = "https://tidal.com/pricing";
 
 /// The levels Tidal serves, best first. Hi-res comes as DASH segments of FLAC, lossless as one
 /// FLAC file, high as AAC at 320 kbps and low as HE-AAC at 96 kbps.
@@ -1015,7 +1017,10 @@ impl TidalClient {
         };
         let manifest = |answer: &Value| -> Result<Manifest> {
             if wire::text(answer, "assetPresentation") == Some("PREVIEW") {
-                bail!("the tidal plan only plays a preview of {track_id}");
+                return Err(
+                    anyhow::anyhow!("the tidal plan only plays a preview of {track_id}")
+                        .context(music::Unsubscribed { upgrade: PLANS }),
+                );
             }
             let mime = wire::text(answer, "manifestMimeType").unwrap_or_default();
             Manifest::read(

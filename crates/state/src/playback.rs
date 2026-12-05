@@ -25,6 +25,9 @@ enum Refusal {
     Keys,
     /// The provider streams only to a signed-in listener.
     SignIn,
+    /// The account's plan streams no full tracks. It holds the provider's page for a plan that
+    /// does.
+    Plan(&'static str),
 }
 
 /// How a load came about, which decides its debounce and whether the engine may keep its queue.
@@ -1312,6 +1315,7 @@ impl Playback {
             match self.refused {
                 Some(Refusal::Keys) => return self.refuse(cx),
                 Some(Refusal::SignIn) => return self.gate(cx),
+                Some(Refusal::Plan(upgrade)) => return self.unsubscribed(upgrade, cx),
                 None => {}
             }
         }
@@ -4042,6 +4046,7 @@ impl Playback {
             BackendEvent::Unavailable { .. }
             | BackendEvent::Throttled { .. }
             | BackendEvent::Refused
+            | BackendEvent::Unsubscribed { .. }
             | BackendEvent::Blocked
                 if self.resume_ready =>
             {
@@ -4233,6 +4238,10 @@ impl Playback {
                 self.gate(cx);
                 cx.emit(PlaybackEvent::EndedPlayback);
             }
+            BackendEvent::Unsubscribed { upgrade } => {
+                self.unsubscribed(upgrade, cx);
+                cx.emit(PlaybackEvent::EndedPlayback);
+            }
             BackendEvent::Blocked => self.network_blocked(cx),
         }
         cx.notify();
@@ -4414,6 +4423,42 @@ impl Playback {
             cx,
         );
         cx.notify();
+    }
+
+    /// Records that the account's plan streams no full tracks and stops until the account or
+    /// its engine changes. The toast links to `upgrade`, the provider's page for a plan that
+    /// does, since Soloist and retrying cannot get past it.
+    fn unsubscribed(&mut self, upgrade: &'static str, cx: &mut Context<Self>) {
+        let first = self.refused.is_none();
+        self.refused = Some(Refusal::Plan(upgrade));
+        self.track = None;
+        self.blocked_until = None;
+        let provider = self
+            .session
+            .read(cx)
+            .provider_name()
+            .unwrap_or("this provider")
+            .to_owned();
+        self.state = PlaybackState::Failed(format!(
+            "{provider} streams no full tracks to this account's plan"
+        ));
+        if first {
+            log::warn!(
+                "playback: {provider} streams no full tracks to this account's plan, nothing \
+                 will play until the account changes"
+            );
+        }
+        let toast = Toast::new(Outcome::Failed, "toast-plan-refused")
+            .name(provider)
+            .visit("toast-plan-upgrade", upgrade);
+        Toasts::post(toast, cx);
+        cx.notify();
+    }
+
+    /// Whether the account in use has a plan that streams no full tracks, as the last load
+    /// found. The account card says so.
+    pub fn plan_refused(&self) -> bool {
+        matches!(self.refused, Some(Refusal::Plan(_)))
     }
 
     /// Records that Spotify denied an audio key, or that Soloist can no longer sign in, and

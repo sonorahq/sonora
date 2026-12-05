@@ -835,8 +835,10 @@ async fn engine_loop<F: Fetch>(
                         log::warn!("playback: cannot load {}: {error:#}", logged(&id));
                         if current_load {
                             announcing = None;
-                            let refusal = match () {
-                                _ if fetch.refused(&error) => PlaybackEvent::Refused,
+                            let plan = error.downcast_ref::<music::Unsubscribed>().copied();
+                            let refusal = match plan {
+                                Some(plan) => PlaybackEvent::Unsubscribed { upgrade: plan.upgrade },
+                                None if fetch.refused(&error) => PlaybackEvent::Refused,
                                 _ if error.is::<music::Throttled>() => PlaybackEvent::Throttled { id: Some(id) },
                                 _ if fetch.gated(&error) => PlaybackEvent::Gated,
                                 _ if fetch.blocked(&error) => PlaybackEvent::Blocked,

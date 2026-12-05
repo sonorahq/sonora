@@ -983,6 +983,11 @@ pub enum PlaybackEvent {
     Commanded(connect::Command),
     Refused,
     Gated,
+    /// The account's plan streams no full tracks, so no track of this provider will load until
+    /// the account changes. `upgrade` is the provider's page for a plan that does.
+    Unsubscribed {
+        upgrade: &'static str,
+    },
     /// The provider refuses the network the app connects from, so no track will load until the
     /// network changes.
     Blocked,
@@ -1388,6 +1393,22 @@ impl std::fmt::Display for Throttled {
 }
 
 impl std::error::Error for Throttled {}
+
+/// A provider refusing to stream full tracks because the account's plan does not include them.
+/// Every other track fails the same way, so the engine reports it once and playback stops.
+/// `upgrade` is the provider's page for a plan that does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Unsubscribed {
+    pub upgrade: &'static str,
+}
+
+impl std::fmt::Display for Unsubscribed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the account's plan streams no full tracks")
+    }
+}
+
+impl std::error::Error for Unsubscribed {}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SignInFailure(pub SignInProblem);
