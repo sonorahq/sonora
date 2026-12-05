@@ -33,7 +33,7 @@ impl PinKind {
     pub const fn icon(self) -> &'static str {
         match self {
             Self::Album => "icons/disc-3.svg",
-            Self::Artist => "icons/user.svg",
+            Self::Artist => "icons/guitar.svg",
             Self::Playlist => "icons/list-music.svg",
             Self::Song => "icons/music.svg",
             Self::Liked => "icons/heart-filled.svg",

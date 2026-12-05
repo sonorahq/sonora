@@ -1304,6 +1304,11 @@ impl Avatar {
         self.art = self.art.size(size);
         self
     }
+
+    pub fn fallback(mut self, icon: impl Into<SharedString>) -> Self {
+        self.art = self.art.fallback(icon);
+        self
+    }
 }
 
 impl Styled for Avatar {
