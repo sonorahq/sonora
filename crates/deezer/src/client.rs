@@ -14,10 +14,10 @@ use engine::Loudness;
 use music::cover::{self, CoverLimits};
 use music::features::{CollectionRadio, PlaylistCovers, Radio};
 use music::{
-    AccountChoice, Album, AlbumCatalogue, AlbumDetail, Artist, ArtistProfile, ArtistRef, Encoding,
-    Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, MediaKind, MusicApi, Offer, Page, Pages,
-    Playlist, PlaylistDetail, Quality, RadioSeed, ReleaseDate, SUGGESTIONS, SavedArtist, Track,
-    UpcomingRelease, UserProfile, distinct_covers, escape,
+    AccountChoice, Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile,
+    ArtistRef, Encoding, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, MediaKind,
+    MusicApi, Offer, Page, Pages, Playlist, PlaylistDetail, Quality, RadioSeed, ReleaseDate,
+    SUGGESTIONS, SavedArtist, Track, UpcomingRelease, UserProfile, distinct_covers, escape,
 };
 use serde_json::{Value, json};
 use tokio::sync::RwLock;
@@ -91,6 +91,9 @@ const LIBRARY_PAGE: u32 = 2000;
 /// How many releases an artist page asks for. Deezer answers this many in one page, and even
 /// Bach comes to fewer than five hundred.
 const DISCOGRAPHY: u32 = 1000;
+/// The gateway's role for an artist featured on someone else's release, which is what
+/// Deezer's own featured-in tab lists.
+const FEATURED_ROLE: u32 = 5;
 /// How many top tracks playing an artist starts with, which is all the public api ranks.
 const TOP_SONGS: u32 = 100;
 /// The page sizes for releases and their embedded songs while building an artist's queue.
@@ -1230,6 +1233,34 @@ impl MusicApi for DeezerClient {
             followers: None,
             top_tracks: top.map(|page| wire::track_list(&page)).unwrap_or_default(),
             albums,
+        })
+    }
+
+    /// The releases of other artists this one is featured on, in the order Deezer ranks them,
+    /// which puts their best-known features ahead of the compilations that also credit them.
+    async fn artist_catalogue(&self, artist_id: &str, _known: &[Track]) -> Result<ArtistCatalogue> {
+        let featured = json!({
+            "art_id": artist_id,
+            "discography_mode": "all",
+            "filter_role_id": [FEATURED_ROLE],
+            "nb": DISCOGRAPHY,
+            "nb_songs": 0,
+            "start": 0,
+        });
+        let answer = self
+            .gw("album.getDiscography", featured)
+            .await
+            .context("cannot load the releases the artist is featured on")?;
+        let appears_on: Vec<Album> = answer["data"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|release| wire::id(&release["ART_ID"]).as_deref() != Some(artist_id))
+            .filter_map(wire::album)
+            .collect();
+        Ok(ArtistCatalogue {
+            appears_on,
+            ..ArtistCatalogue::default()
         })
     }
 
