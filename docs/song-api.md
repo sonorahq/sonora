@@ -36,11 +36,13 @@ To start the server automatically when Sonora launches, enable **Start Song API 
 
 By default, the server listens on **127.0.0.1:8750** and is reachable only from the same computer.
 
+Without an authentication token, requests must use a loopback **Host** and, when an **Origin** header is present, a loopback web origin such as **http://localhost:3000** or **http://127.0.0.1:3000**. Other origins and host names are refused with **403**. Responses do not include CORS permission headers, so browsers cannot read the HTTP API from another origin. Set a token before connecting from another device or exposing the listener to your network.
+
 Use **0.0.0.0** to listen on all IPv4 network interfaces, or **::** for all IPv6 interfaces. This can make the API reachable by other devices on your network. Use a strong token, restrict access with your firewall, and only expose it on networks you trust.
 
-The server uses plain HTTP and WebSocket (**http://** and **ws://**), not TLS. Do not expose it directly to an untrusted network or the public internet. Authentication does not encrypt traffic. Artwork sharing is off by default; when enabled, the server reads local `file://` artwork or fetches the current cover URL on demand, caches it until the source changes, and refuses images larger than 10 MiB. HTTP redirects are not followed.
+The server uses plain HTTP and WebSocket (**http://** and **ws://**), not TLS. Do not expose it directly to an untrusted network or the public internet. Authentication does not encrypt traffic. Artwork sharing is off by default; when enabled, the server reads local `file://` artwork or fetches the current cover URL on demand, caches it until the source changes, and refuses images larger than 10 MiB. HTTP redirects are not followed. The listener serves at most **32** simultaneous clients, allows **10 seconds** to finish request headers, and closes clients that stop reading a response for **15 seconds**.
 
-When the configured address is a wildcard (**0.0.0.0** or **::**), the URLs shown in Settings use **127.0.0.1** for local access. To connect from another device, replace that host with the computer's LAN IP address.
+When the configured address is a wildcard, the URLs shown in Settings use **127.0.0.1** for **0.0.0.0**, or **[::1]** for **::**, so they work on the same computer. To connect from another device, replace that host with the computer's LAN IP address and configure an authentication token.
 
 ## HTTP REST API
 
@@ -165,7 +167,7 @@ The response from **/api/v1/current** and the **data** property of every WebSock
 | **track.title** | string | Track title. |
 | **track.artist** | string | Artist name or names as supplied by Sonora. |
 | **track.album** | string | Album name. |
-| **track.artwork** | string or null | Artwork URL when available. |
+| **track.artwork** | string or null | Public HTTP(S) artwork URL when it has no query string or embedded credentials. Otherwise null; when artwork sharing is enabled, use **/api/v1/artwork** to fetch the current cover as image bytes. |
 | **track.duration_ms** | integer | Track duration in milliseconds. |
 | **playback.state** | string | One of **playing**, **paused**, **loading**, **stopped**, or **error**. |
 | **playback.position_ms** | integer | Current playback position in milliseconds. |
@@ -256,7 +258,7 @@ Every event includes the full latest snapshot, not only the changed field. Clien
 
 Position updates follow Sonora's playback clock and are sent when the snapshot changes. A client may estimate the current position between messages using **server_time_ms** and **playback.state**, but should treat the next server snapshot as authoritative.
 
-The server uses a bounded event queue. If a client cannot consume updates quickly enough, the server sends a fresh **snapshot**; intermediate events may be skipped. A reconnect also starts with a new snapshot, so clients do not need to replay missed events.
+The server uses a bounded event queue. If a client cannot consume updates quickly enough, the server sends a fresh **snapshot**; intermediate events may be skipped. Buffered updates already covered by that snapshot are discarded, so a client never moves back to an older state. A reconnect also starts with a new snapshot, so clients do not need to replay missed events.
 
 The server responds to WebSocket ping frames with pong frames. It ignores other client messages; this API is intended for receiving playback information.
 
@@ -340,6 +342,6 @@ connect();
 - The API is local to the running Sonora instance. It is not a hosted cloud API.
 - The listener must be enabled before clients can connect.
 - The default bind address only accepts connections from the same machine.
-- Snapshots carry a cover URL only. When the user enables artwork sharing, `GET /api/v1/artwork` serves the current cover as image bytes.
+- Snapshots carry a cover URL only when it is public and contains no credentials. When the user enables artwork sharing, `GET /api/v1/artwork` serves the current cover as image bytes.
 - Lyrics availability and timestamp precision depend on the selected lyrics source.
 - The API currently provides playback information only. Playback control endpoints are not available.
