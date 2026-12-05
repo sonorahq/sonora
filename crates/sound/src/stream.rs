@@ -311,10 +311,11 @@ impl Spool {
         }
     }
 
-    /// Overwrites the bytes at `at` with `bytes`, which must lie within what has arrived.
+    /// Overwrites the bytes at `at` with `bytes`, which must lie within what has arrived. If a
+    /// file write fails, moves the spool into memory and writes the replacement there.
     pub fn write_at(&mut self, at: usize, bytes: &[u8]) -> io::Result<()> {
         self.check(at, bytes.len())?;
-        self.put(at, bytes)
+        self.put_or_hold(at, bytes)
     }
 
     /// Appends bytes, overwriting the oldest bytes in a full ring. If a file write fails, moves
@@ -322,19 +323,29 @@ impl Spool {
     pub fn append(&mut self, bytes: &[u8]) -> io::Result<()> {
         let skip = self.ring.map_or(0, |ring| bytes.len().saturating_sub(ring));
         let (at, bytes) = (self.len + skip, &bytes[skip..]);
-        if let Err(error) = self.put(at, bytes) {
-            if let Store::Memory(_) = self.store {
-                return Err(error);
-            }
-            log::warn!("playback: cannot spool to disk, buffering in memory: {error}");
-            let kept = self.ring.map_or(self.len, |ring| self.len.min(ring));
-            let mut held = vec![0; kept];
-            self.store.read(0, &mut held)?;
-            self.store = Store::Memory(held);
-            self.put(at, bytes)?;
-        }
+        self.put_or_hold(at, bytes)?;
         self.len = at + bytes.len();
         Ok(())
+    }
+
+    /// Writes `bytes` at `at`, moving a file-backed spool into memory on a write error. Only the
+    /// untouched spans are read back from disk, since the attempted range is replaced by `bytes`.
+    fn put_or_hold(&mut self, at: usize, bytes: &[u8]) -> io::Result<()> {
+        let Err(error) = self.put(at, bytes) else {
+            return Ok(());
+        };
+        if let Store::Memory(_) = self.store {
+            return Err(error);
+        }
+        log::warn!("playback: cannot spool to disk, buffering in memory: {error}");
+        let kept = self.ring.map_or(self.len, |ring| self.len.min(ring));
+        let mut held = vec![0; kept];
+        for span in uncovered(kept, self.runs(at, bytes.len())) {
+            self.store
+                .read(span.start, &mut held[span.start..span.end])?;
+        }
+        self.store = Store::Memory(held);
+        self.put(at, bytes)
     }
 
     /// Writes `bytes` where position `at` lives in the store. A store in memory grows as it is
@@ -857,6 +868,37 @@ impl<B: Body> Seek for Reader<B> {
     }
 }
 
+/// Subtracts the store-offset runs being overwritten from `0..kept`, leaving only the untouched
+/// spans that must be read off disk when falling back to memory.
+fn uncovered(kept: usize, skip: [(usize, usize); 2]) -> Vec<Range<usize>> {
+    let mut ranges = Vec::new();
+    if kept > 0 {
+        ranges.push(0..kept);
+    }
+    for (start, len) in skip {
+        let cut_start = start.min(kept);
+        let cut_end = start.saturating_add(len).min(kept);
+        if cut_start >= cut_end {
+            continue;
+        }
+        let mut next = Vec::with_capacity(ranges.len() + 1);
+        for range in ranges {
+            if cut_end <= range.start || cut_start >= range.end {
+                next.push(range);
+            } else {
+                if range.start < cut_start {
+                    next.push(range.start..cut_start);
+                }
+                if cut_end < range.end {
+                    next.push(cut_end..range.end);
+                }
+            }
+        }
+        ranges = next;
+    }
+    ranges
+}
+
 /// An announced body length as a size, when it fits under `ceiling`.
 fn announced(total: Option<u64>, ceiling: usize) -> Option<usize> {
     total
@@ -1164,6 +1206,25 @@ mod tests {
         spool.append(&[5, 6]).unwrap();
         assert!(matches!(spool.store, Store::Memory(_)));
         assert_eq!(spool.bytes(0..6).unwrap(), [1, 9, 9, 4, 5, 6]);
+    }
+
+    /// A failed in-place rewrite also falls back to memory, restoring untouched bytes from disk
+    /// and applying the caller's replacement bytes over the failed range.
+    #[test]
+    fn a_sealed_spool_falls_back_to_memory_on_failed_rewrite() {
+        let named = tempfile::NamedTempFile::new().unwrap();
+        let initial: Vec<u8> = (0..4096).map(|at| (at % 251) as u8).collect();
+        let replacement = vec![0xAA; 1024];
+        let mut spool = sealed(named.reopen().unwrap(), None);
+        spool.append(&initial).unwrap();
+        if let Store::Sealed(sealed) = &mut spool.store {
+            sealed.file = File::open(named.path()).unwrap();
+        }
+        spool.write_at(1024, &replacement).unwrap();
+        assert!(matches!(spool.store, Store::Memory(_)));
+        let mut expected = initial;
+        expected[1024..2048].copy_from_slice(&replacement);
+        assert_eq!(spool.bytes(0..4096).unwrap(), expected);
     }
 
     /// A body whose reads need a job that holds on until the test lets it go, the way a round

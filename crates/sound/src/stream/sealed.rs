@@ -43,9 +43,16 @@ pub(super) struct Sealed {
     pub(super) file: File,
     /// The key, expanded. Nothing else holds it, and it is wiped when it drops.
     cipher: Aes128,
-    rewrites: Rewrites,
-    /// One past the furthest place written yet. Anything written below it is a rewrite.
-    written: usize,
+    /// Rewrite counts of the bytes guaranteed to be on disk; `read` decodes under these.
+    committed: Rewrites,
+    /// Rewrite counts ever handed out for sealing; never rolled back, so a retry never reuses a
+    /// keystream.
+    reserved: Rewrites,
+    /// One past the furthest place ever sealed. Anything written below it is a rewrite.
+    touched: usize,
+    /// Ranges left in an unknown state by a failed write; reading them returns an error until a
+    /// later write succeeds over them.
+    damaged: Vec<Range<usize>>,
     /// Where cleartext is sealed on its way into the file, kept so a write allocates nothing.
     scratch: Vec<u8>,
 }
@@ -53,43 +60,106 @@ pub(super) struct Sealed {
 impl Sealed {
     /// Seals `file` under a key drawn from the system's random source.
     pub(super) fn new(file: File) -> io::Result<Self> {
-        let mut key = [0u8; 16];
+        let mut key = aes::cipher::Key::<Aes128>::default();
         SystemRandom::new()
-            .fill(&mut key)
+            .fill(key.as_mut_slice())
             .map_err(|_| io::Error::other("cannot draw a key to seal the spool"))?;
-        let cipher = Aes128::new(&key.into());
-        wipe(&mut key);
+        let cipher = Aes128::new(&key);
+        wipe(key.as_mut_slice());
         Ok(Self {
             file,
             cipher,
-            rewrites: Rewrites::default(),
-            written: 0,
+            committed: Rewrites::default(),
+            reserved: Rewrites::default(),
+            touched: 0,
+            damaged: Vec::new(),
             scratch: Vec::new(),
         })
     }
 
+    #[cfg(test)]
+    fn with_key(file: File, key: [u8; 16]) -> Self {
+        let cipher = Aes128::new(&key.into());
+        Self {
+            file,
+            cipher,
+            committed: Rewrites::default(),
+            reserved: Rewrites::default(),
+            touched: 0,
+            damaged: Vec::new(),
+            scratch: Vec::new(),
+        }
+    }
+
     /// Fills `out` with the cleartext from `place`.
     pub(super) fn read(&self, place: usize, out: &mut [u8]) -> io::Result<()> {
+        let range = place..place + out.len();
+        if self.is_damaged(&range) {
+            return Err(io::Error::other(
+                "a previous write left part of the sealed spool unreadable",
+            ));
+        }
         read_exact_at(&self.file, out, place as u64)?;
-        apply(&self.cipher, &self.rewrites, place, out);
+        apply(&self.cipher, &self.committed, place, out);
         Ok(())
     }
 
     /// Seals `bytes` into the file at `place`.
     pub(super) fn write(&mut self, place: usize, bytes: &[u8]) -> io::Result<()> {
-        let end = place + bytes.len();
-        // Counted before anything is written, so a write that fails part way cannot leave its
-        // keystream to be used again.
-        self.rewrites.bump(place..end.min(self.written));
-        self.written = self.written.max(end);
         for (index, piece) in bytes.chunks(SCRATCH).enumerate() {
             let at = place + index * SCRATCH;
+            let end = at + piece.len();
+            // Reserve the keystream before writing so a failed attempt cannot leave it available
+            // for reuse, and commit it only once the ciphertext is on disk.
+            self.reserved.bump(at..end.min(self.touched));
+            self.touched = self.touched.max(end);
             self.scratch.clear();
             self.scratch.extend_from_slice(piece);
-            apply(&self.cipher, &self.rewrites, at, &mut self.scratch);
-            write_all_at(&self.file, &self.scratch, at as u64)?;
+            apply(&self.cipher, &self.reserved, at, &mut self.scratch);
+            if let Err(error) = write_all_at(&self.file, &self.scratch, at as u64) {
+                self.mark_damaged(at..end);
+                return Err(error);
+            }
+            for (span, count) in self.reserved.spans(at..end) {
+                self.committed.set(span, count);
+            }
+            self.clear_damaged(at..end);
         }
         Ok(())
+    }
+
+    fn is_damaged(&self, range: &Range<usize>) -> bool {
+        !range.is_empty()
+            && self
+                .damaged
+                .iter()
+                .any(|bad| bad.start < range.end && range.start < bad.end)
+    }
+
+    fn mark_damaged(&mut self, range: Range<usize>) {
+        if !range.is_empty() {
+            self.damaged.push(range);
+        }
+    }
+
+    fn clear_damaged(&mut self, range: Range<usize>) {
+        if self.damaged.is_empty() || range.is_empty() {
+            return;
+        }
+        let mut remaining = Vec::with_capacity(self.damaged.len());
+        for bad in self.damaged.drain(..) {
+            if range.end <= bad.start || range.start >= bad.end {
+                remaining.push(bad);
+            } else {
+                if bad.start < range.start {
+                    remaining.push(bad.start..range.start);
+                }
+                if range.end < bad.end {
+                    remaining.push(range.end..bad.end);
+                }
+            }
+        }
+        self.damaged = remaining;
     }
 }
 
@@ -115,6 +185,26 @@ impl Rewrites {
         }
         // Either edge may now count the same as its neighbour outside, and merges into it.
         if self.0[last].1 == self.0[last - 1].1 {
+            self.0.remove(last);
+        }
+        if self.0[first].1 == self.before(first) {
+            self.0.remove(first);
+        }
+    }
+
+    /// Sets every byte in `range` to `count`.
+    fn set(&mut self, range: Range<usize>, count: u64) {
+        if range.is_empty() {
+            return;
+        }
+        let first = self.mark(range.start);
+        let last = self.mark(range.end);
+        self.0[first].1 = count;
+        if last > first + 1 {
+            self.0.drain(first + 1..last);
+        }
+        let last = first + 1;
+        if self.0[last].1 == self.0[first].1 {
             self.0.remove(last);
         }
         if self.0[first].1 == self.before(first) {
@@ -207,8 +297,16 @@ mod tests {
             .collect()
     }
 
-    fn xor(a: &[u8], b: &[u8]) -> Vec<u8> {
-        a.iter().zip(b).map(|(a, b)| a ^ b).collect()
+    /// Expected AES-128-CTR ciphertext for `plain` at `place` under a fixed `key` and rewrite `count`.
+    fn expected_sealed(key: [u8; 16], count: u64, place: usize, plain: &[u8]) -> Vec<u8> {
+        let cipher = Aes128::new(&key.into());
+        let mut iv = [0u8; 16];
+        iv[..8].copy_from_slice(&count.to_be_bytes());
+        let mut keystream = Keystream::from_core(ctr::CtrCore::inner_iv_init(cipher, &iv.into()));
+        keystream.seek(place as u64);
+        let mut out = plain.to_vec();
+        keystream.apply_keystream(&mut out);
+        out
     }
 
     /// How many of the bytes in `a` and `b` agree. Ciphertext agrees with its cleartext about
@@ -271,23 +369,74 @@ mod tests {
         assert!(agreeing(&raw(&one, 0, 4096), &raw(&other, 0, 4096)) < 4096 / 64);
     }
 
-    /// The XOR of two versions of a byte on the disk must not be the XOR of what they seal,
-    /// which it would be under one keystream: the first version of an Apple Music sample is
-    /// public ciphertext, so that would give its cleartext away.
+    /// Every rewrite at an unaligned start must seal under the next rewrite counter, matching the
+    /// exact AES-128-CTR output for that counter so no keystream is ever reused across versions.
     #[test]
     fn a_rewrite_takes_a_fresh_keystream() {
-        let mut sealed = sealed();
+        const KEY: [u8; 16] = [
+            0x10, 0x21, 0x32, 0x43, 0x54, 0x65, 0x76, 0x87, 0x98, 0xa9, 0xba, 0xcb, 0xdc, 0xed,
+            0xfe, 0x0f,
+        ];
+        let mut sealed = Sealed::with_key(tempfile::tempfile().unwrap(), KEY);
         let (first, second) = (music(1000, 3), music(1000, 200));
         sealed.write(0, &music(5000, 9)).unwrap();
-        sealed.write(1234, &first).unwrap();
-        let before = raw(&sealed, 1234, 1000);
-        sealed.write(1234, &second).unwrap();
-        let after = raw(&sealed, 1234, 1000);
 
-        assert!(agreeing(&xor(&before, &after), &xor(&first, &second)) < 1000 / 64);
+        sealed.write(1234, &first).unwrap();
+        assert_eq!(
+            raw(&sealed, 1234, 1000),
+            expected_sealed(KEY, 1, 1234, &first)
+        );
+
+        sealed.write(1234, &second).unwrap();
+        assert_eq!(
+            raw(&sealed, 1234, 1000),
+            expected_sealed(KEY, 2, 1234, &second)
+        );
+
         let mut out = vec![0; 1000];
         sealed.read(1234, &mut out).unwrap();
         assert_eq!(out, second);
+    }
+
+    /// A failed in-place rewrite must neither decode old bytes with the new counter nor reuse the
+    /// failed attempt's counter if a later rewrite succeeds.
+    #[test]
+    fn a_failed_rewrite_does_not_corrupt_reads_or_reuse_its_keystream() {
+        const KEY: [u8; 16] = [0x42; 16];
+        let named = tempfile::NamedTempFile::new().unwrap();
+        let initial = music(4096, 7);
+        let replacement = music(1024, 99);
+
+        let mut sealed = Sealed::with_key(named.reopen().unwrap(), KEY);
+        sealed.write(0, &initial).unwrap();
+
+        sealed.file = File::open(named.path()).unwrap();
+        assert!(sealed.write(1024, &replacement).is_err());
+
+        let mut out = vec![0; 1024];
+        assert!(
+            sealed.read(1024, &mut out).is_err(),
+            "reading a range whose rewrite failed must error rather than return corrupted cleartext"
+        );
+        sealed.read(0, &mut out).unwrap();
+        assert_eq!(out, initial[..1024], "untouched prefix still reads cleanly");
+        let mut tail = vec![0; 2048];
+        sealed.read(2048, &mut tail).unwrap();
+        assert_eq!(
+            tail,
+            initial[2048..],
+            "untouched suffix still reads cleanly"
+        );
+
+        sealed.file = named.reopen().unwrap();
+        sealed.write(1024, &replacement).unwrap();
+        assert_eq!(
+            raw(&sealed, 1024, 1024),
+            expected_sealed(KEY, 2, 1024, &replacement),
+            "retry advances past the counter reserved by the failed attempt"
+        );
+        sealed.read(1024, &mut out).unwrap();
+        assert_eq!(out, replacement);
     }
 
     #[test]
