@@ -95,7 +95,7 @@ flatpak install --user https://sonorahq.github.io/sonora/sonora.flatpakref
 
 #### Snap
 
-Install from the [Snap Store](https://snapcraft.io/sonora): 
+Install from the [Snap Store](https://snapcraft.io/sonora):
 
 ```sh
 sudo snap install sonora
@@ -197,26 +197,26 @@ Discord is the primary one, but we do have a Matrix bridge.
 
 | Language | Translated | Coverage |
 | --- | --- | --- |
-| English (`en-US`) | 1525/1525 | 100% |
-| Deutsch (`de`) | 1424/1525 | 93% |
-| Español (`es`) | 1457/1525 | 96% |
-| Català (`ca`) | 1457/1525 | 96% |
-| Français (`fr`) | 1424/1525 | 93% |
-| Italiano (`it`) | 1424/1525 | 93% |
-| Bahasa Indonesia (`id`) | 1478/1525 | 97% |
-| 日本語 (`ja`) | 1424/1525 | 93% |
-| 한국어 (`ko`) | 1525/1525 | 100% |
-| Русский (`ru`) | 1428/1525 | 94% |
-| Українська (`uk`) | 1424/1525 | 93% |
-| Polski (`pl`) | 1424/1525 | 93% |
-| Čeština (`cs`) | 1503/1525 | 99% |
-| Português (Brasil) (`pt-BR`) | 1424/1525 | 93% |
-| Português (Portugal) (`pt-PT`) | 1424/1525 | 93% |
-| 简体中文 (`zh-CN`) | 1424/1525 | 93% |
-| Türkçe (`tr`) | 1424/1525 | 93% |
-| Shqip (`sq`) | 1424/1525 | 93% |
-| Tiếng Việt (`vi`) | 1424/1525 | 93% |
-| فارسی (`fa`) | 1521/1525 | 100% |
+| English (`en-US`) | 1533/1533 | 100% |
+| Deutsch (`de`) | 1424/1533 | 93% |
+| Español (`es`) | 1457/1533 | 95% |
+| Català (`ca`) | 1457/1533 | 95% |
+| Français (`fr`) | 1424/1533 | 93% |
+| Italiano (`it`) | 1424/1533 | 93% |
+| Bahasa Indonesia (`id`) | 1478/1533 | 96% |
+| 日本語 (`ja`) | 1424/1533 | 93% |
+| 한국어 (`ko`) | 1525/1533 | 99% |
+| Русский (`ru`) | 1436/1533 | 94% |
+| Українська (`uk`) | 1424/1533 | 93% |
+| Polski (`pl`) | 1424/1533 | 93% |
+| Čeština (`cs`) | 1503/1533 | 98% |
+| Português (Brasil) (`pt-BR`) | 1424/1533 | 93% |
+| Português (Portugal) (`pt-PT`) | 1424/1533 | 93% |
+| 简体中文 (`zh-CN`) | 1424/1533 | 93% |
+| Türkçe (`tr`) | 1424/1533 | 93% |
+| Shqip (`sq`) | 1424/1533 | 93% |
+| Tiếng Việt (`vi`) | 1424/1533 | 93% |
+| فارسی (`fa`) | 1521/1533 | 99% |
 
 <!-- i18n:end -->
 
