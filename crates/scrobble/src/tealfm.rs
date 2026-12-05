@@ -7,7 +7,7 @@ use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 
 use super::musicbrainz::{self, Identity};
-use super::{Account, Link, Play, Rejected, Secret, Service};
+use super::{Account, END_SLACK, Link, Play, Rejected, Secret, Service, Threshold};
 
 /// The record each listen becomes in the user's repository.
 const PLAY: &str = "fm.teal.feed.play";
@@ -34,9 +34,6 @@ const WELL_KNOWN_WAIT: Duration = Duration::from_secs(5);
 const REQUEST_WAIT: Duration = Duration::from_secs(30);
 /// The lexicon counts a track shorter than this only once it has played to the end.
 const WHOLE_BELOW: Duration = Duration::from_secs(120);
-/// How far short of the end a short track may stop and still count as played to the end, since
-/// the last position report lands a moment before the track does.
-const END_SLACK: Duration = Duration::from_secs(3);
 
 /// teal.fm reads listens straight from the user's ATProto repository, so Sonora signs in to the
 /// account's PDS with an app password and writes the records itself. The app password is what the
@@ -137,8 +134,9 @@ impl Service for TealFm {
         Some(APP_PASSWORDS)
     }
 
-    fn earned(&self, play: &Play, played: Duration) -> bool {
-        play.earned(played) && (play.duration >= WHOLE_BELOW || played + END_SLACK >= play.duration)
+    fn earned(&self, play: &Play, played: Duration, threshold: Threshold) -> bool {
+        play.earned(played, threshold)
+            && (play.duration >= WHOLE_BELOW || played + END_SLACK >= play.duration)
     }
 
     async fn connect(&self, secret: Secret) -> Result<Account> {

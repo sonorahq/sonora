@@ -94,6 +94,45 @@ artist-favorite-songs-count = { $count ->
    *[other] { $count } skladeb v Oblíbených
 }
 artist-releases = Vydání
+release-countdown-heading = Odpočet do vydání
+release-countdown-left =
+    Vychází za { $days ->
+        [one] { $days } den
+        [few] { $days } dny
+       *[other] { $days } dní
+    }, { $hours ->
+        [one] { $hours } hodinu
+        [few] { $hours } hodiny
+       *[other] { $hours } hodin
+    }, { $minutes ->
+        [one] { $minutes } minutu
+        [few] { $minutes } minuty
+       *[other] { $minutes } minut
+    } a { $seconds ->
+        [one] { $seconds } sekundu
+        [few] { $seconds } sekundy
+       *[other] { $seconds } sekund
+    }
+release-countdown-days = { $count ->
+        [one] Den
+        [few] Dny
+       *[other] Dní
+    }
+release-countdown-hours = { $count ->
+        [one] Hodina
+        [few] Hodiny
+       *[other] Hodin
+    }
+release-countdown-minutes = { $count ->
+        [one] Minuta
+        [few] Minuty
+       *[other] Minut
+    }
+release-countdown-seconds = { $count ->
+        [one] Sekunda
+        [few] Sekundy
+       *[other] Sekund
+    }
 artist-filter-all = Vše
 artist-filter-singles = Singly
 artist-filter-eps = EP

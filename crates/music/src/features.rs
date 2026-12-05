@@ -18,8 +18,8 @@ use jiff::civil::Date;
 
 use crate::{
     Arrival, ArtistCatalogue, ImportedPlaylist, MediaKind, MusicApi, Offer, PinOutcome, PinTarget,
-    PinTargetKind, RadioSeed, RadioStation, SkipSegment, SmartPlaylist, SmartPlaylistUpdate,
-    SmartRules, StationDraft, Track, TrackTags,
+    PinTargetKind, RadioSeed, RadioStation, RuleVocabulary, SkipSegment, SmartPlaylist,
+    SmartPlaylistUpdate, SmartRules, StationDraft, Track, TrackTags,
 };
 
 /// A type that can sit in [`Features`]. Only the feature traits and facts of this module
@@ -187,6 +187,11 @@ pub trait SmartPlaylists: Send + Sync {
         playlist_id: &str,
         update: SmartPlaylistUpdate,
     ) -> Result<SmartPlaylist>;
+
+    /// The fields and operators the provider's rules take.
+    fn vocabulary(&self) -> RuleVocabulary {
+        RuleVocabulary::NAVIDROME
+    }
 }
 
 /// The account keeps internet radio stations on its server. Stations of Sonora's own play with

@@ -614,6 +614,12 @@ struct Values {
     /// scrobble to Last.fm on their own, and with both on every listen is counted twice.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     unscrobbled: BTreeSet<String>,
+    /// The percent of a track that has to play before the play is scrobbled, from 50 to 100.
+    /// Settings shows no control for it, so it is edited by hand.
+    scrobble_percent: u8,
+    /// Whether four minutes of listening scrobble a play however long the track is. Edited by
+    /// hand like `scrobble_percent`.
+    scrobble_four_minutes: bool,
     /// The keys the user chose for shortcuts under Settings, Keybinds, by shortcut id. A shortcut
     /// missing here keeps its defaults, and an empty list leaves it without a key.
     #[serde(
@@ -943,6 +949,8 @@ impl Default for Values {
             silenced_requirements: Vec::new(),
             scrobbling_off: BTreeSet::new(),
             unscrobbled: BTreeSet::new(),
+            scrobble_percent: scrobble::Threshold::default().percent,
+            scrobble_four_minutes: scrobble::Threshold::default().full_play,
             keybinds: BTreeMap::new(),
             appearance: Appearance::default(),
         }
@@ -1664,6 +1672,19 @@ impl AppSettings {
         !self.values.scrobbling_off.contains(service)
     }
 
+    /// How much of a track has to play before it is scrobbled, with the percent held within
+    /// [`scrobble::PERCENT_RANGE`] whatever a hand-edited settings file says.
+    pub fn scrobble_threshold(&self) -> scrobble::Threshold {
+        let range = scrobble::PERCENT_RANGE;
+        scrobble::Threshold {
+            percent: self
+                .values
+                .scrobble_percent
+                .clamp(*range.start(), *range.end()),
+            full_play: self.values.scrobble_four_minutes,
+        }
+    }
+
     pub fn sidebar_width(&self) -> f32 {
         self.state.sidebar_width
     }
@@ -2140,7 +2161,6 @@ impl AppSettings {
         self.schedule_save(cx);
     }
 
-    /// Saves the bind address, port and optional API token together.
     pub fn set_song_api_config(
         &mut self,
         host: impl Into<String>,
