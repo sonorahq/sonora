@@ -6,7 +6,9 @@ use async_trait::async_trait;
 use futures::{StreamExt as _, stream};
 use music::connect::Connect;
 use music::cover::{self, CoverLimits};
-use music::features::{CollectionRadio, PlaylistCovers, PlaylistVisibility, Radio, SkipSegments};
+use music::features::{
+    CollectionRadio, PlaylistCovers, PlaylistOrder, PlaylistVisibility, Radio, SkipSegments,
+};
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Feed, Genre,
     GenreDetail, HomeFeed, MediaKind, MusicApi, Playlist, PlaylistDetail, RadioSeed, SUGGESTIONS,
@@ -618,10 +620,94 @@ impl SkipSegments for YouTubeClient {
 }
 
 #[async_trait]
+impl PlaylistOrder for YouTubeClient {
+    async fn reorder_playlist(
+        &self,
+        playlist_id: &str,
+        seen: &[String],
+        wanted: &[String],
+    ) -> Result<()> {
+        let tracks = self.api.playlist(playlist_id).await?.tracks;
+        let resolved = self.api.swap_playable(tracks.clone()).await;
+        let listed: Vec<Option<&str>> = tracks
+            .iter()
+            .enumerate()
+            .map(|(index, track)| {
+                resolved
+                    .get(index)
+                    .and_then(|swapped| swapped.video_id.as_deref())
+                    .or(track.video_id.as_deref())
+            })
+            .collect();
+        let set_ids: Vec<&str> = tracks
+            .iter()
+            .map(|track| {
+                track
+                    .set_video_id
+                    .as_deref()
+                    .context("track cannot be reordered in this playlist")
+            })
+            .collect::<Result<_>>()?;
+        let actions = reorder_actions(&listed, &set_ids, seen, wanted)?;
+        if actions.is_empty() {
+            return Ok(());
+        }
+        let reply = self
+            .api
+            .execute(
+                "browse/edit_playlist",
+                ytmusic::Client::Music,
+                serde_json::json!({
+                    "playlistId": playlist_id.strip_prefix("VL").unwrap_or(playlist_id),
+                    "actions": actions,
+                }),
+            )
+            .await
+            .context("cannot reorder the playlist")?;
+        match reply["status"].as_str() {
+            Some("STATUS_SUCCEEDED") => Ok(()),
+            status => anyhow::bail!(
+                "YouTube refused the playlist reorder: {}",
+                status.unwrap_or("no status")
+            ),
+        }
+    }
+}
+
+#[async_trait]
 impl PlaylistVisibility for YouTubeClient {
     async fn set_playlist_public(&self, playlist_id: &str, public: bool) -> Result<()> {
         self.api.set_playlist_privacy(playlist_id, public).await
     }
+}
+
+/// Turns `seen` into `wanted` as YouTube `ACTION_MOVE_VIDEO_BEFORE` actions after confirming
+/// the playlist still holds the same tracks in the same order.
+fn reorder_actions(
+    listed: &[Option<&str>],
+    set_ids: &[&str],
+    seen: &[String],
+    wanted: &[String],
+) -> Result<Vec<serde_json::Value>> {
+    music::order::confirm(listed, seen)?;
+    let steps = music::order::moves(seen, wanted)?;
+    let indices: Vec<usize> = (0..listed.len()).collect();
+    let placements = music::order::placements(listed.len(), &indices, &steps)?;
+    let mut order = set_ids.to_vec();
+    let mut actions = Vec::with_capacity(placements.len());
+    for placement in placements {
+        let moved = order[placement.from];
+        let mut action = serde_json::json!({
+            "action": "ACTION_MOVE_VIDEO_BEFORE",
+            "setVideoId": moved,
+        });
+        if let Some(&successor) = order.get(placement.before) {
+            action["movedSetVideoIdSuccessor"] = serde_json::json!(successor);
+        }
+        music::order::move_item(&mut order, placement.from, placement.to());
+        actions.push(action);
+    }
+    Ok(actions)
 }
 
 fn collect_thumbnails(node: &serde_json::Value) -> Vec<ytmusic::Thumbnail> {
