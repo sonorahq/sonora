@@ -30,7 +30,6 @@ use lyrics::LOCAL;
 use music::{Codec, Quality, Transcode, WritingSystem};
 use notify::{Config, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher as _};
 use rusqlite::{OptionalExtension, params};
-use scrobble::Account;
 use serde::{Deserialize, Serialize};
 use storage::Database;
 use ui::{
@@ -538,11 +537,6 @@ struct Values {
     /// Missing system requirements the user asked never to hear about again.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     silenced_requirements: Vec<String>,
-    /// Scrobbling accounts as Sonora kept them here before they moved into the accounts folder.
-    /// The first launch that finds one moves it out, and only one that cannot move stays.
-    // TODO(0.52.0): remove this field and the migration that reads it.
-    #[serde(rename = "scrobbling", skip_serializing_if = "BTreeMap::is_empty")]
-    legacy_scrobbling: BTreeMap<String, LegacyScrobbler>,
     /// Linked scrobbling services, by slug, that the user switched off. Their link stays.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     scrobbling_off: BTreeSet<String>,
@@ -558,16 +552,6 @@ struct Values {
     )]
     keybinds: BTreeMap<String, Vec<String>>,
     appearance: Appearance,
-}
-
-/// A scrobbling account as `settings.json` held it, with its on switch beside the secrets.
-// TODO(0.52.0): remove with `Values::legacy_scrobbling`.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub(crate) struct LegacyScrobbler {
-    #[serde(flatten)]
-    pub account: Account,
-    pub enabled: bool,
 }
 
 /// The arrangement of the workspace's player bar, independent of its surface material and of
@@ -880,7 +864,6 @@ impl Default for Values {
             hidden_nav: Vec::new(),
             added_nav: Vec::new(),
             silenced_requirements: Vec::new(),
-            legacy_scrobbling: BTreeMap::new(),
             scrobbling_off: BTreeSet::new(),
             unscrobbled: BTreeSet::new(),
             keybinds: BTreeMap::new(),
@@ -893,19 +876,7 @@ impl Values {
     /// The values as they are used, with whatever a hand edit or an older Sonora left settled.
     fn settled(mut self) -> Self {
         self.settle_equalizer();
-        self.settle_island();
         self
-    }
-
-    /// Turns the Island layout of nightly builds into the Minimal layout it drew, floating
-    /// whenever it fits as that layout did.
-    // TODO(0.52.0): remove once no nightly settings name the island layout.
-    fn settle_island(&mut self) {
-        let appearance = &mut self.appearance;
-        if appearance.player_bar_layout == "island" {
-            appearance.player_bar_layout = PlayerBarLayout::Minimal.id().to_owned();
-            appearance.player_bar_island = PlayerBarIsland::Fits.id().to_owned();
-        }
     }
 }
 
@@ -1579,12 +1550,6 @@ impl AppSettings {
     /// Whether listens go to the scrobbling service with this slug once it is linked.
     pub fn scrobbling_on(&self, service: &str) -> bool {
         !self.values.scrobbling_off.contains(service)
-    }
-
-    /// The scrobbling accounts an older Sonora left in `settings.json`, keyed by service slug.
-    // TODO(0.52.0): remove with `Values::legacy_scrobbling`.
-    pub(crate) fn legacy_scrobbling(&self) -> &BTreeMap<String, LegacyScrobbler> {
-        &self.values.legacy_scrobbling
     }
 
     pub fn sidebar_width(&self) -> f32 {
@@ -2311,26 +2276,6 @@ impl AppSettings {
         if changed {
             self.schedule_save(cx);
         }
-    }
-
-    /// Drops the legacy accounts that now live in the accounts folder, keeping the on switch of
-    /// each. `moved` pairs a service slug with whether it was on.
-    // TODO(0.52.0): remove with `Values::legacy_scrobbling`.
-    pub(crate) fn forget_legacy_scrobbling(
-        &mut self,
-        moved: &[(String, bool)],
-        cx: &mut Context<Self>,
-    ) {
-        if moved.is_empty() {
-            return;
-        }
-        for (service, enabled) in moved {
-            self.values.legacy_scrobbling.remove(service);
-            if !enabled {
-                self.values.scrobbling_off.insert(service.clone());
-            }
-        }
-        self.schedule_save(cx);
     }
 
     pub fn table(&self, table: &str) -> Layout {
@@ -3527,28 +3472,10 @@ fn save_settings(path: &Path, bytes: &[u8], previous: Option<&[u8]>) -> Result<(
     if let Some(previous) =
         previous.filter(|previous| serde_json::from_slice::<Values>(json(previous)).is_ok())
     {
-        write_settings(
-            &path.with_file_name("sonora.backup.json"),
-            &without_scrobbling(previous),
-        )
-        .context("cannot back up settings")?;
+        write_settings(&path.with_file_name("sonora.backup.json"), previous)
+            .context("cannot back up settings")?;
     }
     write_settings(path, bytes)
-}
-
-/// Settings without the scrobbling accounts an older Sonora kept in them, so the backup of the
-/// file they are moved out of does not keep a copy. Settings without them come back unchanged.
-// TODO(0.52.0): remove with `Values::legacy_scrobbling` and back up `previous` as it is.
-fn without_scrobbling(previous: &[u8]) -> std::borrow::Cow<'_, [u8]> {
-    let Ok(mut values) =
-        serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(json(previous))
-    else {
-        return previous.into();
-    };
-    if values.remove("scrobbling").is_none() {
-        return previous.into();
-    }
-    serde_json::to_vec_pretty(&values).map_or_else(|_| previous.into(), Into::into)
 }
 
 /// Replaces settings with a synced file beside the destination, so an interrupted save leaves
