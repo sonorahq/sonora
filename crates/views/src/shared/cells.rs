@@ -7,16 +7,15 @@ use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Context, Div, ElementId, Entity, HighlightStyle, Hsla, MouseButton,
-    MouseDownEvent, Pixels, SharedString, Stateful, StyledText, Task, Window, div, px, relative,
-    rems, svg,
+    MouseDownEvent, Pixels, SharedString, Stateful, Task, Window, div, px, relative, rems, svg,
 };
 use i18n::t;
 use music::{ArtistRef, Contributor, SavedArtist};
 use router::{Destination, Link as _, navigate};
 use state::{Playback, Sonora};
 use ui::{
-    ActiveTheme as _, Artwork, Avatar, Badge, Cell, InlineLink, InlineLinks, Pin, PinKind,
-    Pinnable, ROW_GROUP, STACKED_LEADING, Tails as _, Text, Theme, clock, tabular,
+    ActiveTheme as _, Artwork, Avatar, Badge, Cell, ClippedText, InlineLink, InlineLinks, Pin,
+    PinKind, Pinnable, ROW_GROUP, STACKED_LEADING, Tails as _, Text, Theme, clock, tabular,
 };
 
 use crate::chrome::Chrome;
@@ -283,7 +282,7 @@ pub(crate) fn link<F>(
                 CardMenu::opener(item.clone(), playback)(event, window, cx);
             })
         })
-        .child(value);
+        .child(ClippedText::new("text", value).quiet(cell.tipped));
 
     line(cell, Some(color))
         .flex()
@@ -358,13 +357,19 @@ fn line<F>(cell: &Cell<F>, color: Option<Hsla>) -> Div {
 /// to the call site, so each column that calls this from a line of its own gets its own node.
 #[track_caller]
 pub(crate) fn dim<F>(cell: &Cell<F>, value: impl Into<SharedString>, muted: Hsla) -> AnyElement {
-    said(line(cell, Some(muted)), Location::caller(), value.into())
+    said(
+        cell,
+        line(cell, Some(muted)),
+        Location::caller(),
+        value.into(),
+    )
 }
 
 /// A track length in tabular digits, so the column reads as a monospace strip.
 #[track_caller]
 pub(crate) fn length<F>(cell: &Cell<F>, value: Duration, muted: Hsla) -> AnyElement {
     said(
+        cell,
         line(cell, Some(muted)).font_features(tabular()),
         Location::caller(),
         clock(value),
@@ -382,13 +387,13 @@ pub(crate) fn name<F>(
 ) -> AnyElement {
     let caller = Location::caller();
     if !local {
-        return said(line(cell, Some(color)), caller, value.into());
+        return said(cell, line(cell, Some(color)), caller, value.into());
     }
     line(cell, Some(color))
         .flex()
         .items_center()
         .gap_1p5()
-        .child(said(div().min_w_0().truncate(), caller, value.into()))
+        .child(said(cell, div().min_w_0().truncate(), caller, value.into()))
         .child(local_badge(cell.row))
         .into_any_element()
 }
@@ -407,8 +412,13 @@ pub(crate) fn local_badge(row: usize) -> AnyElement {
 
 /// Puts `value` in `frame` and exposes it to screen readers as a label. Empty text stays out of
 /// the tree.
-fn said(frame: Div, id: impl Into<ElementId>, value: SharedString) -> AnyElement {
-    let frame = frame.child(value.clone());
+fn said<F>(
+    cell: &Cell<F>,
+    frame: Div,
+    id: impl Into<ElementId>,
+    value: SharedString,
+) -> AnyElement {
+    let frame = frame.child(ClippedText::new("text", value.clone()).quiet(cell.tipped));
     match value.is_empty() {
         true => frame.into_any_element(),
         false => frame
@@ -485,6 +495,7 @@ pub(crate) fn title<F>(
     is_liked: Option<AnyElement>,
 ) -> AnyElement {
     let value = value.into();
+    let shown = ClippedText::new("text", value.clone()).quiet(cell.tipped);
     let text = div()
         .id(("track-title", cell.row))
         .role(Role::Paragraph)
@@ -494,10 +505,8 @@ pub(crate) fn title<F>(
         .tails()
         .child(
             match subtitle.filter(|(at, _)| value.is_char_boundary(*at)) {
-                Some((at, faint)) => {
-                    StyledText::new(value.clone()).with_highlights([(at..value.len(), faint)])
-                }
-                None => StyledText::new(value),
+                Some((at, faint)) => shown.highlights([(at..value.len(), faint)]),
+                None => shown,
             },
         );
 
@@ -605,7 +614,7 @@ pub(crate) fn added_by<F>(cell: &Cell<F>, added: &Contributor, color: Hsla) -> A
                 .truncate()
                 .hover(|style| style.underline())
                 .link(Destination::User(added.id.clone().into()))
-                .child(SharedString::from(added.name.clone())),
+                .child(ClippedText::new("text", added.name.clone()).quiet(cell.tipped)),
         )
         .into_any_element()
 }
@@ -626,6 +635,7 @@ pub(crate) fn credited<F>(
         .gap_2()
         .child(portrait(added, cell.row))
         .child(said(
+            cell,
             div().min_w_0().truncate(),
             ("credited", cell.row),
             value.into(),

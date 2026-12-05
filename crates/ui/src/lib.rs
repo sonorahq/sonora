@@ -170,7 +170,7 @@ pub use theme::{
 pub use themed::Themed;
 pub use time::{clock, runtime, tabular};
 pub use toast::Toast;
-pub use tooltip::{Perch, Tipped, Tooltip};
+pub use tooltip::{ClippedText, Perch, Tipped, Tooltip};
 pub use traffic_light_controls::TrafficLightControls;
 pub use unfold::{Cascade, Unfold};
 pub use vacancy::Vacancy;
