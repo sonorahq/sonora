@@ -642,11 +642,13 @@ pub fn track_from_file(
                 name: artist.name.clone(),
                 role: "Main artist".to_owned(),
                 id: artist.id.clone(),
+                section: None,
             })
             .chain(composers.into_iter().map(|name| Credit {
                 name,
                 role: "Composer".to_owned(),
                 id: None,
+                section: None,
             }))
             .collect(),
     };

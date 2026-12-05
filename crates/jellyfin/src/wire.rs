@@ -553,6 +553,7 @@ fn credits(item: &Item, artists: &[ArtistRef]) -> Vec<Credit> {
                 name: person.name.clone().filter(|name| !name.is_empty())?,
                 role: role.to_owned(),
                 id: None,
+                section: None,
             })
         })
         .collect();
@@ -565,6 +566,7 @@ fn credits(item: &Item, artists: &[ArtistRef]) -> Vec<Credit> {
             name: artist.name.clone(),
             role: "Main artist".to_owned(),
             id: artist.id.clone(),
+            section: None,
         })
         .chain(others)
         .collect()

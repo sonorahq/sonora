@@ -423,6 +423,7 @@ pub(super) fn track_from(uri: &str, track: &TrackMessage) -> Track {
                         name,
                         role: role.to_owned(),
                         id: base62(credit.artist_gid()),
+                        section: None,
                     })
                 })
                 .collect(),

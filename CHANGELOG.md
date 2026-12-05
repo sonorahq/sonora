@@ -16,6 +16,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On Deezer artist pages, your favorite songs include the ones the artist features on, and an Appears on row shows the releases they guest on.
 - Hover a title, artist or any other name cut short with an ellipsis to read it in full.
 - Create Plex smart playlists and edit the rules of the ones you already have from the playlists menu.
+- Song pages on Spotify, Apple Music and Deezer list who wrote, produced, mixed and mastered the song, grouped like each service's own credits.
 
 ### Changed
 

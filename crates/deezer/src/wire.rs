@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use music::{
-    AccountChoice, Album, ArtistRef, Genre, GenreItem, GenreSection, Playlist, ReleaseType,
+    AccountChoice, Album, ArtistRef, Credit, Genre, GenreItem, GenreSection, Playlist, ReleaseType,
     SavedArtist, Track, TrackId, TrackMeta, UserProfile, calendar, escape,
 };
 use serde_json::Value;
@@ -268,6 +268,55 @@ fn versioned(title: &str, version: Option<&str>) -> (String, String) {
         Some(version) => (title.to_owned(), version.to_owned()),
         None => (title.to_owned(), String::new()),
     }
+}
+
+/// Who wrote, produced and engineered a song, read from the contributors `song.getData` lists by
+/// role, after the track's own artists. Empty when Deezer names nobody beyond the main artists,
+/// so the song page keeps crediting the artists by itself.
+pub fn credits(value: &Value, artists: &[ArtistRef]) -> Vec<Credit> {
+    let Some(contributors) = value.get("SNG_CONTRIBUTORS").and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    let others: Vec<Credit> = contributors
+        .iter()
+        .filter(|(key, _)| !matches!(key.as_str(), "main_artist" | "mainartist"))
+        .flat_map(|(key, names)| {
+            // Deezer keys its roles by their DDEX codes, save for a few of its own.
+            let role = match key.as_str() {
+                "author" => "Lyricist".to_owned(),
+                "featuring" | "featured_artist" => "Featured artist".to_owned(),
+                other => crate::ddex::role(other)
+                    .unwrap_or_else(|| capitalised(&other.replace('_', " "))),
+            };
+            names
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(|name| escape::unescape(name.trim()).into_owned())
+                .filter(|name| !name.is_empty())
+                .map(move |name| Credit {
+                    name,
+                    role: role.clone(),
+                    id: None,
+                    section: None,
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    if others.is_empty() {
+        return Vec::new();
+    }
+    artists
+        .iter()
+        .map(|artist| Credit {
+            name: artist.name.clone(),
+            role: "Main artist".to_owned(),
+            id: artist.id.clone(),
+            section: None,
+        })
+        .chain(others)
+        .collect()
 }
 
 /// One track from either api. Anything the response omits falls back to a neutral default;
@@ -639,4 +688,13 @@ pub fn unlocks_at(songs: &Value) -> Option<i64> {
         })
         .filter(|at| *at > now)
         .max()
+}
+
+/// `music publisher` as `Music publisher`, the way every provider spells a role.
+fn capitalised(role: &str) -> String {
+    let mut chars = role.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
 }

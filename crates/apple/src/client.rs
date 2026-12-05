@@ -1587,6 +1587,16 @@ impl MusicApi for AppleClient {
             .with_context(|| format!("cannot read the apple song {track_id}"))
     }
 
+    /// A catalog song's credits sheet. A library song gets none, since its id names no catalog
+    /// song.
+    async fn credits(&self, track_id: &str) -> Result<Vec<music::Credit>> {
+        if Self::is_mine(track_id) {
+            return Ok(Vec::new());
+        }
+        let path = self.catalog(&format!("/songs/{}/credits", escape::component(track_id)));
+        Ok(crate::credits::credits(&self.get(&path, &[]).await?))
+    }
+
     /// Reports a play to Apple's play-activity service, so the track reaches the account's
     /// recently played on every device. It mirrors the web player's `JSPLAY` PLAY_START event;
     /// only a catalog id counts, and a failure is logged and dropped, never breaking playback.

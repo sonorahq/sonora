@@ -6,8 +6,8 @@ use anyhow::{Result, anyhow};
 use async_trait::async_trait;
 use moka::{future::Cache, sync::Cache as SyncCache};
 use music::{
-    Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, GenreDetail,
-    MusicApi, PlaylistDetail, PlaylistPreview, Track,
+    Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Credit,
+    GenreDetail, MusicApi, PlaylistDetail, PlaylistPreview, Track,
 };
 use tokio::sync::mpsc;
 
@@ -37,6 +37,9 @@ trait CatalogBackend: Send + Sync {
     async fn artist_profile(&self, id: &str) -> Result<ArtistProfile>;
     async fn artist_images(&self, ids: Vec<String>) -> Result<HashMap<String, String>>;
     async fn track(&self, id: &str) -> Result<Track>;
+    async fn credits(&self, _id: &str) -> Result<Vec<Credit>> {
+        Ok(Vec::new())
+    }
     async fn album(&self, id: &str) -> Result<AlbumDetail>;
     async fn song_album(&self, _id: &str) -> Result<Option<Album>> {
         Ok(None)
@@ -99,6 +102,9 @@ impl CatalogBackend for ApiBackend {
     }
     async fn track(&self, id: &str) -> Result<Track> {
         self.0.track(id).await
+    }
+    async fn credits(&self, id: &str) -> Result<Vec<Credit>> {
+        self.0.credits(id).await
     }
     async fn album(&self, id: &str) -> Result<AlbumDetail> {
         let mut album = self.0.album(id).await?;
@@ -387,7 +393,16 @@ impl CatalogSource {
     pub(crate) async fn song(&self, id: &str) -> Result<Arc<SongPage>> {
         self.songs
             .load(id, async {
-                let mut track = self.backend.track(id).await?;
+                let (track, credits) =
+                    tokio::join!(self.backend.track(id), self.backend.credits(id));
+                let mut track = track?;
+                match credits {
+                    Ok(credits) if !credits.is_empty() => {
+                        track.meta.edit(|meta| meta.credits = credits);
+                    }
+                    Ok(_) => {}
+                    Err(error) => log::warn!("catalog: cannot load the credits of {id}: {error:#}"),
+                }
                 let album_id = track.album_id.clone();
                 let artist_id = track
                     .artist_refs
