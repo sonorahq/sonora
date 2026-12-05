@@ -79,9 +79,9 @@ impl Autostart {
     }
 
     /// Says when a write failed and flips the setting back, so the switch shows what the system
-    /// still does: a failed disable only shows on when an earlier write is known to have enabled. Tidying a leftover at launch fails quietly, and the next launch tries again. A
-    /// failure with a newer write queued behind it is only logged, since that write decides where
-    /// things end.
+    /// still does. A failed disable only shows on when an earlier write is known to have enabled.
+    /// Tidying a leftover at launch fails quietly, and the next launch tries again. A failure with
+    /// a newer write queued behind it is only logged, since that write decides where things end.
     fn report(
         &mut self,
         on: bool,
@@ -119,7 +119,12 @@ async fn register(on: bool, launch: bool) -> Result<()> {
         return portal(on).await;
     }
     let _ = launch;
-    entry(on)
+    entry(on)?;
+    #[cfg(target_os = "windows")]
+    if on && !launch {
+        approve();
+    }
+    Ok(())
 }
 
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
@@ -262,17 +267,30 @@ fn entry(on: bool) -> Result<()> {
             }
         }
     };
-    if on && status == 0 {
-        let approved = wide(APPROVED_KEY.as_ref());
-        // SAFETY: both strings are NUL-terminated. Nothing there to delete is the usual case.
-        unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, approved.as_ptr(), name.as_ptr()) };
-    }
     match status {
         0 => Ok(()),
         NOT_FOUND if !on => Ok(()),
         status => Err(std::io::Error::from_raw_os_error(status as i32))
             .context("cannot update the Run key"),
     }
+}
+
+/// Clears a startup disable that Task Manager recorded for Sonora, since it outranks the Run key.
+/// Only an enable the user asks for calls this, so a launch never undoes their choice there.
+#[cfg(target_os = "windows")]
+fn approve() {
+    use std::os::windows::ffi::OsStrExt as _;
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RegDeleteKeyValueW};
+
+    let wide = |text: &str| -> Vec<u16> {
+        std::ffi::OsStr::new(text)
+            .encode_wide()
+            .chain(Some(0))
+            .collect()
+    };
+    let (key, name) = (wide(APPROVED_KEY), wide(RUN_VALUE));
+    // SAFETY: both strings are NUL-terminated. Nothing there to delete is the usual case.
+    unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr()) };
 }
 
 /// Writes the entry unless it already holds `file`, since macOS announces a rewritten LaunchAgent
