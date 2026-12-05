@@ -3,7 +3,10 @@ use std::{
     collections::HashMap,
     io::{self, Read},
     net::{IpAddr, SocketAddr},
-    sync::{Arc, RwLock},
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        Arc, RwLock,
+    },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -12,7 +15,7 @@ use gpui::{App, Context, Entity, Task};
 use music::{Lyrics as MusicLyrics, Track};
 use serde::Serialize;
 use tokio::{
-    io::{AsyncBufReadExt, AsyncWriteExt, BufStream},
+    io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufStream},
     net::{TcpListener, TcpStream},
     sync::{broadcast, watch, Mutex},
     task::{JoinHandle, JoinSet},
@@ -32,6 +35,9 @@ use crate::{AppSettings, Io, Lyrics, Playback, PlaybackEvent, PlaybackState};
 const EVENT_BUFFER: usize = 64;
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MAX_ARTWORK_BYTES: usize = 10 * 1024 * 1024;
+const MAX_CLIENTS: usize = 32;
+const HEADER_TIMEOUT: Duration = Duration::from_secs(10);
+const WRITE_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// The state of the locally hosted Song API listener.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,6 +56,15 @@ struct ServerConfig {
     share_artwork: bool,
 }
 
+/// A playback snapshot and the revision at which it was published.
+struct Versioned {
+    revision: u64,
+    snapshot: Arc<SongSnapshot>,
+}
+
+type Latest = Arc<RwLock<Versioned>>;
+type Update = (u64, String);
+
 pub struct SongApi {
     playback: Entity<Playback>,
     lyrics: Entity<Lyrics>,
@@ -58,9 +73,14 @@ pub struct SongApi {
     enabled: bool,
     config: ServerConfig,
     snapshot: SongSnapshot,
-    latest: Arc<RwLock<Arc<SongSnapshot>>>,
+    latest: Latest,
     artwork_cache: Arc<Mutex<Option<CachedArtwork>>>,
-    outgoing: broadcast::Sender<String>,
+    outgoing: broadcast::Sender<Update>,
+    revision: u64,
+    /// Invalidates status reports from workers superseded by a restart or stop.
+    generation: Arc<AtomicU64>,
+    /// Lets artwork sharing change without restarting the listener.
+    share_artwork: Arc<AtomicBool>,
     status: SongApiStatus,
     status_tx: watch::Sender<SongApiStatus>,
     _status_task: Option<Task<()>>,
@@ -76,7 +96,10 @@ impl SongApi {
         cx: &mut Context<Self>,
     ) -> Self {
         let snapshot = snapshot(&playback, &lyrics, cx);
-        let latest = Arc::new(RwLock::new(Arc::new(snapshot.clone())));
+        let latest = Arc::new(RwLock::new(Versioned {
+            revision: 0,
+            snapshot: Arc::new(snapshot.clone()),
+        }));
         let artwork_cache = Arc::new(Mutex::new(None));
         let (outgoing, _) = broadcast::channel(EVENT_BUFFER);
         let (status_tx, mut status_rx) = watch::channel(SongApiStatus::Stopped);
@@ -97,6 +120,7 @@ impl SongApi {
         });
 
         let config = ServerConfig::from_settings(&settings, cx);
+        let share_artwork = Arc::new(AtomicBool::new(config.share_artwork));
         let mut this = Self {
             playback: playback.clone(),
             lyrics: lyrics.clone(),
@@ -108,6 +132,9 @@ impl SongApi {
             latest,
             artwork_cache,
             outgoing,
+            revision: 0,
+            generation: Arc::new(AtomicU64::new(0)),
+            share_artwork,
             status: SongApiStatus::Stopped,
             status_tx,
             _status_task: Some(status_task),
@@ -169,31 +196,56 @@ impl SongApi {
         if config == self.config {
             return;
         }
+
+        let relisten = config.host != self.config.host
+            || config.port != self.config.port
+            || config.token != self.config.token;
+        self.share_artwork
+            .store(config.share_artwork, Ordering::Relaxed);
         self.config = config;
-        if self.enabled {
+
+        if self.enabled && relisten {
             self.start();
         }
     }
 
+    /// Starts a listener for the current config, waiting for the old task to release its address.
     fn start(&mut self) {
-        if let Some(server) = self.server.take() {
-            server.abort();
+        let previous = self.server.take();
+        if let Some(previous) = &previous {
+            previous.abort();
         }
 
+        let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        let report = {
+            let status = self.status_tx.clone();
+            let current = self.generation.clone();
+            move |value: SongApiStatus| {
+                if current.load(Ordering::SeqCst) == generation {
+                    status.send_replace(value);
+                }
+            }
+        };
+        report(SongApiStatus::Starting);
+
+        self.share_artwork
+            .store(self.config.share_artwork, Ordering::Relaxed);
         let config = self.config.clone();
         let latest = self.latest.clone();
         let artwork_cache = self.artwork_cache.clone();
-        let share_artwork = config.share_artwork;
+        let share_artwork = self.share_artwork.clone();
         let outgoing = self.outgoing.clone();
-        let status = self.status_tx.clone();
-        status.send_replace(SongApiStatus::Starting);
 
         self.server = Some(self.io.spawn(async move {
+            if let Some(previous) = previous {
+                let _ = previous.await;
+            }
+
             let address = match bind_address(&config.host, config.port) {
                 Ok(address) => address,
                 Err(reason) => {
                     log::error!("song-api: {reason}");
-                    status.send_replace(SongApiStatus::Failed(reason));
+                    report(SongApiStatus::Failed(reason));
                     return;
                 }
             };
@@ -202,14 +254,15 @@ impl SongApi {
                 Err(error) => {
                     let reason = format!("Cannot bind {address}: {error}");
                     log::error!("song-api: {reason}");
-                    status.send_replace(SongApiStatus::Failed(reason));
+                    report(SongApiStatus::Failed(reason));
                     return;
                 }
             };
 
-            status.send_replace(SongApiStatus::Running {
+            report(SongApiStatus::Running {
                 address: address.to_string(),
             });
+            let limit = Arc::new(tokio::sync::Semaphore::new(MAX_CLIENTS));
             let mut clients = JoinSet::new();
 
             loop {
@@ -217,11 +270,16 @@ impl SongApi {
                     accepted = listener.accept() => {
                         match accepted {
                             Ok((stream, _)) => {
+                                let Ok(permit) = limit.clone().try_acquire_owned() else {
+                                    continue;
+                                };
                                 let latest = latest.clone();
                                 let artwork_cache = artwork_cache.clone();
+                                let share_artwork = share_artwork.clone();
                                 let outgoing = outgoing.clone();
                                 let token = config.token.clone();
                                 clients.spawn(async move {
+                                    let _permit = permit;
                                     if let Err(error) = handle_connection(
                                         stream,
                                         latest,
@@ -237,7 +295,7 @@ impl SongApi {
                             Err(error) => {
                                 let reason = format!("Listener failed: {error}");
                                 log::error!("song-api: {reason}");
-                                status.send_replace(SongApiStatus::Failed(reason));
+                                report(SongApiStatus::Failed(reason));
                                 return;
                             }
                         }
@@ -252,8 +310,10 @@ impl SongApi {
         }));
     }
 
+    /// Stops the listener. The aborted handle stays here so a later start can await its exit.
     fn stop(&mut self) {
-        if let Some(server) = self.server.take() {
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        if let Some(server) = &self.server {
             server.abort();
         }
         self.status_tx.send_replace(SongApiStatus::Stopped);
@@ -271,9 +331,14 @@ impl SongApi {
 
         let event = hint.unwrap_or_else(|| event_for(&self.snapshot, &next));
         self.snapshot = next.clone();
+        self.revision += 1;
+        let revision = self.revision;
 
         if let Ok(mut latest) = self.latest.write() {
-            *latest = Arc::new(next.clone());
+            *latest = Versioned {
+                revision,
+                snapshot: Arc::new(next.clone()),
+            };
         }
 
         let message = ApiMessage {
@@ -283,7 +348,7 @@ impl SongApi {
         };
         match serde_json::to_string(&message) {
             Ok(encoded) => {
-                let _ = self.outgoing.send(encoded);
+                let _ = self.outgoing.send((revision, encoded));
             }
             Err(error) => log::warn!("song-api: cannot encode playback update: {error}"),
         }
@@ -316,17 +381,24 @@ struct TrackMetadata {
     artist: String,
     album: String,
     artwork: Option<String>,
+    /// The original address is only used internally by the artwork endpoint.
+    #[serde(skip)]
+    artwork_source: Option<String>,
     duration_ms: u64,
 }
 
 impl From<Track> for TrackMetadata {
     fn from(track: Track) -> Self {
+        let artwork_source = track.cover.map(|cover| cover.to_string());
+        let artwork = artwork_source.as_deref().and_then(public_artwork);
+
         Self {
             id: track.id.as_ref().map(ToString::to_string),
             title: track.name,
             artist: track.artists.to_string(),
             album: track.album.to_string(),
-            artwork: track.cover.map(|cover| cover.to_string()),
+            artwork,
+            artwork_source,
             duration_ms: millis(track.duration),
         }
     }
@@ -397,13 +469,19 @@ fn snapshot(playback: &Entity<Playback>, lyrics: &Entity<Lyrics>, cx: &App) -> S
     let playback = playback.read(cx);
     let track = playback.shown_track(cx);
     let (position, duration) = playback.shown_time(cx);
-    let state = match (track.is_some(), playback.state()) {
+    let state = match (track.is_some(), playback.steered(cx)) {
         (false, _) => "stopped",
-        (_, PlaybackState::Playing) => "playing",
-        (_, PlaybackState::Paused) => "paused",
-        (_, PlaybackState::Loading) => "loading",
-        (_, PlaybackState::Idle) => "stopped",
-        (_, PlaybackState::Failed(_)) => "error",
+        (true, Some(remote)) => match remote.state.playing {
+            true => "playing",
+            false => "paused",
+        },
+        (true, None) => match playback.state() {
+            PlaybackState::Playing => "playing",
+            PlaybackState::Paused => "paused",
+            PlaybackState::Loading => "loading",
+            PlaybackState::Idle => "stopped",
+            PlaybackState::Failed(_) => "error",
+        },
     };
     let lyrics = lyrics.read(cx).current().map(lyrics_snapshot);
 
@@ -533,6 +611,126 @@ fn event_for(previous: &SongSnapshot, next: &SongSnapshot) -> &'static str {
     "position"
 }
 
+/// Returns an artwork URL only when it is a plain public HTTP(S) URL with no embedded credentials.
+fn public_artwork(source: &str) -> Option<String> {
+    let url = reqwest::Url::parse(source).ok()?;
+    (matches!(url.scheme(), "http" | "https")
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.query().is_none()
+        && url.fragment().is_none())
+    .then(|| source.to_owned())
+}
+
+/// Whether a host name identifies this computer's loopback interface.
+fn loopback_host(host: &str) -> bool {
+    let host = host
+        .strip_prefix('[')
+        .and_then(|host| host.strip_suffix(']'))
+        .unwrap_or(host);
+    host.eq_ignore_ascii_case("localhost")
+        || host.parse::<IpAddr>().is_ok_and(|address| address.is_loopback())
+}
+
+/// Whether a browser Origin belongs to a page served from this computer.
+fn origin_allowed(origin: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(origin) else {
+        return false;
+    };
+    matches!(url.scheme(), "http" | "https")
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.path() == "/"
+        && url.query().is_none()
+        && url.fragment().is_none()
+        && url.host_str().is_some_and(loopback_host)
+}
+
+/// Whether the Host header names this computer, preventing DNS-rebinding host names.
+fn host_allowed(authority: &str) -> bool {
+    let host = match authority.strip_prefix('[') {
+        Some(rest) => {
+            let Some((host, suffix)) = rest.split_once(']') else {
+                return false;
+            };
+            if !suffix.is_empty() && !suffix.starts_with(':') {
+                return false;
+            }
+            host
+        }
+        None => authority.split_once(':').map_or(authority, |(host, _)| host),
+    };
+    loopback_host(host)
+}
+
+/// Reads one bounded HTTP header line without buffering bytes beyond the remaining budget.
+async fn read_header_line(
+    stream: &mut BufStream<TcpStream>,
+    line: &mut String,
+    budget: usize,
+) -> anyhow::Result<usize> {
+    let mut total = 0;
+    loop {
+        let (chunk, complete) = {
+            let available = stream.fill_buf().await?;
+            if available.is_empty() {
+                return Ok(total);
+            }
+            let length = available
+                .iter()
+                .position(|byte| *byte == b'\n')
+                .map_or(available.len(), |index| index + 1);
+            anyhow::ensure!(
+                length <= budget.saturating_sub(total),
+                "HTTP headers exceed the size limit"
+            );
+            let chunk = available[..length].to_vec();
+            let complete = chunk.last() == Some(&b'\n');
+            (chunk, complete)
+        };
+        stream.consume(chunk.len());
+        total += chunk.len();
+        line.push_str(std::str::from_utf8(&chunk).context("HTTP headers are not valid UTF-8")?);
+        if complete {
+            return Ok(total);
+        }
+    }
+}
+
+/// Reads the request line and all headers within one shared byte budget.
+async fn read_request_head(
+    stream: &mut BufStream<TcpStream>,
+) -> anyhow::Result<Option<(String, HashMap<String, String>)>> {
+    let mut request_line = String::new();
+    let read = read_header_line(stream, &mut request_line, MAX_HEADER_BYTES).await?;
+    if read == 0 {
+        return Ok(None);
+    }
+    anyhow::ensure!(request_line.ends_with('\n'), "incomplete HTTP request line");
+
+    let mut header_bytes = read;
+    let mut headers = HashMap::new();
+    loop {
+        let mut line = String::new();
+        let read = read_header_line(
+            stream,
+            &mut line,
+            MAX_HEADER_BYTES - header_bytes,
+        )
+        .await?;
+        anyhow::ensure!(read != 0, "incomplete HTTP headers");
+        header_bytes += read;
+        if line == "\r\n" || line == "\n" {
+            break;
+        }
+        if let Some((name, value)) = line.split_once(':') {
+            headers.insert(name.trim().to_ascii_lowercase(), value.trim().to_owned());
+        }
+    }
+
+    Ok(Some((request_line, headers)))
+}
+
 fn bind_address(host: &str, port: u16) -> Result<SocketAddr, String> {
     let ip = host
         .parse::<IpAddr>()
@@ -543,11 +741,16 @@ fn bind_address(host: &str, port: u16) -> Result<SocketAddr, String> {
     Ok(SocketAddr::new(ip, port))
 }
 
-fn latest_snapshot(latest: &RwLock<Arc<SongSnapshot>>) -> Arc<SongSnapshot> {
-    latest
-        .read()
-        .map(|snapshot| snapshot.clone())
-        .unwrap_or_else(|_| {
+fn latest_snapshot(latest: &RwLock<Versioned>) -> Arc<SongSnapshot> {
+    latest_versioned(latest).1
+}
+
+/// Reads the current snapshot and revision together.
+fn latest_versioned(latest: &RwLock<Versioned>) -> (u64, Arc<SongSnapshot>) {
+    match latest.read() {
+        Ok(latest) => (latest.revision, latest.snapshot.clone()),
+        Err(_) => (
+            0,
             Arc::new(SongSnapshot {
                 track: None,
                 playback: PlaybackInfo {
@@ -556,50 +759,50 @@ fn latest_snapshot(latest: &RwLock<Arc<SongSnapshot>>) -> Arc<SongSnapshot> {
                     duration_ms: 0,
                 },
                 lyrics: None,
-            })
-        })
+            }),
+        ),
+    }
 }
 
 async fn handle_connection(
     stream: TcpStream,
-    latest: Arc<RwLock<Arc<SongSnapshot>>>,
-    outgoing: broadcast::Sender<String>,
+    latest: Latest,
+    outgoing: broadcast::Sender<Update>,
     token: String,
-    share_artwork: bool,
+    share_artwork: Arc<AtomicBool>,
     artwork_cache: Arc<Mutex<Option<CachedArtwork>>>,
 ) -> anyhow::Result<()> {
     let mut stream = BufStream::new(stream);
-    let mut request_line = String::new();
-    if stream.read_line(&mut request_line).await? == 0 {
+    let head = tokio::time::timeout(HEADER_TIMEOUT, read_request_head(&mut stream))
+        .await
+        .context("timed out reading HTTP headers")??;
+    let Some((request_line, headers)) = head else {
         return Ok(());
-    }
-
-    let mut header_bytes = request_line.len();
-    let mut headers = HashMap::new();
-    loop {
-        let mut line = String::new();
-        let read = stream.read_line(&mut line).await?;
-        if read == 0 {
-            anyhow::bail!("incomplete HTTP headers");
-        }
-        header_bytes += read;
-        anyhow::ensure!(
-            header_bytes <= MAX_HEADER_BYTES,
-            "HTTP headers exceed the size limit"
-        );
-        if line == "\r\n" || line == "\n" {
-            break;
-        }
-        if let Some((name, value)) = line.split_once(':') {
-            headers.insert(name.trim().to_ascii_lowercase(), value.trim().to_owned());
-        }
-    }
+    };
 
     let mut request = request_line.split_whitespace();
     let method = request.next().unwrap_or_default();
     let target = request.next().unwrap_or("/");
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     let query_token = query_value(query, "token");
+
+    // Without a token, allow only loopback clients and pages running on this computer.
+    if token.is_empty()
+        && (headers
+            .get("origin")
+            .is_some_and(|origin| !origin_allowed(origin))
+            || headers
+                .get("host")
+                .is_none_or(|host| !host_allowed(host)))
+    {
+        return Ok(respond(
+            &mut stream,
+            "403 Forbidden",
+            "application/json",
+            r#"{"error":"origin_not_allowed"}"#,
+        )
+        .await?);
+    }
 
     if method == "OPTIONS" {
         return Ok(respond(&mut stream, "204 No Content", "application/json", "").await?);
@@ -661,8 +864,12 @@ async fn handle_connection(
             handshake.push_str("\r\n");
         }
         handshake.push_str("\r\n");
-        stream.write_all(handshake.as_bytes()).await?;
-        stream.flush().await?;
+        tokio::time::timeout(WRITE_TIMEOUT, async {
+            stream.write_all(handshake.as_bytes()).await?;
+            stream.flush().await
+        })
+        .await
+        .context("timed out writing the WebSocket handshake")??;
 
         let socket = WebSocketStream::from_raw_socket(stream, Role::Server, None).await;
         return serve_websocket(socket, latest, outgoing).await;
@@ -679,7 +886,7 @@ async fn handle_connection(
     }
 
     if path == "/api/v1/artwork" {
-        if !share_artwork {
+        if !share_artwork.load(Ordering::Relaxed) {
             return Ok(respond(
                 &mut stream,
                 "403 Forbidden",
@@ -691,7 +898,7 @@ async fn handle_connection(
         let source = latest_snapshot(&latest)
             .track
             .as_ref()
-            .and_then(|track| track.artwork.clone());
+            .and_then(|track| track.artwork_source.clone());
         let Some(source) = source else {
             return Ok(respond(
                 &mut stream,
@@ -771,12 +978,10 @@ async fn cached_artwork(
 }
 
 async fn fetch_artwork(source: &str) -> anyhow::Result<CachedArtwork> {
-    let url = reqwest::Url::parse(source).context("invalid artwork address")?;
-    let bytes = match url.scheme() {
-        "file" => {
-            let path = url
-                .to_file_path()
-                .map_err(|_| anyhow::anyhow!("invalid local artwork path"))?;
+    let bytes = match source.strip_prefix("file://") {
+        Some(path) => {
+            // Local artwork addresses are literal paths, not escaped URLs.
+            let path = std::path::PathBuf::from(path);
             tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<u8>> {
                 let mut file = std::fs::File::open(path)?;
                 let mut bytes = Vec::new();
@@ -791,7 +996,12 @@ async fn fetch_artwork(source: &str) -> anyhow::Result<CachedArtwork> {
             })
             .await??
         }
-        "http" | "https" => {
+        None => {
+            let url = reqwest::Url::parse(source).context("invalid artwork address")?;
+            anyhow::ensure!(
+                matches!(url.scheme(), "http" | "https"),
+                "unsupported artwork address scheme"
+            );
             let client = reqwest::Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
                 .timeout(Duration::from_secs(10))
@@ -825,7 +1035,6 @@ async fn fetch_artwork(source: &str) -> anyhow::Result<CachedArtwork> {
             }
             bytes
         }
-        _ => anyhow::bail!("unsupported artwork address scheme"),
     };
 
     let content_type = artwork_content_type(&bytes)?;
@@ -868,39 +1077,56 @@ async fn respond_bytes(
         "HTTP/1.1 {status}\r\n\
          Content-Type: {content_type}\r\n\
          Content-Length: {}\r\n\
-         Access-Control-Allow-Origin: *\r\n\
-         Access-Control-Allow-Headers: Authorization, Content-Type\r\n\
-         Access-Control-Allow-Methods: GET, OPTIONS\r\n\
          Cache-Control: no-store\r\n\
          Connection: close\r\n\r\n",
         body.len()
     );
-    stream.write_all(header.as_bytes()).await?;
-    stream.write_all(body).await?;
-    stream.flush().await
+    tokio::time::timeout(WRITE_TIMEOUT, async {
+        stream.write_all(header.as_bytes()).await?;
+        stream.write_all(body).await?;
+        stream.flush().await
+    })
+    .await
+    .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "timed out writing an HTTP response"))?
 }
 
+/// Sends one WebSocket message, dropping clients that stop reading for too long.
+async fn send_within<S>(sender: &mut S, message: Message) -> anyhow::Result<()>
+where
+    S: futures::Sink<Message, Error = tokio_tungstenite::tungstenite::Error> + Unpin,
+{
+    tokio::time::timeout(WRITE_TIMEOUT, sender.send(message))
+        .await
+        .context("timed out writing to a WebSocket client")??;
+    Ok(())
+}
+
+/// Streams updates without allowing buffered events to roll a client back behind its snapshot.
 async fn serve_websocket<S>(
     socket: tokio_tungstenite::WebSocketStream<S>,
-    latest: Arc<RwLock<Arc<SongSnapshot>>>,
-    outgoing: broadcast::Sender<String>,
+    latest: Latest,
+    outgoing: broadcast::Sender<Update>,
 ) -> anyhow::Result<()>
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
     let (mut sender, mut receiver) = socket.split();
+    // Subscribe before reading the snapshot so no update can fall between those operations.
     let mut events = outgoing.subscribe();
+    let (mut seen, snapshot) = latest_versioned(&latest);
     let initial = ApiMessage {
         event: "snapshot",
         server_time_ms: now_ms(),
-        data: (*latest_snapshot(&latest)).clone(),
+        data: (*snapshot).clone(),
     };
-    sender
-        .send(Message::Text(serde_json::to_string(&initial)?.into()))
-        .await?;
+    send_within(
+        &mut sender,
+        Message::Text(serde_json::to_string(&initial)?.into()),
+    )
+    .await?;
 
     enum SocketInput {
-        Event(Result<String, broadcast::error::RecvError>),
+        Event(Result<Update, broadcast::error::RecvError>),
         Client(Option<Result<Message, tokio_tungstenite::tungstenite::Error>>),
     }
 
@@ -911,22 +1137,30 @@ where
         };
 
         match incoming {
-            SocketInput::Event(Ok(message)) => {
-                sender.send(Message::Text(message.into())).await?;
+            SocketInput::Event(Ok((revision, message))) => {
+                if revision <= seen {
+                    continue;
+                }
+                seen = revision;
+                send_within(&mut sender, Message::Text(message.into())).await?;
             }
             SocketInput::Event(Err(broadcast::error::RecvError::Lagged(_))) => {
+                let (revision, snapshot) = latest_versioned(&latest);
+                seen = revision;
                 let current = ApiMessage {
                     event: "snapshot",
                     server_time_ms: now_ms(),
-                    data: (*latest_snapshot(&latest)).clone(),
+                    data: (*snapshot).clone(),
                 };
-                sender
-                    .send(Message::Text(serde_json::to_string(&current)?.into()))
-                    .await?;
+                send_within(
+                    &mut sender,
+                    Message::Text(serde_json::to_string(&current)?.into()),
+                )
+                .await?;
             }
             SocketInput::Event(Err(broadcast::error::RecvError::Closed)) => break,
             SocketInput::Client(Some(Ok(Message::Ping(payload)))) => {
-                sender.send(Message::Pong(payload)).await?;
+                send_within(&mut sender, Message::Pong(payload)).await?;
             }
             SocketInput::Client(Some(Ok(Message::Close(_)))) | SocketInput::Client(None) => break,
             SocketInput::Client(Some(Err(error))) => return Err(error.into()),
@@ -1117,6 +1351,7 @@ mod tests {
                 artist: "Artist".to_owned(),
                 album: "Album".to_owned(),
                 artwork: None,
+                artwork_source: None,
                 duration_ms: 180_000,
             }),
             playback: PlaybackInfo {
