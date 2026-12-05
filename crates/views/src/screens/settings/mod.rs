@@ -326,6 +326,12 @@ pub struct SettingsView {
     song_api_host: Entity<Input>,
     song_api_port: Entity<Input>,
     song_api_token: Entity<Input>,
+    /// Saved values when this Settings view was opened, used to preserve external changes on Save.
+    song_api_host_initial: String,
+    song_api_port_initial: String,
+    song_api_token_initial: String,
+    /// Whether the Song API token is currently shown as plain text.
+    song_api_token_revealed: bool,
     /// The service whose link dialog is open, by slug.
     scrobble_prompt: Option<&'static str>,
     /// The provider whose sign-in choice is up, by slug and name.
@@ -515,6 +521,9 @@ impl SettingsView {
         // half-typed address
         cx.observe(&cover_server, |_, _, cx| cx.notify()).detach();
 
+        let song_api_host_initial = settings.read(cx).song_api_host().to_owned();
+        let song_api_port_initial = settings.read(cx).song_api_port().to_string();
+        let song_api_token_initial = settings.read(cx).song_api_token().to_owned();
         let song_api_host = cx.new(|cx| {
             Input::new("settings-song-api-host-hint", cx)
                 .compact()
@@ -529,15 +538,16 @@ impl SettingsView {
             Input::new("settings-song-api-token-hint", cx)
                 .compact()
                 .name("settings-song-api-token")
+                .masked()
         });
         song_api_host.update(cx, |input, cx| {
-            input.set_text(settings.read(cx).song_api_host().to_owned(), cx)
+            input.set_text(song_api_host_initial.clone(), cx)
         });
         song_api_port.update(cx, |input, cx| {
-            input.set_text(settings.read(cx).song_api_port().to_string(), cx)
+            input.set_text(song_api_port_initial.clone(), cx)
         });
         song_api_token.update(cx, |input, cx| {
-            input.set_text(settings.read(cx).song_api_token().to_owned(), cx)
+            input.set_text(song_api_token_initial.clone(), cx)
         });
         cx.observe(&song_api_host, |_, _, cx| cx.notify()).detach();
         cx.observe(&song_api_port, |_, _, cx| cx.notify()).detach();
@@ -609,6 +619,10 @@ impl SettingsView {
             song_api_host,
             song_api_port,
             song_api_token,
+            song_api_host_initial,
+            song_api_port_initial,
+            song_api_token_initial,
+            song_api_token_revealed: false,
             scrobble_prompt: None,
             languages,
             typefaces,
