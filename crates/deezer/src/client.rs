@@ -769,12 +769,45 @@ impl DeezerClient {
             )
             .await
             .context("cannot load the favorite tracks")?;
-        let listed = results["data"].as_array().map_or(0, Vec::len);
+        let mut rows = results["data"].as_array().cloned().unwrap_or_default();
+        self.credit_artists(&mut rows).await;
         let page = Page {
             total: wire::number(&results, &["total"]).map(|total| total as usize),
-            items: wire::track_list(&results),
+            items: rows.iter().filter_map(wire::track).collect(),
         };
-        Ok((page, listed))
+        Ok((page, rows.len()))
+    }
+
+    /// Copies onto each song row the `ARTISTS` list `song.getListData` answers for it.
+    /// `favorite_song.getList` names only a song's main artist, so without this a favorite an
+    /// artist is featured on would not count as theirs. A failed lookup leaves the rows as
+    /// they are.
+    async fn credit_artists(&self, rows: &mut [Value]) {
+        let ids: Vec<String> = rows
+            .iter()
+            .filter_map(|row| wire::id(&row["SNG_ID"]))
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        let answer = match self.gw("song.getListData", json!({ "sng_ids": ids })).await {
+            Ok(answer) => answer,
+            Err(error) => {
+                log::warn!("deezer: cannot read the artists of the favorite songs: {error:#}");
+                return;
+            }
+        };
+        let mut credits: HashMap<String, Value> = answer["data"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|song| Some((wire::id(&song["SNG_ID"])?, song.get("ARTISTS")?.clone())))
+            .collect();
+        for row in rows {
+            if let Some(artists) = wire::id(&row["SNG_ID"]).and_then(|id| credits.remove(&id)) {
+                row["ARTISTS"] = artists;
+            }
+        }
     }
 
     async fn favorite(&self, method: &str, key: &str, id: &str) -> Result<()> {

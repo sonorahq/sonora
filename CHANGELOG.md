@@ -21,6 +21,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Lyrics from LRCLIB no longer run seconds behind the song on tracks where its word timing is off.
 - Deezer songs by several artists credit all of them again, not only the first.
+- A Deezer artist's liked songs now include the songs you like where that artist is featured.
 - On Linux, a title or lyric with a character none of your fonts has no longer makes Sonora load every installed font and keep it in memory, which took close to 200 MB on a computer with many fonts.
 
 ## [0.52.0] - 2026-12-05
