@@ -340,6 +340,6 @@ connect();
 - The API is local to the running Sonora instance. It is not a hosted cloud API.
 - The listener must be enabled before clients can connect.
 - The default bind address only accepts connections from the same machine.
-- Artwork is exposed as a URL; the API does not transmit image bytes.
+- Snapshots carry a cover URL only. When the user enables artwork sharing, `GET /api/v1/artwork` serves the current cover as image bytes.
 - Lyrics availability and timestamp precision depend on the selected lyrics source.
 - The API currently provides playback information only. Playback control endpoints are not available.

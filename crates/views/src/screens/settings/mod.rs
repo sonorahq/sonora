@@ -518,17 +518,17 @@ impl SettingsView {
         let song_api_host = cx.new(|cx| {
             Input::new("settings-song-api-host-hint", cx)
                 .compact()
-                .name(t!("settings-song-api-host"))
+                .name("settings-song-api-host")
         });
         let song_api_port = cx.new(|cx| {
             Input::new("settings-song-api-port-hint", cx)
                 .compact()
-                .name(t!("settings-song-api-port"))
+                .name("settings-song-api-port")
         });
         let song_api_token = cx.new(|cx| {
             Input::new("settings-song-api-token-hint", cx)
                 .compact()
-                .name(t!("settings-song-api-token"))
+                .name("settings-song-api-token")
         });
         song_api_host.update(cx, |input, cx| {
             input.set_text(settings.read(cx).song_api_host().to_owned(), cx)

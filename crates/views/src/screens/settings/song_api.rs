@@ -199,6 +199,7 @@ impl SettingsView {
     fn song_api_urls(&self, cx: &App) -> (String, String) {
         let typed_host = self.song_api_host.read(cx).text().trim().to_owned();
         let host = match typed_host.parse::<IpAddr>() {
+            Ok(ip) if ip.is_unspecified() && ip.is_ipv6() => "[::1]".to_owned(),
             Ok(ip) if ip.is_unspecified() => "127.0.0.1".to_owned(),
             Ok(IpAddr::V6(ip)) => format!("[{ip}]"),
             Ok(ip) => ip.to_string(),
