@@ -314,9 +314,9 @@ pub struct Search {
     portraits: Portraits,
     hits: Vec<Hit>,
     preview_hits: Option<Vec<Hit>>,
-    /// Whether this search suggests hits while a query is typed: it asks the provider for its
-    /// few best and ranks each kind in as it lands. The search page's own search gathers the
-    /// whole answer and shows the early kinds in its columns alone.
+    /// Whether this search suggests hits while a query is typed, which ranks each kind in as it
+    /// lands. The search page's own search keeps its hits until the whole answer is in and shows
+    /// the early kinds in its columns alone.
     suggesting: bool,
     loading: bool,
     error: Option<String>,
@@ -379,8 +379,8 @@ impl Search {
         }
     }
 
-    /// Makes this the full search page's search, which asks for the whole answer and delivers
-    /// early provider results to the page's columns alone.
+    /// Makes this the full search page's search, which delivers early provider results to the
+    /// page's columns alone.
     pub fn with_column_previews(mut self) -> Self {
         self.suggesting = false;
         self
@@ -505,7 +505,6 @@ impl Search {
         cx.notify();
 
         let io = self.io.clone();
-        let suggesting = self.suggesting;
         self.task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(DEBOUNCE).await;
 
@@ -555,12 +554,8 @@ impl Search {
             }
 
             let (preview, mut updates) = tokio::sync::mpsc::channel(4);
-            let request = io.spawn(async move {
-                match suggesting {
-                    true => client.suggest(&asked, preview).await,
-                    false => client.search_with_preview(&asked, preview).await,
-                }
-            });
+            let request =
+                io.spawn(async move { client.search_with_preview(&asked, preview).await });
             let _abort =
                 DropGuard::new(request.abort_handle(), |handle: AbortHandle| handle.abort());
             let mut pending = None;
