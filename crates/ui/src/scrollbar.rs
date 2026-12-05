@@ -27,7 +27,8 @@ const TICK_GROUP: &str = "scrollbar-tick";
 /// How many screens long a region must be before it marks the playing row, since a shorter one
 /// reaches the row in a flick of the wheel.
 const TICK_SCREENS: f32 = 3.;
-const REACH: Pixels = px(2.);
+/// How far the bar's hit area reaches past the region's side edge.
+pub(crate) const REACH: Pixels = px(2.);
 const THUMB_INSET: Pixels = px(4.);
 const MIN_THUMB: Pixels = px(24.);
 const TRACK_INSET: Pixels = px(4.);

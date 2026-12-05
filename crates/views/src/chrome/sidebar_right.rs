@@ -242,6 +242,7 @@ impl Render for SidebarRight {
             .limits(MIN_WIDTH, MAX_WIDTH)
             .reach(super::cap(MIN_WIDTH, MAX_WIDTH, MIN_CONTENT, window))
             .grip_above(super::Chrome::bottom(cx))
+            .clears_neighbour_scrollbar()
             .on_resize(cx.listener(|this, width: &Pixels, _, cx| {
                 this.width = *width;
                 this.persist(cx);
