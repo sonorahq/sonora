@@ -1164,6 +1164,7 @@ impl Session {
             title: t!("login-choose-title", provider = provider.name()).to_string(),
             agent: sign_in.agent.map(str::to_owned),
             script: None,
+            style: sign_in.style.map(str::to_owned),
             shown: true,
             sign_in: true,
         };
@@ -1235,6 +1236,7 @@ impl Session {
             .to_string(),
             agent: None,
             script: None,
+            style: None,
             shown: true,
             sign_in: true,
         };

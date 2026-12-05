@@ -455,6 +455,9 @@ impl Live {
         if let Some(source) = &session.target.script {
             inject(api, view, source);
         }
+        if let Some(source) = crate::styling(&session.target) {
+            inject(api, view, &source);
+        }
         // A background window is never looked at. GTK only needs it mapped for the user to see it,
         // and WebKit loads a page into an unmapped view all the same, so it stays hidden. Nor does
         // it ever need a popup.

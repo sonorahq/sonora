@@ -1350,6 +1350,10 @@ pub struct WebSignIn {
     /// WebKit window); the string must match what the backend's engine would say. Backends
     /// whose default is already engine-consistent may ignore it.
     pub agent: Option<&'static str>,
+    /// A style sheet laid over the provider's own pages, for a sign-in form its site lays out
+    /// for a wider window than this one. It reaches the pages of `domain` alone, never the
+    /// account providers a sign-in passes through.
+    pub style: Option<&'static str>,
 }
 
 /// One of the libraries a self-hosted server keeps apart, which a stored account can be limited

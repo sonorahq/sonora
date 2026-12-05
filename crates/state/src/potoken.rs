@@ -127,6 +127,7 @@ impl PoToken {
             title: String::new(),
             agent: None,
             script: Some(include_str!("potoken.js").to_string()),
+            style: None,
             shown: false,
             sign_in: false,
         };

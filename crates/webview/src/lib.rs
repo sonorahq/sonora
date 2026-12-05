@@ -70,6 +70,10 @@ pub struct Target {
     /// with one is a scripted window, which keeps the engine's own agent unless `agent` names
     /// one.
     pub script: Option<String>,
+    /// CSS laid over the pages of `domain` the window shows, and over no other site's, for a
+    /// sign-in form the provider's site lays out for a wider window. Unlike `script`, it leaves
+    /// the window's agent alone.
+    pub style: Option<String>,
     /// Whether the window is put on the screen. A sign-in or a check the user answers is; a page
     /// that only runs its script in the background is not.
     pub shown: bool,
@@ -200,6 +204,25 @@ impl Page {
         self.retried = true;
         self.window.load(&self.target.url);
     }
+}
+
+/// The page script that lays `target`'s style over the pages of its domain, for a backend to add
+/// beside the target's own script. A style element is the one way all three engines take a style
+/// sheet, and it is in place before the page draws. `None` when the target has no style.
+pub(crate) fn styling(target: &Target) -> Option<String> {
+    let style = target.style.as_deref()?;
+    // Rust's quoting of a string is valid JavaScript for one too.
+    Some(format!(
+        "(() => {{
+  if (location.hostname !== {domain:?}) return;
+  const style = document.createElement('style');
+  style.textContent = {style:?};
+  const place = () => (document.head ?? document.documentElement).append(style);
+  if (document.documentElement) place();
+  else document.addEventListener('DOMContentLoaded', place, {{ once: true }});
+}})();",
+        domain = target.domain,
+    ))
 }
 
 /// Joins the cookies a browser would send to `domain` into a `Cookie` header value.

@@ -62,7 +62,8 @@ impl Window {
         };
         let agent = target.agent.as_deref().unwrap_or(USER_AGENT);
         unsafe { view.setCustomUserAgent(Some(&NSString::from_str(agent))) };
-        if let Some(source) = &target.script {
+        let styling = crate::styling(target);
+        for source in target.script.iter().chain(&styling) {
             // The view copied the configuration, so the script goes into the copy it kept.
             let script = unsafe {
                 WKUserScript::initWithSource_injectionTime_forMainFrameOnly(

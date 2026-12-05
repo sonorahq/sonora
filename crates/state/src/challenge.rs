@@ -83,6 +83,7 @@ impl Challenges {
             title: t!("challenge-window-title", provider = challenge.provider).to_string(),
             agent: challenge.agent,
             script: challenge.script,
+            style: None,
             shown: true,
             sign_in: false,
         };
