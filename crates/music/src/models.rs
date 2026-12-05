@@ -63,6 +63,27 @@ pub struct Engagement {
     pub closed: bool,
 }
 
+/// The listeners who played a track the most, as a provider that ranks them shows them on the
+/// track's page.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Fans {
+    /// Who played it the most of all, the most first.
+    pub top: Vec<Fan>,
+    /// Who played it the most in its first `first_days` days out, the most first.
+    pub first: Vec<Fan>,
+    pub first_days: u32,
+}
+
+/// One of a track's fans and how many times they played it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Fan {
+    /// Their id names the page `Destination::User` opens.
+    pub who: Contributor,
+    pub plays: u64,
+    /// The provider vouches that the account is who it says.
+    pub verified: bool,
+}
+
 /// A listener's comment on a track, as the track's own page lists it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Comment {

@@ -255,7 +255,7 @@ impl SoundCloudClient {
     }
 
     /// Asks the GraphQL service `query`, and answers its `data`, or the error it gave.
-    async fn graph(&self, name: &str, query: &str, variables: Value) -> Result<Value> {
+    pub(crate) async fn graph(&self, name: &str, query: &str, variables: Value) -> Result<Value> {
         let body = json!({ "operationName": name, "query": query, "variables": variables });
         let answer = self.send(Method::POST, GRAPH, &[], Some(&body)).await?;
         if let Some(error) = answer["errors"]

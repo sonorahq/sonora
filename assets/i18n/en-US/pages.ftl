@@ -223,3 +223,16 @@ releases-unsupported = This service doesn't support New Releases yet.
 releases-guest = New Releases is unavailable in guest mode. Without a signed-in account, Sonora can't see which artists you follow.
 releases-offline = Reconnect to finish loading new releases.
 releases-incomplete = Some artists' releases could not be loaded.
+song-fans = Fans
+song-fans-boards = Fans board
+song-fans-top = Top
+song-fans-first = First
+song-fans-top-caption = Played it the most
+song-fans-first-caption = Played it the most in its first { $days ->
+    [one] day
+   *[other] { $days } days
+}
+song-fan-plays = { $count ->
+    [one] { $shown } play
+   *[other] { $shown } plays
+}

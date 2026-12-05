@@ -39,8 +39,8 @@ pub use calendar::ReleaseDate;
 pub use models::SearchPart;
 pub use models::{
     Album, AlbumCatalogue, AlbumDetail, Arrival, Artist, ArtistCatalogue, ArtistProfile, ArtistRef,
-    Comment, Contributor, CoverSize, Credit, Engagement, Found, Genre, GenreDetail, GenreItem,
-    GenreSection, HomeFeed, ImportedPlaylist, Lyrics, LyricsHit, LyricsLane, LyricsLine,
+    Comment, Contributor, CoverSize, Credit, Engagement, Fan, Fans, Found, Genre, GenreDetail,
+    GenreItem, GenreSection, HomeFeed, ImportedPlaylist, Lyrics, LyricsHit, LyricsLane, LyricsLine,
     LyricsQuery, LyricsWord, PinOutcome, PinTarget, PinTargetKind, Playlist, PlaylistDetail,
     RadioStation, ReleaseType, RomanizedText, SavedArtist, ScanDepth, ScanReport, StationDraft,
     Track, TrackKey, TrackTags, UserDetail, UserProfile, Voice, WritingSystem,
@@ -268,6 +268,18 @@ pub trait MusicApi: Send + Sync {
     /// nothing known.
     async fn engagement(&self, _track_id: &str) -> Result<Engagement> {
         Ok(Engagement::default())
+    }
+
+    /// Who played the track `track_id` the most. `None` from a provider that ranks no fans, and
+    /// for a track whose artist keeps them hidden.
+    async fn fans(&self, _track_id: &str) -> Result<Option<Fans>> {
+        Ok(None)
+    }
+
+    /// The people around the listener, such as those they follow, who liked the track
+    /// `track_id`, as the provider picks them. A provider that cannot tell answers none.
+    async fn related_likers(&self, _track_id: &str) -> Result<Vec<Contributor>> {
+        Ok(Vec::new())
     }
 
     /// The ids of every track the listener reposted. Only a provider whose capabilities list

@@ -5,22 +5,25 @@ use gpui::{
     SharedString, WeakEntity, Window, div, px,
 };
 use i18n::t;
-use music::{Credit, Lyrics, Track};
+use music::{Credit, Fan, Lyrics, Track};
 use router::{Destination, Link as _};
-use state::{LyricsState, Outcome, Playback, SongDetail, SongPageChanged, Sonora, Toasts};
+use state::{LyricsState, Outcome, Playback, Shelf, SongDetail, SongPageChanged, Sonora, Toasts};
 use ui::{
     ActiveTheme as _, Avatar, Button, Fact, Glowing as _, InfoCard, Initials, Popup, Scrollbar,
-    Scroller, Skeleton, Tails as _, Text, clock,
+    Scroller, Skeleton, TabBar, Tails as _, Text, clock, tabular,
 };
 
+use crate::chrome::jam;
 use crate::shared::about::{AboutArtist, about_modal};
 use crate::shared::cells;
 use crate::shared::cover_viewer::CoverViewer;
 use crate::shared::hero::{
     HeroMetaStrip, HeroPlayButton, PageHero, copyright_notice, release_date_label,
 };
+use crate::shared::likers::liked_by;
 use crate::shared::menus::ItemMenu;
 use crate::shared::pins::Pinned as _;
+use crate::shared::text::short;
 use crate::shared::trouble;
 
 const PANEL: Pixels = px(300.);
@@ -28,6 +31,11 @@ const TITLE_SKELETON: Pixels = px(240.);
 const META_SKELETON: Pixels = px(180.);
 const ACTION_SKELETON: Pixels = px(96.);
 const FACT_SKELETON: Pixels = px(120.);
+/// How wide a fan's place on the board is, in the small text it is set in, so one to five line up.
+const PLACE: f32 = 1.2;
+/// How strongly the Fans card's fill tints the page behind it, as `InfoCard` paints it, which the
+/// faces of the likers' line are ringed in.
+const CARD_TINT: f32 = 0.45;
 
 pub(crate) struct SongView {
     detail: Entity<SongDetail>,
@@ -38,6 +46,9 @@ pub(crate) struct SongView {
     track_menu: ItemMenu,
     context_menu: Option<Point<Pixels>>,
     cover_viewer: Entity<CoverViewer>,
+    /// Whether the Fans card shows who played the song the most in its first days rather than
+    /// of all time.
+    first_fans: bool,
     me: WeakEntity<Self>,
 }
 
@@ -74,6 +85,7 @@ impl SongView {
                 .scroll()
                 .set_offset(gpui::Point::default());
             this.about_open = false;
+            this.first_fans = false;
         })
         .detach();
         cx.observe(&detail, |_, _, cx| cx.notify()).detach();
@@ -99,6 +111,7 @@ impl SongView {
             track_menu: ItemMenu::new(playlist_scrollbar, cx),
             context_menu: None,
             cover_viewer,
+            first_fans: false,
             me: cx.weak_entity(),
         }
     }
@@ -430,6 +443,162 @@ impl SongView {
             .into_any_element()
     }
 
+    /// Who played the song the most, of all time or in its first days as the tabs pick, and who
+    /// around the listener liked it. Only a provider that ranks fans or tells who liked a song
+    /// fills it, so the card is left out for the rest.
+    fn fans(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let theme = *cx.theme();
+        let detail = self.detail.read(cx);
+        let shelf = Shelf::of(detail.id()?);
+        let fans = detail.fans().cloned();
+        let likers = detail.likers().to_vec();
+        let likes = detail.likes();
+        if fans.is_none() && likers.is_empty() {
+            return None;
+        }
+
+        let (top, first) = fans
+            .as_ref()
+            .map(|fans| (!fans.top.is_empty(), !fans.first.is_empty()))
+            .unwrap_or_default();
+        let showing_first = first && (self.first_fans || !top);
+        let tab = |id: &'static str, label: SharedString, choice: bool| {
+            Button::new(id)
+                .small()
+                .ghost()
+                .label(label)
+                .selected(showing_first == choice)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.first_fans = choice;
+                    cx.notify();
+                }))
+        };
+        let tabs = (top && first).then(|| {
+            TabBar::new("song-fans-boards")
+                .name(t!("song-fans-boards"))
+                .flex_none()
+                .items([
+                    tab("song-fans-top", t!("song-fans-top"), false),
+                    tab("song-fans-first", t!("song-fans-first"), true),
+                ])
+        });
+        let board = fans.as_ref().map(|fans| match showing_first {
+            true => (
+                &fans.first,
+                t!("song-fans-first-caption", days = fans.first_days),
+            ),
+            false => (&fans.top, t!("song-fans-top-caption")),
+        });
+        let ring = theme.background.blend(theme.secondary.opacity(CARD_TINT));
+
+        Some(
+            InfoCard::new(t!("song-fans"))
+                .spoken("song-fans-card")
+                .stretch()
+                .when_some(board, |card, (fans, caption)| {
+                    card.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            // the board's tabs sit beside what it ranks, so the card's title
+                            // lines up with those of the cards beside it
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_3()
+                                    .min_w_0()
+                                    .child(
+                                        ui::spoken("song-fans-caption", caption)
+                                            .min_w_0()
+                                            .truncate()
+                                            .px(theme.metrics.pad)
+                                            .text_size(theme.text(Text::Small))
+                                            .text_color(theme.muted_foreground),
+                                    )
+                                    .children(tabs),
+                            )
+                            .children(
+                                fans.iter()
+                                    .enumerate()
+                                    .map(|(place, fan)| Self::fan(place, fan, shelf, cx)),
+                            ),
+                    )
+                })
+                .children(liked_by("song-likers", &likers, likes, shelf, ring, cx))
+                .into_any_element(),
+        )
+    }
+
+    /// One row of the Fans card: the fan's place on the board, face and name, and how many times
+    /// they played the song. It opens their page.
+    fn fan(place: usize, fan: &Fan, shelf: Shelf, cx: &App) -> AnyElement {
+        let theme = *cx.theme();
+        let name = SharedString::from(fan.who.name.clone());
+        let shown = short(fan.plays);
+        let plays = t!("song-fan-plays", count = fan.plays, shown = shown.as_ref());
+        div()
+            .id(("song-fan", place))
+            // the link role comes from `Link`, with the plays read after the name
+            .aria_label(name.clone())
+            .aria_description(plays.clone())
+            .flex()
+            .items_center()
+            .min_w_0()
+            .gap_3()
+            .px(theme.metrics.pad)
+            .py(theme.metrics.pad / 2.)
+            .rounded(theme.radius)
+            .child(
+                div()
+                    .flex_none()
+                    .w(theme.text(Text::Small) * PLACE)
+                    .text_size(theme.text(Text::Small))
+                    .text_color(theme.muted_foreground)
+                    .font_features(tabular())
+                    .child(SharedString::from((place + 1).to_string())),
+            )
+            .child(jam::adder_face(&fan.who, theme.metrics.thumb))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .items_center()
+                    .gap_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(name),
+                    )
+                    .when(fan.verified, |this| {
+                        this.child(
+                            gpui::svg()
+                                .flex_none()
+                                .size(theme.text(Text::Small))
+                                .path(icons::path("icons/circle-check.svg"))
+                                .text_color(theme.primary),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(theme.text(Text::Small))
+                    .text_color(theme.muted_foreground)
+                    .font_features(tabular())
+                    .child(plays),
+            )
+            .cursor_pointer()
+            .link(cells::account(fan.who.id.clone(), shelf, cx))
+            .glowed(theme.secondary_hover)
+            .into_any_element()
+    }
+
     fn discovery(track: &Track) -> AnyElement {
         let genres = match track.genres.is_empty() {
             true => t!("common-not-available"),
@@ -701,6 +870,10 @@ impl Render for SongView {
                                             .gap_5()
                                             .child(self.credits(&track, cx))
                                             .child(Self::discovery(&track)),
+                                    )
+                                    .children(
+                                        self.fans(cx)
+                                            .map(|fans| div().min_w(PANEL).flex_1().child(fans)),
                                     ),
                             )
                             .when_some(self.artist_profile(cx), |this, profile| {
