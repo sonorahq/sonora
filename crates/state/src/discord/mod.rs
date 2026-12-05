@@ -448,7 +448,10 @@ impl Discord {
             details: fit_text(&track.name).unwrap_or_else(anonymous_details),
             state: fit_text(&track.artists),
             image: self.artwork(track, public_art, lookup, upload, cx),
-            image_text: fit_text(&track.album),
+            image_text: settings
+                .discord_show_album()
+                .then(|| fit_text(&track.album))
+                .flatten(),
             started_at,
             ends_at: started_at
                 .filter(|_| duration > 0)
