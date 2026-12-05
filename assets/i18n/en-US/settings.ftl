@@ -630,3 +630,24 @@ settings-downloading = Downloading…
 settings-installing = Installing…
 
 settings-space-used = Space used
+
+# Song API
+settings-group-song-api = Song API
+settings-song-api = Song API
+settings-song-api-detail = Share the currently playing track and synchronized lyrics over a local HTTP and WebSocket API
+settings-song-api-enable = Enable Song API server
+settings-song-api-auto-start = Start Song API when Sonora launches
+settings-song-api-share-artwork = Share current artwork as image bytes
+settings-song-api-host = Bind address
+settings-song-api-port = Port
+settings-song-api-token = Authentication token
+settings-song-api-status = Server status
+settings-song-api-status-stopped = Not running
+settings-song-api-status-starting = Starting…
+settings-song-api-status-running = Listening on { $address }
+settings-song-api-status-failed = Could not start: { $error }
+settings-song-api-rest-url = HTTP endpoint
+settings-song-api-websocket-url = WebSocket endpoint
+settings-song-api-host-hint = IP address, e.g. 127.0.0.1
+settings-song-api-port-hint = Port, e.g. 8750
+settings-song-api-token-hint = Optional bearer token

@@ -41,6 +41,7 @@ impl SettingsView {
                         .flatten(),
                 ),
             Group::untitled().rows([Slot::FullscreenControlsAutohide, Slot::OsFullscreen]),
+            self.song_api_group(),
         ]
     }
 
