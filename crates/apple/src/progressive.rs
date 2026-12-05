@@ -13,9 +13,9 @@
 //! way to its host process, so one second of audio costs about seventy, well inside what the
 //! output has queued. Samples go to the host in runs, one round trip for each.
 //!
-//! Encrypted catalog tracks are spooled in memory rather than to a file, because samples are
-//! decrypted in place and cleartext must never reach the disk. Unencrypted uploaded tracks carry
-//! no DRM and spool directly to disk.
+//! Samples are decrypted in place and cleartext must never reach the disk, so an encrypted
+//! catalog track spools to a sealed file, which holds only ciphertext under a key that never
+//! leaves the process. Unencrypted uploaded tracks carry no DRM and spool to disk as they are.
 //!
 //! A background pass keeps [`AHEAD`] of music decrypted past the last read, so the audio
 //! thread seldom meets ciphertext, and goes no further while the track plays. A skip then
@@ -501,8 +501,8 @@ impl Body for Cenc {
         }
     }
 
-    /// Samples are decrypted in place, so the whole track stays in memory. Uploaded plain tracks
-    /// are not secret and spool to disk.
+    /// Samples are decrypted in place, so the spool is sealed. Uploaded plain tracks are not
+    /// secret and spool to disk as they are.
     fn confidential(&self) -> bool {
         !self.plain
     }

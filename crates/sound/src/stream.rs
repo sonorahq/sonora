@@ -6,6 +6,10 @@
 //! rather than on the heap, and the kernel can drop it under pressure where it could never drop
 //! a buffer. Memory is the fallback for a system where no such file can be made.
 //!
+//! Decrypted media goes to such a file too, but sealed: the file holds only ciphertext, under a
+//! key made for it alone that never leaves the process, so a track of hundreds of megabytes
+//! costs no more heap than any other and its cleartext never reaches the disk.
+//!
 //! A stream that never ends, such as a radio station, keeps only its latest bytes, in a spool
 //! that is a ring of a fixed size, so it can play for days in the room of a few minutes.
 //!
@@ -15,6 +19,8 @@
 //! it lands, and Apple Music indexes CENC fragments and hands each sample to a CDM the moment a
 //! reader asks for it. Everything else, the waiting and the seeking and what a broken
 //! connection does, is the same for all of them and lives here.
+
+mod sealed;
 
 use std::borrow::Cow;
 use std::fs::File;
@@ -27,6 +33,8 @@ use std::time::{Duration, Instant};
 use anyhow::{Result, bail};
 use bytes::Bytes;
 use tokio::sync::watch;
+
+use sealed::Sealed;
 
 /// How much has to be in before the decoder is let loose on the spool. At any ordinary bitrate
 /// this is several seconds of audio, and the download outruns playback many times over, so the
@@ -82,8 +90,8 @@ pub trait Body: Send + 'static {
         Ok(())
     }
 
-    /// Whether the spool will hold decrypted media, which has to stay in memory and never
-    /// reach a file, even an unlinked one whose pages get written back.
+    /// Whether the spool will hold decrypted media, which must never reach the disk as it is.
+    /// Its file is sealed: it holds only ciphertext, under a key that never leaves the process.
     fn confidential(&self) -> bool {
         false
     }
@@ -124,8 +132,9 @@ impl Source for reqwest::Response {
 }
 
 /// The bytes of one track that have arrived so far, as a reader would see them. They live in
-/// an unlinked file in the cache directory, which goes away with the last handle to it, or in
-/// memory when no such file can be made or written or the body is [`Body::confidential`].
+/// an unlinked file in the cache directory, which goes away with the last handle to it and is
+/// sealed when the body is [`Body::confidential`], or in memory when no such file can be made or
+/// written.
 pub struct Spool {
     /// How many bytes have arrived, which is also where the next one goes.
     len: usize,
@@ -137,21 +146,64 @@ pub struct Spool {
     store: Store,
 }
 
+/// Where a spool keeps its bytes, each at its place rather than its position in the track.
 enum Store {
     File(File),
+    /// A file that holds only ciphertext, for a confidential body. Boxed, since its expanded
+    /// key runs to hundreds of bytes.
+    Sealed(Box<Sealed>),
     Memory(Vec<u8>),
 }
 
+impl Store {
+    /// Fills `out` from `place`.
+    fn read(&self, place: usize, out: &mut [u8]) -> io::Result<()> {
+        match self {
+            Store::File(file) => read_exact_at(file, out, place as u64),
+            Store::Sealed(sealed) => sealed.read(place, out),
+            Store::Memory(held) => {
+                out.copy_from_slice(&held[place..place + out.len()]);
+                Ok(())
+            }
+        }
+    }
+
+    /// Writes `bytes` at `place`. A store in memory grows as it is appended to.
+    fn write(&mut self, place: usize, bytes: &[u8]) -> io::Result<()> {
+        match self {
+            Store::File(file) => write_all_at(file, bytes, place as u64),
+            Store::Sealed(sealed) => sealed.write(place, bytes),
+            Store::Memory(held) if place == held.len() => {
+                held.extend_from_slice(bytes);
+                Ok(())
+            }
+            Store::Memory(held) => {
+                let end = place + bytes.len();
+                if held.len() < end {
+                    held.resize(end, 0);
+                }
+                held[place..end].copy_from_slice(bytes);
+                Ok(())
+            }
+        }
+    }
+}
+
 impl Spool {
-    /// A spool on disk, or in memory sized for `total` when the disk will not have one. The
-    /// track may spool up to `ceiling` bytes, or keeps its last `ring` bytes when it has one.
-    fn new(total: Option<u64>, ceiling: usize, ring: Option<usize>) -> Self {
-        match spool_file() {
-            Ok(file) => Self {
+    /// A spool on disk, sealed when it is `confidential`, or in memory sized for `total` when
+    /// the disk will not have one. The track may spool up to `ceiling` bytes, or keeps its last
+    /// `ring` bytes when it has one.
+    fn new(total: Option<u64>, ceiling: usize, ring: Option<usize>, confidential: bool) -> Self {
+        let store = spool_file().and_then(|file| match confidential {
+            true => Sealed::new(file).map(|sealed| Store::Sealed(Box::new(sealed))),
+            false => Ok(Store::File(file)),
+        });
+        match store {
+            Ok(store) => Self {
                 len: 0,
                 announced: announced(total, ceiling),
                 ring,
-                store: Store::File(file),
+                store,
             },
             Err(error) => {
                 log::warn!("playback: cannot spool to disk, buffering in memory: {error}");
@@ -204,11 +256,7 @@ impl Spool {
         self.check(at, out.len())?;
         let mut done = 0;
         for (place, len) in self.runs(at, out.len()) {
-            let out = &mut out[done..done + len];
-            match &self.store {
-                Store::File(file) => read_exact_at(file, out, place as u64)?,
-                Store::Memory(held) => out.copy_from_slice(&held[place..place + len]),
-            }
+            self.store.read(place, &mut out[done..done + len])?;
             done += len;
         }
         Ok(())
@@ -246,13 +294,13 @@ impl Spool {
         let skip = self.ring.map_or(0, |ring| bytes.len().saturating_sub(ring));
         let (at, bytes) = (self.len + skip, &bytes[skip..]);
         if let Err(error) = self.put(at, bytes) {
-            let Store::File(file) = &self.store else {
+            if let Store::Memory(_) = self.store {
                 return Err(error);
-            };
+            }
             log::warn!("playback: cannot spool to disk, buffering in memory: {error}");
             let kept = self.ring.map_or(self.len, |ring| self.len.min(ring));
             let mut held = vec![0; kept];
-            read_exact_at(file, &mut held, 0)?;
+            self.store.read(0, &mut held)?;
             self.store = Store::Memory(held);
             self.put(at, bytes)?;
         }
@@ -265,17 +313,7 @@ impl Spool {
     fn put(&mut self, at: usize, bytes: &[u8]) -> io::Result<()> {
         let mut done = 0;
         for (place, len) in self.runs(at, bytes.len()) {
-            let bytes = &bytes[done..done + len];
-            match &mut self.store {
-                Store::File(file) => write_all_at(file, bytes, place as u64)?,
-                Store::Memory(held) if place == held.len() => held.extend_from_slice(bytes),
-                Store::Memory(held) => {
-                    if held.len() < place + len {
-                        held.resize(place + len, 0);
-                    }
-                    held[place..place + len].copy_from_slice(bytes);
-                }
-            }
+            self.store.write(place, &bytes[done..done + len])?;
             done += len;
         }
         Ok(())
@@ -394,10 +432,7 @@ impl<B: Body> Stream<B> {
     /// counts the head too.
     pub fn seeded(head: &[u8], source: impl Source, total: Option<u64>, body: B) -> Self {
         let (ceiling, ring) = (body.ceiling(), body.window());
-        let mut spool = match body.confidential() {
-            true => Spool::held(total, ceiling, ring),
-            false => Spool::new(total, ceiling, ring),
-        };
+        let mut spool = Spool::new(total, ceiling, ring, body.confidential());
         let failed = match head.is_empty() {
             true => None,
             false => spool
@@ -962,5 +997,131 @@ mod tests {
         assert_eq!(out, vec![0, 1, 2, 7, 8, 9]);
         // And it reports its own length, not the file's.
         assert_eq!(reader.seek(SeekFrom::End(0)).unwrap(), 6);
+    }
+
+    /// A spool sealed on disk, as a confidential body gets one.
+    fn sealed(file: File, ring: Option<usize>) -> Spool {
+        Spool {
+            len: 0,
+            announced: None,
+            ring,
+            store: Store::Sealed(Box::new(Sealed::new(file).unwrap())),
+        }
+    }
+
+    /// Numbers that look random and come out the same on every run.
+    struct Dice(u64);
+
+    impl Dice {
+        fn roll(&mut self, below: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 % below as u64) as usize
+        }
+
+        fn bytes(&mut self, len: usize) -> Vec<u8> {
+            (0..len).map(|_| self.roll(256) as u8).collect()
+        }
+    }
+
+    /// Gives a sealed spool and one in memory the same appends and rewrites, of every length and
+    /// at every alignment, and asks both the same reads, which must answer alike.
+    fn sealed_answers_as_memory_does(ring: Option<usize>) {
+        let mut dice = Dice(0x5eed_cafe_f00d_1234);
+        let mut sealed = sealed(tempfile::tempfile().unwrap(), ring);
+        let mut held = Spool::held(None, CEILING, ring);
+        for _ in 0..600 {
+            let kept = held.len() - held.start();
+            match dice.roll(3) {
+                0 => {
+                    let len = [0, 1, 15, 17, 4095, 70_000][dice.roll(6)] + dice.roll(40);
+                    let bytes = dice.bytes(len);
+                    sealed.append(&bytes).unwrap();
+                    held.append(&bytes).unwrap();
+                }
+                1 if kept > 0 => {
+                    let at = held.start() + dice.roll(kept);
+                    let len = 1 + dice.roll(held.len() - at);
+                    let bytes = dice.bytes(len);
+                    sealed.write_at(at, &bytes).unwrap();
+                    held.write_at(at, &bytes).unwrap();
+                }
+                _ if kept > 0 => {
+                    let at = held.start() + dice.roll(kept);
+                    let range = at..at + dice.roll(held.len() - at + 1);
+                    assert_eq!(
+                        sealed.view(range.clone()).unwrap(),
+                        held.view(range.clone()).unwrap(),
+                        "{range:?}"
+                    );
+                }
+                _ => {}
+            }
+            assert_eq!((sealed.len(), sealed.start()), (held.len(), held.start()));
+        }
+        let kept = held.start()..held.len();
+        assert!(kept.len() > 4096, "the test reached something");
+        assert_eq!(
+            sealed.bytes(kept.clone()).unwrap(),
+            held.bytes(kept).unwrap()
+        );
+    }
+
+    #[test]
+    fn a_sealed_spool_answers_as_one_in_memory_does() {
+        sealed_answers_as_memory_does(None);
+    }
+
+    /// A ring writes over its oldest bytes on every lap, which is a rewrite like any other.
+    #[test]
+    fn a_sealed_ring_answers_as_one_in_memory_does() {
+        sealed_answers_as_memory_does(Some(10_000));
+    }
+
+    /// What a confidential body spools reaches the disk only as ciphertext.
+    #[test]
+    fn a_confidential_spool_keeps_only_ciphertext_on_disk() {
+        let clear: Vec<u8> = (0..1 << 20).map(|at: usize| (at % 251) as u8).collect();
+        let mut spool = Spool::new(Some(clear.len() as u64), CEILING, None, true);
+        for chunk in clear.chunks(16_384) {
+            spool.append(chunk).unwrap();
+        }
+        spool.write_at(1000, &clear[..5000]).unwrap();
+        let Store::Sealed(sealed) = &spool.store else {
+            panic!("a confidential spool is sealed on disk");
+        };
+        let mut disk = vec![0; clear.len()];
+        read_exact_at(&sealed.file, &mut disk, 0).unwrap();
+
+        let agreeing = disk.iter().zip(&clear).filter(|(a, b)| a == b).count();
+        assert!(
+            agreeing < clear.len() / 64,
+            "{agreeing} bytes are cleartext"
+        );
+        assert!(!disk.windows(32).any(|window| window == &clear[..32]));
+        let mut expected = clear.clone();
+        expected[1000..6000].copy_from_slice(&clear[..5000]);
+        assert_eq!(spool.bytes(0..clear.len()).unwrap(), expected);
+        assert!(matches!(
+            Spool::new(None, CEILING, None, false).store,
+            Store::File(_)
+        ));
+    }
+
+    /// A sealed spool the disk stops taking moves into memory with everything it held.
+    #[test]
+    fn a_sealed_spool_the_disk_fails_moves_into_memory() {
+        let named = tempfile::NamedTempFile::new().unwrap();
+        let mut spool = sealed(named.reopen().unwrap(), None);
+        spool.append(&[1, 2, 3, 4]).unwrap();
+        spool.write_at(1, &[9, 9]).unwrap();
+        if let Store::Sealed(sealed) = &mut spool.store {
+            // The same file, but one that can no longer be written, as a full disk leaves it.
+            sealed.file = File::open(named.path()).unwrap();
+        }
+        spool.append(&[5, 6]).unwrap();
+        assert!(matches!(spool.store, Store::Memory(_)));
+        assert_eq!(spool.bytes(0..6).unwrap(), [1, 9, 9, 4, 5, 6]);
     }
 }
