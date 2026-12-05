@@ -25,8 +25,8 @@ use std::time::{Duration, SystemTime};
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use music::features::{
-    CollectionRadio, Downloads, Keeps, PlaylistArrival, PlaylistCovers, PlaylistVisibility,
-    Qualities, Radio, SkipSegments, SongArrival,
+    CollectionRadio, Downloads, Keeps, PlaylistArrival, PlaylistCovers, PlaylistOrder,
+    PlaylistVisibility, Qualities, Radio, SkipSegments, SongArrival,
 };
 use music::{
     AccountChoices, AccountKind, Arrival, Features, InputSource, MusicProvider, PlaybackFactory,
@@ -195,6 +195,7 @@ impl YouTubeProvider {
             // otherwise.
             features: features(&client)
                 .with::<dyn PlaylistCovers>(client.clone())
+                .with::<dyn PlaylistOrder>(client.clone())
                 .fact(PlaylistArrival(Arrival::OldestFirst)),
             api: client,
         }
