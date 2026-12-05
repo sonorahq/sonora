@@ -18,6 +18,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - See Spotify, Apple Music and Deezer release countdowns on artist and album pages. When the countdown ends, the album's songs become playable right where they are.
 - A local artist's page lists the albums they appear on under "Appears on", such as a feature on someone else's album or a song on a compilation.
 - Songs Sonora plays from Spotify count on your Spotify account, and the albums and playlists they came from show up in its recently played, as they do from Spotify's own apps.
+- Drag an upcoming song out of Sonora's queue panel to remove it, with Undo available.
 
 ### Changed
 

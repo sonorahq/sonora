@@ -1,3 +1,6 @@
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui::prelude::*;
 use gpui::{Context, Pixels, Point, Render, SharedString, Window};
 use serde::{Deserialize, Serialize};
@@ -134,6 +137,7 @@ pub struct DraggedPin {
     pub pin: Pin,
     from: Option<Spot>,
     position: Point<Pixels>,
+    discard: Rc<Cell<bool>>,
 }
 
 impl DraggedPin {
@@ -142,11 +146,17 @@ impl DraggedPin {
             pin,
             from,
             position: Point::default(),
+            discard: Rc::default(),
         }
     }
 
     pub fn spot(&self, list: &str) -> Option<Spot> {
         self.from.filter(|spot| spot.list == list)
+    }
+
+    /// Marks on the shared ghost whether dropping here would discard the row.
+    pub fn mark_discard(&self, discard: bool) {
+        self.discard.set(discard);
     }
 
     fn at(mut self, position: Point<Pixels>) -> Self {
@@ -157,15 +167,17 @@ impl DraggedPin {
 
 impl Render for DraggedPin {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        // Only a row that names where it came from can be moved, so only it shows the choice.
-        let badge = self
-            .pin
-            .origin
-            .as_ref()
-            .map(|_| match window.modifiers().shift {
-                true => "icons/arrow-right-left.svg",
-                false => "icons/copy.svg",
-            });
+        let badge = match self.discard.get() {
+            true => Some("icons/trash-2.svg"),
+            false => self
+                .pin
+                .origin
+                .as_ref()
+                .map(|_| match window.modifiers().shift {
+                    true => "icons/arrow-right-left.svg",
+                    false => "icons/copy.svg",
+                }),
+        };
 
         Ghost::new(self.position, self.pin.label())
             .art(self.pin.cover.clone())

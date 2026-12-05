@@ -358,6 +358,8 @@ pub(crate) struct Aside {
     context_menu: Option<ContextMenuState>,
     track_menu: ItemMenu,
     drop_gap: Option<usize>,
+    /// The row and panel bounds from the current queue drag.
+    dragged_queue: Option<(Spot, Bounds<Pixels>)>,
     scroll: UniformListScrollHandle,
     scrollbar: Entity<Scrollbar>,
     past_len: usize,
@@ -510,6 +512,7 @@ impl Aside {
             context_menu: None,
             track_menu: ItemMenu::new(playlist_scrollbar, cx),
             drop_gap: None,
+            dragged_queue: None,
             scroll,
             scrollbar,
             past_len: 0,
@@ -938,6 +941,29 @@ impl Aside {
             Dragged::Paths(paths) => self.enqueue_paths(paths, gap, cx),
         }
         cx.notify();
+    }
+
+    /// Removes the dragged row only if it was released past the panel and still names the same
+    /// occurrence in Sonora's queue.
+    fn remove_dragged(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) {
+        let Some((spot, bounds)) = self.dragged_queue.take() else {
+            return;
+        };
+        if !cx.has_active_drag() || bounds.contains(&event.position) {
+            return;
+        }
+        let queue = self.queue.read(cx);
+        if queue.revision() != spot.revision {
+            return;
+        }
+        let Some(uid) = queue
+            .uid(QueuePosition::Upcoming(spot.index))
+            .map(str::to_owned)
+        else {
+            return;
+        };
+        self.playback
+            .update(cx, |playback, cx| playback.remove_queued(&uid, cx));
     }
 
     fn dismiss_menu(&mut self, cx: &mut Context<Self>) {
@@ -2561,6 +2587,7 @@ impl Render for Aside {
         let empty = sections.is_empty();
         if !cx.has_active_drag() {
             self.drop_gap = None;
+            self.dragged_queue = None;
         }
 
         if self.past_len != sections.past {
@@ -2594,11 +2621,29 @@ impl Render for Aside {
             .size_full()
             .min_h_0()
             .min_w_0()
-            .on_drag_move(cx.listener(|this, _: &DragMoveEvent<DraggedPin>, _, cx| {
-                if this.drop_gap.take().is_some() {
-                    cx.notify();
-                }
-            }))
+            .on_drag_move(
+                cx.listener(move |this, event: &DragMoveEvent<DraggedPin>, _, cx| {
+                    if this.drop_gap.take().is_some() {
+                        cx.notify();
+                    }
+                    let dragged = event.drag(cx);
+                    let spot = dragged.spot(QUEUE).filter(|spot| {
+                        !remote
+                            && this.tab == SideTab::Queue
+                            && this.queue.read(cx).revision() == spot.revision
+                    });
+                    this.dragged_queue = spot.map(|spot| (spot, event.bounds));
+                    dragged.mark_discard(
+                        spot.is_some() && !event.bounds.contains(&event.event.position),
+                    );
+                }),
+            )
+            .when(self.tab == SideTab::Queue && !remote, |this| {
+                this.on_mouse_up_out(
+                    gpui::MouseButton::Left,
+                    cx.listener(|this, event, _, cx| this.remove_dragged(event, cx)),
+                )
+            })
             .on_drag_move(
                 cx.listener(|this, _: &DragMoveEvent<ExternalPaths>, _, cx| {
                     if this.drop_gap.take().is_some() {
