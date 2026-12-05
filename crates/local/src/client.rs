@@ -528,11 +528,28 @@ impl MusicApi for LocalClient {
         self.store.add(playlist_id, &self.current_id(track_id))
     }
 
+    async fn add_tracks_to_playlist(&self, playlist_id: &str, track_ids: &[String]) -> Result<()> {
+        let ids: Vec<String> = track_ids.iter().map(|id| self.current_id(id)).collect();
+        self.store.extend(playlist_id, &ids)
+    }
+
     async fn remove_track_from_playlist(&self, playlist_id: &str, track_id: &str) -> Result<()> {
         self.store.remove(
             playlist_id,
             &self.aliases(&self.current_id(track_id), false),
         )
+    }
+
+    async fn remove_tracks_from_playlist(
+        &self,
+        playlist_id: &str,
+        track_ids: &[String],
+    ) -> Result<()> {
+        let ids: Vec<String> = track_ids
+            .iter()
+            .flat_map(|id| self.aliases(&self.current_id(id), false))
+            .collect();
+        self.store.remove(playlist_id, &ids)
     }
 
     async fn saved_albums(&self) -> Result<Vec<Album>> {

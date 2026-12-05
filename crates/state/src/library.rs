@@ -1326,9 +1326,9 @@ pub enum LibraryEvent {
     TrackAdded {
         playlist: ItemId,
     },
-    TrackDropped {
+    TracksDropped {
         playlist: ItemId,
-        track: TrackId,
+        tracks: Vec<TrackId>,
     },
     TracksHidden(Vec<TrackId>),
     /// The provider agreed to favorite a track the listener liked in Sonora.
@@ -3322,12 +3322,10 @@ impl Library {
         } else {
             self.read_playlists(Shelf::of(playlist_id), cx);
         }
-        for track in track_ids {
-            cx.emit(LibraryEvent::TrackDropped {
-                playlist: playlist_id.to_owned(),
-                track,
-            });
-        }
+        cx.emit(LibraryEvent::TracksDropped {
+            playlist: playlist_id.to_owned(),
+            tracks: track_ids,
+        });
     }
 
     pub fn remove_from_playlist(
@@ -3375,12 +3373,9 @@ impl Library {
                 invalidated: vec![playlist_id.clone()],
             },
             move |client| async move {
-                for track_id in &track_ids {
-                    client
-                        .remove_track_from_playlist(playlist_id.as_str(), &track_id.to_string())
-                        .await?;
-                }
-                Ok(())
+                client
+                    .remove_tracks_from_playlist(playlist_id.as_str(), &texts(&track_ids))
+                    .await
             },
             move |this, (), cx| {
                 this.raise_rows(&emptied, name, rows, cx);
