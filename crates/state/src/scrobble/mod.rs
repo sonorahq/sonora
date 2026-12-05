@@ -700,10 +700,11 @@ impl Scrobbling {
             self.report(Report::Progress, cx);
         }
         let played = self.time_listened();
+        let threshold = self.settings.read(cx).scrobble_threshold();
         let Some(play) = self.play.as_ref() else {
             return;
         };
-        if !playing || !play.earned(played) {
+        if !playing || !play.earned(played, threshold) {
             return;
         }
 
@@ -721,7 +722,7 @@ impl Scrobbling {
 
         let muted = self.muted(cx);
         for row in &mut self.rows {
-            if muted || row.sent || !row.live() || !row.service.earned(play, played) {
+            if muted || row.sent || !row.live() || !row.service.earned(play, played, threshold) {
                 continue;
             }
             row.sent = true;

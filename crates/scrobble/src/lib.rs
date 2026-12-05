@@ -1,6 +1,7 @@
 //! Scrobbling to Last.fm, Libre.fm, ListenBrainz, Maloja and teal.fm: linking an account and
 //! sending what played, under the rules every one of them shares.
 
+use std::ops::RangeInclusive;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -16,11 +17,17 @@ mod maloja;
 mod musicbrainz;
 mod tealfm;
 
-/// A track shorter than this never counts, and a play this long always does. Last.fm wrote both
-/// rules and ListenBrainz, Maloja and teal.fm repeat them, so they belong to the play rather than
-/// to any one service.
+/// A track shorter than this never counts, and with [`Threshold::full_play`] on a play this long
+/// always does. Last.fm wrote both rules and ListenBrainz, Maloja and teal.fm repeat them, so they
+/// belong to the play rather than to any one service.
 const MIN_LENGTH: Duration = Duration::from_secs(30);
 const FULL_PLAY: Duration = Duration::from_secs(240);
+/// How far short of the end a play may stop and still count as played to the end, since the last
+/// position report lands a moment before the track does.
+const END_SLACK: Duration = Duration::from_secs(3);
+/// The shares of a track a listener may ask to hear before a play counts. Nothing below Last.fm's
+/// half, so a setting can only make the rule stricter.
+pub const PERCENT_RANGE: RangeInclusive<u8> = 50..=100;
 /// How long one request to a scrobbling service may take.
 const REQUEST_WAIT: Duration = Duration::from_secs(30);
 
@@ -97,12 +104,34 @@ pub struct Play {
     pub isrc: Option<String>,
 }
 
+/// How much of a track has to play before the play counts. The default is Last.fm's rule, half
+/// the track or four minutes, whichever comes first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Threshold {
+    /// The percent of the track's length that has to play, within [`PERCENT_RANGE`].
+    pub percent: u8,
+    /// Whether four minutes of listening count however long the track is.
+    pub full_play: bool,
+}
+
+impl Default for Threshold {
+    fn default() -> Self {
+        Self {
+            percent: 50,
+            full_play: true,
+        }
+    }
+}
+
 impl Play {
     /// Whether `played`, the time actually listened with seeks left out, has earned the listen a
-    /// submission. A track under thirty seconds never earns one, however long it ran.
-    pub fn earned(&self, played: Duration) -> bool {
-        self.duration >= MIN_LENGTH
-            && (played >= FULL_PLAY || played.as_secs_f64() * 2. >= self.duration.as_secs_f64())
+    /// submission under `threshold`. A track under thirty seconds never earns one, however long
+    /// it ran, and a share close to the whole track is met [`END_SLACK`] before the end.
+    pub fn earned(&self, played: Duration, threshold: Threshold) -> bool {
+        let share = (self.duration.as_nanos() * u128::from(threshold.percent)).div_ceil(100);
+        let share = share.min(self.duration.saturating_sub(END_SLACK).as_nanos());
+        let share = played.as_nanos() >= share;
+        self.duration >= MIN_LENGTH && (share || threshold.full_play && played >= FULL_PLAY)
     }
 
     /// The start of the play in seconds since the epoch, which is how every service spells it.
@@ -218,8 +247,8 @@ pub trait Service: Send + Sync {
 
     /// Whether `played` has earned the listen a submission to this service. Most services follow
     /// [`Play::earned`], and one with a stricter rule of its own narrows it.
-    fn earned(&self, play: &Play, played: Duration) -> bool {
-        play.earned(played)
+    fn earned(&self, play: &Play, played: Duration, threshold: Threshold) -> bool {
+        play.earned(played, threshold)
     }
 
     /// Tells the service what is playing right now and where playback stands in it. It runs on
