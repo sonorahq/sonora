@@ -74,8 +74,8 @@ login-offline-use = 오프라인으로 계속하기
 # artist page
 artist-eyebrow = 아티스트
 artist-monthly-listeners = { $count ->
-    [one] 월별 리스너 { $value }명
-   *[other] 월별 리스너 { $value }명
+    [one] 월간 리스너 { $value }명
+   *[other] 월간 리스너 { $value }명
 }
 artist-followers = { $count ->
     [one] 팔로워 { $value }명
