@@ -5,7 +5,7 @@ use std::{
     net::{IpAddr, SocketAddr},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
-        Arc, RwLock,
+        Arc, Mutex as StdMutex, RwLock,
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -79,6 +79,8 @@ pub struct SongApi {
     revision: u64,
     /// Invalidates status reports from workers superseded by a restart or stop.
     generation: Arc<AtomicU64>,
+    /// Serializes generation checks with status changes from start and stop.
+    status_lock: Arc<StdMutex<()>>,
     /// Lets artwork sharing change without restarting the listener.
     share_artwork: Arc<AtomicBool>,
     status: SongApiStatus,
@@ -134,6 +136,7 @@ impl SongApi {
             outgoing,
             revision: 0,
             generation: Arc::new(AtomicU64::new(0)),
+            status_lock: Arc::new(StdMutex::new(())),
             share_artwork,
             status: SongApiStatus::Stopped,
             status_tx,
@@ -216,11 +219,21 @@ impl SongApi {
             previous.abort();
         }
 
-        let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        let generation = {
+            let _guard = self
+                .status_lock
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            self.generation.fetch_add(1, Ordering::SeqCst) + 1
+        };
         let report = {
             let status = self.status_tx.clone();
             let current = self.generation.clone();
+            let status_lock = self.status_lock.clone();
             move |value: SongApiStatus| {
+                let _guard = status_lock
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 if current.load(Ordering::SeqCst) == generation {
                     status.send_replace(value);
                 }
@@ -312,6 +325,10 @@ impl SongApi {
 
     /// Stops the listener. The aborted handle stays here so a later start can await its exit.
     fn stop(&mut self) {
+        let _guard = self
+            .status_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         self.generation.fetch_add(1, Ordering::SeqCst);
         if let Some(server) = &self.server {
             server.abort();
