@@ -1013,6 +1013,7 @@ impl Aside {
             (None, _) => index.to_string(),
         };
         let added = track
+            .meta
             .added_by
             .as_deref()
             .filter(|added| queued && !added.name.is_empty() && added.name != added.id);
@@ -1034,7 +1035,7 @@ impl Aside {
             SharedString::from(track.name.clone()),
         )
         .aria_description(about)
-        .cover(track.cover.clone())
+        .cover(track.cover.as_deref().map(str::to_owned))
         // A row with nothing under its title, as a radio station's is, keeps it centred
         .when(!track.artists.is_empty() || added.is_some(), |card| {
             card.bare_meta(
@@ -1046,7 +1047,7 @@ impl Aside {
                     .child(
                         crate::shared::cells::artist_links(
                             SharedString::from(format!("queue-track-artist-{key}")),
-                            track.artist_refs.clone(),
+                            &track.artist_refs,
                             track.artists.clone(),
                             theme.muted_foreground,
                         )

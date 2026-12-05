@@ -799,7 +799,7 @@ fn played(track: &Track, at: SystemTime) -> Option<Play> {
         .artist_refs
         .first()
         .map(|artist| artist.name.clone())
-        .unwrap_or_else(|| track.artists.clone());
+        .unwrap_or_else(|| track.artists.to_string());
     if artist.is_empty() || track.name.is_empty() {
         return None;
     }
@@ -807,10 +807,10 @@ fn played(track: &Track, at: SystemTime) -> Option<Play> {
     Some(Play {
         artist,
         title: track.name.clone(),
-        album: Some(track.album.clone()).filter(|album| !album.is_empty()),
+        album: (!track.album.is_empty()).then(|| track.album.to_string()),
         duration: track.duration,
         at,
-        isrc: track.isrc.clone().filter(|isrc| !isrc.is_empty()),
+        isrc: track.meta.isrc.clone().filter(|isrc| !isrc.is_empty()),
     })
 }
 

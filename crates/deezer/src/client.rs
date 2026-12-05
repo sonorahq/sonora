@@ -934,7 +934,9 @@ impl DeezerClient {
             .with_context(|| format!("cannot read the smart tracklist {smart_id}"))?;
         playlist.track_count = tracks.len() as u32;
         if playlist.cover.is_none() {
-            playlist.cover = tracks.iter().find_map(|track| track.cover.clone());
+            playlist.cover = tracks
+                .iter()
+                .find_map(|track| track.cover.as_deref().map(str::to_owned));
         }
         Ok(PlaylistDetail {
             playlist,
@@ -978,7 +980,9 @@ impl DeezerClient {
         };
         playlist.track_count = tracks.len() as u32;
         if playlist.cover.is_none() {
-            playlist.cover = tracks.iter().find_map(|track| track.cover.clone());
+            playlist.cover = tracks
+                .iter()
+                .find_map(|track| track.cover.as_deref().map(str::to_owned));
         }
         Ok(PlaylistDetail {
             playlist,
@@ -1671,7 +1675,9 @@ impl MusicApi for DeezerClient {
             playlist.track_count = tracks.len() as u32;
         }
         if playlist.cover.is_none() {
-            playlist.cover = tracks.iter().find_map(|track| track.cover.clone());
+            playlist.cover = tracks
+                .iter()
+                .find_map(|track| track.cover.as_deref().map(str::to_owned));
         }
         Ok(PlaylistDetail {
             playlist,

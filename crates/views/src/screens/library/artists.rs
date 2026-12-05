@@ -148,7 +148,7 @@ impl ArtistSource {
             let kept = tracks
                 .iter()
                 .filter(|track| track.provider_id().is_some_and(|id| downloads.has(id)))
-                .flat_map(|track| &track.artist_refs)
+                .flat_map(|track| track.artist_refs.iter())
                 .filter_map(|artist| artist.id.as_deref());
             let artists = downloads
                 .credited()

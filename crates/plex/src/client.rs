@@ -11,7 +11,7 @@ use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, ArtistRef, Genre,
     GenreDetail, GenreItem, GenreSection, HomeFeed, MediaKind, MusicApi, Page, Pages, Playlist,
     PlaylistDetail, RadioSeed, ReleaseType, Report, SUGGESTIONS, SavedArtist, SignInFailure,
-    SignInProblem, Track, TrackId, UserProfile, distinct_covers, escape,
+    SignInProblem, Track, TrackId, TrackMeta, UserProfile, distinct_covers, escape,
 };
 use reqwest::Method;
 use reqwest::header::{ACCEPT, HeaderMap, HeaderValue};
@@ -390,23 +390,26 @@ impl PlexClient {
             id: Some(TrackId::Provider(item.rating_key)),
             name: item.title,
             playable: true,
-            artists,
-            album_artist,
-            artist_refs,
-            album: item.parent_title.unwrap_or_default(),
-            album_id: item.parent_rating_key.filter(|id| !id.is_empty()),
-            cover,
+            artists: artists.into(),
+            album_artist: album_artist.into(),
+            artist_refs: artist_refs.into(),
+            album: item.parent_title.unwrap_or_default().into(),
+            album_id: item
+                .parent_rating_key
+                .filter(|id| !id.is_empty())
+                .map(Into::into),
+            cover: cover.map(Into::into),
             duration: Duration::from_millis(item.duration.unwrap_or(0)),
             added_at: item.added_at,
-            added_by: None,
-            playcount: item.view_count,
             popularity: 0,
             explicit: false,
             track_number: item.index.unwrap_or(0),
             disc_number: item.parent_index.unwrap_or(1).max(1),
-            tags: Vec::new(),
-            languages: Vec::new(),
-            credits: Vec::new(),
+            meta: TrackMeta {
+                playcount: item.view_count,
+                ..TrackMeta::default()
+            }
+            .into(),
             ..Default::default()
         }
     }
@@ -1216,7 +1219,9 @@ impl MusicApi for PlexClient {
             playlist.track_count = tracks.len() as u32;
         }
         if playlist.cover.is_none() {
-            playlist.cover = tracks.iter().find_map(|track| track.cover.clone());
+            playlist.cover = tracks
+                .iter()
+                .find_map(|track| track.cover.as_deref().map(str::to_owned));
         }
         Ok(PlaylistDetail {
             playlist,

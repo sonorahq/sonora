@@ -2587,7 +2587,7 @@ fn recent_mix(containers: Vec<GenreItem>, songs: Vec<Track>) -> Vec<GenreItem> {
         .iter()
         .filter_map(|item| match item {
             GenreItem::Album(album) => Some(album.id.clone()),
-            GenreItem::Track(track) => track.album_id.clone(),
+            GenreItem::Track(track) => track.album_id.as_deref().map(str::to_owned),
             _ => None,
         })
         .collect();
@@ -2597,7 +2597,7 @@ fn recent_mix(containers: Vec<GenreItem>, songs: Vec<Track>) -> Vec<GenreItem> {
             .into_iter()
             .filter(|song| {
                 song.album_id
-                    .as_ref()
+                    .as_deref()
                     .is_none_or(|album| !covered.contains(album))
             })
             .filter(|song| song.id.clone().is_some_and(|id| seen.insert(id)))

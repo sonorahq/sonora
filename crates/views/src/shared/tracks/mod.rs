@@ -540,12 +540,7 @@ impl TrackSource {
     }
 
     fn artist_cell(&self, cell: &Cell<TrackField>, track: &Track, color: Hsla) -> AnyElement {
-        cells::artists(
-            cell,
-            track.artist_refs.clone(),
-            track.artists.clone(),
-            color,
-        )
+        cells::artists(cell, &track.artist_refs, track.artists.clone(), color)
     }
 
     /// The album's name, which opens the album and, right-clicked, the album's own menu. In a row
@@ -585,10 +580,10 @@ impl TrackSource {
             .album(&id)
             .cloned()
             .unwrap_or_else(|| Album {
-                id: id.clone(),
-                name: track.album.clone(),
-                artists: track.album_artist.clone(),
-                cover: track.cover.clone(),
+                id: id.to_string(),
+                name: track.album.to_string(),
+                artists: track.album_artist.to_string(),
+                cover: track.cover.as_deref().map(str::to_owned),
                 ..Album::default()
             });
 
@@ -682,7 +677,7 @@ impl TrackSource {
             track.explicit.then(|| t!("song-explicit")),
             self.names_artists(cell, track, cx).then(|| {
                 cells::artists_under(
-                    track.artist_refs.clone(),
+                    &track.artist_refs,
                     track.artists.clone(),
                     detail,
                     cx.theme(),
@@ -876,8 +871,8 @@ impl TableSource for TrackSource {
                 .iter()
                 .any(|track| self.provider.added_at(track, cx).is_some()),
             TrackField::PlayedAt => tracks.iter().any(|track| track.added_at.is_some()),
-            TrackField::AddedBy => tracks.iter().any(|track| track.added_by.is_some()),
-            TrackField::Plays => tracks.iter().any(|track| track.playcount.is_some()),
+            TrackField::AddedBy => tracks.iter().any(|track| track.meta.added_by.is_some()),
+            TrackField::Plays => tracks.iter().any(|track| track.meta.playcount.is_some()),
             _ => return true,
         };
         Filled::note(&mut self.filled.borrow_mut(), stamp, field, any);
@@ -1029,7 +1024,7 @@ impl TableSource for TrackSource {
             false => t!(
                 "track-row-name",
                 title = track.name.as_str(),
-                artists = track.artists.as_str()
+                artists = &*track.artists
             ),
         };
         Some(match track.playable {
@@ -1066,21 +1061,21 @@ impl TableSource for TrackSource {
         };
 
         match cell.field {
-            TrackField::Cover => cells::artwork(&cell, track.cover.clone()),
+            TrackField::Cover => cells::artwork(&cell, track.cover.as_deref().map(str::to_owned)),
             TrackField::Title => self.title_cell(&cell, track, title, detail, cx),
             TrackField::Artists => self.artist_cell(&cell, track, detail),
             TrackField::Album => self.album_cell(&cell, track, detail, cx),
             TrackField::Genre => cells::dim(&cell, track.genres.join(", "), detail),
             TrackField::AddedAt => cells::credited(
                 &cell,
-                track.added_by.as_deref(),
+                track.meta.added_by.as_deref(),
                 cells::stamp(self.provider.added_at(track, cx)),
                 detail,
             ),
             TrackField::LikedAt => {
                 cells::dim(&cell, cells::stamp(self.liked_at(track, cx)), detail)
             }
-            TrackField::AddedBy => match track.added_by.as_deref() {
+            TrackField::AddedBy => match track.meta.added_by.as_deref() {
                 Some(added) => cells::added_by(&cell, added, detail),
                 None => cells::blank(&cell),
             },
@@ -1089,7 +1084,7 @@ impl TableSource for TrackSource {
             }
             TrackField::Plays => cells::dim(
                 &cell,
-                track.playcount.map(cells::count).unwrap_or_default(),
+                track.meta.playcount.map(cells::count).unwrap_or_default(),
                 detail,
             ),
             TrackField::Duration => cells::length(&cell, track.duration, detail),

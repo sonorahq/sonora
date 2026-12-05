@@ -1010,7 +1010,9 @@ impl Playback {
             return None;
         }
         self.shown_track(cx)?
+            .meta
             .added_by
+            .clone()
             .filter(|added| !added.name.is_empty() && added.name != added.id)
     }
 
@@ -1657,8 +1659,8 @@ impl Playback {
                 .and_then(|devices| devices.read(cx).you()),
         };
         let tracks = tracks.into_iter().map(|mut track| {
-            if track.added_by.is_none() {
-                track.added_by = you.clone();
+            if track.meta.added_by.is_none() {
+                track.meta.edit(|meta| meta.added_by.clone_from(&you));
             }
             track
         });
@@ -3316,7 +3318,7 @@ impl Playback {
                 if this.listen_mode().live()
                     && let Some(track) = this.track.as_mut()
                 {
-                    track.cover = Some(cover);
+                    track.cover = Some(cover.into());
                     cx.notify();
                 }
             })
@@ -3917,11 +3919,15 @@ impl Playback {
         let Some(track) = self.track.as_ref().filter(|track| track.id == fresh.id) else {
             return;
         };
-        let fresh = Track {
+        let mut fresh = Track {
             duration: track.duration,
-            added_by: fresh.added_by.clone().or_else(|| track.added_by.clone()),
             ..fresh.clone()
         };
+        if fresh.meta.added_by.is_none() {
+            fresh
+                .meta
+                .edit(|meta| meta.added_by.clone_from(&track.meta.added_by));
+        }
         if track == &fresh {
             return;
         }

@@ -168,8 +168,8 @@ impl Sample {
             artist: track.artists.clone().into(),
             album_artist: track.album_artist.clone().into(),
             album: track.album.clone().into(),
-            album_id: track.album_id.clone(),
-            cover: track.cover.clone(),
+            album_id: track.album_id.as_deref().map(str::to_owned),
+            cover: track.cover.as_deref().map(str::to_owned),
             duration: track.duration,
         }
     }

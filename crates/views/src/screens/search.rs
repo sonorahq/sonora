@@ -984,11 +984,11 @@ impl SearchView {
         let theme = *cx.theme();
         let hit = self.search.read(cx).best()?;
         let (kind, title, artists) = match hit {
-            Hit::Song(track) => (Kind::Song, track.name.clone(), track.artist_refs.clone()),
-            Hit::Artist(artist) => (Kind::Artist, artist.name.clone(), Vec::new()),
-            Hit::Album(album) => (Kind::Album, album.name.clone(), album.artist_refs.clone()),
-            Hit::Playlist(list) => (Kind::Playlist, list.name.clone(), Vec::new()),
-            Hit::Station(station) => (Kind::Station, station.name.clone(), Vec::new()),
+            Hit::Song(track) => (Kind::Song, track.name.clone(), &*track.artist_refs),
+            Hit::Artist(artist) => (Kind::Artist, artist.name.clone(), &[][..]),
+            Hit::Album(album) => (Kind::Album, album.name.clone(), &album.artist_refs[..]),
+            Hit::Playlist(list) => (Kind::Playlist, list.name.clone(), &[][..]),
+            Hit::Station(station) => (Kind::Station, station.name.clone(), &[][..]),
         };
 
         let me = cx.entity().downgrade();
@@ -1493,7 +1493,7 @@ fn artist_of(hit: &ArtistHit, cx: &App) -> SavedArtist {
 
 fn cover(hit: &Hit) -> Option<String> {
     match hit {
-        Hit::Song(track) => track.cover.clone(),
+        Hit::Song(track) => track.cover.as_deref().map(str::to_owned),
         Hit::Artist(artist) => artist.cover.clone(),
         Hit::Album(album) => album.cover.clone(),
         Hit::Playlist(list) => list.cover.clone(),
@@ -1531,7 +1531,7 @@ pub(crate) fn hit_card(hit: &Hit, place: usize, compact: bool, current: bool, cx
     let meta = subtitle(hit, place, compact, theme);
     let card = match hit {
         Hit::Song(track) => Card::new(("song", place), track.name.clone())
-            .cover(track.cover.clone())
+            .cover(track.cover.as_deref().map(str::to_owned))
             .fallback("icons/music.svg")
             .when(current, |card| card.tint(theme.primary))
             .when(track.explicit, |card| card.explicit())
@@ -1598,20 +1598,20 @@ fn subtitle(hit: &Hit, place: usize, compact: bool, theme: &Theme) -> AnyElement
         Hit::Song(track) => (
             Kind::Song,
             format!("song-artist-{place}"),
-            track.artist_refs.clone(),
-            track.artists.clone(),
+            &*track.artist_refs,
+            SharedString::from(track.artists.clone()),
         ),
         Hit::Album(album) => (
             Kind::Album,
             format!("album-artist-{place}"),
-            album.artist_refs.clone(),
-            album.artists.clone(),
+            &album.artist_refs[..],
+            album.artists.clone().into(),
         ),
         Hit::Playlist(list) if !list.owner.is_empty() => (
             Kind::Playlist,
             format!("playlist-owner-{place}"),
-            Vec::new(),
-            list.owner.clone(),
+            &[][..],
+            list.owner.clone().into(),
         ),
         Hit::Artist(_) | Hit::Playlist(_) | Hit::Station(_) => {
             return meta(hit, compact).into_any_element();
