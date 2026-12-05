@@ -501,6 +501,7 @@ pub(crate) fn artist_card(
 
     Card::new(id, SharedString::from(artist.name.clone()))
         .cover(artist.cover.clone())
+        .fallback(ui::PinKind::Artist.icon())
         .aria_description(i18n::lookup("artist-eyebrow", None))
         .circle()
         .weight(FontWeight::SEMIBOLD)
