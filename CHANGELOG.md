@@ -25,6 +25,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Lyrics from LRCLIB no longer run seconds behind the song on tracks where its word timing is off.
 - Deezer songs by several artists credit all of them again, not only the first.
 - On Linux, a title or lyric with a character none of your fonts has no longer makes Sonora load every installed font and keep it in memory, which took close to 200 MB on a computer with many fonts.
+- With Row height set to Compact, song lists show artists in their own column again instead of under the title, and their rows are as short as they used to be.
 
 ## [0.52.0] - 2026-12-05
 
