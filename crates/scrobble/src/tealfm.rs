@@ -7,7 +7,7 @@ use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 
 use super::musicbrainz::{self, Identity};
-use super::{Account, Link, Play, Rejected, Secret, Service};
+use super::{Account, Link, Play, Rejected, Secret, Service, Threshold};
 
 /// The record each listen becomes in the user's repository.
 const PLAY: &str = "fm.teal.feed.play";
@@ -137,8 +137,9 @@ impl Service for TealFm {
         Some(APP_PASSWORDS)
     }
 
-    fn earned(&self, play: &Play, played: Duration) -> bool {
-        play.earned(played) && (play.duration >= WHOLE_BELOW || played + END_SLACK >= play.duration)
+    fn earned(&self, play: &Play, played: Duration, threshold: Threshold) -> bool {
+        play.earned(played, threshold)
+            && (play.duration >= WHOLE_BELOW || played + END_SLACK >= play.duration)
     }
 
     async fn connect(&self, secret: Secret) -> Result<Account> {
