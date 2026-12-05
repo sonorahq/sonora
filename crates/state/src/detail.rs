@@ -3,9 +3,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{App, Context, Entity, EventEmitter, Task};
+use music::features::PlaylistOrder;
 use music::{
-    Album, AlbumCatalogue, AlbumDetail, ArtistRef, Capabilities, Contributor, Playlist,
-    PlaylistDetail, PlaylistPreview, ReleaseType, SavedArtist, Track, TrackId,
+    Album, AlbumCatalogue, AlbumDetail, ArtistRef, Contributor, Playlist, PlaylistDetail,
+    PlaylistPreview, ReleaseType, SavedArtist, Track, TrackId,
 };
 use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
@@ -50,9 +51,9 @@ pub enum Reorder {
 }
 
 impl Reorder {
-    /// What a playlist page allows, from the playlist, what its provider can do and whether
-    /// every page of it is loaded, since a move is counted against the whole playlist.
-    pub fn of(playlist: Option<&Playlist>, capabilities: Capabilities, whole: bool) -> Self {
+    /// What a playlist page allows, from the playlist, whether its provider keeps a new order and
+    /// whether every page of it is loaded, since a move is counted against the whole playlist.
+    pub fn of(playlist: Option<&Playlist>, ordered: bool, whole: bool) -> Self {
         let Some(playlist) = playlist else {
             return Self::Off;
         };
@@ -62,7 +63,7 @@ impl Reorder {
         if playlist.read_only {
             return Self::Ruled;
         }
-        match (capabilities.playlist_order, whole) {
+        match (ordered, whole) {
             (false, _) => Self::Unsupported,
             (true, true) => Self::On,
             (true, false) => Self::Off,
@@ -423,10 +424,14 @@ impl Detail {
         if self.kind != Some(Collection::Playlist) {
             return Reorder::Off;
         }
-        let capabilities = self.session.read(cx).capabilities_of(Shelf::of(id));
+        let ordered = self
+            .session
+            .read(cx)
+            .features_of(Shelf::of(id))
+            .has::<dyn PlaylistOrder>();
         let offline = Network::lost(cx) && !music::is_local_id(id);
         let whole = self.playlist_tracks_complete() && !offline;
-        Reorder::of(self.playlist.as_ref(), capabilities, whole)
+        Reorder::of(self.playlist.as_ref(), ordered, whole)
     }
 
     /// Moves the playlist's row `from` to `to`, counted after the move, at once on the page,
@@ -1053,28 +1058,18 @@ mod tests {
         }
     }
 
-    fn ordering(playlist_order: bool) -> Capabilities {
-        Capabilities {
-            playlist_order,
-            ..Capabilities::ALL
-        }
-    }
-
     #[test]
     fn an_owned_playlist_moves_where_the_provider_keeps_order() {
         let owned = playlist(true);
-        assert_eq!(Reorder::of(Some(&owned), ordering(true), true), Reorder::On);
+        assert_eq!(Reorder::of(Some(&owned), true, true), Reorder::On);
     }
 
     #[test]
     fn a_provider_without_playlist_writes_shows_the_read_only_state() {
         let owned = playlist(true);
+        assert_eq!(Reorder::of(Some(&owned), false, true), Reorder::Unsupported);
         assert_eq!(
-            Reorder::of(Some(&owned), ordering(false), true),
-            Reorder::Unsupported
-        );
-        assert_eq!(
-            Reorder::of(Some(&owned), Capabilities::NONE, false),
+            Reorder::of(Some(&owned), false, false),
             Reorder::Unsupported
         );
     }
@@ -1082,22 +1077,13 @@ mod tests {
     #[test]
     fn a_followed_or_half_loaded_playlist_does_not_move() {
         let followed = playlist(false);
-        assert_eq!(
-            Reorder::of(Some(&followed), ordering(true), true),
-            Reorder::Off
-        );
+        assert_eq!(Reorder::of(Some(&followed), true, true), Reorder::Off);
         let owned = playlist(true);
-        assert_eq!(
-            Reorder::of(Some(&owned), ordering(true), false),
-            Reorder::Off
-        );
-        assert_eq!(Reorder::of(None, ordering(true), true), Reorder::Off);
+        assert_eq!(Reorder::of(Some(&owned), true, false), Reorder::Off);
+        assert_eq!(Reorder::of(None, true, true), Reorder::Off);
 
         let mut shared = playlist(false);
         shared.collaborative = true;
-        assert_eq!(
-            Reorder::of(Some(&shared), ordering(true), true),
-            Reorder::On
-        );
+        assert_eq!(Reorder::of(Some(&shared), true, true), Reorder::On);
     }
 }

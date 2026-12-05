@@ -22,9 +22,11 @@ use anyhow::Result;
 use async_trait::async_trait;
 
 use crate::playback::Factory;
-use music::{
-    Capabilities, MusicApi as _, MusicProvider, PlaybackFactory, ProviderSession, RadioSeed, Shape,
+use music::features::{
+    CollectionRadio, DownloadGap, Downloads, Keeps, NewReleases, Pins, Playcounts, PlaylistCovers,
+    PlaylistOrder, PlaylistVisibility, Qualities, Radio,
 };
+use music::{Features, MusicApi as _, MusicProvider, PlaybackFactory, ProviderSession, Shape};
 
 pub use auth::AuthConfig;
 pub use client::SpotifyClient;
@@ -66,25 +68,29 @@ impl SpotifyProvider {
     }
 
     async fn session(&self, session: session::Session) -> Result<ProviderSession> {
-        let client = SpotifyClient::new(session.clone());
+        let client = Arc::new(SpotifyClient::new(session.clone()));
         let profile = client.profile().await?;
         let playback = Arc::new(Factory::new(session));
+        let features = Features::default()
+            .with::<dyn Radio>(client.clone())
+            .with::<dyn CollectionRadio>(client.clone())
+            .with::<dyn NewReleases>(client.clone())
+            .with::<dyn Pins>(client.clone())
+            .with::<dyn PlaylistCovers>(client.clone())
+            .with::<dyn PlaylistOrder>(client.clone())
+            .with::<dyn PlaylistVisibility>(client.clone())
+            .fact(Playcounts)
+            .fact(Keeps)
+            .fact(Downloads)
+            .fact(DownloadGap(playback::DOWNLOAD_GAP))
+            .fact(Qualities(playback::QUALITIES));
         Ok(ProviderSession {
             profile,
-            api: Arc::new(client),
+            api: client,
             playback,
             shape: Shape::Saved,
             authenticated: true,
-            capabilities: Capabilities {
-                new_releases: true,
-                collection_radio: &[RadioSeed::Album, RadioSeed::Playlist, RadioSeed::Artist],
-                pins: true,
-                playlist_covers: true,
-                playlist_order: true,
-                download_gap: playback::DOWNLOAD_GAP,
-                qualities: playback::QUALITIES,
-                ..Capabilities::ALL
-            },
+            features,
         })
     }
 }

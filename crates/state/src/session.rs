@@ -7,9 +7,10 @@ use std::time::Duration;
 use anyhow::Error;
 use gpui::{Context, Entity, EventEmitter, Task};
 use i18n::t;
+use music::features::{Downloads, Qualities};
 use music::link::Linked;
 use music::{
-    Capabilities, Catalog, Libraries, Library, MusicApi, MusicProvider, PlaybackFactory,
+    Catalog, Features, Libraries, Library, MusicApi, MusicProvider, Offer, PlaybackFactory,
     PromptSink, ProviderSession, ScanDepth, ScanReport, Shape, SignIn, SignInFailure,
     SignInProblem, SignInPrompt, Track, TrackId, UserProfile,
 };
@@ -149,7 +150,7 @@ pub struct Session {
     playback: Option<Arc<dyn PlaybackFactory>>,
     shape: Shape,
     authenticated: bool,
-    capabilities: Capabilities,
+    features: Features,
     io: Io,
     task: Option<Task<()>>,
     prompt_task: Option<Task<()>>,
@@ -170,7 +171,7 @@ pub struct Session {
     local_report: ScanReport,
     local_catalog: Option<Arc<CatalogSource>>,
     local_playback: Option<Arc<dyn PlaybackFactory>>,
-    local_capabilities: Capabilities,
+    local_features: Features,
     local_task: Option<Task<()>>,
     /// Protects a newer folder selection from a scan that was already finishing when cancelled.
     local_revision: u64,
@@ -241,7 +242,7 @@ impl Session {
             playback: None,
             shape: Shape::Saved,
             authenticated: false,
-            capabilities: Capabilities::NONE,
+            features: Features::default(),
             io,
             task: None,
             prompt_task: None,
@@ -257,7 +258,7 @@ impl Session {
             local_report: ScanReport::default(),
             local_catalog: None,
             local_playback,
-            local_capabilities: Capabilities::NONE,
+            local_features: Features::default(),
             local_task: None,
             local_revision: 0,
             local_warning: None,
@@ -728,34 +729,36 @@ impl Session {
         self.client.is_some() && !self.authenticated
     }
 
-    /// What the live streaming provider can do beyond listing and playing. Nothing is offered
-    /// while signed out, which is what the empty set means.
-    /// What the signed-in provider can do. The stream levels are the playback factory's when it
-    /// names any, since a provider with a second engine serves other levels through it.
-    pub fn capabilities(&self) -> Capabilities {
-        let qualities = self
-            .playback
-            .as_ref()
-            .and_then(|playback| playback.qualities())
-            .unwrap_or(self.capabilities.qualities);
-        let downloads = self
-            .playback
-            .as_ref()
-            .is_none_or(|playback| playback.downloads());
-        Capabilities {
-            qualities,
-            downloads: self.capabilities.downloads && downloads,
-            ..self.capabilities
+    /// What the provider of `shelf` can do beyond listing and playing. Nothing is offered while
+    /// that shelf has no provider, which is what the empty set means.
+    pub fn features_of(&self, shelf: Shelf) -> &Features {
+        match shelf {
+            Shelf::Streaming => &self.features,
+            Shelf::Local => &self.local_features,
         }
     }
 
-    /// The same, for whichever shelf a thing belongs to. Anything that routes by id asks this
-    /// one, since the two shelves can differ: local files keep favorites but seed no station.
-    pub fn capabilities_of(&self, shelf: Shelf) -> Capabilities {
-        match shelf {
-            Shelf::Streaming => self.capabilities(),
-            Shelf::Local => self.local_capabilities,
-        }
+    /// The stream levels the signed-in provider serves. The playback factory's come first when it
+    /// names any, since a provider with a second engine serves other levels through it.
+    pub fn qualities(&self) -> &'static [Offer] {
+        self.playback
+            .as_ref()
+            .and_then(|playback| playback.qualities())
+            .or_else(|| {
+                self.features
+                    .get::<Qualities>()
+                    .map(|qualities| qualities.0)
+            })
+            .unwrap_or(&[])
+    }
+
+    /// Whether the signed-in provider downloads tracks with the engine now in use.
+    pub fn downloads(&self) -> bool {
+        self.features.has::<Downloads>()
+            && self
+                .playback
+                .as_ref()
+                .is_none_or(|playback| playback.downloads())
     }
 
     pub fn is_pending(&self) -> bool {
@@ -982,6 +985,7 @@ impl Session {
         self.client = None;
         self.catalog = None;
         self.playback = None;
+        self.features = Features::default();
         cx.emit(SessionEvent::SignedOut);
 
         if let Some(index) = next {
@@ -1316,7 +1320,7 @@ impl Session {
         self.catalog = None;
         self.shape = Shape::Saved;
         self.authenticated = false;
-        self.capabilities = Capabilities::NONE;
+        self.features = Features::default();
         self.carry_on_offline(offline_mode(), cx);
         cx.emit(SessionEvent::WentOffline);
     }
@@ -1346,7 +1350,7 @@ impl Session {
         self.playback = None;
         self.shape = Shape::Saved;
         self.authenticated = false;
-        self.capabilities = Capabilities::NONE;
+        self.features = Features::default();
         self.local_only = false;
         self.state = SessionState::SignedOut;
         cx.notify();
@@ -1378,7 +1382,7 @@ impl Session {
         self.playback = Some(session.playback);
         self.shape = session.shape;
         self.authenticated = session.authenticated;
-        self.capabilities = session.capabilities;
+        self.features = session.features;
         self.state = SessionState::SignedIn(session.profile);
         self.attempt = 0;
         self.start_heartbeat(cx);
@@ -1392,7 +1396,7 @@ impl Session {
         self.playback = None;
         self.shape = Shape::Saved;
         self.authenticated = false;
-        self.capabilities = Capabilities::NONE;
+        self.features = Features::default();
         self.watch = None;
         self.reconnect = None;
         self.reconnecting = false;
@@ -1483,7 +1487,7 @@ impl Session {
         self.playback = Some(session.playback);
         self.shape = session.shape;
         self.authenticated = session.authenticated;
-        self.capabilities = session.capabilities;
+        self.features = session.features;
         log::debug!("session: reconnected");
         cx.notify();
         cx.emit(SessionEvent::Reconnected);
@@ -1528,6 +1532,7 @@ impl Session {
         self.client = None;
         self.catalog = None;
         self.playback = None;
+        self.features = Features::default();
         self.state = SessionState::Failed(failure);
         cx.notify();
         cx.emit(SessionEvent::SignedOut);
@@ -1683,7 +1688,7 @@ impl Session {
             self.local_tracks.clear();
             self.local_report = ScanReport::default();
             self.local_catalog = None;
-            self.local_capabilities = Capabilities::NONE;
+            self.local_features = Features::default();
             self.local_task = None;
             cx.notify();
             cx.emit(SessionEvent::LocalChanged);
@@ -1778,7 +1783,7 @@ impl Session {
         if self.local_playback.is_none() {
             self.local_playback = Some(session.playback);
         }
-        self.local_capabilities = session.capabilities;
+        self.local_features = session.features;
         cx.notify();
         cx.emit(SessionEvent::LocalChanged);
     }

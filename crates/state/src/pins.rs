@@ -4,6 +4,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
 use gpui::{App, Context, Entity};
+use music::features::Pins as ProviderPins;
 use music::{PinTarget, PinTargetKind, Track, TrackId};
 use ui::{Pin, PinKind};
 
@@ -481,7 +482,10 @@ impl Pins {
     /// one rather than failing on a call it cannot make.
     fn remote(&self, pin: &Pin, cx: &App) -> Option<String> {
         let session = self.session.read(cx);
-        if !session.capabilities().pins || music::is_local_id(&pin.id) {
+        let pins = session
+            .features_of(Shelf::Streaming)
+            .get::<dyn ProviderPins>()?;
+        if music::is_local_id(&pin.id) {
             return None;
         }
         let listed = self
@@ -491,11 +495,7 @@ impl Pins {
             .iter()
             .find(|item| pin_of(item).is_some_and(|listed| listed.same(pin)))
             .map(|item| item.uri.clone());
-        listed.or_else(|| {
-            session
-                .client_of(Shelf::Streaming)?
-                .pin_uri(target_kind(pin.kind)?, &pin.id)
-        })
+        listed.or_else(|| pins.pin_uri(target_kind(pin.kind)?, &pin.id))
     }
 
     /// Follows the provider's own pins: one it pinned elsewhere joins the local list, one it

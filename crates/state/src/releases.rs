@@ -9,7 +9,8 @@ use anyhow::{Result, anyhow};
 use futures::StreamExt as _;
 use gpui::{Context, Entity, Task};
 use jiff::{Span, Timestamp, civil::Date, tz::TimeZone};
-use music::{Album, ArtistCatalogue, ArtistRef, MusicApi, ReleaseDate, ReleaseType, SavedArtist};
+use music::features::NewReleases;
+use music::{Album, ArtistCatalogue, ArtistRef, ReleaseDate, ReleaseType, SavedArtist};
 use serde::{Deserialize, Serialize};
 use tokio::task::AbortHandle;
 
@@ -329,11 +330,14 @@ impl Releases {
             }
             return;
         };
-        if !session.capabilities().new_releases {
+        let Some(releases) = session
+            .features_of(Shelf::Streaming)
+            .get::<dyn NewReleases>()
+        else {
             self.state = ReleasesState::Unsupported;
             cx.notify();
             return;
-        }
+        };
         let slug = session.provider_slug().unwrap_or("streaming");
 
         let full_listing = artists.is_none();
@@ -435,7 +439,7 @@ impl Releases {
             let mut answers = futures::stream::iter(batches)
                 .map(|batch| {
                     let task = io.spawn(gather(
-                        client.clone(),
+                        releases.clone(),
                         cache.clone(),
                         slug,
                         batch.clone(),
@@ -652,14 +656,14 @@ struct Wanted {
 /// The releases of a batch of artists, in order, as the provider gives them, trimmed to the
 /// window and stored for next time in one write.
 async fn gather(
-    client: Arc<dyn MusicApi>,
+    releases: Arc<dyn NewReleases>,
     cache: storage::Cache,
     slug: &'static str,
     artists: Vec<SavedArtist>,
     wanted: Wanted,
 ) -> Result<Vec<(SavedArtist, Result<Answer>)>> {
     let ids: Vec<_> = artists.iter().map(|artist| artist.id.clone()).collect();
-    let read = client
+    let read = releases
         .releases_since(&ids, wanted.since, wanted.appearances)
         .await;
     let mut answers: Vec<Option<Result<Answer>>> = artists.iter().map(|_| None).collect();

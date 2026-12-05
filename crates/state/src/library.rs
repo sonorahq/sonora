@@ -8,9 +8,14 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use anyhow::Context as _;
 use gpui::{App, Context, Entity, SharedString, Task};
+use music::features::{
+    EditableLibrary, Pins, PlaylistCovers, PlaylistFiles, PlaylistOrder, PlaylistVisibility,
+    SmartPlaylists, SongArrival,
+};
 use music::{
-    Album, Arrival, Catalog, ImportedPlaylist, MediaKind, MusicApi, Page, Pages, Playlist,
+    Album, Arrival, Catalog, Feature, ImportedPlaylist, MediaKind, MusicApi, Page, Pages, Playlist,
     SavedArtist, ScanDepth, Shape, Track, TrackId,
 };
 use tokio::sync::{Semaphore, oneshot};
@@ -1866,7 +1871,12 @@ impl Library {
         {
             return;
         }
-        let Some(client) = self.session.read(cx).client_of(Shelf::Streaming) else {
+        let Some(pins) = self
+            .session
+            .read(cx)
+            .features_of(Shelf::Streaming)
+            .get::<dyn Pins>()
+        else {
             return;
         };
         // Keep an older refresh from overwriting the result of this mutation.
@@ -1874,18 +1884,16 @@ impl Library {
         let io = self.io.clone();
         self.pin_task = Some(cx.spawn(async move |this, cx| {
             let result = join(io.spawn(async move {
-                let result = client.set_pinned(&uri, pinned).await?;
+                let result = pins.set_pinned(&uri, pinned).await?;
                 if result != music::PinOutcome::Updated {
                     return Ok((result, None));
                 }
-                let items = client.pin_targets().await?;
+                let items = pins.pin_targets().await?;
                 anyhow::ensure!(
-                    items
-                        .as_ref()
-                        .is_some_and(|items| holds_pin(items, &uri) == pinned),
+                    holds_pin(&items, &uri) == pinned,
                     "the provider did not confirm the updated library pin"
                 );
-                Ok((result, items))
+                Ok((result, Some(items)))
             }))
             .await;
             this.update(cx, |this, cx| {
@@ -1929,12 +1937,12 @@ impl Library {
         }
         self.pin_targets_task = None;
         let session = self.session.read(cx);
-        if !session.capabilities_of(Shelf::Streaming).pins {
+        let Some(pins) = session.features_of(Shelf::Streaming).get::<dyn Pins>() else {
             if self.pin_targets.take().is_some() {
                 cx.notify();
             }
             return;
-        }
+        };
         let Some(client) = session.client_of(Shelf::Streaming) else {
             return;
         };
@@ -1942,13 +1950,12 @@ impl Library {
         let io = self.io.clone();
         self.pin_targets_task = Some(cx.spawn(async move |this, cx| {
             loop {
-                let client = client.clone();
-                let loaded = join(io.spawn(async move { client.pin_targets().await })).await;
-                let keeps = matches!(loaded, Ok(Some(_)) | Err(_));
+                let pins = pins.clone();
+                let loaded = join(io.spawn(async move { pins.pin_targets().await })).await;
                 if this
                     .update(cx, |this, cx| match loaded {
-                        Ok(items) if items != this.pin_targets => {
-                            this.pin_targets = items;
+                        Ok(items) if this.pin_targets.as_ref() != Some(&items) => {
+                            this.pin_targets = Some(items);
                             cx.notify();
                         }
                         Ok(_) => {}
@@ -1959,7 +1966,6 @@ impl Library {
                     })
                     .is_err()
                     || live
-                    || !keeps
                 {
                     break;
                 }
@@ -1974,6 +1980,11 @@ impl Library {
 
     fn held_mut(&mut self, shelf: Shelf) -> &mut Held {
         &mut self.shelves[shelf.slot()]
+    }
+
+    /// The feature `T` of the provider holding `shelf`, when that provider offers it.
+    fn feature<T: Feature + ?Sized>(&self, shelf: Shelf, cx: &App) -> Option<Arc<T>> {
+        self.session.read(cx).features_of(shelf).get::<T>()
     }
 
     pub fn state(&self, shelf: Shelf) -> &LibraryState {
@@ -2286,7 +2297,7 @@ impl Library {
         if self.refuse_guest(shelf, cx) {
             return;
         }
-        let Some(client) = self.session.read(cx).client_of(shelf) else {
+        let Some(editable) = self.feature::<dyn EditableLibrary>(shelf, cx) else {
             return;
         };
         let sweep = (!present).then(|| self.gather(gone.family(), cx));
@@ -2295,7 +2306,7 @@ impl Library {
         let io = self.io.clone();
         let task = cx.spawn(async move |this, cx| {
             let result =
-                join(io.spawn(async move { client.set_in_library(kind, &asked, present).await }))
+                join(io.spawn(async move { editable.set_in_library(kind, &asked, present).await }))
                     .await;
             this.update(cx, |this, cx| {
                 this.pending_library.remove(&answered);
@@ -2488,14 +2499,21 @@ impl Library {
         if self.refuse_guest(shelf, cx) {
             return;
         }
-        let Some(client) = self.session.read(cx).client_of(shelf) else {
+        if self.session.read(cx).client_of(shelf).is_none() {
             Toasts::show(Outcome::Failed, "toast-playlist-signed-out", cx);
             return;
-        };
+        }
+        let smart = self.feature::<dyn SmartPlaylists>(shelf, cx);
         let io = self.io.clone();
         let asked = id.clone();
         cx.spawn(async move |this, cx| {
-            let result = join(io.spawn(async move { client.smart_playlist(&asked).await })).await;
+            let result = join(io.spawn(async move {
+                smart
+                    .context("this provider has no smart playlists")?
+                    .smart_playlist(&asked)
+                    .await
+            }))
+            .await;
             this.update(cx, |this, cx| {
                 // A newer open answers instead, and an answer from before an account
                 // change belongs to the account that asked, not this one.
@@ -2534,6 +2552,7 @@ impl Library {
     ) where
         F: FnOnce(&mut Self, bool, &mut Context<Self>) + 'static,
     {
+        let smart = self.feature::<dyn SmartPlaylists>(shelf, cx);
         self.mutate_playlist_result(
             PlaylistMutation {
                 action: "create smart playlist",
@@ -2543,9 +2562,10 @@ impl Library {
                 invalidated: Vec::new(),
                 shelf,
             },
-            move |client| async move {
-                let id = client.create_smart_playlist(&name, &rules).await?;
-                let fetched = client.smart_playlist(&id).await;
+            move |_| async move {
+                let smart = smart.context("this provider has no smart playlists")?;
+                let id = smart.create_smart_playlist(&name, &rules).await?;
+                let fetched = smart.smart_playlist(&id).await;
                 Ok(fetched.unwrap_or_else(|error| {
                     log::warn!("library: a new smart playlist is not readable yet: {error:#}");
                     music::SmartPlaylist {
@@ -2606,6 +2626,7 @@ impl Library {
             return;
         }
         let changed = id.clone();
+        let smart = self.feature::<dyn SmartPlaylists>(Shelf::of(&id), cx);
         self.mutate_playlist_result(
             PlaylistMutation {
                 action: "edit smart playlist",
@@ -2615,7 +2636,12 @@ impl Library {
                 invalidated: vec![id.clone()],
                 shelf: Shelf::of(&id),
             },
-            move |client| async move { client.update_smart_playlist(&id, update).await },
+            move |_| async move {
+                smart
+                    .context("this provider has no smart playlists")?
+                    .update_smart_playlist(&id, update)
+                    .await
+            },
             move |this, result, cx| match result {
                 Ok(saved) => {
                     let name = saved.name.clone();
@@ -2669,6 +2695,7 @@ impl Library {
             );
             return;
         }
+        let files = self.feature::<dyn PlaylistFiles>(Shelf::Local, cx);
         self.mutate_playlist(
             PlaylistMutation {
                 action: "import playlist",
@@ -2678,7 +2705,12 @@ impl Library {
                 invalidated: Vec::new(),
                 shelf: Shelf::Local,
             },
-            move |client| async move { client.import_playlist(&path).await },
+            move |_| async move {
+                files
+                    .context("this provider cannot import playlist files")?
+                    .import_playlist(&path)
+                    .await
+            },
             |this, imported, cx| {
                 let ImportedPlaylist {
                     playlist,
@@ -2709,6 +2741,7 @@ impl Library {
 
     /// Writes a local playlist to `path` as M3U8.
     pub fn export_playlist(&mut self, id: String, path: PathBuf, cx: &mut Context<Self>) {
+        let files = self.feature::<dyn PlaylistFiles>(Shelf::of(&id), cx);
         self.mutate_playlist(
             PlaylistMutation {
                 action: "export playlist",
@@ -2718,7 +2751,12 @@ impl Library {
                 invalidated: Vec::new(),
                 shelf: Shelf::of(&id),
             },
-            move |client| async move { client.export_playlist(&id, &path).await },
+            move |_| async move {
+                files
+                    .context("this provider cannot export playlist files")?
+                    .export_playlist(&id, &path)
+                    .await
+            },
             |_, (), _| {},
             cx,
         );
@@ -2746,6 +2784,7 @@ impl Library {
 
     pub fn set_playlist_public(&mut self, id: String, public: bool, cx: &mut Context<Self>) {
         let changed = id.clone();
+        let visibility = self.feature::<dyn PlaylistVisibility>(Shelf::of(&id), cx);
         self.mutate_playlist(
             PlaylistMutation {
                 action: "change playlist visibility",
@@ -2755,7 +2794,12 @@ impl Library {
                 shelf: Shelf::of(&id),
                 invalidated: vec![id.clone()],
             },
-            move |client| async move { client.set_playlist_public(&id, public).await },
+            move |_| async move {
+                visibility
+                    .context("this provider cannot change a playlist's visibility")?
+                    .set_playlist_public(&id, public)
+                    .await
+            },
             move |this, _, cx| {
                 this.amend_playlist(&changed, |playlist| playlist.public = public, cx);
             },
@@ -2793,6 +2837,7 @@ impl Library {
             (false, true) => "toast-playlist-cover-changed",
             (false, false) => "toast-playlist-cover-removed",
         };
+        let covers = self.feature::<dyn PlaylistCovers>(Shelf::of(&id), cx);
         self.mutate_playlist(
             PlaylistMutation {
                 action: "edit playlist",
@@ -2802,7 +2847,7 @@ impl Library {
                 shelf: Shelf::of(&id),
                 invalidated: vec![id.clone()],
             },
-            move |client| async move {
+            move |_| async move {
                 let image = match &picture {
                     Some(path) => Some(tokio::fs::read(path).await.map_err(|error| {
                         anyhow::Error::new(music::cover::Unusable::Unopenable)
@@ -2810,7 +2855,8 @@ impl Library {
                     })?),
                     None => None,
                 };
-                let reported = client
+                let reported = covers
+                    .context("this provider cannot change a playlist's cover")?
                     .edit_playlist_appearance(&id, name.as_deref(), image.as_deref())
                     .await?;
                 Ok(match picture {
@@ -3271,6 +3317,7 @@ impl Library {
         }
         let changed = id.clone();
         self.writing_order = Some(id.clone());
+        let order = self.feature::<dyn PlaylistOrder>(Shelf::of(&id), cx);
         let started = self.mutate_playlist(
             PlaylistMutation {
                 action: "reorder a playlist",
@@ -3280,10 +3327,15 @@ impl Library {
                 shelf: Shelf::of(&id),
                 invalidated: vec![id.clone()],
             },
-            move |client| async move {
-                let written = client
-                    .reorder_playlist(&id, &texts(&base), &texts(&wanted))
-                    .await;
+            move |_| async move {
+                let written = match order {
+                    Some(order) => {
+                        order
+                            .reorder_playlist(&id, &texts(&base), &texts(&wanted))
+                            .await
+                    }
+                    None => Err(anyhow::anyhow!("this provider cannot reorder a playlist")),
+                };
                 Ok(written.map(|()| wanted))
             },
             move |this, written, cx| this.reordered(changed, written, cx),
@@ -4214,7 +4266,10 @@ impl Library {
             return;
         };
         let shape = session.shape_of(shelf);
-        let arrival = session.capabilities_of(shelf).song_arrival;
+        let arrival = session
+            .features_of(shelf)
+            .get::<SongArrival>()
+            .map(|arrival| arrival.0);
 
         // a change whose request is still out may be missed by the read about to start; one
         // the provider has answered is in what it reads

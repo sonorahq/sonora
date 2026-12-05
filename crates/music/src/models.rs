@@ -529,6 +529,24 @@ impl GenreDetail {
     }
 }
 
+/// A section of a track to skip, such as a sponsor read in a video, with an exclusive end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SkipSegment {
+    pub start: Duration,
+    pub end: Duration,
+    /// The length of the recording the section was marked on, which may differ from the track.
+    pub recording: Duration,
+}
+
+impl SkipSegment {
+    /// Whether the section was marked on a recording of `duration`, give or take rounding. An
+    /// unknown or different length must never cause an automatic seek.
+    pub fn matches_duration(&self, duration: Duration) -> bool {
+        const TOLERANCE: Duration = Duration::from_secs(2);
+        !duration.is_zero() && self.recording.abs_diff(duration) <= TOLERANCE
+    }
+}
+
 /// What reading a playlist file into the library came to.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ImportedPlaylist {

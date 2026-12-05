@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, anyhow};
 use async_trait::async_trait;
 use music::cover::{self, CoverLimits};
+use music::features::{FileDeletion, PlaylistCovers, PlaylistFiles, PlaylistOrder, TagEditing};
 use music::order;
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Genre, GenreDetail,
@@ -464,34 +465,6 @@ impl MusicApi for LocalClient {
         }
     }
 
-    async fn track_tags(&self, track_id: &str) -> Result<TrackTags> {
-        let track_id = self.current_id(track_id);
-        let path = wire::path_from_track_id(&track_id)
-            .ok_or_else(|| anyhow!("{track_id} is not a local track id"))?;
-        tags::read(path)
-    }
-
-    async fn set_track_tags(&self, track_id: &str, updated: TrackTags) -> Result<()> {
-        let track_id = self.current_id(track_id);
-        let path = wire::path_from_track_id(&track_id)
-            .ok_or_else(|| anyhow!("{track_id} is not a local track id"))?;
-        let year_changed = tags::read(path)?.year != updated.year;
-        let album_tracks = year_changed.then(|| self.album_track_paths(&track_id));
-
-        tags::write(path, &updated)?;
-        let mut written = vec![path.to_path_buf()];
-        if let Some(album_tracks) = album_tracks {
-            for sibling in album_tracks.into_iter().filter(|sibling| sibling != path) {
-                tags::write_year(&sibling, &updated.year)?;
-                written.push(sibling);
-            }
-        }
-        // A file written in place leaves its folder's time alone, so the next scan would trust
-        // the old tags. Dropping the rows here is what makes it read them again.
-        self.index.forget(&written);
-        Ok(())
-    }
-
     async fn track(&self, track_id: &str) -> Result<Track> {
         let track_id = self.current_id(track_id);
         self.track_by_id(&track_id)
@@ -538,37 +511,6 @@ impl MusicApi for LocalClient {
         Err(anyhow!(NOT_SUPPORTED))
     }
 
-    async fn set_playlist_public(&self, _playlist_id: &str, _public: bool) -> Result<()> {
-        Err(anyhow!(NOT_SUPPORTED))
-    }
-
-    /// Keeps the cover as a JPEG in Sonora's data folder, named afresh on every change so an
-    /// image cache keyed by the path never shows the old one.
-    async fn set_playlist_cover(&self, playlist_id: &str, image: Option<&[u8]>) -> Result<()> {
-        self.store.one(playlist_id)?;
-        let written = match image {
-            Some(image) => {
-                let jpeg = cover::square_jpeg(image, COVER_LIMITS)?;
-                let path = cover_path(playlist_id);
-                let folder = path.parent().context("cannot place a playlist cover")?;
-                std::fs::create_dir_all(folder).context("cannot create the covers folder")?;
-                std::fs::write(&path, jpeg).context("cannot write the playlist cover")?;
-                Some(path)
-            }
-            None => None,
-        };
-        match self.store.set_cover(playlist_id, written.as_deref()) {
-            Ok(previous) => {
-                discard(previous);
-                Ok(())
-            }
-            Err(error) => {
-                discard(written);
-                Err(error)
-            }
-        }
-    }
-
     async fn add_track_to_playlist(&self, playlist_id: &str, track_id: &str) -> Result<()> {
         self.store.add(playlist_id, &self.current_id(track_id))
     }
@@ -578,72 +520,6 @@ impl MusicApi for LocalClient {
             playlist_id,
             &self.aliases(&self.current_id(track_id), false),
         )
-    }
-
-    /// Counts the moves in the tracks the library still holds, so a stored track whose file has
-    /// gone keeps its place among the others.
-    async fn reorder_playlist(
-        &self,
-        playlist_id: &str,
-        seen: &[String],
-        wanted: &[String],
-    ) -> Result<()> {
-        let mut stored = self.store.tracks(playlist_id)?;
-        let held = self.held(&stored);
-        let listed: Vec<Option<&str>> = held
-            .iter()
-            .map(|&index| Some(stored[index].as_str()))
-            .collect();
-        order::confirm(&listed, seen)?;
-        let steps = order::moves(seen, wanted)?;
-        for placement in order::placements(stored.len(), &held, &steps)? {
-            order::move_item(&mut stored, placement.from, placement.to());
-        }
-        self.store.reorder(playlist_id, &stored)
-    }
-
-    /// Reads a playlist file, or gathers a whole folder of music. Either way only tracks the
-    /// library already holds go in, so a file the scan never took is counted rather than stored.
-    async fn import_playlist(&self, path: &Path) -> Result<ImportedPlaylist> {
-        let folder = path.is_dir();
-        let (found, skipped) = match folder {
-            true => self.find_files(&audio_files(path)),
-            false => {
-                let bytes = std::fs::read(path)
-                    .with_context(|| format!("cannot read {}", path.display()))?;
-                let beside = path.parent().unwrap_or_else(|| Path::new(""));
-                self.find_files(&m3u::read(&bytes, beside))
-            }
-        };
-        // A folder is named by itself, while a playlist file drops its extension.
-        let named = match folder {
-            true => path.file_name(),
-            false => path.file_stem(),
-        };
-        let name = named
-            .map(|name| name.to_string_lossy().trim().to_owned())
-            .unwrap_or_default();
-        if found.is_empty() {
-            return Ok(ImportedPlaylist {
-                playlist: None,
-                name,
-                skipped,
-            });
-        }
-        let id = self.store.create(&name)?;
-        self.store.extend(&id, &found)?;
-        Ok(ImportedPlaylist {
-            playlist: Some(self.assemble(&id)?.playlist),
-            name,
-            skipped,
-        })
-    }
-
-    async fn export_playlist(&self, playlist_id: &str, path: &Path) -> Result<()> {
-        let tracks = self.listed(&self.store.tracks(playlist_id)?);
-        let folder = path.parent().unwrap_or_else(|| Path::new(""));
-        std::fs::write(path, m3u::write(&tracks, folder))
-            .with_context(|| format!("cannot write {}", path.display()))
     }
 
     async fn saved_albums(&self) -> Result<Vec<Album>> {
@@ -760,14 +636,6 @@ impl MusicApi for LocalClient {
         Ok(distinct_covers(&tracks, wanted.max(COVERS)))
     }
 
-    async fn track_radio(
-        &self,
-        _track_id: &str,
-        _from: Option<&str>,
-    ) -> Result<(Vec<Track>, Option<String>)> {
-        Ok((Vec::new(), None))
-    }
-
     async fn search(&self, query: &str) -> Result<Vec<Track>> {
         let query = query.to_lowercase();
         let mut folded = String::new();
@@ -871,16 +739,6 @@ impl MusicApi for LocalClient {
             });
         }
         Ok(GenreDetail { name, sections })
-    }
-
-    async fn delete_track_file(&self, track_id: &str) -> Result<()> {
-        let track_id = self.current_id(track_id);
-        let path = wire::path_from_track_id(&track_id)
-            .ok_or_else(|| anyhow!("{track_id} is not a local track id"))?;
-
-        // a file that cannot be found may sit on an unplugged drive, so its references stay
-        std::fs::remove_file(path).with_context(|| format!("cannot delete {}", path.display()))?;
-        self.store.forget_track(&self.aliases(&track_id, false))
     }
 
     async fn home(&self) -> Result<HomeFeed> {
@@ -1022,6 +880,158 @@ impl MusicApi for LocalClient {
             quick_picks: Some(quick_tracks),
             sections,
         })
+    }
+}
+
+#[async_trait]
+impl PlaylistCovers for LocalClient {
+    /// Keeps the cover as a JPEG in Sonora's data folder, named afresh on every change so an
+    /// image cache keyed by the path never shows the old one.
+    async fn edit_playlist_appearance(
+        &self,
+        playlist_id: &str,
+        name: Option<&str>,
+        image: Option<&[u8]>,
+    ) -> Result<Option<String>> {
+        self.store.one(playlist_id)?;
+        let written = match image {
+            Some(image) => {
+                let jpeg = cover::square_jpeg(image, COVER_LIMITS)?;
+                let path = cover_path(playlist_id);
+                let folder = path.parent().context("cannot place a playlist cover")?;
+                std::fs::create_dir_all(folder).context("cannot create the covers folder")?;
+                std::fs::write(&path, jpeg).context("cannot write the playlist cover")?;
+                Some(path)
+            }
+            None => None,
+        };
+        match self.store.set_cover(playlist_id, written.as_deref()) {
+            Ok(previous) => discard(previous),
+            Err(error) => {
+                discard(written);
+                return Err(error);
+            }
+        }
+        if let Some(name) = name {
+            self.rename_playlist(playlist_id, name).await?;
+        }
+        Ok(music::features::current_cover(self, playlist_id).await)
+    }
+}
+
+#[async_trait]
+impl PlaylistOrder for LocalClient {
+    /// Counts the moves in the tracks the library still holds, so a stored track whose file has
+    /// gone keeps its place among the others.
+    async fn reorder_playlist(
+        &self,
+        playlist_id: &str,
+        seen: &[String],
+        wanted: &[String],
+    ) -> Result<()> {
+        let mut stored = self.store.tracks(playlist_id)?;
+        let held = self.held(&stored);
+        let listed: Vec<Option<&str>> = held
+            .iter()
+            .map(|&index| Some(stored[index].as_str()))
+            .collect();
+        order::confirm(&listed, seen)?;
+        let steps = order::moves(seen, wanted)?;
+        for placement in order::placements(stored.len(), &held, &steps)? {
+            order::move_item(&mut stored, placement.from, placement.to());
+        }
+        self.store.reorder(playlist_id, &stored)
+    }
+}
+
+#[async_trait]
+impl TagEditing for LocalClient {
+    async fn track_tags(&self, track_id: &str) -> Result<TrackTags> {
+        let track_id = self.current_id(track_id);
+        let path = wire::path_from_track_id(&track_id)
+            .ok_or_else(|| anyhow!("{track_id} is not a local track id"))?;
+        tags::read(path)
+    }
+
+    async fn set_track_tags(&self, track_id: &str, updated: TrackTags) -> Result<()> {
+        let track_id = self.current_id(track_id);
+        let path = wire::path_from_track_id(&track_id)
+            .ok_or_else(|| anyhow!("{track_id} is not a local track id"))?;
+        let year_changed = tags::read(path)?.year != updated.year;
+        let album_tracks = year_changed.then(|| self.album_track_paths(&track_id));
+
+        tags::write(path, &updated)?;
+        let mut written = vec![path.to_path_buf()];
+        if let Some(album_tracks) = album_tracks {
+            for sibling in album_tracks.into_iter().filter(|sibling| sibling != path) {
+                tags::write_year(&sibling, &updated.year)?;
+                written.push(sibling);
+            }
+        }
+        // A file written in place leaves its folder's time alone, so the next scan would trust
+        // the old tags. Dropping the rows here is what makes it read them again.
+        self.index.forget(&written);
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl FileDeletion for LocalClient {
+    async fn delete_track_file(&self, track_id: &str) -> Result<()> {
+        let track_id = self.current_id(track_id);
+        let path = wire::path_from_track_id(&track_id)
+            .ok_or_else(|| anyhow!("{track_id} is not a local track id"))?;
+
+        // a file that cannot be found may sit on an unplugged drive, so its references stay
+        std::fs::remove_file(path).with_context(|| format!("cannot delete {}", path.display()))?;
+        self.store.forget_track(&self.aliases(&track_id, false))
+    }
+}
+
+#[async_trait]
+impl PlaylistFiles for LocalClient {
+    /// Reads a playlist file, or gathers a whole folder of music. Either way only tracks the
+    /// library already holds go in, so a file the scan never took is counted rather than stored.
+    async fn import_playlist(&self, path: &Path) -> Result<ImportedPlaylist> {
+        let folder = path.is_dir();
+        let (found, skipped) = match folder {
+            true => self.find_files(&audio_files(path)),
+            false => {
+                let bytes = std::fs::read(path)
+                    .with_context(|| format!("cannot read {}", path.display()))?;
+                let beside = path.parent().unwrap_or_else(|| Path::new(""));
+                self.find_files(&m3u::read(&bytes, beside))
+            }
+        };
+        // A folder is named by itself, while a playlist file drops its extension.
+        let named = match folder {
+            true => path.file_name(),
+            false => path.file_stem(),
+        };
+        let name = named
+            .map(|name| name.to_string_lossy().trim().to_owned())
+            .unwrap_or_default();
+        if found.is_empty() {
+            return Ok(ImportedPlaylist {
+                playlist: None,
+                name,
+                skipped,
+            });
+        }
+        let id = self.store.create(&name)?;
+        self.store.extend(&id, &found)?;
+        Ok(ImportedPlaylist {
+            playlist: Some(self.assemble(&id)?.playlist),
+            name,
+            skipped,
+        })
+    }
+
+    async fn export_playlist(&self, playlist_id: &str, path: &Path) -> Result<()> {
+        let tracks = self.listed(&self.store.tracks(playlist_id)?);
+        let folder = path.parent().unwrap_or_else(|| Path::new(""));
+        std::fs::write(path, m3u::write(&tracks, folder))
+            .with_context(|| format!("cannot write {}", path.display()))
     }
 }
 

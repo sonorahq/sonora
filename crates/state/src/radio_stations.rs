@@ -6,11 +6,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result};
 use gpui::{App, AppContext as _, Context, Entity, Task};
-use music::{MusicApi, RadioStation, StationDraft, Track, TrackId};
+use music::features::RadioStations as ServerStations;
+use music::{RadioStation, StationDraft, Track, TrackId};
 use rusqlite::{Connection, params};
 use storage::Database;
 
-use crate::{Io, Outcome, Session, SessionEvent, Sonora, Toast, Toasts, join, settled};
+use crate::{Io, Outcome, Session, SessionEvent, Shelf, Sonora, Toast, Toasts, join, settled};
 
 /// The logos kept under one account's keys, found by a range over the primary key.
 const SCOPED_COVERS: &str =
@@ -431,13 +432,14 @@ impl RadioStations {
 
     /// The client of the account in use and the scope its logos are kept under, when that
     /// account keeps stations on its server.
-    fn server_client(&self, cx: &App) -> Option<(Arc<dyn MusicApi>, String)> {
+    fn server_client(&self, cx: &App) -> Option<(Arc<dyn ServerStations>, String)> {
         let session = self.session.read(cx);
-        if !session.capabilities().radio_stations {
-            return None;
-        }
+        let stations = session
+            .features_of(Shelf::Streaming)
+            .get::<dyn ServerStations>()?;
         let scope = session.provider_slug()?.to_owned();
-        Some((session.client()?, scope))
+        session.client()?;
+        Some((stations, scope))
     }
 
     fn read_own(&mut self, cx: &mut Context<Self>) {

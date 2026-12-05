@@ -18,6 +18,7 @@ use gpui::{
     ScrollHandle, SharedString, WeakEntity, Window, div, point, px, relative,
 };
 use i18n::t;
+use music::features::SongArrival;
 use music::{Arrival, Shape, Track, TrackId};
 use router::{Destination, LibraryTab, navigate};
 use state::{
@@ -189,8 +190,9 @@ impl Tracks for ShelfTracks {
         Sonora::global(cx)
             .session
             .read(cx)
-            .capabilities_of(Shelf::Streaming)
-            .song_arrival
+            .features_of(Shelf::Streaming)
+            .get::<SongArrival>()
+            .map(|arrival| arrival.0)
     }
 
     /// A streaming song shows no date when its provider dates none of its songs, even once a
@@ -204,9 +206,8 @@ impl Tracks for ShelfTracks {
             && Sonora::global(cx)
                 .session
                 .read(cx)
-                .capabilities_of(Shelf::Streaming)
-                .song_arrival
-                .is_some();
+                .features_of(Shelf::Streaming)
+                .has::<SongArrival>();
         match undated {
             true => None,
             false => track.added_at,
@@ -897,11 +898,7 @@ impl LibraryView {
             let source = state.delegate().source();
             rows.iter()
                 .filter_map(|&row| source.at(row, cx))
-                .filter(|artist| {
-                    session
-                        .capabilities_of(Shelf::of(&artist.id))
-                        .follow_artists
-                })
+                .filter(|artist| session.client_of(Shelf::of(&artist.id)).is_some())
                 .collect()
         };
         if artists.is_empty() {

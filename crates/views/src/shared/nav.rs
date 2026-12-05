@@ -58,7 +58,10 @@ pub(crate) fn entry_offered(entry: NavEntry, cx: &gpui::App) -> bool {
     match entry {
         NavEntry::Releases => {
             let session = state::Sonora::global(cx).session.read(cx);
-            session.capabilities().new_releases && !session.local_only()
+            session
+                .features_of(state::Shelf::Streaming)
+                .has::<dyn music::features::NewReleases>()
+                && !session.local_only()
         }
         _ => true,
     }

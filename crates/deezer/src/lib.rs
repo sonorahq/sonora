@@ -12,10 +12,11 @@ use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
+use music::features::{CollectionRadio, Downloads, Keeps, PlaylistCovers, Qualities, Radio};
 use music::{
-    AccountChoice, AccountChoices, AccountKind, Capabilities, InputSource, MusicApi as _,
-    MusicProvider, PlaybackFactory, PromptSink, ProviderSession, RadioSeed, Shape, SignIn,
-    SignInPrompt, WebSignIn,
+    AccountChoice, AccountChoices, AccountKind, Features, InputSource, MusicApi as _,
+    MusicProvider, PlaybackFactory, PromptSink, ProviderSession, Shape, SignIn, SignInPrompt,
+    WebSignIn,
 };
 
 pub use auth::arl;
@@ -95,19 +96,20 @@ impl DeezerProvider {
 }
 
 fn session(client: DeezerClient, profile: music::UserProfile) -> ProviderSession {
+    let api = Arc::new(client.clone());
     ProviderSession {
         profile,
-        api: Arc::new(client.clone()),
         playback: playback::factory(client),
         shape: Shape::Saved,
         authenticated: true,
-        capabilities: Capabilities {
-            collection_radio: &[RadioSeed::Artist],
-            playcounts: false,
-            playlist_covers: true,
-            qualities: client::QUALITIES,
-            ..Capabilities::ALL
-        },
+        features: Features::default()
+            .with::<dyn Radio>(api.clone())
+            .with::<dyn CollectionRadio>(api.clone())
+            .with::<dyn PlaylistCovers>(api.clone())
+            .fact(Keeps)
+            .fact(Downloads)
+            .fact(Qualities(client::QUALITIES)),
+        api,
     }
 }
 

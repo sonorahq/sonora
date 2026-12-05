@@ -5,8 +5,9 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, Context, Div, MouseUpEvent, SharedString, Window, div, relative};
 use i18n::t;
 use music::drm::Origin;
+use music::features::{SkipSegments, Transcodes};
 use music::{Codec, Encoding, Offer, Quality, Transcode};
-use state::{CdmState, Sleep, SoloistState};
+use state::{CdmState, Shelf, Sleep, SoloistState};
 use ui::{ActiveTheme as _, Button, MenuItem, OptionCard, Picker, Scrubber, Switch, Text};
 
 use super::rows::{Announced as _, grid, segmented};
@@ -32,20 +33,21 @@ const SLEEP_LAST: usize = (SLEEP_MAX_MINUTES - SLEEP_MIN_MINUTES + 1) as usize
 
 impl SettingsView {
     pub(super) fn playback_groups(&self, cx: &App) -> Vec<Group> {
-        let capabilities = self.session.read(cx).capabilities();
+        let session = self.session.read(cx);
+        let features = session.features_of(Shelf::Streaming);
         let mut playing = vec![Slot::Normalisation, Slot::Gapless];
-        if self.session.read(cx).provider_slug() == Some("youtube") {
+        if features.has::<dyn SkipSegments>() {
             playing.push(Slot::SponsorBlock);
         }
         playing.extend([Slot::Sleep, Slot::StayAwake]);
         let mut groups = vec![Group::new("settings-group-playing").rows(playing)];
         // one level is nothing to choose between, so it is stated in a row rather than offered
-        match capabilities.qualities.len() {
+        match session.qualities().len() {
             0 => {}
             1 => groups.push(Group::new("settings-stream-quality").rows([Slot::StreamQuality])),
             _ => groups.push(Group::new("settings-stream-quality").cards(Slot::StreamQuality)),
         }
-        if capabilities.transcode {
+        if features.has::<Transcodes>() {
             groups.push(
                 Group::new("settings-group-streaming")
                     .rows([Slot::StreamFormat, Slot::StreamBitrate]),
@@ -191,7 +193,7 @@ impl SettingsView {
     /// offered since there is nothing to choose between.
     pub(super) fn stream_quality_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = *cx.theme();
-        let offers = self.session.read(cx).capabilities().qualities;
+        let offers = self.session.read(cx).qualities();
         let current = self.playback.read(cx).quality().within(offers);
         let encoding = offers
             .iter()
@@ -211,7 +213,7 @@ impl SettingsView {
     /// One card per level the signed-in service streams at, lowest first, each saying what it
     /// streams as. A saved level the service lacks shows as the one it plays instead.
     pub(super) fn quality_cards(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let offers = self.session.read(cx).capabilities().qualities;
+        let offers = self.session.read(cx).qualities();
         let current = self.playback.read(cx).quality().within(offers);
         let mut ladder = offers.to_vec();
         ladder.sort_by_key(|offer| offer.quality);

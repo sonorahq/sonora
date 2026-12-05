@@ -13,6 +13,7 @@ use gpui::{
     canvas, div, ease_in_out, px, relative, size, svg, uniform_list,
 };
 use i18n::t;
+use music::features::Radio;
 use music::{Contributor, RadioSeed, Shape, Track, Voice};
 use router::{Destination, LibraryTab, Link as _};
 use state::{
@@ -1180,7 +1181,11 @@ impl Aside {
                         // Only where a station exists to keep the queue going, and never under
                         // an internet radio station, which has no end for it to follow.
                         .when(
-                            Sonora::global(cx).session.read(cx).capabilities().radio
+                            Sonora::global(cx)
+                                .session
+                                .read(cx)
+                                .features_of(Shelf::Streaming)
+                                .has::<dyn Radio>()
                                 && !self.playback.read(cx).listen_mode().live(),
                             |this| {
                                 this.child(

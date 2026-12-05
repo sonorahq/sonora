@@ -1,0 +1,310 @@
+//! What a provider can do beyond listing and playing. A signed-in provider hands its features
+//! over in [`Features`], so a control it has no answer for is never put in front of the
+//! listener, and a feature it lacks cannot be called at all.
+//!
+//! A feature is either a trait the app calls through, such as [`SmartPlaylists`], or a plain
+//! fact it only reads, such as [`Qualities`]. Every one of them implements [`Feature`], which is
+//! also the list of what a provider can offer.
+
+use std::any::{Any, TypeId};
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::Result;
+use async_trait::async_trait;
+use jiff::civil::Date;
+
+use crate::{
+    Arrival, ArtistCatalogue, ImportedPlaylist, MediaKind, MusicApi, Offer, PinOutcome, PinTarget,
+    PinTargetKind, RadioSeed, RadioStation, SkipSegment, SmartPlaylist, SmartPlaylistUpdate,
+    SmartRules, StationDraft, Track, TrackTags,
+};
+
+/// A type that can sit in [`Features`]. Only the feature traits and facts of this module
+/// implement it, so handing a provider's client over without naming the trait it is offered
+/// through does not compile.
+pub trait Feature: Send + Sync + 'static {}
+
+/// The features of one signed-in provider, keyed by type. The set is fixed when the provider
+/// signs in, and an empty one means nothing beyond listing and playing.
+#[derive(Clone, Default)]
+pub struct Features(HashMap<TypeId, Arc<dyn Any + Send + Sync>>);
+
+impl Features {
+    /// Offers `feature` under `T`, which a trait object has to name, as in
+    /// `.with::<dyn SmartPlaylists>(client.clone())`.
+    pub fn with<T: Feature + ?Sized>(mut self, feature: Arc<T>) -> Self {
+        self.0.insert(TypeId::of::<T>(), Arc::new(feature));
+        self
+    }
+
+    /// Offers a fact such as [`PlainDownloads`] or [`Qualities`].
+    pub fn fact<T: Feature>(self, fact: T) -> Self {
+        self.with(Arc::new(fact))
+    }
+
+    /// Offers `feature` under `T` when `on`, for a feature the provider learns about at sign-in.
+    pub fn with_if<T: Feature + ?Sized>(self, on: bool, feature: impl FnOnce() -> Arc<T>) -> Self {
+        match on {
+            true => self.with(feature()),
+            false => self,
+        }
+    }
+
+    /// The feature offered under `T`, or `None` when the provider does not have it.
+    pub fn get<T: Feature + ?Sized>(&self) -> Option<Arc<T>> {
+        self.0
+            .get(&TypeId::of::<T>())?
+            .downcast_ref::<Arc<T>>()
+            .cloned()
+    }
+
+    pub fn has<T: Feature + ?Sized>(&self) -> bool {
+        self.0.contains_key(&TypeId::of::<T>())
+    }
+}
+
+/// A track can seed a station, which is what fills the queue behind it.
+#[async_trait]
+pub trait Radio: Send + Sync {
+    /// The station seeded by `track_id`, from its start or from `from`, a continuation an
+    /// earlier call answered with. The continuation that comes back fetches the next stretch,
+    /// and `None` means the provider has no more. A provider that serves a station in one go
+    /// ignores `from` and answers `None`, which it is then never handed.
+    async fn track_radio(
+        &self,
+        track_id: &str,
+        from: Option<&str>,
+    ) -> Result<(Vec<Track>, Option<String>)>;
+}
+
+/// The provider builds a radio from a whole collection itself. Any other collection's radio is
+/// blended from the track radios of a few of its songs, so this only picks the better source.
+#[async_trait]
+pub trait CollectionRadio: Send + Sync {
+    /// The collections this provider builds a radio from.
+    fn seeds(&self) -> &'static [RadioSeed];
+
+    /// The radio of the `seed` collection `id`, paged the way [`Radio::track_radio`] is.
+    async fn collection_radio(
+        &self,
+        seed: RadioSeed,
+        id: &str,
+        from: Option<&str>,
+    ) -> Result<(Vec<Track>, Option<String>)>;
+}
+
+/// The provider lists new releases from the listener's followed artists.
+#[async_trait]
+pub trait NewReleases: Send + Sync {
+    /// The releases of several followed artists from `since` onwards, one answer per id in
+    /// order, each flagged when older releases were left unread. Appearances are read only when
+    /// `appearances` asks for them. An answer may still hold releases older than `since`.
+    async fn releases_since(
+        &self,
+        artist_ids: &[String],
+        since: Date,
+        appearances: bool,
+    ) -> Result<Vec<Result<(ArtistCatalogue, bool)>>>;
+}
+
+/// The provider keeps sidebar pins of its own. Without it a pin lives in Sonora's settings alone.
+#[async_trait]
+pub trait Pins: Send + Sync {
+    /// Changes the provider's own pin for `uri`, one of the uris `pin_targets` lists or
+    /// `pin_uri` builds.
+    async fn set_pinned(&self, uri: &str, pinned: bool) -> Result<PinOutcome>;
+
+    /// What the provider can pin, each saying whether it is pinned now. A provider may list
+    /// only its pinned items and answer `pin_uri` for the rest.
+    async fn pin_targets(&self) -> Result<Vec<PinTarget>>;
+
+    /// The uri `set_pinned` takes for an item `pin_targets` does not list. `None` means only a
+    /// listed item can be pinned on the provider's side.
+    fn pin_uri(&self, kind: PinTargetKind, id: &str) -> Option<String>;
+}
+
+/// The listener can give an owned playlist a cover of their own and take it off again.
+#[async_trait]
+pub trait PlaylistCovers: Send + Sync {
+    /// Replaces a playlist's cover with `image`, the bytes of a picture in any format
+    /// [`crate::cover::square_jpeg`] reads, or puts the provider's own cover back when it is
+    /// `None`, and renames the playlist too when `name` is given. Answers the cover the playlist
+    /// shows afterwards, which [`current_cover`] reads back for a provider whose write does not
+    /// name it.
+    async fn edit_playlist_appearance(
+        &self,
+        playlist_id: &str,
+        name: Option<&str>,
+        image: Option<&[u8]>,
+    ) -> Result<Option<String>>;
+}
+
+/// The cover `playlist_id` shows now, read back from the provider, for a [`PlaylistCovers`]
+/// implementation whose write does not answer with it.
+pub async fn current_cover<A: MusicApi + ?Sized>(api: &A, playlist_id: &str) -> Option<String> {
+    api.playlist(playlist_id)
+        .await
+        .ok()
+        .and_then(|detail| detail.playlist.cover)
+}
+
+/// The listener can move tracks within an owned playlist, and the provider keeps the order.
+#[async_trait]
+pub trait PlaylistOrder: Send + Sync {
+    /// Puts the playlist's tracks in the order `wanted`. `seen` is the id of every track the
+    /// listener saw before they moved any, in order, and a provider whose listing is no longer
+    /// exactly that refuses rather than land a track somewhere the listener did not drop it.
+    async fn reorder_playlist(
+        &self,
+        playlist_id: &str,
+        seen: &[String],
+        wanted: &[String],
+    ) -> Result<()>;
+}
+
+/// A playlist can be made public or private.
+#[async_trait]
+pub trait PlaylistVisibility: Send + Sync {
+    async fn set_playlist_public(&self, playlist_id: &str, public: bool) -> Result<()>;
+}
+
+/// The listener can create a smart playlist and change an owned one's rules.
+#[async_trait]
+pub trait SmartPlaylists: Send + Sync {
+    /// Reads one playlist's smart rules and edit bookkeeping.
+    async fn smart_playlist(&self, playlist_id: &str) -> Result<SmartPlaylist>;
+
+    /// Creates a smart playlist called `name` from `rules` and answers its id.
+    async fn create_smart_playlist(&self, name: &str, rules: &SmartRules) -> Result<String>;
+
+    /// Writes the fields `update` names and answers how the playlist reads after the write.
+    /// Fields the update leaves as `None` keep their values.
+    async fn update_smart_playlist(
+        &self,
+        playlist_id: &str,
+        update: SmartPlaylistUpdate,
+    ) -> Result<SmartPlaylist>;
+}
+
+/// The account keeps internet radio stations on its server. Stations of Sonora's own play with
+/// any provider, so this only says where new ones go.
+#[async_trait]
+pub trait RadioStations: Send + Sync {
+    async fn radio_stations(&self) -> Result<Vec<RadioStation>>;
+    async fn add_radio_station(&self, draft: &StationDraft) -> Result<()>;
+
+    /// Replaces the name, address and website of the station `id`.
+    async fn edit_radio_station(&self, id: &str, draft: &StationDraft) -> Result<()>;
+    async fn remove_radio_station(&self, id: &str) -> Result<()>;
+}
+
+/// The server makes a public link to an item on request. Callers ask only when
+/// `MusicApi::share_url` has no link.
+#[async_trait]
+pub trait ServerShares: Send + Sync {
+    /// A public link to `id`, reusing one the server already made for the same item.
+    async fn server_share(&self, kind: MediaKind, id: &str) -> Result<String>;
+}
+
+/// The listener's library is apart from their favorites, and tracks and albums are put into it
+/// and taken out, as on Apple Music. An artist is never added, since a library artist is one
+/// whose music is there.
+#[async_trait]
+pub trait EditableLibrary: Send + Sync {
+    async fn set_in_library(&self, kind: MediaKind, id: &str, present: bool) -> Result<()>;
+}
+
+/// The provider's tracks are files whose tags the listener can read and rewrite.
+#[async_trait]
+pub trait TagEditing: Send + Sync {
+    async fn track_tags(&self, track_id: &str) -> Result<TrackTags>;
+    async fn set_track_tags(&self, track_id: &str, tags: TrackTags) -> Result<()>;
+}
+
+/// The provider's tracks are files the listener can delete from disk.
+#[async_trait]
+pub trait FileDeletion: Send + Sync {
+    async fn delete_track_file(&self, track_id: &str) -> Result<()>;
+}
+
+/// Playlists can be read from and written to M3U files.
+#[async_trait]
+pub trait PlaylistFiles: Send + Sync {
+    /// Reads the M3U or M3U8 playlist at `path`, or gathers the folder at `path` with every
+    /// folder inside it, into a new playlist named after what was picked. A file the library
+    /// does not hold is left out and counted.
+    async fn import_playlist(&self, path: &Path) -> Result<ImportedPlaylist>;
+
+    /// Writes a playlist to `path` as M3U8.
+    async fn export_playlist(&self, playlist_id: &str, path: &Path) -> Result<()>;
+}
+
+/// The provider knows sections of a track that are not music, such as a sponsor read in a
+/// video, so playback can skip them.
+#[async_trait]
+pub trait SkipSegments: Send + Sync {
+    /// The sections to skip in `track_id`, a provider id of this provider's.
+    async fn skip_segments(&self, track_id: &str) -> Result<Vec<SkipSegment>>;
+}
+
+/// Tracks carry a play count worth a column of its own.
+pub struct Playcounts;
+
+/// The server converts tracks on request, as [`crate::Transcode`] asks.
+pub struct Transcodes;
+
+/// Played tracks can be kept in the [`crate::vault`], so playing one again downloads nothing.
+pub struct Keeps;
+
+/// Tracks can be downloaded. Whether a download then plays with no network is up to the
+/// player, through [`crate::Player::plays_offline`].
+pub struct Downloads;
+
+/// Downloads are kept as plain audio files another player opens, in a folder the listener can
+/// open. Only a service whose bytes carry no protection of their own does this.
+pub struct PlainDownloads;
+
+/// The stream levels the service serves, best first. Without it there is nothing to choose
+/// between, so the setting stays hidden.
+pub struct Qualities(pub &'static [Offer]);
+
+/// The initial interval between starting downloads, adjusted according to provider responses.
+/// A nonzero interval limits downloads to one at a time.
+pub struct DownloadGap(pub Duration);
+
+/// The library's Songs page comes in the order its songs were added but carries no date for
+/// each, and this says which end is newest. The page then sorts by Date added through that
+/// order and shows no Date added column.
+pub struct SongArrival(pub Arrival);
+
+/// The same as [`SongArrival`], for the songs of a playlist the listener owns. Anyone else's
+/// playlist keeps the order its curator gave it.
+pub struct PlaylistArrival(pub Arrival);
+
+impl Feature for dyn Radio {}
+impl Feature for dyn CollectionRadio {}
+impl Feature for dyn NewReleases {}
+impl Feature for dyn Pins {}
+impl Feature for dyn PlaylistCovers {}
+impl Feature for dyn PlaylistOrder {}
+impl Feature for dyn PlaylistVisibility {}
+impl Feature for dyn SmartPlaylists {}
+impl Feature for dyn RadioStations {}
+impl Feature for dyn ServerShares {}
+impl Feature for dyn EditableLibrary {}
+impl Feature for dyn TagEditing {}
+impl Feature for dyn FileDeletion {}
+impl Feature for dyn PlaylistFiles {}
+impl Feature for dyn SkipSegments {}
+impl Feature for Playcounts {}
+impl Feature for Transcodes {}
+impl Feature for Keeps {}
+impl Feature for Downloads {}
+impl Feature for PlainDownloads {}
+impl Feature for Qualities {}
+impl Feature for DownloadGap {}
+impl Feature for SongArrival {}
+impl Feature for PlaylistArrival {}

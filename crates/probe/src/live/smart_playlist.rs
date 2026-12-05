@@ -1,5 +1,6 @@
 use anyhow::{Context as _, Result, bail};
 use music::MusicApi;
+use music::features::SmartPlaylists;
 use music::smart::{RuleGroup, SmartPlaylistUpdate, SmartRules};
 use subsonic::{SubsonicClient, auth};
 

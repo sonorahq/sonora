@@ -1,7 +1,8 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Context, SharedString, div};
 use i18n::t;
-use state::{Network, Sonora};
+use music::features::{Keeps, PlainDownloads};
+use state::{Network, Shelf, Sonora};
 use ui::{ActiveTheme as _, Button, Switch};
 
 use super::rows::outward;
@@ -19,9 +20,10 @@ impl SettingsView {
     /// that saves them as plain files. The space each takes always shows, since files stay on
     /// disk across providers.
     pub(super) fn storage_groups(&self, cx: &App) -> Vec<Group> {
-        let capabilities = self.session.read(cx).capabilities();
+        let session = self.session.read(cx);
+        let features = session.features_of(Shelf::Streaming);
         let mut cache = Vec::new();
-        if capabilities.keeps {
+        if features.has::<Keeps>() {
             cache.push(Slot::KeepTracks);
             if self.playback.read(cx).keep_tracks() && !self.soloist_plays(cx) {
                 cache.push(Slot::CacheSize);
@@ -29,7 +31,7 @@ impl SettingsView {
         }
         cache.push(Slot::CacheUsage);
         let mut downloads = vec![Slot::OfflineMode];
-        if capabilities.downloads && capabilities.plain_downloads {
+        if session.downloads() && features.has::<PlainDownloads>() {
             downloads.push(Slot::OpenDownloads);
         }
         downloads.push(Slot::DownloadsUsage);
