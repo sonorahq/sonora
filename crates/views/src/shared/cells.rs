@@ -343,7 +343,9 @@ pub(crate) fn artists<F>(
 ) -> AnyElement {
     cell.frame()
         .child(
-            artist_links(SharedString::new_static("artist"), artists, fallback, color).truncate(),
+            artist_links(SharedString::new_static("artist"), artists, fallback, color)
+                .truncate()
+                .quiet(cell.tipped),
         )
         .into_any_element()
 }
@@ -552,8 +554,10 @@ pub(crate) fn title<F>(
         .into_any_element()
 }
 
-/// The artists of a track as a second, smaller line under its title.
+/// The artists of a track as a second, smaller line under its title. `quiet` keeps a cut line's
+/// tooltip off, as `Cell::tipped` does.
 pub(crate) fn artists_under(
+    quiet: bool,
     artists: &[ArtistRef],
     fallback: impl Into<SharedString>,
     color: Hsla,
@@ -568,7 +572,9 @@ pub(crate) fn artists_under(
         .text_size(theme.text(Text::Small))
         .line_height(relative(STACKED_LEADING))
         .child(
-            artist_links(SharedString::new_static("artist"), artists, fallback, color).truncate(),
+            artist_links(SharedString::new_static("artist"), artists, fallback, color)
+                .truncate()
+                .quiet(quiet),
         )
         .into_any_element()
 }

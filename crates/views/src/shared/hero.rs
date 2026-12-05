@@ -635,16 +635,13 @@ impl RenderOnce for PageHero {
                                     .min_w_0()
                                     .truncate()
                                     .tails()
-                                    .when(!self.title.is_empty(), |this| {
-                                        this.tip_label(self.title.clone(), Perch::Below)
-                                    })
                                     .when_some(drag_start, |this, drag_start: Rc<DragStart>| {
                                         this.on_mouse_down(
                                             MouseButton::Right,
                                             move |event, window, cx| drag_start(event, window, cx),
                                         )
                                     })
-                                    .child(self.title),
+                                    .child(ui::ClippedText::new("text", self.title)),
                             )
                             .when(self.explicit, |this| {
                                 this.child(

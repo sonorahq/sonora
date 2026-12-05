@@ -68,6 +68,8 @@ pub struct ClippedText {
     styled: StyledText,
     perch: Perch,
     quiet: bool,
+    /// What the tooltip says in place of the text itself.
+    tip: Option<SharedString>,
 }
 
 /// What a `ClippedText` keeps from prepaint to paint while its text is cut short.
@@ -104,6 +106,7 @@ impl ClippedText {
             text,
             perch: Perch::Below,
             quiet: false,
+            tip: None,
         }
     }
 
@@ -126,6 +129,13 @@ impl ClippedText {
     /// tooltip says something more useful.
     pub fn quiet(mut self, quiet: bool) -> Self {
         self.quiet = quiet;
+        self
+    }
+
+    /// Shows `tip` in the tooltip in place of the text, such as the names a cut-short line of
+    /// links left out after this one.
+    pub fn tip(mut self, tip: Option<SharedString>) -> Self {
+        self.tip = tip;
         self
     }
 }
@@ -169,7 +179,7 @@ impl Element for ClippedText {
         // The global id and the element state are only made for text that is cut short. A
         // tooltip left over from a frame when it was is dropped with the unvisited state, and
         // one raised for other text is dropped when the text changes.
-        let text = self.text.clone();
+        let text = self.tip.clone().unwrap_or_else(|| self.text.clone());
         window.with_global_id(self.id.clone(), |global_id, window| {
             window.with_element_state(
                 global_id,
@@ -178,9 +188,10 @@ impl Element for ClippedText {
                         .filter(|(shown, _)| *shown == text)
                         .map(|(_, tooltip)| tooltip)
                         .unwrap_or_default();
+                    let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
                     let tip = ClippedTip {
-                        tooltip_id: tooltip.prepaint(window),
-                        hitbox: window.insert_hitbox(bounds, HitboxBehavior::Normal),
+                        tooltip_id: tooltip.prepaint(&hitbox, window),
+                        hitbox,
                         tooltip: tooltip.clone(),
                     };
                     (Some(tip), (text, tooltip))
@@ -204,7 +215,7 @@ impl Element for ClippedText {
         let Some(tip) = tip.take() else {
             return;
         };
-        let text = self.text.clone();
+        let text = self.tip.clone().unwrap_or_else(|| self.text.clone());
         let perch = match self.perch {
             Perch::Follow => Perch::Below,
             perch => perch,

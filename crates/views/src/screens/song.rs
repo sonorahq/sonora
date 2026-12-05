@@ -377,8 +377,12 @@ impl SongView {
                         // unlinked row has no node of its own and exposes each line instead.
                         let linked = credit.id.is_some();
                         let line = |id: (&'static str, usize), text: SharedString| match linked {
-                            true => div().id(id).child(text),
-                            false => ui::spoken(id, text),
+                            true => div().id(id).child(ui::ClippedText::new("text", text)),
+                            false => div()
+                                .id(id)
+                                .role(Role::Label)
+                                .aria_value(text.clone())
+                                .child(ui::ClippedText::new("text", text)),
                         };
                         let row = div()
                             .flex()

@@ -14,7 +14,7 @@ use crate::metrics::Text;
 use crate::motion::{HoverFade, mix};
 use crate::popover::{Popover, Popovers};
 use crate::theme::ActiveTheme as _;
-use crate::tooltip::{Perch, Tipped as _};
+use crate::tooltip::{ClippedText, Perch, Tipped as _};
 
 /// How thick the ring around the chosen card draws.
 const RING: Pixels = px(2.);
@@ -209,6 +209,7 @@ impl RenderOnce for OptionCard {
             on_click,
             delete,
         } = self;
+        let tipped = tooltip.is_some();
 
         let theme = *cx.theme();
         let height = height.unwrap_or(theme.metrics.list_row * 1.5);
@@ -344,7 +345,12 @@ impl RenderOnce for OptionCard {
                             .text_size(theme.text(Text::Label))
                             .text_color(color)
                             .when(selected, |this| this.font_weight(FontWeight::MEDIUM))
-                            .child(div().min_w_0().truncate().child(label))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(ClippedText::new("label", label).quiet(tipped)),
+                            )
                             .when(variants.is_some(), |this| {
                                 this.child(
                                     svg()
@@ -383,7 +389,7 @@ impl RenderOnce for OptionCard {
                                 .truncate()
                                 .text_size(theme.text(Text::Small))
                                 .text_color(theme.muted_foreground)
-                                .child(detail),
+                                .child(ClippedText::new("detail", detail).quiet(tipped)),
                         )
                     }),
             )

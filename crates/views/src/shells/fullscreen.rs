@@ -897,7 +897,7 @@ impl FullscreenView {
                                 }),
                             )
                             .when(shadowed, |this| this.text_shadow(shadow))
-                            .child(title),
+                            .child(ui::ClippedText::new("text", title)),
                     )
                     .child(div().flex().flex_1().child(trailing(track, cx))),
             )

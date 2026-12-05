@@ -24,7 +24,7 @@ use crate::separator::Separator;
 use crate::shield::Shield;
 use crate::table::{SelectNext, SelectPrevious};
 use crate::theme::ActiveTheme as _;
-use crate::tooltip::{Perch, Tipped as _};
+use crate::tooltip::{ClippedText, Perch, Tipped as _};
 
 pub const MENU_CONTEXT: &str = "Menu";
 
@@ -1033,7 +1033,10 @@ impl RenderOnce for Menu {
                                         .when_some(face, |this, family| {
                                             this.font(gpui::font(family))
                                         })
-                                        .child(label),
+                                        .child(
+                                            ClippedText::new("label", label)
+                                                .quiet(tooltip.is_some()),
+                                        ),
                                 )
                                 .when_some(detail, |this, detail| this.child(detail)),
                         ),

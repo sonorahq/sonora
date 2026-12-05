@@ -276,7 +276,7 @@ impl RadioView {
         .stops()
         .when(!caption.is_empty(), |card| {
             card.description(caption.clone())
-                .meta(SharedString::from(caption))
+                .meta(ui::ClippedText::new("meta", caption))
         })
         .play(playing, move |_, _, cx| match current {
             true => toggled.update(cx, |playback, cx| playback.toggle_play(cx)),

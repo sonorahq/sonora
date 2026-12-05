@@ -29,7 +29,7 @@ use crate::popup::Popup;
 use crate::scrollbar::Scrollbar;
 use crate::skeleton::Skeleton;
 use crate::theme::ActiveTheme as _;
-use crate::tooltip::{Perch, Tipped as _};
+use crate::tooltip::{ClippedText, Perch, Tipped as _};
 use crate::{Filter, SortAxis};
 
 pub use layout::{ColumnSpec, Layout, Sort, Sorting, Width, rank};
@@ -2305,7 +2305,12 @@ impl<S: TableSource> TableState<S> {
                     .items_center()
                     .gap_2()
                     .children(inline_glyph)
-                    .child(div().min_w_0().truncate().child(label)),
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .child(ClippedText::new("label", label)),
+                    ),
             )
             .into_any_element()
     }

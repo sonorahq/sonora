@@ -153,7 +153,7 @@ impl SettingsView {
                         div()
                             .min_w_0()
                             .truncate()
-                            .child(SharedString::from(station.name.clone())),
+                            .child(ui::ClippedText::new("name", station.name.clone())),
                     )
                     .children(host.map(|host| {
                         div()
@@ -161,7 +161,7 @@ impl SettingsView {
                             .truncate()
                             .text_size(theme.text(Text::Small))
                             .text_color(theme.muted_foreground)
-                            .child(SharedString::from(host))
+                            .child(ui::ClippedText::new("host", host))
                     })),
             )
             .child(

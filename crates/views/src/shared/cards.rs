@@ -102,7 +102,7 @@ pub(crate) fn playlist_card(
         )
         .weight(FontWeight::SEMIBOLD)
         .underline()
-        .meta(SharedString::from(playlist.owner.clone()))
+        .meta(ui::ClippedText::new("meta", playlist.owner.clone()))
         .play(playing, {
             let origin = origin.clone();
             move |_, _, cx| {
@@ -195,7 +195,7 @@ pub(crate) fn item_card(
         GenreItem::Album(album) => album_card(id, album, playback, cx),
         GenreItem::Playlist(playlist) => playlist_card(id, playlist, playback, cx)
             .aria_description(playlist_meta(playlist))
-            .meta(playlist_meta(playlist)),
+            .meta(ui::ClippedText::new("meta", playlist_meta(playlist))),
         GenreItem::Artist(artist) => artist_card(id, artist, playback, cx),
         GenreItem::Genre(genre) => genre_card(id, genre),
         GenreItem::Track(track) => {
@@ -339,7 +339,11 @@ pub(crate) fn listed(
                 t!("kind-playlist"),
                 playlist_meta(playlist),
             ]))
-            .meta(tagged(t!("kind-playlist"), playlist_meta(playlist), &theme)),
+            .meta(tagged(
+                t!("kind-playlist"),
+                ui::ClippedText::new("meta", playlist_meta(playlist)),
+                &theme,
+            )),
         _ => card,
     }
 }

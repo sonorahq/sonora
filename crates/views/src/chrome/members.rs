@@ -224,7 +224,13 @@ impl Render for Members {
                         })
                         .child(jam::face(member, theme.metrics.control_small)),
                 )
-                .child(div().flex_1().min_w_0().truncate().child(shown))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(ui::ClippedText::new("name", shown)),
+                )
                 .when(picked, |this| {
                     this.child(
                         svg()
@@ -290,7 +296,7 @@ impl Render for Members {
                                 .truncate()
                                 .text_size(theme.text(Text::Small))
                                 .text_color(theme.muted_foreground)
-                                .child(status),
+                                .child(ui::ClippedText::new("status", status)),
                         ),
                 )
                 .child(
