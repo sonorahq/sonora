@@ -13,6 +13,8 @@ const GRIP: Pixels = px(12.);
 /// The breadth of a grip that clears a scrollbar, which starts where the scrollbar's hit area
 /// ends so the two never overlap.
 const CLEAR_GRIP: Pixels = px(8.);
+/// The width of the panel's edge border, which absolute children are placed inside of.
+const BORDER: Pixels = px(1.);
 const GRIP_PRIORITY: usize = 0;
 
 type Resize = Box<dyn Fn(&Pixels, &mut Window, &mut App) + 'static>;
@@ -207,7 +209,7 @@ fn grip(
     let (outer, breadth) = match clearance {
         Clearance::None => (-GRIP / 2., GRIP),
         Clearance::Own => (-(scrollbar::REACH + CLEAR_GRIP), CLEAR_GRIP),
-        Clearance::Neighbour => (scrollbar::REACH, CLEAR_GRIP),
+        Clearance::Neighbour => (scrollbar::REACH - BORDER, CLEAR_GRIP),
     };
 
     div()
