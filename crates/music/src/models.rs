@@ -157,6 +157,10 @@ pub struct TrackMeta {
     pub bpm: Option<f32>,
     pub languages: Vec<String>,
     pub credits: Vec<Credit>,
+    /// The classical work the track is a movement of, such as a symphony, so an album can head
+    /// each work's tracks with its name. Left out of a stored row when unknown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub work: Option<String>,
 }
 
 /// What a track with no [`TrackMeta`] reads as.
@@ -169,6 +173,7 @@ static NO_META: TrackMeta = TrackMeta {
     bpm: None,
     languages: Vec::new(),
     credits: Vec::new(),
+    work: None,
 };
 
 impl TrackMeta {
@@ -1163,6 +1168,7 @@ mod tests {
                         id: None,
                     },
                 ],
+                work: None,
             }
             .into(),
         }

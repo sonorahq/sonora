@@ -16,6 +16,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On Deezer artist pages, your favorite songs include the ones the artist features on, and an Appears on row shows the releases they guest on.
 - Hover a title, artist or any other name cut short with an ellipsis to read it in full.
 - Create Plex smart playlists and edit the rules of the ones you already have from the playlists menu.
+- Classical albums from Navidrome group their movements under the name of each work, such as a symphony or suite.
 - Cap how many frames a second Sonora draws under Settings → General, to spare the GPU on a high refresh rate display.
 
 ### Changed
@@ -29,6 +30,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On Linux, a title or lyric with a character none of your fonts has no longer makes Sonora load every installed font and keep it in memory, which took close to 200 MB on a computer with many fonts.
 - Background vocals in lyrics from Navidrome and other Subsonic servers keep the spaces between their words.
 - With Row height set to Compact, song lists show artists in their own column again instead of under the title, and their rows are as short as they used to be.
+- When songs of one album each have their own cover, your Discord status shows each song's cover instead of keeping the first one for the whole album.
 
 ## [0.52.0] - 2026-12-05
 

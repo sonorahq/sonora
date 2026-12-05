@@ -44,6 +44,12 @@ pub fn track(song: Child, cover: Option<String>) -> Track {
             tags: song.groupings.unwrap_or_default(),
             moods: song.moods.unwrap_or_default(),
             bpm: song.bpm.filter(|bpm| *bpm > 0).map(|bpm| bpm as f32),
+            work: song
+                .works
+                .unwrap_or_default()
+                .into_iter()
+                .map(|work| work.name.trim().to_owned())
+                .find(|name| !name.is_empty()),
             ..TrackMeta::default()
         }
         .into(),
