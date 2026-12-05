@@ -14,10 +14,10 @@ use engine::Loudness;
 use music::cover::{self, CoverLimits};
 use music::features::{CollectionRadio, PlaylistCovers, Radio};
 use music::{
-    AccountChoice, Album, AlbumCatalogue, AlbumDetail, Artist, ArtistProfile, ArtistRef, Encoding,
-    Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, MediaKind, MusicApi, Offer, Page, Pages,
-    Playlist, PlaylistDetail, Quality, RadioSeed, ReleaseDate, SUGGESTIONS, SavedArtist, Track,
-    UpcomingRelease, UserProfile, distinct_covers, escape,
+    AccountChoice, Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile,
+    ArtistRef, Encoding, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, MediaKind,
+    MusicApi, Offer, Page, Pages, Playlist, PlaylistDetail, Quality, RadioSeed, ReleaseDate,
+    SUGGESTIONS, SavedArtist, Track, UpcomingRelease, UserProfile, distinct_covers, escape,
 };
 use serde_json::{Value, json};
 use tokio::sync::RwLock;
@@ -96,6 +96,10 @@ const TOP_SONGS: u32 = 100;
 /// The page sizes for releases and their embedded songs while building an artist's queue.
 const WHOLE_RELEASES: u32 = 100;
 const RELEASE_SONGS: u32 = 1000;
+/// How many releases an artist only features on the artist page asks for.
+const APPEARANCES: u32 = 100;
+/// The gateway's role for an artist who features on a release rather than leading it.
+const FEATURED_ROLE: u32 = 5;
 
 const PORTRAIT_LIMIT: usize = 24;
 /// How many related artists lend their albums to a thin rail, and how many albums each
@@ -187,6 +191,9 @@ struct Session {
     plan: usize,
     /// Whether the account belongs to a family plan, whose other profiles it can switch to.
     family: bool,
+    /// The id of the playlist that holds the profile's favorite songs, empty when the user data
+    /// names none.
+    loved: String,
 }
 
 impl Session {
@@ -297,6 +304,7 @@ impl DeezerClient {
                     license_token: String::new(),
                     plan: 0,
                     family: false,
+                    loved: String::new(),
                 }),
                 secret: OnceLock::new(),
                 slot: Mutex::new(Instant::now()),
@@ -348,12 +356,17 @@ impl DeezerClient {
             .to_owned();
         let plan = plan(&user["OPTIONS"]);
         let family = wire::truthy(&user["MULTI_ACCOUNT"], &["ENABLED"]);
+        let loved = user
+            .get("LOVEDTRACKS_ID")
+            .and_then(wire::id)
+            .unwrap_or_default();
         let mut session = self.inner.session.write().await;
         session.profile = profile;
         session.api_token = api_token;
         session.license_token = license_token;
         session.plan = plan;
         session.family = family;
+        session.loved = loved;
         Ok(())
     }
 
@@ -761,12 +774,22 @@ impl DeezerClient {
 
     /// One page of the user's favorite songs from `start`, newest first, and how many rows the
     /// gateway listed on it, which is where the next page starts even when a row was unreadable.
+    /// The songs come from the loved tracks playlist, whose rows name every artist with an id,
+    /// while `favorite_song.getList` names the main artist alone.
     async fn favorite_songs(&self, user_id: &str, start: usize) -> Result<(Page<Track>, usize)> {
-        let results = self
-            .gw(
+        let loved = self.inner.session.read().await.loved.clone();
+        let (method, input) = match loved.is_empty() {
+            true => (
                 "favorite_song.getList",
                 json!({ "user_id": user_id, "start": start, "nb": LIBRARY_PAGE }),
-            )
+            ),
+            false => (
+                "playlist.getSongs",
+                json!({ "playlist_id": loved, "start": start, "nb": LIBRARY_PAGE }),
+            ),
+        };
+        let results = self
+            .gw(method, input)
             .await
             .context("cannot load the favorite tracks")?;
         let listed = results["data"].as_array().map_or(0, Vec::len);
@@ -1201,6 +1224,38 @@ impl MusicApi for DeezerClient {
             followers: None,
             top_tracks: top.map(|page| wire::track_list(&page)).unwrap_or_default(),
             albums,
+        })
+    }
+
+    /// The releases the artist features on, in Deezer's order. The overview already holds the
+    /// artist's own albums and top tracks, so those stay as they are. A release listed twice
+    /// under the same title and artists, such as a clean and an explicit edition, is kept once.
+    async fn artist_catalogue(&self, artist_id: &str, _known: &[Track]) -> Result<ArtistCatalogue> {
+        let releases = self
+            .gw(
+                "album.getDiscography",
+                json!({
+                    "art_id": artist_id,
+                    "discography_mode": "all",
+                    "filter_role_id": [FEATURED_ROLE],
+                    "nb": APPEARANCES,
+                    "nb_songs": 0,
+                    "start": 0,
+                }),
+            )
+            .await
+            .context("cannot load what the artist appears on")?;
+        let mut seen = HashSet::new();
+        let appears_on = releases["data"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(wire::album)
+            .filter(|album| seen.insert((album.name.to_lowercase(), album.artists.to_lowercase())))
+            .collect();
+        Ok(ArtistCatalogue {
+            appears_on,
+            ..ArtistCatalogue::default()
         })
     }
 
