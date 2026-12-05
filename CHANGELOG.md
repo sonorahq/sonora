@@ -79,6 +79,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Covers appear sooner and cost far less CPU while you scroll albums, songs and Home, most of all with large cover art in a local library.
 - Covers download at the size they are drawn, Sonora uses less memory on a large library, and it stops redrawing while paused.
 - The first scan of a large local library writes its cache many times faster.
+- Search suggestions show songs, artists and albums as each arrives instead of waiting for the slowest, and pressing Enter shows what they found at once while the full results load.
 
 ### Fixed
 

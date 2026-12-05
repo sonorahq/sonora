@@ -565,13 +565,30 @@ pub trait MusicApi: Send + Sync {
         }
     }
 
-    /// Optionally delivers successful categories while the combined search is in flight.
+    /// What [`search_all`](Self::search_all) finds, with each kind handed to `preview` as it
+    /// lands, so a quick kind shows while a slow one is still on its way. The default runs the
+    /// four searches at once, so a provider that overrides `search_all` overrides this too.
     async fn search_with_preview(
         &self,
         query: &str,
-        _preview: tokio::sync::mpsc::Sender<SearchPart>,
+        preview: tokio::sync::mpsc::Sender<SearchPart>,
     ) -> Found {
-        self.search_all(query).await
+        Found::streamed(
+            self.search(query),
+            self.search_albums(query),
+            self.search_playlists(query),
+            self.search_artists(query),
+            &preview,
+        )
+        .await
+    }
+
+    /// The few best hits of each kind, for a panel that suggests them while a query is typed,
+    /// handed over as they land like [`search_with_preview`](Self::search_with_preview). The
+    /// default searches as fully as the search page does. A provider whose answers weigh a lot
+    /// asks for fewer.
+    async fn suggest(&self, query: &str, preview: tokio::sync::mpsc::Sender<SearchPart>) -> Found {
+        self.search_with_preview(query, preview).await
     }
 
     async fn home(&self) -> Result<HomeFeed> {

@@ -1553,6 +1553,15 @@ impl MusicApi for AppleClient {
         }
     }
 
+    /// The one catalog request answers every kind at once, so nothing lands early.
+    async fn search_with_preview(
+        &self,
+        query: &str,
+        _preview: tokio::sync::mpsc::Sender<SearchPart>,
+    ) -> Found {
+        self.search_all(query).await
+    }
+
     /// A catalog song or library song, with its artists and album so both are somewhere to go.
     async fn track(&self, track_id: &str) -> Result<Track> {
         if Self::is_mine(track_id) {

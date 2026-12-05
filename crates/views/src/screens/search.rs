@@ -366,7 +366,9 @@ impl SearchView {
     }
 
     fn search_text(&mut self, query: &str, cx: &mut Context<Self>) {
-        self.search.update(cx, |search, cx| search.ask(query, cx));
+        let suggestions = self.suggestions.clone();
+        self.search
+            .update(cx, |search, cx| search.ask_after(query, &suggestions, cx));
         self.close_panel(cx);
     }
 

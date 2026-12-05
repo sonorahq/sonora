@@ -199,6 +199,16 @@ impl Catalog {
             && self.playlists.is_empty()
             && self.artists.is_empty()
     }
+
+    /// Takes in the kind a search handed over early, in place of what that kind held.
+    fn put(&mut self, part: SearchPart) {
+        match part {
+            SearchPart::Tracks(rows) => self.tracks = rows,
+            SearchPart::Albums(rows) => self.albums = rows,
+            SearchPart::Artists(rows) => self.artists = rows,
+            SearchPart::Playlists(rows) => self.playlists = rows,
+        }
+    }
 }
 
 /// A typed query lowercased and split into the terms that each have to fit.
@@ -320,7 +330,10 @@ pub struct Search {
     portraits: Portraits,
     hits: Vec<Hit>,
     preview_hits: Option<Vec<Hit>>,
-    preview_columns: bool,
+    /// Whether this search suggests hits while a query is typed: it asks the provider for its
+    /// few best and ranks each kind in as it lands. The search page's own search gathers the
+    /// whole answer and shows the early kinds in its columns alone.
+    suggesting: bool,
     loading: bool,
     error: Option<String>,
     session: Entity<Session>,
@@ -370,7 +383,7 @@ impl Search {
             portraits: Portraits::default(),
             hits: Vec::new(),
             preview_hits: None,
-            preview_columns: false,
+            suggesting: true,
             loading: false,
             error: None,
             session,
@@ -382,9 +395,10 @@ impl Search {
         }
     }
 
-    /// Delivers early provider results to the full search page's columns.
+    /// Makes this the full search page's search, which asks for the whole answer and delivers
+    /// early provider results to the page's columns alone.
     pub fn with_column_previews(mut self) -> Self {
-        self.preview_columns = true;
+        self.suggesting = false;
         self
     }
 
@@ -443,6 +457,18 @@ impl Search {
         self.error = None;
     }
 
+    /// Asks `query` like [`ask`](Self::ask), starting from what `suggested` already found for it
+    /// in full, so a submitted query shows the suggested hits at once while the whole answer
+    /// loads.
+    pub fn ask_after(&mut self, query: &str, suggested: &Entity<Search>, cx: &mut Context<Self>) {
+        let query = query.trim();
+        let them = suggested.read(cx);
+        if self.query != query && them.served.as_deref() == Some(query) && them.linked.is_none() {
+            self.catalog = them.catalog.clone();
+        }
+        self.ask(query, cx);
+    }
+
     /// Debounces text searches and resolves active-provider links into metadata and name searches.
     /// Changing the query cancels pending work and signing out clears the results.
     pub fn ask(&mut self, query: &str, cx: &mut Context<Self>) {
@@ -495,7 +521,7 @@ impl Search {
         cx.notify();
 
         let io = self.io.clone();
-        let preview_columns = self.preview_columns;
+        let suggesting = self.suggesting;
         self.task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(DEBOUNCE).await;
 
@@ -546,11 +572,9 @@ impl Search {
 
             let (preview, mut updates) = tokio::sync::mpsc::channel(4);
             let request = io.spawn(async move {
-                if preview_columns {
-                    client.search_with_preview(&asked, preview).await
-                } else {
-                    drop(preview);
-                    client.search_all(&asked).await
+                match suggesting {
+                    true => client.suggest(&asked, preview).await,
+                    false => client.search_with_preview(&asked, preview).await,
                 }
             });
             let _abort =
@@ -561,13 +585,14 @@ impl Search {
                     if this.query != query {
                         return false;
                     }
-                    let pending = pending.get_or_insert_with(|| this.catalog.clone());
-                    match part {
-                        SearchPart::Tracks(rows) => pending.tracks = rows,
-                        SearchPart::Albums(rows) => pending.albums = rows,
-                        SearchPart::Artists(rows) => pending.artists = rows,
-                        SearchPart::Playlists(rows) => pending.playlists = rows,
+                    // suggestions show a quick kind at once rather than wait on the slowest
+                    if this.suggesting {
+                        this.catalog.put(part);
+                        this.rank(cx);
+                        return true;
                     }
+                    let pending = pending.get_or_insert_with(|| this.catalog.clone());
+                    pending.put(part);
                     let mut hits = this.ranked(pending, cx);
                     if let Some(linked) = &this.linked {
                         hits.retain(|hit| !same_hit(hit, linked));
