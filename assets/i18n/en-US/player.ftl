@@ -175,3 +175,13 @@ lyrics-source = Lyrics from { $source }
 lyrics-source-local = Lyrics from the local file
 lyrics-writers = Written by { $writers }
 lyrics-instrumental-break = Instrumental break
+likers-one = Liked by { $first }
+likers-two = Liked by { $first } and { $second }
+likers-one-more = Liked by { $first } and { $others ->
+    [one] one other
+   *[other] { $others } others
+}
+likers-more = Liked by { $first }, { $second } and { $others ->
+    [one] one other
+   *[other] { $others } others
+}

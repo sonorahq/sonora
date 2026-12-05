@@ -490,8 +490,14 @@ pub(crate) fn artwork(value: &Value, size: &str) -> Option<String> {
 
 /// A user's picture at `size`, unless they never set one.
 fn avatar(user: &Value, size: &str) -> Option<String> {
-    let url = shown(user, "avatar_url").filter(|url| !url.contains(NO_AVATAR))?;
-    Some(sized(url, size).unwrap_or_else(|| url.to_owned()))
+    picture(shown(user, "avatar_url")?, size)
+}
+
+/// The user picture at `url` at `size`, unless it is the one SoundCloud draws for whoever never
+/// set one.
+pub(crate) fn picture(url: &str, size: &str) -> Option<String> {
+    (!url.is_empty() && !url.contains(NO_AVATAR))
+        .then(|| sized(url, size).unwrap_or_else(|| url.to_owned()))
 }
 
 /// The cover of a set, which falls back to the first of its tracks it lists in full, the way

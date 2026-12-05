@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use gpui::{App, Context, Entity, Task};
-use music::{Comment, Engagement, Pages, TrackId};
+use music::{Comment, Contributor, Engagement, Pages, TrackId};
 
 use crate::library::Shelf;
 use crate::{Io, Outcome, Playback, Reposts, Session, SessionEvent, Sonora, Toasts, join};
@@ -79,6 +79,9 @@ pub struct Comments {
     /// had liked it then, which the likes counted then take in.
     engagement: Option<Counted>,
     counting: Option<Task<()>>,
+    /// The people around the listener who liked the song, the ones they follow first.
+    likers: Vec<Contributor>,
+    liking: Option<Task<()>>,
     /// The comments the provider's own player pins along the song, in the song's order, where
     /// it keeps them apart from the listing. They stand in for the timed comments read so far.
     pinned: Option<Vec<Comment>>,
@@ -135,6 +138,8 @@ impl Comments {
             writes: Vec::new(),
             engagement: None,
             counting: None,
+            likers: Vec::new(),
+            liking: None,
             pinned: None,
             pinning: None,
         }
@@ -170,6 +175,12 @@ impl Comments {
             (Some(true), false) => reposts.saturating_sub(1),
             _ => reposts,
         })
+    }
+
+    /// The people around the listener who liked the song, the ones they follow first. Empty
+    /// where the provider cannot tell or nobody near them did.
+    pub fn likers(&self) -> &[Contributor] {
+        &self.likers
     }
 
     /// How many comments the song has, replies included.
@@ -663,6 +674,7 @@ impl Comments {
         let Some(id) = track.provider().map(str::to_owned) else {
             return;
         };
+        self.read_likers(&id, track, client.clone(), cx);
         let read = self.io.spawn(async move { client.engagement(&id).await });
         let held = track.clone();
         self.counting = Some(cx.spawn(async move |this, cx| {
@@ -685,6 +697,35 @@ impl Comments {
                     Err(error) => {
                         log::warn!("comments: cannot count the song's listeners: {error:#}")
                     }
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    /// Reads who around the listener liked the song `track`, whose provider id is `id`.
+    fn read_likers(
+        &mut self,
+        id: &str,
+        track: &TrackId,
+        client: std::sync::Arc<dyn music::MusicApi>,
+        cx: &mut Context<Self>,
+    ) {
+        let id = id.to_owned();
+        let read = self
+            .io
+            .spawn(async move { client.related_likers(&id).await });
+        let held = track.clone();
+        self.liking = Some(cx.spawn(async move |this, cx| {
+            let likers = join(read).await;
+            this.update(cx, |this, cx| {
+                if this.track.as_ref() != Some(&held) {
+                    return;
+                }
+                match likers {
+                    Ok(likers) => this.likers = likers,
+                    Err(error) => log::warn!("comments: cannot read who liked the song: {error:#}"),
                 }
                 cx.notify();
             })
@@ -841,6 +882,8 @@ impl Comments {
         self.task = None;
         self.engagement = None;
         self.counting = None;
+        self.likers.clear();
+        self.liking = None;
         self.pinned = None;
         self.pinning = None;
     }

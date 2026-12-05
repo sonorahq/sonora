@@ -5,6 +5,7 @@ mod api;
 mod auth;
 mod client;
 mod comments;
+mod fans;
 mod hls;
 mod license;
 mod links;

@@ -254,6 +254,18 @@ pub trait MusicApi: Send + Sync {
         Ok(Engagement::default())
     }
 
+    /// Who played the track `track_id` the most. `None` from a provider that ranks no fans, and
+    /// for a track whose artist keeps them hidden.
+    async fn fans(&self, _track_id: &str) -> Result<Option<Fans>> {
+        Ok(None)
+    }
+
+    /// The people around the listener, such as those they follow, who liked the track
+    /// `track_id`, as the provider picks them. A provider that cannot tell answers none.
+    async fn related_likers(&self, _track_id: &str) -> Result<Vec<Contributor>> {
+        Ok(Vec::new())
+    }
+
     /// The ids of every track the listener reposted. Only a provider whose capabilities list
     /// `reposts` answers.
     async fn reposted_tracks(&self) -> Result<Vec<String>> {

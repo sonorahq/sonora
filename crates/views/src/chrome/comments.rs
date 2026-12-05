@@ -28,6 +28,8 @@ use ui::{
 use crate::chrome::{Chrome, PlayerBar, foot_fade, jam};
 use crate::shared::cells;
 use crate::shared::confirm::{Confirm, Kind};
+use crate::shared::likers::liked_by;
+use crate::shared::text::short;
 
 /// How long a comment playback passed stays up.
 const LINGER: Duration = Duration::from_secs(5);
@@ -446,6 +448,19 @@ impl Render for Comments {
             .child(div().flex_1())
             .children(self.song_likes(cx))
             .children(self.song_reposts(cx));
+        let likers = {
+            let thread = Sonora::global(cx).comments.read(cx);
+            thread.track().and_then(|track| {
+                liked_by(
+                    "comments-likers",
+                    thread.likers(),
+                    thread.likes(cx),
+                    Shelf::of_track(track),
+                    theme.sidebar,
+                    cx,
+                )
+            })
+        };
         let root = div()
             .id("comments")
             .role(Role::Complementary)
@@ -455,7 +470,9 @@ impl Render for Comments {
             .size_full()
             .min_h_0()
             .min_w_0()
-            .child(header);
+            .child(header)
+            // who around the listener liked the song, under the title as the counts beside it
+            .children(likers.map(|line| div().flex_none().pl_4().pr_2().pb_2().child(line)));
 
         let thread = Sonora::global(cx).comments.read(cx);
         let state = thread.state().clone();
@@ -1266,22 +1283,6 @@ fn inline(button: Button, cx: &App) -> Button {
         .py_0()
         .text_size(theme.text(Text::Small))
         .font_features(tabular())
-}
-
-/// A count as comment lists put it: in full under a thousand, else shortened.
-fn short(count: u64) -> SharedString {
-    let tenths = |unit: u64| {
-        let scaled = count * 10 / unit;
-        match scaled.is_multiple_of(10) || scaled >= 100 {
-            true => (scaled / 10).to_string(),
-            false => format!("{}.{}", scaled / 10, scaled % 10),
-        }
-    };
-    match count {
-        0..1_000 => SharedString::from(count.to_string()),
-        1_000..1_000_000 => t!("comments-count-thousands", value = tenths(1_000)),
-        _ => t!("comments-count-millions", value = tenths(1_000_000)),
-    }
 }
 
 /// A comment playback passed, up at the foot of the panel for a while.

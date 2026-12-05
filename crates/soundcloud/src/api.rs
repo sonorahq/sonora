@@ -16,9 +16,9 @@ use futures::{StreamExt as _, TryStreamExt as _};
 use music::cover::{self, CoverLimits};
 use music::{
     Album, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Comment, Contributor, CoverSize,
-    Engagement, Feed, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, MediaKind, MusicApi,
-    Page, Pages, Playlist, PlaylistDetail, RadioSeed, SavedArtist, Track, TrackId, UserProfile,
-    order,
+    Engagement, Fans, Feed, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, MediaKind,
+    MusicApi, Page, Pages, Playlist, PlaylistDetail, RadioSeed, SavedArtist, Track, TrackId,
+    UserProfile, order,
 };
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -279,6 +279,18 @@ impl MusicApi for SoundCloudClient {
             .await
             .context("cannot load the track's counts")?;
         Ok(wire::engagement(&track))
+    }
+
+    async fn fans(&self, track_id: &str) -> Result<Option<Fans>> {
+        self.top_fans(numeric(track_id)?)
+            .await
+            .context("cannot load the track's fans")
+    }
+
+    async fn related_likers(&self, track_id: &str) -> Result<Vec<Contributor>> {
+        self.likers_around(numeric(track_id)?)
+            .await
+            .context("cannot load who liked the track")
     }
 
     async fn reposted_tracks(&self) -> Result<Vec<String>> {
