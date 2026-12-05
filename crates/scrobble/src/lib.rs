@@ -22,6 +22,9 @@ mod tealfm;
 /// belong to the play rather than to any one service.
 const MIN_LENGTH: Duration = Duration::from_secs(30);
 const FULL_PLAY: Duration = Duration::from_secs(240);
+/// How far short of the end a play may stop and still count as played to the end, since the last
+/// position report lands a moment before the track does.
+const END_SLACK: Duration = Duration::from_secs(3);
 /// The shares of a track a listener may ask to hear before a play counts. Nothing below Last.fm's
 /// half, so a setting can only make the rule stricter.
 pub const PERCENT_RANGE: RangeInclusive<u8> = 50..=100;
@@ -123,10 +126,11 @@ impl Default for Threshold {
 impl Play {
     /// Whether `played`, the time actually listened with seeks left out, has earned the listen a
     /// submission under `threshold`. A track under thirty seconds never earns one, however long
-    /// it ran.
+    /// it ran, and a share close to the whole track is met [`END_SLACK`] before the end.
     pub fn earned(&self, played: Duration, threshold: Threshold) -> bool {
-        let share = played.as_secs_f64() * 100.
-            >= self.duration.as_secs_f64() * f64::from(threshold.percent);
+        let share = (self.duration.as_nanos() * u128::from(threshold.percent)).div_ceil(100);
+        let share = share.min(self.duration.saturating_sub(END_SLACK).as_nanos());
+        let share = played.as_nanos() >= share;
         self.duration >= MIN_LENGTH && (share || threshold.full_play && played >= FULL_PLAY)
     }
 
