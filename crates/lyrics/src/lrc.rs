@@ -224,6 +224,8 @@ pub fn normalize(lines: &mut Vec<LyricsLine>) {
     *lines = normalized;
 }
 
+/// Wraps every background lane without parentheses of its own in them. The lane keeps its own
+/// text, since providers that trim each word would otherwise lose the spaces between words.
 fn bracket(lines: &mut [LyricsLine]) {
     for lane in lines.iter_mut().flat_map(|line| line.secondary.iter_mut()) {
         if lane.text.trim().is_empty() || lane.text.contains(['(', ')']) {
@@ -238,7 +240,7 @@ fn bracket(lines: &mut [LyricsLine]) {
             continue;
         };
         if let Some(first) = words.iter_mut().find(|word| !word.text.trim().is_empty()) {
-            first.text.insert(0, '(');
+            first.text = format!("({}", first.text.trim_start());
         }
         if let Some(last) = words
             .iter_mut()
@@ -247,7 +249,7 @@ fn bracket(lines: &mut [LyricsLine]) {
         {
             last.text = format!("{})", last.text.trim_end());
         }
-        lane.text = words.iter().map(|word| word.text.as_str()).collect();
+        lane.text = format!("({})", lane.text.trim());
     }
 }
 
