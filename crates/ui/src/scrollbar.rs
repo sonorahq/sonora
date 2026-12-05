@@ -147,7 +147,9 @@ pub struct RowMarker {
     pub center: Pixels,
     /// How much of the top of the region a sticky header covers, so a row under it counts as
     /// off screen.
-    pub covered: Pixels,
+    pub covered_top: Pixels,
+    /// How much of the bottom of the region chrome such as a see-through player bar covers.
+    pub covered_bottom: Pixels,
 }
 
 pub struct Scrollbar {
@@ -763,16 +765,17 @@ impl Render for Scrollbar {
 
         // The tick sits where the thumb's middle would be with the row centred, so scrolling to
         // the row brings the thumb onto it even when the thumb is held at its minimum length.
-        // It goes away while the row is on screen below whatever covers the top of the region,
+        // It goes away while the row is on screen clear of whatever covers the region's edges,
         // and a short region never shows it.
         let current = self
             .marker
             .filter(|_| content >= viewport * TICK_SCREENS)
             .filter(|marker| {
-                marker.center < offset + marker.covered || marker.center > offset + viewport
+                marker.center < offset + marker.covered_top
+                    || marker.center > offset + viewport - marker.covered_bottom
             })
             .map(|marker| {
-                let centred = (marker.center - viewport / 2.) / hidden;
+                let centred = ((marker.center - viewport / 2.) / hidden).clamp(0., 1.);
                 let top = (travel * centred + thumb / 2. - TICK_HIT / 2.)
                     .clamp(Pixels::ZERO, (track - TICK_HIT).max(Pixels::ZERO));
                 (marker.center, top)

@@ -2503,6 +2503,7 @@ impl<S: TableSource> Render for TableState<S> {
         div()
             .when_some(self.bar.clone(), |this, bar| {
                 let scroll = bar.read(cx).scroll().clone();
+                let covered = self.viewport.covered;
                 this.on_children_prepainted(move |bounds, _, cx| {
                     let marker = playing_slot.and_then(|slot| {
                         bounds.first().map(|bounds| {
@@ -2510,7 +2511,8 @@ impl<S: TableSource> Render for TableState<S> {
                                 bounds.top() - masked - scroll.bounds().top() - scroll.offset().y;
                             crate::RowMarker {
                                 center: top + head + row * (slot as f32 + 0.5),
-                                covered: head,
+                                covered_top: head,
+                                covered_bottom: covered,
                             }
                         })
                     });
