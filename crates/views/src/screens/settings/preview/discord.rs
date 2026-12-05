@@ -168,6 +168,7 @@ pub(in crate::screens::settings) fn preview(
     let sample = view.previews.picked(cx);
     let choice = view.settings.read(cx).discord_badge();
     let hidden = view.settings.read(cx).discord_without_details();
+    let show_album = view.settings.read(cx).discord_show_album();
     let public_art = sample
         .id
         .as_ref()
@@ -384,7 +385,7 @@ pub(in crate::screens::settings) fn preview(
         false => (
             sample.title.clone(),
             Some(sample.artist.clone()),
-            (!sample.album.is_empty()).then(|| sample.album.clone()),
+            (show_album && !sample.album.is_empty()).then(|| sample.album.clone()),
         ),
     };
     let card = div()

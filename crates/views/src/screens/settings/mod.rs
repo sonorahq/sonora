@@ -1320,6 +1320,8 @@ impl SettingsView {
                     "settings-discord-show-paused-detail",
                     "settings-discord-anonymous",
                     "settings-discord-anonymous-detail",
+                    "settings-discord-show-album",
+                    "settings-discord-show-album-detail",
                     "settings-discord-upload-covers",
                     "settings-discord-upload-covers-detail",
                     "settings-artwork-for-local-files",
