@@ -43,8 +43,9 @@ const SUGGESTED: &str = "20";
 /// How many related tracks one stretch of a radio asks for.
 const RADIO: &str = "50";
 
-/// How many plays one page of the history reads, the most a listing hands out at once.
-const HISTORY: &str = "200";
+/// How many plays one page of the history reads. The history takes a far larger page than other
+/// listings, so for most listeners one read holds all that SoundCloud keeps.
+const HISTORY: &str = "500";
 /// How many of an artist's uploads one page of their singles reads.
 const SINGLES: &str = "50";
 /// How many of the sets holding a track are read to find the release it came out on.
