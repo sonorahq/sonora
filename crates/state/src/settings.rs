@@ -574,6 +574,9 @@ struct Values {
     update_channel: String,
     close_to_tray: bool,
     tray_icon: bool,
+    /// Whether Sonora starts by itself when the user logs in. `Autostart` keeps the system's
+    /// entry in step with it.
+    launch_at_login: bool,
     stay_awake: bool,
     /// Whether a file handed in by the OS goes straight to the now playing view.
     now_playing_on_file_open: bool,
@@ -912,6 +915,7 @@ impl Default for Values {
             update_channel: String::new(),
             close_to_tray: true,
             tray_icon: true,
+            launch_at_login: false,
             stay_awake: true,
             now_playing_on_file_open: true,
             taskbar_progress: true,
@@ -1587,6 +1591,16 @@ impl AppSettings {
 
     pub fn tray_icon(&self) -> bool {
         self.values.tray_icon
+    }
+
+    pub fn launch_at_login(&self) -> bool {
+        self.values.launch_at_login
+    }
+
+    /// Whether the values come from a `settings.json` Sonora can save to. It is false while the
+    /// file cannot be read or does not parse, when defaults stand in for what the user chose.
+    pub fn writable(&self) -> bool {
+        self.writable
     }
 
     /// Whether music keeps the system awake and, in fullscreen, the display.
@@ -2309,6 +2323,11 @@ impl AppSettings {
 
     pub fn set_tray_icon(&mut self, tray_icon: bool, cx: &mut Context<Self>) {
         self.values.tray_icon = tray_icon;
+        self.schedule_save(cx);
+    }
+
+    pub fn set_launch_at_login(&mut self, launch_at_login: bool, cx: &mut Context<Self>) {
+        self.values.launch_at_login = launch_at_login;
         self.schedule_save(cx);
     }
 
@@ -3261,6 +3280,7 @@ impl AppSettings {
     /// Reloads changed sources together so a theme and its selection appear at once.
     fn reload_files(&mut self, changed: FileChanges, cx: &mut Context<Self>) -> FileChanges {
         let previous_theme = self.theme_overrides();
+        let was_writable = self.writable;
         let (themes_changed, themes_retry) = if changed.themes {
             let loaded = themes::load(&themes_path(&self.path), &self.themes);
             let different = loaded.themes != self.themes;
@@ -3280,7 +3300,8 @@ impl AppSettings {
         if settings_changed || previous_theme != self.theme_overrides() {
             cx.emit(Reloaded);
         }
-        if themes_changed || settings_changed {
+        // a file that recovers by being emptied or deleted changes no value but unblocks observers
+        if themes_changed || settings_changed || self.writable != was_writable {
             cx.notify();
         }
         FileChanges {

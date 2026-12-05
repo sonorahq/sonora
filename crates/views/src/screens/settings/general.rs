@@ -17,6 +17,7 @@ impl SettingsView {
     pub(super) fn general_groups(&self) -> Vec<Group> {
         vec![
             Group::new("settings-group-startup").rows([
+                Slot::LaunchAtLogin,
                 Slot::Startup,
                 Slot::Provider,
                 Slot::Language,
@@ -259,6 +260,21 @@ impl SettingsView {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.settings
                         .update(cx, |settings, cx| settings.set_adaptive_menu(!on, cx));
+                }))
+                .into_any_element(),
+        )
+    }
+
+    pub(super) fn launch_at_login_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.settings.read(cx).launch_at_login();
+
+        self.row(
+            t!("settings-launch-at-login"),
+            Switch::new("launch-at-login", on)
+                .name(t!("settings-launch-at-login"))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.settings
+                        .update(cx, |settings, cx| settings.set_launch_at_login(!on, cx));
                 }))
                 .into_any_element(),
         )

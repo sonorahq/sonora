@@ -272,3 +272,4 @@ nav-return-top = Zpět nahoru
 
 # power
 wake-reason = Hraje hudba
+autostart-reason = Otevřít Sonoru po přihlášení

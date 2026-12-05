@@ -264,3 +264,4 @@ nav-return-top = Back to top
 
 # power
 wake-reason = Music is playing
+autostart-reason = Open Sonora when you log in

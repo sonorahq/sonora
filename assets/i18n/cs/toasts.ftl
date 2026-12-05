@@ -204,6 +204,7 @@ toast-downloads-cancelled = { $count ->
 }
 toast-settings-broken = Oprav řádek { $name } v settings.json, aby se změny uložily
 toast-tray-unavailable = Systémová lišta není k dispozici, ikonu nelze zobrazit
+toast-autostart-failed = Nepodařilo se změnit, zda se Sonora otevře po přihlášení
 toast-link-copied = Odkaz zkopírován
 toast-share-failed = Server nedokázal vytvořit odkaz ke sdílení
 toast-lyrics-copied = Text zkopírován

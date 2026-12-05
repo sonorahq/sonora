@@ -1,4 +1,5 @@
 mod artist;
+mod autostart;
 mod catalog;
 mod contributors;
 mod control;
@@ -52,6 +53,7 @@ mod wake;
 mod window_shape;
 
 pub use artist::{ArtistDetail, ArtistDetailEvent};
+pub use autostart::Autostart;
 pub use contributors::{Contributor, Contributors};
 pub use control::Control;
 pub use cover::Cover;
@@ -311,6 +313,7 @@ pub struct Sonora {
     pub updates: Entity<Updates>,
     pub usage: Entity<Usage>,
     pub wake: Entity<Wake>,
+    pub autostart: Entity<Autostart>,
 }
 
 impl Global for Sonora {}
@@ -449,6 +452,7 @@ pub fn init(
     let potoken = potoken::attach(cx);
     let signal = cx.new(|cx| Signal::new(playback.clone(), outputs.clone(), equalizer.clone(), cx));
     let wake = cx.new(|cx| Wake::new(settings.clone(), playback.clone(), io.clone(), cx));
+    let autostart = cx.new(|cx| Autostart::new(settings.clone(), io.clone(), cx));
     let devices = cx.new(|cx| {
         Devices::new(
             playback.clone(),
@@ -525,5 +529,6 @@ pub fn init(
         updates,
         usage,
         wake,
+        autostart,
     });
 }

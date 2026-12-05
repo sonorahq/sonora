@@ -165,6 +165,7 @@ enum Slot {
     Keybind(usize),
     KeybindsReset,
     Startup,
+    LaunchAtLogin,
     Provider,
     Entries,
     RowSize,
@@ -1032,6 +1033,10 @@ impl SettingsView {
         let meta = match slot {
             Slot::Folders | Slot::Stations | Slot::AccountsLink => return None,
             Slot::Startup => (t!("settings-startup"), t!("settings-startup-detail")),
+            Slot::LaunchAtLogin => (
+                t!("settings-launch-at-login"),
+                t!("settings-launch-at-login-detail"),
+            ),
             Slot::Provider => (t!("settings-provider"), t!("settings-provider-detail")),
             Slot::Entries => (t!("settings-entries"), t!("settings-entries-detail")),
             Slot::RowSize => (t!("settings-row-size"), t!("settings-row-size-detail")),
@@ -1366,6 +1371,7 @@ impl SettingsView {
     fn slot_element(&self, slot: Slot, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         match slot {
             Slot::Startup => self.startup_row(cx),
+            Slot::LaunchAtLogin => self.launch_at_login_row(cx),
             Slot::Provider => self.provider_row(cx),
             Slot::Entries => self.entries_row(cx),
             Slot::RowSize => self.row_size_row(cx),

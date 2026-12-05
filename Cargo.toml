@@ -178,6 +178,7 @@ objc2-io-kit = { version = "0.3", default-features = false, features = [
 ] }
 ashpd = { version = "0.13", default-features = false, features = [
     "async-io",
+    "background",
     "inhibit",
     "settings",
 ] }
