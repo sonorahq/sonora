@@ -495,6 +495,14 @@ struct Values {
     sessions_official: bool,
     /// The WebSocket address of the Sonora Sessions server to use instead of the official one.
     sessions_server: String,
+    /// The IP address the local Song API listener binds to.
+    song_api_host: String,
+    /// The TCP port of the local Song API listener.
+    song_api_port: u16,
+    /// Optional bearer token required by Song API clients.
+    song_api_token: String,
+    /// Whether the Song API listener starts with Sonora.
+    song_api_auto_start: bool,
     discord_presence: bool,
     discord_name: DiscordName,
     discord_show_paused: bool,
@@ -869,6 +877,10 @@ impl Default for Values {
             sessions_button: true,
             sessions_official: true,
             sessions_server: String::new(),
+            song_api_host: "127.0.0.1".to_owned(),
+            song_api_port: 8750,
+            song_api_token: String::new(),
+            song_api_auto_start: false,
             discord_presence: false,
             discord_name: DiscordName::Sonora,
             discord_show_paused: false,
@@ -1384,6 +1396,22 @@ impl AppSettings {
     /// The address of the server to use instead of the official one, as typed.
     pub fn sessions_server(&self) -> &str {
         &self.values.sessions_server
+    }
+
+    pub fn song_api_host(&self) -> &str {
+        &self.values.song_api_host
+    }
+
+    pub fn song_api_port(&self) -> u16 {
+        self.values.song_api_port
+    }
+
+    pub fn song_api_token(&self) -> &str {
+        &self.values.song_api_token
+    }
+
+    pub fn song_api_auto_start(&self) -> bool {
+        self.values.song_api_auto_start
     }
 
     /// Whether the playing track is published to a local Discord client.
@@ -2102,6 +2130,35 @@ impl AppSettings {
             return;
         }
         self.values.sessions_server = server;
+        self.schedule_save(cx);
+    }
+
+    /// Saves the bind address, port and optional API token together.
+    pub fn set_song_api_config(
+        &mut self,
+        host: impl Into<String>,
+        port: u16,
+        token: impl Into<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let (host, token) = (host.into(), token.into());
+        if self.values.song_api_host == host
+            && self.values.song_api_port == port
+            && self.values.song_api_token == token
+        {
+            return;
+        }
+        self.values.song_api_host = host;
+        self.values.song_api_port = port;
+        self.values.song_api_token = token;
+        self.schedule_save(cx);
+    }
+
+    pub fn set_song_api_auto_start(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.values.song_api_auto_start == enabled {
+            return;
+        }
+        self.values.song_api_auto_start = enabled;
         self.schedule_save(cx);
     }
 

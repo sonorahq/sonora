@@ -45,6 +45,7 @@ mod preview;
 mod rows;
 mod scrobbling;
 mod sessions;
+mod song_api;
 mod sound;
 mod stations;
 mod storage;
@@ -103,6 +104,7 @@ enum Slot {
     /// The ambient background and its motion, as chips.
     Ambient,
     Visualizer,
+    SongApi,
     VisualizerScreens,
     VisualizerAbsolute,
     PlayerBarLayout,
@@ -320,6 +322,10 @@ pub struct SettingsView {
     sessions_server: Entity<Input>,
     /// The address of the listener's own cover server for the Discord status.
     cover_server: Entity<Input>,
+    /// Editable bind address, port and token for the local Song API listener.
+    song_api_host: Entity<Input>,
+    song_api_port: Entity<Input>,
+    song_api_token: Entity<Input>,
     /// The service whose link dialog is open, by slug.
     scrobble_prompt: Option<&'static str>,
     /// The provider whose sign-in choice is up, by slug and name.
@@ -416,6 +422,8 @@ impl SettingsView {
             this.remeasure(cx);
         })
         .detach();
+        let song_api = Sonora::global(cx).song_api.clone();
+        cx.observe(&song_api, |this, _, cx| this.remeasure(cx)).detach();
         cx.observe(&playback, |_, _, cx| cx.notify()).detach();
         playback.update(cx, |playback, cx| playback.measure_storage(cx));
         let trail = router::trail(cx);
@@ -507,6 +515,34 @@ impl SettingsView {
         // half-typed address
         cx.observe(&cover_server, |_, _, cx| cx.notify()).detach();
 
+        let song_api_host = cx.new(|cx| {
+            Input::new("settings-song-api-host-hint", cx)
+                .compact()
+                .name(t!("settings-song-api-host"))
+        });
+        let song_api_port = cx.new(|cx| {
+            Input::new("settings-song-api-port-hint", cx)
+                .compact()
+                .name(t!("settings-song-api-port"))
+        });
+        let song_api_token = cx.new(|cx| {
+            Input::new("settings-song-api-token-hint", cx)
+                .compact()
+                .name(t!("settings-song-api-token"))
+        });
+        song_api_host.update(cx, |input, cx| {
+            input.set_text(settings.read(cx).song_api_host().to_owned(), cx)
+        });
+        song_api_port.update(cx, |input, cx| {
+            input.set_text(settings.read(cx).song_api_port().to_string(), cx)
+        });
+        song_api_token.update(cx, |input, cx| {
+            input.set_text(settings.read(cx).song_api_token().to_owned(), cx)
+        });
+        cx.observe(&song_api_host, |_, _, cx| cx.notify()).detach();
+        cx.observe(&song_api_port, |_, _, cx| cx.notify()).detach();
+        cx.observe(&song_api_token, |_, _, cx| cx.notify()).detach();
+
         let popovers = Popovers::default();
         let output_picker = cx.new(|cx| OutputPicker::new(outputs.clone(), popovers.clone(), cx));
         let previews = preview::Previews::new(cx);
@@ -570,6 +606,9 @@ impl SettingsView {
             connect_name,
             sessions_server,
             cover_server,
+            song_api_host,
+            song_api_port,
+            song_api_token,
             scrobble_prompt: None,
             languages,
             typefaces,
@@ -1089,6 +1128,7 @@ impl SettingsView {
                 .into(),
             ),
             Slot::Visualizer => (t!("settings-visualizer"), t!("settings-visualizer-detail")),
+            Slot::SongApi => (t!("settings-song-api"), t!("settings-song-api-detail")),
             Slot::PlayerBarLayout => (
                 t!("settings-player-bar-layout"),
                 t!("settings-player-bar-layout-detail"),
@@ -1392,6 +1432,7 @@ impl SettingsView {
             Slot::CommunityThemes => self.community_themes_row(cx),
             Slot::Ambient => self.ambient_row(cx),
             Slot::Visualizer => self.visualizer_row(cx),
+            Slot::SongApi => self.song_api_row(cx),
             Slot::PlayerBarLayout => div().into_any_element(),
             Slot::PlayerBarIsland => self.player_bar_island_row(cx),
             Slot::PlayerBarIslandPage => self.player_bar_island_page_row(cx),

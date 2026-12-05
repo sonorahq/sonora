@@ -43,6 +43,7 @@ mod signal;
 mod snapshot;
 mod soloist;
 mod song;
+mod song_api;
 mod sponsorblock;
 mod tags;
 mod toast;
@@ -82,7 +83,8 @@ pub use outputs::Outputs;
 pub use overload::OutputLevel;
 pub use pins::{PinSort, Pins, station_pin};
 pub use playback::{
-    Origin, Playback, PlaybackState, PositionTick, Sleep, Unreachable, VOLUME_STEP, Whence,
+    Origin, Playback, PlaybackEvent, PlaybackState, PositionTick, Sleep, Unreachable, VOLUME_STEP,
+    Whence,
 };
 pub use portraits::Portraits;
 pub use profile::Profile;
@@ -109,6 +111,7 @@ pub use settings::{
 pub use signal::{Change, Equalizing, FLOAT_BITS, Following, Signal, SignalPath};
 pub use soloist::{Soloist, SoloistProblem, SoloistState, SoloistStep, SoloistSwitched};
 pub use song::{SongDetail, SongPageChanged};
+pub use song_api::{SongApi, SongApiStatus};
 pub use sponsorblock::SponsorBlock;
 pub use tags::{TagState, Tags};
 pub use toast::{Outcome, Target, Toast, ToastAction, Toasts};
@@ -309,6 +312,7 @@ pub struct Sonora {
     pub scan: Entity<Scan>,
     pub scrobbling: Entity<Scrobbling>,
     pub settings: Entity<AppSettings>,
+    pub song_api: Entity<SongApi>,
     pub signal: Entity<Signal>,
     pub updates: Entity<Updates>,
     pub usage: Entity<Usage>,
@@ -487,6 +491,15 @@ pub fn init(
     .detach();
     let links = cx.new(|cx| Links::new(session.clone(), devices.clone(), settings.clone(), cx));
     let control = cx.new(|cx| Control::new(session.clone(), playback.clone(), library.clone(), cx));
+    let song_api = cx.new(|cx| {
+        SongApi::new(
+            playback.clone(),
+            lyrics.clone(),
+            settings.clone(),
+            io.clone(),
+            cx,
+        )
+    });
     discord::attach(
         playback.clone(),
         settings.clone(),
@@ -525,6 +538,7 @@ pub fn init(
         scan,
         scrobbling,
         settings,
+        song_api,
         signal,
         updates,
         usage,
