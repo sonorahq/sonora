@@ -1597,6 +1597,12 @@ impl AppSettings {
         self.values.launch_at_login
     }
 
+    /// Whether the values come from a `settings.json` Sonora can save to. It is false while the
+    /// file cannot be read or does not parse, when defaults stand in for what the user chose.
+    pub fn writable(&self) -> bool {
+        self.writable
+    }
+
     /// Whether music keeps the system awake and, in fullscreen, the display.
     pub fn stay_awake(&self) -> bool {
         self.values.stay_awake
