@@ -1615,6 +1615,9 @@ impl PlexClient {
                     found
                         .directory
                         .into_iter()
+                        // Plex reads a comma in a filter as "or", so a name holding one
+                        // keeps its id.
+                        .filter(|tag| !tag.title.contains(','))
                         .map(|tag| ((listing, tag.key), tag.title)),
                 ),
                 Err(error) => log::warn!("plex: cannot name the {listing} tags: {error:#}"),

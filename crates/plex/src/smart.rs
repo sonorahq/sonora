@@ -23,8 +23,12 @@ pub const VOCABULARY: RuleVocabulary = RuleVocabulary {
 /// What a smart playlist lists. Plex builds an audio one from tracks only.
 pub const TRACKS: &str = "10";
 
-/// Where a playlist's `content` keeps its filter url, after this prefix.
-const CONTENT: &str = "library://x/directory/";
+/// How a playlist's `content` starts when it holds a filter url. The library's own id or an `x`
+/// follows, then [`DIRECTORY`] and the url.
+const LIBRARY: &str = "library://";
+const DIRECTORY: &str = "/directory/";
+/// The query parameters that shape a listing rather than filter it, kept beside the rules.
+const OPTIONS: &[&str] = &["type", "includeGuids", "includeExternalMedia", "group"];
 
 /// The fields in the order an editor lists them, the names of [`FIELDS`].
 const NAMES: &[&str] = &[
@@ -127,12 +131,42 @@ struct Open {
     /// `Some(true)` once an `or` joined two of its rules, `Some(false)` after an `and`.
     any: Option<bool>,
     rules: Vec<Rule>,
+    /// The last rule has not been joined to the next one yet. Two rules with no join between
+    /// them are joined by `and`, as Plex reads them.
+    unjoined: bool,
+}
+
+impl Open {
+    /// Records how the group joins two of its rules. One group never mixes `and` with `or`,
+    /// since Sonora's groups cannot spell that.
+    fn join(&mut self, any: bool) -> Result<()> {
+        anyhow::ensure!(
+            self.any.is_none_or(|joined| joined == any),
+            "one group of the filter joins its rules with both and and or"
+        );
+        self.any = Some(any);
+        self.unjoined = false;
+        Ok(())
+    }
+
+    /// Adds a rule, joining it to the one before by `and` when the filter named no join.
+    fn add(&mut self, rule: Rule) -> Result<()> {
+        if self.unjoined {
+            self.join(false)?;
+        }
+        self.rules.push(rule);
+        self.unjoined = true;
+        Ok(())
+    }
 }
 
 /// A smart playlist's rules read from its `content`, with the library path they filter, such as
 /// `/library/sections/1/all`. `None` marks a playlist without a filter url, one filled by hand.
 pub fn read(content: &str) -> Result<Option<(String, SmartRules)>> {
-    let Some(encoded) = content.strip_prefix(CONTENT) else {
+    let Some((_, encoded)) = content
+        .strip_prefix(LIBRARY)
+        .and_then(|rest| rest.split_once(DIRECTORY))
+    else {
         return Ok(None);
     };
     let url = percent_decode_str(encoded)
@@ -223,17 +257,10 @@ fn rules_of(query: &str) -> Result<SmartRules> {
                     _ => Rule::All(closed.rules),
                 };
                 if let Some(parent) = stack.last_mut() {
-                    parent.rules.push(group);
+                    parent.add(group)?;
                 }
             }
-            "and" | "or" => {
-                let any = key == "or";
-                anyhow::ensure!(
-                    open.any.is_none_or(|joined| joined == any),
-                    "one group of the filter joins its rules with both and and or"
-                );
-                open.any = Some(any);
-            }
+            "and" | "or" => open.join(key == "or")?,
             "sort" if depth == 1 => {
                 let (sort, order) = sort_of(&value);
                 rules.sort = Some(sort);
@@ -241,13 +268,13 @@ fn rules_of(query: &str) -> Result<SmartRules> {
             }
             "limit" if depth == 1 => rules.limit = value.parse().ok().filter(|limit| *limit > 0),
             // A parameter that filters nothing, such as the type, stays beside the rules.
-            _ if depth == 1 && !key.contains('.') => {
+            _ if depth == 1 && (OPTIONS.contains(&key.as_str()) || key.starts_with("X-Plex-")) => {
                 rules.extra.insert(key, Value::String(value));
             }
-            _ => open.rules.push(match condition_of(&key, &value) {
+            _ => open.add(match condition_of(&key, &value) {
                 Some(condition) => Rule::Condition(condition),
                 None => Rule::Unknown(Value::Object(Map::from_iter([(key, Value::String(value))]))),
-            }),
+            })?,
         }
     }
     anyhow::ensure!(stack.len() == 1, "the filter leaves a group open");
@@ -386,15 +413,17 @@ fn filter_of(condition: &Condition) -> Result<(String, String)> {
 }
 
 /// Reads a sort such as `titleSort:desc` into Sonora's sort name and order. A sort on several
-/// keys stays as Plex wrote it, since one order cannot describe it.
+/// keys, or one with another modifier such as `nullsLast`, stays as Plex wrote it, since one
+/// order cannot describe it.
 fn sort_of(value: &str) -> (String, Option<String>) {
-    if value.contains(',') {
-        return (value.to_owned(), None);
-    }
     let (key, order) = match value.split_once(':') {
-        Some((key, order)) => (key, Some(order.to_owned())),
+        Some((key, order @ ("asc" | "desc"))) => (key, Some(order.to_owned())),
+        Some(_) => return (value.to_owned(), None),
         None => (value, None),
     };
+    if key.contains(',') {
+        return (value.to_owned(), None);
+    }
     let name = SORTS
         .iter()
         .find(|(_, plex)| *plex == key)
