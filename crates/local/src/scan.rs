@@ -4,7 +4,7 @@ use std::fs::Metadata;
 use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, UNIX_EPOCH};
 
 use music::progress;
 use music::{Album, ReleaseType, SavedArtist, ScanDepth, ScanReport, Track, TrackId};
@@ -27,6 +27,9 @@ const SAMPLED: &str = "sampled:";
 /// How far, in nanoseconds, a moved file's modification time may stray from the one the index
 /// holds, which covers a filesystem that keeps it to the two seconds FAT does.
 const MOVED_CLOCK: u64 = 2_000_000_000;
+/// How often a scan that changed nothing still looks for covers gone out of use. A song opened
+/// from outside the library leaves its cover behind without any scan changing.
+const IDLE_SWEEP: Duration = Duration::from_secs(24 * 60 * 60);
 
 const AUDIO_EXTENSIONS: &[&str] = &[
     "mp3", "flac", "m4a", "mp4", "aac", "ogg", "oga", "opus", "wav", "aiff", "aif", "aifc", "wv",
@@ -265,8 +268,9 @@ fn scan_running(
         Ok(()) => {
             index.save(&changes);
             index.retry(&failed_files);
-            // a cover only stops being used when a file changed or left
-            if !changes.is_empty() {
+            // a cover stops being used when a file changed or left, or ages out of a song's
+            // use from outside the library, which changes nothing here
+            if !changes.is_empty() || index.sweep_due(IDLE_SWEEP) {
                 let elsewhere = remembered
                     .files
                     .iter()
@@ -710,20 +714,21 @@ fn walk(
         ));
         return;
     };
-    // A folder the index still holds as it is gets listed from memory, so it is never opened.
+    // A folder the index still holds as it is gets listed from memory.
     let known = remembered.unchanged(dir, mtime);
     let listing = match known {
-        true => None,
-        false => match std::fs::read_dir(dir) {
-            Ok(listing) => Some(listing),
-            Err(error) => {
-                unavailable.push((
-                    dir.to_path_buf(),
-                    format!("cannot read folder {}: {error}", dir.display()),
-                ));
-                return;
-            }
-        },
+        true => listable(dir).map(|()| None),
+        false => std::fs::read_dir(dir).map(Some),
+    };
+    let listing = match listing {
+        Ok(listing) => listing,
+        Err(error) => {
+            unavailable.push((
+                dir.to_path_buf(),
+                format!("cannot read folder {}: {error}", dir.display()),
+            ));
+            return;
+        }
     };
     let at = folders.len();
     folders.push(Folder {
@@ -872,6 +877,20 @@ fn folder_stamp(metadata: &Metadata) -> Option<i64> {
 #[cfg(not(unix))]
 fn folder_stamp(metadata: &Metadata) -> Option<i64> {
     modified(metadata)
+}
+
+/// Whether a folder the index holds as it is can still be listed. On Unix taking listing away
+/// moves the folder's stamp, so it is never opened for this.
+#[cfg(unix)]
+fn listable(_dir: &Path) -> std::io::Result<()> {
+    Ok(())
+}
+
+/// Whether a folder the index holds as it is can still be listed. A change of its ACL moves no
+/// time here, so the folder is opened, though its listing is not read.
+#[cfg(not(unix))]
+fn listable(dir: &Path) -> std::io::Result<()> {
+    std::fs::read_dir(dir).map(drop)
 }
 
 fn dated(name: &str) -> (String, Option<i32>) {
@@ -1089,7 +1108,7 @@ mod tests {
     use std::fs;
     use std::io::Write as _;
     use std::sync::{Mutex, MutexGuard};
-    use std::time::{Duration, SystemTime};
+    use std::time::SystemTime;
 
     use lofty::config::WriteOptions;
     use lofty::file::{AudioFile, TaggedFileExt};
@@ -1217,6 +1236,36 @@ mod tests {
             moved.report.moved,
             vec![(ids.0.to_string(), ids.1.to_string())]
         );
+    }
+
+    /// A cover no file holds goes once it is old enough even when nothing in the library
+    /// changed, though such a scan looks for one only once a day.
+    #[test]
+    fn an_unused_cover_ages_out_of_a_library_that_does_not_change() {
+        let _scanning = alone();
+        let (root, dir, index) = scratch();
+        fs::create_dir_all(&dir).unwrap();
+        let roots = std::slice::from_ref(&dir);
+        super::super::tags::tests::flac(&dir.join("a.flac"), &["TITLE=Take"]);
+        scan(roots, root.path(), &index);
+
+        let covers = root.path().join("local-covers");
+        fs::create_dir_all(&covers).unwrap();
+        let unused = |name: &str| {
+            let path = covers.join(name);
+            fs::write(&path, b"cover").unwrap();
+            let file = fs::File::options().write(true).open(&path).unwrap();
+            let age = Duration::from_secs(15 * 24 * 60 * 60);
+            file.set_modified(SystemTime::now() - age).unwrap();
+            path
+        };
+        let first = unused("first.jpg");
+        scan(roots, root.path(), &index);
+        assert!(!first.exists());
+
+        let second = unused("second.jpg");
+        scan(roots, root.path(), &index);
+        assert!(second.exists());
     }
 
     #[test]
