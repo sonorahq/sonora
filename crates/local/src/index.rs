@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result};
 use music::ScanReport;
@@ -72,6 +73,8 @@ pub struct Index {
     cache: Cache,
     /// Serializes scan reads and commits across clones, without blocking the UI's cancellation.
     scan: Arc<Mutex<()>>,
+    /// When a scan that changed nothing last looked for covers gone out of use.
+    swept: Arc<Mutex<Option<Instant>>>,
 }
 
 impl Index {
@@ -79,12 +82,24 @@ impl Index {
         Self {
             cache,
             scan: Arc::new(Mutex::new(())),
+            swept: Arc::default(),
         }
     }
 
     /// Holds a scan through its commit so an older worker cannot overwrite a newer index.
     pub fn scanning(&self) -> MutexGuard<'_, ()> {
         self.scan.lock().unwrap_or_else(|error| error.into_inner())
+    }
+
+    /// Whether a scan that changed nothing should look for covers gone out of use, which it
+    /// does at most once per `every`, counted from the answer that said so.
+    pub fn sweep_due(&self, every: Duration) -> bool {
+        let mut swept = self.swept.lock().unwrap_or_else(|error| error.into_inner());
+        if swept.is_some_and(|at| at.elapsed() < every) {
+            return false;
+        }
+        *swept = Some(Instant::now());
+        true
     }
 
     /// Reads the whole index in one go. A row whose track no longer parses, because the models

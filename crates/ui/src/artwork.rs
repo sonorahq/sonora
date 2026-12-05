@@ -19,7 +19,7 @@ use image::{
     imageops,
 };
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::io::Cursor;
 use std::panic::Location;
 use std::path::Path;
@@ -420,6 +420,41 @@ struct Soft {
     used: Instant,
 }
 
+/// The covers a decoder thread is softening, each under the number of the job that brings it,
+/// so each is softened once and a job a `clear` gave up on never settles a later one.
+#[derive(Default)]
+struct Softening {
+    jobs: HashMap<ArtworkKey, u64>,
+    /// The number the last job started under, which a clear never takes back.
+    last: u64,
+}
+
+impl Softening {
+    /// Starts a job for `key` and returns its number, or `None` while one is already under way.
+    fn start(&mut self, key: &ArtworkKey) -> Option<u64> {
+        if self.jobs.contains_key(key) {
+            return None;
+        }
+        self.last += 1;
+        self.jobs.insert(key.clone(), self.last);
+        Some(self.last)
+    }
+
+    /// Whether `job` is the one `key` still waits for, which it then stops waiting for.
+    fn finish(&mut self, key: &ArtworkKey, job: u64) -> bool {
+        let current = self.jobs.get(key) == Some(&job);
+        if current {
+            self.jobs.remove(key);
+        }
+        current
+    }
+
+    /// Gives up on every job under way, whatever they bring.
+    fn clear(&mut self) {
+        self.jobs.clear();
+    }
+}
+
 /// The decoded covers, with the edges each cover is held at listed apart, so a lookup by
 /// cover alone reads that cover's few entries rather than every one in the cache.
 #[derive(Default)]
@@ -535,8 +570,7 @@ struct ArtworkCache {
     condemned_at: Option<Instant>,
     pending: HashMap<ArtworkKey, Instant>,
     soft: HashMap<ArtworkKey, Soft>,
-    /// The covers a decoder thread is softening, so each is softened once.
-    softening: HashSet<ArtworkKey>,
+    softening: Softening,
     /// The palette of every cover decoded this run, kept apart from the frames
     /// so an eviction never costs a button its colour.
     tints: HashMap<Resource, CoverPalette>,
@@ -563,7 +597,7 @@ impl ArtworkCache {
             condemned_at: None,
             pending: HashMap::new(),
             soft: HashMap::new(),
-            softening: HashSet::new(),
+            softening: Softening::default(),
             tints: HashMap::new(),
             screen: 0,
             flushing: false,
@@ -778,15 +812,13 @@ impl ArtworkCache {
             return Some(image);
         }
         let key = (resource.clone(), edge);
-        if !self.softening.insert(key.clone()) {
-            return None;
-        }
+        let job = self.softening.start(&key)?;
         let sharp = image.clone();
         let softening = on_decoder(move || blurred(&image));
         let this = self.this.clone();
         cx.spawn(async move |cx| {
             let softened = softening.await.flatten().unwrap_or(sharp);
-            this.update(cx, |this, cx| this.softened(key, softened, cx))
+            this.update(cx, |this, cx| this.softened(key, job, softened, cx))
                 .ok();
         })
         .detach();
@@ -794,9 +826,9 @@ impl ArtworkCache {
     }
 
     /// Stores the softened copy, or the sharp cover when the blur failed, and redraws if the
-    /// cache still expects it.
-    fn softened(&mut self, key: ArtworkKey, image: Arc<RenderImage>, cx: &mut App) {
-        if !self.softening.remove(&key) {
+    /// cache still expects it from this `job`.
+    fn softened(&mut self, key: ArtworkKey, job: u64, image: Arc<RenderImage>, cx: &mut App) {
+        if !self.softening.finish(&key, job) {
             return;
         }
         advance_epoch();
@@ -1574,6 +1606,23 @@ fn blank(
 mod tests {
     use super::*;
     use image::{Delay, Rgba, codecs::gif::GifEncoder};
+
+    /// A blur the cache gave up on in a clear, landing after a new one for the same cover
+    /// started, neither stores its copy nor takes the new job's place.
+    #[test]
+    fn a_blur_given_up_in_a_clear_leaves_the_next_one_alone() {
+        let key: ArtworkKey = (Resource::Path(Arc::from(Path::new("/cover.png"))), 64);
+        let mut softening = Softening::default();
+        let given_up = softening.start(&key).unwrap();
+        assert_eq!(softening.start(&key), None);
+
+        softening.clear();
+        let current = softening.start(&key).unwrap();
+        assert!(!softening.finish(&key, given_up));
+        assert_eq!(softening.start(&key), None);
+        assert!(softening.finish(&key, current));
+        assert!(softening.start(&key).is_some());
+    }
 
     #[test]
     fn artwork_loader_targets_the_requested_edge() {

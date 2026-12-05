@@ -4,7 +4,7 @@ use std::fs::Metadata;
 use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, UNIX_EPOCH};
 
 use music::progress;
 use music::{Album, ReleaseType, SavedArtist, ScanDepth, ScanReport, Track, TrackId};
@@ -24,6 +24,12 @@ const SAMPLE: u64 = 64 * 1024;
 /// Opens a fingerprint taken from samples, so it is never mistaken for a whole-file hash that an
 /// older index holds.
 const SAMPLED: &str = "sampled:";
+/// How far, in nanoseconds, a moved file's modification time may stray from the one the index
+/// holds, which covers a filesystem that keeps it to the two seconds FAT does.
+const MOVED_CLOCK: u64 = 2_000_000_000;
+/// How often a scan that changed nothing still looks for covers gone out of use. A song opened
+/// from outside the library leaves its cover behind without any scan changing.
+const IDLE_SWEEP: Duration = Duration::from_secs(24 * 60 * 60);
 
 const AUDIO_EXTENSIONS: &[&str] = &[
     "mp3", "flac", "m4a", "mp4", "aac", "ogg", "oga", "opus", "wav", "aiff", "aif", "aifc", "wv",
@@ -262,8 +268,9 @@ fn scan_running(
         Ok(()) => {
             index.save(&changes);
             index.retry(&failed_files);
-            // a cover only stops being used when a file changed or left
-            if !changes.is_empty() {
+            // a cover stops being used when a file changed or left, or ages out of a song's
+            // use from outside the library, which changes nothing here
+            if !changes.is_empty() || index.sweep_due(IDLE_SWEEP) {
                 let elsewhere = remembered
                     .files
                     .iter()
@@ -707,20 +714,21 @@ fn walk(
         ));
         return;
     };
-    // A folder the index still holds as it is gets listed from memory, so it is never opened.
+    // A folder the index still holds as it is gets listed from memory.
     let known = remembered.unchanged(dir, mtime);
     let listing = match known {
-        true => None,
-        false => match std::fs::read_dir(dir) {
-            Ok(listing) => Some(listing),
-            Err(error) => {
-                unavailable.push((
-                    dir.to_path_buf(),
-                    format!("cannot read folder {}: {error}", dir.display()),
-                ));
-                return;
-            }
-        },
+        true => listable(dir).map(|()| None),
+        false => std::fs::read_dir(dir).map(Some),
+    };
+    let listing = match listing {
+        Ok(listing) => listing,
+        Err(error) => {
+            unavailable.push((
+                dir.to_path_buf(),
+                format!("cannot read folder {}: {error}", dir.display()),
+            ));
+            return;
+        }
     };
     let at = folders.len();
     folders.push(Folder {
@@ -869,6 +877,20 @@ fn folder_stamp(metadata: &Metadata) -> Option<i64> {
 #[cfg(not(unix))]
 fn folder_stamp(metadata: &Metadata) -> Option<i64> {
     modified(metadata)
+}
+
+/// Whether a folder the index holds as it is can still be listed. On Unix taking listing away
+/// moves the folder's stamp, so it is never opened for this.
+#[cfg(unix)]
+fn listable(_dir: &Path) -> std::io::Result<()> {
+    Ok(())
+}
+
+/// Whether a folder the index holds as it is can still be listed. A change of its ACL moves no
+/// time here, so the folder is opened, though its listing is not read.
+#[cfg(not(unix))]
+fn listable(dir: &Path) -> std::io::Result<()> {
+    std::fs::read_dir(dir).map(drop)
 }
 
 fn dated(name: &str) -> (String, Option<i32>) {
@@ -1020,6 +1042,10 @@ fn hex(prefix: &str, bytes: &[u8]) -> String {
 /// Matches a missing indexed file only to one new file with the same fingerprint in the scanned
 /// roots. A missing file an older index fingerprinted whole is matched by a whole-file hash of the
 /// new files exactly as long as it, so moves are still found across the change of fingerprint.
+///
+/// A sampled fingerprint leaves most of a file unread, so two edits of one recording can share
+/// it. Such a match also needs the modification time the index holds, which a rename keeps and
+/// so do the copies of `mv`, `cp -p` and file managers, but a file written anew does not.
 fn moved_files(
     remembered: &Remembered,
     readings: &[Reading],
@@ -1030,7 +1056,7 @@ fn moved_files(
         .iter()
         .map(|reading| reading.path.as_path())
         .collect();
-    let mut old: HashMap<&str, Vec<&Path>> = HashMap::new();
+    let mut old: HashMap<&str, Vec<(&Path, i64)>> = HashMap::new();
     let mut whole: HashSet<u64> = HashSet::new();
     for (path, known) in &remembered.files {
         if !here.contains(path.as_path())
@@ -1040,10 +1066,10 @@ fn moved_files(
             if !hash.starts_with(SAMPLED) {
                 whole.insert(known.size);
             }
-            old.entry(hash).or_default().push(path);
+            old.entry(hash).or_default().push((path, known.mtime));
         }
     }
-    let mut new: HashMap<String, Vec<&Path>> = HashMap::new();
+    let mut new: HashMap<String, Vec<(&Path, i64)>> = HashMap::new();
     for reading in readings {
         if remembered.files.contains_key(&reading.path) {
             continue;
@@ -1051,22 +1077,28 @@ fn moved_files(
         let Some(hash) = &reading.tagged.fingerprint else {
             continue;
         };
-        new.entry(hash.clone()).or_default().push(&reading.path);
+        let found = (reading.path.as_path(), reading.mtime);
+        new.entry(hash.clone()).or_default().push(found);
         if whole.contains(&reading.size)
             && let Ok(hash) = whole_fingerprint(&reading.path, progress)
         {
-            new.entry(hash).or_default().push(&reading.path);
+            new.entry(hash).or_default().push(found);
         }
     }
     old.into_iter()
-        .filter_map(|(hash, from)| {
-            let to = new.get(hash)?;
-            (from.len() == 1 && to.len() == 1).then(|| {
-                (
-                    wire::track_id(from[0]).to_string(),
-                    wire::track_id(to[0]).to_string(),
-                )
-            })
+        .filter_map(|(hash, gone)| {
+            let (&[(from, before)], Some(&[(to, after)])) =
+                (gone.as_slice(), new.get(hash).map(Vec::as_slice))
+            else {
+                return None;
+            };
+            if hash.starts_with(SAMPLED) && before.abs_diff(after) > MOVED_CLOCK {
+                return None;
+            }
+            Some((
+                wire::track_id(from).to_string(),
+                wire::track_id(to).to_string(),
+            ))
         })
         .collect()
 }
@@ -1074,7 +1106,9 @@ fn moved_files(
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::io::Write as _;
     use std::sync::{Mutex, MutexGuard};
+    use std::time::SystemTime;
 
     use lofty::config::WriteOptions;
     use lofty::file::{AudioFile, TaggedFileExt};
@@ -1163,6 +1197,75 @@ mod tests {
         assert_eq!(rescanned.tracks.len(), 1);
         assert_eq!(rescanned.tracks[0].id, first.tracks[0].id);
         assert!(sidecar.exists());
+    }
+
+    /// A new file as long as one that left and the same at its start, middle and end, but not
+    /// between them, is not taken for that file moved, while a rename still is.
+    #[test]
+    fn a_file_sampled_like_one_that_left_is_not_its_move() {
+        let _scanning = alone();
+        let (root, dir, index) = scratch();
+        fs::create_dir_all(&dir).unwrap();
+        let roots = std::slice::from_ref(&dir);
+        let (first, second, renamed) = (dir.join("a.flac"), dir.join("b.flac"), dir.join("c.flac"));
+        let write = |path: &Path, between: u8, age: Duration| {
+            super::super::tags::tests::flac(path, &["TITLE=Take"]);
+            let mut audio = vec![0x55; 8 * SAMPLE as usize];
+            audio[2 * SAMPLE as usize] = between;
+            let mut file = fs::File::options().append(true).open(path).unwrap();
+            file.write_all(&audio).unwrap();
+            file.set_modified(SystemTime::now() - age).unwrap();
+        };
+        write(&first, 0, Duration::from_secs(60 * 60));
+        scan(roots, root.path(), &index);
+        let sampled = fingerprint(&first).unwrap();
+
+        fs::remove_file(&first).unwrap();
+        write(&second, 1, Duration::ZERO);
+        assert_eq!(fingerprint(&second).unwrap(), sampled);
+        // a change within the tick of the last scan leaves the folder's stamp as it was
+        index.distrust();
+        let replaced = scan(roots, root.path(), &index);
+        assert_eq!(replaced.report.moved, Vec::new());
+
+        fs::rename(&second, &renamed).unwrap();
+        index.distrust();
+        let moved = scan(roots, root.path(), &index);
+        let ids = (wire::track_id(&second), wire::track_id(&renamed));
+        assert_eq!(
+            moved.report.moved,
+            vec![(ids.0.to_string(), ids.1.to_string())]
+        );
+    }
+
+    /// A cover no file holds goes once it is old enough even when nothing in the library
+    /// changed, though such a scan looks for one only once a day.
+    #[test]
+    fn an_unused_cover_ages_out_of_a_library_that_does_not_change() {
+        let _scanning = alone();
+        let (root, dir, index) = scratch();
+        fs::create_dir_all(&dir).unwrap();
+        let roots = std::slice::from_ref(&dir);
+        super::super::tags::tests::flac(&dir.join("a.flac"), &["TITLE=Take"]);
+        scan(roots, root.path(), &index);
+
+        let covers = root.path().join("local-covers");
+        fs::create_dir_all(&covers).unwrap();
+        let unused = |name: &str| {
+            let path = covers.join(name);
+            fs::write(&path, b"cover").unwrap();
+            let file = fs::File::options().write(true).open(&path).unwrap();
+            let age = Duration::from_secs(15 * 24 * 60 * 60);
+            file.set_modified(SystemTime::now() - age).unwrap();
+            path
+        };
+        let first = unused("first.jpg");
+        scan(roots, root.path(), &index);
+        assert!(!first.exists());
+
+        let second = unused("second.jpg");
+        scan(roots, root.path(), &index);
+        assert!(second.exists());
     }
 
     #[test]

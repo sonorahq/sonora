@@ -779,15 +779,19 @@ impl Detail {
     }
 
     /// Reuses a library cover or disk mosaic when the provider's playlist has no usable cover.
+    /// Each cover is checked on its own, so a mosaic deleted from disk gives way to the next.
     fn playlist_cover(&self, playlist: &Playlist, cx: &Context<Self>) -> Option<String> {
         let cache = mosaic::cache();
-        playlist
-            .cover
-            .as_ref()
-            .or_else(|| self.library.read(cx).playlist(&playlist.id)?.cover.as_ref())
-            .filter(|cover| cache.available(cover))
-            .cloned()
-            .or_else(|| cache.cached(&playlist.id, playlist.track_count))
+        let known = self.library.read(cx).playlist(&playlist.id);
+        [
+            playlist.cover.as_ref(),
+            known.and_then(|known| known.cover.as_ref()),
+        ]
+        .into_iter()
+        .flatten()
+        .find(|cover| cache.available(cover))
+        .cloned()
+        .or_else(|| cache.cached(&playlist.id, playlist.track_count))
     }
 
     fn paint_mosaic(&mut self, playlist: &Playlist, tracks: &[Track], cx: &mut Context<Self>) {
