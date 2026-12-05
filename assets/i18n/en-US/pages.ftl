@@ -45,6 +45,7 @@ login-usage-consent = Help us estimate how many people use Sonora.
 login-device-code = Enter this code at { $url }
 login-server-title = Connect to your Subsonic server
 login-server-detail = Navidrome, Gonic or any OpenSubsonic server.
+login-subsonic-hint = For Navidrome, Gonic and any other OpenSubsonic server.
 login-server-hint = https://music.example.com
 login-jellyfin-title = Connect to Jellyfin
 login-jellyfin-detail = Sign in with your Jellyfin account.
