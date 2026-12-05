@@ -1494,8 +1494,9 @@ impl<S: TableSource> TableState<S> {
     }
 
     /// Scrolls the selected row back into view once after a search was cleared. The owner
-    /// measured the viewport before this render, so the viewport follows the jump by hand or
-    /// the rows below would draw from where the scroll stood before it.
+    /// measured the viewport and the scrollbar synced its glide before this render, so both
+    /// follow the jump by hand or the rows draw from the old spot and the next wheel tick
+    /// snaps back to it.
     fn reveal_after_clear(&mut self, window: &mut Window, cx: &mut App) {
         let Some(scroll) = self.scroll.clone() else {
             return;
@@ -1512,7 +1513,12 @@ impl<S: TableSource> TableState<S> {
         };
         let before = scroll.offset().y;
         self.reveal(display, false, window, cx);
-        self.viewport.top += before - scroll.offset().y;
+        let reach = self.viewport.top - self.viewport.lead + before - scroll.offset().y;
+        self.viewport.top = reach.max(Pixels::ZERO);
+        self.viewport.lead = (-reach).max(Pixels::ZERO);
+        if let Some(bar) = &self.bar {
+            bar.read(cx).sync();
+        }
     }
 
     fn height(&self, head: Pixels, row: Pixels, count: usize) -> Pixels {
@@ -3001,16 +3007,25 @@ mod tests {
     #[gpui::test]
     async fn a_cleared_search_scrolls_down_to_a_hidden_selection(cx: &mut TestAppContext) {
         let (view, scroll, cx, row, head) = table(cx);
+        let hero = px(200.);
+        view.update(cx, |table, _| {
+            table.set_viewport(Viewport {
+                lead: hero,
+                ..seen_from(px(0.))
+            })
+        });
         search_pick_clear(&view, 999, cx);
         cx.run_until_parked();
 
-        let shown = -scroll.offset().y;
+        let shown = -scroll.offset().y - hero;
         let top = head + row * 999.;
         assert!(
             shown + head <= top && top + row <= shown + px(400.),
             "row 999 at {top:?} is outside {shown:?}..{:?}",
             shown + px(400.)
         );
+        let viewport = view.read_with(cx, |table, _| table.viewport);
+        assert_eq!((viewport.top, viewport.lead), (shown, px(0.)));
     }
 
     #[gpui::test]
