@@ -9,6 +9,10 @@ const RUN_VALUE: &str = "Sonora";
 /// Where Windows looks for the programs to start at login.
 #[cfg(target_os = "windows")]
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+/// Where Task Manager records a startup program the user turned off, which outranks the Run key.
+#[cfg(target_os = "windows")]
+const APPROVED_KEY: &str =
+    r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
 /// The line that marks a desktop entry as one Sonora wrote, so only that one is ever removed.
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
 const MARKER: &str = "X-Sonora-Autostart=true";
@@ -142,19 +146,7 @@ fn entry(on: bool) -> Result<()> {
         .join("autostart")
         .join("sonora.desktop");
     if !on {
-        return match std::fs::read(&path) {
-            Ok(file)
-                if file
-                    .windows(MARKER.len())
-                    .any(|bytes| bytes == MARKER.as_bytes()) =>
-            {
-                remove(&path)
-            }
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                Err(error).context("cannot read the autostart entry")
-            }
-            _ => Ok(()),
-        };
+        return remove_ours(&path);
     }
     let program = std::env::var_os("APPIMAGE")
         .map(std::path::PathBuf::from)
@@ -165,7 +157,28 @@ fn entry(on: bool) -> Result<()> {
          X-GNOME-Autostart-enabled=true\n{MARKER}\n",
         exec_quoted(&program)
     );
-    write(&path, &file)
+    // the switch turns off after a failed write, so an older entry must not keep starting Sonora
+    write(&path, &file).inspect_err(|_| {
+        remove_ours(&path).ok();
+    })
+}
+
+/// Removes the desktop entry at `path` only when it carries `MARKER`.
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+fn remove_ours(path: &std::path::Path) -> Result<()> {
+    match std::fs::read(path) {
+        Ok(file)
+            if file
+                .windows(MARKER.len())
+                .any(|bytes| bytes == MARKER.as_bytes()) =>
+        {
+            remove(path)
+        }
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            Err(error).context("cannot read the autostart entry")
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Writes or removes a LaunchAgent that opens Sonora at login.
@@ -203,7 +216,10 @@ fn entry(on: bool) -> Result<()> {
 </plist>
 "#
     );
-    write(&path, &file)
+    // the switch turns off after a failed write, so an older agent must not keep starting Sonora
+    write(&path, &file).inspect_err(|_| {
+        remove(&path).ok();
+    })
 }
 
 /// Sets or deletes Sonora's value under the current user's Run key.
@@ -241,6 +257,11 @@ fn entry(on: bool) -> Result<()> {
             }
         }
     };
+    if on && status == 0 {
+        let approved = wide(APPROVED_KEY.as_ref());
+        // SAFETY: both strings are NUL-terminated. Nothing there to delete is the usual case.
+        unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, approved.as_ptr(), name.as_ptr()) };
+    }
     match status {
         0 => Ok(()),
         NOT_FOUND if !on => Ok(()),
@@ -273,7 +294,8 @@ fn remove(path: &std::path::Path) -> Result<()> {
 }
 
 /// Quotes a path for a desktop entry's `Exec` key: the quoting rule escapes `"`, `` ` ``, `$` and
-/// `\` with a backslash, the string rule then doubles every backslash, and `%` is doubled.
+/// `\` with a backslash, the string rule then doubles every backslash and spells line breaks as
+/// `\n` and `\r`, and `%` is doubled.
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
 fn exec_quoted(program: &std::path::Path) -> String {
     let mut quoted = String::from("\"");
@@ -282,6 +304,8 @@ fn exec_quoted(program: &std::path::Path) -> String {
             '"' | '`' | '$' => quoted.extend(['\\', '\\', letter]),
             '\\' => quoted.push_str(r"\\\\"),
             '%' => quoted.push_str("%%"),
+            '\n' => quoted.push_str(r"\n"),
+            '\r' => quoted.push_str(r"\r"),
             _ => quoted.push(letter),
         }
     }
