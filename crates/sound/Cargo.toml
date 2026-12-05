@@ -5,16 +5,20 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+# `zeroize` wipes the key schedule of a sealed spool when it drops.
+aes = { workspace = true, features = ["zeroize"] }
 anyhow.workspace = true
 ardftsrc.workspace = true
 async-trait.workspace = true
 bytes.workspace = true
 cpal.workspace = true
+ctr.workspace = true
 dirs.workspace = true
 futures.workspace = true
 jiff.workspace = true
 log.workspace = true
 reqwest.workspace = true
+ring.workspace = true
 rodio = { workspace = true, features = [
     "symphonia-aac",
     "symphonia-aiff",

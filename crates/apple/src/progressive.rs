@@ -11,11 +11,12 @@
 //! which is the engine's audio thread and never a tokio worker or the output callback. A sample
 //! costs about one and a half milliseconds, nearly all of it inside the CDM rather than on the
 //! way to its host process, so one second of audio costs about seventy, well inside what the
-//! output has queued. Samples go to the host in runs, one round trip for each.
+//! output has queued. Samples go to the host in runs, one round trip for each, and the track's
+//! lock is let go for the trip, so the download keeps landing meanwhile.
 //!
-//! Encrypted catalog tracks are spooled in memory rather than to a file, because samples are
-//! decrypted in place and cleartext must never reach the disk. Unencrypted uploaded tracks carry
-//! no DRM and spool directly to disk.
+//! Samples are decrypted in place and cleartext must never reach the disk, so an encrypted
+//! catalog track spools to a sealed file, which holds only ciphertext under a key that never
+//! leaves the process. Unencrypted uploaded tracks carry no DRM and spool to disk as they are.
 //!
 //! A background pass keeps [`AHEAD`] of music decrypted past the last read, so the audio
 //! thread seldom meets ciphertext, and goes no further while the track plays. A skip then
@@ -34,7 +35,7 @@ use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Result, bail};
-use sound::stream::{Body, Reader, Source, Spool, Stream, WeakStream};
+use sound::stream::{Body, Job, Reader, Source, Spool, Stream, WeakStream};
 use widevine::cenc::{self, Encrypted, Sample, Step};
 use widevine::{Cdm, Part};
 
@@ -112,7 +113,7 @@ enum License {
     /// The exchange has not finished yet.
     #[default]
     Pending,
-    /// Shared so the background pass can decrypt outside the track's lock.
+    /// Shared so reads and the background pass can decrypt outside the track's lock.
     Held(Arc<Keys>),
     /// Every sample was decrypted and the keys went back. Nothing is left to decrypt, so a
     /// read that still finds ciphertext is a bug.
@@ -138,6 +139,16 @@ struct Run {
     /// Each sample's index and its framing, in the order its bytes sit in `data`.
     samples: Vec<(usize, Sample)>,
     data: Vec<u8>,
+}
+
+/// A run a read hands to the CDM without the track's lock, and writes back under it.
+struct Decrypting {
+    /// Let go of once the CDM is done, so the last handle on a license that the background
+    /// pass released meanwhile is never dropped under the lock: that closes its CDM session.
+    keys: Option<Arc<Keys>>,
+    run: Run,
+    /// How long the CDM took, or why the run is still ciphertext.
+    took: io::Result<Duration>,
 }
 
 /// One `moof`/`mdat` pair: where it is in the file, and where it starts in the music.
@@ -501,15 +512,19 @@ impl Body for Cenc {
         }
     }
 
-    /// Samples are decrypted in place, so the whole track stays in memory. Uploaded plain tracks
-    /// are not secret and spool to disk.
+    /// Samples are decrypted in place, so the spool is sealed. Uploaded plain tracks are not
+    /// secret and spool to disk as they are.
     fn confidential(&self) -> bool {
         !self.plain
     }
 
-    /// Decrypts every sample overlapping the range that is not cleartext yet, a run at a time.
-    /// Bytes outside any sample are framing, and cost nothing.
-    fn ready(&mut self, spool: &mut Spool, range: Range<usize>) -> io::Result<()> {
+    /// The next run of samples overlapping the range that are not cleartext yet, to go through
+    /// the CDM. Bytes outside any sample are framing, and cost nothing.
+    fn job(
+        &mut self,
+        spool: &mut Spool,
+        range: Range<usize>,
+    ) -> io::Result<Option<Box<dyn Job<Self>>>> {
         touch();
         // Samples are sorted and disjoint, so the ones that can overlap are a search away.
         let first = self
@@ -519,7 +534,7 @@ impl Body for Cenc {
             .samples
             .partition_point(|sample| sample.start < range.end);
         if first >= end {
-            return Ok(());
+            return Ok(None);
         }
         self.reading = end;
         if self.seals[first..end].contains(&Seal::Lost) {
@@ -528,25 +543,58 @@ impl Body for Cenc {
             ));
         }
         let mut run = std::mem::take(&mut self.run);
-        let done = loop {
-            if let Err(error) = self.gather(spool, first..end, &mut run) {
-                break Err(error);
+        let gathered = self.gather(spool, first..end, &mut run);
+        let keys = gathered.and_then(|()| match run.samples.is_empty() {
+            true => Ok(None),
+            false => self.keys().map(Some),
+        });
+        match keys {
+            Ok(Some(keys)) => Ok(Some(Box::new(Decrypting {
+                keys: Some(keys),
+                run,
+                took: Err(io::Error::other("the run never went through the CDM")),
+            }))),
+            nothing => {
+                self.run = run;
+                nothing.map(|_| None)
             }
-            if run.samples.is_empty() {
-                break Ok(());
+        }
+    }
+}
+
+impl Job<Cenc> for Decrypting {
+    fn run(&mut self) {
+        if let Some(keys) = self.keys.take() {
+            self.took = decrypt(&keys, &mut self.run);
+        }
+    }
+
+    /// Writes the cleartext back, leaving alone any sample another read or the background pass
+    /// decrypted while the lock was let go. If this redundant decrypt failed after every sample in
+    /// the run was already cleared by another read, the read continues cleanly.
+    fn settle(self: Box<Self>, cenc: &mut Cenc, spool: &mut Spool) -> io::Result<()> {
+        let Self { run, took, .. } = *self;
+        let settled = match took {
+            Ok(took) => {
+                let settled = cenc.settle(spool, &run).map(|_| ());
+                if settled.is_ok() {
+                    cenc.spent.0 += run.samples.len();
+                    cenc.spent.1 += took;
+                }
+                settled
             }
-            let took = match self.keys().and_then(|keys| decrypt(&keys, &mut run)) {
-                Ok(took) => took,
-                Err(error) => break Err(error),
-            };
-            if let Err(error) = self.settle(spool, &run) {
-                break Err(error);
+            Err(_)
+                if run
+                    .samples
+                    .iter()
+                    .all(|(index, _)| cenc.seals[*index] == Seal::Clear) =>
+            {
+                Ok(())
             }
-            self.spent.0 += run.samples.len();
-            self.spent.1 += took;
+            Err(error) => Err(error),
         };
-        self.run = run;
-        done
+        cenc.run = run;
+        settled
     }
 }
 

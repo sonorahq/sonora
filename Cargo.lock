@@ -118,6 +118,7 @@ dependencies = [
  "cipher 0.5.2",
  "cpubits",
  "cpufeatures 0.3.1",
+ "zeroize",
 ]
 
 [[package]]
@@ -7357,12 +7358,14 @@ dependencies = [
 name = "sound"
 version = "0.52.0"
 dependencies = [
+ "aes 0.9.4",
  "alsa",
  "anyhow",
  "ardftsrc",
  "async-trait",
  "bytes",
  "cpal",
+ "ctr",
  "dirs 7.0.0",
  "futures",
  "jiff",
@@ -7371,6 +7374,7 @@ dependencies = [
  "objc2-core-foundation",
  "pulseaudio",
  "reqwest 0.13.5",
+ "ring",
  "rodio",
  "rtrb",
  "rustfft",
