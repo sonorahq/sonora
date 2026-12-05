@@ -55,7 +55,8 @@ const CEILING: usize = 256 * 1024 * 1024;
 ///
 /// Every method has an answer that suits a plain file, so a provider overrides only what it
 /// actually does differently. `feed` and `flush` run on the tokio task pulling the response;
-/// `limit`, `tail` and `ready` run on whichever thread is reading, under the spool's lock.
+/// `limit`, `tail`, `ready` and `job` run on whichever thread is reading, under the spool's
+/// lock. Only a [`Job`] runs without it.
 pub trait Body: Send + 'static {
     /// What to append for one chunk of the response. `out` starts empty on every call, and
     /// whatever is left in it goes onto the end of the spool. The default passes the chunk on
@@ -85,9 +86,26 @@ pub trait Body: Send + 'static {
         0
     }
 
-    /// Makes `range` readable, in place, before it is copied out. The default has nothing to do.
-    fn ready(&mut self, _spool: &mut Spool, _range: Range<usize>) -> io::Result<()> {
+    /// Makes `range` readable, in place, doing every [`Job`] it takes there and then, under the
+    /// spool's lock. A read goes through [`job`](Self::job) instead, so the download is not held
+    /// up; this is for a caller that already holds the lock.
+    fn ready(&mut self, spool: &mut Spool, range: Range<usize>) -> io::Result<()> {
+        while let Some(mut job) = self.job(spool, range.clone())? {
+            job.run();
+            job.settle(self, spool)?;
+        }
         Ok(())
+    }
+
+    /// What is left to do before `range` can be read: nothing, the default, or one [`Job`]. A
+    /// read runs the job without the spool's lock, settles it under the lock again and then
+    /// asks once more, so every job has to settle part of the range or fail.
+    fn job(
+        &mut self,
+        _spool: &mut Spool,
+        _range: Range<usize>,
+    ) -> io::Result<Option<Box<dyn Job<Self>>>> {
+        Ok(None)
     }
 
     /// Whether the spool will hold decrypted media, which must never reach the disk as it is.
@@ -107,6 +125,17 @@ pub trait Body: Send + 'static {
     fn window(&self) -> Option<usize> {
         None
     }
+}
+
+/// Slow work [`Body::job`] hands back to be done without the spool's lock, such as a round trip
+/// to a CDM that can take seconds, so the download goes on landing and readers go on reading.
+pub trait Job<B: ?Sized> {
+    /// The slow part, without the lock. Whatever it comes to waits for [`settle`](Self::settle).
+    fn run(&mut self);
+
+    /// Puts what [`run`](Self::run) made into place, back under the lock, or answers why it
+    /// could not. Anything may have changed in between, other jobs over the same bytes included.
+    fn settle(self: Box<Self>, body: &mut B, spool: &mut Spool) -> io::Result<()>;
 }
 
 /// A body that is already what it should be.
@@ -769,7 +798,17 @@ impl<B: Body> Read for Reader<B> {
                 };
                 let start = self.place(self.at) as usize;
                 let end = (start + wanted).min(self.place(limit) as usize);
-                body.ready(spool, start..end)?;
+                // A round trip to a CDM can take seconds, and the download must not wait on it.
+                // Anything may move while the lock is let go, a ring included, so the read
+                // starts over once the job has settled.
+                if let Some(mut job) = body.job(spool, start..end)? {
+                    drop(state);
+                    job.run();
+                    state = self.shared.held()?;
+                    let Buffered { spool, body, .. } = &mut *state;
+                    job.settle(body, spool)?;
+                    continue;
+                }
                 spool.read_at(start, &mut out[..end - start])?;
                 self.at += (end - start) as u64;
                 return Ok(end - start);
@@ -861,6 +900,8 @@ fn write_all_at(mut file: &File, bytes: &[u8], at: u64) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::mpsc;
+
     use super::*;
 
     /// A stream without a response behind it, so the spool can be driven by hand.
@@ -1123,5 +1164,97 @@ mod tests {
         spool.append(&[5, 6]).unwrap();
         assert!(matches!(spool.store, Store::Memory(_)));
         assert_eq!(spool.bytes(0..6).unwrap(), [1, 9, 9, 4, 5, 6]);
+    }
+
+    /// A body whose reads need a job that holds on until the test lets it go, the way a round
+    /// trip to a CDM can.
+    struct Gated(Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>);
+
+    /// The gated job: says it has started, waits to be let go, then puts its cleartext down.
+    struct Gate {
+        started: mpsc::Sender<()>,
+        go: mpsc::Receiver<()>,
+    }
+
+    impl Body for Gated {
+        fn job(
+            &mut self,
+            _spool: &mut Spool,
+            _range: Range<usize>,
+        ) -> io::Result<Option<Box<dyn Job<Self>>>> {
+            Ok(self
+                .0
+                .take()
+                .map(|(started, go)| Box::new(Gate { started, go }) as Box<dyn Job<Self>>))
+        }
+    }
+
+    impl Job<Gated> for Gate {
+        fn run(&mut self) {
+            self.started.send(()).unwrap();
+            self.go.recv().unwrap();
+        }
+
+        fn settle(self: Box<Self>, _body: &mut Gated, spool: &mut Spool) -> io::Result<()> {
+            spool.write_at(0, b"opened")
+        }
+    }
+
+    /// A response the test hands over a chunk at a time.
+    struct Chunks(tokio::sync::mpsc::UnboundedReceiver<Bytes>);
+
+    impl Source for Chunks {
+        async fn chunk(&mut self) -> Result<Option<Bytes>> {
+            Ok(self.0.recv().await)
+        }
+    }
+
+    /// A read's job runs without the spool's lock, so the download keeps landing while it does,
+    /// and the read then starts over on what has landed.
+    #[test]
+    fn the_download_goes_on_while_a_job_runs() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let (respond, chunks) = tokio::sync::mpsc::unbounded_channel();
+        let (started, on_start) = mpsc::channel();
+        let (go, gone) = mpsc::channel();
+        let stream = {
+            let _entered = runtime.enter();
+            Stream::pulling(Chunks(chunks), None, Gated(Some((started, gone))))
+        };
+        // The pump's own progress, which a wait reads without the spool's lock: anything that
+        // took the lock here would wait out a job that held it, and hang rather than fail.
+        let mut arrived = stream.arrived.clone();
+        let mut landing = |wanted: usize| {
+            runtime.block_on(async {
+                let landed = arrived.wait_for(|arrived| *arrived >= wanted);
+                tokio::time::timeout(Duration::from_secs(5), landed)
+                    .await
+                    .is_ok()
+            })
+        };
+        respond.send(Bytes::from_static(b"cipher")).unwrap();
+        assert!(landing(6));
+
+        let mut reader = stream.reader();
+        let reading = std::thread::spawn(move || {
+            let mut out = [0u8; 16];
+            let read = reader.read(&mut out).unwrap();
+            out[..read].to_vec()
+        });
+        on_start
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the read hands out its job");
+        for _ in 0..3 {
+            respond.send(Bytes::from(vec![0u8; 1024])).unwrap();
+        }
+        assert!(landing(6 + 3 * 1024), "the job held the download up");
+
+        go.send(()).unwrap();
+        let read = reading.join().unwrap();
+        assert_eq!(read, [&b"opened"[..], &[0; 10]].concat());
     }
 }
