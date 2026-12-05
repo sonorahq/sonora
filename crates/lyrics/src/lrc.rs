@@ -619,22 +619,18 @@ fn separate_background(line: &mut LyricsLine) {
             continue;
         }
         let words = placements.as_ref().and_then(|placements| {
-            let words: Vec<LyricsWord> = line
-                .words
-                .as_ref()?
-                .iter()
-                .zip(placements)
-                .filter_map(|(word, placed)| {
+            let words = folded(line.words.as_ref()?.iter().zip(placements).filter_map(
+                |(word, placed)| {
                     let start = placed.start.max(span.inner.start);
                     let end = placed.end.min(span.inner.end);
                     let text = (start < end).then(|| original[start..end].to_owned())?;
-                    (!text.trim().is_empty()).then_some(LyricsWord {
+                    Some(LyricsWord {
                         start: word.start,
                         end: word.end,
                         text,
                     })
-                })
-                .collect();
+                },
+            ));
             (!words.is_empty()).then_some(words)
         });
         let start = words
@@ -660,14 +656,10 @@ fn separate_background(line: &mut LyricsLine) {
         return;
     }
     if let (Some(words), Some(placements)) = (&mut line.words, placements) {
-        let kept: Vec<LyricsWord> = words
-            .drain(..)
-            .zip(placements)
-            .filter_map(|(mut word, placed)| {
-                word.text = word_without_spans(&original, &placed, &spans);
-                (!word.text.trim().is_empty()).then_some(word)
-            })
-            .collect();
+        let kept = folded(words.drain(..).zip(placements).map(|(mut word, placed)| {
+            word.text = word_without_spans(&original, &placed, &spans);
+            word
+        }));
         *words = kept;
         if words.is_empty() {
             line.words = None;
@@ -1008,6 +1000,20 @@ fn cut(body: &str) -> Vec<Segment> {
         .text
         .push_str(rest);
     segments
+}
+
+/// The words that still hold a letter, each blank word's spacing moved onto the word before it so
+/// the space between two words survives when the line is rebuilt from its words.
+fn folded(words: impl Iterator<Item = LyricsWord>) -> Vec<LyricsWord> {
+    let mut kept: Vec<LyricsWord> = Vec::new();
+    for word in words {
+        match (word.text.trim().is_empty(), kept.last_mut()) {
+            (false, _) => kept.push(word),
+            (true, Some(previous)) => previous.text.push_str(&word.text),
+            (true, None) => {}
+        }
+    }
+    kept
 }
 
 #[cfg(test)]
