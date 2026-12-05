@@ -528,7 +528,7 @@ impl Gone {
     }
 }
 
-/// A removal and the epoch its shelf was in when the provider agreed to it.
+/// A removal and the epoch its shelf was in when it was reported.
 #[derive(Clone)]
 struct Removed {
     gone: Gone,
@@ -769,8 +769,8 @@ fn finish_save(completion: Option<oneshot::Sender<bool>>, succeeded: bool) {
 
 impl Library {
     /// Favorites `item` or takes it out of the favorites, whichever it is not now. With
-    /// `announce`, a removal is reported in a toast with an Undo once the provider agrees,
-    /// which a deliberate removal wants and a heart that can simply be clicked again does not.
+    /// `announce`, a removal is reported at once in a toast with an Undo and reaches the
+    /// provider only once that toast goes, so an Undo never re-adds the favorite at the top.
     fn toggle_saved<S: Savable>(
         &mut self,
         mut item: S,
@@ -782,6 +782,13 @@ impl Library {
             finish_save(completion, false);
             return;
         };
+        // a second click while the toast holds the removal back takes it back
+        let key = id.to_string();
+        if self.release(S::FAMILY, &key, false) {
+            self.withdraw(S::FAMILY, &key, cx);
+            finish_save(completion, true);
+            return;
+        }
         if S::requests(self).contains_key(&id) || self.refuse_guest(S::shelf(&id), cx) {
             finish_save(completion, false);
             return;
@@ -797,28 +804,44 @@ impl Library {
             item.stamp_added();
         }
         let shown = item.clone();
-        let sweep = (announce && !saved).then(|| self.gather(S::FAMILY, cx));
+        let wait = (announce && !saved).then(|| {
+            let (go, wait) = oneshot::channel();
+            self.held_back.insert((S::FAMILY, key), go);
+            let sweep = self.gather(S::FAMILY, cx);
+            self.answer(sweep, previous.clone().map(S::gone), cx);
+            wait
+        });
 
         let asked = id.clone();
         let answered = id.clone();
         let target = S::target(&id);
         let io = self.io.clone();
         let task = cx.spawn(async move |this, cx| {
-            let result = join(io.spawn(S::ask(client, asked, saved))).await;
+            let go = match wait {
+                Some(wait) => wait.await.unwrap_or(false),
+                None => true,
+            };
+            let result = match go {
+                true => Some(join(io.spawn(S::ask(client, asked, saved))).await),
+                false => None,
+            };
             this.update(cx, |this, cx| {
-                let succeeded = result.is_ok();
+                let succeeded = matches!(result, Some(Ok(())));
                 S::requests(this).remove(&answered);
                 S::answered(this, &answered);
                 if succeeded {
                     item.confirmed(saved, cx);
                 }
-                let gone = match result {
-                    Ok(()) if saved => {
-                        S::admit(this, item, cx);
-                        None
+                match result {
+                    Some(Ok(())) if saved => S::admit(this, item, cx),
+                    // a refresh while the toast held the removal back can have listed it again
+                    Some(Ok(())) => S::hold(this, item, false),
+                    None => {
+                        if let Some(previous) = previous {
+                            S::hold(this, previous, true);
+                        }
                     }
-                    Ok(()) => previous.map(S::gone),
-                    Err(error) => {
+                    Some(Err(error)) => {
                         let name = match &previous {
                             Some(previous) => previous.title().to_owned(),
                             None => item.title().to_owned(),
@@ -833,11 +856,7 @@ impl Library {
                             false => "toast-library-remove-failed",
                         };
                         Toasts::linked(Outcome::Failed, key, name, target, cx);
-                        None
                     }
-                };
-                if let Some(sweep) = sweep {
-                    this.answer(sweep, gone, cx);
                 }
                 finish_save(completion, succeeded);
                 cx.notify();
@@ -850,16 +869,36 @@ impl Library {
         cx.notify();
     }
 
-    /// Favorites `item` again for an Undo, through the same path a click takes. An item that
-    /// is a favorite already or on its way there is left alone.
-    fn resave<S: Savable>(&mut self, item: S, cx: &mut Context<Self>) {
-        let Some(id) = item.id() else {
+    /// Lets the favorite removal held back for `id` reach the provider, or with `go` false
+    /// takes it back. Returns whether a request was still waiting for it.
+    fn release(&mut self, family: Family, id: &str, go: bool) -> bool {
+        self.held_back
+            .remove(&(family, id.to_owned()))
+            .is_some_and(|sender| sender.send(go).is_ok())
+    }
+
+    /// Drops `id` from the toast its family shows, closing the toast once nothing is left.
+    fn withdraw(&mut self, family: Family, id: &str, cx: &mut Context<Self>) {
+        let Some(Raised { toast, mut gone }) = self.raised.remove(&family) else {
             return;
         };
-        if S::saved_now(self, id).is_some() || S::requests(self).contains_key(id) {
+        if !showing(toast, cx) {
             return;
         }
-        self.toggle_saved(item, false, None, cx);
+        gone.retain(|removed| removed.gone.id().as_deref() != Some(id));
+        match gone.is_empty() {
+            true => Toasts::close(toast, cx),
+            false => {
+                self.raised.insert(
+                    family,
+                    Raised {
+                        toast,
+                        gone: Vec::new(),
+                    },
+                );
+                self.raise(family, gone, cx);
+            }
+        }
     }
 
     /// The sweep that removals of `family` started during this turn join, opened by the first
@@ -938,11 +977,27 @@ impl Library {
 
         let library = cx.weak_entity();
         let back = all.clone();
-        let toast = family.notice(&all).undo(move |cx| {
+        let ids: Rc<[String]> = all.iter().filter_map(|removed| removed.gone.id()).collect();
+        let send = move |cx: &mut App| {
             library
-                .update(cx, |this, cx| this.put_back(back.clone(), cx))
+                .update(cx, |this, cx| {
+                    for id in ids.iter() {
+                        this.release(family, id, true);
+                    }
+                    cx.notify();
+                })
                 .ok();
-        });
+        };
+        let library = cx.weak_entity();
+        let toast = family
+            .notice(&all)
+            .undo(move |cx| {
+                library
+                    .update(cx, |this, cx| this.put_back(back.clone(), cx))
+                    .ok();
+            })
+            .on_dismiss(send.clone())
+            .on_expire(send);
         let toast = match shown {
             Some(id) => {
                 Toasts::settle(id, toast, cx);
@@ -953,22 +1008,22 @@ impl Library {
         self.raised.insert(family, Raised { toast, gone: all });
     }
 
-    /// Puts back what an Undo reports removed, each through the path a plain add takes.
-    /// Anything back already, on its way back, or removed under an account or folder set that
-    /// has since changed is left alone.
+    /// Puts back what an Undo reports removed. A favorite's removal is still held back, so it
+    /// is only taken back. Anything else goes back through the path a plain add takes, unless
+    /// it is back already, on its way back, or removed under an account or folder set that has
+    /// since changed.
     fn put_back(&mut self, gone: Vec<Removed>, cx: &mut Context<Self>) {
         let mut playlists = Vec::new();
         for Removed { gone, epoch } in gone {
             let Some(id) = gone.id() else {
                 continue;
             };
-            if self.epochs[Shelf::of(&id).slot()] != epoch {
+            if self.release(gone.family(), &id, false)
+                || self.epochs[Shelf::of(&id).slot()] != epoch
+            {
                 continue;
             }
             match gone {
-                Gone::SavedTrack(track) => self.resave(track, cx),
-                Gone::SavedAlbum(album) => self.resave(album, cx),
-                Gone::SavedArtist(artist) => self.resave(artist, cx),
                 Gone::LibraryTrack(track) if !self.in_library(&id) => {
                     self.set_track_in_library(track, true, cx)
                 }
@@ -992,7 +1047,7 @@ trait Savable: Clone + Send + Sized + 'static {
 
     /// What this kind is known by: a track by its [`TrackId`], an album or artist by the
     /// provider's text.
-    type Id: Clone + Eq + Hash + Send + 'static;
+    type Id: Clone + Eq + Hash + std::fmt::Display + Send + 'static;
 
     fn id(&self) -> Option<&Self::Id>;
     fn shelf(id: &Self::Id) -> Shelf;
@@ -1523,6 +1578,9 @@ pub struct Library {
     pending: HashMap<TrackId, Task<()>>,
     pending_albums: HashMap<String, Task<()>>,
     pending_artists: HashMap<String, Task<()>>,
+    /// Favorite removals whose request waits for their toast to go, by id. Sending `false`
+    /// takes one back before the provider hears of it.
+    held_back: HashMap<(Family, String), oneshot::Sender<bool>>,
     /// Tracks and albums on their way into or out of the provider's own library, by id.
     pending_library: HashMap<String, Task<()>>,
     contents: HashMap<String, Membership>,
@@ -1604,6 +1662,7 @@ impl Library {
                 this.gathering.clear();
                 this.raised.clear();
                 this.raised_rows.clear();
+                this.held_back.clear();
                 this.forget(Shelf::Streaming, cx);
                 this.pin_task = None;
                 this.pin_targets_task = None;
@@ -1668,6 +1727,7 @@ impl Library {
             pending: HashMap::new(),
             pending_albums: HashMap::new(),
             pending_artists: HashMap::new(),
+            held_back: HashMap::new(),
             pending_library: HashMap::new(),
             contents: HashMap::new(),
             hidden_local_tracks: HashSet::new(),
@@ -2150,13 +2210,19 @@ impl Library {
         self.held(Shelf::of_track(id)).favorites()
     }
 
+    /// Whether a favorite change of the track is out with the provider. A removal its toast
+    /// still holds back is not, so the heart can take it back.
     pub fn pending(&self, track_id: &TrackId) -> bool {
         self.pending.contains_key(track_id)
+            && !self
+                .held_back
+                .contains_key(&(Family::SavedTracks, track_id.to_string()))
     }
 
-    /// Flips the heart on a track. Nothing is announced, since the heart is the way back.
+    /// Flips the heart on a track. A removal is reported in a toast with an Undo, and the
+    /// heart takes it back too while the toast is up.
     pub fn toggle(&mut self, track: Track, cx: &mut Context<Self>) {
-        self.toggle_saved(track, false, None, cx);
+        self.toggle_saved(track, true, None, cx);
     }
 
     /// Sets one track's favorite state and reports whether the provider accepted the change.
@@ -2344,6 +2410,9 @@ impl Library {
 
     pub fn pending_album(&self, album_id: &str) -> bool {
         self.pending_albums.contains_key(album_id)
+            && !self
+                .held_back
+                .contains_key(&(Family::SavedAlbums, album_id.to_owned()))
     }
 
     /// Favorites an album or takes it out of the favorites. A removal is reported with an Undo,
@@ -2376,6 +2445,9 @@ impl Library {
 
     pub fn pending_artist(&self, artist_id: &str) -> bool {
         self.pending_artists.contains_key(artist_id)
+            && !self
+                .held_back
+                .contains_key(&(Family::SavedArtists, artist_id.to_owned()))
     }
 
     /// A listed artist, from the shelf's pages or its favorites.
