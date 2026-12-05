@@ -78,6 +78,61 @@ impl ConnectName {
     }
 }
 
+/// The small picture on the Discord status's cover. `Provider` is the service the track came
+/// from, `Artist` the track's first artist's picture and `Sonora` the app's icon. Settings saved
+/// before the choice existed read `true` as `Provider` and `false` as `Off`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DiscordBadge {
+    #[default]
+    Off,
+    Provider,
+    Artist,
+    Sonora,
+}
+
+impl DiscordBadge {
+    pub const ALL: [Self; 4] = [Self::Provider, Self::Artist, Self::Sonora, Self::Off];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Provider => "provider",
+            Self::Artist => "artist",
+            Self::Sonora => "sonora",
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Off => "settings-discord-badge-off",
+            Self::Provider => "settings-discord-badge-provider",
+            Self::Artist => "settings-discord-badge-artist",
+            Self::Sonora => "common-sonora",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|badge| badge.id() == id)
+    }
+}
+
+impl<'de> Deserialize<'de> for DiscordBadge {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Saved {
+            Toggle(bool),
+            Choice(String),
+        }
+        Ok(match Saved::deserialize(deserializer)? {
+            Saved::Toggle(true) => Self::Provider,
+            Saved::Toggle(false) => Self::Off,
+            Saved::Choice(id) => Self::from_id(&id).unwrap_or_default(),
+        })
+    }
+}
+
 /// What the Discord status calls itself. `Provider` asks the provider the track came from, so
 /// local files say Local Music rather than the provider's own name. `AlbumArtist` is who the
 /// album is credited to, and `ArtistTitle` shows as "Artist - Title".
@@ -443,8 +498,10 @@ struct Values {
     discord_presence: bool,
     discord_name: DiscordName,
     discord_show_paused: bool,
-    discord_badge: bool,
+    discord_badge: DiscordBadge,
     discord_without_details: bool,
+    /// Whether the Discord status names the album on the line under the artist.
+    discord_show_album: bool,
     discord_hide_on_connect: bool,
     discord_sonora_button: bool,
     discord_provider_button: bool,
@@ -812,8 +869,9 @@ impl Default for Values {
             discord_presence: false,
             discord_name: DiscordName::Sonora,
             discord_show_paused: false,
-            discord_badge: false,
+            discord_badge: DiscordBadge::Off,
             discord_without_details: false,
+            discord_show_album: true,
             discord_hide_on_connect: false,
             discord_sonora_button: true,
             discord_provider_button: true,
@@ -1339,8 +1397,8 @@ impl AppSettings {
         self.values.discord_show_paused
     }
 
-    /// Whether the Discord status carries the badge of the provider the track came from.
-    pub fn discord_badge(&self) -> bool {
+    /// Which small picture the Discord status carries on its cover.
+    pub fn discord_badge(&self) -> DiscordBadge {
         self.values.discord_badge
     }
 
@@ -1353,6 +1411,11 @@ impl AppSettings {
     /// Whether the Discord status leaves the track out and only says that music is playing.
     pub fn discord_without_details(&self) -> bool {
         self.values.discord_without_details
+    }
+
+    /// Whether the Discord status names the album on the line under the artist.
+    pub fn discord_show_album(&self) -> bool {
+        self.values.discord_show_album
     }
 
     /// Whether the Discord status carries a button that opens the Sonora project page.
@@ -2052,8 +2115,8 @@ impl AppSettings {
         self.schedule_save(cx);
     }
 
-    pub fn set_discord_badge(&mut self, enabled: bool, cx: &mut Context<Self>) {
-        self.values.discord_badge = enabled;
+    pub fn set_discord_badge(&mut self, badge: DiscordBadge, cx: &mut Context<Self>) {
+        self.values.discord_badge = badge;
         self.schedule_save(cx);
     }
 
@@ -2064,6 +2127,11 @@ impl AppSettings {
 
     pub fn set_discord_without_details(&mut self, enabled: bool, cx: &mut Context<Self>) {
         self.values.discord_without_details = enabled;
+        self.schedule_save(cx);
+    }
+
+    pub fn set_discord_show_album(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.values.discord_show_album = enabled;
         self.schedule_save(cx);
     }
 

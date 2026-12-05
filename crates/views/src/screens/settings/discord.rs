@@ -110,12 +110,13 @@ impl SettingsView {
     }
 
     /// The choices about the status that the card cannot show, one chip each: whether it stays
-    /// while paused, whether it hides the track, where its art comes from, and whether it steps
-    /// aside for Spotify's own while Sonora plays as a Spotify device.
+    /// while paused, whether it hides the track, whether it names the album, where its art comes
+    /// from, and whether it steps aside for Spotify's own while Sonora plays as a Spotify device.
     pub(super) fn discord_options(&self, cx: &mut Context<Self>) -> AnyElement {
         let settings = self.settings.read(cx);
         let paused = settings.discord_show_paused();
         let hidden = settings.discord_without_details();
+        let album = settings.discord_show_album();
         let upload = settings.discord_upload_covers();
         let local = settings.artwork_for_local_files();
         let quiet = settings.discord_hide_on_connect();
@@ -160,6 +161,18 @@ impl SettingsView {
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.settings.update(cx, |settings, cx| {
                     settings.set_discord_without_details(!hidden, cx)
+                });
+            })),
+            option(
+                "discord-show-album",
+                "icons/disc-3.svg",
+                "settings-discord-show-album",
+                album,
+                cx,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.settings.update(cx, |settings, cx| {
+                    settings.set_discord_show_album(!album, cx)
                 });
             })),
             option(

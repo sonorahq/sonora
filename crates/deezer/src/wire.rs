@@ -159,12 +159,37 @@ fn artist_picture(value: &Value, size: u32) -> Option<String> {
     image("artist", md5, size).or_else(|| text(value, &["picture_big"]).map(str::to_owned))
 }
 
+/// Every artist a track credits, joined for display and as refs. A gateway track lists them
+/// with their ids under ARTISTS and a full public-api track under `contributors`, so those come
+/// first. The contributor names, then the single artist, cover listings that carry neither.
 fn artists_of(value: &Value) -> (String, Vec<ArtistRef>) {
-    // a public-api track carries one `artist` object; a gateway track carries ART_NAME plus
-    // optionally a SNG_CONTRIBUTORS.mainartist list
+    let listed: Vec<ArtistRef> = ["ARTISTS", "contributors"]
+        .iter()
+        .find_map(|key| value.get(key).and_then(Value::as_array))
+        .into_iter()
+        .flatten()
+        .filter_map(|artist| {
+            Some(ArtistRef {
+                name: plain(artist, &["ART_NAME", "name"])?,
+                id: artist
+                    .get("ART_ID")
+                    .or_else(|| artist.get("id"))
+                    .and_then(id),
+                channel: false,
+            })
+        })
+        .collect();
+    if !listed.is_empty() {
+        let names: Vec<&str> = listed.iter().map(|artist| artist.name.as_str()).collect();
+        return (names.join(", "), listed);
+    }
     if let Some(list) = value
         .get("SNG_CONTRIBUTORS")
-        .and_then(|contributors| contributors.get("mainartist"))
+        .and_then(|contributors| {
+            contributors
+                .get("main_artist")
+                .or_else(|| contributors.get("mainartist"))
+        })
         .and_then(Value::as_array)
         && !list.is_empty()
     {
