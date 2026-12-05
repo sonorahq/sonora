@@ -332,6 +332,8 @@ pub struct SettingsView {
     song_api_token_initial: String,
     /// Whether the Song API token is currently shown as plain text.
     song_api_token_revealed: bool,
+    /// Whether an external settings reload changed a value under an edited Song API field.
+    song_api_external_change: bool,
     /// The service whose link dialog is open, by slug.
     scrobble_prompt: Option<&'static str>,
     /// The provider whose sign-in choice is up, by slug and name.
@@ -425,6 +427,7 @@ impl SettingsView {
             .detach();
         cx.observe(&settings, |this, _, cx| {
             this.show_filter_shortcut(cx);
+            this.song_api_settings_changed(cx);
             this.remeasure(cx);
         })
         .detach();
@@ -623,6 +626,7 @@ impl SettingsView {
             song_api_port_initial,
             song_api_token_initial,
             song_api_token_revealed: false,
+            song_api_external_change: false,
             scrobble_prompt: None,
             languages,
             typefaces,
