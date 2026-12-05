@@ -522,6 +522,29 @@ impl Found {
             && self.playlists.is_err()
             && self.artists.is_err()
     }
+
+    /// Runs the four searches at once and hands each kind to `preview` as it lands, so a quick
+    /// kind shows while a slow one is still on its way.
+    pub async fn streamed(
+        tracks: impl Future<Output = anyhow::Result<Vec<Track>>>,
+        albums: impl Future<Output = anyhow::Result<Vec<Album>>>,
+        playlists: impl Future<Output = anyhow::Result<Vec<Playlist>>>,
+        artists: impl Future<Output = anyhow::Result<Vec<SavedArtist>>>,
+        preview: &tokio::sync::mpsc::Sender<SearchPart>,
+    ) -> Self {
+        let (tracks, albums, playlists, artists) = futures::join!(
+            handed(tracks, preview, SearchPart::Tracks),
+            handed(albums, preview, SearchPart::Albums),
+            handed(playlists, preview, SearchPart::Playlists),
+            handed(artists, preview, SearchPart::Artists),
+        );
+        Self {
+            tracks,
+            albums,
+            playlists,
+            artists,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -915,6 +938,20 @@ pub enum PinOutcome {
     Accepted,
     LimitReached,
     Outside,
+}
+
+/// Awaits one kind of a search and hands a copy of what it found to `preview`, unless nobody
+/// listens any more.
+async fn handed<T: Clone>(
+    work: impl Future<Output = anyhow::Result<Vec<T>>>,
+    preview: &tokio::sync::mpsc::Sender<SearchPart>,
+    wrap: impl FnOnce(Vec<T>) -> SearchPart,
+) -> anyhow::Result<Vec<T>> {
+    let rows = work.await?;
+    if !preview.is_closed() {
+        preview.send(wrap(rows.clone())).await.ok();
+    }
+    Ok(rows)
 }
 
 #[cfg(test)]

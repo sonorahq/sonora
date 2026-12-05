@@ -22,7 +22,8 @@ use futures::stream::{self, StreamExt as _, TryStreamExt as _};
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Found, Genre,
     GenreDetail, GenreItem, GenreSection, HomeFeed, MediaKind, MusicApi, Page, Pages, PinOutcome,
-    PinTarget, PinTargetKind, Playlist, PlaylistDetail, SavedArtist, Track, UserProfile, escape,
+    PinTarget, PinTargetKind, Playlist, PlaylistDetail, SavedArtist, SearchPart, Track,
+    UserProfile, escape,
 };
 use serde::de::IgnoredAny;
 use serde_json::Value;
@@ -1552,6 +1553,15 @@ impl MusicApi for AppleClient {
                 .filter_map(wire::similar_artist)
                 .collect()),
         }
+    }
+
+    /// The one catalog request answers every kind at once, so nothing lands early.
+    async fn search_with_preview(
+        &self,
+        query: &str,
+        _preview: tokio::sync::mpsc::Sender<SearchPart>,
+    ) -> Found {
+        self.search_all(query).await
     }
 
     /// A catalog song or library song, with its artists and album so both are somewhere to go.

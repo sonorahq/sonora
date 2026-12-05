@@ -41,6 +41,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Playing with the equalizer on takes about half the CPU it did, and Sonora does far less in the background while nothing plays.
 - With Soloist, Spotify songs offer no download, since Soloist cannot keep them.
 - With Soloist on Linux, pause and resume stop and start the song at once instead of fading.
+- Search suggestions show songs, artists and albums as each arrives instead of waiting for the slowest, and pressing Enter shows what they found at once while the full results load.
 
 ### Fixed
 

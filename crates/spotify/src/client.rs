@@ -270,14 +270,6 @@ impl MusicApi for SpotifyClient {
         search::tracks(&self.session, query).await
     }
 
-    async fn search_with_preview(
-        &self,
-        query: &str,
-        preview: tokio::sync::mpsc::Sender<music::SearchPart>,
-    ) -> music::Found {
-        search::with_preview(&self.session, query, &preview).await
-    }
-
     async fn search_albums(&self, query: &str) -> Result<Vec<Album>> {
         search::albums(&self.session, query).await
     }
