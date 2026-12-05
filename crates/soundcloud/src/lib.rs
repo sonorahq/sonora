@@ -32,6 +32,8 @@ const SIGN_IN_URL: &str = "https://soundcloud.com/signin";
 const LANDING: &str = "soundcloud.com";
 /// The cookie filter runs on bare domains (see `webview`'s `matches`), so no leading dot.
 const COOKIE_DOMAIN: &str = "soundcloud.com";
+/// Shows the sign-in form alone, filling the window, rather than the web player's page under it.
+const SIGN_IN_STYLE: &str = include_str!("signin.css");
 
 pub struct SoundCloudProvider;
 
@@ -187,6 +189,7 @@ impl MusicProvider for SoundCloudProvider {
             // DataDome scores api calls against the agent the window presented, so both say
             // the same WebKit engine the Linux backend actually runs.
             agent: Some(auth::AGENT),
+            style: Some(SIGN_IN_STYLE),
         })
     }
 }

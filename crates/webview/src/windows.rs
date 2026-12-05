@@ -59,6 +59,7 @@ impl Window {
             hwnd,
             &target.url,
             target.script.clone(),
+            crate::styling(target),
             target.agent.clone(),
             Rc::downgrade(&browser),
         );
@@ -198,6 +199,7 @@ fn begin_environment(
     hwnd: HWND,
     url: &str,
     script: Option<String>,
+    style: Option<String>,
     agent: Option<String>,
     browser: Weak<RefCell<Option<Browser>>>,
 ) -> Result<()> {
@@ -208,7 +210,7 @@ fn begin_environment(
                 .context("WebView2 could not create an environment")
                 .and_then(|()| environment.context("WebView2 returned no environment"))
                 .and_then(|environment| {
-                    begin_controller(environment, hwnd, url, script, agent, browser)
+                    begin_controller(environment, hwnd, url, script, style, agent, browser)
                 });
             if let Err(error) = result {
                 fail(hwnd, error);
@@ -247,6 +249,7 @@ fn begin_controller(
     hwnd: HWND,
     url: String,
     script: Option<String>,
+    style: Option<String>,
     agent: Option<String>,
     browser: Weak<RefCell<Option<Browser>>>,
 ) -> Result<()> {
@@ -273,6 +276,7 @@ fn begin_controller(
                         hwnd,
                         &url,
                         script.as_deref(),
+                        style.as_deref(),
                         agent.as_deref(),
                         &browser,
                     )
@@ -293,6 +297,7 @@ fn finish_controller(
     hwnd: HWND,
     url: &str,
     script: Option<&str>,
+    style: Option<&str>,
     agent: Option<&str>,
     browser: &Weak<RefCell<Option<Browser>>>,
 ) -> Result<()> {
@@ -326,7 +331,7 @@ fn finish_controller(
         .context("the installed WebView2 runtime cannot read cookies")?;
     let cookies = unsafe { view2.CookieManager() }.context("cannot open the cookie store")?;
 
-    if let Some(script) = script {
+    for script in script.into_iter().chain(style) {
         inject(&view, script)?;
     }
     resize(controller.clone(), hwnd);
