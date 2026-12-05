@@ -356,6 +356,8 @@ struct Queue {
     resampler: RealtimeResampler,
     /// The cue generation the audio the resampler holds belongs to.
     generation: u32,
+    /// Whether the player runs while the output is paused, only to let retired chunks out.
+    draining: bool,
 }
 
 impl Paced {
@@ -380,6 +382,7 @@ impl Paced {
         if self.output.failed() {
             return Err(self.disconnected());
         }
+        self.queue.draining = false;
         self.output.play();
         // a stream that paused on a device the system no longer plays on retires as it wakes
         if self.output.failed() {
@@ -388,12 +391,16 @@ impl Paced {
         Ok(())
     }
 
-    /// Holds the output silent. After a clear nothing queued can sound any more, so the player
-    /// runs on to let the retired chunks out, and its chain idles rather than filtering the
-    /// silence of a paused player for as long as another engine plays.
-    pub fn pause(&self) {
+    /// Holds the output silent until `play`. After a clear nothing queued can sound any more, so
+    /// the player runs on to let the retired chunks out, and its chain idles rather than
+    /// filtering the silence of a paused player for as long as another engine plays. The first
+    /// chunk queued after that pauses the player again.
+    pub fn pause(&mut self) {
         match self.queue.cue.cleared() {
-            true => self.output.stop(),
+            true => {
+                self.output.rest();
+                self.queue.drain();
+            }
             false => self.output.pause(),
         }
     }
@@ -487,7 +494,15 @@ impl Queue {
             spares: Spares::new(),
             resampler,
             generation,
+            draining: false,
         }
+    }
+
+    /// Lets the player run while the output is paused, so the chunks a clear retired play out
+    /// and the chain idles. The next chunk appended pauses it again, to wait for `play`.
+    fn drain(&mut self) {
+        self.player.play();
+        self.draining = true;
     }
 
     /// `Paced::write` past the check on the output.
@@ -580,6 +595,9 @@ impl Queue {
         if queued == 0 {
             self.spares.keep(packet.samples);
             return 0;
+        }
+        if std::mem::take(&mut self.draining) {
+            self.player.pause();
         }
         let chunk = Chunk::new(
             packet,
@@ -696,6 +714,33 @@ mod tests {
                 &alone[..6]
             );
         }
+    }
+
+    /// A track armed while the output is paused stays silent until it plays, even though the
+    /// player runs on to let out what the clear retired, as it does while another output keeps
+    /// the shared stream pulling.
+    #[test]
+    fn a_track_armed_while_paused_waits_for_play() {
+        let (cue, _) = Cue::new();
+        let (player, mut chain, format) = open();
+        let player = Arc::new(player);
+        let mut queue = Queue::new(player.clone(), format, 48_000, cue.clone());
+        cue.clear();
+        queue.drain();
+        cue.arm();
+        let tone: Vec<f32> = (1..=512)
+            .flat_map(|i| [(i as f32 * 0.05).sin(); 2])
+            .collect();
+        queue.write(packet(tone, 2, 48_000).unwrap());
+
+        let paused: Vec<f32> = chain.by_ref().take(256).collect();
+        assert!(
+            paused.iter().all(|sample| *sample == 0.),
+            "heard {:?} while paused",
+            &paused[..6]
+        );
+        player.play();
+        assert!(chain.take(256).any(|sample| sample != 0.));
     }
 
     /// A player and the chain its queue plays through, as an output opens them.
