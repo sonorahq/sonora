@@ -500,7 +500,6 @@ impl SongView {
         let shelf = Shelf::of(detail.id()?);
         let fans = detail.fans().cloned();
         let likers = detail.likers().to_vec();
-        let likes = detail.likes();
         if fans.is_none() && likers.is_empty() {
             return None;
         }
@@ -575,7 +574,7 @@ impl SongView {
                             ),
                     )
                 })
-                .children(liked_by("song-likers", &likers, likes, shelf, ring, cx))
+                .children(liked_by("song-likers", &likers, shelf, ring, cx))
                 .into_any_element(),
         )
     }

@@ -454,7 +454,6 @@ impl Render for Comments {
                 liked_by(
                     "comments-likers",
                     thread.likers(),
-                    thread.likes(cx),
                     Shelf::of_track(track),
                     theme.sidebar,
                     cx,

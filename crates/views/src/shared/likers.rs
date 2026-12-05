@@ -1,5 +1,5 @@
-//! The line that says who around the listener liked a song: their faces overlapping, then the
-//! names of the first of them and how many others liked it too.
+//! The line that says who of the people the listener follows liked a song: their faces
+//! overlapping, then the names of the first of them and how many more liked it too.
 
 use gpui::accesskit::Role;
 use gpui::prelude::*;
@@ -24,40 +24,31 @@ const LINES: usize = 2;
 /// How thick the ring that parts one face from the one under it is.
 const RING: Pixels = px(1.5);
 
-/// Who around the listener liked a song, the ones they follow first, as a line of their faces
-/// and the names of the first two, with how many others liked it. `likes` is how many liked it
-/// in all, where the provider counts them, and `ring` the colour behind the line, which parts
-/// the faces. A face opens that person's page on the provider of `shelf`. `None` when nobody
-/// around the listener liked it.
+/// Who of the people the listener follows liked a song, as a line of their faces and the names
+/// of the first two, with how many more of them liked it. `ring` is the colour behind the line,
+/// which parts the faces. A face opens that person's page on the provider of `shelf`. `None` when
+/// none of them liked it.
 pub(crate) fn liked_by(
     id: &'static str,
     likers: &[Contributor],
-    likes: Option<u64>,
     shelf: Shelf,
     ring: Hsla,
     cx: &App,
 ) -> Option<AnyElement> {
-    let first = likers.first()?;
     let theme = *cx.theme();
-    let second = likers.get(1);
-    let named = 1 + usize::from(second.is_some());
-    let known = likers.len() as u64;
-    let everyone = likes.map_or(known, |likes| likes.max(known));
-    let others = everyone.saturating_sub(named as u64);
-    let first_name = first.name.as_str();
-    let text = match (second, others) {
-        (None, 0) => t!("likers-one", first = first_name),
-        (None, others) => t!("likers-one-more", first = first_name, others = others),
-        (Some(second), 0) => t!(
+    let text = match likers {
+        [] => return None,
+        [first] => t!("likers-one", first = first.name.as_str()),
+        [first, second] => t!(
             "likers-two",
-            first = first_name,
+            first = first.name.as_str(),
             second = second.name.as_str()
         ),
-        (Some(second), others) => t!(
+        [first, second, rest @ ..] => t!(
             "likers-more",
-            first = first_name,
+            first = first.name.as_str(),
             second = second.name.as_str(),
-            others = others
+            others = rest.len()
         ),
     };
     let face = theme.text(Text::Small) * FACE;

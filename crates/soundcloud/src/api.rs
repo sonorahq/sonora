@@ -291,8 +291,8 @@ impl MusicApi for SoundCloudClient {
             .context("cannot load the track's fans")
     }
 
-    async fn related_likers(&self, track_id: &str) -> Result<Vec<Contributor>> {
-        self.likers_around(numeric(track_id)?)
+    async fn followed_likers(&self, track_id: &str) -> Result<Vec<Contributor>> {
+        self.followed_likers(numeric(track_id)?)
             .await
             .context("cannot load who liked the track")
     }

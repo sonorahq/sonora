@@ -260,9 +260,9 @@ pub trait MusicApi: Send + Sync {
         Ok(None)
     }
 
-    /// The people around the listener, such as those they follow, who liked the track
-    /// `track_id`, as the provider picks them. A provider that cannot tell answers none.
-    async fn related_likers(&self, _track_id: &str) -> Result<Vec<Contributor>> {
+    /// The people the listener follows who liked the track `track_id`, in the provider's order.
+    /// A provider that cannot tell answers none.
+    async fn followed_likers(&self, _track_id: &str) -> Result<Vec<Contributor>> {
         Ok(Vec::new())
     }
 
