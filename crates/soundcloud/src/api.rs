@@ -17,8 +17,8 @@ use music::cover::{self, CoverLimits};
 use music::{
     Album, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Comment, Contributor, CoverSize,
     Engagement, Fans, Feed, Found, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed,
-    MediaKind, Mixed, MusicApi, Page, Pages, Playlist, PlaylistDetail, RadioSeed, SavedArtist,
-    SearchPart, Track, TrackId, UserProfile, order,
+    MediaKind, Mixed, MusicApi, Page, Pages, Playlist, PlaylistDetail, Plays, RadioSeed,
+    SavedArtist, SearchPart, Track, TrackId, UserProfile, order,
 };
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -43,7 +43,7 @@ const SUGGESTED: &str = "20";
 /// How many related tracks one stretch of a radio asks for.
 const RADIO: &str = "50";
 
-/// How many plays of the history are read.
+/// How many plays one page of the history reads, the most a listing hands out at once.
 const HISTORY: &str = "200";
 /// How many of an artist's uploads one page of their singles reads.
 const SINGLES: &str = "50";
@@ -470,14 +470,25 @@ impl MusicApi for SoundCloudClient {
     }
 
     async fn recently_played(&self) -> Result<Vec<Track>> {
-        let history = self
-            .get("me/play-history/tracks", &[("limit", HISTORY)])
-            .await
-            .context("cannot load the play history")?;
-        Ok(wire::rows(&history)
-            .iter()
-            .filter_map(wire::played)
-            .collect())
+        Ok(self.recently_played_page(None).await?.tracks)
+    }
+
+    async fn recently_played_page(&self, from: Option<&str>) -> Result<Plays> {
+        let history = match from {
+            None => {
+                let query = [("limit", HISTORY), ("linked_partitioning", "1")];
+                self.get("me/play-history/tracks", &query).await
+            }
+            Some(next) => self.get(next, &[]).await,
+        }
+        .context("cannot load the play history")?;
+        Ok(Plays {
+            tracks: wire::rows(&history)
+                .iter()
+                .filter_map(wire::played)
+                .collect(),
+            next: next_href(&history),
+        })
     }
 
     /// The listener's own playlists, then the playlists, stations and mixes they liked. The

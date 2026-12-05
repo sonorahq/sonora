@@ -409,6 +409,19 @@ pub trait MusicApi: Send + Sync {
         Ok(Vec::new())
     }
 
+    /// The account's plays a page at a time, newest first: the newest page when `from` is
+    /// `None`, else the page a cursor of the one before it points at. A provider that reads its
+    /// whole history in one go keeps the default, which is `recently_played` with nothing after.
+    async fn recently_played_page(&self, from: Option<&str>) -> Result<Plays> {
+        match from {
+            None => Ok(Plays {
+                tracks: self.recently_played().await?,
+                next: None,
+            }),
+            Some(_) => Ok(Plays::default()),
+        }
+    }
+
     async fn playlists(&self) -> Result<Vec<Playlist>>;
 
     /// Refreshes named playlists independently, leaving failed snapshots out of the result.

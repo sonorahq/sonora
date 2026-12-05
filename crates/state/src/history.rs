@@ -4,7 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result};
 use gpui::{App, Context, Entity, Task};
-use music::{ArtistRef, ItemId, Track, TrackId};
+use music::{ArtistRef, ItemId, Plays, Track, TrackId};
 use rusqlite::types::Value;
 use rusqlite::{Connection, params, params_from_iter};
 use storage::Database;
@@ -238,6 +238,17 @@ enum Applied {
     Wiped(Result<()>),
 }
 
+/// How far the account's own history has been read past its newest page, which is all a refresh
+/// reads again.
+struct Paging {
+    /// The account the pages are of.
+    scope: String,
+    /// The plays read past the newest page as the list was scrolled to its end, newest first.
+    older: Vec<Track>,
+    /// Where the page after the last one read starts, while there is one.
+    next: Option<String>,
+}
+
 /// A play removed while the Removed toast is up, kept so its Undo can put the play back.
 struct Removal {
     scope: String,
@@ -255,6 +266,10 @@ pub struct History {
     pending: Vec<Track>,
     active: Option<(String, TrackId)>,
     task: Option<Task<()>>,
+    /// How far the provider's own history has been read.
+    paging: Option<Paging>,
+    /// Reads the next page of the provider's own history.
+    reading: Option<Task<()>>,
     /// Edits waiting for the batch under way to finish.
     edits: Vec<Edit>,
     writing: Option<Task<()>>,
@@ -299,6 +314,8 @@ impl History {
             pending: Vec::new(),
             active: None,
             task: None,
+            paging: None,
+            reading: None,
             edits: Vec::new(),
             writing: None,
             removals: Vec::new(),
@@ -315,6 +332,70 @@ impl History {
 
     pub fn tracks(&self) -> &[Track] {
         &self.tracks
+    }
+
+    /// Whether the provider holds older plays than the list shows.
+    pub fn has_more(&self) -> bool {
+        self.paging
+            .as_ref()
+            .is_some_and(|paging| paging.next.is_some())
+    }
+
+    /// Reads the provider's next page of older plays onto the end of the list, unless a read is
+    /// under way or the oldest play is in. A page of plays the list already holds adds nothing.
+    pub fn more(&mut self, cx: &mut Context<Self>) {
+        if self.reading.is_some() || self.task.is_some() {
+            return;
+        }
+        let Some(paging) = &self.paging else {
+            return;
+        };
+        let Some(next) = paging.next.clone() else {
+            return;
+        };
+        let Some(client) = self.session.read(cx).client() else {
+            return;
+        };
+        let scope = paging.scope.clone();
+        let io = self.io.clone();
+        self.reading = Some(cx.spawn(async move |this, cx| {
+            let page =
+                join(io.spawn(async move { client.recently_played_page(Some(&next)).await })).await;
+            this.update(cx, |this, cx| {
+                this.reading = None;
+                let Some(paging) = this.paging.as_mut().filter(|paging| paging.scope == scope)
+                else {
+                    return;
+                };
+                let plays = match page {
+                    Ok(plays) => plays,
+                    Err(error) => {
+                        log::warn!("history: cannot load older plays: {error:#}");
+                        // The end of the list asks again on every frame, so a failed page
+                        // ends the reading until the history is loaded anew.
+                        paging.next = None;
+                        return;
+                    }
+                };
+                let mut seen: HashSet<TrackId> = this
+                    .tracks
+                    .iter()
+                    .filter_map(|track| track.id.clone())
+                    .collect();
+                let room = LOCAL_LIMIT.saturating_sub(this.tracks.len());
+                let fresh: Vec<Track> = plays
+                    .tracks
+                    .into_iter()
+                    .filter(|track| track.id.as_ref().is_some_and(|id| seen.insert(id.clone())))
+                    .take(room)
+                    .collect();
+                paging.next = plays.next.filter(|_| room > fresh.len());
+                paging.older.extend(fresh.iter().cloned());
+                this.tracks.extend(fresh);
+                cx.notify();
+            })
+            .ok();
+        }));
     }
 
     /// Removes one play and offers to put it back. A play no longer in the list, such as one
@@ -502,6 +583,8 @@ impl History {
     /// A load already under way is left to finish and fills the list in its place.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         self.tracks.clear();
+        self.paging = None;
+        self.reading = None;
         self.state = HistoryState::Loading;
         cx.notify();
         self.refresh(cx);
@@ -526,17 +609,21 @@ impl History {
             cx.notify();
         }
 
+        let read = scope.clone();
         self.task = Some(cx.spawn(async move |this, cx| {
             let loaded = join(io.spawn(async move {
-                tokio::task::spawn_blocking(move || store.load(&scope)).await?
+                tokio::task::spawn_blocking(move || store.load(&read)).await?
             }))
             .await;
             let recent = match client {
-                Some(client) => join(io.spawn(async move { client.recently_played().await })).await,
-                None => Ok(Vec::new()),
+                Some(client) => {
+                    join(io.spawn(async move { client.recently_played_page(None).await })).await
+                }
+                None => Ok(Plays::default()),
             };
             this.update(cx, |this, cx| {
                 this.task = None;
+                let recent = this.page_in(&scope, recent);
                 match loaded {
                     Ok(tracks) => {
                         let mut plays = std::mem::take(&mut this.pending);
@@ -644,8 +731,37 @@ impl History {
         Some(format!("{provider}:{}", profile.id))
     }
 
+    /// Takes in the provider's newest page of plays and returns every play of its history the
+    /// list shows, the older ones read before included, since a refresh reads only that page.
+    /// Plays elsewhere that pushed more than a page between two refreshes leave a gap before
+    /// the older ones, which the next load from scratch fills.
+    fn page_in(&mut self, scope: &str, newest: Result<Plays>) -> Result<Vec<Track>> {
+        let paging = self.paging.take().filter(|paging| paging.scope == scope);
+        let newest = match newest {
+            Ok(newest) => newest,
+            Err(error) => {
+                self.paging = paging;
+                return Err(error);
+            }
+        };
+        let paging = match paging {
+            Some(paging) if !paging.older.is_empty() => paging,
+            _ => Paging {
+                scope: scope.to_owned(),
+                older: Vec::new(),
+                next: newest.next,
+            },
+        };
+        let mut tracks = newest.tracks;
+        tracks.extend(paging.older.iter().cloned());
+        self.paging = Some(paging);
+        Ok(tracks)
+    }
+
     fn reset(&mut self, cx: &mut Context<Self>) {
         self.task = None;
+        self.reading = None;
+        self.paging = None;
         self.active = None;
         self.tracks.clear();
         self.pending.clear();
