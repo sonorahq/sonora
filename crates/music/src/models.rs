@@ -527,6 +527,14 @@ pub struct Found {
     pub mixed: Option<Mixed>,
 }
 
+/// One page of the account's listening history, newest first, and where the page after it
+/// starts: a cursor to hand back to `recently_played_page`, or `None` after the oldest play.
+#[derive(Clone, Debug, Default)]
+pub struct Plays {
+    pub tracks: Vec<Track>,
+    pub next: Option<String>,
+}
+
 /// The places the rows of a mixed search held in the provider's one ranking, counted from the
 /// top. Each list follows the rows of its kind in `Found`, so `tracks[2]` is where the third
 /// song stood.
