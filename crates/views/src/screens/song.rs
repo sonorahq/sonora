@@ -341,19 +341,21 @@ impl SongView {
 
     fn credits(&self, track: &Track, cx: &Context<Self>) -> AnyElement {
         let theme = *cx.theme();
-        let rows = match track.meta.credits.is_empty() {
-            true => track
-                .artist_refs
-                .iter()
-                .map(|artist| CreditRow {
-                    section: CreditSection::Performance,
-                    name: artist.name.clone(),
-                    roles: t!("song-performed-by"),
-                    id: artist.id.clone(),
-                })
-                .collect(),
-            false => credit_rows(&track.meta.credits),
-        };
+        let mut rows = credit_rows(&track.meta.credits);
+        // Credits that name no performer, as a provider listing only writers or sources does,
+        // still lead with the track's own artists.
+        if !rows
+            .iter()
+            .any(|row| row.section == CreditSection::Performance)
+        {
+            let artists = track.artist_refs.iter().map(|artist| CreditRow {
+                section: CreditSection::Performance,
+                name: artist.name.clone(),
+                roles: t!("song-performed-by"),
+                id: artist.id.clone(),
+            });
+            rows.splice(0..0, artists);
+        }
         // A provider that only names performers keeps the plain list it always had.
         let sectioned = rows
             .iter()
@@ -792,8 +794,15 @@ fn credit_rows(credits: &[Credit]) -> Vec<CreditRow> {
         let role = credit.role.as_str();
         match people
             .iter_mut()
-            .find(|(at, name, ..)| *at == section && name.eq_ignore_ascii_case(&credit.name))
-        {
+            // Two people of one name stay apart when the provider tells them apart by id.
+            .find(|(at, name, id, _)| {
+                *at == section
+                    && name.eq_ignore_ascii_case(&credit.name)
+                    && match (*id, credit.id.as_deref()) {
+                        (Some(known), Some(new)) => known == new,
+                        _ => true,
+                    }
+            }) {
             Some((_, _, id, roles)) => {
                 *id = id.or(credit.id.as_deref());
                 if !role.is_empty() && !roles.contains(&role) {
@@ -851,7 +860,7 @@ fn role_label(role: &str) -> String {
         "writer" | "songwriter" => "song-role-writer",
         "arranger" => "song-role-arranger",
         "producer" => "song-role-producer",
-        "co-producer" => "song-role-co-producer",
+        "co-producer" | "co producer" => "song-role-co-producer",
         "mixer" | "mixing engineer" => "song-role-mixing-engineer",
         "mastering engineer" => "song-role-mastering-engineer",
         "recording engineer" => "song-role-recording-engineer",

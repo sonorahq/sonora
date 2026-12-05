@@ -307,13 +307,31 @@ pub fn credits(value: &Value, artists: &[ArtistRef]) -> Vec<Credit> {
     if others.is_empty() {
         return Vec::new();
     }
+    // The track's artists keep their ids, but only those Deezer lists as main artists are
+    // credited as one. The rest are guests, whom the contributors name as featured.
+    let main: Vec<&str> = ["main_artist", "mainartist"]
+        .iter()
+        .filter_map(|key| contributors.get(*key).and_then(Value::as_array))
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
     artists
         .iter()
-        .map(|artist| Credit {
-            name: artist.name.clone(),
-            role: "Main artist".to_owned(),
-            id: artist.id.clone(),
-            section: None,
+        .map(|artist| {
+            let leads = main.is_empty()
+                || main
+                    .iter()
+                    .any(|name| escape::unescape(name.trim()).eq_ignore_ascii_case(&artist.name));
+            Credit {
+                name: artist.name.clone(),
+                role: match leads {
+                    true => "Main artist",
+                    false => "Featured artist",
+                }
+                .to_owned(),
+                id: artist.id.clone(),
+                section: None,
+            }
         })
         .chain(others)
         .collect()

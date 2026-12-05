@@ -144,6 +144,7 @@ impl CreditSection {
             "sound design",
             "tonmeister",
             "tape operator",
+            "recordist",
             "studio personnel",
         ]) {
             Self::Production

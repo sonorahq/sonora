@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Weak};
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, UNIX_EPOCH};
 
 use anyhow::{Result, anyhow};
 use async_trait::async_trait;
@@ -16,6 +16,8 @@ const ARTIST_PROFILES: usize = 64;
 const ALBUMS: usize = 48;
 const ALBUM_CATALOGUES: usize = 48;
 const SONGS: usize = 64;
+/// How long a song page waits for the provider's full credits before it shows the track's own.
+const CREDITS_DEADLINE: Duration = Duration::from_secs(10);
 
 #[async_trait]
 trait CatalogBackend: Send + Sync {
@@ -393,8 +395,14 @@ impl CatalogSource {
     pub(crate) async fn song(&self, id: &str) -> Result<Arc<SongPage>> {
         self.songs
             .load(id, async {
-                let (track, credits) =
-                    tokio::join!(self.backend.track(id), self.backend.credits(id));
+                // The credits are extra, so a provider that never answers for them only costs
+                // the page its full credits, never the page itself.
+                let credits = async {
+                    tokio::time::timeout(CREDITS_DEADLINE, self.backend.credits(id))
+                        .await
+                        .unwrap_or_else(|_| Err(anyhow!("timed out")))
+                };
+                let (track, credits) = tokio::join!(self.backend.track(id), credits);
                 let mut track = track?;
                 match credits {
                     Ok(credits) if !credits.is_empty() => {
