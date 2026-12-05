@@ -1227,14 +1227,17 @@ pub(crate) fn playlist_menu(playlist: Playlist, playback: Entity<Playback>, cx: 
             }
         })
     });
-    // Rules edit where the provider takes smart playlists and the account owns this one.
+    // Rules edit where the provider takes smart playlists and the account owns this one. A
+    // provider that cannot turn a hand-filled playlist into a smart one offers it only on a
+    // playlist it already fills from rules, which is one no track can be added to.
     let smart_rules = (playlist.owned
         && !imported
         && Sonora::global(cx)
             .session
             .read(cx)
             .features_of(Shelf::of(&playlist.id))
-            .has::<dyn SmartPlaylists>())
+            .get::<dyn SmartPlaylists>()
+            .is_some_and(|smart| smart.vocabulary().converts || playlist.read_only))
     .then(|| {
         MenuItem::new("smart-playlist-rules", t!("smart-rules-edit-title"))
             .icon("icons/list-plus.svg")

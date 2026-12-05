@@ -15,6 +15,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Turn off Show album under Settings → Discord to leave the album line out of your Discord status.
 - On Deezer artist pages, your favorite songs include the ones the artist features on, and an Appears on row shows the releases they guest on.
 - Hover a title, artist or any other name cut short with an ellipsis to read it in full.
+- Create Plex smart playlists and edit the rules of the ones you already have from the playlists menu.
 
 ### Changed
 

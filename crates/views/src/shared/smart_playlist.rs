@@ -12,9 +12,10 @@ use gpui::{
     Subscription, Window, div, px,
 };
 use i18n::t;
+use music::features::SmartPlaylists;
 use music::{
     Condition, FieldKind, Operand, OperandShape, Operator, Playlist, Problem, Rule, RuleGroup,
-    SmartPlaylistUpdate, SmartRules, field_kind, parse_number,
+    RuleVocabulary, SmartPlaylistUpdate, SmartRules, field_kind, parse_number,
 };
 use state::{LibraryEvent, SessionEvent, Shelf, Sonora};
 use ui::{
@@ -62,6 +63,8 @@ struct RowInputs {
 
 pub(crate) struct SmartPlaylistEditor {
     edit: Option<SmartEdit>,
+    /// What the open edit's provider takes, which limits the fields and operators offered.
+    vocabulary: RuleVocabulary,
     name: Entity<Input>,
     /// The working tree; `None` while the provider's answer is still out.
     rules: Option<SmartRules>,
@@ -99,34 +102,6 @@ impl Global for Installed {}
 const RING_ROOM: Pixels = px(4.);
 const FIELD_PICKER: &str = "smart-rules-field";
 const OPERATOR_PICKER: &str = "smart-rules-operator";
-
-/// The fields the picker offers. A rule can still name any tag a scan has seen: the server
-/// takes it, so an existing rule on one keeps it.
-const FIELDS: &[&str] = &[
-    "title",
-    "album",
-    "artist",
-    "albumartist",
-    "genre",
-    "year",
-    "playcount",
-    "rating",
-    "loved",
-    "comment",
-    "path",
-    "dateadded",
-    "dateloved",
-    "lastplayed",
-    "bpm",
-    "compilation",
-    "duration",
-    "tracknumber",
-    "discnumber",
-    "bitrate",
-    "size",
-    "missing",
-    "hascoverart",
-];
 
 /// The path's key spelling, `root` for the top group and `0-2` style chains under it.
 fn key_of(path: &[usize]) -> String {
@@ -224,6 +199,33 @@ fn is_untouched_placeholder(rules: &SmartRules) -> bool {
     rules.group == RuleGroup::All(vec![blank_condition()])
 }
 
+/// The vocabulary of the provider behind `shelf`, Navidrome's when it names none.
+fn vocabulary_of(shelf: Shelf, cx: &App) -> RuleVocabulary {
+    Sonora::global(cx)
+        .session
+        .read(cx)
+        .features_of(shelf)
+        .get::<dyn SmartPlaylists>()
+        .map_or(RuleVocabulary::NAVIDROME, |smart| smart.vocabulary())
+}
+
+/// The value a condition starts from once its operator takes another shape.
+fn fresh_operand(operator: Operator, field: &str) -> Operand {
+    match operator.operand_shape() {
+        OperandShape::Truth => Operand::Boolean(true),
+        OperandShape::Range => Operand::Range(0.into(), 100.into()),
+        OperandShape::Days => Operand::Number(30.into()),
+        OperandShape::Playlist => Operand::Text(String::new()),
+        OperandShape::Compared => match field_kind(field) {
+            FieldKind::Boolean if matches!(operator, Operator::Is | Operator::IsNot) => {
+                Operand::Boolean(true)
+            }
+            FieldKind::Number => Operand::Number(0.into()),
+            _ => Operand::Text(String::new()),
+        },
+    }
+}
+
 /// The operand's spelling for a fresh text field, or its pair for a range.
 fn operand_texts(value: &Operand) -> (String, String) {
     match value {
@@ -291,6 +293,7 @@ impl SmartPlaylistEditor {
                 });
                 Self {
                     edit: None,
+                    vocabulary: RuleVocabulary::NAVIDROME,
                     name: cx.new(|cx| Input::new("playlist-name-placeholder", cx)),
                     rules: None,
                     had_rules: false,
@@ -330,6 +333,11 @@ impl SmartPlaylistEditor {
         self.had_rules = false;
         self.synced = false;
         self.order_asc = None;
+        let shelf = match &edit {
+            SmartEdit::Create { shelf } => *shelf,
+            SmartEdit::Rules { playlist } => Shelf::of(&playlist.id),
+        };
+        self.vocabulary = vocabulary_of(shelf, cx);
         self.sort.update(cx, |input, cx| input.set_text("", cx));
         self.limit.update(cx, |input, cx| input.set_text("", cx));
         match &edit {
@@ -564,6 +572,13 @@ impl SmartPlaylistEditor {
             && let Some(condition) = condition_at_mut(rules, &path)
         {
             condition.field = field.to_owned();
+            // A field the provider tests with other operators starts from its first one.
+            if !self.vocabulary.allows(field, condition.operator)
+                && let Some(&first) = (self.vocabulary.operators)(field).first()
+            {
+                condition.value = fresh_operand(first, field);
+                condition.operator = first;
+            }
             // A boolean field tested with `is` takes the truth toggle's operand.
             if field_kind(field) == FieldKind::Boolean
                 && matches!(condition.operator, Operator::Is | Operator::IsNot)
@@ -589,21 +604,7 @@ impl SmartPlaylistEditor {
             // A shape change starts the value over; within one shape the typed value stays.
             condition.value = match reshaped {
                 false => collected,
-                true => match operator.operand_shape() {
-                    OperandShape::Truth => Operand::Boolean(true),
-                    OperandShape::Range => Operand::Range(0.into(), 100.into()),
-                    OperandShape::Days => Operand::Number(30.into()),
-                    OperandShape::Playlist => Operand::Text(String::new()),
-                    OperandShape::Compared => match field_kind(&condition.field) {
-                        FieldKind::Boolean
-                            if matches!(operator, Operator::Is | Operator::IsNot) =>
-                        {
-                            Operand::Boolean(true)
-                        }
-                        FieldKind::Number => Operand::Number(0.into()),
-                        _ => Operand::Text(String::new()),
-                    },
-                },
+                true => fresh_operand(operator, &condition.field),
             };
         }
         self.rebuild();
@@ -1189,7 +1190,7 @@ impl SmartPlaylistEditor {
         // time, so the two static keys never collide.
         let field_control = match &self.picking {
             Some(Pick::Field(open)) if *open == key => {
-                let items = FIELDS.iter().map(|&name| {
+                let items = self.vocabulary.fields.iter().map(|&name| {
                     let path = path.clone();
                     let view = view.clone();
                     MenuItem::new(
@@ -1229,7 +1230,13 @@ impl SmartPlaylistEditor {
 
         let operator_control = match &self.picking {
             Some(Pick::Operator(open)) if *open == key => {
-                let items = Operator::ALL.iter().map(|&option| {
+                // A field the provider has no list for, such as a tag a scan found, keeps
+                // every operator so its rule stays editable.
+                let offered = match (self.vocabulary.operators)(&field) {
+                    [] => Operator::ALL,
+                    offered => offered,
+                };
+                let items = offered.iter().map(|&option| {
                     let path = path.clone();
                     let view = view.clone();
                     MenuItem::new(

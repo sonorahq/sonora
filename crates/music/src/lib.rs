@@ -48,7 +48,7 @@ pub use models::{
 pub use redact::redact;
 pub use smart::{
     Condition, FieldKind, Operand, OperandShape, Operator, Problem, Rule, RuleGroup, RuleProblem,
-    SmartPlaylist, SmartPlaylistUpdate, SmartRules, field_kind, parse_number,
+    RuleVocabulary, SmartPlaylist, SmartPlaylistUpdate, SmartRules, field_kind, parse_number,
 };
 pub use sound::audio::Meter;
 pub use sound::equalizer::{self, Equalizer};

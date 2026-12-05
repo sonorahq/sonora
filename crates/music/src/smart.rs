@@ -573,6 +573,67 @@ impl Operator {
     }
 }
 
+/// What a provider's smart playlists can test, so an editor offers only the rules that
+/// provider takes and never builds one it would refuse.
+#[derive(Clone, Copy, Debug)]
+pub struct RuleVocabulary {
+    /// The fields a rule picks from, in the order an editor lists them.
+    pub fields: &'static [&'static str],
+    /// The operators a rule on a field may use, first the one a fresh rule starts from. A
+    /// field outside `fields` answers an empty list.
+    pub operators: fn(&str) -> &'static [Operator],
+    /// Rules can be added to an ordinary playlist, which turns it into a smart one. Without
+    /// it only a playlist the provider already fills from rules opens in an editor.
+    pub converts: bool,
+}
+
+impl RuleVocabulary {
+    /// Navidrome's criteria: the fields its editor has always offered, every operator on
+    /// each, and an ordinary playlist that takes rules.
+    pub const NAVIDROME: Self = Self {
+        fields: NAVIDROME_FIELDS,
+        operators: every_operator,
+        converts: true,
+    };
+
+    /// Whether a rule may test `field` with `operator`.
+    pub fn allows(&self, field: &str, operator: Operator) -> bool {
+        (self.operators)(field).contains(&operator)
+    }
+}
+
+/// The Navidrome fields an editor offers. A rule can still name any tag a scan has seen,
+/// since the server takes it, so an existing rule on one keeps it.
+const NAVIDROME_FIELDS: &[&str] = &[
+    "title",
+    "album",
+    "artist",
+    "albumartist",
+    "genre",
+    "year",
+    "playcount",
+    "rating",
+    "loved",
+    "comment",
+    "path",
+    "dateadded",
+    "dateloved",
+    "lastplayed",
+    "bpm",
+    "compilation",
+    "duration",
+    "tracknumber",
+    "discnumber",
+    "bitrate",
+    "size",
+    "missing",
+    "hascoverart",
+];
+
+fn every_operator(_field: &str) -> &'static [Operator] {
+    Operator::ALL
+}
+
 /// A condition's value, typed the way the server reads it: a boolean is a boolean and a
 /// number a number, never a string spelled like one.
 #[derive(Clone, Debug, PartialEq)]
