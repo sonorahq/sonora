@@ -51,6 +51,9 @@ const PAN_REST: f32 = 0.05;
 /// The padding and the border of the pill that holds the controls.
 const CONTROLS_PAD: Rems = rems(0.25);
 const CONTROLS_BORDER: Pixels = px(1.);
+/// The deferred layer the viewer draws on, above the sidebars' resize grips on layer 0 so they
+/// cannot be grabbed through the backdrop.
+const LAYER: usize = 1;
 
 /// A drag in progress: where the pointer grabbed the artwork and where the artwork was.
 #[derive(Clone, Copy)]
@@ -706,7 +709,9 @@ impl Render for CoverViewer {
             }))
             // The fullscreen player would open under the viewer, so its key does nothing here.
             .on_action(|_: &ToggleFullscreen, _, cx| cx.stop_propagation())
-            .child(deferred(anchored().position(Point::default()).child(frame)))
+            .child(
+                deferred(anchored().position(Point::default()).child(frame)).with_priority(LAYER),
+            )
             .into_any_element()
     }
 }
