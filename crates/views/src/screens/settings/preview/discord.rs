@@ -167,11 +167,17 @@ pub(in crate::screens::settings) fn preview(
     let theme = *cx.theme();
     let sample = view.previews.picked(cx);
     let choice = view.settings.read(cx).discord_badge();
-    // the artist's picture is asked for only while the badge is to show it
+    let hidden = view.settings.read(cx).discord_without_details();
+    let public_art = sample
+        .id
+        .as_ref()
+        .and_then(|id| view.session.read(cx).provider_for(id))
+        .is_some_and(|provider| provider.public_art());
+    // the artist's picture is asked for only while the badge can show it
     let portrait = sample
         .artist_id
         .as_deref()
-        .filter(|_| choice == DiscordBadge::Artist)
+        .filter(|_| choice == DiscordBadge::Artist && !hidden && public_art)
         .and_then(|id| {
             Sonora::global(cx)
                 .portraits
@@ -186,7 +192,6 @@ pub(in crate::screens::settings) fn preview(
     let paused = playback.track().is_some() && !playback.wants_playing();
     let on = settings.discord_presence();
     let name = settings.discord_name();
-    let hidden = settings.discord_without_details();
     let sonora_button = settings.discord_sonora_button();
     let provider_button = settings.discord_provider_button();
     let local_art = settings.artwork_for_local_files();
@@ -202,11 +207,6 @@ pub(in crate::screens::settings) fn preview(
             let name = session.provider_name()?;
             Some((slug, name, name))
         });
-    let public_art = sample
-        .id
-        .as_ref()
-        .and_then(|id| session.provider_for(id))
-        .is_some_and(|provider| provider.public_art());
     let local = sample.id.as_ref().is_some_and(music::TrackId::is_local);
     // a local track belongs to the local files, so the button it would have stood for is the
     // one of the service in use, and there is none to offer while no service is
@@ -263,9 +263,7 @@ pub(in crate::screens::settings) fn preview(
         DiscordBadge::Provider => provider_face,
         DiscordBadge::Sonora => Some(Face::Sonora),
         DiscordBadge::Artist => match portrait {
-            Some(url) if !hidden && public_art && url.starts_with("https://") => {
-                Some(Face::Artist(url))
-            }
+            Some(url) if url.starts_with("https://") => Some(Face::Artist(url)),
             _ => provider_face,
         },
     };
@@ -549,12 +547,11 @@ fn image(art: Option<String>, badge: Badge) -> Div {
         None => app_icon(ART, ART_RADIUS, APP_MARK_SHARE),
     };
     let Badge { face, menu } = badge;
-    let spoken = match &face {
-        Some(Face::Provider { name, .. }) => SharedString::from(*name),
-        Some(Face::Artist(_)) => t!("settings-discord-badge-artist"),
-        Some(Face::Sonora) => SharedString::from(SONORA),
-        None => t!("settings-discord-badge-off"),
-    };
+    let spoken = face.as_ref().map(|face| match face {
+        Face::Provider { name, .. } => SharedString::from(*name),
+        Face::Artist(_) => t!("settings-discord-badge-artist"),
+        Face::Sonora => SharedString::from(SONORA),
+    });
     let disc = match face {
         Some(Face::Provider { slug, brand, .. }) => div()
             .size(BADGE_SIZE)
@@ -613,7 +610,7 @@ fn image(art: Option<String>, badge: Badge) -> Div {
         None => ring
             .id("discord-preview-badge")
             .role(Role::Image)
-            .aria_label(spoken)
+            .when_some(spoken, |ring, spoken| ring.aria_label(spoken))
             .absolute()
             .right(-BADGE_OVERHANG)
             .bottom(-BADGE_OVERHANG)
