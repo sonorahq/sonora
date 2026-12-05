@@ -1292,7 +1292,11 @@ pub(crate) fn playlist_menu(playlist: Playlist, playback: Entity<Playback>, cx: 
                 .collect(),
             actions,
             match imported {
-                true => Vec::new(),
+                true => vec![copy_name_item(
+                    "copy-playlist-name",
+                    MediaKind::Playlist,
+                    name,
+                )],
                 false => vec![
                     copy_name_item("copy-playlist-name", MediaKind::Playlist, name),
                     copy_link_item("copy-playlist-link", MediaKind::Playlist, Some(&copied), cx),
