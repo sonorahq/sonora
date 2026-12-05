@@ -77,6 +77,15 @@ pub(crate) fn provider_logo(slug: &str) -> &'static str {
     }
 }
 
+/// What a hint beside a provider's name explains, for a provider whose own name says little to
+/// someone who knows only the server they run.
+pub(crate) fn provider_hint(slug: &str) -> Option<gpui::SharedString> {
+    match music::credentials::kind(slug) {
+        "subsonic" => Some(i18n::t!("login-subsonic-hint")),
+        _ => None,
+    }
+}
+
 /// What tells an account apart from its provider's other accounts in a list, numbered when
 /// another account of the provider goes by the same label. Never the server's address.
 pub(crate) fn account_label(info: &state::ProviderInfo) -> Option<gpui::SharedString> {
