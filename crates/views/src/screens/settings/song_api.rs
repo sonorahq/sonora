@@ -120,6 +120,17 @@ impl SettingsView {
             .small()
             .label(t!("common-save"))
             .on_click(cx.listener(|this, _, _, cx| this.save_song_api(cx)));
+        let save = if self.song_api_external_change {
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(save)
+                .child(t!("settings-song-api-external-change"))
+                .into_any_element()
+        } else {
+            save.into_any_element()
+        };
 
         let status_row = self.row(
             t!("settings-song-api-status"),
@@ -205,6 +216,53 @@ impl SettingsView {
             .into_any_element()
     }
 
+    /// Reloads untouched fields from settings while keeping any text the user has edited.
+    pub(super) fn song_api_settings_changed(&mut self, cx: &mut Context<Self>) {
+        let (host, port, token) = {
+            let settings = self.settings.read(cx);
+            (
+                settings.song_api_host().to_owned(),
+                settings.song_api_port().to_string(),
+                settings.song_api_token().to_owned(),
+            )
+        };
+
+        let host_draft = self.song_api_host.read(cx).text().trim().to_owned();
+        if host != self.song_api_host_initial {
+            if host_draft == self.song_api_host_initial.trim() {
+                self.song_api_host
+                    .update(cx, |input, cx| input.set_text(host.clone(), cx));
+            } else {
+                self.song_api_external_change = true;
+            }
+            self.song_api_host_initial = host;
+        }
+
+        let port_draft = self.song_api_port.read(cx).text().trim().to_owned();
+        if port != self.song_api_port_initial {
+            if port_draft == self.song_api_port_initial.trim() {
+                self.song_api_port
+                    .update(cx, |input, cx| input.set_text(port.clone(), cx));
+            } else {
+                self.song_api_external_change = true;
+            }
+            self.song_api_port_initial = port;
+        }
+
+        let token_draft = self.song_api_token.read(cx).text().to_owned();
+        if token != self.song_api_token_initial {
+            if token_draft == self.song_api_token_initial {
+                self.song_api_token
+                    .update(cx, |input, cx| input.set_text(token.clone(), cx));
+            } else {
+                self.song_api_external_change = true;
+            }
+            self.song_api_token_initial = token;
+        }
+
+        cx.notify();
+    }
+
     fn save_song_api(&mut self, cx: &mut Context<Self>) {
         let saved = self.settings.read(cx);
         let host_draft = self.song_api_host.read(cx).text().trim().to_owned();
@@ -245,6 +303,7 @@ impl SettingsView {
         self.song_api_host_initial = host.clone();
         self.song_api_port_initial = port.to_string();
         self.song_api_token_initial = token.clone();
+        self.song_api_external_change = false;
         self.song_api_host
             .update(cx, |input, cx| input.set_text(host.clone(), cx));
         self.song_api_port
