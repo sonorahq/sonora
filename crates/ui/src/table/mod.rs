@@ -2504,14 +2504,17 @@ impl<S: TableSource> Render for TableState<S> {
             .when_some(self.bar.clone(), |this, bar| {
                 let scroll = bar.read(cx).scroll().clone();
                 this.on_children_prepainted(move |bounds, _, cx| {
-                    let position = playing_slot.and_then(|slot| {
+                    let marker = playing_slot.and_then(|slot| {
                         bounds.first().map(|bounds| {
                             let top =
                                 bounds.top() - masked - scroll.bounds().top() - scroll.offset().y;
-                            top + head + row * (slot as f32 + 0.5)
+                            crate::RowMarker {
+                                center: top + head + row * (slot as f32 + 0.5),
+                                covered: head,
+                            }
                         })
                     });
-                    bar.update(cx, |bar, cx| bar.set_table_marker(position, cx));
+                    bar.update(cx, |bar, cx| bar.set_table_marker(marker, cx));
                 })
             })
             // The table has to be a node for the row the arrow keys reached to claim focus.
