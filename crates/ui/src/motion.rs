@@ -74,7 +74,7 @@ impl Springs {
     pub const FLIGHT: SpringConfig = spring(0.42, 0.);
     /// A field opening out of the button beside it or folding back into it, springing a little
     /// past its place both ways.
-    pub const UNFOLD: SpringConfig = spring(0.5, 0.2);
+    pub const UNFOLD: SpringConfig = spring(0.33, 0.2);
 
     /// Moves artwork between the player bar and fullscreen without a bounce.
     pub const ARTWORK_FLIGHT: SpringConfig = spring(0.32, 0.);
