@@ -10,6 +10,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - Pick the small picture on your Discord status: the service the song came from, the artist's picture or Sonora's icon. Click the badge on the status preview under Settings → Discord to choose.
+- Long song lists mark the playing song on the scrollbar while it is off screen, and clicking the mark scrolls to it.
 
 ## [0.52.0] - 2026-12-05
 

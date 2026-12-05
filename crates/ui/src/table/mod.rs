@@ -2481,6 +2481,12 @@ impl<S: TableSource> Render for TableState<S> {
             false => pinned + head,
         };
         let column_menu = self.column_menu.map(|at| self.column_menu(at, cx));
+        let playing_slot = self
+            .delegate
+            .order
+            .iter()
+            .position(|row| self.delegate.source.playing(*row, cx))
+            .map(|display| self.delegate.slot_of(display));
         let context_menu = self.context_menu.clone().and_then(|open| {
             let visible = self.delegate.visible();
             self.delegate
@@ -2495,6 +2501,24 @@ impl<S: TableSource> Render for TableState<S> {
         });
 
         div()
+            .when_some(self.bar.clone(), |this, bar| {
+                let scroll = bar.read(cx).scroll().clone();
+                let covered = self.viewport.covered;
+                this.on_children_prepainted(move |bounds, _, cx| {
+                    let marker = playing_slot.and_then(|slot| {
+                        bounds.first().map(|bounds| {
+                            let top =
+                                bounds.top() - masked - scroll.bounds().top() - scroll.offset().y;
+                            crate::RowMarker {
+                                center: top + head + row * (slot as f32 + 0.5),
+                                covered_top: head,
+                                covered_bottom: covered,
+                            }
+                        })
+                    });
+                    bar.update(cx, |bar, cx| bar.set_table_marker(marker, cx));
+                })
+            })
             // The table has to be a node for the row the arrow keys reached to claim focus.
             .id("table")
             .role(gpui::accesskit::Role::Table)
