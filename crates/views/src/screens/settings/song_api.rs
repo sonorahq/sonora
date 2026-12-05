@@ -264,24 +264,31 @@ impl SettingsView {
     }
 
     fn save_song_api(&mut self, cx: &mut Context<Self>) {
-        let saved = self.settings.read(cx);
+        let (saved_host, saved_port, saved_token) = {
+            let saved = self.settings.read(cx);
+            (
+                saved.song_api_host().to_owned(),
+                saved.song_api_port().to_string(),
+                saved.song_api_token().to_owned(),
+            )
+        };
         let host_draft = self.song_api_host.read(cx).text().trim().to_owned();
         let port_draft = self.song_api_port.read(cx).text().trim().to_owned();
         let token_draft = self.song_api_token.read(cx).text().to_owned();
 
         // A field left untouched since the page opened must not overwrite a newer saved value.
         let host = if host_draft == self.song_api_host_initial {
-            saved.song_api_host().to_owned()
+            saved_host
         } else {
             host_draft
         };
         let port_text = if port_draft == self.song_api_port_initial {
-            saved.song_api_port().to_string()
+            saved_port
         } else {
             port_draft
         };
         let token = if token_draft == self.song_api_token_initial {
-            saved.song_api_token().to_owned()
+            saved_token
         } else {
             token_draft
         };
