@@ -229,8 +229,15 @@ settings-discord-name-album-artist = هنرمند آلبوم
 settings-discord-name-artist-title = هنرمند - عنوان
 settings-discord-show-paused = نمایش هنگام مکث
 settings-discord-show-paused-detail = وقتی آهنگ متوقف است، وضعیت را در پروفایل Discord خود نگه دارید
+settings-discord-badge = نشان
+settings-discord-badge-detail = تصویر کوچک روی کاور: سرویسی که آهنگ از آن آمده، هنرمند یا Sonora
+settings-discord-badge-provider = سرویس‌دهنده
+settings-discord-badge-artist = تصویر هنرمند
+settings-discord-badge-off = هیچ‌کدام
 settings-discord-anonymous = پنهان کردن جزئیات
 settings-discord-anonymous-detail = فقط بگویید موسیقی در حال پخش است، بدون عنوان، هنرمند یا تصویر
+settings-discord-show-album = نمایش آلبوم
+settings-discord-show-album-detail = نام آلبوم را در خط زیر هنرمند بیاورید
 settings-discord-hide-on-connect = پنهان کردن در زمان Spotify Connect
 settings-discord-hide-on-connect-detail = وقتی Sonora به‌عنوان دستگاه Spotify پخش می‌کند یا دستگاه دیگری پخش می‌کند، وضعیت را به Spotify بسپارید
 settings-discord-buttons = دکمه‌ها
@@ -367,6 +374,8 @@ soloist-key-step-generate = شرایط را آنجا بپذیر و کلید API 
 soloist-key-step-paste = کلید را پایین بچسبان
 soloist-key-open = باز کردن داشبورد
 soloist-continue = ادامه
+soloist-signing-in = در حال وارد کردن Soloist به حساب Spotify شما…
+soloist-pair-manual = Soloist نتوانست خودش وارد شود. به‌جای آن، آن را از یک برنامهٔ Spotify انتخاب کنید.
 soloist-pair-step-open = Spotify را روی گوشی یا رایانه‌ای در همین شبکه باز کن
 soloist-pair-step-play = هر آهنگی را آنجا پخش کن
 soloist-pair-step-pick = فهرست دستگاه‌ها را باز کن و { $device } را انتخاب کن
@@ -413,6 +422,8 @@ settings-artwork-for-local-files = جلد آهنگ برای فایل‌های م
 settings-artwork-for-local-files-detail = برای پیدا کردن جلد در Deezer برای وضعیت Discord شما از فراداده فایل‌های محلی استفاده می‌شود
 settings-discord-upload-covers = آپلود کاورها
 settings-discord-upload-covers-detail = کاور را از سرور یا فایل‌های محلی خود به مدت ۳ ساعت در covers.sonorahq.org آپلود کن تا وضعیتت دقیقاً همان تصویر را نشان دهد، نه تصویری که آنلاین پیدا شده است
+settings-discord-cover-official = استفاده از سرور رسمی کاور
+settings-discord-cover-server-hint = https://covers.example.com
 settings-karaoke-lyrics = کارائوکه
 settings-karaoke-lyrics-detail = وقتی زمان‌بندی موجود است، متن ترانه کلمه‌به‌کلمه برجسته می‌شود
 settings-blur-lyrics = محو کردن خط‌های غیرفعال
@@ -465,6 +476,7 @@ settings-accounts = سرویس‌های پخش آنلاین
 settings-accounts-detail = سرویس‌هایی که این دستگاه می‌تواند از آن‌ها پخش کند
 settings-provider-current = در حال استفاده
 settings-provider-signed-in = وارد شده
+settings-provider-plan-refused = در حال استفاده · نیاز به طرح پولی دارد
 settings-provider-sign-in = ورود
 settings-provider-guest-sign-in = مهمان / ورود
 settings-provider-add-server = افزودن سرور
@@ -527,6 +539,8 @@ settings-team-others = { $count ->
     [one] و { $count } مشارکت‌کننده دیگر
    *[other] و { $count } مشارکت‌کننده دیگر
 }
+# Under the team, a link to the page about how the project uses AI tools.
+settings-ai = بیشتر بدانید که در توسعه چگونه از هوش مصنوعی استفاده می‌کنیم
 settings-notice = حق نشر © ۲۰۲۶ مشارکت‌کنندگان Sonora. Sonora هیچ ضمانتی ندارد. این نرم‌افزار آزاد است و می‌توانید آن را تحت شرایط مجوز عمومی گنو نسخه ۳ یا جدیدتر بازنشر کنید. Sonora یک کلاینت غیررسمی است.
 
 # themes
@@ -606,6 +620,9 @@ settings-log-detail = آنچه Sonora هنگام اجرا نوشته است. آ�
 settings-log-open = باز کردن گزارش
 
 settings-music-folders = پوشه‌های موسیقی
+settings-radio-stations = ایستگاه‌های رادیویی
+settings-radio-stations-detail = رادیوی اینترنتی که با نشانی پخش آن به آن گوش می‌دهید. وقتی ایستگاهی اضافه کنید، رادیو در نوار کناری نشان داده می‌شود
+settings-radio-stations-none = هنوز ایستگاهی وجود ندارد
 settings-looking = در حال جست‌وجو…
 settings-downloading = در حال دانلود…
 settings-installing = در حال نصب…
