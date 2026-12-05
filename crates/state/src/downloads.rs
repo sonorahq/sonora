@@ -4,6 +4,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result};
 use gpui::{App, Context, Entity, EventEmitter, SharedString, Task};
+use music::features::{DownloadGap, PlainDownloads};
 use music::{Album, AlbumDetail, Fraction, Playlist, PlaylistDetail, Track};
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
@@ -12,7 +13,7 @@ use storage::Database;
 use crate::catalog::CatalogSource;
 use crate::{
     Collection, Io, Library, LibraryEvent, Network, Outcome, Playback, Reconnected, Session,
-    SessionEvent, SessionState, Target, Toast, Toasts, join,
+    SessionEvent, SessionState, Shelf, Target, Toast, Toasts, join,
 };
 
 /// How many tracks download at once. Two keep the line busy without starving a track that is
@@ -1125,23 +1126,27 @@ impl Downloads {
         });
     }
 
+    /// The interval the provider wants between starting downloads, zero when it takes bursts.
+    fn download_gap(&self, cx: &App) -> Duration {
+        self.session
+            .read(cx)
+            .features_of(Shelf::Streaming)
+            .get::<DownloadGap>()
+            .map_or(Duration::ZERO, |gap| gap.0)
+    }
+
     /// Starts the next downloads in line, as many as may run at once, while there is an engine
     /// to fetch through, a network to fetch from, and the engine can download at all. Soloist
     /// cannot, so what waits stays queued while it plays.
     fn pump(&mut self, cx: &mut Context<Self>) {
-        if Network::lost(cx)
-            || self.provider.is_none()
-            || !self.session.read(cx).capabilities().downloads
-        {
+        if Network::lost(cx) || self.provider.is_none() || !self.session.read(cx).downloads() {
             return;
         }
         if let Some(until) = self.resting.filter(|until| *until > Instant::now()) {
             return self.wake_at(until, cx);
         }
         // A provider that refuses bursts gets its downloads one at a time.
-        let gap = self
-            .pace
-            .unwrap_or_else(|| self.session.read(cx).capabilities().download_gap);
+        let gap = self.pace.unwrap_or_else(|| self.download_gap(cx));
         let at_once = match gap.is_zero() {
             true => AT_ONCE,
             false => 1,
@@ -1225,7 +1230,7 @@ impl Downloads {
             return;
         }
         self.running.remove(&id);
-        let initial_gap = self.session.read(cx).capabilities().download_gap;
+        let initial_gap = self.download_gap(cx);
         match fetched {
             Ok(()) => {
                 self.refusals = 0;
@@ -1464,7 +1469,11 @@ impl Downloads {
                     }
                     Err(error) => log::warn!("downloads: cannot read the list: {error:#}"),
                 }
-                this.unsealed = this.session.read(cx).capabilities().plain_downloads;
+                this.unsealed = this
+                    .session
+                    .read(cx)
+                    .features_of(Shelf::Streaming)
+                    .has::<PlainDownloads>();
                 this.unseal(cx);
                 this.pump(cx);
                 this.sync_due(cx);

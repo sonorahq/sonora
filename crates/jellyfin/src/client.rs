@@ -10,6 +10,7 @@ use futures::{StreamExt as _, stream};
 use music::connect::Connect;
 use music::cover::{self, CoverLimits};
 use music::escape;
+use music::features::{CollectionRadio, PlaylistCovers, PlaylistVisibility, Radio};
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Codec, CoverSize,
     Encoding, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, MediaKind, MusicApi, Page,
@@ -1031,44 +1032,6 @@ impl MusicApi for JellyfinClient {
         Ok(())
     }
 
-    /// A public playlist is open to every user of the server.
-    async fn set_playlist_public(&self, playlist_id: &str, public: bool) -> Result<()> {
-        let path = format!("/Playlists/{}", escape::component(playlist_id));
-        self.send(
-            Method::POST,
-            &path,
-            &Query::default(),
-            Some(serde_json::json!({ "IsPublic": public })),
-        )
-        .await
-        .context("cannot change the playlist visibility")?;
-        Ok(())
-    }
-
-    /// Uploads the picture as the playlist's primary image, base64 in the body as Jellyfin
-    /// takes it. Taking it off brings back the collage Jellyfin draws from the tracks.
-    async fn set_playlist_cover(&self, playlist_id: &str, image: Option<&[u8]>) -> Result<()> {
-        let path = format!("/Items/{}/Images/Primary", escape::component(playlist_id));
-        let url = format!("{}{path}", self.server);
-        let request = match image {
-            Some(image) => {
-                let jpeg = cover::square_jpeg(image, PLAYLIST_COVER)?;
-                self.http
-                    .post(url)
-                    .header(CONTENT_TYPE, "image/jpeg")
-                    .body(base64::engine::general_purpose::STANDARD.encode(jpeg))
-            }
-            None => self.http.delete(url),
-        };
-        let response = request
-            .header(AUTHORIZATION, &self.header)
-            .send()
-            .await
-            .map_err(lost)?;
-        checked(response, &path).context("cannot change the playlist cover")?;
-        Ok(())
-    }
-
     async fn add_track_to_playlist(&self, playlist_id: &str, track_id: &str) -> Result<()> {
         self.add_tracks_to_playlist(playlist_id, &[track_id.to_owned()])
             .await
@@ -1275,43 +1238,6 @@ impl MusicApi for JellyfinClient {
     async fn playlist_covers(&self, playlist_id: &str, wanted: usize) -> Result<Vec<String>> {
         let tracks = self.playlist_tracks(playlist_id).await?;
         Ok(distinct_covers(&tracks, wanted))
-    }
-
-    /// Jellyfin's instant mix: songs that share the seed's genres, artists and album. It comes
-    /// in one list, so there is never a continuation.
-    async fn track_radio(
-        &self,
-        track_id: &str,
-        _from: Option<&str>,
-    ) -> Result<(Vec<Track>, Option<String>)> {
-        let path = format!("/Items/{}/InstantMix", escape::component(track_id));
-        let found: Items = self
-            .get(
-                &path,
-                &self.user().with("Fields", FIELDS).limit(RADIO_COUNT),
-            )
-            .await
-            .context("cannot load the instant mix")?;
-        Ok((
-            found
-                .items
-                .into_iter()
-                .filter(|item| item.id != track_id)
-                .map(|item| self.covers.track(item))
-                .collect(),
-            None,
-        ))
-    }
-
-    /// The instant mix of a whole album, playlist or artist, which Jellyfin serves through the
-    /// same endpoint as a track's.
-    async fn collection_radio(
-        &self,
-        _seed: RadioSeed,
-        id: &str,
-        from: Option<&str>,
-    ) -> Result<(Vec<Track>, Option<String>)> {
-        self.track_radio(id, from).await
     }
 
     async fn search(&self, query: &str) -> Result<Vec<Track>> {
@@ -1532,6 +1458,105 @@ impl MusicApi for JellyfinClient {
         Ok(found
             .into_iter()
             .find_map(|item| self.covers.album(item).cover))
+    }
+}
+
+#[async_trait]
+impl Radio for JellyfinClient {
+    /// Jellyfin's instant mix: songs that share the seed's genres, artists and album. It comes
+    /// in one list, so there is never a continuation.
+    async fn track_radio(
+        &self,
+        track_id: &str,
+        _from: Option<&str>,
+    ) -> Result<(Vec<Track>, Option<String>)> {
+        let path = format!("/Items/{}/InstantMix", escape::component(track_id));
+        let found: Items = self
+            .get(
+                &path,
+                &self.user().with("Fields", FIELDS).limit(RADIO_COUNT),
+            )
+            .await
+            .context("cannot load the instant mix")?;
+        Ok((
+            found
+                .items
+                .into_iter()
+                .filter(|item| item.id != track_id)
+                .map(|item| self.covers.track(item))
+                .collect(),
+            None,
+        ))
+    }
+}
+
+#[async_trait]
+impl CollectionRadio for JellyfinClient {
+    fn seeds(&self) -> &'static [RadioSeed] {
+        &[RadioSeed::Album, RadioSeed::Playlist, RadioSeed::Artist]
+    }
+
+    /// The instant mix of a whole album, playlist or artist, which Jellyfin serves through the
+    /// same endpoint as a track's.
+    async fn collection_radio(
+        &self,
+        _seed: RadioSeed,
+        id: &str,
+        from: Option<&str>,
+    ) -> Result<(Vec<Track>, Option<String>)> {
+        self.track_radio(id, from).await
+    }
+}
+
+#[async_trait]
+impl PlaylistVisibility for JellyfinClient {
+    /// A public playlist is open to every user of the server.
+    async fn set_playlist_public(&self, playlist_id: &str, public: bool) -> Result<()> {
+        let path = format!("/Playlists/{}", escape::component(playlist_id));
+        self.send(
+            Method::POST,
+            &path,
+            &Query::default(),
+            Some(serde_json::json!({ "IsPublic": public })),
+        )
+        .await
+        .context("cannot change the playlist visibility")?;
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl PlaylistCovers for JellyfinClient {
+    /// Uploads the picture as the playlist's primary image, base64 in the body as Jellyfin
+    /// takes it. Taking it off brings back the collage Jellyfin draws from the tracks.
+    async fn edit_playlist_appearance(
+        &self,
+        playlist_id: &str,
+        name: Option<&str>,
+        image: Option<&[u8]>,
+    ) -> Result<Option<String>> {
+        let path = format!("/Items/{}/Images/Primary", escape::component(playlist_id));
+        let url = format!("{}{path}", self.server);
+        let request = match image {
+            Some(image) => {
+                let jpeg = cover::square_jpeg(image, PLAYLIST_COVER)?;
+                self.http
+                    .post(url)
+                    .header(CONTENT_TYPE, "image/jpeg")
+                    .body(base64::engine::general_purpose::STANDARD.encode(jpeg))
+            }
+            None => self.http.delete(url),
+        };
+        let response = request
+            .header(AUTHORIZATION, &self.header)
+            .send()
+            .await
+            .map_err(lost)?;
+        checked(response, &path).context("cannot change the playlist cover")?;
+        if let Some(name) = name {
+            self.rename_playlist(playlist_id, name).await?;
+        }
+        Ok(music::features::current_cover(self, playlist_id).await)
     }
 }
 

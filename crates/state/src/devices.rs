@@ -8,13 +8,14 @@ use music::connect::{
     Collection, Command, Connect, Device, Elsewhere, Event, Invite, Jam, Mode, Naming, QueuedTrack,
     Request, Roster, Snapshot, Start,
 };
-use music::{Capabilities, Contributor, MusicApi, Track, TrackId};
+use music::features::Radio;
+use music::{Contributor, Features, MusicApi, Track, TrackId};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::queue::Reach;
 use crate::{
     AppSettings, ConnectName, Io, Library, Origin, Outcome, Playback, Queue, QueueKind,
-    QueuePosition, QueueSections, Session, SessionEvent, Toasts, Whence,
+    QueuePosition, QueueSections, Session, SessionEvent, Shelf, Toasts, Whence,
 };
 
 /// How many upcoming tracks Connect reports, few enough not to overload Spotify's web player.
@@ -1642,14 +1643,14 @@ impl Devices {
             return;
         };
         self.filling = None;
-        let capabilities = self.session.read(cx).capabilities();
+        let features = self.session.read(cx).features_of(Shelf::Streaming).clone();
         let state = start.state.clone();
         let restart = start.restart;
         let revision = self.queue.read(cx).revision();
         let shown = self.snapshot(cx);
         let known = self.known_tracks(cx);
         self.changing = Some(self.io.load(
-            load(client, capabilities, start, known),
+            load(client, features, start, known),
             move |this, loaded, cx| {
                 this.changing = None;
                 let moved = match restart {
@@ -1706,7 +1707,7 @@ impl Devices {
         let Some(client) = self.session.read(cx).client() else {
             return;
         };
-        let capabilities = self.session.read(cx).capabilities();
+        let features = self.session.read(cx).features_of(Shelf::Streaming).clone();
         let held = chosen(self.queue.read(cx));
         let start = Start {
             state,
@@ -1715,7 +1716,7 @@ impl Devices {
         };
         let known = self.known_tracks(cx);
         self.filling = Some(self.io.load(
-            load(client, capabilities, start, known),
+            load(client, features, start, known),
             move |this, loaded, cx| {
                 this.filling = None;
                 if chosen(this.queue.read(cx)) != held {
@@ -1925,12 +1926,12 @@ async fn person(client: &dyn MusicApi, id: String) -> Option<(String, Arc<Contri
 }
 
 /// Reads in what a start names: the collection if it has one the track is in, otherwise the
-/// track and the tracks that follow it. `capabilities` are the provider's, which pick where a
+/// track and the tracks that follow it. `features` are the provider's, which pick where a
 /// collection's radio comes from. A handover reads only its current song beyond what is known,
 /// so it plays at once, and says whether songs are missing for `Devices::fill` to read.
 async fn load(
     client: Arc<dyn MusicApi>,
-    capabilities: Capabilities,
+    features: Features,
     start: Start,
     mut known: HashMap<String, Track>,
 ) -> Result<Loaded> {
@@ -1951,18 +1952,21 @@ async fn load(
             Some(Collection::Saved) => (client.saved_tracks().await?, Some(Origin::saved())),
             // a radio that was refused elsewhere plays here: its seed, then what the station brings
             Some(Collection::Radio(id)) => {
-                let mut tracks = client
-                    .track_radio(id, None)
-                    .await
-                    .map(|(tracks, _)| tracks)
-                    .unwrap_or_default();
+                let mut tracks = match features.get::<dyn Radio>() {
+                    Some(radio) => radio
+                        .track_radio(id, None)
+                        .await
+                        .map(|(tracks, _)| tracks)
+                        .unwrap_or_default(),
+                    None => Vec::new(),
+                };
                 tracks.retain(|track| track.playable && track.provider_id() != Some(id));
                 tracks.insert(0, client.track(id).await?);
                 (tracks, Some(Origin::radio(id)))
             }
             Some(Collection::CollectionRadio(seed, id)) => {
                 let origin = Origin::collection_radio(*seed, id);
-                let (tracks, _) = origin.load(&*client, capabilities).await?;
+                let (tracks, _) = origin.load(&*client, &features).await?;
                 (tracks, Some(origin))
             }
             None => (Vec::new(), None),
