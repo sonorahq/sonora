@@ -59,6 +59,9 @@ pub(super) struct Sample {
     pub(super) title: SharedString,
     pub(super) artist: SharedString,
     pub(super) album_artist: SharedString,
+    /// The first credited artist that has an artist page, whose picture the Discord badge can
+    /// show.
+    pub(super) artist_id: Option<String>,
     pub(super) album: SharedString,
     pub(super) album_id: Option<String>,
     pub(super) cover: Option<String>,
@@ -167,6 +170,11 @@ impl Sample {
             title: track.name.clone().into(),
             artist: track.artists.clone().into(),
             album_artist: track.album_artist.clone().into(),
+            artist_id: track
+                .artist_refs
+                .iter()
+                .filter(|artist| !artist.channel)
+                .find_map(|artist| artist.id.clone()),
             album: track.album.clone().into(),
             album_id: track.album_id.clone(),
             cover: track.cover.clone(),
@@ -181,6 +189,7 @@ impl Sample {
             title: t!("settings-preview-title"),
             artist: t!("settings-preview-artist"),
             album_artist: t!("settings-preview-artist"),
+            artist_id: None,
             album: t!("settings-preview-album"),
             album_id: None,
             cover: None,
