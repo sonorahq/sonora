@@ -195,15 +195,40 @@ async fn cached(
 }
 
 /// Sends a request and reads the whole answer, with whether it is an image the disk cache may
-/// keep: one the server did not mark private or not to be stored.
+/// keep: one the server did not mark private or not to be stored. A GET or HEAD that loses its
+/// connection is sent once more, since a pooled connection the server already closed fails the
+/// first request put on it, and a cover that failed stays a placeholder while it is on screen.
 async fn fetch(
     client: &reqwest::Client,
     parts: Parts,
     body: Option<Vec<u8>>,
 ) -> Result<(StatusCode, Bytes, bool)> {
+    let again = matches!(parts.method, Method::GET | Method::HEAD).then(|| body.clone());
+    match (exchange(client, &parts, body).await, again) {
+        (Err(error), Some(body)) if dropped(&error) => {
+            log::debug!("http: sending again after a dropped connection: {error}");
+            Ok(exchange(client, &parts, body).await?)
+        }
+        (answer, _) => Ok(answer?),
+    }
+}
+
+/// Whether a request failed because its connection went away rather than because the server
+/// answered or the request ran out of time, so sending it again may succeed. Reqwest reports a
+/// body cut off after the headers as a decode error.
+fn dropped(error: &reqwest::Error) -> bool {
+    (error.is_request() || error.is_body() || error.is_decode()) && !error.is_timeout()
+}
+
+/// One round trip of [`fetch`].
+async fn exchange(
+    client: &reqwest::Client,
+    parts: &Parts,
+    body: Option<Vec<u8>>,
+) -> reqwest::Result<(StatusCode, Bytes, bool)> {
     let mut outgoing = client
-        .request(parts.method, parts.uri.to_string())
-        .headers(parts.headers);
+        .request(parts.method.clone(), parts.uri.to_string())
+        .headers(parts.headers.clone());
     if let Some(body) = body {
         outgoing = outgoing.body(body);
     }
@@ -224,7 +249,10 @@ async fn fetch(
                 value.eq_ignore_ascii_case("no-store") || value.eq_ignore_ascii_case("private")
             })
         });
-    let bytes = incoming.bytes().await?;
+    let bytes = incoming
+        .bytes()
+        .await
+        .map_err(reqwest::Error::without_url)?;
     Ok((status, bytes, is_image && !private))
 }
 
