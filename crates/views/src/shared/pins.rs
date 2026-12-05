@@ -17,7 +17,10 @@ impl Pinned for Track {
             return state::station_pin(self);
         }
 
-        Some(Pin::new(PinKind::Song, id.to_string(), self.name.clone()).cover(self.cover.clone()))
+        Some(
+            Pin::new(PinKind::Song, id.to_string(), self.name.clone())
+                .cover(self.cover.as_deref().map(str::to_owned)),
+        )
     }
 }
 

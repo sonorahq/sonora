@@ -501,12 +501,12 @@ mod tests {
             id: Some(TrackId::from(format!("track-{index}"))),
             name: format!("Track {index}"),
             playable,
-            artists: format!("Artist {artist}"),
-            artist_refs: vec![ArtistRef {
+            artists: format!("Artist {artist}").into(),
+            artist_refs: std::sync::Arc::from([ArtistRef {
                 name: format!("Artist {artist}"),
                 id: Some(format!("artist-{artist}")),
                 channel: false,
-            }],
+            }]),
             duration: Duration::from_secs(180),
             ..Default::default()
         }

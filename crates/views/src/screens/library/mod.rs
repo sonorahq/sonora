@@ -1189,7 +1189,7 @@ impl LibraryView {
         let playing = current == Some(true);
         let artists = cells::artist_links(
             SharedString::from(format!("library-track-artist-{display}")),
-            track.artist_refs.clone(),
+            &track.artist_refs,
             track.artists.clone(),
             theme.muted_foreground,
         )
@@ -1212,7 +1212,7 @@ impl LibraryView {
                 .aria_position_in_set(display + 1)
                 .aria_size_of_set(total)
                 .tile(card)
-                .cover(track.cover)
+                .cover(track.cover.as_deref().map(str::to_owned))
                 .when_some(pin, Pinnable::pin)
                 .weight(FontWeight::SEMIBOLD)
                 .flat()

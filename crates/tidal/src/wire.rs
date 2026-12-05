@@ -176,18 +176,16 @@ pub fn track(wrapper: &Value) -> Option<Track> {
         id: Some(TrackId::Provider(id)),
         name,
         playable,
-        artists,
-        artist_refs,
-        album: text(album, "title").unwrap_or_default().to_owned(),
+        artists: artists.into(),
+        artist_refs: artist_refs.into(),
+        album: text(album, "title").unwrap_or_default().into(),
         // the album a Tidal track carries has no artists
-        album_artist: String::new(),
-        album_id: album.get("id").and_then(self::id),
-        cover: image(text(album, "cover"), COVER),
+        album_artist: Default::default(),
+        album_id: album.get("id").and_then(self::id).map(Into::into),
+        cover: image(text(album, "cover"), COVER).map(Into::into),
         duration: Duration::from_secs(number(value, "duration").unwrap_or(0)),
         added_at: added(wrapper),
-        added_by: None,
         release_date: text(album, "releaseDate").and_then(music::ReleaseDate::parse),
-        playcount: None,
         popularity: count(value, "popularity").unwrap_or(0),
         explicit: value
             .get("explicit")
@@ -195,10 +193,6 @@ pub fn track(wrapper: &Value) -> Option<Track> {
             .unwrap_or(false),
         track_number: count(value, "trackNumber").unwrap_or(0),
         disc_number: count(value, "volumeNumber").unwrap_or(1),
-        isrc: None,
-        tags: Vec::new(),
-        languages: Vec::new(),
-        credits: Vec::new(),
         ..Track::default()
     };
     track.mark_subtitle(&subtitle);

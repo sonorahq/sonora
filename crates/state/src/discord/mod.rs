@@ -533,7 +533,7 @@ impl Discord {
                     .as_deref()
                     .and_then(|album| self.cover.read(cx).large_for(album))
                     .map(str::to_owned)
-                    .or_else(|| track.cover.clone())
+                    .or_else(|| track.cover.as_deref().map(str::to_owned))
                     .filter(|cover| shareable(cover))
             })
             .flatten();
@@ -567,7 +567,7 @@ impl Discord {
             .as_deref()
             .and_then(|album| self.cover.read(cx).large_for(album))
             .map(str::to_owned)
-            .or_else(|| track.cover.clone())
+            .or_else(|| track.cover.as_deref().map(str::to_owned))
             .filter(|source| {
                 ["https://", "http://", "file://"]
                     .iter()
@@ -926,8 +926,8 @@ mod tests {
     fn track(artists: &str, album_artist: &str) -> Track {
         Track {
             name: "Blue Monday".to_owned(),
-            artists: artists.to_owned(),
-            album_artist: album_artist.to_owned(),
+            artists: artists.into(),
+            album_artist: album_artist.into(),
             ..Default::default()
         }
     }

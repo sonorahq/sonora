@@ -947,13 +947,13 @@ pub fn library_song(value: &Resource, root: &str) -> Option<Track> {
                     track.name = name;
                 }
                 if let Some(artists) = text(&own.artist_name) {
-                    track.artists = artists;
+                    track.artists = artists.into();
                 }
                 if let Some(album) = text(&own.album_name) {
-                    track.album = album;
+                    track.album = album.into();
                 }
                 if let Some(cover) = artwork(own, ART) {
-                    track.cover = Some(cover);
+                    track.cover = Some(cover.into());
                 }
                 if own.track_number.is_present() {
                     track.track_number = number(&own.track_number);
@@ -976,10 +976,10 @@ pub fn library_song(value: &Resource, root: &str) -> Option<Track> {
                     && (own_album_name.is_some_and(|name| catalog_album_name != Some(name))
                         || track.album_id.is_none())
                 {
-                    track.album_id = Some(library_album_id.to_owned());
+                    track.album_id = Some(library_album_id.into());
                 }
                 if track.artist_refs.iter().all(|artist| artist.id.is_none()) {
-                    track.artist_refs = artist_refs(value, own);
+                    track.artist_refs = artist_refs(value, own).into();
                 }
             }
             track
@@ -1410,32 +1410,29 @@ fn song_as(value: &Resource, id: String, root: &str) -> Option<Track> {
         name: text(&attributes.name)?,
         // Without play parameters a song is listed but not streamable here.
         playable: attributes.play_params.is_some(),
-        artists: text(&attributes.artist_name).unwrap_or_default(),
-        artist_refs: artist_refs(value, attributes),
-        album: text(&attributes.album_name).unwrap_or_default(),
+        artists: text(&attributes.artist_name).unwrap_or_default().into(),
+        artist_refs: artist_refs(value, attributes).into(),
+        album: text(&attributes.album_name).unwrap_or_default().into(),
         // Apple lists a song's own artist only
-        album_artist: String::new(),
+        album_artist: Default::default(),
         album_id: value
             .relationships
             .albums
             .rows()
             .first()
             .and_then(|album| album.id.as_str())
-            .map(str::to_owned),
-        cover: artwork(attributes, ART),
+            .map(Into::into),
+        cover: artwork(attributes, ART).map(Into::into),
         duration: Duration::from_millis(attributes.duration_in_millis.as_u64().unwrap_or(0)),
         added_at: moment(attributes.date_added.as_str()),
-        added_by: None,
         release_date: attributes
             .release_date
             .as_str()
             .and_then(music::ReleaseDate::parse),
-        playcount: None,
         popularity: 0,
         explicit: attributes.content_rating.as_str() == Some("explicit"),
         track_number: number(&attributes.track_number),
         disc_number: number(&attributes.disc_number),
-        isrc: None,
         genres: attributes
             .genre_names
             .iter()
@@ -1443,8 +1440,6 @@ fn song_as(value: &Resource, id: String, root: &str) -> Option<Track> {
             .filter(|genre| *genre != root)
             .map(str::to_owned)
             .collect(),
-        languages: Vec::new(),
-        credits: Vec::new(),
         ..Track::default()
     })
 }

@@ -654,7 +654,7 @@ impl SidebarLeft {
         let station = (pin.kind == PinKind::Station).then(|| Track {
             id: Some(TrackId::from(pin.id.as_str())),
             name: pin.title.clone(),
-            cover: pin.cover.clone(),
+            cover: pin.cover.as_deref().map(Into::into),
             playable: true,
             ..Track::default()
         });

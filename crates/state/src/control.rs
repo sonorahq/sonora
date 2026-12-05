@@ -976,7 +976,7 @@ fn wire_hit(hit: Hit, client: &dyn MusicApi) -> Option<wire::Hit> {
             MediaKind::Track,
             track.id?.to_string(),
             track.name,
-            track.artists,
+            track.artists.to_string(),
             Some(track.duration.as_secs()),
         ),
         Hit::Album(album) => (
@@ -1234,7 +1234,7 @@ fn wire_origin(origin: &Origin) -> wire::Origin {
 
 fn wire_track(track: &Track) -> wire::Track {
     let artists = match track.artist_refs.is_empty() {
-        true => vec![track.artists.clone()],
+        true => vec![track.artists.to_string()],
         false => track
             .artist_refs
             .iter()
@@ -1245,8 +1245,8 @@ fn wire_track(track: &Track) -> wire::Track {
         id: track.id.as_ref().map(TrackId::to_string),
         title: track.name.clone(),
         artists,
-        album: track.album.clone(),
-        cover: track.cover.clone(),
+        album: track.album.to_string(),
+        cover: track.cover.as_deref().map(str::to_owned),
         duration: track.duration.as_secs(),
     }
 }

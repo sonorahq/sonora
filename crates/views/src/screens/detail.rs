@@ -328,7 +328,10 @@ impl DetailView {
 
         let detail = self.detail.read(cx);
         let blend = detail.playlist().is_some_and(|list| list.blend);
-        let shared = detail.tracks().iter().any(|track| track.added_by.is_some());
+        let shared = detail
+            .tracks()
+            .iter()
+            .any(|track| track.meta.added_by.is_some());
         let columns = playlist_columns(blend, shared);
 
         self.table.update(cx, |table, cx| {
@@ -453,7 +456,7 @@ impl DetailView {
         if let Some(artist) = artist {
             strip = strip.item(cells::artist_links(
                 "detail-artist",
-                artist_refs,
+                &artist_refs,
                 artist,
                 muted,
             ));

@@ -906,7 +906,7 @@ impl FullscreenView {
                     div().flex().w_full().min_w_0().justify_center().child(
                         shared::cells::artist_links(
                             "fullscreen-artists",
-                            track.artist_refs.clone(),
+                            &track.artist_refs,
                             track.artists.clone(),
                             shared::quiet(&theme),
                         )

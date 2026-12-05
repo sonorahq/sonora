@@ -227,15 +227,18 @@ fn scan_running(
             (previous, by_id.get(&TrackId::from(to_track.as_str())))
             && let (Some(from), Some(to)) = (&previous.tagged.track.album_id, &current.album_id)
             && from != to
-            && !existing_albums.contains(from.as_str())
+            && !existing_albums.contains(&**from)
         {
             scanned
                 .report
                 .album_move_paths
-                .entry(from.clone())
+                .entry(from.to_string())
                 .or_default()
                 .push(from_track.clone());
-            albums.entry(from.clone()).or_default().insert(to.clone());
+            albums
+                .entry(from.to_string())
+                .or_default()
+                .insert(to.to_string());
         }
     }
     scanned.report.moved_albums = albums
@@ -261,6 +264,7 @@ fn scan_running(
     scanned.albums = group_albums(&parsed, &looks);
     scanned.artists = group_artists(&parsed, &scanned.portraits, &scanned.albums);
     scanned.tracks = parsed.into_iter().map(|tagged| tagged.track).collect();
+    music::share_text(&mut scanned.tracks);
     if !progress.live() {
         return Scanned::default();
     }
@@ -462,7 +466,7 @@ fn look_at_folders(
 ) -> Vec<Look> {
     let named: HashSet<String> = readings
         .iter()
-        .flat_map(|reading| &reading.tagged.track.artist_refs)
+        .flat_map(|reading| reading.tagged.track.artist_refs.iter())
         .map(|artist| wire::artist_id(&artist.name))
         .collect();
 
@@ -515,7 +519,7 @@ fn hang_folder_art(readings: &mut [Reading], looks: &[Look], cache_dir: &Path) {
             .parent()
             .and_then(|dir| art.get(dir))
             .or_else(|| art.get(album))
-            .map(|cover| (*cover).clone());
+            .map(|cover| cover.as_str().into());
     }
 }
 
@@ -532,7 +536,7 @@ fn folder_art(looks: &[Look]) -> HashMap<&Path, &String> {
 fn name_portraits(looks: &[Look], readings: &[Reading]) -> HashMap<String, String> {
     let artists: HashSet<String> = readings
         .iter()
-        .flat_map(|reading| &reading.tagged.track.artist_refs)
+        .flat_map(|reading| reading.tagged.track.artist_refs.iter())
         .map(|artist| wire::artist_id(&artist.name))
         .collect();
 
@@ -556,17 +560,17 @@ fn name_portraits(looks: &[Look], readings: &[Reading]) -> HashMap<String, Strin
 /// when there is one, so a single with different art in the first track does not replace it.
 fn group_albums(parsed: &[Tagged], looks: &[Look]) -> Vec<Album> {
     let art = folder_art(looks);
-    let mut order: Vec<String> = Vec::new();
-    let mut groups: HashMap<String, Vec<usize>> = HashMap::new();
+    let mut order: Vec<&str> = Vec::new();
+    let mut groups: HashMap<&str, Vec<usize>> = HashMap::new();
 
     for (index, tagged) in parsed.iter().enumerate() {
-        let Some(id) = &tagged.track.album_id else {
+        let Some(id) = tagged.track.album_id.as_deref() else {
             continue;
         };
         if !groups.contains_key(id) {
-            order.push(id.clone());
+            order.push(id);
         }
-        groups.entry(id.clone()).or_default().push(index);
+        groups.entry(id).or_default().push(index);
     }
 
     order
@@ -604,7 +608,7 @@ fn group_albums(parsed: &[Tagged], looks: &[Look]) -> Vec<Album> {
                 .map(|cover| (*cover).clone());
 
             let mut album =
-                wire::album_from_tracks(&id, &name, &album_artists, &tracks, year, release, label);
+                wire::album_from_tracks(id, &name, &album_artists, &tracks, year, release, label);
             // The album folder's own cover replaces the art the first track brought with it.
             if let Some(cover) = folder_cover {
                 album.cover_large = Some(cover.clone());
@@ -645,7 +649,7 @@ fn group_artists(
 
     for (index, tagged) in parsed.iter().enumerate() {
         let track = &tagged.track;
-        for artist_ref in &track.artist_refs {
+        for artist_ref in track.artist_refs.iter() {
             let id = artist_ref
                 .id
                 .clone()
@@ -680,7 +684,11 @@ fn group_artists(
                 .get(&id)
                 .cloned()
                 .or_else(|| credited.get(id.as_str())?.cover.clone())
-                .or_else(|| indices.iter().find_map(|&i| parsed[i].track.cover.clone()));
+                .or_else(|| {
+                    indices
+                        .iter()
+                        .find_map(|&i| parsed[i].track.cover.as_deref().map(str::to_owned))
+                });
             Some(SavedArtist {
                 id,
                 name,
@@ -1413,7 +1421,7 @@ mod tests {
         let embedded = numbered(&scanned, 1).cover.clone().expect("embedded art");
 
         assert!(wire::is_embedded(&embedded, &cache));
-        assert_eq!(scanned.albums[0].cover.as_deref(), Some(embedded.as_str()));
+        assert_eq!(scanned.albums[0].cover.as_deref(), Some(&*embedded));
     }
 
     #[test]

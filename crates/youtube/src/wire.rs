@@ -28,29 +28,24 @@ pub fn track(source: ytmusic::Track, index: u32) -> Track {
         id: source.video_id.map(TrackId::Provider),
         name: source.title,
         playable: source.available,
-        artists,
+        artists: artists.into(),
         artist_refs,
         album: source
             .album
             .as_ref()
-            .map(|album| album.name.clone())
-            .unwrap_or_default(),
+            .map(|album| album.name.as_str())
+            .unwrap_or_default()
+            .into(),
         // YouTube Music names a song's own artists only
-        album_artist: String::new(),
-        album_id: source.album.and_then(|album| album.id),
-        cover: cover(&source.thumbnails),
+        album_artist: Default::default(),
+        album_id: source.album.and_then(|album| album.id).map(Into::into),
+        cover: cover(&source.thumbnails).map(Into::into),
         duration: source.duration.unwrap_or(Duration::ZERO),
         added_at: None,
-        added_by: None,
-        playcount: None,
         popularity: 0,
         explicit: source.explicit,
         track_number: index + 1,
         disc_number: 1,
-        isrc: None,
-        tags: Vec::new(),
-        languages: Vec::new(),
-        credits: Vec::new(),
         ..Track::default()
     }
 }

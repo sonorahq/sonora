@@ -1199,8 +1199,8 @@ fn scripts_of(settings: &AppSettings) -> Scripts {
 /// compared field by field instead of built.
 fn asks(query: &LyricsQuery, track: &Track, provider: Option<&'static str>, id: &str) -> bool {
     query.title == track.name
-        && query.artist == track.artists
-        && query.album.as_deref() == (!track.album.is_empty()).then_some(track.album.as_str())
+        && *query.artist == *track.artists
+        && query.album.as_deref() == (!track.album.is_empty()).then_some(&*track.album)
         && query.duration == track.duration
         && query
             .track
@@ -1232,8 +1232,8 @@ fn state_for(hits: &[LyricsHit], instrumental: bool) -> LyricsState {
 fn query_for(track: &Track, key: Option<TrackKey>) -> LyricsQuery {
     LyricsQuery {
         title: track.name.clone(),
-        artist: track.artists.clone(),
-        album: (!track.album.is_empty()).then(|| track.album.clone()),
+        artist: track.artists.to_string(),
+        album: (!track.album.is_empty()).then(|| track.album.to_string()),
         duration: track.duration,
         track: key,
     }

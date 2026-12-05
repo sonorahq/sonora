@@ -176,8 +176,8 @@ impl Sample {
                 .filter(|artist| !artist.channel)
                 .find_map(|artist| artist.id.clone()),
             album: track.album.clone().into(),
-            album_id: track.album_id.clone(),
-            cover: track.cover.clone(),
+            album_id: track.album_id.as_deref().map(str::to_owned),
+            cover: track.cover.as_deref().map(str::to_owned),
             duration: track.duration,
         }
     }

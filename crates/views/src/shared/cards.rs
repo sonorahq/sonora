@@ -147,7 +147,7 @@ pub(crate) fn track_card(
 
     Card::new(id, SharedString::from(track.name.clone()))
         .aria_description(track_caption(None, track))
-        .cover(track.cover.clone())
+        .cover(track.cover.as_deref().map(str::to_owned))
         .tint(tint)
         .hint()
         .when(track.explicit, Card::explicit)
@@ -175,7 +175,7 @@ pub(crate) fn track_artists(
 ) -> InlineLinks {
     cells::artist_links(
         id,
-        track.artist_refs.clone(),
+        &track.artist_refs,
         track.artists.clone(),
         theme.muted_foreground,
     )
@@ -409,7 +409,7 @@ pub(crate) fn released(
         .cloned()
         .collect();
     let named = !credited.is_empty() || !fallback.is_empty();
-    let artists = cells::artist_links(id, credited, fallback, muted)
+    let artists = cells::artist_links(id, &credited, fallback, muted)
         .text_size(small)
         .truncate();
 

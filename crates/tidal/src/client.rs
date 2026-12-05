@@ -945,7 +945,9 @@ impl TidalClient {
             });
         playlist.track_count = u32::try_from(tracks.len()).unwrap_or(u32::MAX);
         if playlist.cover.is_none() {
-            playlist.cover = tracks.iter().find_map(|track| track.cover.clone());
+            playlist.cover = tracks
+                .iter()
+                .find_map(|track| track.cover.as_deref().map(str::to_owned));
         }
         Ok(PlaylistDetail {
             playlist,
@@ -1526,7 +1528,9 @@ impl MusicApi for TidalClient {
             .with_context(|| format!("cannot read the playlist {playlist_id}"))?;
         wire::credit(&mut playlist, &listener);
         if playlist.cover.is_none() {
-            playlist.cover = tracks.iter().find_map(|track| track.cover.clone());
+            playlist.cover = tracks
+                .iter()
+                .find_map(|track| track.cover.as_deref().map(str::to_owned));
         }
         Ok(PlaylistDetail {
             playlist,

@@ -67,11 +67,13 @@ pub(super) async fn lyric_tracks(session: &Session, term: &str) -> Result<Vec<Tr
                     .track_artists
                     .iter()
                     .map(|artist| artist.name.as_str()),
-            ),
+            )
+            .into(),
             album: track
                 .track_album
                 .map(|album| album.name)
-                .unwrap_or_default(),
+                .unwrap_or_default()
+                .into(),
             duration: duration.unwrap_or_default(),
             ..Default::default()
         })

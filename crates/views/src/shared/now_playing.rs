@@ -144,7 +144,7 @@ pub(crate) fn track_details<V: 'static>(
                 this.child(
                     cells::artist_links(
                         "now-playing-artist",
-                        track.artist_refs.clone(),
+                        &track.artist_refs,
                         track.artists.clone(),
                         muted,
                     )

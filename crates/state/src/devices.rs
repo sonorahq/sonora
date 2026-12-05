@@ -453,7 +453,8 @@ impl Devices {
     pub(crate) fn queue_tracks(&self, position: QueuePosition) -> Option<Track> {
         let listed = self.queue_row(position)?;
         let mut track = self.listed.get(&listed.id)?.clone();
-        track.added_by = listed.added_by.as_deref().and_then(|id| self.known(id));
+        let added_by = listed.added_by.as_deref().and_then(|id| self.known(id));
+        track.meta.edit(|meta| meta.added_by = added_by);
         Some(track)
     }
 
@@ -1350,8 +1351,8 @@ impl Devices {
                 Origin::album(id),
                 self.listed
                     .get(&playing.id)
-                    .filter(|track| track.album_id.as_ref() == Some(id))
-                    .map(|track| track.album.as_str()),
+                    .filter(|track| track.album_id.as_deref() == Some(id.as_str()))
+                    .map(|track| &*track.album),
             ),
             Collection::Playlist(id) => (
                 Origin::playlist(id),
@@ -1521,8 +1522,9 @@ impl Devices {
                 match found {
                     Ok((mut track, person)) => {
                         this.meet(person);
-                        track.added_by =
+                        let added_by =
                             known.or_else(|| added_by.as_deref().and_then(|id| this.known(id)));
+                        track.meta.edit(|meta| meta.added_by = added_by);
                         this.here(cx, |playback, cx| playback.enqueue(track, cx))
                     }
                     Err(error) => log::warn!("connect: cannot queue {key}: {error:#}"),

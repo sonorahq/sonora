@@ -134,7 +134,7 @@ impl MusicProvider for LocalProvider {
     fn track_from_path(&self, path: &Path) -> Option<Track> {
         let mut track = wire::track_from_file(path, None, None, &self.cache_dir)?.track;
         if track.cover.is_none() {
-            track.cover = wire::art_beside(path);
+            track.cover = wire::art_beside(path).map(Into::into);
         }
         Some(track)
     }

@@ -109,7 +109,7 @@ pub struct Tray {
     /// Whether the icon is in the tray now, which `place` compares against the setting.
     placed: bool,
     /// The cover the art below was loaded from, so a repeat of the same track loads nothing.
-    cover: Option<String>,
+    cover: Option<Arc<str>>,
     art: Option<Arc<Art>>,
     artwork: Option<Task<()>>,
     _events: Task<()>,
@@ -243,7 +243,7 @@ impl Tray {
         self.art = None;
         // only the tray menu draws the cover, so an icon that is out of the tray fetches none
         self.artwork = match self.placed {
-            true => cover.map(|cover| self.load(cover, cx)),
+            true => cover.map(|cover| self.load(cover.to_string(), cx)),
             false => None,
         };
     }

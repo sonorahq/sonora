@@ -45,8 +45,8 @@ pub fn on_air(station: &Track, title: &str) -> Track {
     };
     Track {
         name,
-        artists,
-        album: station.name.clone(),
+        artists: artists.into(),
+        album: station.name.as_str().into(),
         ..station.clone()
     }
 }

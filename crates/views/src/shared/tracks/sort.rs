@@ -34,7 +34,7 @@ pub(super) fn by_field(
         }),
         TrackField::AddedBy => ranked(rows, direction, |row| text(row, contributor)),
         TrackField::Plays => ranked(rows, direction, |row| {
-            tracks.get(row).and_then(|track| track.playcount)
+            tracks.get(row).and_then(|track| track.meta.playcount)
         }),
         TrackField::Duration => ranked(rows, direction, |row| {
             tracks.get(row).map(|track| track.duration)
@@ -94,6 +94,7 @@ fn genres_of<'a>(tracks: Joined<'a, Track>, index: usize) -> &'a [String] {
 
 fn contributor(track: &Track) -> &str {
     track
+        .meta
         .added_by
         .as_ref()
         .map(|added| added.name.as_str())
@@ -113,9 +114,8 @@ pub(super) fn hits(track: &Track, query: &str) -> bool {
         return true;
     }
 
-    [&track.name, &track.artists, &track.album]
+    [&*track.name, &*track.artists, &*track.album]
         .into_iter()
-        .map(String::as_str)
         .chain(std::iter::once(contributor(track)))
         .any(|field| holds(field, query))
 }

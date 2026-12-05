@@ -483,12 +483,9 @@ impl TableSource for AlbumSource {
                 theme.foreground,
                 self.marks_local(cx) && Shelf::of(&album.id).local(),
             ),
-            AlbumField::Artists => cells::artists(
-                &cell,
-                album.artist_refs.clone(),
-                album.artists.clone(),
-                muted,
-            ),
+            AlbumField::Artists => {
+                cells::artists(&cell, &album.artist_refs, album.artists.clone(), muted)
+            }
             AlbumField::Year => cells::dim(&cell, year(album), muted),
             AlbumField::TrackCount => cells::dim(&cell, format!("{}", album.track_count), muted),
             AlbumField::AddedAt => cells::dim(&cell, cells::stamp(album.added_at), muted),

@@ -673,7 +673,9 @@ impl SubsonicClient {
             playlist.track_count = tracks.len() as u32;
         }
         if playlist.cover.is_none() {
-            playlist.cover = tracks.iter().find_map(|track| track.cover.clone());
+            playlist.cover = tracks
+                .iter()
+                .find_map(|track| track.cover.as_deref().map(str::to_owned));
         }
         Ok(PlaylistDetail {
             playlist,
@@ -2355,7 +2357,7 @@ fn genre_artists(albums: &[Album], songs: &[Track]) -> Vec<SavedArtist> {
     let credits = albums
         .iter()
         .flat_map(|album| &album.artist_refs)
-        .chain(songs.iter().flat_map(|song| &song.artist_refs));
+        .chain(songs.iter().flat_map(|song| song.artist_refs.iter()));
     for artist in credits {
         let Some(id) = artist.id.clone() else {
             continue;

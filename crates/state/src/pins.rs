@@ -578,7 +578,10 @@ fn listed_station(pin: Pin, cx: &App) -> Pin {
 /// The pin of a radio station's track, or `None` for any other track.
 pub fn station_pin(track: &Track) -> Option<Pin> {
     let id = track.id.as_ref().filter(|id| id.is_station())?.to_string();
-    Some(Pin::new(PinKind::Station, id, track.name.clone()).cover(track.cover.clone()))
+    Some(
+        Pin::new(PinKind::Station, id, track.name.clone())
+            .cover(track.cover.as_deref().map(str::to_owned)),
+    )
 }
 
 /// Brings a stored pin's title and cover up to date with the library row it stands for, so a

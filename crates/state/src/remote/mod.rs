@@ -3,6 +3,7 @@ use std::ffi::c_void;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context as _, Result};
@@ -98,7 +99,7 @@ pub struct Remote {
     length: Option<Duration>,
     /// The title, artists and album last handed to the widget. A radio station renames its track
     /// with every song it plays, under the same id.
-    named: Option<(String, String, String)>,
+    named: Option<(String, Arc<str>, Arc<str>)>,
     reported: Option<PlaybackState>,
     /// The position last handed to the widget. macOS runs its own clock from it, so it is not
     /// moved by the ticks that are not sent there.

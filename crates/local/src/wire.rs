@@ -14,7 +14,7 @@ use lofty::probe::Probe;
 use lofty::tag::{ItemKey, Tag};
 use music::{
     Album, ArtistRef, Credit, LOCAL_ALBUM_PREFIX, LOCAL_ARTIST_PREFIX, LOCAL_TRACK_PREFIX,
-    ReleaseType, Track, TrackId,
+    ReleaseType, Track, TrackId, TrackMeta,
 };
 use serde::{Deserialize, Serialize};
 use symphonia::core::codecs::CodecParameters;
@@ -289,10 +289,13 @@ impl Tagged {
         if self.track.album_artist.is_empty()
             && let Some(artist) = &self.album_artist
         {
-            self.track.album_artist.clone_from(artist);
+            self.track.album_artist = artist.as_str().into();
         }
-        if self.track.genres.is_empty() {
-            self.track.genres = std::mem::take(&mut self.track.tags);
+        if self.track.genres.is_empty() && !self.track.meta.tags.is_empty() {
+            let genres = &mut self.track.genres;
+            self.track
+                .meta
+                .edit(|meta| *genres = std::mem::take(&mut meta.tags));
         }
         self
     }
@@ -654,28 +657,28 @@ pub fn track_from_file(
             name,
             subtitle_len: 0,
             playable: is_playable(path),
-            artists: artist,
-            artist_refs: track_artist_refs,
-            album: album_name,
-            album_artist: album_artist.clone().unwrap_or_default(),
-            album_id,
-            cover,
+            artists: artist.into(),
+            artist_refs: track_artist_refs.into(),
+            album: album_name.into(),
+            album_artist: album_artist.as_deref().unwrap_or_default().into(),
+            album_id: album_id.map(Into::into),
+            cover: cover.map(Into::into),
             duration,
             added_at: modified_at(path),
-            added_by: None,
-            playcount: None,
             popularity: 0,
             explicit: false,
             track_number,
             disc_number,
-            isrc: None,
             release_date,
             genres,
-            tags: Vec::new(),
-            moods,
-            bpm,
-            languages: languages.iter().map(|code| language_code(code)).collect(),
-            credits,
+            meta: TrackMeta {
+                moods,
+                bpm,
+                languages: languages.iter().map(|code| language_code(code)).collect(),
+                credits,
+                ..TrackMeta::default()
+            }
+            .into(),
         },
         fingerprint: None,
         readable,
@@ -712,7 +715,9 @@ pub fn album_from_tracks(
         .map(|artist| artist.name.as_str())
         .collect::<Vec<_>>()
         .join(", ");
-    let cover = tracks.iter().find_map(|track| track.cover.clone());
+    let cover = tracks
+        .iter()
+        .find_map(|track| track.cover.as_deref().map(str::to_owned));
     Album {
         id: id.to_owned(),
         name: name.to_owned(),
@@ -1052,11 +1057,11 @@ mod tests {
             "label": "",
         });
         let tagged: Tagged = serde_json::from_value(row).unwrap();
-        assert_eq!(tagged.track.album_artist, "");
+        assert_eq!(&*tagged.track.album_artist, "");
         let restored = tagged.restored().track;
-        assert_eq!(restored.album_artist, "New Order");
+        assert_eq!(&*restored.album_artist, "New Order");
         assert_eq!(restored.genres, ["Synth-pop"]);
-        assert!(restored.tags.is_empty());
+        assert!(restored.meta.tags.is_empty());
     }
 
     #[test]
@@ -1170,7 +1175,7 @@ mod tests {
             .track;
         assert!(track.playable);
         assert_eq!(track.name, "Chann Vi Gawah");
-        assert_eq!(track.artists, "Madhav Mahajan");
+        assert_eq!(&*track.artists, "Madhav Mahajan");
         assert_eq!(track.duration.as_secs(), 252);
     }
 

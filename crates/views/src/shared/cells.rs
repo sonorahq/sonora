@@ -294,15 +294,15 @@ pub(crate) fn link<F>(
 
 pub(crate) fn artist_links(
     id: impl Into<SharedString>,
-    artists: Vec<ArtistRef>,
+    artists: &[ArtistRef],
     fallback: impl Into<SharedString>,
     color: Hsla,
 ) -> InlineLinks {
     InlineLinks::new(
         id,
         artists
-            .into_iter()
-            .map(|artist| InlineLink::new(artist.name, artist.id.map(Into::into))),
+            .iter()
+            .map(|artist| InlineLink::new(artist.name.clone(), artist.id.clone().map(Into::into))),
         fallback,
         color,
     )
@@ -338,7 +338,7 @@ fn artist_menu_at(link: &InlineLink, event: &MouseDownEvent, window: &mut Window
 
 pub(crate) fn artists<F>(
     cell: &Cell<F>,
-    artists: Vec<ArtistRef>,
+    artists: &[ArtistRef],
     fallback: impl Into<SharedString>,
     color: Hsla,
 ) -> AnyElement {
@@ -545,7 +545,7 @@ pub(crate) fn title<F>(
 
 /// The artists of a track as a second, smaller line under its title.
 pub(crate) fn artists_under(
-    artists: Vec<ArtistRef>,
+    artists: &[ArtistRef],
     fallback: impl Into<SharedString>,
     color: Hsla,
     theme: &Theme,
