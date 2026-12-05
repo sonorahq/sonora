@@ -363,6 +363,9 @@ pub struct TableDelegate<S: TableSource> {
     marked: HashSet<usize>,
     sort: Option<(S::Field, Sort)>,
     query: String,
+    /// Set when a search was cleared, so the next render scrolls whatever row is selected by
+    /// then back into view. A new search before that render drops it.
+    pending_reveal: bool,
     order: Vec<usize>,
     /// The headings drawn between the rows, in display order. Only the source's own order has
     /// any, since sorting scatters a section across the table.
@@ -398,6 +401,7 @@ impl<S: TableSource> TableDelegate<S> {
             marked: HashSet::new(),
             sort: None,
             query: String::new(),
+            pending_reveal: false,
             order: Vec::new(),
             headings: Vec::new(),
             limit: None,
@@ -785,8 +789,13 @@ impl<S: TableSource> TableDelegate<S> {
     }
 
     pub fn set_query(&mut self, query: &str, cx: &App) {
+        let searching = !self.query.is_empty();
         self.query = query.trim().to_lowercase();
         self.reorder(cx);
+        match self.query.is_empty() {
+            true => self.pending_reveal |= searching,
+            false => self.pending_reveal = false,
+        }
     }
 
     pub fn query(&self) -> &str {
@@ -1481,6 +1490,34 @@ impl<S: TableSource> TableState<S> {
         match self.bar.as_ref().filter(|_| glided) {
             Some(bar) => bar.update(cx, |bar, _| bar.aim(at - delta, window)),
             None => scroll.set_offset(point(offset.x, at - delta)),
+        }
+    }
+
+    /// Scrolls the selected row back into view once after a search was cleared. The owner
+    /// measured the viewport and the scrollbar synced its glide before this render, so both
+    /// follow the jump by hand or the rows draw from the old spot and the next wheel tick
+    /// snaps back to it.
+    fn reveal_after_clear(&mut self, window: &mut Window, cx: &mut App) {
+        let Some(scroll) = self.scroll.clone() else {
+            return;
+        };
+        if !std::mem::take(&mut self.delegate.pending_reveal) {
+            return;
+        }
+        let Some(display) = self
+            .delegate
+            .selected
+            .and_then(|row| self.delegate.display_of(row))
+        else {
+            return;
+        };
+        let before = scroll.offset().y;
+        self.reveal(display, false, window, cx);
+        let reach = self.viewport.top - self.viewport.lead + before - scroll.offset().y;
+        self.viewport.top = reach.max(Pixels::ZERO);
+        self.viewport.lead = (-reach).max(Pixels::ZERO);
+        if let Some(bar) = &self.bar {
+            bar.read(cx).sync();
         }
     }
 
@@ -2453,6 +2490,7 @@ fn headings<S: TableSource>(source: &S, order: &[usize], cx: &App) -> Vec<Headin
 impl<S: TableSource> Render for TableState<S> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.delegate.measure(window, cx);
+        self.reveal_after_clear(window, cx);
 
         let metrics = cx.theme().metrics;
         let row = snapped(self.delegate.row_height(metrics), window);
@@ -2553,6 +2591,11 @@ impl<S: TableSource> Render for TableState<S> {
                     return;
                 }
                 if this.delegate.selected.is_none() && this.delegate.marked.is_empty() {
+                    return;
+                }
+                // A click into the page filter, or on its clear button, keeps what the search
+                // found picked, so clearing the search can scroll back to it.
+                if !this.delegate.query.is_empty() {
                     return;
                 }
                 this.delegate.clear_selection();
@@ -2863,5 +2906,180 @@ impl<S: TableSource> Listing for Entity<TableState<S>> {
 
     fn remove(&self, cx: &mut App) {
         self.update(cx, |table, cx| table.fire_remove(cx));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{ScrollHandle, TestAppContext, VisualTestContext};
+
+    use super::*;
+    use crate::theme::Theme;
+
+    #[derive(Clone, Copy, PartialEq)]
+    struct Name;
+
+    /// A bare list of rows where any search keeps only the odd ones.
+    struct Rows;
+
+    static COLUMNS: &[ColumnSpec<Name>] = &[ColumnSpec {
+        key: "title",
+        ..ColumnSpec::filling(Name)
+    }];
+
+    impl TableSource for Rows {
+        type Field = Name;
+
+        fn columns(&self) -> &'static [ColumnSpec<Self::Field>] {
+            COLUMNS
+        }
+
+        fn rows(&self, _cx: &App) -> usize {
+            1000
+        }
+
+        fn cell(&self, _cell: Cell<Self::Field>, _cx: &mut App) -> AnyElement {
+            div().into_any_element()
+        }
+
+        fn matches(&self, row: usize, query: &str, _cx: &App) -> bool {
+            query.is_empty() || row % 2 == 1
+        }
+    }
+
+    /// A table of 1000 rows seen through 400px from its top, following a scroll handle the test
+    /// reads back, with the row and head heights it draws at.
+    fn table(
+        cx: &mut TestAppContext,
+    ) -> (
+        Entity<TableState<Rows>>,
+        ScrollHandle,
+        &mut VisualTestContext,
+        Pixels,
+        Pixels,
+    ) {
+        cx.update(|cx| cx.set_global(Theme::dark()));
+        let scroll = ScrollHandle::new();
+        let followed = scroll.clone();
+        let (view, cx) = cx.add_window_view(move |_, cx| {
+            let bar = cx.new(|_| Scrollbar::new(followed));
+            let mut table =
+                TableState::new(TableDelegate::new(Rows, px(800.), cx), cx).follow(&bar, cx);
+            table.set_viewport(seen_from(px(0.)));
+            table
+        });
+        let (row, head) = view.update_in(cx, |table, window, cx| {
+            let metrics = cx.theme().metrics;
+            (
+                snapped(table.delegate.row_height(metrics), window),
+                snapped(metrics.header, window),
+            )
+        });
+        (view, scroll, cx, row, head)
+    }
+
+    /// Searches, picks source row `pick` and clears the search, all before the next render.
+    fn search_pick_clear(view: &Entity<TableState<Rows>>, pick: usize, cx: &mut VisualTestContext) {
+        view.update(cx, |table, cx| {
+            table.delegate.set_query("odd", cx);
+            table.delegate.pick(pick, false, false);
+            table.delegate.set_query("", cx);
+            cx.notify();
+        });
+    }
+
+    #[gpui::test]
+    async fn only_a_new_search_drops_a_pending_reveal(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            cx.set_global(Theme::dark());
+            let mut table = TableDelegate::new(Rows, px(800.), cx);
+            table.set_query("", cx);
+            assert!(!table.pending_reveal);
+            table.set_query("odd", cx);
+            table.set_query("", cx);
+            table.set_query("", cx);
+            assert!(table.pending_reveal);
+            table.set_query("ev", cx);
+            assert!(!table.pending_reveal);
+        });
+    }
+
+    #[gpui::test]
+    async fn a_cleared_search_scrolls_down_to_a_hidden_selection(cx: &mut TestAppContext) {
+        let (view, scroll, cx, row, head) = table(cx);
+        let hero = px(200.);
+        view.update(cx, |table, _| {
+            table.set_viewport(Viewport {
+                lead: hero,
+                ..seen_from(px(0.))
+            })
+        });
+        search_pick_clear(&view, 999, cx);
+        cx.run_until_parked();
+
+        let shown = -scroll.offset().y - hero;
+        let top = head + row * 999.;
+        assert!(
+            shown + head <= top && top + row <= shown + px(400.),
+            "row 999 at {top:?} is outside {shown:?}..{:?}",
+            shown + px(400.)
+        );
+        let viewport = view.read_with(cx, |table, _| table.viewport);
+        assert_eq!((viewport.top, viewport.lead), (shown, px(0.)));
+    }
+
+    #[gpui::test]
+    async fn a_cleared_search_scrolls_up_once(cx: &mut TestAppContext) {
+        let (view, scroll, cx, row, _) = table(cx);
+        scroll.set_offset(point(px(0.), -row * 20.));
+        view.update(cx, |table, _| table.set_viewport(seen_from(row * 20.)));
+        search_pick_clear(&view, 1, cx);
+        cx.run_until_parked();
+        assert_eq!(scroll.offset().y, -row);
+
+        scroll.set_offset(point(px(0.), px(0.)));
+        view.update(cx, |table, cx| {
+            table.set_viewport(seen_from(px(0.)));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(scroll.offset().y, px(0.));
+    }
+
+    #[gpui::test]
+    async fn a_cleared_search_leaves_a_visible_selection_alone(cx: &mut TestAppContext) {
+        let (view, scroll, cx, _, _) = table(cx);
+        search_pick_clear(&view, 1, cx);
+        cx.run_until_parked();
+        assert_eq!(scroll.offset().y, px(0.));
+    }
+
+    #[gpui::test]
+    async fn a_pick_after_the_clear_moves_the_reveal(cx: &mut TestAppContext) {
+        let (view, scroll, cx, row, head) = table(cx);
+        view.update(cx, |table, cx| {
+            table.delegate.set_query("odd", cx);
+            table.delegate.pick(999, false, false);
+            table.delegate.set_query("", cx);
+            table.delegate.pick(500, false, false);
+            cx.notify();
+        });
+        cx.run_until_parked();
+
+        let shown = -scroll.offset().y;
+        let top = head + row * 500.;
+        assert!(
+            shown + head <= top && top + row <= shown + px(400.),
+            "row 500 at {top:?} is outside {shown:?}..{:?}",
+            shown + px(400.)
+        );
+    }
+
+    fn seen_from(top: Pixels) -> Viewport {
+        Viewport {
+            top,
+            height: px(400.),
+            ..Viewport::default()
+        }
     }
 }
