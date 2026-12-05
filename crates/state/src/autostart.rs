@@ -29,6 +29,8 @@ pub struct Autostart {
     /// Counts the writes asked for, so a failure only resets the switch when nothing newer is
     /// queued behind it.
     asked: u64,
+    /// What the last successful write left the system holding, or `None` before one.
+    held: Option<bool>,
     task: Option<Task<()>>,
 }
 
@@ -40,6 +42,7 @@ impl Autostart {
             io,
             applied: None,
             asked: 0,
+            held: None,
             task: None,
         };
         this.apply(cx);
@@ -76,7 +79,7 @@ impl Autostart {
     }
 
     /// Says when a write failed and flips the setting back, so the switch shows what the system
-    /// still does. Tidying a leftover at launch fails quietly, and the next launch tries again. A
+    /// still does: a failed disable only shows on when an earlier write is known to have enabled. Tidying a leftover at launch fails quietly, and the next launch tries again. A
     /// failure with a newer write queued behind it is only logged, since that write decides where
     /// things end.
     fn report(
@@ -88,6 +91,7 @@ impl Autostart {
         cx: &mut Context<Self>,
     ) {
         let Err(error) = done else {
+            self.held = Some(on);
             return;
         };
         log::warn!("autostart: cannot update the login entry: {error:#}");
@@ -95,9 +99,10 @@ impl Autostart {
             return;
         }
         Toasts::show(Outcome::Failed, "toast-autostart-failed", cx);
-        self.applied = Some(!on);
+        let still = !on && self.held == Some(true);
+        self.applied = Some(still);
         self.settings
-            .update(cx, |settings, cx| settings.set_launch_at_login(!on, cx));
+            .update(cx, |settings, cx| settings.set_launch_at_login(still, cx));
     }
 }
 
