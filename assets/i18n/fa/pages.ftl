@@ -127,9 +127,9 @@ artist-filter-singles = تک‌آهنگ‌ها
 artist-filter-eps = ئی‌پی‌ها
 artist-appears-on = حضور در
 album-also-like = شاید این‌ها را هم بپسندید
-album-more-by = بیشتر از { $artist }
+album-more-by = بیشتر از ⁨{ $artist }⁩
 album-similar-artists = هنرمندان مشابه
-album-label = ℗ { $label }
+album-label = ℗ ⁨{ $label }⁩
 album-disc = دیسک { $number }
 
 # user profile page
