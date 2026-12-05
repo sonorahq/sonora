@@ -513,7 +513,8 @@ impl Render for Workspace {
                     cx.stop_propagation();
                 }
             })
-            .child(
+            .child({
+                let on_home = Sonora::global(cx).settings.read(cx).home_backdrop();
                 div()
                     .relative()
                     .flex()
@@ -522,7 +523,9 @@ impl Render for Workspace {
                     // Under an opaque window the chrome backs the whole row. A see-through one
                     // stacks the alpha of every fill laid over another, so there each sidebar and
                     // the sheet paint only their own part of it.
-                    .when(!theme.transparent, |this| this.bg(theme.sidebar))
+                    .when(!theme.transparent && !on_home, |this| {
+                        this.bg(theme.sidebar)
+                    })
                     // The right sidebar comes after the sheet, so a blur on the page would find
                     // nothing painted beside its right edge yet and let the desktop through
                     // there. Its fill is laid first instead.
@@ -550,7 +553,9 @@ impl Render for Workspace {
                             // The page lies on the chrome as a sheet. Its fill stops at the
                             // curve of each rounded corner, where the sheet's frame lays the
                             // chrome's colour instead.
-                            .bg(theme.background)
+                            .when(!on_home || theme.transparent, |this| {
+                                this.bg(theme.background)
+                            })
                             .rounded_tl(corners.top_left)
                             .rounded_tr(corners.top_right)
                             .rounded_bl(corners.bottom_left)
@@ -615,8 +620,8 @@ impl Render for Workspace {
                             .child(sheet_frame(corners, edges, cx)),
                     )
                     .child(sidebar_right)
-                    .when(overlay, |this| this.child(self.sidebar.clone())),
-            )
+                    .when(overlay, |this| this.child(self.sidebar.clone()))
+            })
             .child(
                 div()
                     .relative()

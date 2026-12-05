@@ -37,9 +37,11 @@ impl SettingsView {
     /// reads and moves, and how the window looks on the desktop.
     pub(super) fn appearance_groups(&self) -> Vec<Group> {
         vec![
-            Group::new("settings-theme")
-                .cards(Slot::Theme)
-                .rows([Slot::Adaptive, Slot::CommunityThemes]),
+            Group::new("settings-theme").cards(Slot::Theme).rows([
+                Slot::Adaptive,
+                Slot::HomeBackdrop,
+                Slot::CommunityThemes,
+            ]),
             Group::new("settings-icons").cards(Slot::Icons),
             Group::new("settings-corners").cards(Slot::Corners),
             Group::new("settings-group-interface").rows([
@@ -359,7 +361,7 @@ impl SettingsView {
             .children(packs.into_iter().enumerate().map(|(place, pack)| {
                 OptionCard::new(pack.id)
                     .choice(pack.title(), pack.id == current.id, place, count)
-                    .thumb_height(theme.metrics.list_row * 1.1)
+                    .thumb_height(theme.metrics.list_row * 1.25)
                     .thumb(centred(samples(pack, theme.foreground)))
                     .label(pack.title())
                     .selected(pack.id == current.id)
@@ -391,6 +393,7 @@ impl SettingsView {
                                 place,
                                 Rounding::ALL.len(),
                             )
+                            .thumb_height(cx.theme().metrics.list_row * 1.25)
                             .thumb(corner(rounding, cx))
                             .label(rounding.label())
                             .selected(look.rounding == rounding)
@@ -505,6 +508,21 @@ impl SettingsView {
                     if reset {
                         Theme::fade(Look { kind, ..look }, &overrides, cx);
                     }
+                }))
+                .into_any_element(),
+        )
+    }
+
+    pub(super) fn home_backdrop_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.settings.read(cx).home_backdrop();
+
+        self.row(
+            t!("settings-home-backdrop"),
+            Switch::new("home-backdrop", on)
+                .name(t!("settings-home-backdrop"))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.settings
+                        .update(cx, |settings, cx| settings.set_home_backdrop(!on, cx));
                 }))
                 .into_any_element(),
         )

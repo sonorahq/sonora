@@ -861,7 +861,11 @@ impl SidebarLeft {
 impl Render for SidebarLeft {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *cx.theme();
-        let sidebar_bg = theme.sidebar;
+        let on_home = Sonora::global(cx).settings.read(cx).home_backdrop();
+        let sidebar_bg = match !self.overlays() && on_home && !theme.transparent {
+            true => theme.sidebar.opacity(0.38),
+            false => theme.sidebar,
+        };
         let sidebar_border = theme.sidebar_border;
 
         self.adapt(super::Chrome::reserved_right(cx), window, cx);

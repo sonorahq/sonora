@@ -190,6 +190,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `"traffic_light_reversed": true` under `appearance` in settings.json swaps minimise and maximise in the traffic light window controls, so on the right they read minimise, maximise, close like the plain ones.
 - Sonora connects through a SOCKS proxy set in `ALL_PROXY`, `HTTPS_PROXY` or `HTTP_PROXY`, instead of every request failing.
 - Copy the full lyrics from the song details page.
+- Settings → Appearance has an Artwork wash toggle that washes the top of Home with a soft gradient from the playing track's artwork.
 
 ### Changed
 
@@ -248,6 +249,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Karaoke lyrics, the fullscreen player and scrolling long lists use less CPU.
 - Guest mode for YouTube Music is in its sign-in dialog, next to signing in and connecting manually.
 - Favoriting an Apple Music song or album adds it to your library, as the Apple Music app does.
+- Quick picks on Home, Browse category cards, and the Best match card on Search sit in translucent cards, and Settings → Appearance groups have even spacing.
 
 ### Fixed
 
@@ -282,6 +284,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Removing a single track from history or a playlist shows a translated menu label again.
 - Once the fullscreen player hides the cursor, nothing under it stays highlighted, and a click brings the cursor and controls back instead of jumping to the lyric line or link beneath it.
 - With a light theme, the rest of the app no longer turns dark while the fullscreen player opens or closes.
+- Home keeps placeholder skeletons in unfilled Quick picks slots and pending shelves while the page is still loading.
 - Searching YouTube Music no longer fills the account's YouTube search history with every half-typed query.
 - Repeat All starts a playlist over even when its last songs are unavailable, instead of stopping at the end.
 - Spotify and Deezer albums that span more than one disc number their songs by disc, as in 1.12 and 2.1, instead of counting straight through.
