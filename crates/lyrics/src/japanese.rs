@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
@@ -217,6 +218,9 @@ const HEPBURN: &[(&str, &str)] = &[
 
 /// The mark that repeats the kanji before it, which kakasi reads as that kanji.
 const ITERATION: char = '々';
+/// The longest text, in bytes, whose reading is kept. A lyric line fits within it, while every
+/// tail of a far longer line is read once and keeping them all would cost the line squared.
+const KEPT_READING: usize = 256;
 
 /// [`HEPBURN`] sorted by its kana, a lone kana with no second letter, so a lookup copies nothing.
 static SOUNDS: LazyLock<Vec<Sound>> = LazyLock::new(|| {
@@ -234,18 +238,21 @@ static SOUNDS: LazyLock<Vec<Sound>> = LazyLock::new(|| {
 /// A kana, or a kana and the small one read with it, and its romaji.
 type Sound = ((char, Option<char>), &'static str);
 
-/// The hiragana kakasi reads for every text it was handed, so a text met again, such as a kanji
-/// in each chorus or a line ending shared by two lines, is read once.
+/// The hiragana kakasi reads for every text up to [`KEPT_READING`] long it was handed, so a text
+/// met again, such as a kanji in each chorus or a line ending shared by two lines, is read once.
 #[derive(Default)]
 pub(crate) struct Readings(HashMap<String, String>);
 
 impl Readings {
-    fn of(&mut self, text: &str) -> &str {
+    fn of(&mut self, text: &str) -> Cow<'_, str> {
+        if text.len() > KEPT_READING {
+            return Cow::Owned(kakasi::convert(text).hiragana);
+        }
         if !self.0.contains_key(text) {
             let kana = kakasi::convert(text).hiragana;
             self.0.insert(text.to_owned(), kana);
         }
-        &self.0[text]
+        Cow::Borrowed(&self.0[text])
     }
 }
 
@@ -352,7 +359,7 @@ fn pieces(source: &str, readings: &mut Readings) -> Result<Vec<Piece>, String> {
         // line from such a run on reads as the run followed by the reading of the line after it
         suffixes[index] = match inert(head) && untethered(rest) {
             true => format!("{}{}", readings.of(head), suffixes[index + 1]),
-            false => readings.of(&source[*start..]).to_owned(),
+            false => readings.of(&source[*start..]).into_owned(),
         };
     }
     let counts: Vec<usize> = suffixes
@@ -689,4 +696,21 @@ fn polish(text: &str) -> String {
         .replace(" .", ".")
         .replace(" !", "!")
         .replace(" ?", "?")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A line far longer than any lyric keeps only the readings of its short tails, and reads
+    /// the same with them kept as from scratch.
+    #[test]
+    fn a_long_line_keeps_only_its_short_readings() {
+        let line = "あア".repeat(100);
+        let mut readings = Readings::default();
+        let romaji = romanize(&line, &mut readings);
+        assert!(!readings.0.is_empty());
+        assert!(readings.0.keys().all(|text| text.len() <= KEPT_READING));
+        assert_eq!(romanize(&line, &mut readings), romaji);
+    }
 }
