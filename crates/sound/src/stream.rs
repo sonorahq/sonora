@@ -182,6 +182,9 @@ enum Store {
     /// key runs to hundreds of bytes.
     Sealed(Box<Sealed>),
     Memory(Vec<u8>),
+    /// Terminal state after a disk write failed and copying the untouched bytes into memory
+    /// failed too, so neither partially overwritten ring bytes nor stale reads can leak out.
+    Broken,
 }
 
 impl Store {
@@ -194,6 +197,7 @@ impl Store {
                 out.copy_from_slice(&held[place..place + out.len()]);
                 Ok(())
             }
+            Store::Broken => Err(io::Error::other("the track spool lost its backing file")),
         }
     }
 
@@ -214,6 +218,7 @@ impl Store {
                 held[place..end].copy_from_slice(bytes);
                 Ok(())
             }
+            Store::Broken => Err(io::Error::other("the track spool lost its backing file")),
         }
     }
 }
@@ -330,19 +335,23 @@ impl Spool {
 
     /// Writes `bytes` at `at`, moving a file-backed spool into memory on a write error. Only the
     /// untouched spans are read back from disk, since the attempted range is replaced by `bytes`.
+    /// If reading the untouched spans also fails, the spool breaks terminally so later reads
+    /// cannot observe partially overwritten bytes.
     fn put_or_hold(&mut self, at: usize, bytes: &[u8]) -> io::Result<()> {
         let Err(error) = self.put(at, bytes) else {
             return Ok(());
         };
-        if let Store::Memory(_) = self.store {
+        if matches!(self.store, Store::Memory(_) | Store::Broken) {
             return Err(error);
         }
         log::warn!("playback: cannot spool to disk, buffering in memory: {error}");
         let kept = self.ring.map_or(self.len, |ring| self.len.min(ring));
         let mut held = vec![0; kept];
         for span in uncovered(kept, self.runs(at, bytes.len())) {
-            self.store
-                .read(span.start, &mut held[span.start..span.end])?;
+            if let Err(read_error) = self.store.read(span.start, &mut held[span.start..span.end]) {
+                self.store = Store::Broken;
+                return Err(read_error);
+            }
         }
         self.store = Store::Memory(held);
         self.put(at, bytes)
@@ -1227,6 +1236,25 @@ mod tests {
         assert_eq!(spool.bytes(0..4096).unwrap(), expected);
     }
 
+    /// If both a disk write and the fallback read fail, the spool breaks terminally so neither
+    /// partially overwritten ring bytes nor later writes proceed against a half-damaged file.
+    #[test]
+    fn a_failed_fallback_copy_breaks_the_spool_cleanly() {
+        let mut spool = sealed(tempfile::tempfile().unwrap(), Some(8));
+        spool
+            .append(&[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13])
+            .unwrap();
+        // Replace with an empty read-only file: both the write and reading untouched spans fail.
+        let empty = tempfile::NamedTempFile::new().unwrap();
+        if let Store::Sealed(sealed) = &mut spool.store {
+            sealed.file = File::open(empty.path()).unwrap();
+        }
+        assert!(spool.append(&[14, 15, 16, 17]).is_err());
+        assert!(matches!(spool.store, Store::Broken));
+        assert!(spool.bytes(6..14).is_err());
+        assert!(spool.append(&[18, 19]).is_err());
+    }
+
     /// A body whose reads need a job that holds on until the test lets it go, the way a round
     /// trip to a CDM can.
     struct Gated(Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>);
@@ -1292,9 +1320,10 @@ mod tests {
         let mut landing = |wanted: usize| {
             runtime.block_on(async {
                 let landed = arrived.wait_for(|arrived| *arrived >= wanted);
-                tokio::time::timeout(Duration::from_secs(5), landed)
-                    .await
-                    .is_ok()
+                matches!(
+                    tokio::time::timeout(Duration::from_secs(5), landed).await,
+                    Ok(Ok(_))
+                )
             })
         };
         respond.send(Bytes::from_static(b"cipher")).unwrap();

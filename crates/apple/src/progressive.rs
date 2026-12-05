@@ -570,15 +570,29 @@ impl Job<Cenc> for Decrypting {
     }
 
     /// Writes the cleartext back, leaving alone any sample another read or the background pass
-    /// decrypted while the lock was let go.
+    /// decrypted while the lock was let go. If this redundant decrypt failed after every sample in
+    /// the run was already cleared by another read, the read continues cleanly.
     fn settle(self: Box<Self>, cenc: &mut Cenc, spool: &mut Spool) -> io::Result<()> {
         let Self { run, took, .. } = *self;
-        let settled = took.and_then(|took| {
-            cenc.settle(spool, &run)?;
-            cenc.spent.0 += run.samples.len();
-            cenc.spent.1 += took;
-            Ok(())
-        });
+        let settled = match took {
+            Ok(took) => {
+                let settled = cenc.settle(spool, &run).map(|_| ());
+                if settled.is_ok() {
+                    cenc.spent.0 += run.samples.len();
+                    cenc.spent.1 += took;
+                }
+                settled
+            }
+            Err(_)
+                if run
+                    .samples
+                    .iter()
+                    .all(|(index, _)| cenc.seals[*index] == Seal::Clear) =>
+            {
+                Ok(())
+            }
+            Err(error) => Err(error),
+        };
         cenc.run = run;
         settled
     }
