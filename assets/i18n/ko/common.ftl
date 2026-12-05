@@ -264,3 +264,4 @@ nav-return-top = 맨 위로 돌아가기
 
 # power
 wake-reason = 음악 재생 중
+autostart-reason = 로그인할 때 Sonora 열기
