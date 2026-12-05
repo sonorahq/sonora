@@ -110,6 +110,9 @@ pub struct Metrics {
     pub table_stack: Pixels,
     /// The cover in a table row, which follows the text size the way the rows do.
     pub table_thumb: Pixels,
+    /// Whether table rows leave room for a second line under the title. Compact rows do not, so
+    /// a table keeps a folding column as an ordinary one instead.
+    pub stacks: bool,
     pub header: Pixels,
     pub pad: Pixels,
     pub inset: Pixels,
@@ -147,6 +150,7 @@ impl Metrics {
             table_row: zoom(42. * rows.scale()),
             table_stack: zoom(47. * rows.scale()),
             table_thumb: zoom(36.),
+            stacks: rows != RowSize::Compact,
             header: px((row / px(1.) * HEADER).round()),
             pad: px(8.),
             inset: px(24.),
