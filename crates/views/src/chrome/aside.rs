@@ -358,8 +358,8 @@ pub(crate) struct Aside {
     context_menu: Option<ContextMenuState>,
     track_menu: ItemMenu,
     drop_gap: Option<usize>,
-    /// The row and panel bounds from the current queue drag.
-    dragged_queue: Option<(Spot, Bounds<Pixels>)>,
+    /// The queue row being dragged, kept so a release outside the panel can remove it.
+    dragged_queue: Option<(Spot, DraggedPin)>,
     scroll: UniformListScrollHandle,
     scrollbar: Entity<Scrollbar>,
     past_len: usize,
@@ -943,13 +943,13 @@ impl Aside {
         cx.notify();
     }
 
-    /// Removes the dragged row only if it was released past the panel and still names the same
-    /// occurrence in Sonora's queue.
-    fn remove_dragged(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) {
-        let Some((spot, bounds)) = self.dragged_queue.take() else {
+    /// Removes the dragged row only if it was released past the panel, away from any place that
+    /// takes it, and still names the same occurrence in Sonora's queue.
+    fn remove_dragged(&mut self, cx: &mut Context<Self>) {
+        let Some((spot, dragged)) = self.dragged_queue.take() else {
             return;
         };
-        if !cx.has_active_drag() || bounds.contains(&event.position) {
+        if !cx.has_active_drag() || !dragged.discards() {
             return;
         }
         let queue = self.queue.read(cx);
@@ -2632,7 +2632,7 @@ impl Render for Aside {
                             && this.tab == SideTab::Queue
                             && this.queue.read(cx).revision() == spot.revision
                     });
-                    this.dragged_queue = spot.map(|spot| (spot, event.bounds));
+                    this.dragged_queue = spot.map(|spot| (spot, dragged.clone()));
                     dragged.mark_discard(
                         spot.is_some() && !event.bounds.contains(&event.event.position),
                     );
@@ -2641,7 +2641,7 @@ impl Render for Aside {
             .when(self.tab == SideTab::Queue && !remote, |this| {
                 this.on_mouse_up_out(
                     gpui::MouseButton::Left,
-                    cx.listener(|this, event, _, cx| this.remove_dragged(event, cx)),
+                    cx.listener(|this, _, _, cx| this.remove_dragged(cx)),
                 )
             })
             .on_drag_move(
