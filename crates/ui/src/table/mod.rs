@@ -27,6 +27,7 @@ use crate::motion::Glowing as _;
 use crate::pin::{DraggedPin, Pin, Pinnable, Spot};
 use crate::popup::Popup;
 use crate::scrollbar::Scrollbar;
+use crate::scroller::middle_scroll;
 use crate::skeleton::Skeleton;
 use crate::theme::ActiveTheme as _;
 use crate::tooltip::{ClippedText, Perch, Tipped as _};
@@ -2650,9 +2651,12 @@ impl<S: TableSource> Render for TableState<S> {
                             }),
                     ),
             )
+            // The head blocks the pointer from the scroller behind it, so it starts the
+            // scroller's middle-button auto-scroll itself.
             .child(
                 div()
                     .block_mouse_except_scroll()
+                    .when_some(self.bar.clone(), |this, bar| middle_scroll(this, &bar))
                     .absolute()
                     .top(pinned)
                     .left_0()
