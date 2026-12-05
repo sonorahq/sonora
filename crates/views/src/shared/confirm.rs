@@ -2,7 +2,8 @@ use gpui::prelude::*;
 use gpui::{App, Context, Entity, FocusHandle, Global, Render, SharedString, Window, div};
 use i18n::t;
 use music::TrackId;
-use state::{Io, Outcome, Sonora, Toasts, equalizer_profile_label};
+use music::features::FileDeletion;
+use state::{Io, Outcome, Shelf, Sonora, Toasts, equalizer_profile_label};
 use ui::{Button, Dismiss, FORM_CONTEXT, Modal, Submit};
 
 /// An action that asks first, either because it cannot be taken back or because it leaves the
@@ -124,7 +125,12 @@ impl Confirm {
             Kind::DeleteTrackFiles(ids.len()),
             move |cx| {
                 let sonora = Sonora::global(cx);
-                let Some(provider) = sonora.session.read(cx).local_client() else {
+                let Some(files) = sonora
+                    .session
+                    .read(cx)
+                    .features_of(Shelf::Local)
+                    .get::<dyn FileDeletion>()
+                else {
                     return;
                 };
                 let library = sonora.library.clone();
@@ -136,7 +142,7 @@ impl Confirm {
                             let mut failed = 0;
                             let mut deleted = Vec::new();
                             for id in ids {
-                                match provider.delete_track_file(&id.to_string()).await {
+                                match files.delete_track_file(&id.to_string()).await {
                                     Ok(()) => deleted.push(id),
                                     Err(error) => {
                                         failed += 1;

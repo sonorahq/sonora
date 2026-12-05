@@ -408,7 +408,7 @@ impl Scrobbling {
             link: None,
             waiting: None,
         };
-        scrobbling.load(cx);
+        scrobbling.load();
         scrobbling.rebuild(cx);
         scrobbling
     }
@@ -559,28 +559,8 @@ impl Scrobbling {
         }
     }
 
-    /// Reads every service's account from the accounts folder, first moving the ones an older
-    /// Sonora left in `settings.json` there. An account that cannot move stays in settings for
-    /// the next launch to try again, and its service reads as unlinked until then.
-    // TODO(0.52.0): drop the move out of settings.json and only read the accounts.
-    fn load(&mut self, cx: &mut Context<Self>) {
-        let legacy = self.settings.read(cx).legacy_scrobbling().clone();
-        let mut moved = Vec::new();
-        for (service, old) in legacy {
-            match scrobble::store(&service, &old.account) {
-                Ok(()) => {
-                    log::info!("scrobble: moved the {service} account out of settings.json");
-                    moved.push((service, old.enabled));
-                }
-                Err(error) => log::warn!(
-                    "scrobble: cannot move the {service} account out of settings.json: {error:#}"
-                ),
-            }
-        }
-        self.settings.update(cx, |settings, cx| {
-            settings.forget_legacy_scrobbling(&moved, cx)
-        });
-
+    /// Reads every service's account from the accounts folder.
+    fn load(&mut self) {
         for row in &mut self.rows {
             row.account = scrobble::load(row.id());
             row.start(&self.wiring);

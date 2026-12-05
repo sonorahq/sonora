@@ -47,6 +47,8 @@ const HEAD_TIMEOUT: Duration = Duration::from_secs(3);
 /// How long a track that started from its head plays before its key is asked for. A track
 /// skipped sooner never asks, which keeps rapid skipping off the access point's rate limit.
 const KEY_DELAY: Duration = Duration::from_secs(1);
+/// Where a free account gets the Premium plan Spotify streams to.
+const PREMIUM: &str = "https://www.spotify.com/premium/";
 
 type Cipher = ctr::Ctr128BE<aes::Aes128>;
 
@@ -586,9 +588,20 @@ impl ResolvedMedia {
                 .audio_keys()
                 .get(self.track, self.file)
                 .await
-                .map_err(sign_in_error)?,
+                .map_err(key_error)?,
         );
         Ok(())
+    }
+}
+
+/// Maps a failed key request like a sign-in failure, and marks a free account so playback
+/// stops at once rather than failing every later track the same way.
+fn key_error(error: anyhow::Error) -> anyhow::Error {
+    let free = error.downcast_ref::<AudioKeyError>() == Some(&AudioKeyError::Premium);
+    let error = sign_in_error(error);
+    match free {
+        true => error.context(music::Unsubscribed { upgrade: PREMIUM }),
+        false => error,
     }
 }
 

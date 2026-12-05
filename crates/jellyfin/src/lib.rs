@@ -14,10 +14,13 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
+use music::features::{
+    CollectionRadio, Downloads, Keeps, PlainDownloads, Playcounts, PlaylistCovers,
+    PlaylistVisibility, Radio, Transcodes,
+};
 use music::{
-    Capabilities, Catalog, MusicApi as _, MusicProvider, PlaybackFactory, PromptSink,
-    ProviderSession, RadioSeed, Shape, SignIn, SignInFailure, SignInProblem, SignInPrompt,
-    credentials,
+    Catalog, Features, MusicApi as _, MusicProvider, PlaybackFactory, PromptSink, ProviderSession,
+    Shape, SignIn, SignInFailure, SignInProblem, SignInPrompt, credentials,
 };
 use reqwest::header::AUTHORIZATION;
 
@@ -30,15 +33,6 @@ pub(crate) const NAME: &str = "Jellyfin";
 /// The slug of the provider and of its first account.
 pub(crate) const SLUG: &str = "jellyfin";
 
-/// Everything a streaming service offers, with the server converting on request and keeping
-/// playlist pictures of its own, downloads as plain files and an instant mix of any collection.
-const CAPABILITIES: Capabilities = Capabilities {
-    collection_radio: &[RadioSeed::Album, RadioSeed::Playlist, RadioSeed::Artist],
-    transcode: true,
-    playlist_covers: true,
-    plain_downloads: true,
-    ..Capabilities::ALL
-};
 /// How often a Quick Connect sign-in asks whether the code was approved, and for how long.
 const QUICK_CONNECT_POLL: Duration = Duration::from_secs(3);
 const QUICK_CONNECT_PATIENCE: Duration = Duration::from_secs(5 * 60);
@@ -278,16 +272,27 @@ fn log_out(credentials: auth::Credentials) {
 }
 
 /// A signed-in session. Its client carries the remote control, whose worker lives as long as the
-/// session's client does.
+/// session's client does. The server converts on request, keeps playlist pictures of its own,
+/// keeps downloads as plain files and makes an instant mix of any collection.
 fn session(client: JellyfinClient, profile: music::UserProfile) -> ProviderSession {
     let client = client.clone().with_remote(remote::start(client));
+    let api = Arc::new(client.clone());
     ProviderSession {
         profile,
-        api: Arc::new(client.clone()),
+        features: Features::default()
+            .with::<dyn Radio>(api.clone())
+            .with::<dyn CollectionRadio>(api.clone())
+            .with::<dyn PlaylistCovers>(api.clone())
+            .with::<dyn PlaylistVisibility>(api.clone())
+            .fact(Playcounts)
+            .fact(Transcodes)
+            .fact(Keeps)
+            .fact(Downloads)
+            .fact(PlainDownloads),
+        api,
         playback: playback::factory(client),
         shape: Shape::Catalog(Catalog::Fixed),
         authenticated: true,
-        capabilities: CAPABILITIES,
     }
 }
 

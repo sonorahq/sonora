@@ -8,6 +8,7 @@ use gpui::{
 use std::rc::Rc;
 
 use i18n::t;
+use music::features::PlaylistArrival;
 use music::{Album, AlbumDetail, Arrival, Playlist, ReleaseType, Track};
 use router::{Destination, navigate};
 use state::{
@@ -85,8 +86,9 @@ impl Tracks for DetailTracks {
         Sonora::global(cx)
             .session
             .read(cx)
-            .capabilities_of(shelf)
-            .playlist_arrival
+            .features_of(shelf)
+            .get::<PlaylistArrival>()
+            .map(|arrival| arrival.0)
     }
 }
 
@@ -659,7 +661,7 @@ impl DetailView {
         }
         let kind = detail.header()?.kind;
         let progress = downloads.read(cx).set(kind, &id);
-        if progress.is_none() && !sonora.session.read(cx).capabilities().downloads {
+        if progress.is_none() && !sonora.session.read(cx).downloads() {
             return None;
         }
         let album = detail.album().cloned();

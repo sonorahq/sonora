@@ -76,7 +76,7 @@ pub async fn pair(
 
     blocking(fresh).await??;
     let flags = ["--pair", "--verbose"].map(OsStr::new);
-    let mut child = launch(&key, &pairing(), &flags).map_err(failed)?;
+    let mut child = launch(&key, &pairing(), &flags).await.map_err(failed)?;
     let mut listening = Some(listening);
     let (found, port) = oneshot::channel();
     let mut found = Some(found);

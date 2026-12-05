@@ -12,6 +12,7 @@ use anyhow::{Context as _, Result, bail};
 use async_trait::async_trait;
 use engine::Loudness;
 use music::cover::{self, CoverLimits};
+use music::features::{CollectionRadio, PlaylistCovers, Radio};
 use music::{
     AccountChoice, Album, AlbumCatalogue, AlbumDetail, Artist, ArtistProfile, ArtistRef, Encoding,
     Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, MediaKind, MusicApi, Offer, Page, Pages,
@@ -1443,38 +1444,6 @@ impl MusicApi for DeezerClient {
         bail!("deezer cannot follow a playlist")
     }
 
-    async fn set_playlist_public(&self, _playlist_id: &str, _public: bool) -> Result<()> {
-        bail!("deezer cannot change a playlist's visibility")
-    }
-
-    async fn set_playlist_cover(&self, playlist_id: &str, image: Option<&[u8]>) -> Result<()> {
-        let jwt = self.jwt().await?;
-        match image {
-            Some(image) => {
-                let jpeg = cover::square_jpeg(image, COVER_LIMITS)?;
-                let picture = self.upload_picture(&jwt, jpeg).await?;
-                self.pipe(
-                    &jwt,
-                    SET_PICTURE,
-                    json!({ "playlistId": playlist_id, "picture": picture }),
-                )
-                .await
-                .context("cannot attach the picture")?;
-            }
-            None => {
-                let answer = self
-                    .pipe(&jwt, RESET_PICTURE, json!({ "playlistId": playlist_id }))
-                    .await
-                    .context("cannot reset the picture")?;
-                let reset = &answer["data"]["resetDefaultPlaylistCover"];
-                if reset["__typename"] != "ResetDefaultPlaylistCoverMutationOutput" {
-                    bail!("deezer would not reset the picture: {reset}");
-                }
-            }
-        }
-        Ok(())
-    }
-
     async fn add_track_to_playlist(&self, playlist_id: &str, track_id: &str) -> Result<()> {
         self.gw(
             "playlist.addSongs",
@@ -1720,40 +1689,6 @@ impl MusicApi for DeezerClient {
         Ok(distinct_covers(&tracks, wanted))
     }
 
-    async fn track_radio(
-        &self,
-        track_id: &str,
-        _from: Option<&str>,
-    ) -> Result<(Vec<Track>, Option<String>)> {
-        let results = self
-            .gw(
-                "song.getSearchTrackMix",
-                json!({ "SNG_ID": track_id, "start": 0, "nb": 25 }),
-            )
-            .await;
-        match results {
-            Ok(results) => Ok((wire::track_list(&results), None)),
-            Err(error) => {
-                log::warn!("deezer: no track radio for {track_id}: {error:#}");
-                Ok((Vec::new(), None))
-            }
-        }
-    }
-
-    /// The artist's radio. Deezer keeps none for an album or a playlist, so theirs is blended.
-    async fn collection_radio(
-        &self,
-        _seed: RadioSeed,
-        id: &str,
-        _from: Option<&str>,
-    ) -> Result<(Vec<Track>, Option<String>)> {
-        let page = self
-            .public(&format!("/artist/{}/radio?limit=50", escape::component(id)))
-            .await
-            .context("cannot load the artist radio")?;
-        Ok((wire::track_list(&page), None))
-    }
-
     async fn search(&self, query: &str) -> Result<Vec<Track>> {
         let page = self
             .public(&format!("/search?q={}&limit=50", escape::component(query)))
@@ -1840,6 +1775,89 @@ impl MusicApi for DeezerClient {
         }
         let (name, sections) = self.shelves(genre_id).await?;
         Ok(GenreDetail { name, sections })
+    }
+}
+
+#[async_trait]
+impl Radio for DeezerClient {
+    async fn track_radio(
+        &self,
+        track_id: &str,
+        _from: Option<&str>,
+    ) -> Result<(Vec<Track>, Option<String>)> {
+        let results = self
+            .gw(
+                "song.getSearchTrackMix",
+                json!({ "SNG_ID": track_id, "start": 0, "nb": 25 }),
+            )
+            .await;
+        match results {
+            Ok(results) => Ok((wire::track_list(&results), None)),
+            Err(error) => {
+                log::warn!("deezer: no track radio for {track_id}: {error:#}");
+                Ok((Vec::new(), None))
+            }
+        }
+    }
+}
+
+#[async_trait]
+impl CollectionRadio for DeezerClient {
+    fn seeds(&self) -> &'static [RadioSeed] {
+        &[RadioSeed::Artist]
+    }
+
+    /// The artist's radio. Deezer keeps none for an album or a playlist, so theirs is blended.
+    async fn collection_radio(
+        &self,
+        _seed: RadioSeed,
+        id: &str,
+        _from: Option<&str>,
+    ) -> Result<(Vec<Track>, Option<String>)> {
+        let page = self
+            .public(&format!("/artist/{}/radio?limit=50", escape::component(id)))
+            .await
+            .context("cannot load the artist radio")?;
+        Ok((wire::track_list(&page), None))
+    }
+}
+
+#[async_trait]
+impl PlaylistCovers for DeezerClient {
+    async fn edit_playlist_appearance(
+        &self,
+        playlist_id: &str,
+        name: Option<&str>,
+        image: Option<&[u8]>,
+    ) -> Result<Option<String>> {
+        let jwt = self.jwt().await?;
+        match image {
+            Some(image) => {
+                let jpeg = cover::square_jpeg(image, COVER_LIMITS)?;
+                let picture = self.upload_picture(&jwt, jpeg).await?;
+                self.pipe(
+                    &jwt,
+                    SET_PICTURE,
+                    json!({ "playlistId": playlist_id, "picture": picture }),
+                )
+                .await
+                .context("cannot attach the picture")?;
+            }
+            None => {
+                let answer = self
+                    .pipe(&jwt, RESET_PICTURE, json!({ "playlistId": playlist_id }))
+                    .await
+                    .context("cannot reset the picture")?;
+                let reset = &answer["data"]["resetDefaultPlaylistCover"];
+                if reset["__typename"] != "ResetDefaultPlaylistCoverMutationOutput" {
+                    bail!("deezer would not reset the picture: {reset}");
+                }
+            }
+        }
+        if let Some(name) = name {
+            self.rename_playlist(playlist_id, name).await?;
+        }
+        Ok(music::features::current_cover(self, playlist_id).await)
     }
 }
 

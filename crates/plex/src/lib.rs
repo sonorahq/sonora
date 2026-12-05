@@ -12,10 +12,11 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
+use music::features::{CollectionRadio, Downloads, Keeps, PlainDownloads, Playcounts, Radio};
 use music::{
-    AccountChoice, AccountChoices, AccountKind, Capabilities, Catalog, InputSource, MusicApi as _,
-    MusicProvider, PlaybackFactory, PromptSink, ProviderSession, RadioSeed, Shape, SignIn,
-    SignInFailure, SignInProblem, SignInPrompt, credentials,
+    AccountChoice, AccountChoices, AccountKind, Catalog, Features, InputSource, MusicApi as _,
+    MusicProvider, PlaybackFactory, PromptSink, ProviderSession, Shape, SignIn, SignInFailure,
+    SignInProblem, SignInPrompt, credentials,
 };
 
 use crate::auth::{Credentials, Section, Server, User};
@@ -302,19 +303,23 @@ impl MusicProvider for PlexProvider {
     }
 }
 
+/// A signed-in session. Plex playlists cannot be made public or given a picture, so neither is
+/// offered, and only an artist seeds a station of its own.
 fn session(client: PlexClient, profile: music::UserProfile) -> ProviderSession {
+    let api = Arc::new(client.clone());
     ProviderSession {
         profile,
-        api: Arc::new(client.clone()),
+        features: Features::default()
+            .with::<dyn Radio>(api.clone())
+            .with::<dyn CollectionRadio>(api.clone())
+            .fact(Playcounts)
+            .fact(Keeps)
+            .fact(Downloads)
+            .fact(PlainDownloads),
+        api,
         playback: playback::factory(client),
         shape: Shape::Catalog(Catalog::Fixed),
         authenticated: true,
-        capabilities: Capabilities {
-            collection_radio: &[RadioSeed::Artist],
-            playlist_visibility: false,
-            plain_downloads: true,
-            ..Capabilities::ALL
-        },
     }
 }
 
