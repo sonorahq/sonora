@@ -158,7 +158,7 @@ fn entry(on: bool) -> Result<()> {
     }
     let program = std::env::var_os("APPIMAGE")
         .map(std::path::PathBuf::from)
-        .map_or_else(std::env::current_exe, Ok)
+        .map_or_else(|| std::env::current_exe().map(launcher), Ok)
         .context("cannot find the running program")?;
     let file = format!(
         "[Desktop Entry]\nType=Application\nName=Sonora\nIcon=sonora\nExec={}\n\
@@ -287,4 +287,20 @@ fn exec_quoted(program: &std::path::Path) -> String {
     }
     quoted.push('"');
     quoted
+}
+
+/// The launcher beside a binary that nixpkgs' `wrapProgram` renamed to `.name-wrapped`, since only
+/// the launcher sets the audio and GStreamer environment Sonora needs. Any other path comes back
+/// as it is.
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+fn launcher(program: std::path::PathBuf) -> std::path::PathBuf {
+    let wrapper = program
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_prefix('.')?.strip_suffix("-wrapped"))
+        .map(|name| program.with_file_name(name));
+    match wrapper {
+        Some(wrapper) if wrapper.is_file() => wrapper,
+        _ => program,
+    }
 }
