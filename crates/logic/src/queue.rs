@@ -1118,6 +1118,10 @@ impl<O: Clone + PartialEq> Order<O> {
         let mut beyond = last.is_none();
         let mut tail = Vec::new();
         let mut kept = Vec::new();
+        let known: HashSet<&str> = self.source.iter().map(|entry| entry.uid.as_str()).collect();
+        // the collection's songs the session names keep their occurrence ids, so the source
+        // still knows them for unshuffle and smart shuffle
+        let mut reused: HashMap<TrackId, VecDeque<String>> = HashMap::new();
         for entry in self.upcoming.drain(..) {
             if entry.kind == QueueKind::Suggested || entry.is_local() {
                 kept.push(entry);
@@ -1126,15 +1130,26 @@ impl<O: Clone + PartialEq> Order<O> {
             let named = last.is_some() && entry.id() == last.as_ref();
             if beyond && entry.kind == QueueKind::Context {
                 tail.push(entry);
+            } else if known.contains(entry.uid.as_str())
+                && let Some(id) = entry.id()
+            {
+                reused.entry(id.clone()).or_default().push_back(entry.uid);
             }
             beyond |= named;
         }
         let shared = tracks.into_iter().map(|(track, queued)| {
+            let uid = match queued {
+                true => None,
+                false => track
+                    .id
+                    .as_ref()
+                    .and_then(|id| reused.get_mut(id)?.pop_front()),
+            };
             let kind = match queued {
                 true => QueueKind::Queued,
                 false => QueueKind::Context,
             };
-            Entry::new(track, origin.clone(), kind)
+            Entry::with_uid(uid.unwrap_or_else(queue_uid), track, origin.clone(), kind)
         });
         self.upcoming = shared.chain(tail).chain(kept).collect();
         self.suggested += 1;
@@ -1208,7 +1223,7 @@ impl<O: Clone + PartialEq> Order<O> {
         let mut mixed = false;
         let known: HashSet<&str> = self.source.iter().map(|entry| entry.uid.as_str()).collect();
         while at < end && tracks.peek().is_some() {
-            let song = known.contains(self.upcoming[at].uid.as_str());
+            let song = spaces(&known, &self.upcoming[at]);
             at += 1;
             if !song {
                 continue;
@@ -1235,12 +1250,12 @@ impl<O: Clone + PartialEq> Order<O> {
 
     /// How many of the collection's songs are ahead after the last recommendation smart shuffle
     /// mixed in, which is how far its recommendations still have to reach. Songs added by hand
-    /// are not the collection's, so they never count.
+    /// are not the collection's and unavailable ones are skipped, so neither counts.
     pub fn unmixed(&self) -> usize {
         let known: HashSet<&str> = self.source.iter().map(|entry| entry.uid.as_str()).collect();
         self.upcoming
             .range(self.mixed_end()..self.context_end())
-            .filter(|entry| known.contains(entry.uid.as_str()))
+            .filter(|entry| spaces(&known, entry))
             .count()
     }
 
@@ -1501,6 +1516,12 @@ fn connect_entry<O>(entry: &Entry<O>) -> Option<QueuedTrack> {
             .as_ref()
             .map(|person| person.id.clone()),
     })
+}
+
+/// Whether `entry` counts toward smart shuffle's spacing: a playable song of the collection,
+/// whose occurrence ids are `known`. One that cannot play is skipped, so it spaces nothing.
+fn spaces<O>(known: &HashSet<&str>, entry: &Entry<O>) -> bool {
+    entry.track.playable && known.contains(entry.uid.as_str())
 }
 
 #[cfg(test)]
