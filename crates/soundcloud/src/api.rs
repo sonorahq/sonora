@@ -16,9 +16,9 @@ use futures::{StreamExt as _, TryStreamExt as _};
 use music::cover::{self, CoverLimits};
 use music::{
     Album, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Comment, Contributor, CoverSize,
-    Engagement, Feed, Found, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, MediaKind,
-    MusicApi, Page, Pages, Playlist, PlaylistDetail, RadioSeed, SavedArtist, SearchPart, Track,
-    TrackId, UserProfile, order,
+    Engagement, Feed, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, MediaKind, MusicApi,
+    Page, Pages, Playlist, PlaylistDetail, RadioSeed, SavedArtist, Track, TrackId, UserProfile,
+    order,
 };
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -35,9 +35,6 @@ const FAN: usize = 4;
 
 /// How many rows a search asks for of each kind.
 const SEARCH: &str = "50";
-
-/// How many rows of each kind a search asks for while the query is still being typed.
-const SUGGESTED: &str = "10";
 
 /// How many related tracks one stretch of a radio asks for.
 const RADIO: &str = "50";
@@ -836,32 +833,44 @@ impl MusicApi for SoundCloudClient {
     }
 
     async fn search(&self, query: &str) -> Result<Vec<Track>> {
-        self.find_tracks(query, SEARCH).await
+        let found = self
+            .get("search/tracks", &[("q", query), ("limit", SEARCH)])
+            .await
+            .context("cannot search the tracks")?;
+        Ok(tracks(&found))
     }
 
     async fn search_albums(&self, query: &str) -> Result<Vec<Album>> {
-        self.find_albums(query, SEARCH).await
+        let found = self
+            .get("search/albums", &[("q", query), ("limit", SEARCH)])
+            .await
+            .context("cannot search the albums")?;
+        Ok(albums(&found))
     }
 
     async fn search_playlists(&self, query: &str) -> Result<Vec<Playlist>> {
-        self.find_playlists(query, SEARCH).await
+        let found = self
+            .get(
+                "search/playlists_without_albums",
+                &[("q", query), ("limit", SEARCH)],
+            )
+            .await
+            .context("cannot search the playlists")?;
+        Ok(wire::rows(&found)
+            .iter()
+            .filter_map(|set| wire::playlist(set, self.user()))
+            .collect())
     }
 
     async fn search_artists(&self, query: &str) -> Result<Vec<SavedArtist>> {
-        self.find_artists(query, SEARCH).await
-    }
-
-    /// A set comes with its songs, so fifty albums and fifty playlists weigh a couple of
-    /// megabytes and answer last, while the panel shows a handful of hits.
-    async fn suggest(&self, query: &str, preview: tokio::sync::mpsc::Sender<SearchPart>) -> Found {
-        Found::streamed(
-            self.find_tracks(query, SUGGESTED),
-            self.find_albums(query, SUGGESTED),
-            self.find_playlists(query, SUGGESTED),
-            self.find_artists(query, SUGGESTED),
-            &preview,
-        )
-        .await
+        let found = self
+            .get("search/users", &[("q", query), ("limit", SEARCH)])
+            .await
+            .context("cannot search the artists")?;
+        Ok(wire::rows(&found)
+            .iter()
+            .filter_map(wire::saved_artist)
+            .collect())
     }
 
     async fn home(&self) -> Result<HomeFeed> {
@@ -948,51 +957,6 @@ impl MusicApi for SoundCloudClient {
 }
 
 impl SoundCloudClient {
-    /// The first `limit` tracks a search for `query` finds.
-    async fn find_tracks(&self, query: &str, limit: &str) -> Result<Vec<Track>> {
-        let found = self
-            .get("search/tracks", &[("q", query), ("limit", limit)])
-            .await
-            .context("cannot search the tracks")?;
-        Ok(tracks(&found))
-    }
-
-    /// The first `limit` albums a search for `query` finds.
-    async fn find_albums(&self, query: &str, limit: &str) -> Result<Vec<Album>> {
-        let found = self
-            .get("search/albums", &[("q", query), ("limit", limit)])
-            .await
-            .context("cannot search the albums")?;
-        Ok(albums(&found))
-    }
-
-    /// The first `limit` playlists a search for `query` finds, albums left out.
-    async fn find_playlists(&self, query: &str, limit: &str) -> Result<Vec<Playlist>> {
-        let found = self
-            .get(
-                "search/playlists_without_albums",
-                &[("q", query), ("limit", limit)],
-            )
-            .await
-            .context("cannot search the playlists")?;
-        Ok(wire::rows(&found)
-            .iter()
-            .filter_map(|set| wire::playlist(set, self.user()))
-            .collect())
-    }
-
-    /// The first `limit` artists a search for `query` finds.
-    async fn find_artists(&self, query: &str, limit: &str) -> Result<Vec<SavedArtist>> {
-        let found = self
-            .get("search/users", &[("q", query), ("limit", limit)])
-            .await
-            .context("cannot search the artists")?;
-        Ok(wire::rows(&found)
-            .iter()
-            .filter_map(wire::saved_artist)
-            .collect())
-    }
-
     /// The tracks the artist `id` uploaded on their own, newest first, as singles a page at a
     /// time. A song one of their sets holds is released there already and stays out, uploaded
     /// again apart from it too, and a page with nothing left in it reads on, so every page that

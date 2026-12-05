@@ -583,14 +583,6 @@ pub trait MusicApi: Send + Sync {
         .await
     }
 
-    /// The few best hits of each kind, for a panel that suggests them while a query is typed,
-    /// handed over as they land like [`search_with_preview`](Self::search_with_preview). The
-    /// default searches as fully as the search page does. A provider whose answers weigh a lot
-    /// asks for fewer.
-    async fn suggest(&self, query: &str, preview: tokio::sync::mpsc::Sender<SearchPart>) -> Found {
-        self.search_with_preview(query, preview).await
-    }
-
     async fn home(&self) -> Result<HomeFeed> {
         Ok(HomeFeed::default())
     }
