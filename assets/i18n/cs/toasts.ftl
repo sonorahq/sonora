@@ -84,6 +84,8 @@ toast-soloist-refused = Soloist se už nemůže přihlásit
 toast-soloist-ready = Spotify teď hraje přes Soloist
 toast-soloist-remove-failed = Soloist se nepodařilo odebrat
 toast-sign-in-to-play = { $name } lze streamovat jen po přihlášení
+toast-plan-refused = Služba { $name } přehrává hudbu jen s placeným předplatným
+toast-plan-upgrade = Zobrazit tarify
 toast-restore-failed = Službu { $name } se nepodařilo znovu přihlásit, a tak Sonora pokračovala bez ní
 toast-session-invalidated = Tvoje relace { $name } byla zneplatněna
 toast-sign-in = Přihlásit se
@@ -172,6 +174,8 @@ toast-sessions-server-saved = Server Relací uložen
 toast-sessions-server-empty = Nejdřív zadej adresu svého serveru
 toast-sessions-server-malformed = Tohle nevypadá jako adresa serveru
 toast-sessions-server-silent = Na této adrese neodpovídá žádný server Sonora Sessions, takže nebyl uložen
+toast-cover-server-saved = Server obalů uložen
+toast-cover-server-empty = Nejdřív zadej adresu svého serveru obalů
 
 # trouble
 trouble-offline = Žádné připojení
