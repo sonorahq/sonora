@@ -2038,7 +2038,7 @@ impl Aside {
             (None, LyricsState::Idle) => vec![empty("lyrics-idle", cx)],
             (None, LyricsState::Loading) => vec![empty("lyrics-loading", cx)],
             (None, LyricsState::Instrumental) => {
-                vec![wordless("lyrics-instrumental", "icons/guitar.svg")]
+                vec![wordless("lyrics-instrumental", "icons/audio-lines.svg")]
             }
             (None, LyricsState::Missing) => {
                 vec![wordless("lyrics-missing", "icons/mic-off.svg")]

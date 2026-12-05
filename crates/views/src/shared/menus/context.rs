@@ -439,14 +439,14 @@ impl ItemMenu {
             (true, _, _) | (false, true, _) => None,
             (false, false, 0) => Some(
                 MenuItem::new("go-to-artist", t!("menu-go-to-artist"))
-                    .icon("icons/user.svg")
+                    .icon("icons/guitar.svg")
                     .disabled(),
             ),
             (false, false, 1) => {
                 let id = artists[0].1.clone();
                 Some(
                     MenuItem::new("go-to-artist", t!("menu-go-to-artist"))
-                        .icon("icons/user.svg")
+                        .icon("icons/guitar.svg")
                         .on_click(move |_, _, cx| {
                             navigate(Destination::Artist(id.clone().into()), cx)
                         }),
@@ -463,7 +463,7 @@ impl ItemMenu {
                     }));
                 Some(
                     MenuItem::new("go-to-artist", t!("menu-go-to-artist"))
-                        .icon("icons/user.svg")
+                        .icon("icons/guitar.svg")
                         .submenu(artist_menu, self.artist_submenu.clone()),
                 )
             }
