@@ -28,6 +28,7 @@ use ui::{
 
 use crate::shared::cards;
 use crate::shared::cells;
+use crate::shared::picks::glass_card;
 use crate::shared::pins::Pinned as _;
 use crate::shared::shelves;
 use crate::shared::station_menu::{station_menu, tune_all};
@@ -1015,12 +1016,10 @@ impl SearchView {
             .flat()
             .gap_4()
             .p_3()
-            .bg(match self.on_best {
-                true => theme.table_active,
-                false => theme.secondary,
-            })
             .when(self.on_best, |card| {
-                card.aria_selected(true).aria_active_descendant()
+                card.bg(theme.table_active)
+                    .aria_selected(true)
+                    .aria_active_descendant()
             })
             .when_some(self.transport(hit, &me, cx), |card, (playing, play)| {
                 card.play(playing, play)
@@ -1032,6 +1031,15 @@ impl SearchView {
             })
             .aria_description(noun(kind))
             .into_any_element();
+
+        let card = match !self.on_best {
+            true => glass_card(
+                div().rounded(theme.radius).overflow_hidden().child(card),
+                cx,
+            )
+            .into_any_element(),
+            false => card,
+        };
 
         Some(
             div()

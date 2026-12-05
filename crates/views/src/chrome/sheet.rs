@@ -3,6 +3,7 @@ use gpui::{
     App, BorderStyle, Bounds, Corners, Edges, Hsla, PathBuilder, Pixels, Point, Window, canvas,
     point, quad,
 };
+use state::Sonora;
 use ui::ActiveTheme as _;
 
 use super::Chrome;
@@ -24,7 +25,10 @@ pub(crate) fn sheet_frame(
 ) -> impl IntoElement {
     let theme = cx.theme();
     let edge = theme.sidebar_border;
-    let backing = theme.sidebar;
+    let backing = match !theme.transparent && Sonora::global(cx).settings.read(cx).home_backdrop() {
+        true => theme.sidebar.opacity(0.38),
+        false => theme.sidebar,
+    };
     canvas(
         |_, _, _| {},
         move |bounds, _, window, _| paint(bounds, corners, edges, edge, backing, window),

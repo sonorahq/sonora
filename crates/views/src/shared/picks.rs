@@ -2,10 +2,12 @@ use std::rc::Rc;
 
 use gpui::accesskit::Role;
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Entity, MouseDownEvent, Pixels, SharedString, Window, div};
+use gpui::{
+    App, ClickEvent, Entity, FontWeight, MouseDownEvent, Pixels, SharedString, Window, div,
+};
 use music::{GenreItem, Track};
 use state::Playback;
-use ui::{ActiveTheme as _, Button, Card, heading, snapped, vacant};
+use ui::{ActiveTheme as _, Button, Card, Text, heading, snapped, vacant};
 
 use crate::shared::cards;
 use crate::shared::shelves::heading_line;
@@ -14,6 +16,8 @@ use crate::shared::track_card::{ContextHandler, StartHandler, TrackCard};
 const ROWS: usize = 5;
 const MAX_COLUMNS: usize = 3;
 const MIN_COLUMN_WIDTH: Pixels = gpui::px(280.);
+/// Subtle translucent fill opacity for `glass_card`.
+const FADED_CARD_FILL: f32 = 0.08;
 
 type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
@@ -70,6 +74,7 @@ pub(crate) struct Picks {
     width: Pixels,
     page: usize,
     detailed: bool,
+    faded: bool,
     loading: bool,
     on_previous: Option<ClickHandler>,
     on_next: Option<ClickHandler>,
@@ -94,6 +99,7 @@ impl Picks {
             width,
             page,
             detailed: false,
+            faded: false,
             loading: false,
             on_previous: None,
             on_next: None,
@@ -120,6 +126,7 @@ impl Picks {
             width,
             page,
             detailed: false,
+            faded: false,
             loading: false,
             on_previous: None,
             on_next: None,
@@ -140,6 +147,12 @@ impl Picks {
 
     pub(crate) fn detailed(mut self) -> Self {
         self.detailed = true;
+        self
+    }
+
+    /// Styles the deck as borderless frosted tiles over a faded backdrop, without outer or column rules.
+    pub(crate) fn faded(mut self) -> Self {
+        self.faded = true;
         self
     }
 
@@ -204,10 +217,14 @@ impl RenderOnce for Picks {
                     .items_end()
                     .justify_between()
                     .gap_4()
-                    .pb_3()
+                    .when_else(self.faded, |this| this.pb_4(), |this| this.pb_3())
                     .child({
                         let title = i18n::lookup(self.title, None);
                         heading(title.clone(), cx)
+                            .when(self.faded, |this| {
+                                this.text_size(theme.text(Text::Display))
+                                    .font_weight(FontWeight::BOLD)
+                            })
                             .id(SharedString::from(format!("{id}-heading")))
                             .role(Role::Heading)
                             .aria_level(2)
@@ -259,32 +276,39 @@ impl RenderOnce for Picks {
                 )
             })
             .when(!barren, |this| {
+                let faded = self.faded;
                 this.child(
                     div()
                         .flex()
-                        .gap_2()
-                        .p_2()
-                        .rounded(theme.radius)
-                        .border_1()
-                        .border_color(theme.border)
+                        .when_else(
+                            faded,
+                            |this| this.gap_3(),
+                            |this| {
+                                this.gap_2()
+                                    .p_2()
+                                    .rounded(theme.radius)
+                                    .border_1()
+                                    .border_color(theme.border)
+                            },
+                        )
                         .when_else(
                             empty,
                             |this| {
                                 this.children((0..shape.columns).map(|column| {
-                                    column_shell(column, theme.border).children(
+                                    column_shell(column, theme.border, faded).children(
                                         (0..ROWS).map(|slot| skeleton(id, column * ROWS + slot)),
                                     )
                                 }))
                             },
                             |this| {
                                 this.children((0..shape.columns).map(|column| {
-                                    column_shell(column, theme.border).children((0..ROWS).map(
-                                        |slot| {
+                                    column_shell(column, theme.border, faded).children(
+                                        (0..ROWS).map(|slot| {
                                             let place = start + column * ROWS + slot;
 
                                             match &rows {
                                                 Rows::Tracks(tracks) if place < tracks.len() => {
-                                                    TrackCard::new(
+                                                    let card = TrackCard::new(
                                                         id,
                                                         place,
                                                         tracks.clone(),
@@ -294,13 +318,14 @@ impl RenderOnce for Picks {
                                                     .context(on_context_menu.clone())
                                                     .start(on_start.clone())
                                                     .render(cx)
-                                                    .into_any_element()
+                                                    .into_any_element();
+                                                    faded_tile(card, faded, &theme, cx)
                                                 }
 
                                                 Rows::Mixed(items) if place < items.len() => {
                                                     let context = on_context_menu.clone();
 
-                                                    cards::listed(
+                                                    let card = cards::listed(
                                                         (id, place),
                                                         &items[place],
                                                         &self.playback,
@@ -313,13 +338,19 @@ impl RenderOnce for Picks {
                                                             handler(place, event, window, cx)
                                                         })
                                                     })
-                                                    .into_any_element()
+                                                    .into_any_element();
+                                                    faded_tile(card, faded, &theme, cx)
+                                                }
+
+                                                _ if self.loading => {
+                                                    skeleton(id, column * ROWS + slot)
+                                                        .into_any_element()
                                                 }
 
                                                 _ => div().flex_none().h(row).into_any_element(),
                                             }
-                                        },
-                                    ))
+                                        }),
+                                    )
                                 }))
                             },
                         ),
@@ -328,15 +359,39 @@ impl RenderOnce for Picks {
     }
 }
 
-/// One column of rows, parted from the column before it by a rule.
-fn column_shell(column: usize, border: gpui::Hsla) -> gpui::Div {
+/// Applies the subtle translucent card styling used by Quick picks and Search cards.
+pub(crate) fn glass_card<E: Styled>(element: E, cx: &App) -> E {
+    let theme = cx.theme();
+    element
+        .border_1()
+        .border_color(theme.table_row_border)
+        .bg(theme.popover.opacity(FADED_CARD_FILL))
+}
+
+/// Wraps a populated deck row in the same frosted glass material as the player bar when `faded`
+/// is on, with no heavy hover effect.
+fn faded_tile(
+    card: gpui::AnyElement,
+    faded: bool,
+    theme: &ui::Theme,
+    cx: &App,
+) -> gpui::AnyElement {
+    if !faded {
+        return card;
+    }
+    let tile = div().rounded(theme.radius).overflow_hidden().child(card);
+    glass_card(tile, cx).into_any_element()
+}
+
+/// One column of rows, parted from the column before it by a rule unless `faded` is on.
+fn column_shell(column: usize, border: gpui::Hsla, faded: bool) -> gpui::Div {
     div()
         .flex()
         .flex_1()
         .min_w_0()
         .flex_col()
-        .gap_1()
-        .when(column > 0, |this| {
+        .when_else(faded, |this| this.gap_2(), |this| this.gap_1())
+        .when(!faded && column > 0, |this| {
             this.border_l_1().border_color(border).pl_2()
         })
 }
