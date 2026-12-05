@@ -489,6 +489,7 @@ impl MusicApi for SoundCloudClient {
                 .filter_map(wire::played)
                 .collect(),
             next: next_href(&history),
+            dated: true,
         })
     }
 

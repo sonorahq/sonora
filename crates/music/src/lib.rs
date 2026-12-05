@@ -416,7 +416,7 @@ pub trait MusicApi: Send + Sync {
         match from {
             None => Ok(Plays {
                 tracks: self.recently_played().await?,
-                next: None,
+                ..Plays::default()
             }),
             Some(_) => Ok(Plays::default()),
         }

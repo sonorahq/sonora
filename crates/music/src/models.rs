@@ -768,6 +768,9 @@ pub struct Found {
 pub struct Plays {
     pub tracks: Vec<Track>,
     pub next: Option<String>,
+    /// Whether each track's `added_at` is when it was played, so the history can keep the plays
+    /// a provider forgets after a while.
+    pub dated: bool,
 }
 
 /// The places the rows of a mixed search held in the provider's one ranking, counted from the
