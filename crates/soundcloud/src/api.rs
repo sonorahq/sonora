@@ -16,9 +16,9 @@ use futures::{StreamExt as _, TryStreamExt as _};
 use music::cover::{self, CoverLimits};
 use music::{
     Album, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Comment, Contributor, CoverSize,
-    Engagement, Fans, Feed, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, MediaKind,
-    MusicApi, Page, Pages, Playlist, PlaylistDetail, RadioSeed, SavedArtist, Track, TrackId,
-    UserProfile, order,
+    Engagement, Fans, Feed, Found, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed,
+    MediaKind, MusicApi, Page, Pages, Playlist, PlaylistDetail, RadioSeed, SavedArtist, SearchPart,
+    Track, TrackId, UserProfile, order,
 };
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -35,6 +35,10 @@ const FAN: usize = 4;
 
 /// How many rows a search asks for of each kind.
 const SEARCH: &str = "50";
+
+/// How many rows the search across every kind asks for while a query is typed. SoundCloud mixes
+/// them: mostly songs, with the few artists, albums and playlists that fit best.
+const SUGGESTED: &str = "20";
 
 /// How many related tracks one stretch of a radio asks for.
 const RADIO: &str = "50";
@@ -883,6 +887,33 @@ impl MusicApi for SoundCloudClient {
             .iter()
             .filter_map(wire::saved_artist)
             .collect())
+    }
+
+    /// One request across every kind, the one SoundCloud's own search box asks, which answers in
+    /// a fraction of the four the search page sends, since it lists the sets without their songs.
+    async fn suggest(&self, query: &str, _preview: tokio::sync::mpsc::Sender<SearchPart>) -> Found {
+        let found = match self
+            .get("search", &[("q", query), ("limit", SUGGESTED)])
+            .await
+            .context("cannot search")
+        {
+            Ok(found) => found,
+            Err(error) => return Found::failed(error),
+        };
+        let rows = wire::rows(&found);
+        let of = |kind: &'static str| rows.iter().filter(move |row| row["kind"] == kind);
+        Found {
+            tracks: Ok(of("track").filter_map(wire::track).collect()),
+            albums: Ok(of("playlist")
+                .filter(|set| wire::is_album(set))
+                .filter_map(wire::album)
+                .collect()),
+            playlists: Ok(of("playlist")
+                .filter(|set| !wire::is_album(set))
+                .filter_map(|set| wire::playlist(set, self.user()))
+                .collect()),
+            artists: Ok(of("user").filter_map(wire::saved_artist).collect()),
+        }
     }
 
     async fn home(&self) -> Result<HomeFeed> {

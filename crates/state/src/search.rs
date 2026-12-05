@@ -113,6 +113,12 @@ impl Hit {
         }
     }
 
+    /// Whether the hit has a page to open or something to play. Only an artist the provider gave
+    /// no id has neither, as when it is a name credited on a song with no account behind it.
+    pub fn opens(&self) -> bool {
+        !matches!(self, Hit::Artist(artist) if artist.id.is_none())
+    }
+
     /// Tells one hit from another across answers and in the history, by kind and id, or by
     /// name when there is no id.
     pub fn key(&self) -> String {
@@ -314,9 +320,9 @@ pub struct Search {
     portraits: Portraits,
     hits: Vec<Hit>,
     preview_hits: Option<Vec<Hit>>,
-    /// Whether this search suggests hits while a query is typed, which ranks each kind in as it
-    /// lands. The search page's own search keeps its hits until the whole answer is in and shows
-    /// the early kinds in its columns alone.
+    /// Whether this search suggests hits while a query is typed: it asks the provider's quick
+    /// search and ranks each kind in as it lands. The search page's own search asks for the whole
+    /// answer, keeps its hits until all of it is in and shows the early kinds in its columns alone.
     suggesting: bool,
     loading: bool,
     error: Option<String>,
@@ -379,8 +385,8 @@ impl Search {
         }
     }
 
-    /// Makes this the full search page's search, which delivers early provider results to the
-    /// page's columns alone.
+    /// Makes this the full search page's search, which asks for the whole answer and delivers
+    /// early provider results to the page's columns alone.
     pub fn with_column_previews(mut self) -> Self {
         self.suggesting = false;
         self
@@ -505,6 +511,7 @@ impl Search {
         cx.notify();
 
         let io = self.io.clone();
+        let suggesting = self.suggesting;
         self.task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(DEBOUNCE).await;
 
@@ -554,8 +561,12 @@ impl Search {
             }
 
             let (preview, mut updates) = tokio::sync::mpsc::channel(4);
-            let request =
-                io.spawn(async move { client.search_with_preview(&asked, preview).await });
+            let request = io.spawn(async move {
+                match suggesting {
+                    true => client.suggest(&asked, preview).await,
+                    false => client.search_with_preview(&asked, preview).await,
+                }
+            });
             let _abort =
                 DropGuard::new(request.abort_handle(), |handle: AbortHandle| handle.abort());
             let mut pending = None;
@@ -1153,10 +1164,10 @@ struct Tallies<'a> {
     /// The earliest tally holding each id.
     by_id: HashMap<&'a str, usize>,
     /// The tally of each name that has no id yet. There is at most one, since a credit without
-    /// an id joins it.
-    nameless: HashMap<&'a str, usize>,
-    /// The earliest tally of each name holding a streaming id.
-    streaming: HashMap<&'a str, usize>,
+    /// an id joins it. Names are matched in lower case, as credits write one name either way.
+    nameless: HashMap<String, usize>,
+    /// The earliest tally of each name holding a streaming id, in lower case.
+    streaming: HashMap<String, usize>,
 }
 
 impl<'a> Tallies<'a> {
@@ -1164,12 +1175,13 @@ impl<'a> Tallies<'a> {
     /// without an id joins one of the same name, except that a local artist keeps apart from a
     /// streaming one of the same name.
     fn find(&self, name: &str, id: Option<&str>) -> Option<usize> {
+        let name = named_key(name);
         let [first, second] = match id {
             Some(id) => [
                 self.by_id.get(id),
-                self.nameless.get(name).filter(|_| !music::is_local_id(id)),
+                self.nameless.get(&name).filter(|_| !music::is_local_id(id)),
             ],
-            None => [self.streaming.get(name), self.nameless.get(name)],
+            None => [self.streaming.get(&name), self.nameless.get(&name)],
         };
         first.into_iter().chain(second).copied().min()
     }
@@ -1189,7 +1201,7 @@ impl<'a> Tallies<'a> {
             match id {
                 Some(id) => self.identified(name, id, at),
                 None => {
-                    self.nameless.insert(name, at);
+                    self.nameless.insert(named_key(name), at);
                 }
             }
             self.rows.push(Scored {
@@ -1215,7 +1227,7 @@ impl<'a> Tallies<'a> {
         {
             row.hit.id = Some(id);
             let name = row.hit.name;
-            self.nameless.remove(name);
+            self.nameless.remove(&named_key(name));
             self.identified(name, id, at);
         }
     }
@@ -1225,10 +1237,15 @@ impl<'a> Tallies<'a> {
         let earliest = self.by_id.entry(id).or_insert(at);
         *earliest = (*earliest).min(at);
         if !music::is_local_id(id) {
-            let earliest = self.streaming.entry(name).or_insert(at);
+            let earliest = self.streaming.entry(named_key(name)).or_insert(at);
             *earliest = (*earliest).min(at);
         }
     }
+}
+
+/// How `Tallies` matches an artist's name: trimmed and in lower case.
+fn named_key(name: &str) -> String {
+    name.trim().to_lowercase()
 }
 
 /// The artists that fit `query`. The ones the provider's artist search found rank by their whole
