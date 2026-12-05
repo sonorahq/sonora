@@ -20,6 +20,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - Lyrics from LRCLIB no longer run seconds behind the song on tracks where its word timing is off.
+- Deezer songs by several artists credit all of them again, not only the first.
 
 ## [0.52.0] - 2026-12-05
 
