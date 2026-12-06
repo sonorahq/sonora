@@ -116,7 +116,9 @@ sonora → views → state → logic → lyrics → music → sound
 - **Generated files are regenerated, never edited.** App icons come from
   `scripts/generate-icons.py`, `docs/THIRD-PARTY.md` from `scripts/generate-notices.py`, the README
   translation table from `scripts/i18n-coverage.py`.
-- **Do not add tests unless asked.** Offering is fine. Existing tests are `#[cfg(test)] mod tests`
+- **Add only useful tests.** A test earns its place when it pins down a rule, a parser, a tricky
+  edge case or a bug that could come back. Leave out tests that restate the code or only raise
+  coverage. Existing tests are `#[cfg(test)] mod tests`
   at the bottom of the file they cover. Accessibility regression tests in
   `crates/ui/tests/a11y_tree.rs` are the exception: extend them with every new primitive.
 
