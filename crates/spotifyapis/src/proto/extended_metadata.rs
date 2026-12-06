@@ -383,9 +383,23 @@ pub struct Reputation {
     // pub chart_position: Option<ChartPosition>,
     // #[prost(message, optional, tag = "8")]
     // pub rating: Option<Rating>,
-    // #[prost(message, optional, tag = "9")]
-    // pub verification: Option<Verification>,
+    #[prost(message, optional, tag = "9")]
+    pub verification: Option<Verification>,
 }
+
+/// What Spotify says it verified about an artist.
+#[derive(prost::Message)]
+pub struct Verification {
+    /// Present when Spotify believes the artist's identity is made by AI, the badge its apps
+    /// show as an AI persona.
+    #[prost(message, optional, tag = "3")]
+    pub ai_persona: Option<AiPersona>,
+}
+
+/// Spotify's judgement that an artist is an AI persona. It says whether it confirmed that or
+/// only finds it likely, and Sonora treats both alike, so the message reads as present or not.
+#[derive(prost::Message)]
+pub struct AiPersona {}
 
 /// Catalogue artwork in the aspect ratios supplied by the visual identity extension.
 #[derive(prost::Message)]
