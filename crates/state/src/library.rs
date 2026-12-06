@@ -1059,7 +1059,7 @@ impl Library {
             Some(raised) => (Some(raised.toast), raised.gone),
             None => (None, Vec::new()),
         };
-        let replaced: HashSet<String> = gone
+        let replaced: HashSet<Subject> = gone
             .iter()
             .filter_map(|removed| removed.gone.id())
             .collect();
@@ -2359,8 +2359,9 @@ impl Library {
             let Some(id) = track.id.clone() else {
                 continue;
             };
+            // favoriting a track whose removal its toast still holds back takes the removal back
             let key = Subject::Track(id.clone());
-            if self.release(Family::SavedTracks, &key, false) {
+            if saved && self.release(Family::SavedTracks, &key, false) {
                 taken_back.insert(key);
                 continue;
             }
