@@ -5,7 +5,8 @@ use i18n::t;
 use state::{Outcome, Sonora, Toasts};
 use ui::{ActiveTheme as _, Button, Field, Form, Picker, Switch};
 
-use super::rows::{chip, chips};
+use super::Row;
+use super::rows::SettingsButton as _;
 use super::{Group, SettingsView, Slot};
 
 impl SettingsView {
@@ -30,11 +31,10 @@ impl SettingsView {
 
     pub(super) fn discord_cover_official_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let on = self.settings.read(cx).discord_cover_official();
-        self.row(
+        Row::switch(
             t!("settings-discord-cover-official"),
-            Switch::new("discord-cover-official", on)
-                .name(t!("settings-discord-cover-official"))
-                .on_click(cx.listener(move |this, _, window, cx| {
+            Switch::new("discord-cover-official", on).on_click(cx.listener(
+                move |this, _, window, cx| {
                     this.settings.update(cx, |settings, cx| {
                         settings.set_discord_cover_official(!on, cx)
                     });
@@ -44,9 +44,10 @@ impl SettingsView {
                         this.cover_server
                             .update(cx, |input, cx| input.focus(window, cx));
                     }
-                }))
-                .into_any_element(),
+                },
+            )),
         )
+        .into_any_element()
     }
 
     /// The address of the listener's own cover server and the button that saves it. The field
@@ -60,23 +61,19 @@ impl SettingsView {
             .label(t!("common-save"))
             .on_click(cx.listener(|this, _, _, cx| this.save_cover_server(cx)));
 
-        self.yielding_row(
+        Row::new(
             t!("common-server-address"),
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .justify_end()
-                .child(
-                    Form::new("settings-discord-cover-server-form")
-                        .flex_1()
-                        .min_w_0()
-                        .max_w(Picker::WIDE)
-                        .field(Field::new(&self.cover_server, cx).end(save))
-                        .on_submit(cx.listener(|this, _, _, cx| this.save_cover_server(cx))),
-                )
-                .into_any_element(),
+            div().flex_1().min_w_0().flex().justify_end().child(
+                Form::new("settings-discord-cover-server-form")
+                    .flex_1()
+                    .min_w_0()
+                    .max_w(Picker::WIDE)
+                    .field(Field::new(&self.cover_server, cx).end(save))
+                    .on_submit(cx.listener(|this, _, _, cx| this.save_cover_server(cx))),
+            ),
         )
+        .yielding()
+        .into_any_element()
     }
 
     /// Keeps the address typed in the field as the listener's own cover server.
@@ -128,15 +125,10 @@ impl SettingsView {
 
         let option =
             |id: &'static str, icon: &'static str, key: &'static str, on: bool, cx: &App| {
-                chip(
-                    id,
-                    icon,
-                    i18n::lookup(key, None),
-                    i18n::lookup(key, None),
-                    on,
-                    cx,
-                )
-                .tooltip(format!("{key}-detail"))
+                Button::new(id)
+                    .icon(icon)
+                    .chip(i18n::lookup(key, None), i18n::lookup(key, None), on, cx)
+                    .tooltip(format!("{key}-detail"))
             };
         let shown = [
             option(
@@ -215,7 +207,11 @@ impl SettingsView {
             }))
         });
 
-        chips(shown.into_iter().chain(quiet))
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .children(shown.into_iter().chain(quiet))
             .flex_wrap()
             .pt(cx.theme().metrics.pad)
             .into_any_element()

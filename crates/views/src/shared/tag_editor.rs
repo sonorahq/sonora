@@ -345,20 +345,17 @@ impl TagEditor {
     }
 
     fn bar(&self, cx: &Context<Self>) -> TabBar {
-        TabBar::new("tag-editor-sheets")
-            .name(t!("tags-edit-title"))
-            .items(Sheet::ALL.map(|sheet| {
-                Button::new(sheet.key())
-                    .label(i18n::lookup(sheet.key(), None))
-                    .small()
-                    .ghost()
-                    .selected(self.sheet == sheet)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.sheet = sheet;
-                        Modal::rewind("tag-editor", cx);
-                        cx.notify();
-                    }))
-            }))
+        TabBar::segmented(
+            "tag-editor-sheets",
+            Sheet::ALL.map(|sheet| (sheet, i18n::lookup(sheet.key(), None))),
+            self.sheet,
+            cx.listener(|this, sheet: &Sheet, _, cx| {
+                this.sheet = *sheet;
+                Modal::rewind("tag-editor", cx);
+                cx.notify();
+            }),
+        )
+        .name(t!("tags-edit-title"))
     }
 
     /// The fields of the sheet on show as one form, so Tab walks them in order. Enter and Escape go

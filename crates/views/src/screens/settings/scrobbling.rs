@@ -5,6 +5,7 @@ use scrobble::{Link, Secret};
 use state::ScrobbleState;
 use ui::{ActiveTheme as _, Button, Form, Modal, Room, Switch};
 
+use super::Row;
 use super::accounts::{Offer, Press, ProviderCard};
 use super::{Group, SettingsView, Slot};
 
@@ -58,16 +59,16 @@ impl SettingsView {
         let on = self.settings.read(cx).scrobbles(slug);
         let label = t!("settings-scrobble-provider", provider = name);
 
-        self.row(
+        Row::new(
             label.clone(),
             Switch::new("scrobble-provider", on)
                 .name(label)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.settings
                         .update(cx, |settings, cx| settings.set_scrobbles(slug, !on, cx));
-                }))
-                .into_any_element(),
+                })),
         )
+        .into_any_element()
     }
 
     /// A service's name and where its link stands, which the row shows and a search reads.

@@ -1,18 +1,12 @@
-use std::rc::Rc;
-
 use gpui::accesskit::{Role, Toggled};
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Div, ElementId, Hsla, PathBuilder, Pixels, SharedString, Window, canvas, div,
-    point, px,
+    AnyElement, App, Div, Hsla, PathBuilder, Pixels, SharedString, Window, canvas, div, point, px,
 };
 use i18n::t;
-use ui::{ActiveTheme as _, Button, Label, OptionCard, Room, TabBar};
+use ui::{ActiveTheme as _, Button, Label, OptionCard, Room, Switch};
 
 use super::SettingsView;
-
-/// What a segmented control does with the option picked in it.
-type Pick<T> = Rc<dyn Fn(&T, &mut Window, &mut App)>;
 
 /// How long the dashes of a dashed outline run, how far apart they stand, and how thick its
 /// line is.
@@ -45,16 +39,23 @@ pub(crate) struct Row {
 }
 
 impl Row {
-    pub(crate) fn new(title: SharedString, control: AnyElement) -> Self {
+    pub(crate) fn new(title: SharedString, control: impl IntoElement) -> Self {
         Self {
             title,
             detail: None,
             warning: None,
             status: None,
-            control,
+            control: control.into_any_element(),
             disabled: false,
             yielding: false,
         }
+    }
+
+    /// A row that turns its setting on and off with `switch`, which screen readers hear by the
+    /// row's title.
+    pub(crate) fn switch(title: SharedString, switch: Switch) -> Self {
+        let switch = switch.name(title.clone());
+        Self::new(title, switch)
     }
 
     /// Lets the control give up width before the label does, for a text field that still works
@@ -88,6 +89,17 @@ impl Row {
     pub(crate) fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
+    }
+
+    /// Mutes a setting Soloist takes out of use while `unavailable`, with the reason behind a
+    /// red mark before its control. The caller disables the control.
+    pub(crate) fn taken_by_soloist(self, unavailable: bool) -> Self {
+        match unavailable {
+            true => self
+                .disabled(true)
+                .warning(t!("settings-soloist-unavailable")),
+            false => self,
+        }
     }
 }
 
@@ -186,32 +198,6 @@ impl SettingsView {
         self.soloist_plays(cx)
             .then(|| t!("settings-soloist-local-only"))
     }
-
-    /// A row for a setting Soloist takes out of use: muted, with the reason behind a red mark
-    /// before its control, while `unavailable`. The caller disables the control.
-    pub(super) fn soloist_row_for(
-        &self,
-        title: SharedString,
-        control: AnyElement,
-        unavailable: bool,
-    ) -> AnyElement {
-        let row = Row::new(title, control).disabled(unavailable);
-        match unavailable {
-            true => row.warning(t!("settings-soloist-unavailable")),
-            false => row,
-        }
-        .into_any_element()
-    }
-
-    /// A plain row: the label and the control.
-    pub(super) fn row(&self, title: SharedString, control: AnyElement) -> AnyElement {
-        Row::new(title, control).into_any_element()
-    }
-
-    /// A row whose control narrows before its label is cut, for a text field.
-    pub(super) fn yielding_row(&self, title: SharedString, control: AnyElement) -> AnyElement {
-        Row::new(title, control).yielding().into_any_element()
-    }
 }
 
 /// What an option card says to screen readers. The card draws its name but puts nothing in the
@@ -230,170 +216,124 @@ pub(super) trait Announced: StatefulInteractiveElement + Sized {
 
 impl Announced for OptionCard {}
 
-/// A choice between a few options as one segmented control, each option a segment with its
-/// label and the `chosen` one lit. `pick` hears the option a click lands on.
-pub(super) fn segmented<T: Copy + PartialEq + 'static>(
-    id: &'static str,
-    options: impl IntoIterator<Item = (T, SharedString)>,
-    chosen: T,
-    pick: impl Fn(&T, &mut Window, &mut App) + 'static,
-) -> TabBar {
-    let pick: Pick<T> = Rc::new(pick);
-
-    TabBar::new(id)
-        .flex_none()
-        .items(
-            options
-                .into_iter()
-                .enumerate()
-                .map(|(index, (option, label))| {
-                    let pick = pick.clone();
-                    Button::new((id, index))
-                        .label(label)
-                        .small()
-                        .ghost()
-                        .selected(option == chosen)
-                        .on_click(move |_, window, cx| pick(&option, window, cx))
-                }),
-        )
-}
-
-/// One setting that turns on and off, drawn as a chip: its icon and short `label` in a bordered
-/// button, washed and edged with the accent while `on` and muted while off. A few stand side by
-/// side at the end of one row, so related switches share it. Screen readers hear a toggle
-/// button called `name`, the setting's full name, since the short label leans on the row's.
-pub(super) fn chip(
-    id: impl Into<ElementId>,
-    icon: &'static str,
-    label: SharedString,
-    name: SharedString,
-    on: bool,
-    cx: &App,
-) -> Button {
-    let theme = cx.theme();
-    // a chip whose label already says it all is named by its label alone, so it is read once
-    let named = name != label;
-
-    Button::new(id)
-        .outline()
-        .small()
-        .icon(icon)
-        .label(label)
-        .when(named, |chip| chip.name(name))
-        .toggled(on)
-        .map(|chip| match on {
-            true => chip
-                .fill(
-                    theme.primary.opacity(CHIP_FILL),
-                    theme.primary.opacity(CHIP_HOVER),
-                )
-                .border_color(theme.primary.opacity(CHIP_EDGE)),
-            false => chip.tint(theme.muted_foreground),
-        })
-}
-
-/// Chips set side by side at the end of a row.
-pub(super) fn chips(chips: impl IntoIterator<Item = Button>) -> Div {
-    div().flex().items_center().gap_2().children(chips)
-}
-
 /// A dashed outline over its parent's edge, rounded by `radius`, for a card standing for
 /// something not set up yet. GPUI's dashed border sizes its dashes by its width, which leaves a
 /// hairline dotted, so the outline is stroked here with longer dashes. The parent is
 /// positioned and keeps a transparent border of the line's width, so nothing moves when the
 /// outline gives way to a border.
-pub(super) fn dashed(color: Hsla, radius: Pixels) -> impl IntoElement {
-    canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
-            let half = DASH_WIDTH / 2.;
-            let (left, top) = (bounds.left() + half, bounds.top() + half);
-            let (right, bottom) = (bounds.right() - half, bounds.bottom() - half);
-            if right <= left || bottom <= top {
-                return;
-            }
-            let round = (radius - half)
-                .min((right - left) / 2.)
-                .min((bottom - top) / 2.)
-                .max(Pixels::ZERO);
-            let corner = point(round, round);
-            let mut path = PathBuilder::stroke(DASH_WIDTH).dash_array(&[DASH, DASH_GAP]);
-            path.move_to(point(left + round, top));
-            path.line_to(point(right - round, top));
-            path.arc_to(corner, Pixels::ZERO, false, true, point(right, top + round));
-            path.line_to(point(right, bottom - round));
-            path.arc_to(
-                corner,
-                Pixels::ZERO,
-                false,
-                true,
-                point(right - round, bottom),
-            );
-            path.line_to(point(left + round, bottom));
-            path.arc_to(
-                corner,
-                Pixels::ZERO,
-                false,
-                true,
-                point(left, bottom - round),
-            );
-            path.line_to(point(left, top + round));
-            path.arc_to(corner, Pixels::ZERO, false, true, point(left + round, top));
-            if let Ok(path) = path.build() {
-                window.paint_path(path, color);
-            }
-        },
-    )
-    // a positioned child stands inside its parent's border, so the outline reaches back over
-    // the border's width to trace the edge a border would
-    .absolute()
-    .top(-DASH_WIDTH)
-    .right(-DASH_WIDTH)
-    .bottom(-DASH_WIDTH)
-    .left(-DASH_WIDTH)
+#[derive(IntoElement)]
+pub(super) struct DashedOutline {
+    color: Hsla,
+    radius: Pixels,
 }
 
-/// A row that opens a page of its own: the label, the value chosen there in muted text, and a
-/// chevron. The whole row is the button.
-pub(super) fn drill(
-    id: impl Into<ElementId>,
-    title: SharedString,
-    value: Option<SharedString>,
-    cx: &App,
-) -> Button {
-    whole(id, title, value, "icons/chevron-right.svg", cx)
+impl DashedOutline {
+    pub(super) fn new(color: Hsla, radius: Pixels) -> Self {
+        Self { color, radius }
+    }
 }
 
-/// A row that opens something outside Sonora, a page in the browser or a file, marked so.
-pub(super) fn outward(
-    id: impl Into<ElementId>,
-    title: SharedString,
-    value: Option<SharedString>,
-    cx: &App,
-) -> Button {
-    whole(id, title, value, "icons/external-link.svg", cx)
+impl RenderOnce for DashedOutline {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let Self { color, radius } = self;
+        canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                let half = DASH_WIDTH / 2.;
+                let (left, top) = (bounds.left() + half, bounds.top() + half);
+                let (right, bottom) = (bounds.right() - half, bounds.bottom() - half);
+                if right <= left || bottom <= top {
+                    return;
+                }
+                let round = (radius - half)
+                    .min((right - left) / 2.)
+                    .min((bottom - top) / 2.)
+                    .max(Pixels::ZERO);
+                let corner = point(round, round);
+                let mut path = PathBuilder::stroke(DASH_WIDTH).dash_array(&[DASH, DASH_GAP]);
+                path.move_to(point(left + round, top));
+                path.line_to(point(right - round, top));
+                path.arc_to(corner, Pixels::ZERO, false, true, point(right, top + round));
+                path.line_to(point(right, bottom - round));
+                path.arc_to(
+                    corner,
+                    Pixels::ZERO,
+                    false,
+                    true,
+                    point(right - round, bottom),
+                );
+                path.line_to(point(left + round, bottom));
+                path.arc_to(
+                    corner,
+                    Pixels::ZERO,
+                    false,
+                    true,
+                    point(left, bottom - round),
+                );
+                path.line_to(point(left, top + round));
+                path.arc_to(corner, Pixels::ZERO, false, true, point(left + round, top));
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, color);
+                }
+            },
+        )
+        // a positioned child stands inside its parent's border, so the outline reaches back over
+        // the border's width to trace the edge a border would
+        .absolute()
+        .top(-DASH_WIDTH)
+        .right(-DASH_WIDTH)
+        .bottom(-DASH_WIDTH)
+        .left(-DASH_WIDTH)
+    }
 }
 
-/// A row that is one button from edge to edge, ending in `trailing`. Its hover reaches a little
-/// past the column on both sides, so the label still lines up with the rows around it.
-fn whole(
-    id: impl Into<ElementId>,
-    title: SharedString,
-    value: Option<SharedString>,
-    trailing: &'static str,
-    cx: &App,
-) -> Button {
-    let theme = cx.theme();
+/// The looks a settings page gives a button.
+pub(super) trait SettingsButton: Sized {
+    /// Makes the button a row that opens a page of its own, ending in a chevron. The whole row
+    /// is the button, and a `detail` stands in muted text before the chevron.
+    fn drill(self, cx: &App) -> Self;
 
-    Button::new(id)
-        .ghost()
-        .label(title)
-        .when_some(value, Button::detail)
-        .trailing(trailing)
-        .h(theme.metrics.list_row)
-        .mx_neg_3()
-        .px_3()
-        .gap_3()
+    /// Makes the button a row that opens something outside Sonora, a page in the browser or a
+    /// file, marked so.
+    fn outward(self, cx: &App) -> Self;
+
+    /// Makes the button a chip for one setting that turns on and off: its icon and short
+    /// `label` in a bordered button, washed and edged with the accent while `on` and muted while
+    /// off. A few stand side by side at the end of one row, so related switches share it.
+    /// Screen readers hear a toggle button called `name`, the setting's full name, since the
+    /// short label leans on the row's.
+    fn chip(self, label: SharedString, name: SharedString, on: bool, cx: &App) -> Self;
+}
+
+impl SettingsButton for Button {
+    fn drill(self, cx: &App) -> Self {
+        whole(self, "icons/chevron-right.svg", cx)
+    }
+
+    fn outward(self, cx: &App) -> Self {
+        whole(self, "icons/external-link.svg", cx)
+    }
+
+    fn chip(self, label: SharedString, name: SharedString, on: bool, cx: &App) -> Self {
+        let theme = cx.theme();
+        // a chip whose label already says it all is named by its label alone, so it is read once
+        let named = name != label;
+
+        self.outline()
+            .small()
+            .label(label)
+            .when(named, |chip| chip.name(name))
+            .toggled(on)
+            .map(|chip| match on {
+                true => chip
+                    .fill(
+                        theme.primary.opacity(CHIP_FILL),
+                        theme.primary.opacity(CHIP_HOVER),
+                    )
+                    .border_color(theme.primary.opacity(CHIP_EDGE)),
+                false => chip.tint(theme.muted_foreground),
+            })
+    }
 }
 
 /// The grid option cards stand in: `columns` across where the page is wide, fewer as it narrows.
@@ -405,4 +345,16 @@ pub(super) fn grid(columns: u16, window: &Window, cx: &App) -> Div {
         Room::Wide | Room::Vast | Room::Grand => columns,
     };
     div().grid().grid_cols(columns.max(1)).gap_3()
+}
+
+/// A row that is one button from edge to edge, ending in `trailing`. Its hover reaches a little
+/// past the column on both sides, so the label still lines up with the rows around it.
+fn whole(button: Button, trailing: &'static str, cx: &App) -> Button {
+    button
+        .ghost()
+        .trailing(trailing)
+        .h(cx.theme().metrics.list_row)
+        .mx_neg_3()
+        .px_3()
+        .gap_3()
 }

@@ -5,7 +5,8 @@ use music::features::{Keeps, PlainDownloads};
 use state::{Network, Shelf, Sonora};
 use ui::{ActiveTheme as _, Button, Label, Switch};
 
-use super::rows::outward;
+use super::Row;
+use super::rows::SettingsButton as _;
 use super::{Group, SettingsView, Slot};
 use crate::shared::confirm::{Confirm, Kind};
 
@@ -65,22 +66,20 @@ impl SettingsView {
                             .update(cx, |playback, cx| playback.clear_cache(cx));
                     })),
             );
-        self.row(t!("settings-space-used"), control.into_any_element())
+        Row::new(t!("settings-space-used"), control).into_any_element()
     }
 
     /// Offline mode, which keeps Sonora to what was downloaded until it is turned off again.
     pub(super) fn offline_mode_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let on = Network::offline(cx);
-        self.row(
+        Row::switch(
             t!("settings-offline-mode"),
-            Switch::new("offline-mode", on)
-                .name(t!("settings-offline-mode"))
-                .on_click(move |_, _, cx| {
-                    let network = Network::global(cx);
-                    network.update(cx, |network, cx| network.set_offline(!on, cx));
-                })
-                .into_any_element(),
+            Switch::new("offline-mode", on).on_click(move |_, _, cx| {
+                let network = Network::global(cx);
+                network.update(cx, |network, cx| network.set_offline(!on, cx));
+            }),
         )
+        .into_any_element()
     }
 
     /// The row that opens the folder the active provider's downloads are saved in as plain
@@ -94,7 +93,9 @@ impl SettingsView {
             .map(music::credentials::kind);
         let vault = self.playback.read(cx).vault().clone();
 
-        outward("open-downloads", t!("settings-downloads-open"), None, cx)
+        Button::new("open-downloads")
+            .label(t!("settings-downloads-open"))
+            .outward(cx)
             .disabled(provider.is_none())
             .on_click(move |_, _, _| {
                 let Some(provider) = provider else { return };
@@ -142,7 +143,7 @@ impl SettingsView {
                         );
                     }),
             );
-        self.row(t!("settings-space-used"), control.into_any_element())
+        Row::new(t!("settings-space-used"), control).into_any_element()
     }
 }
 

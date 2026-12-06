@@ -23,6 +23,7 @@ use ui::ActiveTheme as _;
 use ui::Glowing as _;
 use ui::{Artwork, HoverFade, Label, Menu, MenuItem, Picker, Popover, Popovers, Text, tabular};
 
+use super::PreviewFrame;
 use super::Tick;
 use crate::screens::settings::SettingsView;
 use crate::shared::{provider_brand, provider_logo};
@@ -417,7 +418,7 @@ pub(in crate::screens::settings) fn preview(
             )
         });
 
-    super::framed(
+    PreviewFrame::new(
         div()
             .w_full()
             .flex()
@@ -435,7 +436,6 @@ pub(in crate::screens::settings) fn preview(
                         .text_color(theme.muted_foreground),
                 )
             }),
-        cx,
     )
     .into_any_element()
 }

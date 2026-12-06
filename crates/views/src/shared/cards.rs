@@ -294,16 +294,6 @@ pub(crate) enum ReleaseFilter {
 impl ReleaseFilter {
     const ALL: [Self; 4] = [Self::All, Self::Singles, Self::Albums, Self::Eps];
 
-    /// The element id of the filter's pill.
-    pub(crate) fn id(self) -> &'static str {
-        match self {
-            Self::All => "release-filter-all",
-            Self::Albums => "release-filter-albums",
-            Self::Singles => "release-filter-singles",
-            Self::Eps => "release-filter-eps",
-        }
-    }
-
     /// The pill's label, resolved for the active language.
     pub(crate) fn label(self) -> SharedString {
         match self {

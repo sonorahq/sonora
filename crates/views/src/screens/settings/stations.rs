@@ -6,7 +6,7 @@ use router::{Destination, SettingsPage, navigate};
 use state::{Listed, Sonora};
 use ui::{ActiveTheme as _, Artwork, Button, Label, Text};
 
-use super::rows::drill;
+use super::rows::SettingsButton as _;
 use super::{Group, SettingsView, Slot};
 use crate::shared::station_editor::{StationEdit, StationEditor};
 use crate::shared::station_menu::{export, import};
@@ -24,14 +24,12 @@ impl SettingsView {
             count => t!("count-stations", count = count),
         };
 
-        drill(
-            "radio-stations",
-            t!("settings-radio-stations"),
-            Some(value),
-            cx,
-        )
-        .on_click(|_, _, cx| navigate(Destination::Settings(SettingsPage::RadioStations), cx))
-        .into_any_element()
+        Button::new("radio-stations")
+            .label(t!("settings-radio-stations"))
+            .detail(value)
+            .drill(cx)
+            .on_click(|_, _, cx| navigate(Destination::Settings(SettingsPage::RadioStations), cx))
+            .into_any_element()
     }
 
     /// The radio stations page's list: one row per station with its edit and remove buttons,

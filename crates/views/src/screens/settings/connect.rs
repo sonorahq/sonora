@@ -4,6 +4,7 @@ use i18n::t;
 use state::{ConnectName, Sonora};
 use ui::{Field, Form, MenuItem, Picker, Switch};
 
+use super::Row;
 use super::{Group, SettingsView, Slot};
 
 const CONNECT_NAME: &str = "spotify-connect-name";
@@ -46,7 +47,7 @@ impl SettingsView {
             () if youtube(cx) => t!("settings-youtube-cast"),
             () => t!("settings-spotify-connect"),
         };
-        self.soloist_row_for(
+        Row::new(
             label.clone(),
             Switch::new("spotify-connect", on && !unavailable)
                 .name(label)
@@ -54,10 +55,10 @@ impl SettingsView {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.settings
                         .update(cx, |settings, cx| settings.set_spotify_connect(!on, cx));
-                }))
-                .into_any_element(),
-            unavailable,
+                })),
         )
+        .taken_by_soloist(unavailable)
+        .into_any_element()
     }
 
     pub(super) fn spotify_connect_name_row(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -80,22 +81,21 @@ impl SettingsView {
                 }))
         }));
 
-        self.row(
+        Row::new(
             t!("settings-spotify-connect-name"),
-            picker
-                .name(t!("settings-spotify-connect-name"))
-                .into_any_element(),
+            picker.name(t!("settings-spotify-connect-name")),
         )
+        .into_any_element()
     }
 
     pub(super) fn spotify_connect_custom_row(&self, cx: &App) -> AnyElement {
-        self.row(
+        Row::new(
             t!("settings-spotify-connect-custom"),
             Form::new("settings-spotify-connect-form")
                 .w(Picker::WIDE)
-                .field(Field::new(&self.connect_name, cx))
-                .into_any_element(),
+                .field(Field::new(&self.connect_name, cx)),
         )
+        .into_any_element()
     }
 }
 
