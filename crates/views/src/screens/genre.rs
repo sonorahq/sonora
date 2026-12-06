@@ -6,10 +6,11 @@ use gpui::{
 };
 use i18n::t;
 use state::{AppSettings, GenreDetails, Playback, Shelf, Sonora};
-use ui::{ActiveTheme as _, Mode, Popovers, Scrollbar, Scroller, Skeleton, Text, vacant};
+use ui::{ActiveTheme as _, Mode, Popovers, Scrollbar, Skeleton, Text, vacant};
 
 use crate::chrome::{Chrome, Tool, Toolbar, Tooled, tools};
 use crate::shared::cells;
+use crate::shared::page::Page;
 use crate::shared::shelves::{self, Shelves};
 use crate::shared::trouble;
 use music::{Genre, GenreItem, GenreSection};
@@ -168,12 +169,10 @@ impl Render for GenreView {
             .flex_col()
             .size_full()
             .child(
-                Scroller::new("genre", &self.scrollbar)
+                Page::new("genre", &self.scrollbar)
                     .hold()
-                    .bottom_inset(crate::chrome::Chrome::track_bottom(cx))
-                    .top_inset(crate::chrome::Chrome::sheet_corners(cx).top_right)
+                    .side(pad)
                     .py(pad)
-                    .map(|page| crate::chrome::Chrome::sides(pad, window, cx).pad(page))
                     .child(
                         div()
                             .flex()

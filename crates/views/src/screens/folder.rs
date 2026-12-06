@@ -6,13 +6,14 @@ use i18n::t;
 use music::{ItemId, Playlist};
 use router::{Destination, navigate};
 use state::{Filed, Folder, FolderShuffle, Library, Playback, Shelf};
-use ui::{ActiveTheme as _, Button, PinKind, Scrollbar, Scroller, Vacancy};
+use ui::{ActiveTheme as _, Button, PinKind, Scrollbar, Vacancy};
 
 use crate::chrome::Chrome;
 use crate::shared::album_grid::CardGrid;
 use crate::shared::cards;
 use crate::shared::cells;
 use crate::shared::hero::{HeroMetaStrip, PageHero};
+use crate::shared::page::Page;
 use crate::shared::shelved::routed;
 
 /// How far a width has to move before the grid is packed again.
@@ -212,10 +213,7 @@ impl Render for FolderView {
             Some(folder) => vec![self.header(folder, cx), self.cards(folder, window, cx)],
         };
 
-        // The radio page's frame: centred in the page margin and clear of the player bar
-        Scroller::new("folder-page", &self.scrollbar)
-            .bottom_inset(Chrome::track_bottom(cx))
-            .map(|page| Chrome::sides(Pixels::ZERO, window, cx).pad(page))
+        Page::new("folder-page", &self.scrollbar)
             .py(pad)
             .child(div().px(pad).flex().flex_col().gap_6().children(body))
     }
