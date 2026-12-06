@@ -85,8 +85,7 @@ sonora → views → state → logic → lyrics → music → sound
 
 - **Reuse before you build.** Check `crates/ui/src/lib.rs`, `crates/views/src/shared/` and
   `crates/views/src/chrome/` first, and extend an element with a builder method rather than
-  writing a sibling. New elements copy the shape of `ui/src/button.rs`, including the
-  `mem::take` and `refine` of caller styles.
+  writing a sibling.
 - **Never call the Spotify Web API.** No `reqwest` to `api.spotify.com`, no client secret, no
   `rspotify`. Spotify data comes from spclient through `spotifyapis`, and auth uses Spotify's own
   client id in `crates/spotify/src/auth.rs`.
@@ -147,6 +146,17 @@ sonora → views → state → logic → lyrics → music → sound
   behaviour does, `views` when drawing does, and `logic` holds the rules both apps share. A type
   answers questions about itself (`Origin::shelf`, `Subject::is_song`, `MusicProvider::kind`)
   instead of every caller deriving the answer.
+- **UI is composed from elements.** Whatever a screen places is an element: a
+  `#[derive(IntoElement)]` struct with builder methods and `impl RenderOnce`, shaped like
+  `ui/src/button.rs` down to the `mem::take` and `refine` of caller styles. Its constructor takes only what it cannot exist without, and every option
+  is a builder method. State that outlives a frame lives in an `Entity` with `impl Render`, or
+  per element in `window.use_keyed_state`. When screens repeat the same calls in `render` to keep
+  something in step, that sequence becomes one element that owns it, the way `shared::page::Page` owns
+  the scroller, the frame and the table viewport of every page. Behaviour that draws nothing is a
+  method on the type it acts on, through an extension trait when that type lives in another
+  crate (`table.play(row)` from `TrackTable`). A module holds one job and is named after it.
+  Free functions are for pure maths and formatting, and for private helpers below the element
+  that uses them.
 
 ## Building and checks
 
