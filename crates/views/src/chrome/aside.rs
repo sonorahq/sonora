@@ -715,7 +715,7 @@ impl Aside {
         }
         let saved = match window.is_window_active() {
             true => None,
-            false => self.settings.read(cx).saver().interval(),
+            false => self.settings.read(cx).battery_saver(),
         };
         // Rising letters and a plain sheet move a pixel or two over a second, which only reads as
         // smooth on every frame the display draws. A timer of its own beats against the display and stutters.

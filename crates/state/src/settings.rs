@@ -33,8 +33,7 @@ use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use storage::Database;
 use ui::{
-    Layout, Look, Mode, Pace, Pin, Rounding, RowSize, Saver, Sorting, Stillness, ThemeKind,
-    ThemeOverrides,
+    Layout, Look, Mode, Pace, Pin, Rounding, RowSize, Sorting, Stillness, ThemeKind, ThemeOverrides,
 };
 
 use self::equalizer::Profile;
@@ -401,6 +400,8 @@ const RELOAD_RETRY_DELAY: Duration = Duration::from_secs(1);
 const RELOAD_RETRIES: usize = 3;
 const THEMES_DIRECTORY: &str = "themes";
 const DEFAULT_VOLUME: f32 = 0.7;
+/// The lowest frame rate cap settings.json can set, so a typo cannot leave the window unusable.
+const MIN_FRAME_RATE: u32 = 15;
 /// How many chosen search results the history keeps, across every provider.
 const PICKS: usize = 40;
 const DEFAULT_SIDEBAR_WIDTH: f32 = 195.;
@@ -809,9 +810,12 @@ struct Appearance {
     controls_on_left: bool,
     reduce_motion: String,
     motion_pace: String,
-    battery_saver: String,
-    /// The frame cap of the window at all times, a `Saver` id.
-    frame_cap: String,
+    /// The frame rate cap of the window while it is behind others, 0 for none.
+    #[serde(deserialize_with = "read_frame_rate")]
+    battery_saver: u32,
+    /// The frame rate cap of the window at all times, 0 for none.
+    #[serde(deserialize_with = "read_frame_rate")]
+    frame_cap: u32,
     theme_overrides: ThemeOverrides,
     fullscreen_controls_autohide: String,
     os_fullscreen: bool,
@@ -1201,8 +1205,8 @@ impl Default for Appearance {
             controls_on_left: false,
             reduce_motion: Stillness::default().id().to_owned(),
             motion_pace: Pace::default().id().to_owned(),
-            battery_saver: Saver::default().id().to_owned(),
-            frame_cap: Saver::default().id().to_owned(),
+            battery_saver: 0,
+            frame_cap: 0,
             theme_overrides: ThemeOverrides::default(),
             fullscreen_controls_autohide: FullscreenControlsAutohide::Automatic.id().to_owned(),
             os_fullscreen: false,
@@ -1898,14 +1902,16 @@ impl AppSettings {
         Pace::from_id(&self.values.appearance.motion_pace)
     }
 
-    pub fn saver(&self) -> Saver {
-        Saver::from_id(&self.values.appearance.battery_saver)
+    /// The shortest frame interval of the window while it is behind others. Set only in
+    /// settings.json and read once at start.
+    pub fn battery_saver(&self) -> Option<Duration> {
+        frame_interval(self.values.appearance.battery_saver)
     }
 
-    /// The frame cap the window keeps even while it is in front. Set only in settings.json and
-    /// read once at start.
-    pub fn frame_cap(&self) -> Saver {
-        Saver::from_id(&self.values.appearance.frame_cap)
+    /// The shortest frame interval the window keeps even while it is in front. Set only in
+    /// settings.json and read once at start.
+    pub fn frame_cap(&self) -> Option<Duration> {
+        frame_interval(self.values.appearance.frame_cap)
     }
 
     pub fn system_theme(&self) -> ThemeKind {
@@ -3762,6 +3768,26 @@ fn place(pinned: &mut Vec<Held>, slug: &str, pin: Pin, gap: Option<usize>, slugs
     true
 }
 
+/// The interval of a frame rate cap, none for 0.
+fn frame_interval(rate: u32) -> Option<Duration> {
+    (rate > 0).then(|| Duration::from_secs(1) / rate.max(MIN_FRAME_RATE))
+}
+
+/// Reads a frame rate cap, taking the `off`, `light`, `medium` and `strong` steps `battery_saver`
+/// was saved as before it took a number.
+fn read_frame_rate<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(match value.as_str() {
+        Some("light") => 90,
+        Some("medium") => 60,
+        Some("strong") => 30,
+        Some(_) => 0,
+        None => value
+            .as_u64()
+            .map_or(0, |rate| rate.min(u32::MAX as u64) as u32),
+    })
+}
+
 /// The saved order with unknown and repeated names dropped and every source it lacks appended
 /// in the default order.
 /// Reads the `keybinds` map leniently: a shortcut saved as one string counts as a list of one, and
@@ -4213,5 +4239,17 @@ mod tests {
             &SLUGS
         ));
         assert_eq!(pinned.len(), 2);
+    }
+
+    #[test]
+    fn frame_rate_reads_numbers_and_the_old_steps() {
+        let read =
+            |json: &str| read_frame_rate(&mut serde_json::Deserializer::from_str(json)).unwrap();
+        assert_eq!(read("120"), 120);
+        assert_eq!(read("\"medium\""), 60);
+        assert_eq!(read("\"off\""), 0);
+        assert_eq!(read("-5"), 0);
+        assert_eq!(frame_interval(0), None);
+        assert_eq!(frame_interval(5), Some(Duration::from_secs(1) / 15));
     }
 }

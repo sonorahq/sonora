@@ -122,9 +122,9 @@ pub use metrics::{LEADING, Metrics, Rounding, RowSize, Text, snapped, text_width
 pub use modal::{Modal, corners};
 pub use motion::{
     Entrance, Fading, Glow, Glowed, Glowing, HoverFade, Motion, Motioned, PRESS_SCALE,
-    PRESS_SCALE_CARD, Pace, Rising, Saver, Springs, Sprung, Stillness, css_ease, css_ease_out,
-    dim_span, ease_in_out_cubic, ease_in_out_expo, ease_out_cubic, ease_out_expo, ease_out_quad,
-    entering, entrance_span, glow_fill, glowing, mix, paced, pressing, spring, veiled,
+    PRESS_SCALE_CARD, Pace, Rising, Springs, Sprung, Stillness, css_ease, css_ease_out, dim_span,
+    ease_in_out_cubic, ease_in_out_expo, ease_out_cubic, ease_out_expo, ease_out_quad, entering,
+    entrance_span, glow_fill, glowing, mix, paced, pressing, spring, veiled,
 };
 pub use notice::Notice;
 pub use option_card::OptionCard;

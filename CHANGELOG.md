@@ -20,11 +20,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Classical albums from Navidrome group their movements under the name of each work, such as a symphony or suite.
 - Playlist folders from Spotify, Apple Music and Tidal show in Your Library and the sidebar. A folder opens a page with the playlists and folders inside it and a Shuffle button for all of them.
 - Turn on Block AI music under Settings → Playback to keep songs marked as made by AI out of your queue and radio on Spotify, Deezer, Tidal, Apple Music and YouTube Music.
-- `"frame_cap"` under `appearance` in settings.json caps how many frames a second Sonora draws, to spare the GPU on a high refresh rate display: `light`, `medium` or `strong` for 90, 60 or 30.
+- `"frame_cap"` under `appearance` in settings.json caps how many frames a second Sonora draws from the next start, to spare the GPU on a high refresh rate display, such as `"frame_cap": 120`.
 
 ### Changed
 
-- Throttle inactive window left settings, while `battery_saver` in settings.json keeps it.
+- Throttle inactive window left settings. `battery_saver` in settings.json keeps it and now takes a frame rate, such as `"battery_saver": 30`.
 - Clearing the search in a song list scrolls back to the song you picked.
 
 ### Fixed
