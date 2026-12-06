@@ -266,6 +266,8 @@ The server responds to WebSocket ping frames with pong frames. It ignores other 
 
 This example reconnects with exponential backoff and replaces its local state with each complete snapshot. Keep the token outside source control and provide it through your application's own secure configuration.
 
+With the default tokenless configuration, serve the page from a loopback HTTP origin such as `http://localhost:3000`. Do not open it directly as a `file://` URL: browsers may send `Origin: null`, which the listener rejects.
+
 ~~~js
 const endpoint = new URL("ws://127.0.0.1:8750/ws");
 const token = ""; // Optional: read from your app's secure configuration.
