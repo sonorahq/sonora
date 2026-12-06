@@ -1454,6 +1454,14 @@ impl MusicApi for DeezerClient {
         wire::track(&data).with_context(|| format!("cannot read the deezer track {track_id}"))
     }
 
+    async fn credits(&self, track_id: &str) -> Result<Vec<music::Credit>> {
+        let data = self.track_data(track_id).await?;
+        let artists = wire::track(&data)
+            .map(|track| track.artist_refs)
+            .unwrap_or_default();
+        Ok(wire::credits(&data, &artists))
+    }
+
     async fn playlists(&self) -> Result<Vec<Playlist>> {
         let user_id = self.user_id().await;
         Ok(self

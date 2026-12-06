@@ -1239,6 +1239,19 @@ impl MusicApi for SubsonicClient {
         Ok(track)
     }
 
+    /// The song's contributors, which only an OpenSubsonic server such as Navidrome lists.
+    async fn credits(&self, track_id: &str) -> Result<Vec<music::Credit>> {
+        let song = self
+            .client
+            .get_song(track_id)
+            .await
+            .map_err(bare)
+            .with_context(|| format!("cannot load the song {track_id}"))?;
+        Ok(wire::credits(
+            song.contributors.as_deref().unwrap_or_default(),
+        ))
+    }
+
     /// Sends the position and state through `reportPlayback`, with scrobbling left to `played`.
     /// A server without the extension only hears that the track is playing, through the
     /// now-playing form of `scrobble`, since it has nowhere to put a position. It skips

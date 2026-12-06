@@ -3,6 +3,7 @@
 
 mod auth;
 mod client;
+mod ddex;
 mod decrypt;
 mod links;
 mod playback;

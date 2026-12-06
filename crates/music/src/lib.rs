@@ -40,12 +40,12 @@ pub use features::{Feature, Features};
 pub use models::SearchPart;
 pub use models::{
     Album, AlbumCatalogue, AlbumDetail, Arrival, Artist, ArtistCatalogue, ArtistProfile, ArtistRef,
-    Contributor, CoverSize, Credit, Found, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed,
-    ImportedPlaylist, Lyrics, LyricsHit, LyricsLane, LyricsLine, LyricsQuery, LyricsWord, Meta,
-    PinOutcome, PinTarget, PinTargetKind, Playlist, PlaylistDetail, RadioStation, ReleaseType,
-    RomanizedText, SavedArtist, ScanDepth, ScanReport, SkipSegment, StationDraft, Track, TrackKey,
-    TrackMeta, TrackTags, UpcomingRelease, UserDetail, UserProfile, Voice, WritingSystem,
-    share_text,
+    Contributor, CoverSize, Credit, CreditSection, Found, Genre, GenreDetail, GenreItem,
+    GenreSection, HomeFeed, ImportedPlaylist, Lyrics, LyricsHit, LyricsLane, LyricsLine,
+    LyricsQuery, LyricsWord, Meta, PinOutcome, PinTarget, PinTargetKind, Playlist, PlaylistDetail,
+    RadioStation, ReleaseType, RomanizedText, SavedArtist, ScanDepth, ScanReport, SkipSegment,
+    StationDraft, Track, TrackKey, TrackMeta, TrackTags, UpcomingRelease, UserDetail, UserProfile,
+    Voice, WritingSystem, share_text,
 };
 pub use redact::redact;
 pub use smart::{
@@ -262,6 +262,12 @@ pub trait MusicApi: Send + Sync {
     async fn set_track_saved(&self, track_id: &str, saved: bool) -> Result<()>;
 
     async fn track(&self, track_id: &str) -> Result<Track>;
+
+    /// Everyone the provider credits on a track: performers, writers, producers and engineers,
+    /// then the labels it names as sources. Only the song page asks. A provider that knows
+    /// nobody beyond the track's artists answers an empty list, and the page credits the artists
+    /// by itself.
+    async fn credits(&self, track_id: &str) -> Result<Vec<Credit>>;
 
     /// Resolves a group of track IDs, omitting unavailable rows.
     async fn tracks_by_id(&self, ids: &[String]) -> Result<HashMap<String, Track>> {

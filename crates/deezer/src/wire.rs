@@ -5,8 +5,8 @@
 use std::time::Duration;
 
 use music::{
-    AccountChoice, Album, ArtistRef, Genre, GenreItem, GenreSection, ItemId, Playlist, ReleaseType,
-    SavedArtist, Track, TrackId, TrackMeta, UserProfile, calendar, escape,
+    AccountChoice, Album, ArtistRef, Credit, Genre, GenreItem, GenreSection, ItemId, Playlist,
+    ReleaseType, SavedArtist, Track, TrackId, TrackMeta, UserProfile, calendar, escape,
 };
 use serde_json::Value;
 
@@ -269,6 +269,90 @@ fn versioned(title: &str, version: Option<&str>) -> (String, String) {
         Some(version) => (title.to_owned(), version.to_owned()),
         None => (title.to_owned(), String::new()),
     }
+}
+
+/// Who wrote, produced and engineered a song, read from the contributors `song.getData` lists by
+/// role, after the track's own artists. Empty when Deezer names nobody beyond the main artists,
+/// so the song page keeps crediting the artists by itself.
+pub fn credits(value: &Value, artists: &[ArtistRef]) -> Vec<Credit> {
+    let Some(contributors) = value.get("SNG_CONTRIBUTORS").and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    let others: Vec<Credit> = contributors
+        .iter()
+        .filter(|(key, _)| !matches!(key.as_str(), "main_artist" | "mainartist"))
+        .flat_map(|(key, names)| {
+            // Deezer keys its roles by their DDEX codes, save for a few of its own.
+            let role = match key.as_str() {
+                "author" => "Lyricist".to_owned(),
+                "artist" => "Performer".to_owned(),
+                "featuring" | "featured_artist" => "Featured artist".to_owned(),
+                other => crate::ddex::role(other)
+                    .unwrap_or_else(|| Credit::role_name(&other.replace('_', " "))),
+            };
+            names
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(|name| escape::unescape(name.trim()).into_owned())
+                .filter(|name| !name.is_empty())
+                // Its plain artists repeat the track's own, once by name and once as the
+                // joined line, so only the other performers are kept.
+                .filter(|name| key != "artist" || !names_track_artists(name, artists))
+                .map(move |name| Credit {
+                    name,
+                    role: role.clone(),
+                    id: None,
+                    section: None,
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    if others.is_empty() {
+        return Vec::new();
+    }
+    // The track's artists keep their ids, but only those Deezer lists as main artists are
+    // credited as one. The rest are guests, whom the contributors name as featured.
+    let main: Vec<&str> = ["main_artist", "mainartist"]
+        .iter()
+        .filter_map(|key| contributors.get(*key).and_then(Value::as_array))
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    artists
+        .iter()
+        .map(|artist| {
+            let leads = main.is_empty()
+                || main
+                    .iter()
+                    .any(|name| escape::unescape(name.trim()).eq_ignore_ascii_case(&artist.name));
+            Credit {
+                name: artist.name.clone(),
+                role: match leads {
+                    true => "Main artist",
+                    false => "Featured artist",
+                }
+                .to_owned(),
+                id: artist.id.clone(),
+                section: None,
+            }
+        })
+        .chain(others)
+        .collect()
+}
+
+/// Whether `name` is one of the track's artists or several of them joined into one line.
+fn names_track_artists(name: &str, artists: &[ArtistRef]) -> bool {
+    let mut names: Vec<&str> = artists.iter().map(|artist| artist.name.as_str()).collect();
+    // The longest first, so `Earth, Wind & Fire` goes before any shorter name inside it.
+    names.sort_by_key(|name| std::cmp::Reverse(name.len()));
+    let mut rest = name.to_lowercase();
+    for artist in names.into_iter().filter(|artist| !artist.is_empty()) {
+        rest = rest.replace(&artist.to_lowercase(), "");
+    }
+    rest.chars()
+        .all(|c| c == ',' || c == '&' || c.is_whitespace())
 }
 
 /// One track from either api. Anything the response omits falls back to a neutral default;

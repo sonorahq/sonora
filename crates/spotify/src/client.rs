@@ -14,9 +14,9 @@ use crate::{
     albums, artists, collection, connect::sequence, playlists, profiles, search, streams, wire,
 };
 use music::{
-    Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, CoverSize, Genre,
-    GenreDetail, HomeFeed, Playlist, PlaylistDetail, RadioSeed, SavedArtist, Track, UserDetail,
-    UserProfile,
+    Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, CoverSize, Credit,
+    Genre, GenreDetail, HomeFeed, Playlist, PlaylistDetail, RadioSeed, SavedArtist, Track,
+    UserDetail, UserProfile,
 };
 
 pub struct SpotifyClient {
@@ -136,6 +136,11 @@ impl MusicApi for SpotifyClient {
             .await?
             .remove(&uri)
             .context("track metadata is missing")
+    }
+
+    async fn credits(&self, track_id: &str) -> Result<Vec<Credit>> {
+        let found = self.session.api().track_credits(track_id).await?;
+        Ok(crate::credits::credits(found))
     }
 
     async fn tracks_by_id(&self, ids: &[String]) -> Result<HashMap<String, Track>> {

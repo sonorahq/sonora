@@ -16,8 +16,8 @@ use tokio::sync::mpsc;
 use super::albums::{ALBUM_PREFIX, hydrate_saved_albums};
 use crate::{auth::sign_in_error, feeds, wire};
 use music::{
-    ArtistRef, Credit, GenreItem, ItemId, Page, PinTarget, PinTargetKind, SavedCollectionPages,
-    Track, TrackId, TrackMeta,
+    ArtistRef, GenreItem, ItemId, Page, PinTarget, PinTargetKind, SavedCollectionPages, Track,
+    TrackId, TrackMeta,
 };
 use spotifyapis::proto::collection::{CollectionItem, DeltaRequest, PageRequest, WriteRequest};
 use spotifyapis::proto::extended_metadata::{
@@ -404,28 +404,6 @@ pub(super) fn track_from(uri: &str, track: &TrackMessage) -> Track {
                 .filter(|external| external.kind().eq_ignore_ascii_case("isrc"))
                 .find_map(|external| non_empty(external.id.as_deref()).map(str::to_owned)),
             languages: track.language_of_performance.clone(),
-            credits: track
-                .artist_with_role
-                .iter()
-                .filter_map(|credit| {
-                    let name = non_empty(credit.artist_name.as_deref())?.to_owned();
-                    let role = match credit.role {
-                        Some(1) => "Main artist",
-                        Some(2) => "Featured artist",
-                        Some(3) => "Remixer",
-                        Some(4) => "Actor",
-                        Some(5) => "Composer",
-                        Some(6) => "Conductor",
-                        Some(7) => "Orchestra",
-                        _ => "Performer",
-                    };
-                    Some(Credit {
-                        name,
-                        role: role.to_owned(),
-                        id: base62(credit.artist_gid()).map(ItemId::provider),
-                    })
-                })
-                .collect(),
             ..TrackMeta::default()
         }
         .into(),

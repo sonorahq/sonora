@@ -5,6 +5,7 @@ mod accounts;
 mod auth;
 mod cast;
 mod client;
+mod credits;
 mod genres;
 mod googlecast;
 mod links;

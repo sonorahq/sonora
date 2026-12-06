@@ -1,13 +1,13 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Weak};
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, UNIX_EPOCH};
 
 use anyhow::{Result, anyhow};
 use async_trait::async_trait;
 use moka::{future::Cache, sync::Cache as SyncCache};
 use music::{
-    Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, GenreDetail,
-    ItemId, MusicApi, PlaylistDetail, PlaylistPreview, Track,
+    Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Credit,
+    GenreDetail, ItemId, MusicApi, PlaylistDetail, PlaylistPreview, Track,
 };
 use tokio::sync::mpsc;
 
@@ -16,6 +16,10 @@ const ARTIST_PROFILES: usize = 64;
 const ALBUMS: usize = 48;
 const ALBUM_CATALOGUES: usize = 48;
 const SONGS: usize = 64;
+/// The most portraits a song page asks for beyond the lead artist's.
+const PORTRAITS: usize = 16;
+/// How long a song page waits for the provider's full credits before it shows the track's own.
+const CREDITS_DEADLINE: Duration = Duration::from_secs(10);
 
 #[async_trait]
 trait CatalogBackend: Send + Sync {
@@ -37,6 +41,9 @@ trait CatalogBackend: Send + Sync {
     async fn artist_profile(&self, id: &str) -> Result<ArtistProfile>;
     async fn artist_images(&self, ids: Vec<String>) -> Result<HashMap<String, String>>;
     async fn track(&self, id: &str) -> Result<Track>;
+    async fn credits(&self, _id: &str) -> Result<Vec<Credit>> {
+        Ok(Vec::new())
+    }
     async fn album(&self, id: &str) -> Result<AlbumDetail>;
     async fn song_album(&self, _id: &str) -> Result<Option<Album>> {
         Ok(None)
@@ -99,6 +106,9 @@ impl CatalogBackend for ApiBackend {
     }
     async fn track(&self, id: &str) -> Result<Track> {
         self.0.track(id).await
+    }
+    async fn credits(&self, id: &str) -> Result<Vec<Credit>> {
+        self.0.credits(id).await
     }
     async fn album(&self, id: &str) -> Result<AlbumDetail> {
         let mut album = self.0.album(id).await?;
@@ -189,6 +199,8 @@ impl<T: Send + Sync + 'static> CatalogCache<T> {
 
 pub(crate) struct SongPage {
     pub(crate) track: Track,
+    /// Everyone the provider credits on the track, as [`MusicApi::credits`] answered.
+    pub(crate) credits: Vec<Credit>,
     pub(crate) album: Option<Arc<AlbumDetail>>,
     pub(crate) artist: Option<Arc<ArtistProfile>>,
     pub(crate) portraits: HashMap<String, String>,
@@ -387,30 +399,39 @@ impl CatalogSource {
     pub(crate) async fn song(&self, id: &str) -> Result<Arc<SongPage>> {
         self.songs
             .load(id, async {
-                let mut track = self.backend.track(id).await?;
+                // The credits are extra, so a provider that never answers for them only costs
+                // the page its credits, and the page then credits the track's artists alone.
+                let credits = async {
+                    tokio::time::timeout(CREDITS_DEADLINE, self.backend.credits(id))
+                        .await
+                        .unwrap_or_else(|_| Err(anyhow!("timed out")))
+                        .unwrap_or_else(|error| {
+                            log::warn!("catalog: cannot load the credits of {id}: {error:#}");
+                            Vec::new()
+                        })
+                };
+                let (mut track, credits) =
+                    tokio::try_join!(self.backend.track(id), async { Ok(credits.await) })?;
                 let album_id = track.album_id.clone();
                 let artist_id = track
                     .artist_refs
                     .first()
                     .and_then(|artist| artist.id.clone());
-                let mut credit_ids = track
-                    .meta
-                    .credits
+                // The track's artists first, then the performers, so a sheet of dozens of
+                // engineers never asks the provider for dozens of portraits.
+                let mut seen = HashSet::new();
+                let mut credited = credits.iter().collect::<Vec<_>>();
+                credited.sort_by_key(|credit| credit.section());
+                let credit_ids = track
+                    .artist_refs
                     .iter()
-                    .filter_map(|credit| credit.id.clone())
-                    .chain(
-                        track
-                            .artist_refs
-                            .iter()
-                            .filter_map(|artist| artist.id.clone()),
-                    )
-                    .collect::<HashSet<_>>()
-                    .into_iter()
-                    .collect::<Vec<_>>();
-                if let Some(artist_id) = &artist_id {
-                    credit_ids.retain(|id| id != artist_id);
-                }
-                let credit_ids: Vec<String> = credit_ids.iter().map(ItemId::to_string).collect();
+                    .filter_map(|artist| artist.id.clone())
+                    .chain(credited.into_iter().filter_map(|credit| credit.id.clone()))
+                    .filter(|id| artist_id.as_ref() != Some(id))
+                    .filter(|id| seen.insert(id.clone()))
+                    .take(PORTRAITS)
+                    .map(|id| ItemId::to_string(&id))
+                    .collect::<Vec<String>>();
                 let primary_artist = artist_id.clone();
                 let album = async {
                     match album_id {
@@ -476,6 +497,7 @@ impl CatalogSource {
                 }
                 Ok(SongPage {
                     track,
+                    credits,
                     album,
                     artist,
                     portraits,

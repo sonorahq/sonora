@@ -36,7 +36,7 @@ const SEARCH_OTHERS: usize = 30;
 /// The fields every listing asks for beyond what Jellyfin sends anyway.
 const FIELDS: &str = "ChildCount,DateCreated,Genres";
 /// The fields of a single track, which add who wrote it and what its file holds.
-const TRACK_FIELDS: &str = "ChildCount,DateCreated,Genres,People,MediaStreams";
+const TRACK_FIELDS: &str = "ChildCount,DateCreated,Genres,MediaStreams";
 /// The fields of an album page, which add the label.
 const ALBUM_FIELDS: &str = "ChildCount,DateCreated,Genres,Studios";
 /// The fields an artist page asks for, which add the biography.
@@ -928,6 +928,11 @@ impl MusicApi for JellyfinClient {
     async fn track(&self, track_id: &str) -> Result<Track> {
         let item = self.item_with(track_id, TRACK_FIELDS, "song").await?;
         Ok(self.covers.track(item))
+    }
+
+    async fn credits(&self, track_id: &str) -> Result<Vec<music::Credit>> {
+        let item = self.item_with(track_id, "People", "song").await?;
+        Ok(wire::credits(&item))
     }
 
     /// Tells the server what plays, through the session reports every Jellyfin client sends.

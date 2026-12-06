@@ -475,6 +475,16 @@ impl MusicApi for LocalClient {
             .ok_or_else(|| anyhow!("cannot find local track {track_id}"))
     }
 
+    /// Everyone the file's tags credit, read from the file on a blocking thread, since a share
+    /// can take a while to answer.
+    async fn credits(&self, track_id: &str) -> Result<Vec<music::Credit>> {
+        let track_id = self.current_id(track_id);
+        let path = crate::wire::path_from_track_id(&track_id)
+            .with_context(|| format!("{track_id} is no local file"))?
+            .to_path_buf();
+        Ok(tokio::task::spawn_blocking(move || crate::wire::credits(&path)).await?)
+    }
+
     /// Every playlist with its count and cover, from one read of all their tracks.
     async fn playlists(&self) -> Result<Vec<Playlist>> {
         let listed = self.store.list()?;

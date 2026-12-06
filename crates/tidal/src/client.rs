@@ -1266,6 +1266,16 @@ impl MusicApi for TidalClient {
         wire::track(&answer).with_context(|| format!("cannot read the tidal track {track_id}"))
     }
 
+    async fn credits(&self, track_id: &str) -> Result<Vec<music::Credit>> {
+        let answer = self
+            .get(
+                &format!("/tracks/{}/credits", escape::component(track_id)),
+                &[],
+            )
+            .await?;
+        Ok(wire::credits(&answer))
+    }
+
     /// The listener's own playlists and the ones they follow, in one listing.
     async fn playlists(&self) -> Result<Vec<Playlist>> {
         let user_id = self.user_id().await;
