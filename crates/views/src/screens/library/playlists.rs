@@ -132,8 +132,8 @@ impl PlaylistSource {
         blend::joined(self.library.read(cx), LibraryState::playlists)
     }
 
-    /// The top-level folders of both shelves, the streaming ones first. They take the first
-    /// rows, so they lead the page while nothing is sorted.
+    /// The top-level folders of both shelves, the streaming ones first. They take the rows after
+    /// the playlists, so a playlist keeps its row, and a selection with it, when folders arrive.
     fn tops<'a>(&self, cx: &'a App) -> Joined<'a, ItemId> {
         let library = self.library.read(cx);
         Joined::new(
@@ -143,13 +143,14 @@ impl PlaylistSource {
     }
 
     fn folder<'a>(&self, row: usize, cx: &'a App) -> Option<&'a Folder> {
-        let id = self.tops(cx).get(row)?;
+        let id = self
+            .tops(cx)
+            .get(row.checked_sub(self.playlists(cx).len())?)?;
         self.library.read(cx).outline(Shelf::of(id)).folder(id)
     }
 
     fn playlist<'a>(&self, row: usize, cx: &'a App) -> Option<&'a Playlist> {
-        self.playlists(cx)
-            .get(row.checked_sub(self.tops(cx).len())?)
+        self.playlists(cx).get(row)
     }
 
     /// Whether `playlist` stays on the page under the filters and the `query`.
@@ -166,8 +167,8 @@ impl PlaylistSource {
     }
 
     /// A folder stays while a playlist inside it does, however deep, or while the query names
-    /// the folder and the filters keep something inside. A search then never hides a match
-    /// behind a folder whose name it does not mention.
+    /// the folder and either no filter is on or the filters keep something inside. A search then
+    /// never hides a match behind a folder whose name it does not mention.
     fn keeps_folder(&self, folder: &Folder, query: &str, cx: &App) -> bool {
         let library = self.library.read(cx);
         let inside: Vec<&Playlist> = library
@@ -177,6 +178,7 @@ impl PlaylistSource {
             .filter_map(|id| library.playlist(id))
             .collect();
         match holds(&folder.name, query) {
+            true if !self.filtered(cx) => true,
             true => inside.iter().any(|playlist| self.keeps(playlist, "", cx)),
             false => inside
                 .iter()
@@ -275,6 +277,10 @@ impl TableSource for PlaylistSource {
         })
     }
 
+    fn leads(&self, row: usize, cx: &App) -> bool {
+        self.folder(row, cx).is_some()
+    }
+
     fn numbered(&self, row: usize, cx: &App) -> bool {
         self.folder(row, cx).is_none()
     }
@@ -287,20 +293,15 @@ impl TableSource for PlaylistSource {
             .is_some_and(|playlist| self.keeps(playlist, query, cx))
     }
 
-    /// Folders lead whichever way the page is sorted. Only a name sort orders them among
-    /// themselves, since they have no owner, count or date of their own.
+    /// Only a name sort orders the folders among themselves, since they have no owner, count or
+    /// date of their own. The table puts them ahead of the playlists through `leads`.
     fn sort(&self, field: PlaylistField, direction: Sort, rows: &mut [usize], cx: &App) {
-        let tops = self.tops(cx).len();
-        rows.sort_by_key(|&row| row >= tops);
-        let split = rows.partition_point(|&row| row < tops);
-        let (folders, playlists) = rows.split_at_mut(split);
+        let listed = self.playlists(cx).len();
+        rows.sort_by_key(|&row| row >= listed);
+        let (playlists, folders) = rows.split_at_mut(rows.partition_point(|&row| row < listed));
         if field == PlaylistField::Name {
             let name = |row: &usize| self.folder(*row, cx).map(|folder| folder.name.as_str());
             sort_folded_by(folders, direction, name);
-        }
-
-        for row in playlists.iter_mut() {
-            *row -= tops;
         }
         match field {
             PlaylistField::Name => {
@@ -317,9 +318,6 @@ impl TableSource for PlaylistSource {
                     playlists.sort_by(|&a, &b| self.compare_playlists(field, b, a, cx))
                 }
             },
-        }
-        for row in playlists.iter_mut() {
-            *row += tops;
         }
     }
 

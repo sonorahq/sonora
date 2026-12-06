@@ -47,7 +47,7 @@ impl FolderShuffle {
 
     /// Reads every playlist in `playlists` and starts their tracks shuffled. A playlist that
     /// fails to load is left out rather than failing the lot, and a second press while one read
-    /// runs does nothing.
+    /// runs does nothing. Anything the listener starts before the reads finish wins over it.
     pub fn play(&mut self, shelf: Shelf, playlists: Vec<ItemId>, cx: &mut Context<Self>) {
         if playlists.is_empty() || self.gathering.is_some() {
             return;
@@ -58,13 +58,16 @@ impl FolderShuffle {
 
         let io = self.io.clone();
         let playback = self.playback.clone();
+        let pressed_over = playback.read(cx).shown_origin(cx);
         self.gathering = Some(cx.spawn(async move |this, cx| {
             let tracks =
                 join(io.spawn(async move { anyhow::Ok(gather(client, playlists).await) })).await;
 
             this.update(cx, |this, cx| {
                 this.gathering = None;
+                let moved_on = playback.read(cx).shown_origin(cx) != pressed_over;
                 match tracks {
+                    Ok(_) if moved_on => {}
                     Ok(tracks) if tracks.is_empty() => {}
                     Ok(tracks) => playback.update(cx, |playback, cx| {
                         playback.shuffle_any(tracks, None, cx);

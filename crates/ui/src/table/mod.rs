@@ -261,6 +261,12 @@ pub trait TableSource: 'static {
         true
     }
 
+    /// Whether `row` comes before every row that does not, whichever way the table is sorted,
+    /// as a folder leads the playlists beside it.
+    fn leads(&self, _row: usize, _cx: &App) -> bool {
+        false
+    }
+
     /// Whether `row` takes a number in the index column. A row that does not, as a folder
     /// among playlists, leaves the count to the rows after it.
     fn numbered(&self, _row: usize, _cx: &App) -> bool {
@@ -858,6 +864,7 @@ impl<S: TableSource> TableDelegate<S> {
         if let Some((field, direction)) = self.sort {
             self.source.sort(field, direction, &mut order, cx);
         }
+        order.sort_by_key(|row| !self.source.leads(*row, cx));
         if let Some(limit) = self.limit {
             order.truncate(limit);
         }

@@ -186,10 +186,11 @@ impl Pins {
                 continue;
             }
             let held = library.state(shelf);
-            for playlist in held.playlists() {
-                (&playlist.id, &playlist.name, &playlist.cover).hash(&mut hasher);
-            }
             let outline = library.outline(shelf);
+            for playlist in held.playlists() {
+                let filed = outline.is_filed(&playlist.id);
+                (&playlist.id, &playlist.name, &playlist.cover, filed).hash(&mut hasher);
+            }
             for id in outline.top() {
                 (id, outline.folder(id).map(|folder| &folder.name)).hash(&mut hasher);
             }
