@@ -174,21 +174,12 @@ pub enum Saver {
 }
 
 impl Saver {
-    pub const ALL: [Self; 4] = [Self::Off, Self::Light, Self::Medium, Self::Strong];
-
     pub fn id(self) -> &'static str {
         match self {
             Self::Off => "off",
             Self::Light => "light",
             Self::Medium => "medium",
             Self::Strong => "strong",
-        }
-    }
-
-    pub fn label(self) -> SharedString {
-        match self.rate() {
-            Some(fps) => t!("unit-fps", value = fps),
-            None => t!("saver-off"),
         }
     }
 

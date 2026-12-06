@@ -1,18 +1,15 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, SharedString, div};
+use gpui::{AnyElement, Context, SharedString};
 use i18n::{Language, t};
 use router::Screen;
-use state::{AppSettings, Source};
-use ui::{Button, MenuItem, Picker, Saver, Switch};
+use state::Source;
+use ui::{MenuItem, Picker, Switch};
 
 use super::{Group, LANGUAGES, SettingsView, Slot};
 use crate::shared::popups::matches_query;
 
 const STARTUP: &str = "startup";
 const PROVIDER: &str = "provider";
-
-/// The setter a frame cap stepper writes its choice through.
-type SetCap = fn(&mut AppSettings, Saver, &mut Context<AppSettings>);
 
 impl SettingsView {
     /// The General page: how Sonora starts, how its window lives on the desktop, and how its
@@ -27,8 +24,7 @@ impl SettingsView {
             ]),
             Group::new("settings-group-window")
                 .rows([Slot::Tray, Slot::TrayIcon, Slot::NowPlayingOnFileOpen])
-                .rows(taskbar_slots())
-                .rows([Slot::FrameCap, Slot::Saver]),
+                .rows(taskbar_slots()),
             Group::new("settings-group-context-menus").rows([Slot::AdaptiveMenu]),
         ]
     }
@@ -196,99 +192,6 @@ impl SettingsView {
         );
 
         self.row(t!("settings-language"), picker.into_any_element())
-    }
-
-    /// The frame cap of a window in the background, as a stepper.
-    pub(super) fn saver_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let current = self.settings.read(cx).saver();
-        self.cap_row(
-            "saver",
-            "settings-saver",
-            "settings-saver-detail",
-            current,
-            AppSettings::set_saver,
-            cx,
-        )
-    }
-
-    /// The frame cap the window keeps even in front, as a stepper.
-    pub(super) fn frame_cap_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let current = self.settings.read(cx).frame_cap();
-        self.cap_row(
-            "frame-cap",
-            "settings-frame-cap",
-            "settings-frame-cap-detail",
-            current,
-            AppSettings::set_frame_cap,
-            cx,
-        )
-    }
-
-    /// A frame cap as a stepper: minus caps it lower, plus lifts it towards no cap at all.
-    /// `kind` keeps the ids of two such rows apart.
-    fn cap_row(
-        &self,
-        kind: &'static str,
-        title: &'static str,
-        detail: &'static str,
-        current: Saver,
-        set: SetCap,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let place = Saver::ALL
-            .iter()
-            .position(|saver| *saver == current)
-            .unwrap_or_default();
-        // the savers run from no cap to the lowest, so a lower cap is the next one along
-        let lower = Saver::ALL.get(place + 1).copied();
-        let higher = place
-            .checked_sub(1)
-            .and_then(|place| Saver::ALL.get(place))
-            .copied();
-        let step =
-            |id: SharedString, label: &'static str, name: &'static str, next: Option<Saver>| {
-                Button::new(id)
-                    .label(label)
-                    .name(i18n::lookup(name, None))
-                    .small()
-                    .outline()
-                    .disabled(next.is_none())
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let Some(next) = next else { return };
-                        this.settings
-                            .update(cx, |settings, cx| set(settings, next, cx));
-                        cx.notify();
-                    }))
-            };
-
-        let stepper = div()
-            .id(SharedString::from(format!("settings-{kind}-stepper")))
-            .role(gpui::accesskit::Role::Group)
-            .aria_label(i18n::lookup(title, None))
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(step(
-                format!("{kind}-lower").into(),
-                "\u{2212}",
-                "settings-saver-lower",
-                lower,
-            ))
-            .child(ui::spoken_steady(
-                SharedString::from(format!("settings-{kind}-value")),
-                current.label(),
-                Saver::ALL.map(Saver::label),
-            ))
-            .child(step(
-                format!("{kind}-higher").into(),
-                "+",
-                "settings-saver-higher",
-                higher,
-            ));
-
-        super::Row::new(i18n::lookup(title, None), stepper.into_any_element())
-            .detail(i18n::lookup(detail, None))
-            .into_any_element()
     }
 
     pub(super) fn adaptive_menu_row(&self, cx: &mut Context<Self>) -> AnyElement {

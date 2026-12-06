@@ -1902,7 +1902,8 @@ impl AppSettings {
         Saver::from_id(&self.values.appearance.battery_saver)
     }
 
-    /// The frame cap the window keeps even while it is in front. Applies from the next start.
+    /// The frame cap the window keeps even while it is in front. Set only in settings.json and
+    /// read once at start.
     pub fn frame_cap(&self) -> Saver {
         Saver::from_id(&self.values.appearance.frame_cap)
     }
@@ -2965,22 +2966,6 @@ impl AppSettings {
         }
         self.state.system_theme = kind.id().to_owned();
         self.schedule_state_save(cx);
-    }
-
-    pub fn set_saver(&mut self, saver: Saver, cx: &mut Context<Self>) {
-        if self.saver() == saver {
-            return;
-        }
-        self.values.appearance.battery_saver = saver.id().to_owned();
-        self.schedule_save(cx);
-    }
-
-    pub fn set_frame_cap(&mut self, cap: Saver, cx: &mut Context<Self>) {
-        if self.frame_cap() == cap {
-            return;
-        }
-        self.values.appearance.frame_cap = cap.id().to_owned();
-        self.schedule_save(cx);
     }
 
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
