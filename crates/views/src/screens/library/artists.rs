@@ -6,6 +6,7 @@ use ui::{ActiveTheme as _, Filter, FilterChange, FlagAxis};
 
 use gpui::{AnyElement, App, Entity, SharedString};
 use i18n::t;
+use music::ItemId;
 use music::SavedArtist;
 use state::{Library, LibraryPart, LibraryState, Network, Origin, Playback, Shelf, Sonora};
 use ui::rank::{ESSENTIAL, HANDY};
@@ -93,7 +94,7 @@ pub(super) struct ArtistSource {
 /// downloads change in number.
 struct Heard {
     stamp: (usize, usize),
-    artists: HashSet<String>,
+    artists: HashSet<ItemId>,
 }
 
 impl ArtistSource {
@@ -139,7 +140,7 @@ impl ArtistSource {
 
     /// Whether there is downloaded music of an artist, on a downloaded album or playlist or in
     /// a downloaded song of the streaming shelf. This is what offline mode keeps its artists to.
-    fn downloaded(&self, id: &str, cx: &App) -> bool {
+    fn downloaded(&self, id: &ItemId, cx: &App) -> bool {
         let tracks = self.library.read(cx).state(Shelf::Streaming).tracks();
         let downloads = Sonora::global(cx).downloads.read(cx);
         let stamp = (tracks.len(), downloads.len());
@@ -149,12 +150,8 @@ impl ArtistSource {
                 .iter()
                 .filter(|track| track.provider_id().is_some_and(|id| downloads.has(id)))
                 .flat_map(|track| track.artist_refs.iter())
-                .filter_map(|artist| artist.id.as_deref());
-            let artists = downloads
-                .credited()
-                .chain(kept)
-                .map(str::to_owned)
-                .collect();
+                .filter_map(|artist| artist.id.as_ref());
+            let artists = downloads.credited().chain(kept).cloned().collect();
             *heard = Some(Heard { stamp, artists });
         }
         heard

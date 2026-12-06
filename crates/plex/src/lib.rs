@@ -4,6 +4,7 @@ pub(crate) mod auth;
 mod client;
 mod lyrics;
 mod playback;
+mod smart;
 mod tv;
 mod wire;
 
@@ -12,7 +13,9 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
-use music::features::{CollectionRadio, Downloads, Keeps, PlainDownloads, Playcounts, Radio};
+use music::features::{
+    CollectionRadio, Downloads, Keeps, PlainDownloads, Playcounts, Radio, SmartPlaylists,
+};
 use music::{
     AccountChoice, AccountChoices, AccountKind, Catalog, Features, InputSource, MusicApi as _,
     MusicProvider, PlaybackFactory, PromptSink, ProviderSession, Shape, SignIn, SignInFailure,
@@ -227,6 +230,10 @@ impl MusicProvider for PlexProvider {
         self.slug
     }
 
+    fn kind(&self) -> &'static str {
+        SLUG
+    }
+
     fn keeps_several(&self) -> bool {
         true
     }
@@ -312,6 +319,7 @@ fn session(client: PlexClient, profile: music::UserProfile) -> ProviderSession {
         features: Features::default()
             .with::<dyn Radio>(api.clone())
             .with::<dyn CollectionRadio>(api.clone())
+            .with::<dyn SmartPlaylists>(api.clone())
             .fact(Playcounts)
             .fact(Keeps)
             .fact(Downloads)

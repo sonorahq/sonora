@@ -21,6 +21,7 @@ use ui::{
 use crate::chrome::Chrome;
 use crate::shared::hero::release_date_label;
 use crate::shared::menus::{CardMenu, Item};
+use crate::shared::shelved::routed;
 
 const PLAY: &str = "icons/play.svg";
 const PLAYING: &str = "icons/music-2.svg";
@@ -299,35 +300,38 @@ pub(crate) fn artist_links(
 ) -> InlineLinks {
     InlineLinks::new(
         id,
-        artists
-            .iter()
-            .map(|artist| InlineLink::new(artist.name.clone(), artist.id.clone().map(Into::into))),
+        artists.iter().map(|artist| {
+            InlineLink::new(
+                artist.name.clone(),
+                artist.id.clone().map(|id| id.text().into()),
+            )
+        }),
         fallback,
         color,
     )
     .on_click(|id, cx| navigate(Destination::Artist(id), cx))
     .on_secondary(artist_menu_at)
     .pin_with(|link, cx| {
-        let id = link.value.as_deref()?;
+        let id = routed(link.value.as_deref()?);
         let library = Sonora::global(cx).library.read(cx);
-        let cover = library.artist(id).and_then(|artist| artist.cover.clone());
-        Some(Pin::new(PinKind::Artist, id, link.label.as_ref()).cover(cover))
+        let cover = library.artist(&id).and_then(|artist| artist.cover.clone());
+        Some(Pin::new(PinKind::Artist, id.to_string(), link.label.as_ref()).cover(cover))
     })
 }
 
 /// Opens an artist's menu where the pointer is, for a right click on the artist's name.
 fn artist_menu_at(link: &InlineLink, event: &MouseDownEvent, window: &mut Window, cx: &mut App) {
-    let Some(id) = link.value.as_deref() else {
+    let Some(id) = link.value.as_deref().map(routed) else {
         return;
     };
     let sonora = Sonora::global(cx);
     let artist = sonora
         .library
         .read(cx)
-        .artist(id)
+        .artist(&id)
         .cloned()
         .unwrap_or_else(|| SavedArtist {
-            id: id.to_owned(),
+            id,
             name: link.label.to_string(),
             ..SavedArtist::default()
         });

@@ -18,8 +18,8 @@ use jiff::civil::Date;
 
 use crate::{
     Arrival, ArtistCatalogue, ImportedPlaylist, MediaKind, MusicApi, Offer, PinOutcome, PinTarget,
-    PinTargetKind, RadioSeed, RadioStation, SkipSegment, SmartPlaylist, SmartPlaylistUpdate,
-    SmartRules, StationDraft, Track, TrackTags,
+    PinTargetKind, RadioSeed, RadioStation, RuleVocabulary, SkipSegment, SmartPlaylist,
+    SmartPlaylistUpdate, SmartRules, StationDraft, Track, TrackTags,
 };
 
 /// A type that can sit in [`Features`]. Only the feature traits and facts of this module
@@ -113,17 +113,18 @@ pub trait NewReleases: Send + Sync {
 /// The provider keeps sidebar pins of its own. Without it a pin lives in Sonora's settings alone.
 #[async_trait]
 pub trait Pins: Send + Sync {
-    /// Changes the provider's own pin for `uri`, one of the uris `pin_targets` lists or
-    /// `pin_uri` builds.
-    async fn set_pinned(&self, uri: &str, pinned: bool) -> Result<PinOutcome>;
+    /// Changes the provider's own pin for the item of `kind` with the provider's `id`, listed by
+    /// `pin_targets` or not. An item the provider cannot pin answers `PinOutcome::Outside`, so
+    /// Sonora keeps the pin itself.
+    async fn set_pinned(&self, kind: PinTargetKind, id: &str, pinned: bool) -> Result<PinOutcome>;
 
     /// What the provider can pin, each saying whether it is pinned now. A provider may list
-    /// only its pinned items and answer `pin_uri` for the rest.
+    /// only its pinned items.
     async fn pin_targets(&self) -> Result<Vec<PinTarget>>;
 
-    /// The uri `set_pinned` takes for an item `pin_targets` does not list. `None` means only a
-    /// listed item can be pinned on the provider's side.
-    fn pin_uri(&self, kind: PinTargetKind, id: &str) -> Option<String>;
+    /// Whether the provider can pin the item of `kind` with the provider's `id`, so Sonora keeps
+    /// any other pin to itself without asking.
+    fn pins(&self, kind: PinTargetKind, id: &str) -> bool;
 }
 
 /// The listener can give an owned playlist a cover of their own and take it off again.
@@ -187,6 +188,11 @@ pub trait SmartPlaylists: Send + Sync {
         playlist_id: &str,
         update: SmartPlaylistUpdate,
     ) -> Result<SmartPlaylist>;
+
+    /// The fields and operators the provider's rules take.
+    fn vocabulary(&self) -> RuleVocabulary {
+        RuleVocabulary::NAVIDROME
+    }
 }
 
 /// The account keeps internet radio stations on its server. Stations of Sonora's own play with

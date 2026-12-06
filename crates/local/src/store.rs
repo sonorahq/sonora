@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result};
-use music::{LOCAL_PLAYLIST_PREFIX, ScanReport, Track, TrackId};
+use music::{ItemId, LOCAL_PLAYLIST_PREFIX, ScanReport, Track, TrackId};
 use rusqlite::{Connection, OptionalExtension as _, params};
 use storage::Database;
 
@@ -64,7 +64,7 @@ impl Store {
             .collect();
         let albums: HashSet<&str> = tracks
             .iter()
-            .filter_map(|track| track.album_id.as_deref())
+            .filter_map(|track| track.album_id.as_ref().map(ItemId::as_str))
             .collect();
         let mut connection = self.open()?;
         let transaction = connection

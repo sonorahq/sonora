@@ -13,6 +13,7 @@
 
 mod auth;
 mod client;
+mod credits;
 mod links;
 mod playback;
 mod progressive;

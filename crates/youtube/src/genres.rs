@@ -1,7 +1,9 @@
 use std::sync::Arc;
 
 use anyhow::Result;
-use music::{Feed, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, SavedArtist, Track};
+use music::{
+    Feed, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, ItemId, SavedArtist, Track,
+};
 use serde_json::{Value, json};
 use ytmusic::nav::Nav as _;
 use ytmusic::{Client, YtMusic, parse};
@@ -378,7 +380,7 @@ fn artist(node: &Value) -> Option<SavedArtist> {
     }
 
     Some(SavedArtist {
-        id: id.to_owned(),
+        id: ItemId::provider(id),
         name: renderer.run_text(&["title"])?,
         cover: wire::cover(&parse::thumbnails(renderer)),
         added_at: None,
@@ -397,9 +399,7 @@ fn card(item: &Value) -> Option<Genre> {
     let button = item.get("musicNavigationButtonRenderer")?;
 
     Some(Genre {
-        id: button
-            .str_at(&["clickCommand", "browseEndpoint", "params"])?
-            .to_owned(),
+        id: ItemId::provider(button.str_at(&["clickCommand", "browseEndpoint", "params"])?),
         name: button.run_text(&["buttonText"])?,
         cover: None,
     })

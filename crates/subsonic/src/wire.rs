@@ -1,10 +1,12 @@
 use std::time::Duration;
 
 use music::{
-    Album, ArtistRef, Playlist, ReleaseType, SavedArtist, Track, TrackId, TrackMeta, UserProfile,
-    iso_8601_to_epoch,
+    Album, ArtistRef, Credit, ItemId, Playlist, ReleaseType, SavedArtist, Track, TrackId,
+    TrackMeta, UserProfile, iso_8601_to_epoch,
 };
-use opensubsonic::data::{AlbumId3, ArtistId3, Child, ItemDate, ItemGenre, RecordLabel};
+use opensubsonic::data::{
+    AlbumId3, ArtistId3, Child, Contributor, ItemDate, ItemGenre, RecordLabel,
+};
 
 pub fn track(song: Child, cover: Option<String>) -> Track {
     // only an OpenSubsonic server names the album's artists, so a plain one leaves this empty
@@ -30,7 +32,10 @@ pub fn track(song: Child, cover: Option<String>) -> Track {
         artist_refs: artist_refs.into(),
         album: song.album.unwrap_or_default().into(),
         album_artist: album_artist.into(),
-        album_id: song.album_id.filter(|id| !id.is_empty()).map(Into::into),
+        album_id: song
+            .album_id
+            .filter(|id| !id.is_empty())
+            .map(ItemId::provider),
         cover: cover.map(Into::into),
         duration: Duration::from_secs(song.duration.unwrap_or(0).max(0) as u64),
         added_at: iso_8601_to_epoch(song.created.as_deref()),
@@ -44,11 +49,40 @@ pub fn track(song: Child, cover: Option<String>) -> Track {
             tags: song.groupings.unwrap_or_default(),
             moods: song.moods.unwrap_or_default(),
             bpm: song.bpm.filter(|bpm| *bpm > 0).map(|bpm| bpm as f32),
+            work: song
+                .works
+                .unwrap_or_default()
+                .into_iter()
+                .map(|work| work.name.trim().to_owned())
+                .find(|name| !name.is_empty()),
             ..TrackMeta::default()
         }
         .into(),
         ..Track::default()
     }
+}
+
+/// Everyone an OpenSubsonic server credits on a song beyond its artists, such as composers,
+/// producers and the players of each instrument.
+pub fn credits(contributors: &[Contributor]) -> Vec<Credit> {
+    contributors
+        .iter()
+        .filter(|person| !matches!(person.role.as_str(), "artist" | "albumartist"))
+        .filter(|person| !person.artist.name.trim().is_empty())
+        .map(|person| Credit {
+            name: person.artist.name.trim().to_owned(),
+            // A performer's sub-role is the instrument or voice they performed with.
+            role: Credit::role_name(
+                person
+                    .sub_role
+                    .as_deref()
+                    .filter(|sub| person.role == "performer" && !sub.trim().is_empty())
+                    .unwrap_or(&person.role),
+            ),
+            id: Some(ItemId::provider(&person.artist.id)).filter(|id| !id.is_empty()),
+            section: None,
+        })
+        .collect()
 }
 
 /// The genres a song is filed under. An OpenSubsonic server lists each of them, and any other
@@ -94,7 +128,7 @@ pub fn album(source: AlbumId3, cover: Option<String>, cover_large: Option<String
     let year = source.year.unwrap_or(0);
     let label = labels(source.record_labels.as_deref());
     Album {
-        id: source.id,
+        id: ItemId::provider(source.id),
         name: source.name,
         artists,
         artist_refs,
@@ -143,7 +177,7 @@ pub fn playlist(
     let owner = owner.unwrap_or_default().to_owned();
     Playlist {
         revision: None,
-        id: id.to_owned(),
+        id: ItemId::provider(id),
         name: name.to_owned(),
         owner: owner.clone(),
         owner_id: owner.clone(),
@@ -160,7 +194,7 @@ pub fn playlist(
 
 pub fn saved_artist(source: &ArtistId3, cover: Option<String>) -> SavedArtist {
     SavedArtist {
-        id: source.id.clone(),
+        id: ItemId::provider(source.id.clone()),
         name: source.name.clone(),
         cover,
         added_at: None,
@@ -186,7 +220,7 @@ pub(crate) fn artists_of(
             .iter()
             .map(|item| ArtistRef {
                 name: item.name.clone(),
-                id: Some(item.id.clone()),
+                id: Some(ItemId::provider(item.id.clone())),
                 channel: false,
             })
             .collect();
@@ -208,7 +242,7 @@ pub(crate) fn artists_of(
         (true, _) => Vec::new(),
         (false, id) => vec![ArtistRef {
             name: name.clone(),
-            id,
+            id: id.map(ItemId::provider),
             channel: false,
         }],
     };

@@ -6,8 +6,9 @@ use gpui::prelude::*;
 use gpui::{
     AbsoluteLength, Anchor, AnyElement, AnyWindowHandle, App, Bounds, ClickEvent, DefiniteLength,
     Div, ElementId, Entity, FocusHandle, Focusable as _, Global, Interactivity, Length,
-    MouseButton, MouseClickEvent, MouseDownEvent, Pixels, Point, ScrollEvent, SharedString, Size,
-    Stateful, StyleRefinement, Window, anchored, deferred, div, phi, point, px, svg,
+    MouseButton, MouseClickEvent, MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollEvent,
+    SharedString, Size, Stateful, StyleRefinement, Window, anchored, deferred, div, phi, point, px,
+    svg,
 };
 
 use crate::Artwork;
@@ -49,6 +50,7 @@ const PRIORITY: usize = 2;
 type Close = Rc<dyn Fn(&(), &mut Window, &mut App) + 'static>;
 type Action = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 type StillHeld = Rc<dyn Fn(&App) -> bool>;
+type Header = Box<dyn FnOnce(Option<MenuPress>) -> AnyElement + 'static>;
 
 #[derive(Default)]
 struct Escape(Rc<RefCell<Option<Close>>>);
@@ -587,13 +589,41 @@ impl MenuItem {
     }
 }
 
-/// The press that opened a menu, which picks the row it is released over.
+/// The press that opened a menu, which picks the row it is released over. A header drawn with
+/// `Menu::header_with_press` gets it too, so its own buttons can be picked the same way.
 #[derive(Clone)]
-struct MenuPress {
+pub struct MenuPress {
     button: MouseButton,
     at: Point<Pixels>,
     /// Whether the press still counts, for a menu whose last frame can outlive the press.
     still_held: Option<StillHeld>,
+}
+
+impl MenuPress {
+    /// The button whose release picks what it lands on.
+    pub fn button(&self) -> MouseButton {
+        self.button
+    }
+
+    /// The click that letting go at `event` makes, or `None` when the pointer stayed within
+    /// `HOLD_REACH` of where the button went down or the press has already ended.
+    pub fn release(&self, event: &MouseUpEvent, cx: &App) -> Option<ClickEvent> {
+        if (event.position - self.at).magnitude() <= HOLD_REACH
+            || self.still_held.as_ref().is_some_and(|held| !held(cx))
+        {
+            return None;
+        }
+        Some(ClickEvent::Mouse(MouseClickEvent {
+            down: MouseDownEvent {
+                button: self.button,
+                position: self.at,
+                modifiers: event.modifiers,
+                click_count: 1,
+                first_mouse: false,
+            },
+            up: event.clone(),
+        }))
+    }
 }
 
 #[derive(IntoElement)]
@@ -607,7 +637,7 @@ pub struct Menu {
     priority: usize,
     deferred: bool,
     scrollbar: Option<Entity<Scrollbar>>,
-    header: Option<AnyElement>,
+    header: Option<Header>,
     search: Option<MenuSearch>,
     hover_guard: Option<SubmenuState>,
     /// The states of the submenus this submenu sits inside, outermost first.
@@ -740,14 +770,26 @@ impl Menu {
     }
 
     pub fn header(mut self, header: impl IntoElement) -> Self {
-        self.header = Some(header.into_any_element());
+        let header = header.into_any_element();
+        self.header = Some(Box::new(move |_| header));
+        self
+    }
+
+    /// Draws the header `build` makes from the press that opened the menu, so a button in it
+    /// can be picked by letting go of that press over it, the way a row can.
+    pub fn header_with_press<E: IntoElement>(
+        mut self,
+        build: impl FnOnce(Option<MenuPress>) -> E + 'static,
+    ) -> Self {
+        self.header = Some(Box::new(move |press| build(press).into_any_element()));
         self
     }
 
     /// Draws `search` as the header. The arrow keys and Enter then walk and pick the rows
     /// that can be clicked, and the field keeps focus for as long as the menu is drawn.
     pub fn search(mut self, search: MenuSearch) -> Self {
-        self.header = Some(search.input.clone().into_any_element());
+        let input = search.input.clone();
+        self.header = Some(Box::new(move |_| input.into_any_element()));
         self.search = Some(search);
         self
     }
@@ -806,6 +848,7 @@ impl RenderOnce for Menu {
             above,
             beside,
         } = self;
+        let header = header.map(|header| header(pressed.clone()));
 
         if let Some(search) = search.as_ref() {
             search.hold(window, cx);
@@ -1074,27 +1117,10 @@ impl RenderOnce for Menu {
                         }
                     })
                     .when_some(pressed.clone(), |this, press| {
-                        let MenuPress {
-                            button,
-                            at,
-                            still_held,
-                        } = press;
-                        this.on_mouse_up(button, move |event, window, cx| {
-                            if (event.position - at).magnitude() <= HOLD_REACH
-                                || still_held.as_ref().is_some_and(|held| !held(cx))
-                            {
+                        this.on_mouse_up(press.button(), move |event, window, cx| {
+                            let Some(click) = press.release(event, cx) else {
                                 return;
-                            }
-                            let click = ClickEvent::Mouse(MouseClickEvent {
-                                down: MouseDownEvent {
-                                    button,
-                                    position: at,
-                                    modifiers: event.modifiers,
-                                    click_count: 1,
-                                    first_mouse: false,
-                                },
-                                up: event.clone(),
-                            });
+                            };
                             released(&click, window, cx);
                             if let Some(action) = release_action.as_ref() {
                                 action(&click, window, cx);

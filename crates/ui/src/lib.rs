@@ -13,6 +13,7 @@ mod flight;
 mod form;
 mod glass;
 mod glide;
+mod hint;
 mod hold;
 mod info_card;
 mod inline_links;
@@ -95,6 +96,7 @@ pub use glass::{
     GLASS_BLUR, GLASS_FILL, bar_surface, blurring, frost, glass, popover_fill, popover_surface,
 };
 pub use glide::{Glide, ScrollPosition, scrolling};
+pub use hint::Hint;
 pub use hold::{Held, Hold, held};
 pub use info_card::{Fact, InfoCard};
 pub use inline_links::{InlineLink, InlineLinks};
@@ -115,7 +117,7 @@ pub use layout::{ALWAYS, GRAND, MIN_CONTENT, ROOMY, Room, SNUG, VAST, WIDE};
 pub use lazy::Lazy;
 pub use level_meter::LevelMeter;
 pub use linger::{Linger, lingers};
-pub use menu::{MENU_CONTEXT, Menu, MenuItem, MenuSearch, SubmenuState, close_menu};
+pub use menu::{MENU_CONTEXT, Menu, MenuItem, MenuPress, MenuSearch, SubmenuState, close_menu};
 pub use metrics::{LEADING, Metrics, Rounding, RowSize, Text, snapped, text_width, tucked};
 pub use modal::{Modal, corners};
 pub use motion::{
@@ -130,7 +132,7 @@ pub use otp::{OtpInput, OtpSlots};
 pub use palette::{CoverPalette, palette, tint};
 pub use panel::{Panel, Side};
 pub use picker::Picker;
-pub use pin::{DraggedPin, Pin, PinKind, Pinnable, Spot};
+pub use pin::{DragOrigin, DraggedPin, Pin, PinKind, Pinnable, Spot};
 pub use popover::{Popover, Popovers};
 pub use popup::Popup;
 pub use qr::Qr;

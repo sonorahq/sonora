@@ -21,8 +21,8 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use music::{
-    Album, Artist, ArtistProfile, ArtistRef, PinTarget, PinTargetKind, Playlist, ReleaseType,
-    SavedArtist, Track, TrackId, UpcomingRelease, calendar,
+    Album, Artist, ArtistProfile, ArtistRef, ItemId, PinTarget, PinTargetKind, Playlist,
+    ReleaseType, SavedArtist, Track, TrackId, UpcomingRelease, calendar,
 };
 use serde::Deserialize;
 use serde::de::value::MapAccessDeserializer;
@@ -868,7 +868,7 @@ pub fn artist_refs(value: &Resource, attributes: &Attributes) -> Vec<ArtistRef> 
         .filter_map(|artist| {
             Some(ArtistRef {
                 name: text(&artist.attributes.as_ref()?.name)?,
-                id: artist.id.as_str().map(str::to_owned),
+                id: artist.id.as_str().map(str::to_owned).map(ItemId::provider),
                 channel: false,
             })
         })
@@ -976,7 +976,7 @@ pub fn library_song(value: &Resource, root: &str) -> Option<Track> {
                     && (own_album_name.is_some_and(|name| catalog_album_name != Some(name))
                         || track.album_id.is_none())
                 {
-                    track.album_id = Some(library_album_id.into());
+                    track.album_id = Some(ItemId::provider(library_album_id));
                 }
                 if track.artist_refs.iter().all(|artist| artist.id.is_none()) {
                     track.artist_refs = artist_refs(value, own).into();
@@ -1003,7 +1003,7 @@ pub fn album(value: &Resource) -> Option<Album> {
         .as_deref()
         .and_then(music::ReleaseDate::parse);
     Some(Album {
-        id: id.to_owned(),
+        id: ItemId::provider(id),
         name: text(&attributes.name)?,
         artists: text(&attributes.artist_name).unwrap_or_default(),
         artist_refs: artist_refs(value, attributes),
@@ -1058,7 +1058,7 @@ pub fn library_album(value: &Resource) -> Option<Album> {
             match album(found) {
                 Some(album) => album,
                 None => Album {
-                    id: id.to_owned(),
+                    id: ItemId::provider(id),
                     ..album(value)?
                 },
             }
@@ -1093,7 +1093,7 @@ pub fn playlist(value: &Resource) -> Option<Playlist> {
     let curator = text(&attributes.curator_name).unwrap_or_else(|| "Apple Music".to_owned());
     Some(Playlist {
         revision: None,
-        id: id.to_owned(),
+        id: ItemId::provider(id),
         name: text(&attributes.name)?,
         owner: curator.clone(),
         owner_id: curator,
@@ -1117,7 +1117,7 @@ pub fn library_playlist(value: &Resource, owner: &str) -> Option<Playlist> {
     let attributes = value.attributes.as_ref()?;
     Some(Playlist {
         revision: None,
-        id: id.to_owned(),
+        id: ItemId::provider(id),
         name: text(&attributes.name)?,
         owner: owner.to_owned(),
         owner_id: owner.to_owned(),
@@ -1140,7 +1140,7 @@ pub fn saved_artist(value: &Resource) -> Option<SavedArtist> {
         Some(found) => {
             let attributes = found.attributes.as_ref();
             Some(SavedArtist {
-                id: found.id.as_str()?.to_owned(),
+                id: ItemId::provider(found.id.as_str()?),
                 name: attributes
                     .and_then(|attributes| text(&attributes.name))
                     .or_else(|| text(&value.attributes.as_ref()?.name))?,
@@ -1154,7 +1154,7 @@ pub fn saved_artist(value: &Resource) -> Option<SavedArtist> {
         None => {
             let attributes = value.attributes.as_ref()?;
             Some(SavedArtist {
-                id: value.id.as_str()?.to_owned(),
+                id: ItemId::provider(value.id.as_str()?),
                 name: text(&attributes.name)?,
                 cover: artwork(attributes, ART),
                 added_at: moment(attributes.date_added.as_str()),
@@ -1240,7 +1240,7 @@ pub fn newest_first(mut albums: Vec<Album>) -> Vec<Album> {
 
 /// Combines catalog and library releases, deduplicating by id and ordering newest first.
 pub fn merge_albums(mut albums: Vec<Album>, additions: Vec<Album>) -> Vec<Album> {
-    let mut seen: HashSet<String> = albums.iter().map(|album| album.id.clone()).collect();
+    let mut seen: HashSet<ItemId> = albums.iter().map(|album| album.id.clone()).collect();
     albums.extend(
         additions
             .into_iter()
@@ -1266,7 +1266,7 @@ pub fn artist_profile(value: &Resource) -> Option<ArtistProfile> {
 pub fn similar_artist(value: &Resource) -> Option<SavedArtist> {
     let attributes = value.attributes.as_ref()?;
     Some(SavedArtist {
-        id: value.id.as_str()?.to_owned(),
+        id: ItemId::provider(value.id.as_str()?),
         name: text(&attributes.name)?,
         cover: artwork(attributes, ART),
         added_at: None,
@@ -1305,11 +1305,11 @@ pub fn pins(answer: &Answer, owner: &str) -> Vec<(String, PinTarget)> {
         .collect()
 }
 
-/// Where a pinned library album really leads when the pin list could not link it: the uri of
-/// the catalog album behind it and that album's cover.
+/// Where a pinned library album really leads when the pin list could not link it: the catalog
+/// album behind it and that album's cover.
 #[derive(Clone)]
 pub struct PinLink {
-    uri: String,
+    id: ItemId,
     cover: Option<String>,
 }
 
@@ -1317,7 +1317,7 @@ impl PinLink {
     /// Points a pin target at the catalog album. The catalog cover stands in for the library
     /// one Apple does not keep for such an album.
     pub fn apply(&self, target: &mut PinTarget) {
-        target.uri.clone_from(&self.uri);
+        target.id.clone_from(&self.id);
         if target.cover.is_none() {
             target.cover.clone_from(&self.cover);
         }
@@ -1327,7 +1327,7 @@ impl PinLink {
 /// The link of a pin to the catalog album `album`, read through [`catalog_album`].
 pub fn pin_link(album: &Resource) -> Option<PinLink> {
     Some(PinLink {
-        uri: pin_uri(PinTargetKind::Album, album.id.as_str()?)?,
+        id: ItemId::provider(album.id.as_str()?),
         cover: album
             .attributes
             .as_ref()
@@ -1350,16 +1350,15 @@ pub fn library_artist(answer: &Answer<Search>, id: &str) -> Option<String> {
         .and_then(|row| row.id.as_str().map(str::to_owned))
 }
 
-/// The uri Sonora knows an Apple item by in the sidebar. It is Spotify-shaped on purpose: a
-/// sidebar pin is built by taking what follows the last colon.
-pub fn pin_uri(kind: PinTargetKind, id: &str) -> Option<String> {
-    let part = match kind {
-        PinTargetKind::Playlist => "playlist",
-        PinTargetKind::Album => "album",
-        PinTargetKind::Artist => "artist",
-        _ => return None,
-    };
-    Some(format!("apple:{part}:{id}"))
+/// The library resource type Apple keeps pins of a kind under, or `None` for a kind Apple
+/// cannot pin.
+pub fn pin_kind(kind: PinTargetKind) -> Option<&'static str> {
+    match kind {
+        PinTargetKind::Playlist => Some("playlists"),
+        PinTargetKind::Album => Some("albums"),
+        PinTargetKind::Artist => Some("artists"),
+        _ => None,
+    }
 }
 
 /// One library album, artist or playlist as an unpinned pin target, read with `catalog` as the
@@ -1390,7 +1389,7 @@ fn pin_target(value: &Resource, catalog: Option<&Resource>, owner: &str) -> Opti
         _ => return None,
     };
     Some(PinTarget {
-        uri: pin_uri(kind, id?)?,
+        id: ItemId::provider(id?),
         name: text(&attributes.name)?,
         subtitle,
         cover: artwork(attributes, ART).or_else(|| artwork(catalog?.attributes.as_ref()?, ART)),
@@ -1421,7 +1420,7 @@ fn song_as(value: &Resource, id: String, root: &str) -> Option<Track> {
             .rows()
             .first()
             .and_then(|album| album.id.as_str())
-            .map(Into::into),
+            .map(ItemId::provider),
         cover: artwork(attributes, ART).map(Into::into),
         duration: Duration::from_millis(attributes.duration_in_millis.as_u64().unwrap_or(0)),
         added_at: moment(attributes.date_added.as_str()),
@@ -1540,7 +1539,7 @@ mod tests {
         let track = song(&read(&catalog_song()), "Music").unwrap();
         assert_eq!(track.provider_id(), Some("1440857781"));
         assert_eq!(track.name, "Blue Monday");
-        assert_eq!(track.album_id.as_deref(), Some("888"));
+        assert_eq!(track.album_id.as_ref().map(ItemId::as_str), Some("888"));
         assert_eq!(track.duration, Duration::from_millis(447_000));
         assert!(track.explicit);
         assert!(track.playable);
@@ -1550,7 +1549,10 @@ mod tests {
             Some("https://is1.mzstatic.com/a/600x600bb.jpg")
         );
         // The relationship is what makes an artist clickable.
-        assert_eq!(track.artist_refs[0].id.as_deref(), Some("555"));
+        assert_eq!(
+            track.artist_refs[0].id.as_ref().map(ItemId::as_str),
+            Some("555")
+        );
     }
 
     #[test]
@@ -1609,7 +1611,7 @@ mod tests {
             }] } }
         });
         let album = library_album(&read(&row)).unwrap();
-        assert_eq!(album.id, "617154241");
+        assert_eq!(album.id.as_str(), "617154241");
         assert_eq!(album.year, 1987);
         assert_eq!(album.track_count, 24);
         assert_eq!(album.added_at, Some(1_760_400_000));
@@ -1651,7 +1653,7 @@ mod tests {
             }
         });
         let playlist = library_playlist(&read(&row), "Me").unwrap();
-        assert_eq!(playlist.id, "p.abc");
+        assert_eq!(playlist.id.as_str(), "p.abc");
         assert!(playlist.owned);
         assert!(!playlist.public);
         assert_eq!(playlist.owner, "Me");
@@ -1696,7 +1698,7 @@ mod tests {
             Some(true)
         );
         let artist = saved_artist(&favorite).unwrap();
-        assert_eq!(artist.id, "5468295");
+        assert_eq!(artist.id.as_str(), "5468295");
         assert_eq!(artist.name, "Daft Punk");
     }
 
@@ -1711,7 +1713,7 @@ mod tests {
         });
         let row = read(&row);
         let item = pin_target(&row, catalog(&row), "Me").unwrap();
-        assert_eq!(item.uri, "apple:album:1691419979");
+        assert_eq!(item.id, ItemId::provider("1691419979"));
         assert_eq!(item.kind, PinTargetKind::Album);
         assert_eq!(item.subtitle, "Of Virtue");
     }

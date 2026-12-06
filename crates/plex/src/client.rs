@@ -6,17 +6,19 @@ use std::time::{Duration, SystemTime};
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use engine::Loudness;
-use music::features::{CollectionRadio, Radio};
+use music::features::{CollectionRadio, Radio, SmartPlaylists};
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, ArtistRef, Genre,
-    GenreDetail, GenreItem, GenreSection, HomeFeed, MediaKind, MusicApi, Page, Pages, Playlist,
-    PlaylistDetail, RadioSeed, ReleaseType, Report, SUGGESTIONS, SavedArtist, SignInFailure,
-    SignInProblem, Track, TrackId, TrackMeta, UserProfile, distinct_covers, escape,
+    GenreDetail, GenreItem, GenreSection, HomeFeed, ItemId, MediaKind, MusicApi, Page, Pages,
+    Playlist, PlaylistDetail, RadioSeed, ReleaseType, Report, Rule, RuleVocabulary, SUGGESTIONS,
+    SavedArtist, SignInFailure, SignInProblem, SmartPlaylist, SmartPlaylistUpdate, SmartRules,
+    Track, TrackId, TrackMeta, UserProfile, distinct_covers, escape,
 };
 use reqwest::Method;
 use reqwest::header::{ACCEPT, HeaderMap, HeaderValue};
 
 use crate::auth::{self, Credentials};
+use crate::smart;
 use crate::tv;
 use crate::wire::{Container, Envelope, Item, Stream, Tag};
 
@@ -370,7 +372,8 @@ impl PlexClient {
                 id: item
                     .grandparent_rating_key
                     .clone()
-                    .filter(|id| !id.is_empty()),
+                    .filter(|id| !id.is_empty())
+                    .map(ItemId::provider),
                 channel: false,
             }],
         };
@@ -397,7 +400,7 @@ impl PlexClient {
             album_id: item
                 .parent_rating_key
                 .filter(|id| !id.is_empty())
-                .map(Into::into),
+                .map(ItemId::provider),
             cover: cover.map(Into::into),
             duration: Duration::from_millis(item.duration.unwrap_or(0)),
             added_at: item.added_at,
@@ -420,7 +423,11 @@ impl PlexClient {
             true => Vec::new(),
             false => vec![ArtistRef {
                 name: artist.clone(),
-                id: item.parent_rating_key.clone().filter(|id| !id.is_empty()),
+                id: item
+                    .parent_rating_key
+                    .clone()
+                    .filter(|id| !id.is_empty())
+                    .map(ItemId::provider),
                 channel: false,
             }],
         };
@@ -442,7 +449,7 @@ impl PlexClient {
                 .and_then(music::ReleaseDate::parse)
                 .or_else(|| music::ReleaseDate::from_parts(year, 0, 0)),
             label: item.studio.clone().unwrap_or_default(),
-            id: item.rating_key,
+            id: ItemId::provider(item.rating_key),
             name: item.title,
             artists: artist,
             artist_refs,
@@ -456,7 +463,7 @@ impl PlexClient {
     fn artist_card(&self, item: Item) -> SavedArtist {
         SavedArtist {
             cover: self.image(item.thumb.as_deref(), 300),
-            id: item.rating_key,
+            id: ItemId::provider(item.rating_key),
             name: item.title,
             added_at: item.added_at,
         }
@@ -467,7 +474,7 @@ impl PlexClient {
         Playlist {
             revision: None,
             cover: self.image(item.composite.as_deref(), 300),
-            id: item.rating_key,
+            id: ItemId::provider(item.rating_key),
             name: item.title,
             owner_id: self.inner.stored.user.id.clone(),
             owner,
@@ -477,7 +484,7 @@ impl PlexClient {
             public: false,
             track_count: item.leaf_count.unwrap_or(0),
             modified_at: item.updated_at,
-            read_only: item.smart,
+            read_only: item.smart || item.content.is_some(),
         }
     }
 
@@ -566,7 +573,7 @@ impl PlexClient {
             .artist_albums(artist_id)
             .await?
             .into_iter()
-            .filter(|album| album.id != album_id)
+            .filter(|album| album.id.as_str() != album_id)
             .take(SUGGESTIONS)
             .collect())
     }
@@ -915,6 +922,11 @@ impl MusicApi for PlexClient {
             .await
             .with_context(|| format!("cannot load the song {track_id}"))?;
         Ok(self.track(item))
+    }
+
+    /// Plex lists no one on a track beyond its artists, so the song page credits them alone.
+    async fn credits(&self, _track_id: &str) -> Result<Vec<music::Credit>> {
+        Ok(Vec::new())
     }
 
     /// Tells the server where the listener is in the track, which is what shows it as playing on
@@ -1360,7 +1372,7 @@ impl MusicApi for PlexClient {
             .directory
             .into_iter()
             .map(|genre| Genre {
-                id: genre.key,
+                id: ItemId::provider(genre.key),
                 name: genre.title,
                 cover: None,
             })
@@ -1372,7 +1384,11 @@ impl MusicApi for PlexClient {
             .genres()
             .await
             .ok()
-            .and_then(|genres| genres.into_iter().find(|genre| genre.id == genre_id))
+            .and_then(|genres| {
+                genres
+                    .into_iter()
+                    .find(|genre| genre.id.as_str() == genre_id)
+            })
             .map_or_else(|| genre_id.to_owned(), |genre| genre.name);
         let albums = self
             .items(
@@ -1456,6 +1472,191 @@ impl CollectionRadio for PlexClient {
             return Ok((Vec::new(), None));
         }
         Ok((self.filled(picked, HashSet::new()).await?, None))
+    }
+}
+
+#[async_trait]
+impl SmartPlaylists for PlexClient {
+    /// Reads a smart playlist's rules from the filter url Plex keeps in its `content`. A
+    /// playlist filled by hand has none, and Plex cannot give it any.
+    async fn smart_playlist(&self, playlist_id: &str) -> Result<SmartPlaylist> {
+        let item = self
+            .one(&format!("/playlists/{}", escape::component(playlist_id)))
+            .await
+            .with_context(|| format!("cannot load the playlist {playlist_id}"))?;
+        let (path, mut rules) = item
+            .content
+            .as_deref()
+            .map(smart::read)
+            .transpose()?
+            .flatten()
+            .context("plex fills this playlist by hand, so it has no rules")?;
+        self.name_tags(&path, &mut rules).await;
+        Ok(SmartPlaylist {
+            id: item.rating_key,
+            name: item.title,
+            comment: item.summary.unwrap_or_default(),
+            public: false,
+            owner: self.inner.stored.user.name.clone(),
+            owned: true,
+            rules: Some(rules),
+            synced: false,
+            track_count: item.leaf_count.unwrap_or(0),
+        })
+    }
+
+    /// Makes a smart playlist over the signed-in music library.
+    async fn create_smart_playlist(&self, name: &str, rules: &SmartRules) -> Result<String> {
+        let uri = self.filter_uri(&self.section("/all"), rules)?;
+        let created: Envelope = self
+            .request(
+                Method::POST,
+                "/playlists",
+                &[
+                    ("type", "audio"),
+                    ("title", name),
+                    ("smart", "1"),
+                    ("uri", &uri),
+                ],
+            )
+            .await
+            .context("cannot create the smart playlist")?
+            .json()
+            .await
+            .context("cannot read the new smart playlist")?;
+        created
+            .container
+            .metadata
+            .into_iter()
+            .next()
+            .map(|item| item.rating_key)
+            .context("plex did not say which playlist it made")
+    }
+
+    /// Writes new rules over the library the playlist already filters, and a new name or
+    /// description. Plex has no public playlists, so a visibility change is dropped.
+    async fn update_smart_playlist(
+        &self,
+        playlist_id: &str,
+        update: SmartPlaylistUpdate,
+    ) -> Result<SmartPlaylist> {
+        anyhow::ensure!(!update.is_empty(), "the edit changes nothing");
+        let path = format!("/playlists/{}", escape::component(playlist_id));
+        if let Some(rules) = &update.rules {
+            let item = self
+                .one(&path)
+                .await
+                .with_context(|| format!("cannot load the playlist {playlist_id}"))?;
+            let (library, _) = item
+                .content
+                .as_deref()
+                .map(smart::read)
+                .transpose()?
+                .flatten()
+                .context("plex cannot give rules to a playlist filled by hand")?;
+            let uri = self.filter_uri(&library, rules)?;
+            self.request(Method::PUT, &format!("{path}/items"), &[("uri", &uri)])
+                .await
+                .context("cannot save the rules")?;
+        }
+        let mut details = Vec::new();
+        if let Some(name) = &update.name {
+            details.push(("title", name.as_str()));
+        }
+        if let Some(comment) = &update.comment {
+            details.push(("summary", comment.as_str()));
+        }
+        if !details.is_empty() {
+            self.request(Method::PUT, &path, &details)
+                .await
+                .context("cannot rename the playlist")?;
+        }
+        self.smart_playlist(playlist_id).await
+    }
+
+    fn vocabulary(&self) -> RuleVocabulary {
+        smart::VOCABULARY
+    }
+}
+
+impl PlexClient {
+    /// The address a smart playlist is made from: `library`, such as
+    /// `/library/sections/1/all`, filtered by `rules`.
+    fn filter_uri(&self, library: &str, rules: &SmartRules) -> Result<String> {
+        Ok(format!(
+            "server://{}/{IDENTIFIER}{library}?{}",
+            self.inner.stored.server.id,
+            smart::query(rules)?
+        ))
+    }
+
+    /// Swaps the ids a tag rule names for the tags' names, since a filter made elsewhere may
+    /// name a genre by its id and the listener knows it by name. Plex takes either back. An
+    /// id with no name in the listing stays as it is.
+    async fn name_tags(&self, library: &str, rules: &mut SmartRules) {
+        fn walk(rules: &mut [Rule], visit: &mut dyn FnMut(&mut music::Condition)) {
+            for rule in rules {
+                match rule {
+                    Rule::All(inner) | Rule::Any(inner) => walk(inner, visit),
+                    Rule::Condition(condition) => visit(condition),
+                    Rule::Unknown(_) => {}
+                }
+            }
+        }
+        let numbered = |condition: &music::Condition| match &condition.value {
+            music::Operand::Text(text) => {
+                !text.is_empty() && text.split(',').all(|id| id.parse::<u64>().is_ok())
+            }
+            _ => false,
+        };
+        let mut listings = Vec::new();
+        walk(rules.group.rules_mut(), &mut |condition| {
+            if let Some(listing) = smart::tag_listing(&condition.field)
+                && numbered(condition)
+                && !listings.contains(&listing)
+            {
+                listings.push(listing);
+            }
+        });
+        let section = library.strip_suffix("/all").unwrap_or(library);
+        let mut names = HashMap::new();
+        for listing in listings {
+            match self
+                .container(&format!("{section}/{listing}"), &[("type", ALBUMS)])
+                .await
+            {
+                Ok(found) => names.extend(
+                    found
+                        .directory
+                        .into_iter()
+                        // Plex reads a comma in a filter as "or", so a name holding one
+                        // keeps its id.
+                        .filter(|tag| !tag.title.contains(','))
+                        .map(|tag| ((listing, tag.key), tag.title)),
+                ),
+                Err(error) => log::warn!("plex: cannot name the {listing} tags: {error:#}"),
+            }
+        }
+        walk(rules.group.rules_mut(), &mut |condition| {
+            let Some(listing) = smart::tag_listing(&condition.field) else {
+                return;
+            };
+            if !numbered(condition) {
+                return;
+            }
+            if let music::Operand::Text(text) = &mut condition.value {
+                *text = text
+                    .split(',')
+                    .map(|id| {
+                        names
+                            .get(&(listing, id.to_owned()))
+                            .cloned()
+                            .unwrap_or_else(|| id.to_owned())
+                    })
+                    .collect::<Vec<_>>()
+                    .join(",");
+            }
+        });
     }
 }
 

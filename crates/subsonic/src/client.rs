@@ -18,9 +18,9 @@ use music::order;
 use music::smart::SmartPlaylistUpdate;
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistProfile, Codec, CoverSize, Genre,
-    GenreDetail, GenreItem, GenreSection, HomeFeed, MediaKind, MusicApi, Playlist, PlaylistDetail,
-    RadioSeed, RadioStation, Report, SUGGESTIONS, SavedArtist, SmartPlaylist, SmartRules,
-    StationDraft, Track, Transcode, UserProfile, distinct_covers, iso_8601_to_epoch,
+    GenreDetail, GenreItem, GenreSection, HomeFeed, ItemId, MediaKind, MusicApi, Playlist,
+    PlaylistDetail, RadioSeed, RadioStation, Report, SUGGESTIONS, SavedArtist, SmartPlaylist,
+    SmartRules, StationDraft, Track, Transcode, UserProfile, distinct_covers, iso_8601_to_epoch,
 };
 use opensubsonic::api::lists::AlbumListType;
 use opensubsonic::data::{AlbumId3, AlbumWithSongsId3, Child, Genre as SourceGenre};
@@ -281,7 +281,8 @@ impl SubsonicClient {
                 held.as_ref().is_none_or(|held| {
                     track
                         .album_id
-                        .as_deref()
+                        .as_ref()
+                        .map(ItemId::as_str)
                         .is_some_and(|album| held.contains(album))
                 })
             })
@@ -852,7 +853,7 @@ impl SubsonicClient {
         );
         let year = detail.year.unwrap_or(0);
         Album {
-            id,
+            id: ItemId::provider(id),
             name: detail.name.clone(),
             artists,
             artist_refs,
@@ -923,7 +924,7 @@ impl SubsonicClient {
             .into_iter()
             .filter(|album| held.as_ref().is_none_or(|held| held.contains(&album.id)))
             .map(|album| self.convert_album(album))
-            .filter(|album| album.id != album_id)
+            .filter(|album| album.id.as_str() != album_id)
             .take(SUGGESTIONS)
             .collect())
     }
@@ -947,7 +948,7 @@ impl SubsonicClient {
                     &artist.id,
                     COVER,
                 ),
-                id: artist.id.clone(),
+                id: ItemId::provider(artist.id.clone()),
                 name: artist.name.clone(),
                 added_at: None,
             })
@@ -970,7 +971,7 @@ impl SubsonicClient {
         for artist in similar.iter().take(SIMILAR_ARTISTS) {
             let client = self.clone();
             let album_id = album_id.to_owned();
-            let artist_id = artist.id.clone();
+            let artist_id = artist.id.to_string();
             let held = held.clone();
             tasks.spawn(async move {
                 let detail = match client.client.get_artist(&artist_id).await.map_err(bare) {
@@ -986,7 +987,7 @@ impl SubsonicClient {
                         .into_iter()
                         .filter(|album| held.as_ref().is_none_or(|held| held.contains(&album.id)))
                         .map(|album| client.convert_album(album))
-                        .filter(|album| album.id != album_id)
+                        .filter(|album| album.id.as_str() != album_id)
                         .take(SIMILAR_RELEASES)
                         .collect::<Vec<Album>>(),
                 )
@@ -1064,7 +1065,8 @@ impl MusicApi for SubsonicClient {
                 tracks.retain(|track| {
                     track
                         .album_id
-                        .as_deref()
+                        .as_ref()
+                        .map(ItemId::as_str)
                         .is_some_and(|album| held.contains(album))
                 });
             }
@@ -1118,7 +1120,7 @@ impl MusicApi for SubsonicClient {
         let mut albums = artist.albums;
         albums.sort_by_key(|album| std::cmp::Reverse(album.year));
         let reads: Vec<_> = stream::iter(albums)
-            .map(|album| async move { (self.album_tracks(&album.id).await, album.name) })
+            .map(|album| async move { (self.album_tracks(album.id.as_str()).await, album.name) })
             .buffered(ALBUM_READS)
             .collect()
             .await;
@@ -1235,6 +1237,19 @@ impl MusicApi for SubsonicClient {
         self.mark_subtitles(&mut track).await;
         let [track] = track;
         Ok(track)
+    }
+
+    /// The song's contributors, which only an OpenSubsonic server such as Navidrome lists.
+    async fn credits(&self, track_id: &str) -> Result<Vec<music::Credit>> {
+        let song = self
+            .client
+            .get_song(track_id)
+            .await
+            .map_err(bare)
+            .with_context(|| format!("cannot load the song {track_id}"))?;
+        Ok(wire::credits(
+            song.contributors.as_deref().unwrap_or_default(),
+        ))
     }
 
     /// Sends the position and state through `reportPlayback`, with scrobbling left to `played`.
@@ -2331,7 +2346,7 @@ pub fn thumbnail_at(url: &str, edge: u32) -> Option<String> {
 fn source_genre(source: SourceGenre) -> Genre {
     let name = source.name;
     Genre {
-        id: name.clone(),
+        id: ItemId::provider(name.clone()),
         name,
         cover: None,
     }
@@ -2809,7 +2824,7 @@ mod tests {
         assert_eq!(artist.top_tracks.len(), 1);
         assert_eq!(artist.top_tracks[0].provider_id(), Some("s-in"));
         assert_eq!(artist.albums.len(), 1);
-        assert_eq!(artist.albums[0].id, "al-in");
+        assert_eq!(artist.albums[0].id.as_str(), "al-in");
         let asked = stub.asked();
         assert!(
             asked.iter().any(|request| request.contains("search3")
@@ -2894,7 +2909,7 @@ mod tests {
                 .into_iter()
                 .map(|(name, id)| music::ArtistRef {
                     name: name.to_owned(),
-                    id: id.map(str::to_owned),
+                    id: id.map(str::to_owned).map(ItemId::provider),
                     channel: false,
                 })
                 .collect(),
@@ -2904,12 +2919,12 @@ mod tests {
 
     fn album(id: &str, artists: Vec<(&str, Option<&str>)>) -> Album {
         Album {
-            id: id.to_owned(),
+            id: ItemId::provider(id),
             artist_refs: artists
                 .into_iter()
                 .map(|(name, id)| music::ArtistRef {
                     name: name.to_owned(),
-                    id: id.map(str::to_owned),
+                    id: id.map(str::to_owned).map(ItemId::provider),
                     channel: false,
                 })
                 .collect(),
@@ -2968,7 +2983,7 @@ mod tests {
         let artists = genre_artists(&albums, &[]);
         let names: Vec<&str> = artists.iter().map(|artist| artist.name.as_str()).collect();
         assert_eq!(names, ["Ana", "Bo", "Cid"]);
-        assert_eq!(artists[0].id, "ar-1");
+        assert_eq!(artists[0].id.as_str(), "ar-1");
     }
 
     #[test]

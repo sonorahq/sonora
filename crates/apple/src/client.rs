@@ -22,8 +22,9 @@ use futures::stream::{self, StreamExt as _, TryStreamExt as _};
 use music::features::{EditableLibrary, NewReleases, Pins, PlaylistVisibility, Radio};
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Found, Genre,
-    GenreDetail, GenreItem, GenreSection, HomeFeed, MediaKind, MusicApi, Page, Pages, PinOutcome,
-    PinTarget, PinTargetKind, Playlist, PlaylistDetail, SavedArtist, Track, UserProfile, escape,
+    GenreDetail, GenreItem, GenreSection, HomeFeed, ItemId, MediaKind, MusicApi, Page, Pages,
+    PinOutcome, PinTarget, PinTargetKind, Playlist, PlaylistDetail, SavedArtist, Track,
+    UserProfile, escape,
 };
 use serde::de::IgnoredAny;
 use serde_json::Value;
@@ -222,11 +223,11 @@ type Sink<'a, T> = (
 );
 
 /// The last pin list as the client remembers it: the library id behind each pin Sonora shows,
-/// by uri, and how many pins Apple holds in all. `links` keeps, by library id, the catalog
+/// by its kind and id, and how many pins Apple holds in all. `links` keeps, by library id, the catalog
 /// album found for each pinned album the list did not link, so it is looked up once.
 #[derive(Default)]
 struct Pinned {
-    ids: HashMap<String, String>,
+    ids: HashMap<(PinTargetKind, ItemId), String>,
     count: usize,
     links: HashMap<String, Option<wire::PinLink>>,
 }
@@ -977,10 +978,7 @@ impl AppleClient {
     ) {
         links.retain(|id, _| pins.iter().any(|(pinned, _)| pinned == id));
         for (id, target) in pins.iter_mut() {
-            let unlinked = target
-                .uri
-                .rsplit_once(':')
-                .is_some_and(|(_, tail)| Self::is_mine(tail));
+            let unlinked = Self::is_mine(target.id.as_str());
             if target.kind != PinTargetKind::Album || !unlinked {
                 continue;
             }
@@ -1363,7 +1361,7 @@ impl AppleClient {
         {
             Ok(albums) => albums
                 .into_iter()
-                .filter(|album| Self::is_mine(&album.id))
+                .filter(|album| Self::is_mine(album.id.as_str()))
                 .collect(),
             Err(error) => {
                 log::warn!("apple: cannot walk library albums: {error:#}");
@@ -1585,6 +1583,31 @@ impl MusicApi for AppleClient {
             .with_context(|| format!("apple music has no song {track_id}"))?;
         wire::song(found, &self.root_genre)
             .with_context(|| format!("cannot read the apple song {track_id}"))
+    }
+
+    /// A catalog song's credits sheet. A library song reads the sheet of the catalog song it
+    /// plays as, and an upload with no catalog copy gets none.
+    async fn credits(&self, track_id: &str) -> Result<Vec<music::Credit>> {
+        let catalog_id = match Self::is_mine(track_id) {
+            true => {
+                let path = format!("/me/library/songs/{}", escape::component(track_id));
+                let body: Value = serde_json::from_str(&self.get(&path, &[]).await?)
+                    .context("cannot read the apple library song")?;
+                let Some(id) = body
+                    .pointer("/data/0/attributes/playParams/catalogId")
+                    .and_then(Value::as_str)
+                else {
+                    return Ok(Vec::new());
+                };
+                id.to_owned()
+            }
+            false => track_id.to_owned(),
+        };
+        let path = self.catalog(&format!(
+            "/songs/{}/credits",
+            escape::component(&catalog_id)
+        ));
+        Ok(crate::credits::credits(&self.get(&path, &[]).await?))
     }
 
     /// Reports a play to Apple's play-activity service, so the track reaches the account's
@@ -2276,7 +2299,7 @@ impl MusicApi for AppleClient {
                     return None;
                 }
                 Some(Genre {
-                    id: row.id.as_str()?.to_owned(),
+                    id: ItemId::provider(row.id.as_str()?),
                     name: wire::text(&attributes.name)?,
                     cover: None,
                 })
@@ -2388,7 +2411,7 @@ impl Radio for AppleClient {
 #[async_trait]
 impl Pins for AppleClient {
     /// The listener's pins in pin order, all of them pinned. The rest of the library is left
-    /// out, and `pin_uri` names anything else that can be pinned.
+    /// out, and `set_pinned` takes anything else that can be pinned.
     async fn pin_targets(&self) -> Result<Vec<PinTarget>> {
         let limit = PAGE.to_string();
         let mut query = PINS_QUERY.to_vec();
@@ -2402,7 +2425,7 @@ impl Pins for AppleClient {
         *self.remembered() = Pinned {
             ids: pins
                 .iter()
-                .map(|(id, target)| (target.uri.clone(), id.clone()))
+                .map(|(id, target)| ((target.kind, target.id.clone()), id.clone()))
                 .collect(),
             count,
             links,
@@ -2413,28 +2436,20 @@ impl Pins for AppleClient {
     /// Pins or unpins through Apple's own pins, which only hold what is in the library. A pin
     /// already listed reuses its library id, and a catalog id is resolved to one. Anything not
     /// in the library comes back as `Outside`, and a pin past Apple's limit as `LimitReached`.
-    async fn set_pinned(&self, uri: &str, pinned: bool) -> Result<PinOutcome> {
-        let (_, rest) = uri
-            .split_once(':')
-            .context("cannot pin an item without a provider")?;
-        let (kind, id) = rest
-            .split_once(':')
-            .context("cannot pin an item without a kind")?;
-        let kind = match kind {
-            "playlist" => "playlists",
-            "album" => "albums",
-            "artist" => "artists",
-            _ => bail!("that kind of item cannot be pinned"),
+    async fn set_pinned(&self, kind: PinTargetKind, id: &str, pinned: bool) -> Result<PinOutcome> {
+        let Some(library_kind) = wire::pin_kind(kind) else {
+            return Ok(PinOutcome::Outside);
         };
         if pinned && self.remembered().count >= PIN_LIMIT {
             return Ok(PinOutcome::LimitReached);
         }
-        let listed = self.remembered().ids.get(uri).cloned();
+        let key = (kind, ItemId::provider(id));
+        let listed = self.remembered().ids.get(&key).cloned();
         let item = match (listed, Self::is_mine(id), kind) {
             (Some(item), _, _) => Some(item),
             (None, true, _) => Some(id.to_owned()),
-            (None, false, "artists") => self.library_artist(id).await?,
-            (None, false, _) => self.mine(kind, id).await?,
+            (None, false, PinTargetKind::Artist) => self.library_artist(id).await?,
+            (None, false, _) => self.mine(library_kind, id).await?,
         };
         let Some(item) = item else {
             return Ok(PinOutcome::Outside);
@@ -2454,8 +2469,8 @@ impl Pins for AppleClient {
         }
     }
 
-    fn pin_uri(&self, kind: PinTargetKind, id: &str) -> Option<String> {
-        wire::pin_uri(kind, id)
+    fn pins(&self, kind: PinTargetKind, _id: &str) -> bool {
+        wire::pin_kind(kind).is_some()
     }
 }
 
@@ -2569,15 +2584,15 @@ fn recent_mix(containers: Vec<GenreItem>, songs: Vec<Track>) -> Vec<GenreItem> {
     let played = |album: &str| {
         songs
             .iter()
-            .filter(|song| song.album_id.as_deref() == Some(album))
+            .filter(|song| song.album_id.as_ref().map(ItemId::as_str) == Some(album))
             .count()
     };
     let mut mixed: Vec<GenreItem> = containers
         .into_iter()
         .map(|item| match &item {
-            GenreItem::Album(album) if played(&album.id) == 1 => songs
+            GenreItem::Album(album) if played(album.id.as_str()) == 1 => songs
                 .iter()
-                .find(|song| song.album_id.as_deref() == Some(album.id.as_str()))
+                .find(|song| song.album_id.as_ref().map(ItemId::as_str) == Some(album.id.as_str()))
                 .map(|song| GenreItem::Track(song.clone()))
                 .unwrap_or(item),
             _ => item,
@@ -2586,8 +2601,12 @@ fn recent_mix(containers: Vec<GenreItem>, songs: Vec<Track>) -> Vec<GenreItem> {
     let covered: HashSet<String> = mixed
         .iter()
         .filter_map(|item| match item {
-            GenreItem::Album(album) => Some(album.id.clone()),
-            GenreItem::Track(track) => track.album_id.as_deref().map(str::to_owned),
+            GenreItem::Album(album) => Some(album.id.to_string()),
+            GenreItem::Track(track) => track
+                .album_id
+                .as_ref()
+                .map(ItemId::as_str)
+                .map(str::to_owned),
             _ => None,
         })
         .collect();
@@ -2597,7 +2616,8 @@ fn recent_mix(containers: Vec<GenreItem>, songs: Vec<Track>) -> Vec<GenreItem> {
             .into_iter()
             .filter(|song| {
                 song.album_id
-                    .as_deref()
+                    .as_ref()
+                    .map(ItemId::as_str)
                     .is_none_or(|album| !covered.contains(album))
             })
             .filter(|song| song.id.clone().is_some_and(|id| seen.insert(id)))
@@ -2614,7 +2634,7 @@ fn past_mixes(sections: &[GenreSection]) -> usize {
         .iter()
         .rposition(|section| {
             section.items.iter().any(|item| {
-                matches!(item, GenreItem::Playlist(playlist) if playlist.id.starts_with("pl.pm-"))
+                matches!(item, GenreItem::Playlist(playlist) if playlist.id.as_str().starts_with("pl.pm-"))
             })
         })
         .map_or(0, |at| at + 1)

@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{App, Context, Entity, Task};
-use music::{GenreItem, GenreSection, HomeFeed, MusicApi, Track, TrackId};
+use music::{GenreItem, GenreSection, HomeFeed, ItemId, MusicApi, Track, TrackId};
 
 use crate::{Io, Library, LibraryPart, LibraryState, Network, Session, SessionEvent, Shelf, join};
 
@@ -483,7 +483,13 @@ fn artist_key(track: &Track) -> &str {
     track
         .artist_refs
         .first()
-        .map(|artist| artist.id.as_deref().unwrap_or(&artist.name))
+        .map(|artist| {
+            artist
+                .id
+                .as_ref()
+                .map(ItemId::as_str)
+                .unwrap_or(&artist.name)
+        })
         .unwrap_or(&track.artists)
 }
 
@@ -492,7 +498,7 @@ mod tests {
     use std::collections::HashSet;
     use std::time::Duration;
 
-    use music::{ArtistRef, Track, TrackId};
+    use music::{ArtistRef, ItemId, Track, TrackId};
 
     use super::{GROUP_SIZE, LIMIT, mixed_tracks};
 
@@ -504,7 +510,7 @@ mod tests {
             artists: format!("Artist {artist}").into(),
             artist_refs: std::sync::Arc::from([ArtistRef {
                 name: format!("Artist {artist}"),
-                id: Some(format!("artist-{artist}")),
+                id: Some(ItemId::provider(format!("artist-{artist}"))),
                 channel: false,
             }]),
             duration: Duration::from_secs(180),

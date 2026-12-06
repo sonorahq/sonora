@@ -5627,6 +5627,7 @@ dependencies = [
  "log",
  "lyrics",
  "music",
+ "percent-encoding",
  "reqwest 0.13.5",
  "rodio",
  "serde",

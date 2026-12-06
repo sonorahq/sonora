@@ -6,6 +6,7 @@ use input::{
     SongNext, SongPrevious, TogglePlayback, ToggleRepeat, ToggleShuffle, Undo, VolumeDown,
     VolumeUp, ZoomWindow,
 };
+use music::ItemId;
 use router::Destination;
 use state::{AppSettings, Equalizer, Shelf, Sonora};
 use ui::{ActiveTheme as _, Copy, Cut, Look, Paste, SelectAll, Theme};
@@ -85,8 +86,9 @@ pub fn register(lingers: bool, cx: &mut App) {
             at => {
                 let library = Sonora::global(cx).library.clone();
                 library.update(cx, |library, cx| match at {
+                    // a route keeps its id as text, read back here
                     Destination::Album(id) | Destination::Playlist(id) => {
-                        library.refresh(Shelf::of(&id), cx)
+                        library.refresh(Shelf::of(&ItemId::read(id.as_ref())), cx)
                     }
                     Destination::Library(_) => {
                         library.refresh(Shelf::Streaming, cx);

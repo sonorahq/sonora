@@ -6,7 +6,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use artwork::{ArtworkQuery, ArtworkSearch};
 use discord_rich_presence::{DiscordIpc, activity};
 use gpui::{App, AppContext as _, Context, Entity, Global, Task};
-use music::{MediaKind, MusicProvider, Track, TrackId};
+use music::{ItemId, MediaKind, MusicProvider, Track, TrackId};
 use tokio::sync::watch;
 
 use crate::{
@@ -147,12 +147,12 @@ struct Discord {
     found: HashMap<ArtworkQuery, Option<String>>,
     /// The query whose search failed last, which counts as a miss until another search starts.
     failed: Option<ArtworkQuery>,
-    /// Covers uploaded from the provider's own art, by server and album, with when they went up.
+    /// Covers uploaded from the provider's own art, by server and source picture, with when they
+    /// went up.
     uploaded: HashMap<String, (String, Instant)>,
     /// When a tick should refresh the uploaded cover in the current presence.
     upload_expires_at: Option<Instant>,
-    /// The album whose upload failed last, which falls back to the search until another upload
-    /// starts.
+    /// The upload that failed last, which falls back to the search until another upload starts.
     upload_failed: Option<String>,
     /// The search or upload the last presence went without, taken by `look_up` once it is
     /// published.
@@ -162,7 +162,7 @@ struct Discord {
     asked: Option<Wanted>,
     /// The artist whose picture the last presence went without, asked of `portraits` once it is
     /// published.
-    portrait: Option<String>,
+    portrait: Option<ItemId>,
     lookup: Option<Task<()>>,
     _worker: Task<()>,
 }
@@ -474,7 +474,7 @@ impl Discord {
     ) -> Option<Badge> {
         let provider_badge = || {
             provider.map(|provider| Badge {
-                image: music::credentials::kind(provider.slug()).to_owned(),
+                image: provider.kind().to_owned(),
                 text: provider.name().to_owned(),
             })
         };
@@ -495,7 +495,7 @@ impl Discord {
                 let picture = match self.portraits.read(cx).get(id) {
                     Some(picture) => picture.filter(|url| shareable(url)).map(str::to_owned),
                     None => {
-                        self.portrait = Some(id.to_owned());
+                        self.portrait = Some(id.clone());
                         None
                     }
                 };
@@ -530,7 +530,7 @@ impl Discord {
             .then(|| {
                 track
                     .album_id
-                    .as_deref()
+                    .as_ref()
                     .and_then(|album| self.cover.read(cx).large_for(album))
                     .map(str::to_owned)
                     .or_else(|| track.cover.as_deref().map(str::to_owned))
@@ -564,7 +564,7 @@ impl Discord {
         // a provider url or a local file, neither of which leaves the machine, only the picture
         let source = track
             .album_id
-            .as_deref()
+            .as_ref()
             .and_then(|album| self.cover.read(cx).large_for(album))
             .map(str::to_owned)
             .or_else(|| track.cover.as_deref().map(str::to_owned))
@@ -581,9 +581,9 @@ impl Discord {
                 .filter(|server| !server.is_empty())?
                 .to_owned(),
         };
-        // an upload belongs to the server that took it, so another server uploads afresh
-        let album = track.album_id.as_deref().unwrap_or(&source);
-        let key = format!("{server}\n{album}");
+        // an upload belongs to the server that took it and the picture it came from, since
+        // tracks of one album may each carry their own art
+        let key = format!("{server}\n{source}");
         if let Some((url, at)) = self.uploaded.get(&key)
             && at.elapsed() < UPLOAD_FRESH
         {
@@ -841,12 +841,12 @@ fn buttons(
 }
 
 /// The id and name of the track's first credited artist that has an artist page.
-fn first_artist(track: &Track) -> Option<(&str, &str)> {
+fn first_artist(track: &Track) -> Option<(&ItemId, &str)> {
     track
         .artist_refs
         .iter()
         .filter(|artist| !artist.channel)
-        .find_map(|artist| Some((artist.id.as_deref()?, artist.name.as_str())))
+        .find_map(|artist| Some((artist.id.as_ref()?, artist.name.as_str())))
 }
 
 /// Whether Discord can show the image at `url`: it fetches only https, and refuses a url past

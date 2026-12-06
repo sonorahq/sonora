@@ -39,9 +39,9 @@ use gpui::{
     div,
 };
 use ui::{
-    Button, Card, Checkbox, DraggedPin, Field, Form, Glowing as _, Input, OptionCard, OtpInput,
-    Pin, PinKind, Pinnable as _, Radio, RangeScrubber, RangeState, Scrubber, ScrubberState, Spot,
-    Theme, Toast,
+    Button, Card, Checkbox, DraggedPin, Field, Form, Glowing as _, Hint, Input, OptionCard,
+    OtpInput, Pin, PinKind, Pinnable as _, Radio, RangeScrubber, RangeState, Scrubber,
+    ScrubberState, Spot, Theme, Toast,
 };
 
 /// Formats what the frame builder would put in the tree for `element`.
@@ -185,6 +185,27 @@ async fn named_button_reads_its_label_as_description(cx: &mut TestAppContext) {
             .iter()
             .any(|line| line.contains("description=Some(\"English\")")),
         "named button drops its visible label, the current choice goes unheard: {lines:?}"
+    );
+}
+
+#[gpui::test]
+async fn hint_reads_as_image_named_by_its_words(cx: &mut TestAppContext) {
+    let lines = open_probe(cx, |window, cx| {
+        let element = Hint::new("subsonic", "For Navidrome")
+            .render(window, cx)
+            .into_element();
+        snapshot("hint", &element)
+    });
+    let lines = rendered(&lines, "hint");
+    assert!(
+        lines.iter().any(|line| line.contains("role=Image")),
+        "hint exposes no Role::Image, screen readers skip it: {lines:?}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("name=Some(\"For Navidrome\")")),
+        "hint is not named by its words, screen readers announce nothing: {lines:?}"
     );
 }
 

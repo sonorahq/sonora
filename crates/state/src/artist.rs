@@ -1,19 +1,19 @@
 use std::sync::Arc;
 
 use gpui::{Context, Entity, EventEmitter, Task};
-use music::{Album, Artist, ArtistCatalogue, Track};
+use music::{Album, Artist, ArtistCatalogue, ItemId, Track};
 use tokio::task::AbortHandle;
 
 use crate::catalog::album_release_ended;
-use crate::{Io, Library, LibraryEvent, Session, SessionEvent, join};
+use crate::{Io, Library, LibraryEvent, Session, SessionEvent, Shelf, join};
 
 /// Signals that a local artist no longer has a page after the library changes.
 pub enum ArtistDetailEvent {
-    Gone(String),
+    Gone(ItemId),
 }
 
 pub struct ArtistDetail {
-    id: Option<String>,
+    id: Option<ItemId>,
     artist: Option<Arc<Artist>>,
     appears_on: Vec<Album>,
     loading: bool,
@@ -40,20 +40,20 @@ impl ArtistDetail {
     ) -> Self {
         cx.subscribe(&session, |this, _, event, cx| match event {
             SessionEvent::SignedIn => {
-                if let Some(id) = this.id.clone().filter(|id| !music::is_local_id(id)) {
+                if let Some(id) = this.id.clone().filter(|id| !id.is_local()) {
                     this.clear();
                     this.open(&id, cx);
                 }
             }
             SessionEvent::SignedOut => {
-                if !this.id.as_deref().is_some_and(music::is_local_id) {
+                if !this.id.as_ref().is_some_and(ItemId::is_local) {
                     this.clear();
                     cx.notify();
                 }
             }
             SessionEvent::Reconnected | SessionEvent::WentOffline => {}
             SessionEvent::LocalChanged => {
-                if let Some(id) = this.id.clone().filter(|id| music::is_local_id(id)) {
+                if let Some(id) = this.id.clone().filter(ItemId::is_local) {
                     this.clear();
                     this.open(&id, cx);
                 }
@@ -99,8 +99,8 @@ impl ArtistDetail {
         self.artist.as_deref()
     }
 
-    pub fn id(&self) -> Option<&str> {
-        self.id.as_deref()
+    pub fn id(&self) -> Option<&ItemId> {
+        self.id.as_ref()
     }
 
     pub fn tracks(&self) -> &[Track] {
@@ -136,16 +136,16 @@ impl ArtistDetail {
         self.error.as_deref()
     }
 
-    pub fn open(&mut self, id: &str, cx: &mut Context<Self>) {
-        if self.id.as_deref() == Some(id) && (self.loading || self.artist.is_some()) {
+    pub fn open(&mut self, id: &ItemId, cx: &mut Context<Self>) {
+        if self.id.as_ref() == Some(id) && (self.loading || self.artist.is_some()) {
             return;
         }
 
         self.clear();
-        self.id = Some(id.to_owned());
+        self.id = Some(id.clone());
 
-        let Some(catalog) = self.session.read(cx).catalog(id) else {
-            if music::is_local_id(id) {
+        let Some(catalog) = self.session.read(cx).catalog(Shelf::of(id)) else {
+            if id.is_local() {
                 // No local library exists at all, so the page can never come.
                 self.clear();
                 cx.emit(ArtistDetailEvent::Gone(id.to_owned()));
@@ -153,7 +153,7 @@ impl ArtistDetail {
             cx.notify();
             return;
         };
-        if let Some(artist) = catalog.peek_artist(id) {
+        if let Some(artist) = catalog.peek_artist(id.as_str()) {
             self.artist = Some(artist);
             let id = id.to_owned();
             self.fill(&id, cx);
@@ -191,18 +191,18 @@ impl ArtistDetail {
         let Some(id) = self.id.clone() else {
             return;
         };
-        let Some(catalog) = self.session.read(cx).catalog(&id) else {
+        let Some(catalog) = self.session.read(cx).catalog(Shelf::of(&id)) else {
             return;
         };
         let request = self.io.spawn({
             let id = id.clone();
             async move {
-                catalog.invalidate_artist(&id).await;
-                let artist = catalog.artist(&id).await?;
+                catalog.invalidate_artist(id.as_str()).await;
+                let artist = catalog.artist(id.as_str()).await?;
                 // Nobody reads the batches, since the page swaps in only the finished discography.
                 let (preview, _) = tokio::sync::mpsc::channel(1);
                 let catalogue = catalog
-                    .artist_catalogue(&id, &artist.top_tracks, preview)
+                    .artist_catalogue(id.as_str(), &artist.top_tracks, preview)
                     .await;
                 anyhow::Ok((artist, catalogue))
             }
@@ -211,7 +211,7 @@ impl ArtistDetail {
             let loaded = join(request).await;
 
             this.update(cx, |this, cx| {
-                if this.id.as_deref() != Some(id.as_str()) {
+                if this.id.as_ref() != Some(&id) {
                     return;
                 }
                 match loaded {
@@ -232,8 +232,8 @@ impl ArtistDetail {
 
     /// Fetches the artist's overview and fills the rest of the page once it lands. A `fresh`
     /// load drops the cached artist first, so the provider is asked again.
-    fn load(&mut self, id: String, fresh: bool, cx: &mut Context<Self>) {
-        let Some(catalog) = self.session.read(cx).catalog(&id) else {
+    fn load(&mut self, id: ItemId, fresh: bool, cx: &mut Context<Self>) {
+        let Some(catalog) = self.session.read(cx).catalog(Shelf::of(&id)) else {
             cx.notify();
             return;
         };
@@ -241,7 +241,8 @@ impl ArtistDetail {
         self.loading = true;
         cx.notify();
 
-        let local = music::is_local_id(&id)
+        let local = id
+            .is_local()
             .then(|| self.session.read(cx).local_client())
             .flatten();
         let request = self.io.spawn({
@@ -257,9 +258,9 @@ impl ArtistDetail {
                     return Ok(None);
                 }
                 if fresh {
-                    catalog.invalidate_artist(&id).await;
+                    catalog.invalidate_artist(id.as_str()).await;
                 }
-                catalog.artist(&id).await.map(Some)
+                catalog.artist(id.as_str()).await.map(Some)
             }
         });
         self.request = Some(request.abort_handle());
@@ -267,7 +268,7 @@ impl ArtistDetail {
             let loaded = join(request).await;
 
             this.update(cx, |this, cx| {
-                if this.id.as_deref() != Some(id.as_str()) {
+                if this.id.as_ref() != Some(&id) {
                     return;
                 }
 
@@ -293,14 +294,14 @@ impl ArtistDetail {
     /// Asks the provider for the rest of the page once its overview is up: the whole
     /// discography and the popular tracks only the discography can rank. A provider that
     /// answers everything in `artist` has nothing to add here and the page stays as it is.
-    fn fill(&mut self, id: &str, cx: &mut Context<Self>) {
+    fn fill(&mut self, id: &ItemId, cx: &mut Context<Self>) {
         let Some(artist) = self.artist.clone() else {
             return;
         };
-        let Some(catalog) = self.session.read(cx).catalog(id) else {
+        let Some(catalog) = self.session.read(cx).catalog(Shelf::of(id)) else {
             return;
         };
-        if let Some(catalogue) = catalog.peek_artist_catalogue(id) {
+        if let Some(catalogue) = catalog.peek_artist_catalogue(id.as_str()) {
             self.absorb(&catalogue);
             return;
         }
@@ -311,14 +312,14 @@ impl ArtistDetail {
         let request = self.io.spawn({
             let id = id.clone();
             let known = artist.top_tracks.clone();
-            async move { catalog.artist_catalogue(&id, &known, preview).await }
+            async move { catalog.artist_catalogue(id.as_str(), &known, preview).await }
         });
         self.filling_request = Some(request.abort_handle());
         self.fill = Some(cx.spawn(async move |this, cx| {
             while let Some(batch) = batches.recv().await {
                 if this
                     .update(cx, |this, cx| {
-                        if this.id.as_deref() == Some(id.as_str()) {
+                        if this.id.as_ref() == Some(&id) {
                             this.absorb(&batch);
                             cx.notify();
                         }
@@ -331,7 +332,7 @@ impl ArtistDetail {
             let filled = join(request).await;
 
             this.update(cx, |this, cx| {
-                if this.id.as_deref() != Some(id.as_str()) {
+                if this.id.as_ref() != Some(&id) {
                     return;
                 }
 

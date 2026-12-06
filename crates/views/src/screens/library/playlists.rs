@@ -3,6 +3,7 @@ use ui::{ActiveTheme as _, Filter, FilterChange, FlagAxis, RangeAxis, Unit};
 
 use gpui::{AnyElement, App, Entity, TextAlign};
 use i18n::t;
+use music::ItemId;
 use music::Playlist;
 use router::Destination;
 use state::{
@@ -347,7 +348,7 @@ impl TableSource for PlaylistSource {
 }
 
 /// Whether a playlist was downloaded whole, or is on its way.
-fn downloaded(id: &str, cx: &App) -> bool {
+fn downloaded(id: &ItemId, cx: &App) -> bool {
     Sonora::global(cx)
         .downloads
         .read(cx)

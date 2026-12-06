@@ -13,7 +13,8 @@ use music::{AccountChoices, SignIn, SignInPrompt};
 use state::{ProviderInfo, Session, SessionState, Sonora, Usage};
 use ui::ActiveTheme as _;
 use ui::{
-    Button, Checkbox, Input, LEADING, Lattice, Modal, Scrollbar, Scroller, Separator, Text, mix,
+    Button, Checkbox, Hint, Input, LEADING, Lattice, Modal, Scrollbar, Scroller, Separator, Text,
+    mix,
 };
 
 /// How wide the sign-in card stands.
@@ -313,8 +314,9 @@ impl LoginView {
     }
 
     /// The providers as plain ghost buttons the width of the card: the mark, muted until the
-    /// pointer brings out its brand, the name, and what a click does. The list scrolls inside
-    /// the card when the window is too short for it and fades at whichever end has more.
+    /// pointer brings out its brand, the name with a hint when it says little alone, and what a
+    /// click does. The list scrolls inside the card when the window is too short for it and fades
+    /// at whichever end has more.
     fn rows(
         &self,
         providers: &[ProviderInfo],
@@ -339,11 +341,14 @@ impl LoginView {
                 true => t!("common-cancel"),
                 false => sign_in_offer(&info.options),
             };
+            let hint = crate::shared::provider_hint(slug)
+                .map(|words| Hint::new(SharedString::from(format!("login-hint-{slug}")), words));
             Button::new(SharedString::from(format!("login-{slug}")))
                 .ghost()
                 .group(group)
                 .leading(mark)
                 .label(info.name)
+                .when_some(hint, |this, hint| this.beside(hint))
                 .detail(detail)
                 .trailing("icons/chevron-right.svg")
                 .h(theme.metrics.list_row)

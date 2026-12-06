@@ -6,6 +6,7 @@ use gpui::{
     Window, div, px,
 };
 use music::Album;
+use music::ItemId;
 use state::Playback;
 
 use crate::shared::cards;
@@ -163,7 +164,7 @@ impl Render for AlbumTile {
 /// the grid left out since the last `sweep` is dropped by the next one.
 pub(crate) struct AlbumTiles {
     prefix: &'static str,
-    tiles: HashMap<String, Kept>,
+    tiles: HashMap<ItemId, Kept>,
     /// Counts the sweeps, so a tile knows whether the grid drew it since the last one.
     turn: u64,
 }

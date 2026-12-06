@@ -15,7 +15,7 @@ use music::cover::{self, CoverLimits};
 use music::features::{CollectionRadio, PlaylistCovers, Radio};
 use music::{
     AccountChoice, Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile,
-    ArtistRef, Encoding, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, MediaKind,
+    ArtistRef, Encoding, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, ItemId, MediaKind,
     MusicApi, Offer, Page, Pages, Playlist, PlaylistDetail, Quality, RadioSeed, ReleaseDate,
     SUGGESTIONS, SavedArtist, Track, UpcomingRelease, UserProfile, distinct_covers, escape,
 };
@@ -866,7 +866,7 @@ impl DeezerClient {
             .unwrap_or_default()
             .iter()
             .filter_map(wire::album)
-            .filter(|album| album.id != album_id)
+            .filter(|album| album.id.as_str() != album_id)
             .take(SUGGESTIONS)
             .collect())
     }
@@ -888,7 +888,7 @@ impl DeezerClient {
             .iter()
             .filter_map(|artist| {
                 Some(SavedArtist {
-                    id: artist.get("id").and_then(wire::id)?,
+                    id: ItemId::provider(artist.get("id").and_then(wire::id)?),
                     name: wire::plain(artist, &["name"])?,
                     cover: artist
                         .get("picture_big")
@@ -931,9 +931,9 @@ impl DeezerClient {
         let mut flows = lock(&self.inner.flows);
         for item in sections.iter().flat_map(|section| &section.items) {
             if let GenreItem::Playlist(playlist) = item
-                && playlist.id.starts_with(wire::FLOW)
+                && playlist.id.as_str().starts_with(wire::FLOW)
             {
-                flows.insert(playlist.id.clone(), playlist.clone());
+                flows.insert(playlist.id.to_string(), playlist.clone());
             }
         }
         drop(flows);
@@ -1178,7 +1178,7 @@ impl MusicApi for DeezerClient {
         let detail = detail.context("cannot load the artist")?;
         let own = ArtistRef {
             name: wire::plain(&detail, &["name"]).unwrap_or_default(),
-            id: Some(artist_id.to_owned()),
+            id: Some(ItemId::provider(artist_id)),
             channel: false,
         };
         let albums: Vec<Album> = albums
@@ -1202,7 +1202,7 @@ impl MusicApi for DeezerClient {
         });
         let upcoming_release = match upcoming {
             Some(album) => self
-                .release_at(&album.id, album.release_date)
+                .release_at(album.id.as_str(), album.release_date)
                 .await
                 .map(|release_at| UpcomingRelease {
                     album: album.clone(),
@@ -1454,6 +1454,14 @@ impl MusicApi for DeezerClient {
         wire::track(&data).with_context(|| format!("cannot read the deezer track {track_id}"))
     }
 
+    async fn credits(&self, track_id: &str) -> Result<Vec<music::Credit>> {
+        let data = self.track_data(track_id).await?;
+        let artists = wire::track(&data)
+            .map(|track| track.artist_refs)
+            .unwrap_or_default();
+        Ok(wire::credits(&data, &artists))
+    }
+
     async fn playlists(&self) -> Result<Vec<Playlist>> {
         let user_id = self.user_id().await;
         Ok(self
@@ -1634,7 +1642,7 @@ impl MusicApi for DeezerClient {
                 .ok()
                 .and_then(|detail| wire::plain(&detail, &["name"]))
                 .unwrap_or_default(),
-            id: Some(artist_id.to_owned()),
+            id: Some(ItemId::provider(artist_id)),
             channel: false,
         };
         // Nothing read at all is an error rather than an empty rail, so the catalog does not
@@ -1663,11 +1671,11 @@ impl MusicApi for DeezerClient {
                 if liked.len() >= SUGGESTIONS {
                     break;
                 }
-                match self.more_from_artist(album_id, &artist.id).await {
+                match self.more_from_artist(album_id, artist.id.as_str()).await {
                     Ok(releases) => {
                         let theirs = ArtistRef {
                             name: artist.name.clone(),
-                            id: Some(artist.id.clone()),
+                            id: Some(ItemId::provider(artist.id.to_string())),
                             channel: false,
                         };
                         for album in releases.into_iter().take(SIMILAR_RELEASES) {

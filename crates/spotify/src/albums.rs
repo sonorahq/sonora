@@ -9,7 +9,7 @@ use spotifyapis::proto::extended_metadata::CopyrightType;
 use spotifyapis::proto::{collection::CollectionItem, extended_metadata::ExtensionKind};
 
 use crate::{collection, wire};
-use music::{Album, AlbumDetail, ReleaseType};
+use music::{Album, AlbumDetail, ItemId, ReleaseType};
 
 pub(super) const ALBUM_PREFIX: &str = "spotify:album:";
 const TRACK_PREFIX: &str = "spotify:track:";
@@ -51,7 +51,7 @@ pub(super) async fn album(session: &Session, album_id: &str) -> Result<AlbumDeta
     for track in &mut tracks {
         track.album = name.clone();
         track.album_artist = artists.clone();
-        track.album_id = Some(id.clone());
+        track.album_id = Some(ItemId::provider(id.clone()));
         if cover.is_some() {
             track.cover.clone_from(&cover);
         }
@@ -109,7 +109,7 @@ pub(super) fn album_from(uri: &str, album: &AlbumMessage) -> Album {
     let (artists, artist_refs) = collection::artists_from(&album.artist);
 
     Album {
-        id: uri.strip_prefix(ALBUM_PREFIX).unwrap_or(uri).to_owned(),
+        id: ItemId::provider(uri.strip_prefix(ALBUM_PREFIX).unwrap_or(uri)),
         name: non_empty(album.name.as_deref())
             .unwrap_or(UNKNOWN)
             .to_owned(),

@@ -19,7 +19,7 @@ use gpui::{
 };
 use i18n::t;
 use music::features::SongArrival;
-use music::{Arrival, Shape, Track, TrackId};
+use music::{Arrival, ItemId, Shape, Track, TrackId};
 use router::{Destination, LibraryTab, navigate};
 use state::{
     Addition, AppSettings, DownloadsChanged, Library, LibraryPart, LibraryState, Network, Origin,
@@ -841,7 +841,7 @@ impl LibraryView {
         let Some(album) = album else {
             return;
         };
-        navigate(Destination::Album(album.id.into()), cx);
+        navigate(Destination::Album(album.id.text().into()), cx);
     }
 
     fn open_playlist(&mut self, display: usize, cx: &mut Context<Self>) {
@@ -853,7 +853,7 @@ impl LibraryView {
         let Some(playlist) = playlist else {
             return;
         };
-        navigate(Destination::Playlist(playlist.id.into()), cx);
+        navigate(Destination::Playlist(playlist.id.text().into()), cx);
     }
 
     fn open_artist(&mut self, display: usize, cx: &mut Context<Self>) {
@@ -865,7 +865,7 @@ impl LibraryView {
         let Some(artist) = artist else {
             return;
         };
-        navigate(Destination::Artist(artist.id.into()), cx);
+        navigate(Destination::Artist(artist.id.text().into()), cx);
     }
 
     fn drop_albums(&mut self, cx: &mut Context<Self>) {
@@ -917,14 +917,14 @@ impl LibraryView {
 
     fn drop_playlists(&mut self, cx: &mut Context<Self>) {
         let rows = self.playlists.read(cx).delegate().picked();
-        let ids: Vec<String> = {
+        let ids: Vec<ItemId> = {
             let state = self.playlists.read(cx);
             let source = state.delegate().source();
             rows.iter()
                 .filter_map(|&row| source.at(row, cx))
                 .filter(|playlist| !playlist.owned)
                 .map(|playlist| playlist.id)
-                .collect()
+                .collect::<Vec<ItemId>>()
         };
         if ids.is_empty() {
             return;

@@ -24,8 +24,8 @@ use state::{
     Reorder, Shelf, Sonora,
 };
 use ui::{
-    ArrowRing, Button, Cell, ColumnSpec, Menu, Metrics, Pending, Pin, ROW_GROUP, RowMoves,
-    Scrollbar, Sort, TableSource, TableState, Text,
+    ArrowRing, Button, Cell, ColumnSpec, DragOrigin, Menu, Metrics, Pending, Pin, ROW_GROUP,
+    RowMoves, Scrollbar, Sort, TableSource, TableState, Text,
 };
 
 use crate::shared::blend::{Joined, Reach};
@@ -311,6 +311,12 @@ fn disc(track: &Track) -> u32 {
     track.disc_number.max(1)
 }
 
+/// What sets a track's album section apart: its disc when the album spans several, and the work
+/// it belongs to.
+fn section_key(track: &Track, discs: bool) -> (Option<u32>, Option<&str>) {
+    (discs.then(|| disc(track)), track.meta.work.as_deref())
+}
+
 impl TrackSource {
     /// Deals the Random sort a new order, which the next rebuild of the table puts on screen.
     pub(crate) fn reshuffle(&mut self) {
@@ -391,7 +397,7 @@ impl TrackSource {
     /// The origin tag a song dragged from this table carries, for a move. A song its playlist
     /// holds more than once stays a copy, since the provider would take out every copy and the
     /// Undo would bring back one.
-    fn origin_tag(&self, track: &Track, tracks: Joined<'_, Track>, cx: &App) -> Option<String> {
+    fn origin_tag(&self, track: &Track, tracks: Joined<'_, Track>, cx: &App) -> Option<DragOrigin> {
         let origin = self.whence(cx)?;
         let once = origin.whence != state::Whence::Playlist
             || tracks.iter().filter(|other| other.id == track.id).count() == 1;
@@ -473,9 +479,7 @@ impl TrackSource {
         let Some(id) = self.album.as_ref().and_then(|album| album.read(cx).id()) else {
             return Numbering::Listing;
         };
-        let tracks = self.provider.tracks(cx);
-        let first = tracks.first().map(disc);
-        if tracks.iter().any(|track| Some(disc(track)) != first) {
+        if self.headed(cx) == Some(true) {
             return Numbering::Disc;
         }
 
@@ -488,6 +492,18 @@ impl TrackSource {
             true => Numbering::Track,
             false => Numbering::Listing,
         }
+    }
+
+    /// Whether this table is an album whose tracks stand under headings, holding whether it spans
+    /// more than one disc. An album on one disc is headed only when some track names the
+    /// classical work it belongs to.
+    fn headed(&self, cx: &App) -> Option<bool> {
+        self.album.as_ref()?.read(cx).id()?;
+        let tracks = self.provider.tracks(cx);
+        let first = tracks.first().map(disc);
+        let discs = tracks.iter().any(|track| Some(disc(track)) != first);
+        let works = tracks.iter().any(|track| track.meta.work.is_some());
+        (discs || works).then_some(discs)
     }
 
     /// The label a row rests at, or `None` to let the cell count the rows.
@@ -580,7 +596,7 @@ impl TrackSource {
             .album(&id)
             .cloned()
             .unwrap_or_else(|| Album {
-                id: id.to_string(),
+                id: id.clone(),
                 name: track.album.to_string(),
                 artists: track.album_artist.to_string(),
                 cover: track.cover.as_deref().map(str::to_owned),
@@ -592,7 +608,7 @@ impl TrackSource {
             "album",
             track.album.clone(),
             color,
-            Destination::Album(id.into()),
+            Destination::Album(id.text().into()),
             Some(Item::Album(album)),
         )
     }
@@ -1186,20 +1202,53 @@ impl TableSource for TrackSource {
         sort::group(self.provider.tracks(cx), field, row)
     }
 
-    /// An album that spans more than one disc sections its tracks by disc.
+    /// An album sections its tracks by disc when it spans more than one, and by work within a
+    /// disc. A section is keyed by the row of its first track, which the heading reads its text
+    /// from. Tracks of a single-disc album that belong to no work stand under a heading of their
+    /// own, so they never read as part of the work above them.
     fn section(&self, row: usize, cx: &App) -> Option<u32> {
-        match self.numbering(cx) {
-            Numbering::Disc => self.provider.tracks(cx).get(row).map(disc),
-            _ => None,
+        let discs = self.headed(cx)?;
+        let tracks = self.provider.tracks(cx);
+        let own = section_key(tracks.get(row)?, discs);
+        let start = (0..row)
+            .rev()
+            .find(|&at| {
+                tracks
+                    .get(at)
+                    .is_none_or(|track| section_key(track, discs) != own)
+            })
+            .map_or(0, |at| at + 1);
+        u32::try_from(start).ok()
+    }
+
+    fn heading(&self, section: u32, cx: &App) -> SharedString {
+        let track = self.provider.tracks(cx).get(section as usize);
+        let discs = self.headed(cx) == Some(true);
+        match (track, discs) {
+            (Some(track), true) => match track.meta.work.as_deref() {
+                Some(work) => t!("album-disc-work", number = disc(track), work = work),
+                None => t!("album-disc", number = disc(track)),
+            },
+            (Some(track), false) => match track.meta.work.as_deref() {
+                Some(work) => work.to_owned().into(),
+                None => t!("album-other-tracks"),
+            },
+            (None, _) => SharedString::default(),
         }
     }
 
-    fn heading(&self, section: u32, _cx: &App) -> SharedString {
-        t!("album-disc", number = section)
-    }
-
-    fn heading_icon(&self) -> Option<&'static str> {
-        Some("icons/disc-3.svg")
+    /// A heading that names only a disc shows the disc icon, and one over a work or the other
+    /// tracks beside the works shows a list.
+    fn heading_icon(&self, section: u32, cx: &App) -> Option<&'static str> {
+        let work = self
+            .provider
+            .tracks(cx)
+            .get(section as usize)
+            .is_some_and(|track| track.meta.work.is_some());
+        match work || self.headed(cx) == Some(false) {
+            true => Some("icons/list-music.svg"),
+            false => Some("icons/disc-3.svg"),
+        }
     }
 }
 
