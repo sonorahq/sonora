@@ -14,7 +14,7 @@ use ui::{ActiveTheme as _, Button, Flight, Springs};
 
 use crate::chrome::Chrome;
 use crate::chrome::panels::{
-    self, Shape, figure, flying, landing, landing_spot, lifted, offered, tile_size,
+    self, Shape, figure, flying, held, landing, landing_spot, lifted, offered, tile_size,
 };
 
 /// How many tiles a row of the page holds.
@@ -141,6 +141,7 @@ impl Render for CustomizeView {
                     ),
             )
             .children(flying(window, cx))
+            .children(held(window, cx))
             .child(panels::catcher())
     }
 }
