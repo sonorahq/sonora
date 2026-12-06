@@ -118,9 +118,10 @@ impl AiFilter {
                         }
                         this.follow(cx);
                     }
-                    // the next change to the queue asks again
+                    // the next change to the queue, or the network coming back, asks again
                     Err(error) => {
-                        log::warn!("ai filter: cannot read the service's marks: {error:#}")
+                        log::warn!("ai filter: cannot read the service's marks: {error:#}");
+                        crate::noted(&error, cx);
                     }
                 }
             })
