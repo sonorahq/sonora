@@ -212,10 +212,12 @@ impl Render for FolderView {
             Some(folder) => vec![self.header(folder, cx), self.cards(folder, window, cx)],
         };
 
+        // The radio page's frame: centred in the page margin and clear of the player bar
         Scroller::new("folder-page", &self.scrollbar)
-            .bottom_inset(Chrome::bottom(cx))
-            .p(pad)
-            .child(div().flex().flex_col().gap_6().children(body))
+            .bottom_inset(Chrome::track_bottom(cx))
+            .map(|page| Chrome::sides(Pixels::ZERO, window, cx).pad(page))
+            .py(pad)
+            .child(div().px(pad).flex().flex_col().gap_6().children(body))
     }
 }
 
