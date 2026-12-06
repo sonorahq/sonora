@@ -185,6 +185,9 @@ struct Landing {
     /// The slot at one end of its flight and how that slot draws it. Off its card it shows as
     /// the very button its tile draws there, so tile and flight hand over without a step.
     face: Option<(Slot, Variant)>,
+    /// The slot and index a separator lands at. A slot can hold several separators, so this
+    /// names the one tile that hides until the flight lands on it.
+    place: Option<(Slot, usize)>,
     /// Whether its tile has taken over. Set during prepaint so every bar swaps on the same frame.
     landed: bool,
 }
@@ -456,8 +459,18 @@ impl Arranging {
             to,
             fade,
             face: None,
+            place: None,
             landed: false,
         });
+    }
+
+    /// Notes that the flying separator becomes the one at `index` in `slot`.
+    fn place(slot: Slot, index: usize, cx: &App) {
+        if let Some(this) = Self::read(cx)
+            && let Some(landing) = this.landing.borrow_mut().as_mut()
+        {
+            landing.place = Some((slot, index));
+        }
     }
 
     /// Notes that the flying item shows as `item`'s button in `slot` drawn as `variant` at the
@@ -1752,7 +1765,7 @@ fn tile(
     let measured = Rc::new(Cell::new(Bounds::default()));
     // An item flying into its place hides its tile until it lands, without taking it out of
     // reach, so it can be picked up again mid-flight.
-    let lands = landing(item, cx);
+    let lands = landing_at(item, slot, index, cx);
 
     let look = match item {
         Item::Separator => rule(slot, cx).into_any_element(),
@@ -1782,7 +1795,7 @@ fn tile(
         .cursor_grab()
         .child(look)
         .child(measure(measured.clone()))
-        .children(landing_spot(item, shape, Some((slot, variant)), cx))
+        .children(landing_spot(item, shape, Some((slot, variant, index)), cx))
         .on_drag(
             DraggedItem {
                 item,
@@ -2474,13 +2487,13 @@ fn figure_at(
                         .size(base)
                         .text_color(ink)
                         .opacity(match item {
-                            Item::Separator => fill * content,
+                            Item::Separator => (fill * 2. - 1.).clamp(0., 1.) * content,
                             _ => content,
                         }),
                 ),
         ))
         // A separator off its card is the rule it draws in a slot: level across a wide one,
-        // upright in a narrow one.
+        // upright in a narrow one. Its icon and its rule take turns, so it never shows as two.
         .when(item == Item::Separator && fill < 1., |this| {
             let level = size.width >= size.height;
             this.child(
@@ -2498,7 +2511,9 @@ fn figure_at(
                             .left((size.width - RULE) / 2.)
                             .w(RULE),
                     })
-                    .bg(theme.border.opacity((1. - fill) * content)),
+                    .bg(theme
+                        .border
+                        .opacity((1. - fill * 2.).clamp(0., 1.) * content)),
             )
         })
         // A separator is never named beside its icon, since off its card it is a bare rule.
@@ -2754,21 +2769,42 @@ pub(crate) fn landing(item: Item, cx: &App) -> Option<f32> {
     (!landing.landed).then_some(0.)
 }
 
-/// An empty element over the tile of `item`, drawn as `shape`, that tells the item flying there
-/// where it lands, or `None` while it is not flying.
+/// `landing` for the tile of `item` at `index` in `slot`, which for a separator is only the one
+/// the flying separator lands at.
+fn landing_at(item: Item, slot: Slot, index: usize, cx: &App) -> Option<f32> {
+    if !item.repeats() {
+        return landing(item, cx);
+    }
+    let this = Arranging::read(cx)?;
+    let landing = this.landing.borrow();
+    let landing = landing
+        .as_ref()
+        .filter(|landing| landing.item == item && landing.place == Some((slot, index)))?;
+    (!landing.landed).then_some(0.)
+}
+
+/// An empty element over the tile of `item`, drawn as `shape` at `index` in a slot drawn as a
+/// variant, or on the page when `at` is `None`, that tells the item flying there where it lands,
+/// or `None` while it is not flying.
 pub(crate) fn landing_spot(
     item: Item,
     shape: Shape,
-    face: Option<(Slot, Variant)>,
+    at: Option<(Slot, Variant, usize)>,
     cx: &App,
 ) -> Option<AnyElement> {
     let landing = Arranging::read(cx)?.landing.clone();
-    self::landing(item, cx)?;
+    match at {
+        Some((slot, _, index)) => landing_at(item, slot, index, cx)?,
+        None => self::landing(item, cx)?,
+    };
+    let face = at.map(|(slot, variant, _)| (slot, variant));
+    let place = at.map(|(slot, _, index)| (slot, index));
     let bright = face.map(|(slot, _)| ink(item, slot, cx));
     let spot = canvas(
         move |bounds, _, _| {
             if let Some(landing) = landing.borrow_mut().as_mut()
                 && landing.item == item
+                && (!item.repeats() || landing.place == place)
             {
                 landing.to = Some((bounds, shape, bright));
                 if face.is_some() {
@@ -3005,6 +3041,9 @@ fn release(window: &Window, cx: &mut App) {
         _ => existing,
     };
     let placed_at = gap.min(other_count);
+    if item.repeats() {
+        Arranging::place(slot, placed_at, cx);
+    }
     if other_count > 0
         && let Some(this) = Arranging::read(cx)
     {
