@@ -31,8 +31,6 @@ const PLAY_INSET: Pixels = px(8.);
 const PLAY_FILL: f32 = 0.55;
 const SCRIM_RATIO: f32 = 0.45;
 const SCRIM_MIN: Pixels = px(14.);
-const GLYPH_RATIO: f32 = 0.34;
-const GLYPH_MIN: Pixels = px(12.);
 /// The room between a card's title and its caption in rems, the `gap_1p5` of a track row.
 const TEXT_GAP: f32 = 0.375;
 
@@ -496,33 +494,7 @@ impl RenderOnce for Card {
         };
         let leading = match glyph.filter(|_| !loading) {
             None => leading,
-            Some(glyph) => {
-                let size = px((art / px(1.) * GLYPH_RATIO).round()).max(GLYPH_MIN);
-
-                div()
-                    .relative()
-                    .flex_none()
-                    .size(art)
-                    .child(leading)
-                    .child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(corner)
-                            .bg(theme.overlay)
-                            .child(
-                                svg()
-                                    .path(icons::path(glyph))
-                                    .size(size)
-                                    .flex_none()
-                                    .text_color(theme.overlay_foreground),
-                            ),
-                    )
-                    .into_any_element()
-            }
+            Some(glyph) => crate::artwork::marked(leading, art, corner, glyph, cx),
         };
         let leading = match play {
             None => leading,

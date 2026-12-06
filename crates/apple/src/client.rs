@@ -19,12 +19,14 @@ use anyhow::{Context as _, Result, anyhow, bail};
 use async_trait::async_trait;
 use engine::Loudness;
 use futures::stream::{self, StreamExt as _, TryStreamExt as _};
-use music::features::{EditableLibrary, NewReleases, Pins, PlaylistVisibility, Radio};
+use music::features::{
+    EditableLibrary, NewReleases, Pins, PlaylistFolders, PlaylistVisibility, Radio,
+};
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Found, Genre,
-    GenreDetail, GenreItem, GenreSection, HomeFeed, ItemId, MediaKind, MusicApi, Page, Pages,
-    PinOutcome, PinTarget, PinTargetKind, Playlist, PlaylistDetail, SavedArtist, Track,
-    UserProfile, escape,
+    GenreDetail, GenreItem, GenreSection, HomeFeed, ItemId, MediaKind, MusicApi, OutlineEntry,
+    Page, Pages, PinOutcome, PinTarget, PinTargetKind, Playlist, PlaylistDetail, PlaylistFolder,
+    SavedArtist, Track, UserProfile, escape,
 };
 use serde::de::IgnoredAny;
 use serde_json::Value;
@@ -55,6 +57,10 @@ const CONTAINER_ALBUM: u8 = 3;
 
 /// How many rows a library or track listing asks for at a time, which is Apple's maximum.
 const PAGE: usize = 100;
+/// The library folder every playlist and folder sits under.
+const PLAYLISTS_ROOT: &str = "p.playlistsroot";
+/// The resource type of a library folder among a folder's children.
+const FOLDER_KIND: &str = "library-playlist-folders";
 
 /// How many seconds Apple's clock may run behind ours when a new playlist is looked up by the
 /// time it was made.
@@ -2514,6 +2520,52 @@ impl EditableLibrary for AppleClient {
                 }
             }
         }
+    }
+}
+
+#[async_trait]
+impl PlaylistFolders for AppleClient {
+    async fn playlist_outline(&self) -> Result<Vec<OutlineEntry>> {
+        self.folder_entries(PLAYLISTS_ROOT).await
+    }
+}
+
+impl AppleClient {
+    /// What sits directly in the library folder `id`, each folder read in turn with what it
+    /// holds. Read past the listing cache, so a folder changed in the Music app shows on the
+    /// next library load.
+    fn folder_entries<'a>(
+        &'a self,
+        id: &'a str,
+    ) -> futures::future::BoxFuture<'a, Result<Vec<OutlineEntry>>> {
+        Box::pin(async move {
+            let path = format!(
+                "/me/library/playlist-folders/{}/children",
+                escape::component(id)
+            );
+            let rows = self
+                .pages::<()>(&path, PAGE, &[], None)
+                .await?
+                .read(&|row| {
+                    let id = row.id.as_str()?.to_owned();
+                    let folder = row.kind.as_str()? == FOLDER_KIND;
+                    let name = wire::text(&row.attributes.as_ref()?.name).unwrap_or_default();
+                    Some((id, folder, name))
+                });
+
+            let mut entries = Vec::with_capacity(rows.len());
+            for (id, folder, name) in rows {
+                entries.push(match folder {
+                    true => OutlineEntry::Folder(PlaylistFolder {
+                        entries: self.folder_entries(&id).await?,
+                        id: ItemId::provider(&id),
+                        name,
+                    }),
+                    false => OutlineEntry::Playlist(ItemId::provider(&id)),
+                });
+            }
+            Ok(entries)
+        })
     }
 }
 

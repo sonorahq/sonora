@@ -125,7 +125,7 @@ pub(crate) fn index<F>(
                 false => faded,
             })
             .group_hover(ROW_GROUP, |style| style.invisible())
-            .child(number.unwrap_or_else(|| SharedString::from((cell.display + 1).to_string())))
+            .child(number.unwrap_or_else(|| SharedString::from((cell.place + 1).to_string())))
             .into_any_element(),
     };
 

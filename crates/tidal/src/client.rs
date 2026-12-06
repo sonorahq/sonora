@@ -17,12 +17,15 @@ use engine::Loudness;
 use futures::stream::{self, StreamExt as _};
 use md5::{Digest as _, Md5};
 use music::cover::{self, CoverLimits};
-use music::features::{CollectionRadio, PlaylistCovers, PlaylistVisibility, Radio};
+use music::features::{
+    CollectionRadio, PlaylistCovers, PlaylistFolders, PlaylistVisibility, Radio,
+};
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Encoding, Genre,
-    GenreDetail, GenreItem, GenreSection, HomeFeed, ItemId, MediaKind, MusicApi, Offer, Page,
-    Pages, Playlist, PlaylistDetail, Quality, RadioSeed, SUGGESTIONS, SavedArtist, SignInFailure,
-    SignInProblem, Track, UserProfile, distinct_covers, escape,
+    GenreDetail, GenreItem, GenreSection, HomeFeed, ItemId, MediaKind, MusicApi, Offer,
+    OutlineEntry, Page, Pages, Playlist, PlaylistDetail, PlaylistFolder, Quality, RadioSeed,
+    SUGGESTIONS, SavedArtist, SignInFailure, SignInProblem, Track, UserProfile, distinct_covers,
+    escape,
 };
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
@@ -92,6 +95,8 @@ const PAGES: usize = 200;
 const FAN: usize = 4;
 
 /// Favorites newest first. Without it Tidal lists them in no useful order.
+/// The collection folder every playlist and folder sits under.
+const ROOT_FOLDER: &str = "root";
 const LATEST: &[(&str, &str)] = &[("order", "DATE"), ("orderDirection", "DESC")];
 
 /// How many similar artists lend their releases to a thin album rail, and how many each lends.
@@ -1710,6 +1715,55 @@ impl CollectionRadio for TidalClient {
             .await
             .context("cannot load the artist radio")?;
         Ok((wire::track_list(&page), None))
+    }
+}
+
+#[async_trait]
+impl PlaylistFolders for TidalClient {
+    async fn playlist_outline(&self) -> Result<Vec<OutlineEntry>> {
+        self.folder_entries(ROOT_FOLDER).await
+    }
+}
+
+impl TidalClient {
+    /// What sits directly in the collection folder `id`, a cursor at a time, each folder read
+    /// in turn with what it holds.
+    fn folder_entries<'a>(
+        &'a self,
+        id: &'a str,
+    ) -> futures::future::BoxFuture<'a, Result<Vec<OutlineEntry>>> {
+        Box::pin(async move {
+            let mut rows = Vec::new();
+            let mut cursor: Option<String> = None;
+            for _ in 0..PAGES {
+                let mut query = vec![("folderId", id), ("limit", "50")];
+                if let Some(cursor) = &cursor {
+                    query.push(("cursor", cursor.as_str()));
+                }
+                let page = self
+                    .get_v2("/my-collection/playlists/folders", &query)
+                    .await
+                    .context("cannot read the playlist folders")?;
+                rows.extend(wire::items(&page).iter().filter_map(wire::filed));
+                cursor = wire::text(&page, "cursor").map(str::to_owned);
+                if cursor.is_none() {
+                    break;
+                }
+            }
+
+            let mut entries = Vec::with_capacity(rows.len());
+            for row in rows {
+                entries.push(match row {
+                    wire::Filed::Playlist(id) => OutlineEntry::Playlist(ItemId::provider(id)),
+                    wire::Filed::Folder { id, name } => OutlineEntry::Folder(PlaylistFolder {
+                        entries: self.folder_entries(&id).await?,
+                        id: ItemId::provider(id),
+                        name,
+                    }),
+                });
+            }
+            Ok(entries)
+        })
     }
 }
 

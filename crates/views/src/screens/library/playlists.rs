@@ -275,6 +275,10 @@ impl TableSource for PlaylistSource {
         })
     }
 
+    fn numbered(&self, row: usize, cx: &App) -> bool {
+        self.folder(row, cx).is_none()
+    }
+
     fn matches(&self, row: usize, query: &str, cx: &App) -> bool {
         if let Some(folder) = self.folder(row, cx) {
             return self.keeps_folder(folder, query, cx);

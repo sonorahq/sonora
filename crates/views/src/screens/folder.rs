@@ -95,6 +95,7 @@ impl FolderView {
         PageHero::new("folder-hero", folder.name.clone())
             .cover(pin.cover.clone())
             .fallback(PinKind::Folder.icon())
+            .glyph(PinKind::Folder.icon())
             .eyebrow(t!("kind-folder"))
             .pin(Some(pin))
             .meta(strip.text(cards::holding(folder)))
