@@ -13,6 +13,8 @@ crates/
   views/      screens, shells (Workspace, FullscreenView) and app chrome
   state/      GPUI entities holding app state, and all async orchestration
   logic/      what the app decides about listening: play order, station rules, lyrics lookup (no GPUI)
+  headless/   GPUI-free embedding boundary: provider sessions, shared listening rules and
+              playback engine ownership for a terminal, mobile or daemon host
   music/      provider traits and models, kept tracks and the helpers every provider shares
               (no GPUI)
   sound/      the real-time sound path: decoders, progressive download, equalizer, analysers,
@@ -44,6 +46,7 @@ Dependency direction is strict. Do not create a back edge:
 
 ```
 sonora → views → state → logic → lyrics → music → sound
+         headless → logic, music
          sonora → providers → engine → music, sound
          sonora → lyric-sources → lyrics
          providers, state, views → lyrics
@@ -60,8 +63,10 @@ sonora → views → state → logic → lyrics → music → sound
 
 - `state` and `views` see only the traits and models of `music`, never a provider crate, so a
   change to a provider rebuilds that provider and `sonora` alone. Only `sonora/src/main.rs` names
-  a concrete provider. Soloist, scrobbling, lyrics and cover lookup are not providers, so `state`
-  and `views` reach them as the `soloist`, `scrobble`, `lyrics` and `artwork` crates.
+  a concrete provider. `headless` is provider-agnostic too: the embedding host binary chooses
+  concrete providers and passes them in. Soloist, scrobbling, lyrics and cover lookup are not
+  providers, so `state` and `views` reach them as the `soloist`, `scrobble`, `lyrics` and
+  `artwork` crates.
 - A provider never depends on another provider. What two of them share goes into `music`, into
   `lyrics` when it reads or ranks lyrics, or into `sound` when it touches the sound path.
 - `music` never depends on `gpui`. `ui` never knows about `music`, `state` or playback. Widgets

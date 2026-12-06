@@ -3154,6 +3154,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "headless"
+version = "0.52.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "logic",
+ "music",
+ "tokio",
+]
+
+[[package]]
 name = "heapless"
 version = "0.9.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
