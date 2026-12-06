@@ -10,7 +10,7 @@ use std::rc::Rc;
 use i18n::t;
 use music::features::PlaylistArrival;
 use music::{Album, AlbumDetail, Arrival, ItemId, Playlist, ReleaseType, Track};
-use router::{Destination, navigate};
+use router::navigate;
 use state::{
     AppSettings, Collection, Detail, DownloadsChanged, LibraryEvent, Origin, Outcome, Playback,
     Progress, Reorder, Shelf, Sonora, Toasts,
@@ -463,6 +463,11 @@ impl DetailView {
             ));
         }
         if let Some(owner) = owner {
+            let shelf = self
+                .detail
+                .read(cx)
+                .id()
+                .map_or(Shelf::Streaming, Shelf::of);
             strip = strip.item(
                 InlineLinks::new(
                     SharedString::new_static("detail-owner"),
@@ -470,7 +475,7 @@ impl DetailView {
                     owner.name,
                     muted,
                 )
-                .on_click(|id, cx| navigate(Destination::User(id), cx))
+                .on_click(move |id, cx| navigate(cells::account(id, shelf, cx), cx))
                 .truncate(),
             );
         }

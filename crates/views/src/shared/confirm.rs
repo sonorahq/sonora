@@ -20,6 +20,8 @@ pub(crate) enum Kind {
     EqualizerProfile(SharedString),
     /// A web page that opens in the browser, by its address.
     Website(SharedString),
+    /// A comment the listener wrote, which goes for everyone.
+    Comment,
 }
 
 impl Kind {
@@ -31,6 +33,7 @@ impl Kind {
             Self::Downloads => t!("confirm-remove-downloads-title"),
             Self::EqualizerProfile(_) => t!("equalizer-delete"),
             Self::Website(_) => t!("confirm-open-website-title"),
+            Self::Comment => t!("confirm-delete-comment-title"),
         }
     }
 
@@ -45,6 +48,7 @@ impl Kind {
                 t!("confirm-delete-named", name = &name)
             }
             Self::Website(ref url) => t!("confirm-open-website", url = url.as_ref()),
+            Self::Comment => t!("confirm-delete-comment"),
         }
     }
 
@@ -58,7 +62,9 @@ impl Kind {
             Self::Widevine => t!("settings-widevine-uninstall"),
             Self::Soloist => t!("settings-soloist-remove"),
             Self::Downloads => t!("settings-downloads-remove"),
-            Self::DeleteTrackFiles(_) | Self::EqualizerProfile(_) => t!("common-delete"),
+            Self::DeleteTrackFiles(_) | Self::EqualizerProfile(_) | Self::Comment => {
+                t!("common-delete")
+            }
             Self::Website(_) => t!("confirm-continue"),
         }
     }

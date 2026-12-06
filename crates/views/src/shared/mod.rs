@@ -13,6 +13,7 @@ pub(crate) mod device_code;
 pub(crate) mod device_menu;
 pub(crate) mod equalizer;
 pub(crate) mod hero;
+pub(crate) mod likers;
 pub(crate) mod local;
 pub(crate) mod menus;
 pub(crate) mod nav;
@@ -52,6 +53,7 @@ const APPLE: u32 = 0xfa2d48;
 const SUBSONIC: u32 = 0xffa31a;
 const JELLYFIN: u32 = 0x00a4dc;
 const PLEX: u32 = 0xe5a00d;
+const SOUNDCLOUD: u32 = 0xff5500;
 /// The brand colours of the scrobbling services' marks. ListenBrainz's mark is navy and orange
 /// and Libre.fm's orange with a red dot, so each takes the colour that holds on a dark page.
 const LASTFM: u32 = 0xd51007;
@@ -74,6 +76,7 @@ pub(crate) fn provider_logo(slug: &str) -> &'static str {
         "apple" => "icons/applemusic.svg",
         "tidal" => "icons/tidal.svg",
         "jellyfin" => "icons/jellyfin.svg",
+        "soundcloud" => "icons/soundcloud.svg",
         _ => "icons/music.svg",
     }
 }
@@ -133,6 +136,7 @@ pub(crate) fn provider_brand(slug: &str, cx: &gpui::App) -> gpui::Hsla {
         "subsonic" => gpui::rgb(SUBSONIC).into(),
         "jellyfin" => gpui::rgb(JELLYFIN).into(),
         "plex" => gpui::rgb(PLEX).into(),
+        "soundcloud" => gpui::rgb(SOUNDCLOUD).into(),
         _ => ui::ActiveTheme::theme(cx).foreground,
     }
 }

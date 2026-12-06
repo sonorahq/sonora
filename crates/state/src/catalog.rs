@@ -464,12 +464,24 @@ impl CatalogSource {
                 ) {
                     portraits.insert(id.to_string(), cover);
                 }
-                let album_track = album.as_ref().and_then(|album| {
+                let found = album.as_ref().and_then(|album| {
                     album
                         .tracks
                         .iter()
-                        .find(|album_track| album_track.id == track.id)
+                        .enumerate()
+                        .find(|(_, album_track)| album_track.id == track.id)
                 });
+                let album_track = found.map(|(_, album_track)| album_track);
+                // a track that came without its number takes the album's, else its place there
+                if track.track_number == 0
+                    && let Some((place, album_track)) = found
+                {
+                    track.track_number = match album_track.track_number {
+                        0 => place as u32 + 1,
+                        number => number,
+                    };
+                    track.disc_number = track.disc_number.max(album_track.disc_number);
+                }
                 let playcount = album_track
                     .and_then(|track| track.meta.playcount)
                     .or(track.meta.playcount);

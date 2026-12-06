@@ -5,7 +5,6 @@ use gpui::{AnyElement, App, Entity, TextAlign};
 use i18n::t;
 use music::ItemId;
 use music::Playlist;
-use router::Destination;
 use state::{
     Collection, Library, LibraryPart, LibraryState, Network, Origin, Playback, Shelf, Sonora,
 };
@@ -306,7 +305,7 @@ impl TableSource for PlaylistSource {
                     "playlist-owner",
                     playlist.owner.clone(),
                     muted,
-                    Destination::User(playlist.owner_id.clone().into()),
+                    cells::account(playlist.owner_id.clone(), Shelf::of(&playlist.id), cx),
                     None,
                 ),
             },

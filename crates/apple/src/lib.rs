@@ -16,7 +16,6 @@ mod client;
 mod credits;
 mod links;
 mod playback;
-mod progressive;
 mod recommend;
 mod stream;
 mod wire;
@@ -35,7 +34,7 @@ use music::{
 };
 
 pub use client::AppleClient;
-pub use progressive::Media;
+pub use music::cenc::Media;
 
 /// The account token a run without a window uses: whatever `SONORA_APPLE_MEDIA_USER_TOKEN`
 /// names, or the one the sign-in window stored.
@@ -229,6 +228,7 @@ impl MusicProvider for AppleProvider {
             proof: auth::PROOF,
             // Apple's sign-in page is happy with whatever the backend's own engine says.
             agent: None,
+            style: None,
         })
     }
 }

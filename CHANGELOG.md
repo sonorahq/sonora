@@ -18,13 +18,25 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Create Plex smart playlists and edit the rules of the ones you already have from the playlists menu.
 - Song pages list who wrote, produced, mixed and mastered the song on Spotify, Apple Music, Deezer, Tidal, YouTube Music and Navidrome, and from the credit tags of local files.
 - Classical albums from Navidrome group their movements under the name of each work, such as a symphony or suite.
+- Sign in to SoundCloud to play your likes, playlists, albums and followed artists, search the catalog, and like, follow and edit playlists from Sonora.
+- A SoundCloud artist's page shows their singles among their releases, read on as you scroll, without the songs their albums already hold, and their playlists.
+- A SoundCloud song's album name opens the album it came out on.
+- A SoundCloud song's page shows its top fans and the fans who played it most in its first week, and both its page and its comments say which of the people you follow liked it.
+- Read what listeners say about a SoundCloud or YouTube Music song in the Comments panel, opened from the player bar, with their likes and replies and the ones the artist liked, while comments left at a moment of the song pop up as it plays. On SoundCloud you can like comments, reply to them, write your own and delete them, see how many comments, likes and reposts the song has, and repost it from there or from any SoundCloud song's menu. Pressing a comment that popped up finds it in the list.
+- View account at the top of the account menu opens your own Spotify or SoundCloud profile.
+- History holds the songs you played on SoundCloud elsewhere too, and keeps them after the month SoundCloud remembers.
+- The song title in the player bar and the full-screen player opens the song's page on SoundCloud, and on other services when the song came out on no album.
+- A song's page has a heart to like it and, on SoundCloud, shows how many likes, reposts and comments the song has, lets you repost it, and shows what its uploader wrote about it, its label and who wrote it.
 
 ### Changed
 
+- Search suggestions show songs, artists and albums as each arrives instead of waiting for the slowest, SoundCloud's from one quicker search across everything, and pressing Enter shows what they found at once while the full results load.
+- A song's page leaves out what its service does not say, such as its language or popularity, instead of listing it as not provided, keeps a song with few details in one card, and shows its place on its album where the service leaves the number out.
 - Clearing the search in a song list scrolls back to the song you picked.
 
 ### Fixed
 
+- Search suggestions no longer offer an artist that opens nothing, such as a name credited on someone else's song, and such a name counts toward the account of the same name.
 - Lyrics from LRCLIB no longer run seconds behind the song on tracks where its word timing is off.
 - Deezer songs by several artists credit all of them again, not only the first.
 - On Linux, a title or lyric with a character none of your fonts has no longer makes Sonora load every installed font and keep it in memory, which took close to 200 MB on a computer with many fonts.

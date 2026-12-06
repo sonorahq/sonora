@@ -54,13 +54,90 @@ impl Contributor {
     }
 }
 
+/// How listeners took to a track: how many liked it, reposted it and commented on it. A count
+/// the provider keeps no tally of stays empty.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Engagement {
+    pub likes: Option<u64>,
+    pub reposts: Option<u64>,
+    pub comments: Option<u64>,
+    /// Whoever uploaded the track turned its comments off, so nobody can leave one.
+    pub closed: bool,
+}
+
+/// What a track's own page tells beyond the track: how listeners took to it, what its uploader
+/// wrote about it and the label that put it out.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TrackNotes {
+    pub engagement: Engagement,
+    /// The uploader's description, or `None` where they left none or the provider keeps none.
+    pub description: Option<String>,
+    /// The record label the track itself names, for a provider that keeps one apart from the
+    /// album's, as for a single that came out on none.
+    pub label: Option<String>,
+}
+
+/// The listeners who played a track the most, as a provider that ranks them shows them on the
+/// track's page.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Fans {
+    /// Who played it the most of all, the most first.
+    pub top: Vec<Fan>,
+    /// Who played it the most in its first `first_days` days out, the most first.
+    pub first: Vec<Fan>,
+    pub first_days: u32,
+}
+
+/// One of a track's fans and how many times they played it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Fan {
+    /// Their id names the page `Destination::User` opens.
+    pub who: Contributor,
+    pub plays: u64,
+    /// The provider vouches that the account is who it says.
+    pub verified: bool,
+}
+
+/// A listener's comment on a track, as the track's own page lists it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Comment {
+    pub id: String,
+    /// Who wrote it. Their id names the page `Destination::User` opens.
+    pub author: Contributor,
+    pub body: String,
+    /// The moment of the track it was left at, for a comment pinned to one.
+    pub at: Option<Duration>,
+    /// When it was written, in seconds since the Unix epoch.
+    pub posted: Option<i64>,
+    /// How many listeners liked it, on a provider that counts likes on comments.
+    pub likes: Option<u64>,
+    /// Whether the listener liked it.
+    pub liked: bool,
+    /// The track's own artist, when they liked it.
+    pub artist_liked: Option<Contributor>,
+    /// Whether the track's own artist wrote it.
+    pub by_artist: bool,
+    /// The comment it answers, for a reply listed among the comments.
+    pub parent: Option<String>,
+    /// How many replies it has, on a provider that reads them apart through
+    /// `MusicApi::comment_replies` with `thread`. One that lists replies among the comments
+    /// leaves it at zero, and their `parent` counts them.
+    pub reply_count: usize,
+    /// What the provider needs to read its replies apart.
+    pub thread: Option<String>,
+    /// How a reply to it starts, naming whoever wrote it, such as `@permalink`, on a provider
+    /// whose replies do.
+    pub mention: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ArtistRef {
     pub name: String,
     pub id: Option<ItemId>,
-    /// True when the credit is a plain video channel and not an artist page, as for fan uploads
-    /// on YouTube. Search does not offer such a channel as an artist.
+    /// True when the credit links to the account that uploaded the song rather than to the
+    /// credited artist's own page, as for a fan upload on YouTube or a re-upload on SoundCloud.
+    /// Search does not offer such an account as an artist.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub channel: bool,
 }
@@ -693,6 +770,31 @@ pub struct Found {
     pub albums: anyhow::Result<Vec<Album>>,
     pub playlists: anyhow::Result<Vec<Playlist>>,
     pub artists: anyhow::Result<Vec<SavedArtist>>,
+    /// Where each row stood in the provider's one ranking across every kind, for a search that
+    /// mixes them. `None` where each kind was ranked on its own.
+    pub mixed: Option<Mixed>,
+}
+
+/// One page of the account's listening history, newest first, and where the page after it
+/// starts: a cursor to hand back to `recently_played_page`, or `None` after the oldest play.
+#[derive(Clone, Debug, Default)]
+pub struct Plays {
+    pub tracks: Vec<Track>,
+    pub next: Option<String>,
+    /// Whether each track's `added_at` is when it was played, so the history can keep the plays
+    /// a provider forgets after a while.
+    pub dated: bool,
+}
+
+/// The places the rows of a mixed search held in the provider's one ranking, counted from the
+/// top. Each list follows the rows of its kind in `Found`, so `tracks[2]` is where the third
+/// song stood.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Mixed {
+    pub tracks: Vec<usize>,
+    pub albums: Vec<usize>,
+    pub playlists: Vec<usize>,
+    pub artists: Vec<usize>,
 }
 
 impl Found {
@@ -704,6 +806,7 @@ impl Found {
             playlists: Err(again()),
             artists: Err(again()),
             tracks: Err(error),
+            mixed: None,
         }
     }
 
@@ -713,6 +816,30 @@ impl Found {
             && self.albums.is_err()
             && self.playlists.is_err()
             && self.artists.is_err()
+    }
+
+    /// Runs the four searches at once and hands each kind to `preview` as it lands, so a quick
+    /// kind shows while a slow one is still on its way.
+    pub async fn streamed(
+        tracks: impl Future<Output = anyhow::Result<Vec<Track>>>,
+        albums: impl Future<Output = anyhow::Result<Vec<Album>>>,
+        playlists: impl Future<Output = anyhow::Result<Vec<Playlist>>>,
+        artists: impl Future<Output = anyhow::Result<Vec<SavedArtist>>>,
+        preview: &tokio::sync::mpsc::Sender<SearchPart>,
+    ) -> Self {
+        let (tracks, albums, playlists, artists) = futures::join!(
+            handed(tracks, preview, SearchPart::Tracks),
+            handed(albums, preview, SearchPart::Albums),
+            handed(playlists, preview, SearchPart::Playlists),
+            handed(artists, preview, SearchPart::Artists),
+        );
+        Self {
+            tracks,
+            albums,
+            playlists,
+            artists,
+            mixed: None,
+        }
     }
 }
 
@@ -875,11 +1002,16 @@ pub struct ArtistCatalogue {
     pub top_tracks: Vec<Track>,
     /// What the artist guests on, from the provider's appears-on listing.
     pub appears_on: Vec<Album>,
+    /// The playlists the artist put together, apart from their releases.
+    pub playlists: Vec<Playlist>,
 }
 
 impl ArtistCatalogue {
     pub fn is_empty(&self) -> bool {
-        self.albums.is_empty() && self.top_tracks.is_empty() && self.appears_on.is_empty()
+        self.albums.is_empty()
+            && self.top_tracks.is_empty()
+            && self.appears_on.is_empty()
+            && self.playlists.is_empty()
     }
 }
 
@@ -1131,6 +1263,20 @@ pub enum PinOutcome {
     Accepted,
     LimitReached,
     Outside,
+}
+
+/// Awaits one kind of a search and hands a copy of what it found to `preview`, unless nobody
+/// listens any more.
+async fn handed<T: Clone>(
+    work: impl Future<Output = anyhow::Result<Vec<T>>>,
+    preview: &tokio::sync::mpsc::Sender<SearchPart>,
+    wrap: impl FnOnce(Vec<T>) -> SearchPart,
+) -> anyhow::Result<Vec<T>> {
+    let rows = work.await?;
+    if !preview.is_closed() {
+        preview.send(wrap(rows.clone())).await.ok();
+    }
+    Ok(rows)
 }
 
 #[cfg(test)]
