@@ -976,14 +976,14 @@ impl TagEditing for LocalClient {
         let track_id = self.current_id(track_id);
         let path = wire::path_from_track_id(&track_id)
             .ok_or_else(|| anyhow!("{track_id} is not a local track id"))?;
-        let year_changed = tags::read(path)?.year != updated.year;
-        let album_tracks = year_changed.then(|| self.album_track_paths(&track_id));
+        let date_changed = tags::read(path)?.date != updated.date;
+        let album_tracks = date_changed.then(|| self.album_track_paths(&track_id));
 
         tags::write(path, &updated)?;
         let mut written = vec![path.to_path_buf()];
         if let Some(album_tracks) = album_tracks {
             for sibling in album_tracks.into_iter().filter(|sibling| sibling != path) {
-                tags::write_year(&sibling, &updated.year)?;
+                tags::write_date(&sibling, &updated.date)?;
                 written.push(sibling);
             }
         }

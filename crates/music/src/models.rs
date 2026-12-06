@@ -791,7 +791,9 @@ pub struct TrackTags {
     pub track_total: String,
     pub disc_number: String,
     pub disc_total: String,
-    pub year: String,
+    /// The release date as the file holds it, a bare year such as `2004` or a full date such as
+    /// `2004-05-12`.
+    pub date: String,
     pub genre: String,
     pub composer: String,
     pub publisher: String,

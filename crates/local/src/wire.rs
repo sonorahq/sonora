@@ -288,7 +288,9 @@ pub struct Tagged {
     pub album_artist: Option<String>,
     /// The individual album artists, empty when no album artist is tagged.
     pub album_artists: Vec<ArtistRef>,
-    pub year: Option<i32>,
+    /// The year the tags date the track by, 0 when they give none. Not an `Option`, so a row an
+    /// older build stored without a year is read again and picks up a full date it missed.
+    pub year: i32,
     /// The release type the tags name, `None` when they name neither a type nor a compilation.
     pub release: Option<ReleaseType>,
     /// The record label the tags name, empty when they name none. Not an `Option`: serde would
@@ -623,7 +625,7 @@ pub fn track_from_file(
             )
         })
         .or_else(|| fallback.as_ref()?.release_date);
-    let year = release_date.map(|date| date.year() as i32);
+    let year = release_date.map_or(0, |date| date.year() as i32);
 
     let release = match tag {
         Some(tag) => release_type(
@@ -1112,7 +1114,7 @@ mod tests {
             },
             "album_artist": "New Order",
             "album_artists": [],
-            "year": null,
+            "year": 0,
             "release": null,
             "label": "",
         });
