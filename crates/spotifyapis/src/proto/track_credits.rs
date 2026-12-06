@@ -23,6 +23,7 @@ pub struct TrackCredits {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct RoleCredits {
+    #[serde(deserialize_with = "null_default")]
     pub role_title: String,
     #[serde(deserialize_with = "null_default")]
     pub artists: Vec<CreditedArtist>,
@@ -32,8 +33,10 @@ pub struct RoleCredits {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct CreditedArtist {
+    #[serde(deserialize_with = "null_default")]
     pub name: String,
     /// A `spotify:artist:` uri, empty for someone with no artist page.
+    #[serde(deserialize_with = "null_default")]
     pub uri: String,
     #[serde(deserialize_with = "null_default")]
     pub subroles: Vec<String>,

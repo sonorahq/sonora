@@ -849,10 +849,16 @@ fn credit_rows(credits: &[Credit]) -> Vec<CreditRow> {
         .map(|(section, name, id, roles)| CreditRow {
             section,
             name: name.to_owned(),
+            // Two spellings of one role, such as `Mixer` and `Mixing engineer`, show once.
             roles: roles
                 .into_iter()
                 .map(role_label)
-                .collect::<Vec<_>>()
+                .fold(Vec::new(), |mut shown, label| {
+                    if !shown.contains(&label) {
+                        shown.push(label);
+                    }
+                    shown
+                })
                 .join(", ")
                 .into(),
             id: id.cloned(),

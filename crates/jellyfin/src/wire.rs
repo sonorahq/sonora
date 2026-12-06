@@ -540,6 +540,7 @@ pub fn credits(item: &Item) -> Vec<Credit> {
             let role = match person.kind.as_deref()? {
                 "Composer" => "Composer",
                 "Lyricist" => "Lyricist",
+                "Writer" => "Writer",
                 "Arranger" => "Arranger",
                 "Conductor" => "Conductor",
                 "Producer" => "Producer",
