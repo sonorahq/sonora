@@ -542,10 +542,10 @@ fn credit(user: &Value) -> Option<ArtistRef> {
 
 /// The artists a track credits, from the names its release lists, such as "Calvin Harris, Dua
 /// Lipa & Young Thug". A name that is the uploader's own, as their username or the address of
-/// their profile spells it, links to their page. So does a lone name that is not, as on a
-/// re-upload or a label's upload, since that page is where the song lives, but as the uploader's
-/// channel, which search never offers as an artist under the credited name. The rest have no page
-/// SoundCloud names.
+/// their profile spells it, links to their page under their username, the name the page shows.
+/// So does a lone name that is not, as on a re-upload or a label's upload, since that page is
+/// where the song lives, but under the credited name and as the uploader's channel, which search
+/// never offers as an artist. The rest have no page SoundCloud names.
 fn credits(credited: &str, user: &Value) -> Vec<ArtistRef> {
     let uploader = credit(user);
     let permalink = text(user, "permalink").unwrap_or_default();
@@ -554,16 +554,27 @@ fn credits(credited: &str, user: &Value) -> Vec<ArtistRef> {
     let refs: Vec<ArtistRef> = names
         .into_iter()
         .map(|name| {
-            let own = uploader.as_ref().is_some_and(|uploader| {
-                same_name(&uploader.name, &name) || same_name(permalink, &name)
-            });
+            let own = uploader
+                .as_ref()
+                .filter(|uploader| same_name(&uploader.name, &name) || same_name(permalink, &name));
+            if let Some(own) = own {
+                // a username of nothing but invisible marks would leave the credit unreadable
+                let readable = own.name.chars().any(char::is_alphanumeric);
+                return ArtistRef {
+                    name: match readable {
+                        true => own.name.clone(),
+                        false => name,
+                    },
+                    ..own.clone()
+                };
+            }
             let id = uploader
                 .as_ref()
-                .filter(|_| own || lone)
+                .filter(|_| lone)
                 .and_then(|uploader| uploader.id.clone());
             ArtistRef {
                 name,
-                channel: id.is_some() && !own,
+                channel: id.is_some(),
                 id,
             }
         })
