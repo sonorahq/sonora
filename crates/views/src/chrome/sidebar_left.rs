@@ -329,7 +329,7 @@ impl SidebarLeft {
             false => Variant::Full,
         };
         let mut rows = Vec::new();
-        if panels::arranging(cx) {
+        if panels::tiled(cx) {
             for slot in [Slot::Sidebar, Slot::Library] {
                 if slot == Slot::Library {
                     rows.push(match folded {

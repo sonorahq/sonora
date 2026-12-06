@@ -15,20 +15,26 @@ use ui::{ActiveTheme as _, Button, Flight};
 use crate::chrome::Chrome;
 use crate::chrome::panels::{self, Shape, figure, lifted, offered, sighting, tile_size};
 
+/// The most tiles a row of the page holds.
+const COLUMNS: usize = 5;
+/// The room between two tiles, as a share of the pad metric.
+const GAP: f32 = 1.5;
+
 pub(crate) struct CustomizeView {
     settings: Entity<AppSettings>,
 }
 
 impl CustomizeView {
     pub fn new(cx: &mut Context<Self>) -> Self {
+        panels::install(cx);
         let settings = Sonora::global(cx).settings.clone();
         cx.observe(&settings, |_, _, cx| cx.notify()).detach();
         Self { settings }
     }
 
-    /// One item waiting on the page, captioned with its name, which a drag takes into a slot
-    /// and a click adds to the slot it usually stands in. It hides while it is held, unless it
-    /// is the separator, which the page always offers.
+    /// One item waiting on the page, captioned with its name, which a drag takes into the slot
+    /// and the place the listener picks. It hides while it is held, unless it is the separator,
+    /// which the page always offers.
     fn tile(&self, item: Item, index: usize, count: usize, cx: &App) -> AnyElement {
         let theme = *cx.theme();
         let name = i18n::lookup(panels::label(item), None);
@@ -37,16 +43,15 @@ impl CustomizeView {
 
         let tile = figure(item, Shape::Tile.pose(size, cx), cx)
             .id(SharedString::from(format!("customize-{}", item.id())))
-            .role(Role::Button)
-            .aria_label(t!("panels-add", name = name.as_ref()))
+            .role(Role::ListItem)
+            .aria_label(name)
             .aria_position_in_set(index + 1)
             .aria_size_of_set(count)
             .border_1()
             .border_color(theme.border)
             .hover(|style| style.bg(theme.secondary_hover))
             .cursor_grab()
-            .when(held, |this| this.invisible())
-            .on_click(move |_, _, cx| panels::add(item, cx));
+            .when(held, |this| this.invisible());
         let tile = offered(item, size, tile);
         // A held tile leaves its flight behind, so it flies back from the pointer when the item
         // is let go anywhere but a slot.
@@ -57,7 +62,7 @@ impl CustomizeView {
             SharedString::from(format!("customize-flight-{}", item.id())),
             tile,
         )
-        .unscaled()
+        .above()
         .seen_as(name.clone())
         .lands_from(name)
         .recent()
@@ -71,6 +76,12 @@ impl Render for CustomizeView {
         let theme = *cx.theme();
         let offers = self.settings.read(cx).panels().unplaced();
         let count = offers.len();
+        // The tiles fill as few rows as they can and split them evenly, so no row is left with
+        // one tile under a full one.
+        let rows = count.div_ceil(COLUMNS).max(1);
+        let columns = count.div_ceil(rows).max(1);
+        let gap = theme.metrics.pad * GAP;
+        let width = tile_size(cx).width * columns as f32 + gap * (columns - 1) as f32;
         let tiles: Vec<AnyElement> = offers
             .into_iter()
             .enumerate()
@@ -96,9 +107,8 @@ impl Render for CustomizeView {
                     .aria_label(t!("panels-offers"))
                     .flex()
                     .flex_wrap()
-                    .justify_center()
-                    .gap_3()
-                    .max_w(theme.metrics.cover * 6.)
+                    .gap(gap)
+                    .w(width)
                     .children(tiles),
             )
             .child(
