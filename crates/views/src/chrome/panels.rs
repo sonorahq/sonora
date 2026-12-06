@@ -30,18 +30,20 @@ use crate::chrome::SidebarRight;
 use crate::shared::nav::{any_stations, entry_offered, nav_icon, nav_row};
 
 /// How quickly a grabbed item shrinks into the card it is held as.
-const SHRINK: SpringConfig = ui::spring(0.4, 0.06);
+const SHRINK: SpringConfig = ui::spring(0.38, 0.);
 /// How quickly a held item's name, card and shadow come and go, and where they start among a
 /// pose's parts.
 const CARD: SpringConfig = ui::spring(0.22, 0.);
 const CARD_PARTS: usize = 6;
+/// The smallest a layer may scale an icon, which a layer needs above zero.
+const MIN_SCALE: f32 = 0.01;
 /// How far off a whole pixel a moving item may be and still draw on it.
 const NEAR: f32 = 0.05;
 /// How faint a flying item's card is when it shows as its tile's button instead of its own
 /// figure.
 const BARE: f32 = 0.02;
 /// How an item let go flies into its place and turns into what it is there.
-const LAND: SpringConfig = ui::spring(0.36, 0.12);
+const LAND: SpringConfig = ui::spring(0.34, 0.);
 /// How close a held item's shape and size come to where they are heading before they count as
 /// there.
 const MORPH_REST: f32 = 0.01;
@@ -103,6 +105,9 @@ pub(crate) struct Arranging {
     gaps: Gaps,
     /// Where the held item drew last, in the window, and in what pose.
     drawn: Cell<Option<(Pose, Point<Pixels>)>>,
+    /// How the held item's shape was moving as it drew last, so a flight carries the motion on
+    /// rather than starting it again from rest.
+    momentum: Cell<Option<Morph>>,
     /// The item flying into its place after it was let go or taken out of its slot.
     landing: Rc<RefCell<Option<Landing>>>,
     /// The item held at the pointer.
@@ -198,10 +203,14 @@ pub(crate) struct Pose {
     fill: f32,
     /// How strongly its shadow lifts it off what is under it.
     lift: f32,
+    /// How far its fill is a solid card with an edge rather than the hover tint of a row, from
+    /// 0 to 1. A row stays a hovered row while it is held over its bars.
+    solid: f32,
 }
 
 /// A pose that springs from one shape to the next.
-struct Morph([Sprung; 10]);
+#[derive(Clone, Copy)]
+struct Morph([Sprung; 11]);
 
 /// The view gpui draws at the pointer while an item is dragged. It draws nothing: the customize
 /// page draws the held item over the whole window instead, since gpui composites the bars'
@@ -217,10 +226,16 @@ struct Lift {
     morph: Morph,
     /// Where the pointer holds the card, as shares of its width and height.
     hold: [Sprung; 2],
+    /// Where the pointer grabbed it, as shares of its width and height, which it keeps over a
+    /// slot so it never slides under the pointer.
+    grabbed: (f32, f32),
     /// How far it has lined up with the hole it is over, from 0 to 1, across the slot's run.
     align: Sprung,
     /// The hole it lines up with, kept as it drifts free of a slot it left.
     lined: Option<Gap>,
+    /// Where it stands along a bar's run, following the hole it would fill there, so over a bar
+    /// it sits in its hole and slides from one hole to the next as the items step aside.
+    slide: Option<Sprung>,
     /// When the pointer left the last slot it was over. The item keeps that slot's shape for a
     /// moment, so passing between two slots never flickers through the card.
     away: Option<Instant>,
@@ -247,6 +262,7 @@ impl Arranging {
                 held: None,
                 gaps: Rc::default(),
                 drawn: Cell::new(None),
+                momentum: Cell::new(None),
                 landing: Rc::default(),
                 lift: RefCell::new(None),
                 outlines: RefCell::new([Sprung::at(1.); Slot::ALL.len()]),
@@ -300,6 +316,7 @@ impl Arranging {
             this.held = Some((item, from));
             this.aim = from;
             this.drawn.set(None);
+            this.momentum.set(None);
             *this.landing.borrow_mut() = None;
             let mut gaps = this.gaps.borrow_mut();
             *gaps = Default::default();
@@ -341,6 +358,7 @@ impl Arranging {
     fn fly(
         item: Item,
         (pose, origin): (Pose, Point<Pixels>),
+        momentum: Option<&Morph>,
         rule: Option<(Bounds<Pixels>, Shape)>,
         cx: &App,
     ) {
@@ -357,7 +375,7 @@ impl Arranging {
         };
         *this.landing.borrow_mut() = Some(Landing {
             item,
-            morph: Morph::at(pose),
+            morph: momentum.copied().unwrap_or_else(|| Morph::at(pose)),
             at: [
                 Sprung::at(f32::from(origin.x)),
                 Sprung::at(f32::from(origin.y)),
@@ -446,6 +464,7 @@ impl Shape {
                 below: 0.,
                 fill: 0.,
                 lift: 0.,
+                solid: 0.,
             },
             Self::Row => Pose {
                 size,
@@ -456,6 +475,7 @@ impl Shape {
                 below: 0.,
                 fill: 0.,
                 lift: 0.,
+                solid: 0.,
             },
             Self::Tile => Pose {
                 size,
@@ -466,6 +486,7 @@ impl Shape {
                 below: 1.,
                 fill: 1.,
                 lift: 0.,
+                solid: 1.,
             },
             Self::Chip => Pose {
                 size,
@@ -476,13 +497,14 @@ impl Shape {
                 below: 0.,
                 fill: 1.,
                 lift: 1.,
+                solid: 1.,
             },
         }
     }
 }
 
 impl Pose {
-    fn parts(self) -> [f32; 10] {
+    fn parts(self) -> [f32; 11] {
         [
             self.size.width.into(),
             self.size.height.into(),
@@ -494,11 +516,24 @@ impl Pose {
             self.below,
             self.fill,
             self.lift,
+            self.solid,
         ]
     }
 
     fn from_parts(
-        [width, height, radius, icon, x, y, beside, below, fill, lift]: [f32; 10],
+        [
+            width,
+            height,
+            radius,
+            icon,
+            x,
+            y,
+            beside,
+            below,
+            fill,
+            lift,
+            solid,
+        ]: [f32; 11],
     ) -> Self {
         Self {
             size: size(px(width), px(height)),
@@ -509,6 +544,7 @@ impl Pose {
             below,
             fill,
             lift,
+            solid,
         }
     }
 }
@@ -556,8 +592,8 @@ impl Lift {
         Self {
             item: dragged.item,
             grab,
-            // A row grabbed under the pointer shows its hover fill, so it lifts with its card
-            // already there rather than losing it for a frame.
+            // A row grabbed under the pointer shows its hover tint, so it lifts looking just as
+            // it did under the pointer.
             morph: Morph::at(Pose {
                 fill: match dragged.item {
                     Item::Separator => 0.,
@@ -569,9 +605,11 @@ impl Lift {
                 Sprung::at(share(grab.x, grabbed.width)),
                 Sprung::at(share(grab.y, grabbed.height)),
             ],
+            grabbed: (share(grab.x, grabbed.width), share(grab.y, grabbed.height)),
             align: Sprung::at(1.),
             lined: None,
             away: None,
+            slide: None,
         }
     }
 }
@@ -601,22 +639,17 @@ impl Lift {
         let (target, hold) = match gap {
             Some(gap) => {
                 let room = gap.bounds.size;
-                // A held item keeps a card behind it, so it reads apart from the items it
-                // passes over. A separator is the bare rule it will be, which needs none.
-                let card = match self.item {
-                    Item::Separator => 0.,
-                    _ => 1.,
-                };
+                // Over a slot a held item looks just as it did under the pointer when it was
+                // picked up: its row with the hover tint behind it. A separator is the bare rule
+                // it will be.
                 let pose = Pose {
-                    fill: card,
-                    lift: card,
+                    fill: match self.item {
+                        Item::Separator => 0.,
+                        _ => 1.,
+                    },
                     ..gap.shape.pose(room, cx)
                 };
-                let x = match room.width > Pixels::ZERO {
-                    true => pose.centre.x / room.width,
-                    false => 0.5,
-                };
-                (pose, (x, 0.5))
+                (pose, self.grabbed)
             }
             None => {
                 let side = theme.metrics.control * CHIP;
@@ -644,15 +677,39 @@ impl Lift {
         }
         if let Some(gap) = self.lined {
             match gap.stacks {
-                true => left = left + (gap.bounds.origin.x - origin.x - left) * lined,
-                false => top = top + (gap.bounds.origin.y - origin.y - top) * lined,
+                // It lines up with the pixel its hole draws at, so it lands without moving
+                // across the slot's run at all.
+                true => {
+                    let hole = window.pixel_snap(gap.bounds.origin.x);
+                    left = left + (hole - origin.x - left) * lined;
+                }
+                false => {
+                    let hole = point(
+                        window.pixel_snap(gap.bounds.origin.x),
+                        window.pixel_snap(gap.bounds.origin.y),
+                    );
+                    let free = f32::from(origin.x + left);
+                    let x = self.slide.get_or_insert_with(|| Sprung::at(free)).follow(
+                        f32::from(hole.x),
+                        Springs::REORDER,
+                        MORPH_REST,
+                        window,
+                        cx,
+                    );
+                    left = left + (px(x) - origin.x - left) * lined;
+                    top = top + (hole.y - origin.y - top) * lined;
+                }
             }
+        }
+        if gap.is_none() {
+            self.slide = None;
         }
         // It never leaves the top of the window, where a card held above the pointer would.
         top = top.max(-origin.y);
         let at = origin + point(left, top);
         if let Some(arranging) = Arranging::read(cx) {
             arranging.drawn.set(Some((pose, at)));
+            arranging.momentum.set(Some(self.morph));
         }
         let (whole, part) = split(at, window);
         let figure = lifted_figure(self.item, crisp(pose, window), 1., cx).layer_translate(part);
@@ -1355,7 +1412,7 @@ fn tile(
                     window.pixel_snap(bounds.origin.x),
                     window.pixel_snap(bounds.origin.y),
                 );
-                Arranging::fly(item, (pose, from), None, cx);
+                Arranging::fly(item, (pose, from), None, None, cx);
                 Arranging::face(slot, variant, cx);
             }
             remove(slot, index, cx);
@@ -1530,11 +1587,13 @@ pub(crate) fn figure(item: Item, pose: Pose, content: f32, cx: &App) -> Div {
         beside,
         below,
         fill,
+        solid,
         ..
     } = pose;
-    // On its card it reads in full, and without one in the muted ink of a resting row, so it
+    // On its card it reads in full, and as a row in the muted ink of a resting row, so it
     // settles into its slot without changing colour at once.
-    let ink = ui::mix(theme.muted_foreground, theme.foreground, fill);
+    let ink = ui::mix(theme.muted_foreground, theme.foreground, fill * solid);
+    let tint = ui::mix(theme.table_hover, card(cx), solid);
     // A name beside the icon and one below it take turns rather than show at once: each shows
     // only once the other has half gone.
     let turn = |shown: f32, other: f32| shown * (1. - other * 2.).clamp(0., 1.);
@@ -1548,7 +1607,7 @@ pub(crate) fn figure(item: Item, pose: Pose, content: f32, cx: &App) -> Div {
         .h(size.height)
         .overflow_hidden()
         .rounded(radius)
-        .bg(card(cx).opacity(fill))
+        .bg(tint.opacity(fill))
         .text_color(ink)
         // Its edge lies over it rather than around it, so the card's edge never moves what it
         // holds off the place its tile draws it.
@@ -1558,20 +1617,34 @@ pub(crate) fn figure(item: Item, pose: Pose, content: f32, cx: &App) -> Div {
                 .inset_0()
                 .rounded(radius)
                 .border_1()
-                .border_color(theme.border.opacity(fill)),
+                .border_color(theme.border.opacity(fill * solid)),
         )
         .child(
-            svg()
-                .path(icons::path(icon(item)))
-                .absolute()
-                .left(centre.x - side / 2.)
-                .top(centre.y - side / 2.)
-                .size(side)
-                .text_color(ink)
-                .opacity(match item {
-                    Item::Separator => fill * content,
-                    _ => content,
-                }),
+            // The icon draws at a whole size on a whole pixel and grows and slides to its exact
+            // size and place as one composited layer, so it changes smoothly rather than a pixel
+            // at a time. At rest both are whole and it draws as any icon does.
+            {
+                let base = px(f32::from(side).round().max(1.));
+                let corner = centre - point(base / 2., base / 2.);
+                let whole = point(corner.x.floor(), corner.y.floor());
+                div()
+                    .absolute()
+                    .left(whole.x)
+                    .top(whole.y)
+                    .size(base)
+                    .layer_translate(corner - whole)
+                    .layer_scale((side / base).max(MIN_SCALE))
+                    .child(
+                        svg()
+                            .path(icons::path(icon(item)))
+                            .size(base)
+                            .text_color(ink)
+                            .opacity(match item {
+                                Item::Separator => fill * content,
+                                _ => content,
+                            }),
+                    )
+            },
         )
         // A separator off its card is the rule it draws in a slot: level across a wide one,
         // upright in a narrow one.
@@ -1834,14 +1907,12 @@ fn split(at: Point<Pixels>, window: &Window) -> (Point<Pixels>, Point<Pixels>) {
     }
 }
 
-/// `pose` with its size on whole device pixels, so its card keeps crisp edges. What it holds
-/// stands where the pose puts it, as in the tile it lands in.
+/// `pose` with its card on whole device pixels, so the card keeps crisp edges. Its icon moves
+/// and grows smoothly on its own layer instead.
 fn crisp(pose: Pose, window: &Window) -> Pose {
+    let snap = |value: Pixels| window.pixel_snap(value);
     Pose {
-        size: size(
-            window.pixel_snap(pose.size.width),
-            window.pixel_snap(pose.size.height),
-        ),
+        size: size(snap(pose.size.width), snap(pose.size.height)),
         ..pose
     }
 }
@@ -1903,7 +1974,8 @@ fn release(cx: &mut App) {
             let gap = gaps.borrow()[slot as usize]?;
             Some((gap.bounds, gap.shape))
         });
-        Arranging::fly(item, drawn, rule, cx);
+        let momentum = Arranging::read(cx).and_then(|this| this.momentum.take());
+        Arranging::fly(item, drawn, momentum.as_ref(), rule, cx);
     }
     let Some((slot, gap)) = aim else {
         Arranging::settle(None, cx);
