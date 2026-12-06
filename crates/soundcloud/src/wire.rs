@@ -6,8 +6,8 @@
 use std::time::Duration;
 
 use music::{
-    Album, ArtistProfile, ArtistRef, Comment, Contributor, Engagement, Genre, GenreItem, Playlist,
-    ReleaseDate, ReleaseType, SavedArtist, Track, TrackId, UserProfile, calendar,
+    Album, ArtistProfile, ArtistRef, Comment, Contributor, Credit, Engagement, Genre, GenreItem,
+    Playlist, ReleaseDate, ReleaseType, SavedArtist, Track, TrackId, UserProfile, calendar,
 };
 use serde_json::Value;
 
@@ -121,6 +121,11 @@ pub(crate) fn description(track: &Value) -> Option<String> {
     shown(track, "description").map(str::to_owned)
 }
 
+/// The record label `track` names as its own, or `None` when it names none.
+pub(crate) fn label(track: &Value) -> Option<String> {
+    shown(track, "label_name").map(str::to_owned)
+}
+
 /// A track, or `None` for a [`stub`].
 pub(crate) fn track(value: &Value) -> Option<Track> {
     if stub(value) {
@@ -133,13 +138,15 @@ pub(crate) fn track(value: &Value) -> Option<Track> {
     let credited = shown(publisher, "artist").unwrap_or(uploader);
     let released = shown(value, "release_date").or_else(|| shown(value, "display_date"));
     let album = album_title(value);
+    let artist_refs = credits(credited, user);
     Some(Track {
         album_id: album.map(|_| format!("{TRACK_ALBUM}{id}")),
         id: Some(TrackId::Provider(id)),
         name: text(value, "title").unwrap_or_default().to_owned(),
         playable: playable(value),
         artists: credited.to_owned(),
-        artist_refs: credits(credited, user),
+        credits: writers(shown(publisher, "writer_composer"), &artist_refs, user),
+        artist_refs,
         album: album.unwrap_or_default().to_owned(),
         cover: artwork(value, LISTED).or_else(|| avatar(user, LISTED)),
         duration: millis(value, "full_duration")
@@ -543,6 +550,39 @@ fn credit(user: &Value) -> Option<ArtistRef> {
         id: Some(id(&user["id"])?),
         channel: false,
     })
+}
+
+/// Who the release says wrote the song, after the `performers`, or nothing when it names no
+/// writer, in which case the page credits the performers alone. A writer who is the uploader,
+/// by their username or their profile address, links to their page.
+fn writers(written: Option<&str>, performers: &[ArtistRef], user: &Value) -> Vec<Credit> {
+    let Some(written) = written else {
+        return Vec::new();
+    };
+    let uploader = credit(user);
+    let permalink = text(user, "permalink").unwrap_or_default();
+    let names: Vec<&str> = written
+        .split([',', '/', ';', '&'])
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .collect();
+    if names.is_empty() {
+        return Vec::new();
+    }
+    let performers = performers.iter().map(|artist| Credit {
+        name: artist.name.clone(),
+        role: "Main artist".to_owned(),
+        id: artist.id.clone(),
+    });
+    let writers = names.into_iter().map(|name| Credit {
+        id: uploader
+            .as_ref()
+            .filter(|uploader| same_name(&uploader.name, name) || same_name(permalink, name))
+            .and_then(|uploader| uploader.id.clone()),
+        name: name.to_owned(),
+        role: "Composer".to_owned(),
+    });
+    performers.chain(writers).collect()
 }
 
 /// The artists a track credits, from the names its release lists, such as "Calvin Harris, Dua

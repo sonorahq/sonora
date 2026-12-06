@@ -294,6 +294,7 @@ impl MusicApi for SoundCloudClient {
         Ok(TrackNotes {
             engagement: wire::engagement(&track),
             description: wire::description(&track),
+            label: wire::label(&track),
         })
     }
 

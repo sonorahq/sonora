@@ -26,10 +26,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - View account at the top of the account menu opens your own Spotify or SoundCloud profile.
 - History holds the songs you played on SoundCloud elsewhere too, and keeps them after the month SoundCloud remembers.
 - The song title in the player bar opens the song's page when the song came out on no album.
-- A song's page has a heart to like it and, on SoundCloud, shows how many likes, reposts and comments the song has, lets you repost it, and shows what its uploader wrote about it.
+- A song's page has a heart to like it and, on SoundCloud, shows how many likes, reposts and comments the song has, lets you repost it, and shows what its uploader wrote about it, its label and who wrote it.
 
 ### Changed
 
+- A song's page leaves out what its service does not say, such as its language or popularity, instead of listing it as not provided, keeps a song with few details in one card, and shows its place on its album where the service leaves the number out.
 - Clearing the search in a song list scrolls back to the song you picked.
 
 ### Fixed
@@ -61,6 +62,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- A song's page leaves out what its service does not say, such as its language or popularity, instead of listing it as not provided, keeps a song with few details in one card, and shows its place on its album where the service leaves the number out.
 - Setting up Soloist signs it in with your Spotify account by itself, so you no longer need a Spotify app on another device to pick it.
 - A local album's page lists every other release by each of its artists under "More by …", where it used to show at most ten from the exact same artist credit.
 - Similar artists sit in their own row under an album's releases instead of behind a tab.

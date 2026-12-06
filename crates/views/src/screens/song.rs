@@ -42,6 +42,13 @@ const DESCRIPTION_LINES: usize = 4;
 /// How long a description runs, in characters, before it wraps past those lines on a usual panel
 /// and folds even without line breaks.
 const DESCRIPTION_CHARS: usize = 320;
+/// How many facts a song may have in all and still keep them in one card. More split into a
+/// card about the song and one of its genres and details beside the credits, while fewer in two
+/// cards would leave a short card stretched beside the credits and a near empty one under them.
+const FEW_FACTS: usize = 6;
+
+/// One row of a fact card: its id for screen readers, its name and its value.
+type FactRow = (&'static str, SharedString, SharedString);
 
 pub(crate) struct SongView {
     detail: Entity<SongDetail>,
@@ -375,93 +382,108 @@ impl SongView {
         track.release_date_with(album).map(release_date_label)
     }
 
-    fn overview(&self, track: &Track, cx: &Context<Self>) -> AnyElement {
-        let album = self.detail.read(cx).album();
+    /// The rows of the song's two fact cards: what is known about it, and what kind of song it
+    /// is. A song with few facts gets all of them in the first, leaving the second empty.
+    fn fact_rows(&self, track: &Track, cx: &Context<Self>) -> (Vec<FactRow>, Vec<FactRow>) {
+        let facts = self.facts(track, cx);
+        let details = Self::details(track);
+        match facts.len() + details.len() <= FEW_FACTS {
+            true => (facts.into_iter().chain(details).collect(), Vec::new()),
+            false => (facts, details),
+        }
+    }
+
+    /// A card of `rows`, striped in turn, or `None` with no rows to show.
+    fn fact_card(
+        title: SharedString,
+        spoken: &'static str,
+        rows: Vec<FactRow>,
+    ) -> Option<InfoCard> {
+        if rows.is_empty() {
+            return None;
+        }
+        Some(
+            InfoCard::new(title).spoken(spoken).child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .children(
+                        rows.into_iter()
+                            .enumerate()
+                            .map(|(index, (id, name, value))| {
+                                Fact::new(name, value).spoken(id).striped(index % 2 == 1)
+                            }),
+                    ),
+            ),
+        )
+    }
+
+    /// What is known about the song, a row for each fact its provider gave.
+    fn facts(&self, track: &Track, cx: &Context<Self>) -> Vec<FactRow> {
+        let detail = self.detail.read(cx);
+        let album = detail.album();
         let album_name = album
             .map(|detail| detail.album.name.clone())
             .unwrap_or_else(|| track.album.to_string());
-        let release = self
-            .release_label(track, cx)
-            .unwrap_or_else(|| t!("common-unknown"));
+        // the album's label, else one the song names as its own
         let label = album
-            .and_then(|detail| detail.album.label_name().map(str::to_owned))
-            .map(SharedString::from)
-            .unwrap_or_else(|| t!("common-not-provided"));
+            .and_then(|detail| detail.album.label_name())
+            .or_else(|| detail.label())
+            .map(|label| SharedString::from(label.to_owned()));
         let number = match (track.disc_number, track.track_number) {
-            (disc, number) if disc > 1 => t!("song-disc-track", disc = disc, track = number),
-            (_, number) if number > 0 => t!("song-track", track = number),
-            _ => t!("common-not-provided"),
+            (_, 0) => None,
+            (disc, number) if disc > 1 => Some(t!("song-disc-track", disc = disc, track = number)),
+            (_, number) => Some(t!("song-track", track = number)),
         };
-        let streams = self
-            .detail
-            .read(cx)
-            .playcount()
-            .map(cells::count)
-            .unwrap_or_else(|| t!("common-not-available"));
-        // the likes and reposts sit on the hero's buttons, the comments only where counted
-        let comments = self
-            .detail
-            .read(cx)
-            .tally()
-            .and_then(|tally| tally.comments())
-            .map(|count| {
-                (
-                    "song-fact-comments",
-                    t!("song-comments"),
-                    cells::count(count),
-                )
-            });
-        let heard = [
+        let album_artist = (!track.album_artist.is_empty() && track.album_artist != track.artists)
+            .then(|| SharedString::from(track.album_artist.clone()));
+        // a fact the provider did not give is left out rather than shown as missing, and the
+        // likes and reposts sit on the hero's buttons
+        [
             (
                 "song-fact-album",
                 t!("song-album"),
-                SharedString::from(album_name),
+                (!album_name.trim().is_empty()).then(|| SharedString::from(album_name)),
             ),
-            ("song-fact-released", t!("song-released"), release),
-            ("song-fact-streams", t!("song-streams"), streams),
-        ];
-        let facts = [
+            (
+                "song-fact-released",
+                t!("song-released"),
+                self.release_label(track, cx),
+            ),
+            (
+                "song-fact-streams",
+                t!("song-streams"),
+                detail.playcount().map(cells::count),
+            ),
+            (
+                "song-fact-comments",
+                t!("song-comments"),
+                detail
+                    .tally()
+                    .and_then(|tally| tally.comments())
+                    .map(cells::count),
+            ),
             ("song-fact-position", t!("song-position"), number),
             ("song-fact-label", t!("song-label"), label),
             (
                 "song-fact-popularity",
                 t!("song-popularity"),
-                t!("unit-percent", value = track.popularity),
+                (track.popularity > 0).then(|| t!("unit-percent", value = track.popularity)),
             ),
-        ];
-        InfoCard::new(t!("song-about"))
-            .spoken("song-about-card")
-            .stretch()
-            .child(
-                div().flex().flex_col().children(
-                    heard
-                        .into_iter()
-                        .chain(comments)
-                        .chain(facts)
-                        .chain(
-                            (!track.album_artist.is_empty() && track.album_artist != track.artists)
-                                .then(|| {
-                                    (
-                                        "song-fact-album-artist",
-                                        t!("song-album-artist"),
-                                        SharedString::from(track.album_artist.clone()),
-                                    )
-                                }),
-                        )
-                        .chain(track.meta.isrc.as_ref().map(|isrc| {
-                            (
-                                "song-fact-isrc",
-                                t!("tags-isrc"),
-                                SharedString::from(isrc.clone()),
-                            )
-                        }))
-                        .enumerate()
-                        .map(|(index, (id, name, value))| {
-                            Fact::new(name, value).spoken(id).striped(index % 2 == 1)
-                        }),
-                ),
-            )
-            .into_any_element()
+            (
+                "song-fact-album-artist",
+                t!("song-album-artist"),
+                album_artist,
+            ),
+            (
+                "song-fact-isrc",
+                t!("tags-isrc"),
+                track.meta.isrc.clone().map(SharedString::from),
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(id, name, value)| Some((id, name, value?)))
+        .collect()
     }
 
     /// What the uploader wrote about the song, folded to its first lines while it runs long,
@@ -823,68 +845,44 @@ impl SongView {
             .into_any_element()
     }
 
-    fn discovery(track: &Track) -> AnyElement {
-        let genres = match track.genres.is_empty() {
-            true => t!("common-not-available"),
-            false => SharedString::from(track.genres.join(", ")),
-        };
+    /// What kind of song it is: a row for each detail its provider gave, and always whether it
+    /// is explicit.
+    fn details(track: &Track) -> Vec<FactRow> {
+        let listed =
+            |values: &[String]| (!values.is_empty()).then(|| SharedString::from(values.join(", ")));
         let meta = &track.meta;
-        let languages = match meta.languages.is_empty() {
-            true => t!("common-not-provided"),
-            false => SharedString::from(
+        let languages = (!meta.languages.is_empty()).then(|| {
+            SharedString::from(
                 meta.languages
                     .iter()
                     .map(|language| Self::language_label(language))
                     .collect::<Vec<_>>()
                     .join(", "),
-            ),
-        };
-        InfoCard::new(t!("song-details"))
-            .spoken("song-details-card")
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(Fact::new(t!("song-genres"), genres).spoken("song-fact-genres"))
-                    .when_some(meta.bpm, |this, bpm| {
-                        this.child(
-                            Fact::new(
-                                t!("song-tempo"),
-                                t!("unit-bpm", value = f64::from(bpm.round())),
-                            )
-                            .spoken("song-fact-tempo"),
-                        )
-                    })
-                    .when(!meta.tags.is_empty(), |this| {
-                        this.child(
-                            Fact::new(t!("song-tags"), meta.tags.join(", "))
-                                .spoken("song-fact-tags"),
-                        )
-                    })
-                    .when(!meta.moods.is_empty(), |this| {
-                        this.child(
-                            Fact::new(t!("song-moods"), meta.moods.join(", "))
-                                .spoken("song-fact-moods"),
-                        )
-                    })
-                    .child(
-                        Fact::new(t!("song-language"), languages)
-                            .spoken("song-fact-language")
-                            .striped(true),
-                    )
-                    .child(
-                        Fact::new(
-                            t!("song-content"),
-                            match track.explicit {
-                                true => t!("song-explicit"),
-                                false => t!("song-clean"),
-                            },
-                        )
-                        .spoken("song-fact-content"),
-                    ),
             )
-            .into_any_element()
+        });
+        // a detail the provider did not give is left out rather than shown as missing
+        [
+            ("song-fact-genres", t!("song-genres"), listed(&track.genres)),
+            (
+                "song-fact-tempo",
+                t!("song-tempo"),
+                meta.bpm.map(|bpm| t!("unit-bpm", value = f64::from(bpm.round()))),
+            ),
+            ("song-fact-tags", t!("song-tags"), listed(&meta.tags)),
+            ("song-fact-moods", t!("song-moods"), listed(&meta.moods)),
+            ("song-fact-language", t!("song-language"), languages),
+            (
+                "song-fact-content",
+                t!("song-content"),
+                Some(match track.explicit {
+                    true => t!("song-explicit"),
+                    false => t!("song-clean"),
+                }),
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(id, name, value)| Some((id, name, value?)))
+        .collect()
     }
 
     fn loading(&self, cx: &Context<Self>) -> AnyElement {
@@ -1072,6 +1070,7 @@ impl Render for SongView {
                         this.child(self.loading(cx))
                     })
                     .when_some(track, |this, track| {
+                        let (facts, details) = self.fact_rows(&track, cx);
                         this.child(self.hero(&track, cx))
                             .child(
                                 div()
@@ -1089,8 +1088,16 @@ impl Render for SongView {
                                             .flex()
                                             .flex_col()
                                             .gap_5()
-                                            .child(self.overview(&track, cx))
-                                            .child(Self::discovery(&track)),
+                                            .children(Self::fact_card(
+                                                t!("song-about"),
+                                                "song-about-card",
+                                                facts,
+                                            ))
+                                            .children(Self::fact_card(
+                                                t!("song-details"),
+                                                "song-details-card",
+                                                details,
+                                            )),
                                     )
                                     .child(
                                         div().min_w(PANEL).flex_1().child(self.credits(&track, cx)),

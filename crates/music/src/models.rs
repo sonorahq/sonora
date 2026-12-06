@@ -65,13 +65,16 @@ pub struct Engagement {
     pub closed: bool,
 }
 
-/// What a track's own page tells beyond the track: how listeners took to it and what its
-/// uploader wrote about it.
+/// What a track's own page tells beyond the track: how listeners took to it, what its uploader
+/// wrote about it and the label that put it out.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TrackNotes {
     pub engagement: Engagement,
     /// The uploader's description, or `None` where they left none or the provider keeps none.
     pub description: Option<String>,
+    /// The record label the track itself names, for a provider that keeps one apart from the
+    /// album's, as for a single that came out on none.
+    pub label: Option<String>,
 }
 
 /// The listeners who played a track the most, as a provider that ranks them shows them on the

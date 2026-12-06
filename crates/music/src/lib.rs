@@ -254,12 +254,13 @@ pub trait MusicApi: Send + Sync {
         Ok(Engagement::default())
     }
 
-    /// What the page of the track `track_id` tells beyond the track: its counts and its
-    /// uploader's description. A provider that keeps no description answers its counts alone.
+    /// What the page of the track `track_id` tells beyond the track: its counts, its uploader's
+    /// description and its label. A provider that keeps no description or label of the track's
+    /// own answers its counts alone.
     async fn track_notes(&self, track_id: &str) -> Result<TrackNotes> {
         Ok(TrackNotes {
             engagement: self.engagement(track_id).await?,
-            description: None,
+            ..TrackNotes::default()
         })
     }
 

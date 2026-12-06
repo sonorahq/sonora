@@ -30,6 +30,8 @@ pub struct SongDetail {
     tally: Option<Tally>,
     /// What the song's uploader wrote about it, where its provider keeps that.
     description: Option<String>,
+    /// The record label the song names as its own, apart from its album's.
+    label: Option<String>,
     audience_task: Option<Task<()>>,
 }
 
@@ -84,6 +86,7 @@ impl SongDetail {
             likers: Vec::new(),
             tally: None,
             description: None,
+            label: None,
             audience_task: None,
         }
     }
@@ -141,6 +144,12 @@ impl SongDetail {
     /// What the song's uploader wrote about it, where its provider keeps that.
     pub fn description(&self) -> Option<&str> {
         self.description.as_deref()
+    }
+
+    /// The record label the song names as its own, where its provider keeps one apart from
+    /// the album's.
+    pub fn label(&self) -> Option<&str> {
+        self.label.as_deref()
     }
 
     pub fn error(&self) -> Option<&str> {
@@ -298,6 +307,7 @@ impl SongDetail {
                         let track = this.track().and_then(|track| track.id.clone());
                         this.tally = track.map(|track| Tally::new(notes.engagement, &track, cx));
                         this.description = notes.description;
+                        this.label = notes.label;
                     }
                     Err(error) => log::warn!("song: cannot read the song's counts: {error:#}"),
                 }
@@ -326,6 +336,7 @@ impl SongDetail {
         self.likers.clear();
         self.tally = None;
         self.description = None;
+        self.label = None;
         self.audience_task = None;
     }
 }
