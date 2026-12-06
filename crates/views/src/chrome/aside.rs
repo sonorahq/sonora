@@ -128,45 +128,46 @@ const DOT_INSET: f32 = 0.05;
 /// the next line and hurried so it is shut as that line starts.
 const DOTS_OPENING: SpringConfig = ui::spring(0.45, 0.);
 const DOTS_CLOSING: std::time::Duration = std::time::Duration::from_millis(360);
-/// How near to shut or wide open the room for the dots counts as at rest, laid out as it is rather
-/// than on whole pixels.
-const ROOM_REST: Pixels = px(0.5);
 /// How the dots come in, counted from when the room starts to open. The first springs up from
 /// nothing at the text's edge after `DOT_APPEAR`, setting out at `DOT_GROWTH_SPEED` sizes a second
-/// so it grows past its size before settling, and after `DOTS_SPIT` it spits the other two out of
+/// so it grows a little past its size before settling, and after `DOTS_SPIT` it spits the other two
+/// out of
 /// its underside. Each shows over `DOT_SHOW` seconds and comes in `DOTS_BLURRED` of its width
 /// blurred, clearing as it lands.
 const DOT_APPEAR: std::time::Duration = std::time::Duration::from_millis(80);
 const DOTS_SPIT: std::time::Duration = std::time::Duration::from_millis(130);
-const DOT_GROWTH: SpringConfig = ui::spring(0.38, 0.5);
-const DOT_GROWTH_SPEED: f32 = 6.;
+const DOT_GROWTH: SpringConfig = ui::spring(0.38, 0.25);
+const DOT_GROWTH_SPEED: f32 = 5.;
 const DOT_SHOW: f32 = 0.04;
 const DOTS_BLURRED: f32 = 0.3;
+/// How faint a dot has to be to be drawn without its blur, since it cannot be seen.
+const DOT_UNSEEN: f32 = 0.02;
 /// How long, in seconds, the first dot takes to clear of its blur.
 const DOT_CLEARING: f32 = 0.3;
 /// The second dot is spat out `SPAT_FROM` below the first, relative to the verse size, moving along
 /// at `SPAT_SPEED` steps a second and up at `SPAT_TOSS` verse sizes a second, and grows from
 /// `SPAT_SMALL` of its size over `SPAT_GROWTH` seconds. The first is pushed down at `SPIT_KICK`
-/// verse sizes a second as it lets it go. `DOTS_SPIT_NEXT` later the second spits the third out of
-/// its own underside the same way, `SPAT_NEXT` as hard, so the last comes out as softly as the
-/// second rather than flung the whole row's length.
+/// verse sizes a second as it lets it go. `DOTS_SPIT_NEXT` later the second lets the third go from
+/// where it is, as far below the row and tossed up `SPAT_NEXT_TOSS` as hard, pushed on along
+/// `SPAT_NEXT` as hard again as the second set out, so the two fan out almost as one.
 const SPAT_FROM: f32 = -0.14;
-const SPAT_SPEED: f32 = 9.;
-const SPAT_TOSS: f32 = 3.;
+const SPAT_SPEED: f32 = 8.;
+const SPAT_TOSS: f32 = 2.;
 const SPAT_SMALL: f32 = 0.25;
 const SPAT_GROWTH: f32 = 0.35;
-const SPIT_KICK: f32 = 1.2;
-const DOTS_SPIT_NEXT: f32 = 0.12;
-const SPAT_NEXT: f32 = 0.5;
-/// The chain of springs the dots hang on as they come in. Each settles over `CHAIN_SPAN` seconds
-/// with `CHAIN_BOUNCE`, the first's `CHAIN_FIRST` as long, and every link down the chain takes
-/// `CHAIN_SLOWER` longer, so each follows a moment after the one before. They all bounce alike,
-/// so the last settles as softly as the second rather than cracking like the end of a whip. The
-/// chain is worked out `CHAIN_STEP` seconds at a time.
+const SPIT_KICK: f32 = 0.7;
+const DOTS_SPIT_NEXT: f32 = 0.025;
+const SPAT_NEXT: f32 = 0.15;
+const SPAT_NEXT_TOSS: f32 = 0.7;
+/// The springs the dots hang on as they come in, each pulling its dot to its own place in the row,
+/// so the far two fan out together like a bellows opening rather than one after the other. Each
+/// settles over `CHAIN_SPAN` seconds with `CHAIN_BOUNCE`, the first's `CHAIN_FIRST` as long, and
+/// every dot down the row takes `CHAIN_SLOWER` longer. They are worked out `CHAIN_STEP` seconds at
+/// a time.
 const CHAIN_SPAN: f32 = 0.44;
-const CHAIN_BOUNCE: f32 = 0.25;
+const CHAIN_BOUNCE: f32 = 0.12;
 const CHAIN_FIRST: f32 = 0.8;
-const CHAIN_SLOWER: f32 = 0.075;
+const CHAIN_SLOWER: f32 = 0.02;
 const CHAIN_STEP: f32 = 1. / 600.;
 /// How long after the break starts the sung colour sets out across the dots, once they are in.
 const DOTS_HOLD: std::time::Duration = std::time::Duration::from_millis(500);
@@ -181,59 +182,60 @@ const DOT_LIFT: f32 = 0.1;
 /// How the dots leave: in one gesture over `DOTS_LEAVE`, ending `DOTS_GONE` before the next line
 /// so it rises into an empty room, they go back into the first the way they came out of it.
 const DOTS_LEAVE: std::time::Duration = std::time::Duration::from_millis(400);
-const DOTS_GONE: std::time::Duration = std::time::Duration::from_millis(260);
+const DOTS_GONE: std::time::Duration = std::time::Duration::from_millis(320);
 /// As they start to leave all three crouch, sinking at `LEAVE_CROUCH` verse sizes a second, and
 /// draw in, shrinking at `LEAVE_INHALE` sizes a second, while the far two lean back at
-/// `LEAVE_LEAN` steps a second, the third `LEAVE_LEAN_FAR` again as hard. `LEAVE_HOP` seconds in
+/// `LEAVE_LEAN` steps a second for each step they stand from the first. `LEAVE_HOP` seconds in
 /// all three hop at `LEAVE_HOP_SPEED` verse sizes a second, each dot down the row
 /// `LEAVE_HOP_GROWTH` harder than the first.
 const LEAVE_CROUCH: f32 = 0.8;
 const LEAVE_INHALE: f32 = 2.;
-const LEAVE_LEAN: f32 = 4.;
-const LEAVE_LEAN_FAR: f32 = 0.5;
+const LEAVE_LEAN: f32 = 3.;
 const LEAVE_HOP: f32 = 0.04;
 const LEAVE_HOP_SPEED: f32 = 3.2;
 const LEAVE_HOP_GROWTH: f32 = 0.3;
-/// Once they hop, the chain pulls each of the far two into the dot before it, along and up and
-/// down alike, aiming `LEAVE_SINK` verse sizes under it so it goes back in from below and never
-/// more than `LEAVE_PAST` steps past it. That pull settles over `LEAVE_PULL` seconds with
-/// `LEAVE_PULL_BOUNCE`. Until they hop each is held at its height on a spring settling over
-/// `LEAVE_HANG` seconds with `LEAVE_HANG_BOUNCE`, which also brings the first back down. Every
-/// link down the chain takes `LEAVE_PULL_SLOWER` or `LEAVE_HANG_SLOWER` longer and bounces
-/// `LEAVE_LOOSER` more.
+/// Once they hop, each of the far two is pulled straight into the first, along and up and down
+/// alike, so the row closes up like a bellows and both go in together rather than one after the
+/// other. Each aims `LEAVE_SINK` verse sizes under the first so it goes back in from below and
+/// never more than `LEAVE_PAST` steps past it. That pull settles over `LEAVE_PULL` seconds with
+/// `LEAVE_PULL_BOUNCE`, `LEAVE_PULL_QUICKER` quicker for each step a dot stands from the first, so
+/// the third makes up its longer way and reaches the first just behind the second. Until they hop
+/// each is held at its height on a spring settling over `LEAVE_HANG` seconds with
+/// `LEAVE_HANG_BOUNCE`, which also brings the first back down, every step down the row
+/// `LEAVE_HANG_SLOWER` longer.
 const LEAVE_SINK: f32 = 0.1;
 const LEAVE_PAST: f32 = 0.05;
-const LEAVE_PULL: f32 = 0.3;
-const LEAVE_PULL_BOUNCE: f32 = 0.2;
-const LEAVE_PULL_SLOWER: f32 = 0.12;
+const LEAVE_PULL: f32 = 0.36;
+const LEAVE_PULL_BOUNCE: f32 = 0.05;
+const LEAVE_PULL_QUICKER: f32 = 0.08;
 const LEAVE_HANG: f32 = 0.4;
-const LEAVE_HANG_BOUNCE: f32 = 0.3;
-const LEAVE_HANG_SLOWER: f32 = 0.1;
-const LEAVE_LOOSER: f32 = 0.06;
+const LEAVE_HANG_BOUNCE: f32 = 0.15;
+const LEAVE_HANG_SLOWER: f32 = 0.03;
 /// As they go each swells like a held breath, toward `LEAVE_SWELL` of its size and
 /// `LEAVE_SWELL_STEP` more for each dot down the row, on a spring settling over `LEAVE_SIZE`
 /// seconds with `LEAVE_SIZE_BOUNCE`. A far dot within `LEAVE_SWALLOW_ALONG` steps and
-/// `LEAVE_SWALLOW` dot widths of the dot before it is swallowed: the first is kicked larger at
+/// `LEAVE_SWALLOW` dot widths of the first is swallowed: the first is kicked larger at
 /// `LEAVE_GULP` sizes a second and swells `LEAVE_FULLER` further for each dot it holds. A far dot
 /// shrinks to `LEAVE_SMALL` of its size as it closes in, blurring by up to `DOTS_BLURRED`.
 const LEAVE_SWELL: f32 = 1.12;
 const LEAVE_SWELL_STEP: f32 = 0.06;
 const LEAVE_SIZE: f32 = 0.3;
-const LEAVE_SIZE_BOUNCE: f32 = 0.55;
+const LEAVE_SIZE_BOUNCE: f32 = 0.2;
 const LEAVE_SWALLOW_ALONG: f32 = 0.2;
 const LEAVE_SWALLOW: f32 = 0.7;
-const LEAVE_GULP: f32 = 5.;
+const LEAVE_GULP: f32 = 2.2;
 const LEAVE_FULLER: f32 = 0.08;
 const LEAVE_SMALL: f32 = 0.35;
 /// `LEAVE_BURST` seconds before the dots are gone the first bursts: it is kicked larger at
 /// `LEAVE_BURST_KICK` sizes a second and pulled to nothing on a spring settling over
-/// `LEAVE_BURSTING` seconds, blurring by up to `LEAVE_BURST_BLUR` of its width and fading below
-/// `LEAVE_FADE` of its size, and it is gone below `LEAVE_LAST`.
-const LEAVE_BURST: f32 = 0.13;
-const LEAVE_BURST_KICK: f32 = 3.;
-const LEAVE_BURSTING: f32 = 0.18;
+/// `LEAVE_BURSTING` seconds, blurring by up to `LEAVE_BURST_BLUR` of its width and fading out
+/// between `LEAVE_FADE` of its size and `LEAVE_LAST`, where it is gone. It is all but gone before
+/// the room starts to close, so it never rides the closing room up.
+const LEAVE_BURST: f32 = 0.15;
+const LEAVE_BURST_KICK: f32 = 2.;
+const LEAVE_BURSTING: f32 = 0.11;
 const LEAVE_BURST_BLUR: f32 = 0.35;
-const LEAVE_FADE: f32 = 0.25;
+const LEAVE_FADE: f32 = 0.35;
 const LEAVE_LAST: f32 = 0.02;
 // karaoke sweep ceiling
 const KARAOKE_HZ: u32 = 45;
@@ -1773,9 +1775,14 @@ impl Aside {
                                 drifting |= notes_drift.is_some();
                                 let notes_translation =
                                     presentation + notes_drift.unwrap_or_default() + below;
-                                let room = (line_height + verse * VERSE_PADDING * 2.) * open;
-                                // what the row and the gap under it take from the sheet
-                                let given = room + phrase_gap * open;
+                                // What the row and the gap under it take from the sheet, open on
+                                // whole pixels so the lines after it rest where they glide to.
+                                let full = snapped(
+                                    line_height + verse * VERSE_PADDING * 2. + phrase_gap,
+                                    window,
+                                );
+                                let given = full * open;
+                                let room = (full - phrase_gap) * open;
                                 if interlude.cut.is_some() {
                                     self.break_closing = Some((notes_row, given));
                                 }
@@ -1783,11 +1790,7 @@ impl Aside {
                                 // moves by a fraction at a time would step the lines after it. It
                                 // is laid out on whole pixels while it moves and the lines are
                                 // drawn the rest of the way, so they glide.
-                                let full = line_height + verse * VERSE_PADDING * 2. + phrase_gap;
-                                let laid = match given > ROOM_REST && given < full - ROOM_REST {
-                                    true => snapped(given, window),
-                                    false => given,
-                                };
+                                let laid = snapped(given, window);
                                 // Like a verse, the hover tint sits on the dots so it ends where
                                 // they do.
                                 let glyphs = interlude
@@ -4447,12 +4450,10 @@ fn emerged(apart: f32, size: f32, other: f32) -> f32 {
 }
 
 /// Where the dots of a break stand `spat` seconds after the first spat the second out. Each hangs
-/// on a spring: the first is held at the text's edge and each of the others is pulled toward a step
-/// past the one before, wherever that one is, so whatever one does the next follows a moment
-/// later. The third rides inside the second until that spits it out in turn. Springs that pull on
-/// each other have no closed form, so the chain is worked out a small step at a time from the
-/// spit.
-fn chained(spat: f32) -> [Link; 3] {
+/// on a spring: the first is held at the text's edge and each of the others is pulled to its own
+/// place in the row. The third rides inside the second until that lets it go. A dot let go partway
+/// through has no closed form, so the springs are worked out a small step at a time from the spit.
+fn fanned(spat: f32) -> [Link; 3] {
     let mut links = [Link::default(); 3];
     if spat <= 0. {
         return links;
@@ -4481,9 +4482,9 @@ fn chained(spat: f32) -> [Link; 3] {
         if step == next {
             let carrier = links[1];
             links[2] = Link {
-                up: carrier.up + SPAT_FROM,
+                up: SPAT_FROM,
                 speed: carrier.speed + SPAT_SPEED * SPAT_NEXT,
-                rising: carrier.rising + SPAT_TOSS * SPAT_NEXT,
+                rising: SPAT_TOSS * SPAT_NEXT_TOSS,
                 ..carrier
             };
         }
@@ -4493,10 +4494,7 @@ fn chained(spat: f32) -> [Link; 3] {
                 continue;
             }
             let natural = springs[index];
-            let (along, up) = match index.checked_sub(1) {
-                Some(before) => (links[before].along + 1., links[before].up),
-                None => (0., 0.),
-            };
+            let along = index as f32;
             let pull = |off: f32, speed: f32| {
                 (-natural * natural * off - 2. * damping * natural * speed) * CHAIN_STEP
             };
@@ -4504,7 +4502,7 @@ fn chained(spat: f32) -> [Link; 3] {
             if index > 0 {
                 link.speed += pull(link.along - along, link.speed);
             }
-            link.rising += pull(link.up - up, link.rising);
+            link.rising += pull(link.up, link.rising);
             link.along += link.speed * CHAIN_STEP;
             link.up += link.rising * CHAIN_STEP;
         }
@@ -4522,7 +4520,7 @@ fn left(gone: f32, raised: [f32; 3]) -> ([Leaver; 3], bool) {
             position: index as f32,
             velocity: match index {
                 0 => 0.,
-                _ => LEAVE_LEAN * (1. + LEAVE_LEAN_FAR * (index - 1) as f32),
+                _ => LEAVE_LEAN * index as f32,
             },
         },
         up: SpringState {
@@ -4565,31 +4563,26 @@ fn left(gone: f32, raised: [f32; 3]) -> ([Leaver; 3], bool) {
             ),
         }
         pulled(&mut first.up, 0., LEAVE_HANG, LEAVE_HANG_BOUNCE);
+        let (along, up) = (dots[0].along.position, dots[0].up.position);
         for index in 1..dots.len() {
             if !dots[index].here {
                 continue;
             }
-            let before = (0..index)
-                .rev()
-                .find(|&before| dots[before].here)
-                .unwrap_or(0);
-            let (along, up) = (dots[before].along.position, dots[before].up.position);
             let link = index as f32;
-            let pull = LEAVE_PULL * (1. + LEAVE_PULL_SLOWER * link);
-            let pull_bounce = LEAVE_PULL_BOUNCE + LEAVE_LOOSER * link;
+            let pull = LEAVE_PULL * (1. - LEAVE_PULL_QUICKER * link);
             let dot = &mut dots[index];
             match hopped {
                 true => {
-                    pulled(&mut dot.along, along, pull, pull_bounce);
-                    pulled(&mut dot.up, up - LEAVE_SINK, pull, pull_bounce);
+                    pulled(&mut dot.along, along, pull, LEAVE_PULL_BOUNCE);
+                    pulled(&mut dot.up, up - LEAVE_SINK, pull, LEAVE_PULL_BOUNCE);
                 }
                 false => {
-                    pulled(&mut dot.along, link, pull, pull_bounce);
+                    pulled(&mut dot.along, link, pull, LEAVE_PULL_BOUNCE);
                     pulled(
                         &mut dot.up,
                         0.,
                         LEAVE_HANG * (1. + LEAVE_HANG_SLOWER * link),
-                        LEAVE_HANG_BOUNCE + LEAVE_LOOSER * link,
+                        LEAVE_HANG_BOUNCE,
                     );
                 }
             }
@@ -4954,7 +4947,7 @@ impl Pose {
     }
 }
 
-/// One dot of the chain the dots of a break hang on as they come in: how far along it stands, in
+/// One of the dots of a break as they come in: how far along it stands, in
 /// steps from the first dot, how high, relative to the verse size, how fast each changes, and how
 /// many seconds ago it was spat out, none while that is not above zero.
 #[derive(Clone, Copy, Default)]
@@ -4978,10 +4971,11 @@ struct Leaver {
 }
 
 /// An instrumental break while it plays, drawn as three dots in the room the sheet opens for it.
-/// As the room opens the first dot springs up and spits the second out, which spits out the third,
+/// As the room opens the first dot springs up and spits the other two out, which fan out together,
 /// then the sung colour sweeps across them as it does across a sung word, handing a small lift
-/// from dot to dot as it goes, while a slow breath runs along the row. Just before the next line they go back into the first the way
-/// they came out of it, in one small hop, and it swallows them and bursts before the room closes.
+/// from dot to dot as it goes, while a slow breath runs along the row. Just before the next line
+/// they close up into the first together in one small hop, and it swallows them and bursts before
+/// the room closes.
 /// A song that leaves the break early, as a seek away from it does, sees the dots out the same way
 /// from wherever they stood.
 struct Interlude {
@@ -5083,15 +5077,14 @@ impl Interlude {
     }
 
     /// Where each dot stands as it comes in: the first springs up from nothing at the text's edge
-    /// and spits the other two up out of its underside, and all three hang on a chain of springs,
-    /// so the push the first takes in spitting them out runs on down the chain.
+    /// and spits the other two up out of its underside, which fan out to their places together.
     fn entering(&self) -> [Pose; 3] {
         if !self.moving || self.shown >= Self::ENTRANCE {
             return [Pose::REST; 3];
         }
         let shown = self.shown.as_secs_f32();
         let spat = shown - DOTS_SPIT.as_secs_f32();
-        let links = chained(spat);
+        let links = fanned(spat);
         let mut poses: [Pose; 3] = std::array::from_fn(|index| match index {
             0 => {
                 let grown = shown - DOT_APPEAR.as_secs_f32();
@@ -5126,22 +5119,14 @@ impl Interlude {
     }
 
     /// Where each dot stands as it leaves: all three crouch and hop a little at once, and the far
-    /// two go back into the first from below as the chain shortens under them, each swelling like
-    /// a held breath. The first swallows them, swells with them and bursts where the next line
-    /// starts. They set out from `raised` verse sizes above their row, where the sweep's lift had
+    /// two close up into the first together from below, each swelling like a held breath. The
+    /// first swallows them, swells with them and bursts before the room closes. They set out from `raised` verse sizes above their row, where the sweep's lift had
     /// put them.
     fn exiting(&self, raised: [f32; 3]) -> [Pose; 3] {
         let Some(gone) = self.gone().filter(|_| self.moving) else {
             return [Pose::REST; 3];
         };
         let (dots, bursting) = left(gone, raised);
-        // the dot each goes into: the nearest before it still there, or the first
-        let into: [usize; 3] = std::array::from_fn(|index| {
-            (0..index)
-                .rev()
-                .find(|&before| dots[before].here)
-                .unwrap_or(0)
-        });
         let mut poses: [Pose; 3] = std::array::from_fn(|index| {
             let dot = &dots[index];
             if !dot.here {
@@ -5156,11 +5141,13 @@ impl Interlude {
                         true => LEAVE_BURST_BLUR * (1. - size).clamp(0., 1.),
                         false => 0.,
                     },
-                    opacity: (size / LEAVE_FADE).min(1.),
+                    opacity: ((size - LEAVE_LAST) / (LEAVE_FADE - LEAVE_LAST)).clamp(0., 1.),
                     ..Pose::REST
                 },
                 _ => {
-                    let gap = (dot.along.position - dots[into[index]].along.position).clamp(0., 1.);
+                    // how much of its way into the first it has still to go, the same for both as
+                    // they close up together
+                    let gap = (dot.along.position / index as f32).clamp(0., 1.);
                     Pose {
                         back: index as f32 - dot.along.position,
                         up: dot.up.position,
@@ -5171,7 +5158,8 @@ impl Interlude {
                 }
             }
         });
-        hide_inside(&mut poses, into);
+        // both go straight into the first, so each is hidden by how far inside the first it is
+        hide_inside(&mut poses, [0, 0, 0]);
         poses
     }
 
@@ -5222,11 +5210,18 @@ impl Interlude {
         if !self.moving || self.position >= leaving {
             return 1.;
         }
-        let start = self.lighting() + BREATH_LAG * index as u32;
-        let body = leaving.saturating_sub(start).as_secs_f32();
+        // Every dot takes as many breaths over as long, so the swell keeps its lag along the row,
+        // and the last dot's last breath ends as they leave.
+        let body = leaving
+            .saturating_sub(self.lighting() + BREATH_LAG * 2)
+            .as_secs_f32();
+        if body <= 0. {
+            return 1.;
+        }
         let breaths = (body / BREATH_SPAN.as_secs_f32()).round().max(1.);
-        let into = self.position.saturating_sub(start).as_secs_f32();
-        let phase = (into / body.max(f32::EPSILON) * breaths).fract();
+        let start = self.lighting() + BREATH_LAG * index as u32;
+        let into = self.position.saturating_sub(start).as_secs_f32().min(body);
+        let phase = (into / body * breaths).fract();
         1. + BREATH * (1. - (phase * std::f32::consts::TAU).cos()) / 2.
     }
 
@@ -5252,7 +5247,7 @@ impl Interlude {
         // Each dot glows as a held syllable does, from when the sweep reaches it until it is lit.
         let held: [Range<std::time::Duration>; 3] =
             std::array::from_fn(|index| self.held(index, dot, gap));
-        // Once the dots leave the chain carries them, from as high as the lift held them.
+        // Once the dots leave their springs carry them, from as high as the lift held them.
         let lifted: [f32; 3] = std::array::from_fn(|index| self.lifted(index, dot, gap));
         let leaving = self.gone().is_some();
         let (entering, exiting) = (
@@ -5266,10 +5261,19 @@ impl Interlude {
             };
             entering[index].then(exiting[index]).then(breath)
         });
+        // The sung colour lies over each dot up to the sweep, its far edge a dot wide and soft as a
+        // sung letter's is, and runs past the last dot by that edge so it ends fully lit.
+        let front = (width + dot) * self.swept();
+        // how far the sweep's front stands past dot `index`'s near side, in dot widths
+        let reach = |index: usize| (front - pitch * index as f32) / dot;
+        // A letter's glow is hidden under its unsung part, but a dot's lies around the whole dot,
+        // so it comes up as the sweep crosses the dot rather than all at once.
         let glows: [f32; 3] = std::array::from_fn(|index| match glow {
             true => {
                 let held = &held[index];
-                glowing(held.start, held.end, self.position) * poses[index].opacity
+                glowing(held.start, held.end, self.position)
+                    * ease_in_out((reach(index) / 2.).clamp(0., 1.))
+                    * poses[index].opacity
             }
             false => 0.,
         });
@@ -5293,8 +5297,9 @@ impl Interlude {
             this.when(x != px(0.) || y != px(0.), |this| {
                 this.layer_translate(gpui::point(x, y))
             })
+            // a dot all but hidden inside another is not worth a layer of its own to blur
             .map(|this| match stepped(dot * pose.blur) {
-                soft if soft > HAZE_LEAST => this.blur(soft),
+                soft if soft > HAZE_LEAST && pose.opacity > DOT_UNSEEN => this.blur(soft),
                 _ => this,
             })
             .when((pose.scale - 1.).abs() > 1e-3, |this| {
@@ -5311,11 +5316,8 @@ impl Interlude {
                     })
             })
         };
-        // The sung colour lies over each dot up to the sweep, its far edge a dot wide and soft as a
-        // sung letter's is, and runs past the last dot by that edge so it ends fully lit. It is
-        // painted on the dot itself, so it goes wherever the dot goes. A glowing dot lets some of
-        // its glow through, as a glowing letter does.
-        let front = (width + dot) * self.swept();
+        // The sung colour is painted on the dot itself, so it goes wherever the dot goes. A glowing
+        // dot lets some of its glow through, as a glowing letter does.
         let toward = match mirrored {
             true => 270.,
             false => 90.,
@@ -5325,9 +5327,7 @@ impl Interlude {
             let see = GLOW_SEE * (glows[index] / GLOW_MOST).min(1.);
             let unsung = quiet(theme).opacity(pose.opacity);
             let sung = theme.foreground.opacity((1. - see) * pose.opacity);
-            // how far the sweep's front stands past this dot's near side, in dot widths
-            let reach = (front - pitch * index as f32) / dot;
-            match reach {
+            match reach(index) {
                 reach if reach <= 0. => unsung.into(),
                 reach if reach >= 2. => sung.into(),
                 reach => linear_gradient(
