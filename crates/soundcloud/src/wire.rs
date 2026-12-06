@@ -53,6 +53,10 @@ const SIZES: &[&str] = &[
 /// the app shows initials instead.
 const NO_AVATAR: &str = "default_avatar";
 
+/// The fewest letters a credited name or an account's name needs before the other can merely
+/// hold it, as "flumemusic" holds "Flume", so a name as short as "DJ" never claims an account.
+const AKIN_LEAST: usize = 3;
+
 /// The signed-in account, from `/me`.
 pub(crate) fn profile(me: &Value) -> UserProfile {
     let id = me
@@ -541,18 +545,18 @@ fn credit(user: &Value) -> Option<ArtistRef> {
 }
 
 /// The artists a track credits, from the names its release lists, such as "Calvin Harris, Dua
-/// Lipa & Young Thug". The one who uploaded it links to their page, and so does a lone artist,
-/// whose upload it nearly always is; the rest have no page SoundCloud names.
+/// Lipa & Young Thug". A name links to the uploader's page only when it is the uploader's own
+/// name, so a re-upload credited to someone else never passes the uploader off as that artist;
+/// the rest have no page SoundCloud names.
 fn credits(credited: &str, user: &Value) -> Vec<ArtistRef> {
     let uploader = credit(user);
-    let names = artist_names(credited);
-    let lone = names.len() == 1;
-    let refs: Vec<ArtistRef> = names
+    let permalink = text(user, "permalink").unwrap_or_default();
+    let refs: Vec<ArtistRef> = artist_names(credited)
         .into_iter()
         .map(|name| {
             let id = uploader
                 .as_ref()
-                .filter(|uploader| lone || same_name(&uploader.name, &name))
+                .filter(|uploader| akin(&name, &uploader.name) || akin(&name, permalink))
                 .and_then(|uploader| uploader.id.clone());
             ArtistRef {
                 name,
@@ -613,12 +617,26 @@ fn featured(part: &str) -> Vec<&str> {
 
 /// Whether two names are the same artist, whatever their case and punctuation.
 fn same_name(left: &str, right: &str) -> bool {
-    let plain = |name: &str| -> String {
-        name.chars()
-            .filter(|character| character.is_alphanumeric())
-            .flat_map(char::to_lowercase)
-            .collect()
-    };
-    let (left, right) = (plain(left), plain(right));
+    let (left, right) = (letters(left), letters(right));
     !left.is_empty() && left == right
+}
+
+/// Whether a credited name and an account's name or permalink are one artist: the same name, or
+/// one holding the other, as "flumemusic" holds "Flume" and "David Bowie" holds "Bowie".
+fn akin(credited: &str, account: &str) -> bool {
+    let (credited, account) = (letters(credited), letters(account));
+    let (short, long) = match credited.len() <= account.len() {
+        true => (&credited, &account),
+        false => (&account, &credited),
+    };
+    !short.is_empty()
+        && (short == long || short.chars().count() >= AKIN_LEAST && long.contains(short.as_str()))
+}
+
+/// A name's letters and digits in lower case, which two spellings of one name share.
+fn letters(name: &str) -> String {
+    name.chars()
+        .filter(|character| character.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
 }
