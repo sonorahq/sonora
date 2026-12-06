@@ -344,12 +344,15 @@ pub fn credits(value: &Value, artists: &[ArtistRef]) -> Vec<Credit> {
 
 /// Whether `name` is one of the track's artists or several of them joined into one line.
 fn names_track_artists(name: &str, artists: &[ArtistRef]) -> bool {
-    let known = |part: &str| {
-        artists
-            .iter()
-            .any(|artist| artist.name.eq_ignore_ascii_case(part.trim()))
-    };
-    known(name) || name.split([',', '&']).all(known)
+    let mut names: Vec<&str> = artists.iter().map(|artist| artist.name.as_str()).collect();
+    // The longest first, so `Earth, Wind & Fire` goes before any shorter name inside it.
+    names.sort_by_key(|name| std::cmp::Reverse(name.len()));
+    let mut rest = name.to_lowercase();
+    for artist in names.into_iter().filter(|artist| !artist.is_empty()) {
+        rest = rest.replace(&artist.to_lowercase(), "");
+    }
+    rest.chars()
+        .all(|c| c == ',' || c == '&' || c.is_whitespace())
 }
 
 /// One track from either api. Anything the response omits falls back to a neutral default;
