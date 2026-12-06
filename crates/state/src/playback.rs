@@ -2745,9 +2745,20 @@ impl Playback {
         self.sought = None;
         self.fetch = Some(Io::global(cx).load(
             async move {
-                let (mut tracks, _) = radio.track_radio(&id.to_string(), None).await?;
+                let seed = id.to_string();
+                let (mut tracks, mut next) = radio.track_radio(&seed, None).await?;
                 unheard(&mut tracks, &heard);
-                crate::ai_filter::drop_marked(marks, &mut tracks).await;
+                crate::ai_filter::drop_marked(marks.clone(), &mut tracks).await;
+                // a page of nothing but marked songs moves on to the next, as a station does
+                for _ in 0..MARKED_STRETCHES {
+                    let Some(from) = next.take().filter(|_| tracks.is_empty() && marks.is_some())
+                    else {
+                        break;
+                    };
+                    (tracks, next) = radio.track_radio(&seed, Some(&from)).await?;
+                    unheard(&mut tracks, &heard);
+                    crate::ai_filter::drop_marked(marks.clone(), &mut tracks).await;
+                }
                 anyhow::Ok(tracks)
             },
             move |this, loaded, cx| match loaded {
