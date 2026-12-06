@@ -661,7 +661,7 @@ pub(crate) fn install(cx: &mut App) {
 /// inside them grow in as the customize page opens and shrink away as it closes.
 fn revealed(cx: &App) -> f32 {
     cx.try_global::<Reveal>()
-        .map_or(0., |reveal| reveal.0.borrow().position())
+        .map_or(0., |reveal| reveal.0.borrow().position().max(0.))
 }
 
 /// Whether the bars draw their items as tiles: while they are arranged, and until their
@@ -1330,11 +1330,14 @@ fn gap(
             Some(_) => 1.,
             None => 0.,
         };
+        // The spring swings a little past closed, but a gap never shrinks the slot below its
+        // size without it, so it stays shut through the swing and goes once it rests.
         let open = kept
             .open
-            .follow(target, Springs::REORDER, GAP_REST, window, cx);
+            .follow(target, Springs::REORDER, GAP_REST, window, cx)
+            .max(0.);
         let room = kept.bounds.size;
-        if held.is_none() && open <= GAP_REST {
+        if held.is_none() && kept.open.resting() {
             *entry = None;
         }
         (open, room)
