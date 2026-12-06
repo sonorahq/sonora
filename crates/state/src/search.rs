@@ -984,6 +984,21 @@ fn in_provider_order(
                 (at, hit)
             }),
     );
+    // An artist the library's songs credit goes by the name the provider gives that account when
+    // it lists it, as the search page's artists do, rather than by the name on a song.
+    for (_, found) in &found {
+        let Hit::Artist(account) = found else {
+            continue;
+        };
+        for hit in &mut hits {
+            if same_hit(hit, found)
+                && let Hit::Artist(artist) = hit
+            {
+                artist.name.clone_from(&account.name);
+                artist.cover = account.cover.clone().or_else(|| artist.cover.take());
+            }
+        }
+    }
     found.sort_by_key(|(at, _)| *at);
     hits.extend(
         found
