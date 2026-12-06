@@ -480,7 +480,7 @@ impl Shape {
             Self::Tile => Pose {
                 size,
                 radius: theme.radius * TILE_RADIUS,
-                icon: theme.text(Text::Title),
+                icon: theme.text(Text::Title).round(),
                 centre: point(size.width / 2., (size.height * TILE_ICON).round()),
                 beside: 0.,
                 below: 1.,
@@ -491,7 +491,7 @@ impl Shape {
             Self::Chip => Pose {
                 size,
                 radius: theme.radius * TILE_RADIUS,
-                icon: theme.text(Text::Title),
+                icon: theme.text(Text::Title).round(),
                 centre: point(size.width / 2., middle),
                 beside: 0.,
                 below: 0.,
@@ -706,14 +706,16 @@ impl Lift {
         }
         // It never leaves the top of the window, where a card held above the pointer would.
         top = top.max(-origin.y);
+        // It follows the pointer, which stands on whole pixels, so it draws on them too and
+        // stays sharp however it is held.
         let at = origin + point(left, top);
+        let at = point(window.pixel_snap(at.x), window.pixel_snap(at.y));
         if let Some(arranging) = Arranging::read(cx) {
             arranging.drawn.set(Some((pose, at)));
             arranging.momentum.set(Some(self.morph));
         }
-        let (whole, part) = split(at, window);
-        let figure = lifted_figure(self.item, crisp(pose, window), 1., cx).layer_translate(part);
-        deferred(anchored().position(whole).child(figure))
+        let figure = lifted_figure(self.item, crisp(pose, window), 1., cx);
+        deferred(anchored().position(at).child(figure))
             .with_priority(2)
             .into_any_element()
     }
@@ -1593,7 +1595,7 @@ pub(crate) fn figure(item: Item, pose: Pose, content: f32, cx: &App) -> Div {
     // On its card it reads in full, and as a row in the muted ink of a resting row, so it
     // settles into its slot without changing colour at once.
     let ink = ui::mix(theme.muted_foreground, theme.foreground, fill * solid);
-    let tint = ui::mix(theme.table_hover, card(cx), solid);
+    let tint = ui::mix(hover(cx), card(cx), solid);
     // A name beside the icon and one below it take turns rather than show at once: each shows
     // only once the other has half gone.
     let turn = |shown: f32, other: f32| shown * (1. - other * 2.).clamp(0., 1.);
@@ -1712,6 +1714,18 @@ fn card(cx: &App) -> Hsla {
         solid(theme.background),
         solid(theme.secondary),
         theme.secondary.a,
+    )
+}
+
+/// The hover tint of a row laid over the theme's background, so a held row hides the rows it
+/// passes over while it looks just as it did under the pointer.
+fn hover(cx: &App) -> Hsla {
+    let theme = cx.theme();
+    let solid = |colour: Hsla| Hsla { a: 1., ..colour };
+    ui::mix(
+        solid(theme.background),
+        solid(theme.table_hover),
+        theme.table_hover.a,
     )
 }
 
