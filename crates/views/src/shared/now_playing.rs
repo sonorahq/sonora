@@ -10,7 +10,7 @@ use ui::{ActiveTheme as _, Badge, ClippedText, Perch, Pinnable, Sparkle, Tails a
 
 use crate::shared::artist_links::ArtistLinks as _;
 use crate::shared::pins::Pinned as _;
-use crate::shared::transport::like;
+use crate::shared::transport::LikeButton;
 
 /// Opens the track menu of the view that draws the details at the pointer's window position.
 type OpenMenu<V> = fn(&mut V, Point<Pixels>, &mut Window, &mut Context<V>);
@@ -79,7 +79,7 @@ pub(crate) fn track_details<V: 'static>(
         .when(explicit, |this| {
             this.child(div().flex_none().child(Badge::explicit()))
         })
-        .child(like(track, playback, cx));
+        .child(LikeButton::new(track, playback));
     let headline = match centered {
         true => {
             // Equal clearance on both sides keeps the title itself centered. Actions sit

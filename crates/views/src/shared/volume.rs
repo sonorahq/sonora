@@ -1,7 +1,8 @@
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    Context, Entity, MouseUpEvent, Pixels, ScrollEvent, Window, deferred, div, px, relative,
+    Context, Entity, MouseUpEvent, Pixels, ScrollEvent, SharedString, Window, deferred, div, px,
+    relative,
 };
 use i18n::t;
 use state::Playback;
@@ -10,8 +11,8 @@ use ui::{
     ScrubberState,
 };
 
-use crate::shared::transport::{NOTCH, percent, volume_icon};
-
+/// How far one wheel notch or arrow press turns the volume.
+const NOTCH: f32 = state::VOLUME_STEP;
 /// How tall the slider stands once it has risen.
 pub(crate) const VOLUME_RISE: f32 = 132.;
 /// How far the level bubble floats from the slider.
@@ -308,4 +309,19 @@ pub(crate) fn rising_volume<V: VolumeHost>(
                     ),
             ))
         })
+}
+
+/// The speaker glyph for a volume `level` from 0 to 1, crossed out when silent.
+fn volume_icon(level: f32) -> &'static str {
+    match level {
+        level if level <= 0.0001 => "icons/volume-x.svg",
+        level if level < 0.25 => "icons/volume.svg",
+        level if level < 0.5 => "icons/volume-1.svg",
+        _ => "icons/volume-2.svg",
+    }
+}
+
+/// A volume or size as a whole percentage, in the words of the active language.
+fn percent(fraction: f32) -> SharedString {
+    t!("unit-percent", value = (fraction * 100.).round())
 }
