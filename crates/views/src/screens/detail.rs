@@ -927,9 +927,11 @@ impl Render for DetailView {
                     .pt(inset)
                     .pb(inset)
                     .child(div().px(inset).child(self.header(window, cx)))
-                    .when_some(countdown, |this, pill| {
-                        this.child(div().flex().px(inset).pb_6().child(pill))
-                    })
+                    // The countdown keeps its place while it is away, so the table stays the
+                    // page's third child and its rows are measured from the same child each frame.
+                    .child(div().when_some(countdown, |this, pill| {
+                        this.flex().px(inset).pb_6().child(pill)
+                    }))
                     .table(&self.table)
                     .children(self.notices(cx))
                     .child(
