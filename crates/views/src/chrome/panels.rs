@@ -2,17 +2,20 @@
 //!
 //! Every bar draws the [`Item`]s its [`Slot`]s hold. An item draws as a button in one of two
 //! variants: its icon alone, or its icon with its name the way a sidebar row has it. While the
-//! customize page shows, each slot draws its items as jiggling tiles that can be dragged within
-//! the slot, into another slot or back onto the page, which takes them out.
+//! customize page shows, each slot draws its items as tiles that can be dragged within the slot,
+//! into another slot or back onto the page, which takes them out. The held item follows the
+//! pointer in the shape the slot under it would give it, and the items of that slot step aside
+//! to leave a hole where it would land.
 
-use std::f32::consts::TAU;
-use std::time::Instant;
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, Div, DragMoveEvent, Entity, Global, Hsla, MouseButton, Pixels, Point,
-    Render, SharedString, Stateful, Window, div, px, svg,
+    AnyElement, App, Context, Div, DragMoveEvent, ElementId, Entity, Global, MouseButton, Pixels,
+    Point, Render, SharedString, Size, Stateful, Window, canvas, div, point, px, size, svg,
 };
 use i18n::t;
 use input::{
@@ -20,49 +23,66 @@ use input::{
 };
 use router::{Destination, LibraryTab, NavEntry, navigate, open_settings};
 use state::{Item, SideTab, Slot, Sonora, Variant};
-use ui::{ActiveTheme as _, Button, Text};
+use ui::{ActiveTheme as _, Button, Flight, Springs, Sprung, Text};
 
 use crate::chrome::SidebarRight;
 use crate::shared::nav::{any_stations, entry_offered, nav_icon, nav_row};
 
-/// One jiggle, there and back, in seconds, and how far an icon tilts either way, in degrees.
-const JIGGLE_PERIOD: f32 = 0.28;
-const JIGGLE_DEGREES: f32 = 2.5;
-/// How much the period of one tile differs from its neighbours', so they never sway in step.
-const JIGGLE_SPREAD: f32 = 0.09;
-/// The golden angle, which spreads the tiles' phases evenly however many there are.
-const PHASE_STEP: f32 = 2.399;
+/// How long the pointer rests on a new place before the items there step aside for it.
+const DWELL: Duration = Duration::from_millis(120);
+/// How small an item draws while it is held, as a share of its size.
+const HELD: f32 = 0.94;
+/// How close a held item's shape and size come to where they are heading before they count as
+/// there.
+const MORPH_REST: f32 = 0.01;
+const SCALE_REST: f32 = 1e-4;
+/// A button's icon, the room before it in a row and the room between it and its name, the
+/// same as `ui::Button` and `nav_row` draw them.
+const ICON: Pixels = px(16.);
+const ROW_INSET: Pixels = px(12.);
+const ROW_GAP: Pixels = px(10.);
+/// A tile on the customize page as shares of a control's height, its corner as a share of the
+/// theme's radius, and where its icon's centre and its caption's top stand as shares of its
+/// height.
+const TILE_WIDTH: f32 = 3.75;
+const TILE_HEIGHT: f32 = 2.75;
+const TILE_RADIUS: f32 = 2.;
+const TILE_ICON: f32 = 0.38;
+const TILE_CAPTION: f32 = 0.62;
 /// The round badge that takes a tile out of its slot, its glyph and how far past the tile's top
 /// right corner it sits.
 const BADGE: Pixels = px(16.);
 const BADGE_ICON: Pixels = px(10.);
 const BADGE_OFFSET: Pixels = px(-4.);
-/// How far past its edges a tile still aims a dragged item beside it.
-const SLACK: Pixels = px(2.);
-/// The width of the marker where a dragged item would land, and of the rule a separator draws.
-const MARKER: Pixels = px(2.);
+/// The width of the rule a separator draws.
 const RULE: Pixels = px(1.);
-/// How faded a tile is while it is picked up, while its item has nothing to show right now, and
-/// a slot that cannot take the item in flight.
-const LIFTED: f32 = 0.3;
+/// How faded a tile is while its item has nothing to show right now.
 const RESTING: f32 = 0.55;
-const BARRED: f32 = 0.3;
 /// The hover group of a tile, which shows its badge.
 const TILE_GROUP: &str = "panel-tile";
-/// How strong the outline of a slot being arranged is, and its tint while it would take the
-/// item in flight and while the item is aimed at it.
+/// The hover group of the badge, which brightens its cross.
+const BADGE_GROUP: &str = "panel-badge";
+/// How strong the outline of a slot that can take an item is.
 const OUTLINE: f32 = 0.45;
-const GLOW: f32 = 0.1;
-const AIMED_GLOW: f32 = 0.22;
 
-/// The drag in flight while the bars are arranged, and when arranging began, which the tiles
-/// jiggle from.
+/// Where a hole notes the size and shape it draws at, for the held item to turn into.
+type HoleCell = Rc<Cell<Option<(Size<Pixels>, Shape)>>>;
+
+/// The drag in flight while the bars are arranged.
 pub(crate) struct Arranging {
-    since: Instant,
-    /// The slot and the gap a dragged item would land in.
+    /// The slot and the gap the held item would land in, counted among the slot's items without
+    /// it.
     aim: Option<(Slot, usize)>,
+    /// A new aim the pointer has rested on since the given moment, which becomes the aim once it
+    /// has rested there for [`DWELL`].
+    wish: Option<(Option<(Slot, usize)>, Instant)>,
     /// The item being dragged and where it came from, `None` for one from the customize page.
     held: Option<(Item, Option<(Slot, usize)>)>,
+    /// The size and shape of the hole the held item would fill, which the hole notes as it
+    /// draws.
+    hole: HoleCell,
+    /// Whether the pointer is over the slot the held item came from.
+    home: bool,
 }
 
 struct Installed(Entity<Arranging>);
@@ -74,16 +94,65 @@ impl Global for Installed {}
 pub(crate) struct DraggedItem {
     item: Item,
     from: Option<(Slot, usize)>,
-    offset: Point<Pixels>,
+}
+
+/// How an item draws while it is arranged: its icon alone, its icon with its name beside it, or
+/// a tile on the customize page with its name below.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Shape {
+    Icon,
+    Row,
+    Tile,
+}
+
+/// Where everything of a [`figure`] stands: its size and corner, its icon's size and centre, and
+/// how visible its name is beside the icon and below it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Pose {
+    size: Size<Pixels>,
+    radius: Pixels,
+    icon: Pixels,
+    centre: Point<Pixels>,
+    beside: f32,
+    below: f32,
+}
+
+/// A pose that springs from one shape to the next.
+struct Morph([Sprung; 8]);
+
+/// The held item as it follows the pointer: grabbed at `grab` within its `grabbed` size, it
+/// shrinks a little and turns into the shape and size of the hole it would fill.
+pub(crate) struct Lifted {
+    item: Item,
+    grab: Point<Pixels>,
+    grabbed: Size<Pixels>,
+    /// The size and shape the item is turning into.
+    target: (Size<Pixels>, Shape),
+    morph: Morph,
+    scale: Sprung,
+}
+
+/// What a slot draws while the bars are arranged.
+enum Spot {
+    /// An item at `index` in the slot, `rest` among the items left once the held one is out.
+    Item {
+        item: Item,
+        index: usize,
+        rest: usize,
+    },
+    /// The hole the held item would fill.
+    Hole(Item),
 }
 
 impl Arranging {
     fn entity(cx: &mut App) -> Entity<Self> {
         if cx.try_global::<Installed>().is_none() {
             let arranging = cx.new(|_| Self {
-                since: Instant::now(),
                 aim: None,
+                wish: None,
                 held: None,
+                hole: Rc::default(),
+                home: false,
             });
             cx.set_global(Installed(arranging));
         }
@@ -95,11 +164,28 @@ impl Arranging {
             .map(|installed| installed.0.read(cx))
     }
 
-    /// Where a dragged item would land right now.
+    /// The aim the slots draw: the last wish once the pointer has rested on it long enough.
+    fn shown(&self) -> Option<(Slot, usize)> {
+        match self.wish {
+            Some((wish, since)) if since.elapsed() >= DWELL => wish,
+            _ => self.aim,
+        }
+    }
+
+    /// The aim the pointer asks for now, rested on long enough or not.
+    fn latest(&self) -> Option<(Slot, usize)> {
+        self.wish.map_or(self.aim, |(wish, _)| wish)
+    }
+
+    /// Where the slots show the held item landing.
     fn aim(cx: &App) -> Option<(Slot, usize)> {
         Self::read(cx)
-            .and_then(|this| this.aim)
+            .and_then(Self::shown)
             .filter(|_| cx.has_active_drag())
+    }
+
+    fn wished(cx: &App) -> Option<(Slot, usize)> {
+        Self::read(cx).and_then(Self::latest)
     }
 
     fn held(cx: &App) -> Option<(Item, Option<(Slot, usize)>)> {
@@ -108,12 +194,43 @@ impl Arranging {
             .filter(|_| cx.has_active_drag())
     }
 
-    fn set_aim(aim: Option<(Slot, usize)>, cx: &mut App) {
+    /// What the held item turns into: the hole it would fill, with its size and shape, or the
+    /// page's tile while the pointer is over the customize page, where letting go takes the
+    /// item out of its slot. `None` while the pointer waits for a slot to make room, when the
+    /// item keeps the shape it has.
+    fn target(cx: &App) -> Option<Option<(Size<Pixels>, Shape)>> {
+        let this = Self::read(cx)?;
+        match (this.shown(), this.latest()) {
+            (Some(_), _) => Some(this.hole.get()),
+            (None, Some(_)) => None,
+            (None, None) => Some(this.home.then(|| this.hole.get()).flatten()),
+        }
+    }
+
+    /// Notes whether the pointer is over the slot the held item came from.
+    fn home(home: bool, cx: &mut App) {
+        Self::entity(cx).update(cx, |this, _| this.home = home);
+    }
+
+    fn hole_cell(cx: &App) -> Option<HoleCell> {
+        Self::read(cx).map(|this| this.hole.clone())
+    }
+
+    /// Asks for the held item to land at `aim`, which the slots show once the pointer has rested
+    /// there for [`DWELL`].
+    fn wish(aim: Option<(Slot, usize)>, cx: &mut App) {
         Self::entity(cx).update(cx, |this, cx| {
-            if this.aim != aim {
-                this.aim = aim;
-                cx.notify();
+            if let Some((wish, since)) = this.wish
+                && since.elapsed() >= DWELL
+            {
+                this.aim = wish;
+                this.wish = None;
             }
+            if this.latest() == aim {
+                return;
+            }
+            this.wish = (aim != this.aim).then(|| (aim, Instant::now()));
+            cx.notify();
         });
     }
 
@@ -121,75 +238,163 @@ impl Arranging {
         Self::entity(cx).update(cx, |this, cx| {
             this.held = Some((item, from));
             this.aim = None;
+            this.wish = None;
+            this.hole.set(None);
+            this.home = from.is_some();
             cx.notify();
         });
     }
 
-    /// Forgets the drag and answers where it was aimed. gpui takes the drag out of `cx` before
-    /// it calls a drop listener, so this reads the aim as it stands rather than through `aim`.
+    /// Forgets the drag and answers where the pointer last asked it to land, rested on long
+    /// enough or not. gpui takes the drag out of `cx` before it calls a drop listener, so this
+    /// reads the aim as it stands rather than through `aim`.
     fn let_go(cx: &mut App) -> Option<(Slot, usize)> {
         Self::entity(cx).update(cx, |this, cx| {
+            let aim = this.latest();
             this.held = None;
+            this.aim = None;
+            this.wish = None;
             cx.notify();
-            this.aim.take()
+            aim
         })
     }
+}
 
-    /// Where the tile `seed` is in its sway now, from -1 to 1, `lag` of a full sway behind. Still
-    /// while motion is reduced.
-    fn sway(seed: usize, lag: f32, cx: &App) -> f32 {
-        let Some(since) = Self::read(cx).map(|this| this.since) else {
-            return 0.;
-        };
-        if cx.reduce_motion() {
-            return 0.;
+impl Shape {
+    fn of(variant: Variant) -> Self {
+        match variant {
+            Variant::Compact => Self::Icon,
+            Variant::Full => Self::Row,
         }
-        let period = JIGGLE_PERIOD * (1. + (seed % 3) as f32 * JIGGLE_SPREAD);
-        let phase = seed as f32 * PHASE_STEP - lag * TAU;
-        (since.elapsed().as_secs_f32() * TAU / period + phase).sin()
+    }
+
+    /// Where everything stands in a figure of this shape at `size`.
+    pub(crate) fn pose(self, size: Size<Pixels>, cx: &App) -> Pose {
+        let theme = cx.theme();
+        let middle = size.height / 2.;
+        match self {
+            Self::Icon => Pose {
+                size,
+                radius: theme.radius,
+                icon: ICON,
+                centre: point(size.width / 2., middle),
+                beside: 0.,
+                below: 0.,
+            },
+            Self::Row => Pose {
+                size,
+                radius: theme.radius,
+                icon: ICON,
+                centre: point(ROW_INSET + ICON / 2., middle),
+                beside: 1.,
+                below: 0.,
+            },
+            Self::Tile => Pose {
+                size,
+                radius: theme.radius * TILE_RADIUS,
+                icon: theme.text(Text::Title),
+                centre: point(size.width / 2., size.height * TILE_ICON),
+                beside: 0.,
+                below: 1.,
+            },
+        }
     }
 }
 
-impl DraggedItem {
-    fn new(item: Item, from: Option<(Slot, usize)>) -> Self {
+impl Pose {
+    fn parts(self) -> [f32; 8] {
+        [
+            self.size.width.into(),
+            self.size.height.into(),
+            self.radius.into(),
+            self.icon.into(),
+            self.centre.x.into(),
+            self.centre.y.into(),
+            self.beside,
+            self.below,
+        ]
+    }
+
+    fn from_parts([width, height, radius, icon, x, y, beside, below]: [f32; 8]) -> Self {
         Self {
-            item,
-            from,
-            offset: Point::default(),
+            size: size(px(width), px(height)),
+            radius: px(radius),
+            icon: px(icon),
+            centre: point(px(x), px(y)),
+            beside,
+            below,
         }
-    }
-
-    fn at(mut self, offset: Point<Pixels>) -> Self {
-        self.offset = offset;
-        self
     }
 }
 
-impl Render for DraggedItem {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Morph {
+    fn at(pose: Pose) -> Self {
+        Self(pose.parts().map(Sprung::at))
+    }
+
+    /// Steps every part towards `pose` and answers the pose drawn now.
+    fn follow(&mut self, pose: Pose, window: &Window, cx: &App) -> Pose {
+        let target = pose.parts();
+        let mut now = target;
+        for ((spring, target), now) in self.0.iter_mut().zip(target).zip(now.iter_mut()) {
+            *now = spring.follow(target, Springs::RESIZE, MORPH_REST, window, cx);
+        }
+        Pose::from_parts(now)
+    }
+}
+
+impl Lifted {
+    fn new(
+        dragged: &DraggedItem,
+        grab: Point<Pixels>,
+        grabbed: Size<Pixels>,
+        shape: Shape,
+        cx: &App,
+    ) -> Self {
+        Self {
+            item: dragged.item,
+            grab,
+            grabbed,
+            target: (grabbed, shape),
+            morph: Morph::at(shape.pose(grabbed, cx)),
+            scale: Sprung::at(1.),
+        }
+    }
+}
+
+impl Render for Lifted {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *cx.theme();
-        let full = Arranging::aim(cx).is_some_and(|(slot, _)| slot.variant() == Variant::Full);
-        let chip = div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .h(theme.metrics.control_small)
-            .rounded(theme.radius)
+        if let Some(target) = Arranging::target(cx) {
+            self.target = target.unwrap_or_else(|| (tile_size(cx), Shape::Tile));
+        }
+        let (size, shape) = self.target;
+        let pose = self.morph.follow(shape.pose(size, cx), window, cx);
+        let scale = self
+            .scale
+            .follow(HELD, Springs::RESIZE, SCALE_REST, window, cx);
+        // The point the pointer grabbed stays under it as the item changes size.
+        let share = |grab: Pixels, whole: Pixels| match whole > Pixels::ZERO {
+            true => grab / whole,
+            false => 0.5,
+        };
+        let left = self.grab.x - pose.size.width * share(self.grab.x, self.grabbed.width);
+        let top = self.grab.y - pose.size.height * share(self.grab.y, self.grabbed.height);
+        let held = figure(self.item, pose, cx)
+            .left(left)
+            .top(top)
+            .pixel_snap(false)
             .border_1()
             .border_color(theme.border)
-            .bg(theme.popover)
-            .text_color(theme.foreground)
             .shadow_lg()
-            .child(glyph(self.item, theme.text(Text::Body), theme.foreground))
-            .map(|chip| match full && self.item != Item::Separator {
-                true => chip
-                    .px_3()
-                    .text_size(theme.text(Text::Label))
-                    .child(i18n::lookup(label(self.item), None)),
-                false => chip.justify_center().w(theme.metrics.control_small),
-            });
-
-        div().pl(self.offset.x).pt(self.offset.y).child(chip)
+            .cursor_grabbing();
+        let flight = Flight::new("panels-held", held)
+            .follows(false)
+            .presents_at(scale);
+        div().child(match sighting(self.item) {
+            Some(name) => flight.seen_as(name),
+            None => flight,
+        })
     }
 }
 
@@ -198,11 +403,11 @@ pub(crate) fn arranging(cx: &App) -> bool {
     router::trail(cx).read(cx).current() == Destination::Customize
 }
 
-/// Keeps a bar that is being arranged drawing: every frame while its tiles jiggle, and while a
-/// drag is in flight so its drop marker follows the pointer. Called from the render of every
-/// view that draws tiles.
+/// Keeps a bar that is being arranged drawing every frame while a drag is in flight, so its
+/// items step aside once the pointer rests. Called from the render of every view that draws
+/// tiles.
 pub(crate) fn animate(window: &Window, cx: &App) {
-    if arranging(cx) && (!cx.reduce_motion() || cx.has_active_drag()) {
+    if arranging(cx) && cx.has_active_drag() {
         window.request_animation_frame();
     }
 }
@@ -485,19 +690,15 @@ pub(crate) fn tidy(
 }
 
 /// Wraps a slot while the bars are arranged: a dashed outline that takes a dragged item, named
-/// for screen readers as the list it is. While an item is in flight, every slot that would take
-/// it is tinted, the one it would land in more strongly, and the rest fade.
+/// for screen readers as the list it is. While an item is in flight, only the slots that can
+/// take it keep their outline.
 pub(crate) fn frame(slot: Slot, base: Stateful<Div>, cx: &App) -> Stateful<Div> {
     let theme = *cx.theme();
-    let held = Arranging::held(cx);
-    let fits = held.is_none_or(|(item, _)| item.fits(slot));
-    let aimed = Arranging::aim(cx).is_some_and(|(aimed, _)| aimed == slot);
-    let glow = match (held.is_some() && fits, aimed) {
-        (false, _) => None,
-        (true, true) => Some(AIMED_GLOW),
-        (true, false) => Some(GLOW),
-    };
-    let count = items(slot, cx).len();
+    let open = Arranging::held(cx).is_none_or(|(item, _)| item.fits(slot));
+    let end = spots(slot, cx)
+        .iter()
+        .filter(|spot| matches!(spot, Spot::Item { .. }))
+        .count();
 
     base.role(Role::List)
         .aria_label(i18n::lookup(slot.key(), None))
@@ -508,30 +709,36 @@ pub(crate) fn frame(slot: Slot, base: Stateful<Div>, cx: &App) -> Stateful<Div> 
                 .flex_col()
                 .gap_1()
                 .w_full()
+                .p(theme.metrics.pad / 2.)
                 .min_h(theme.metrics.control),
             false => this
                 .items_center()
                 .gap_1()
+                .px(theme.metrics.pad / 2.)
                 .min_w(theme.metrics.control * 2.)
                 .min_h(theme.metrics.control_small),
         })
         .rounded(theme.radius)
         .border_1()
         .border_dashed()
-        .border_color(theme.primary.opacity(OUTLINE))
-        .when_some(glow, |this, glow| {
-            this.border_color(theme.primary)
-                .bg(theme.primary.opacity(glow))
+        .border_color(match open {
+            true => theme.primary.opacity(OUTLINE),
+            false => gpui::transparent_black(),
         })
-        .when(!fits, |this| this.opacity(BARRED))
         .on_drag_move(move |event: &DragMoveEvent<DraggedItem>, _, cx| {
             let inside = event.bounds.contains(&event.event.position);
-            let aimed = Arranging::aim(cx).map(|(aimed, _)| aimed);
-            match (inside, aimed == Some(slot)) {
-                (true, false) if event.drag(cx).item.fits(slot) => {
-                    Arranging::set_aim(Some((slot, count)), cx)
-                }
-                (false, true) => Arranging::set_aim(None, cx),
+            let dragged = event.drag(cx).clone();
+            if dragged.from.is_some_and(|(from, _)| from == slot) {
+                Arranging::home(inside, cx);
+            }
+            // Until the pointer asks for another slot, the hole stays in the one the item came
+            // from, so the pointer is home there already.
+            let toward = Arranging::wished(cx)
+                .or(dragged.from)
+                .map(|(aimed, _)| aimed);
+            match (inside, toward == Some(slot)) {
+                (true, false) if dragged.item.fits(slot) => Arranging::wish(Some((slot, end)), cx),
+                (false, true) => Arranging::wish(None, cx),
                 _ => {}
             }
         })
@@ -543,44 +750,79 @@ pub(crate) fn frame(slot: Slot, base: Stateful<Div>, cx: &App) -> Stateful<Div> 
         .on_drop(move |dragged: &DraggedItem, _, cx| land(slot, dragged, cx))
 }
 
-/// The tiles of `slot` while the bars are arranged, with the marker where a dragged item would
-/// land.
-pub(crate) fn tiles(slot: Slot, variant: Variant, window: &Window, cx: &App) -> Vec<AnyElement> {
-    let held = items(slot, cx);
-    let aim = Arranging::aim(cx)
-        .filter(|(aimed, _)| *aimed == slot)
-        .map(|(_, gap)| gap);
-    let count = held.len();
-    let mut tiles = Vec::new();
-    for (index, item) in held.into_iter().enumerate() {
-        if aim == Some(index) {
-            tiles.push(marker(slot, cx));
-        }
-        tiles.push(tile(item, slot, variant, index, count, window, cx));
+/// What `slot` draws while the bars are arranged: its items, without the one being dragged out
+/// of it, and the hole where the held item would land. An item dragged out of the slot leaves
+/// its hole behind until the pointer rests on another slot.
+fn spots(slot: Slot, cx: &App) -> Vec<Spot> {
+    let held = Arranging::held(cx);
+    let origin = held
+        .and_then(|(_, from)| from)
+        .filter(|(from, _)| *from == slot)
+        .map(|(_, index)| index);
+    let mut spots: Vec<Spot> = items(slot, cx)
+        .into_iter()
+        .enumerate()
+        .filter(|(index, _)| Some(*index) != origin)
+        .enumerate()
+        .map(|(rest, (index, item))| Spot::Item { item, index, rest })
+        .collect();
+    let gap = match Arranging::aim(cx) {
+        Some((aimed, gap)) if aimed == slot => Some(gap),
+        Some(_) => None,
+        None => origin,
+    };
+    if let (Some(gap), Some((item, _))) = (gap, held) {
+        spots.insert(gap.min(spots.len()), Spot::Hole(item));
     }
-    if aim.is_some_and(|gap| gap >= count) {
-        tiles.push(marker(slot, cx));
-    }
-    tiles
+    spots
 }
 
-/// One item drawn as a tile: jiggling unless motion is reduced, draggable, and with the badge
-/// that takes it out of its slot under the pointer.
+/// How many tiles and holes `slot` draws while the bars are arranged.
+pub(crate) fn shown(slot: Slot, cx: &App) -> usize {
+    spots(slot, cx).len()
+}
+
+/// The tiles of `slot` while the bars are arranged, with the hole the held item would fill.
+pub(crate) fn tiles(slot: Slot, variant: Variant, window: &Window, cx: &App) -> Vec<AnyElement> {
+    let spots = spots(slot, cx);
+    let count = spots.len();
+    spots
+        .into_iter()
+        .enumerate()
+        .map(|(place, spot)| match spot {
+            Spot::Item { item, index, rest } => tile(
+                item,
+                slot,
+                variant,
+                (index, rest),
+                (place, count),
+                window,
+                cx,
+            ),
+            Spot::Hole(item) => hole(item, slot, variant, cx),
+        })
+        .collect()
+}
+
+/// One item drawn as a tile: draggable, sliding to its new place as the items around it move,
+/// and with the badge that takes it out of its slot under the pointer. `at` is its index in the
+/// slot and among the items left once the held one is out, `place` its place among what the
+/// slot draws and how many that is.
 fn tile(
     item: Item,
     slot: Slot,
     variant: Variant,
-    index: usize,
-    count: usize,
+    (index, rest): (usize, usize),
+    (place, count): (usize, usize),
     window: &Window,
     cx: &App,
 ) -> AnyElement {
     let theme = *cx.theme();
     let key = format!("{}-{}-{index}", slot.id(), item.id());
-    let turn = jiggle(seed(item) + index, cx);
-    let lifted = Arranging::held(cx).is_some_and(|(_, from)| from == Some((slot, index)));
     let resting = !present(item, window, cx);
     let name = i18n::lookup(label(item), None);
+    let shape = Shape::of(variant);
+    let measured = Rc::new(Cell::new(Size::default()));
 
     let look = match item {
         Item::Separator => rule(slot, cx).into_any_element(),
@@ -591,7 +833,6 @@ fn tile(
             SharedString::from(format!("panel-face-{key}")),
             cx,
         )
-        .turned(turn)
         .when(slot.stacks() && variant == Variant::Full, |button| {
             button.w_full()
         })
@@ -599,33 +840,43 @@ fn tile(
     };
     let body = div()
         .id(SharedString::from(format!("panel-body-{key}")))
+        .relative()
         .flex()
         .items_center()
         .when(slot.stacks(), |this| this.w_full())
         .cursor_grab()
         .child(look)
+        .child(measure(measured.clone()))
         .on_drag(
-            DraggedItem::new(item, Some((slot, index))),
-            |dragged, offset, _, cx| {
+            DraggedItem {
+                item,
+                from: Some((slot, index)),
+            },
+            move |dragged, grab, _, cx| {
                 Arranging::hold(dragged.item, dragged.from, cx);
-                cx.new(|_| dragged.clone().at(offset))
+                let size = measured.get();
+                cx.new(|cx| Lifted::new(dragged, grab, size, shape, cx))
             },
         )
         .on_drag_move(move |event: &DragMoveEvent<DraggedItem>, _, cx| {
             let (bounds, position) = (event.bounds, event.event.position);
-            // A tile answers for the gap on either side too, so a drop between two tiles lands
-            // between them rather than at the end of the slot.
-            if !bounds.dilate(SLACK).contains(&position) || !event.drag(cx).item.fits(slot) {
+            if !bounds.contains(&position) || !event.drag(cx).item.fits(slot) {
                 return;
             }
+            // The pointer past a tile's middle puts the hole after it. The tile then takes the
+            // hole's old place, so the pointer stays over the hole and the two never trade back
+            // and forth.
             let after = match slot.stacks() {
                 true => position.y > bounds.center().y,
                 false => position.x > bounds.center().x,
             };
-            Arranging::set_aim(Some((slot, index + usize::from(after))), cx);
+            Arranging::wish(Some((slot, rest + usize::from(after))), cx);
         });
 
-    // The badge waits for the pointer, so the bars rest clean while they jiggle.
+    // The badge waits for the pointer, so the bars rest clean. A sidebar row takes it at its end
+    // as a plain cross, where closing a row is expected, and an icon as a small round badge at
+    // its top right corner, where a tab or a notice closes.
+    let row = slot.stacks() && variant == Variant::Full;
     let badge = div()
         .id(SharedString::from(format!("panel-remove-{key}")))
         .role(Role::Button)
@@ -635,19 +886,23 @@ fn tile(
         .items_center()
         .justify_center()
         .rounded_full()
-        .bg(theme.foreground)
         .cursor_pointer()
+        .group(BADGE_GROUP)
+        .when(!row, |this| {
+            this.bg(theme.secondary)
+                .border_1()
+                .border_color(theme.border)
+                .shadow_sm()
+        })
         .child(
             svg()
                 .path(icons::path("icons/x.svg"))
                 .size(BADGE_ICON)
-                .text_color(theme.background),
+                .text_color(theme.muted_foreground)
+                .group_hover(BADGE_GROUP, |style| style.text_color(theme.foreground)),
         )
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |_, _, cx| remove(slot, index, cx));
-    // A sidebar row takes it at its end, where closing a row is expected, and an icon at its top
-    // right corner, where a tab or a notice closes.
-    let row = slot.stacks() && variant == Variant::Full;
     let corner = div()
         .absolute()
         .invisible()
@@ -660,12 +915,12 @@ fn tile(
         })
         .child(badge);
 
-    div()
+    let tile = div()
         .id(SharedString::from(format!("panel-tile-{key}")))
         .group(TILE_GROUP)
         .role(Role::ListItem)
         .aria_label(name)
-        .aria_position_in_set(index + 1)
+        .aria_position_in_set(place + 1)
         .aria_size_of_set(count)
         .relative()
         .flex()
@@ -676,98 +931,174 @@ fn tile(
         })
         // The bar behind a tile moves the window or opens its own menus on a press.
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .when(lifted, |this| this.opacity(LIFTED))
-        .when(resting && !lifted, |this| this.opacity(RESTING))
+        .when(resting, |this| this.opacity(RESTING))
         .child(body)
-        .child(corner)
+        .child(corner);
+    // A tile keeps its flight by item, so it slides wherever the hole pushes it. A separator
+    // can stand in a slot more than once, so it goes by its place.
+    let id = match item.repeats() {
+        true => key,
+        false => item.id().to_owned(),
+    };
+    let flight = Flight::new(ElementId::Name(format!("panel-flight-{id}").into()), tile)
+        .unscaled()
+        .spring(Springs::REORDER)
+        .reach(BADGE);
+    match sighting(item) {
+        Some(name) => flight
+            .seen_as(name.clone())
+            .lands_from(name)
+            .recent()
+            .into_any_element(),
+        None => flight.into_any_element(),
+    }
+}
+
+/// The hole the held item would fill in `slot`: as large as the item would draw there, and
+/// empty. It notes its size and shape for the held item to turn into.
+fn hole(item: Item, slot: Slot, variant: Variant, cx: &App) -> AnyElement {
+    let look = match item {
+        Item::Separator => rule(slot, cx).into_any_element(),
+        _ => face(item, slot, variant, "panel-hole-face".into(), cx)
+            .when(slot.stacks() && variant == Variant::Full, |button| {
+                button.w_full()
+            })
+            .into_any_element(),
+    };
+    let shape = Shape::of(variant);
+    let cell = Arranging::hole_cell(cx);
+    div()
+        .id("panel-hole")
+        .relative()
+        .flex()
+        .items_center()
+        .map(|this| match slot.stacks() {
+            true => this.w_full(),
+            false => this.flex_none(),
+        })
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .when(slot.stacks(), |this| this.w_full())
+                .invisible()
+                .child(look),
+        )
+        .child(
+            canvas(
+                move |bounds, _, _| {
+                    if let Some(cell) = cell {
+                        cell.set(Some((bounds.size, shape)));
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_full(),
+        )
         .into_any_element()
 }
 
-/// The mark where a dragged item would land: a bar across the sidebar, an upright one in a row.
-fn marker(slot: Slot, cx: &App) -> AnyElement {
+/// The size of a tile on the customize page.
+pub(crate) fn tile_size(cx: &App) -> Size<Pixels> {
+    let control = cx.theme().metrics.control;
+    size(control * TILE_WIDTH, control * TILE_HEIGHT)
+}
+
+/// `item` drawn at `pose`: a card with its icon, and its name beside the icon or below it as
+/// far as the pose shows them. The tiles on the customize page and the held item both draw
+/// as one.
+pub(crate) fn figure(item: Item, pose: Pose, cx: &App) -> Div {
     let theme = *cx.theme();
-    match slot.stacks() {
-        true => div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .w_full()
-            .h(theme.metrics.pad)
-            .px_2()
-            .child(div().w_full().h(MARKER).rounded_full().bg(theme.primary))
-            .into_any_element(),
-        false => div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .w(theme.metrics.pad)
-            .h(theme.metrics.control_small)
-            .child(
+    let name = i18n::lookup(label(item), None);
+    let Pose {
+        size,
+        radius,
+        icon: side,
+        centre,
+        beside,
+        below,
+    } = pose;
+    let after = centre.x + side / 2. + ROW_GAP;
+    let room = px(f32::from(size.width - after - ROW_INSET).max(0.));
+    div()
+        .relative()
+        .flex_none()
+        .w(size.width)
+        .h(size.height)
+        .overflow_hidden()
+        .rounded(radius)
+        .bg(theme.secondary)
+        .text_color(theme.foreground)
+        .child(
+            svg()
+                .path(icons::path(icon(item)))
+                .absolute()
+                .left(centre.x - side / 2.)
+                .top(centre.y - side / 2.)
+                .size(side)
+                .text_color(theme.foreground),
+        )
+        .when(beside > 0., |this| {
+            this.child(
                 div()
-                    .w(MARKER)
-                    .h(theme.metrics.control_small)
-                    .rounded_full()
-                    .bg(theme.primary),
+                    .absolute()
+                    .left(after)
+                    .top_0()
+                    .w(room)
+                    .h(size.height)
+                    .flex()
+                    .items_center()
+                    .opacity(beside)
+                    .child(div().truncate().child(name.clone())),
             )
-            .into_any_element(),
-    }
+        })
+        .when(below > 0., |this| {
+            this.child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top(size.height * TILE_CAPTION)
+                    .w(size.width)
+                    .px(theme.metrics.pad)
+                    .text_center()
+                    .text_size(theme.text(Text::Label))
+                    .text_color(theme.muted_foreground)
+                    .opacity(below)
+                    .truncate()
+                    .child(name),
+            )
+        })
 }
 
-/// The icon of `item` at `size` in `color`, or the rule a separator draws.
-pub(crate) fn glyph(item: Item, size: Pixels, color: Hsla) -> AnyElement {
-    glyph_turned(item, size, color, 0.)
+/// Whether the item from the customize page is the one being dragged now.
+pub(crate) fn lifted(item: Item, cx: &App) -> bool {
+    Arranging::held(cx) == Some((item, None))
 }
 
-/// `glyph` tilted by `turn` of a full turn.
-pub(crate) fn glyph_turned(item: Item, size: Pixels, color: Hsla, turn: f32) -> AnyElement {
-    match item {
-        Item::Separator => div()
-            .w(RULE * 2.)
-            .h(size)
-            .rounded_full()
-            .bg(color)
-            .into_any_element(),
-        item => svg()
-            .path(icons::path(icon(item)))
-            .flex_none()
-            .size(size)
-            .text_color(color)
-            .with_transformation(gpui::Transformation::rotate(gpui::radians(turn * TAU)))
-            .into_any_element(),
-    }
+/// Makes `base`, a tile of `size` on the customize page, draggable as `item`.
+pub(crate) fn offered(item: Item, size: Size<Pixels>, base: Stateful<Div>) -> Stateful<Div> {
+    base.on_drag(
+        DraggedItem { item, from: None },
+        move |dragged, grab, _, cx| {
+            Arranging::hold(dragged.item, None, cx);
+            cx.new(|cx| Lifted::new(dragged, grab, size, Shape::Tile, cx))
+        },
+    )
 }
 
-/// A seed that sets one item's jiggle apart from its neighbours'.
-pub(crate) fn seed(item: Item) -> usize {
-    Item::ALL
-        .iter()
-        .position(|known| *known == item)
-        .unwrap_or_default()
-        * 7
+/// The name an item is seen as wherever it draws while the bars are arranged, so it flies from
+/// one place to the next: from the page into a slot, out of a slot onto the page, and from
+/// the pointer to where it is let go. A separator can stand in many places, so it has none.
+pub(crate) fn sighting(item: Item) -> Option<SharedString> {
+    (!item.repeats()).then(|| SharedString::from(format!("panel-{}", item.id())))
 }
 
-/// How far the tile `seed` is tilted now, as a part of a full turn.
-pub(crate) fn jiggle(seed: usize, cx: &App) -> f32 {
-    Arranging::sway(seed, 0., cx) * JIGGLE_DEGREES / 360.
-}
-
-/// Where the tile `seed` is in its sway now, from -1 to 1, `lag` of a full sway behind its tilt.
-pub(crate) fn sway(seed: usize, lag: f32, cx: &App) -> f32 {
-    Arranging::sway(seed, lag, cx)
-}
-
-/// Whether the item `from` names is the one being dragged now.
-pub(crate) fn lifted(item: Item, from: Option<(Slot, usize)>, cx: &App) -> bool {
-    Arranging::held(cx) == Some((item, from))
-}
-
-/// Makes `base` draggable as `item` from the customize page.
-pub(crate) fn offered(item: Item, base: Stateful<Div>) -> Stateful<Div> {
-    base.on_drag(DraggedItem::new(item, None), |dragged, offset, _, cx| {
-        Arranging::hold(dragged.item, None, cx);
-        cx.new(|_| dragged.clone().at(offset))
-    })
+/// An empty element over its parent that notes the parent's size every frame it draws.
+fn measure(into: Rc<Cell<Size<Pixels>>>) -> impl IntoElement {
+    canvas(move |bounds, _, _| into.set(bounds.size), |_, _, _, _| {})
+        .absolute()
+        .size_full()
 }
 
 /// Makes `base` take an item dragged off its slot back onto the customize page.
@@ -780,10 +1111,15 @@ pub(crate) fn discards(base: Stateful<Div>) -> Stateful<Div> {
     })
 }
 
-/// Puts the dragged item where it was aimed in `slot`.
+/// Puts the dragged item where it was aimed in `slot`. The aim counts the slot's items without
+/// the held one, and `Panels::place` counts them with it.
 fn land(slot: Slot, dragged: &DraggedItem, cx: &mut App) {
     let Some((_, gap)) = Arranging::let_go(cx).filter(|(aimed, _)| *aimed == slot) else {
         return;
+    };
+    let gap = match dragged.from {
+        Some((from, index)) if from == slot && gap >= index => gap + 1,
+        _ => gap,
     };
     edit(cx, |panels| {
         panels.place(dragged.item, dragged.from, slot, gap)
