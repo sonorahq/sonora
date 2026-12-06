@@ -16,7 +16,8 @@ use gpui::{
 use i18n::t;
 use music::{TrackId, Voice};
 use state::{
-    AppSettings, Lyrics, LyricsState, Network, Playback, PlaybackState, RomanizationScripts, Sonora,
+    AppSettings, Lyrics, LyricsState, Network, Playback, PlaybackState, Queue, RomanizationScripts,
+    Sonora,
 };
 use ui::{
     ActiveTheme as _, Button, Edge, Label, Motion, Scrollbar, Scroller, Springs, Text,
@@ -386,7 +387,14 @@ pub(crate) struct LyricsSheet {
 }
 
 impl LyricsSheet {
-    pub(super) fn new(playback: Entity<Playback>, visible: bool, cx: &mut Context<Self>) -> Self {
+    pub(super) fn new(
+        queue: &Entity<Queue>,
+        playback: Entity<Playback>,
+        visible: bool,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        // a song change can reach the sheet through the queue before the playback says so
+        cx.observe(queue, |this, _, cx| this.redraw(cx)).detach();
         cx.observe(&playback, |this, _, cx| this.redraw(cx))
             .detach();
         // the sheet follows the position as it moves

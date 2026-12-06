@@ -128,6 +128,9 @@ impl QueuePanel {
             }
         })
         .detach();
+        let settings = Sonora::global(cx).settings.clone();
+        cx.observe(&settings, |this, _, cx| this.redraw(cx))
+            .detach();
 
         let me = cx.entity_id();
         let scroll = UniformListScrollHandle::new();

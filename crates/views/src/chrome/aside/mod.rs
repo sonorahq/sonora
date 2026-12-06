@@ -68,14 +68,14 @@ impl Aside {
     ) -> Self {
         let queue_shown = tab == SideTab::Queue;
         let sheet_shown = tab == SideTab::Lyrics;
-        let sheet_playback = playback.clone();
+        let sheet = cx.new(|cx| LyricsSheet::new(&queue, playback.clone(), sheet_shown, cx));
 
         Self {
             tab,
             titled: true,
             shown: true,
             queue: cx.new(|cx| QueuePanel::new(queue, playback, queue_shown, cx)),
-            sheet: cx.new(|cx| LyricsSheet::new(sheet_playback, sheet_shown, cx)),
+            sheet,
         }
     }
 
