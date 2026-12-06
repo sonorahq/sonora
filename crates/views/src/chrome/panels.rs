@@ -79,6 +79,8 @@ const CHIP: f32 = 1.5;
 /// Where the pointer holds that card, as shares of its width and height: just below its middle,
 /// so the icon stays above the pointer rather than under it.
 const CHIP_HOLD: (f32, f32) = (0.5, 1.1);
+/// The room every bar sets between its items, in rems.
+const SPACING: f32 = 0.25;
 /// How far past its edge a slot keeps the held item, as a share of the pad metric.
 const SAFE: f32 = 2.;
 /// How close to closed a gap comes before it is gone.
@@ -548,7 +550,15 @@ impl Lift {
         Self {
             item: dragged.item,
             grab,
-            morph: Morph::at(shape.pose(grabbed, cx)),
+            // A row grabbed under the pointer shows its hover fill, so it lifts with its card
+            // already there rather than losing it for a frame.
+            morph: Morph::at(Pose {
+                fill: match dragged.item {
+                    Item::Separator => 0.,
+                    _ => 1.,
+                },
+                ..shape.pose(grabbed, cx)
+            }),
             hold: [
                 Sprung::at(share(grab.x, grabbed.width)),
                 Sprung::at(share(grab.y, grabbed.height)),
@@ -650,11 +660,13 @@ pub(crate) fn arranging(cx: &App) -> bool {
     router::trail(cx).read(cx).current() == Destination::Customize
 }
 
-/// Sets up how far the bars show their arranging look.
+/// Sets up how far the bars show their arranging look and the state arranging them keeps.
 pub(crate) fn install(cx: &mut App) {
     if cx.try_global::<Reveal>().is_none() {
         cx.set_global(Reveal(RefCell::new(Sprung::at(0.))));
     }
+    // A removal before any drag still closes its gap and flies its item, which both live here.
+    Arranging::entity(cx);
 }
 
 /// How far the bars show their arranging look, from 0 to 1: their slots' outlines and the room
@@ -684,6 +696,13 @@ pub(crate) fn animate(window: &Window, cx: &App) {
             .0
             .borrow_mut()
             .follow(target, Springs::REORDER, GAP_REST, window, cx);
+    }
+    // An item still flying as the customize page closes lands at once, since the page that
+    // draws its flight is gone.
+    if !arranging(cx)
+        && let Some(this) = Arranging::read(cx)
+    {
+        this.landing.borrow_mut().take();
     }
     let flying = Arranging::read(cx).is_some_and(|this| this.landing.borrow().is_some());
     if arranging(cx) && (cx.has_active_drag() || flying) {
@@ -1003,10 +1022,10 @@ pub(crate) fn frame(slot: Slot, base: Stateful<Div>, window: &Window, cx: &App) 
         this.outlines.borrow_mut()[slot as usize].follow(target, CARD, MORPH_REST, window, cx)
     });
     let safe = theme.metrics.pad * SAFE;
-    // Every size it eases through lands on a whole device pixel, so what it holds moves a
-    // pixel at a time rather than blurring between two.
+    // The room it keeps around its items reaches out past where they stand rather than pushing
+    // them in, so they never move as the outline fades in and out around them.
     let snap = |value: Pixels| window.pixel_snap(value);
-    let room = snap(theme.metrics.pad / 2. * shown);
+    let room = snap(theme.metrics.pad / 2.);
     // Its corner follows the corners of the items inside it at the room it keeps around them.
     let radius = theme.radius + room;
     // The outline lies over the slot rather than around it, so it never moves what it frames.
@@ -1026,7 +1045,7 @@ pub(crate) fn frame(slot: Slot, base: Stateful<Div>, window: &Window, cx: &App) 
         .relative()
         .flex()
         .map(|this| match slot.stacks() {
-            true => this.flex_col().w_full().min_h(one(theme.metrics.control)),
+            true => this.flex_col().min_h(one(theme.metrics.control)),
             // A bar's slot can be wider than what it holds, so its items sit in its middle
             // rather than against one end.
             false => this
@@ -1035,8 +1054,9 @@ pub(crate) fn frame(slot: Slot, base: Stateful<Div>, window: &Window, cx: &App) 
                 .min_w(one(theme.metrics.control))
                 .min_h(one(theme.metrics.control_small)),
         })
-        .gap(spacing(cx))
+        .gap_0()
         .p(room)
+        .m(-room)
         .child(outline)
         .on_drag_move(move |event: &DragMoveEvent<DraggedItem>, _, cx| {
             let position = event.event.position;
@@ -1096,6 +1116,40 @@ pub(crate) fn shown(slot: Slot, cx: &App) -> usize {
     spots(slot, cx).len()
 }
 
+/// `spots` without the separators `tidy` would leave out: one before the first item, after the
+/// last, or right after another.
+fn tidy_spots(spots: Vec<Spot>) -> Vec<Spot> {
+    let rule = |spot: &Spot| {
+        matches!(
+            spot,
+            Spot::Item {
+                item: Item::Separator,
+                ..
+            }
+        )
+    };
+    let mut kept: Vec<Spot> = Vec::new();
+    let mut ruled: Option<Spot> = None;
+    let mut any = false;
+    for spot in spots {
+        match rule(&spot) {
+            true => {
+                if any && ruled.is_none() {
+                    ruled = Some(spot);
+                }
+            }
+            false => {
+                if let Some(rule) = ruled.take() {
+                    kept.push(rule);
+                }
+                any = any || matches!(spot, Spot::Item { .. });
+                kept.push(spot);
+            }
+        }
+    }
+    kept
+}
+
 /// The tiles of `slot` while the bars are arranged, with the hole the held item would fill.
 pub(crate) fn tiles(slot: Slot, variant: Variant, window: &Window, cx: &App) -> Vec<AnyElement> {
     // As the bars ease out of arranging, the items with nothing to show leave first, so the
@@ -1108,23 +1162,62 @@ pub(crate) fn tiles(slot: Slot, variant: Variant, window: &Window, cx: &App) -> 
             Spot::Gap(_) => true,
         })
         .collect();
+    // The bar keeps a separator only between two items, so one at an end or beside another
+    // goes as it eases out too.
+    let spots = match leaving {
+        true => tidy_spots(spots),
+        false => spots,
+    };
     let count = spots.len();
-    spots
-        .into_iter()
-        .enumerate()
-        .map(|(place, spot)| match spot {
-            Spot::Gap(held) => gap(slot, variant, held, place, window, cx),
-            Spot::Item { item, index, rest } => tile(
-                item,
-                slot,
-                variant,
-                (index, rest),
-                (place, count),
-                window,
-                cx,
-            ),
-        })
-        .collect()
+    let room = spacing(window);
+    // The slot spaces its items with margins rather than a gap, so a gap closing to nothing
+    // takes the room beside it along: before it, or after it when it comes first.
+    let mut lead = 1.;
+    let mut drawn = Vec::with_capacity(count);
+    for (place, spot) in spots.into_iter().enumerate() {
+        let (element, before) = match spot {
+            Spot::Gap(held) => {
+                let (element, open) = gap(slot, variant, held, place, window, cx);
+                let before = match place {
+                    0 => {
+                        lead = open;
+                        0.
+                    }
+                    _ => open,
+                };
+                (element, before)
+            }
+            Spot::Item { item, index, rest } => {
+                let element = tile(
+                    item,
+                    slot,
+                    variant,
+                    (index, rest),
+                    (place, count),
+                    window,
+                    cx,
+                );
+                let before = match place {
+                    0 => 0.,
+                    1 => lead,
+                    _ => 1.,
+                };
+                (element, before)
+            }
+        };
+        let margin = window.pixel_snap(room * before);
+        drawn.push(
+            div()
+                .flex()
+                .map(|this| match slot.stacks() {
+                    true => this.w_full().mt(margin),
+                    false => this.flex_none().ml(margin),
+                })
+                .child(element)
+                .into_any_element(),
+        );
+    }
+    drawn
 }
 
 /// One item drawn as a tile: draggable, sliding to its new place as the items around it move,
@@ -1301,7 +1394,8 @@ fn tile(
 
 /// The room `slot` keeps at `at` for the held item: the hole it would fill, as large as the item
 /// would draw there and empty, which opens as it appears and closes once the item leaves. It
-/// measures the item's look while it holds room for one, to keep its size as it closes.
+/// measures the item's look while it holds room for one, to keep its size as it closes, and
+/// answers how far open it is, for the room beside it to follow.
 fn gap(
     slot: Slot,
     variant: Variant,
@@ -1309,9 +1403,9 @@ fn gap(
     at: usize,
     window: &Window,
     cx: &App,
-) -> AnyElement {
+) -> (AnyElement, f32) {
     let Some(gaps) = Arranging::gaps(cx) else {
-        return div().into_any_element();
+        return (div().into_any_element(), 0.);
     };
     let (open, room) = {
         let mut all = gaps.borrow_mut();
@@ -1380,26 +1474,25 @@ fn gap(
     });
     // The slot's spacing beside it shrinks with it, so a gap closing to nothing leaves the slot
     // the size it ends at.
-    // Both land on whole device pixels, so the items after it step a pixel at a time, which
-    // their flights smooth over, rather than blur between two.
-    let snap = |value: Pixels| window.pixel_snap(value);
-    let spacing = snap(spacing(cx) * open) - spacing(cx);
-    div()
+    let element = div()
         .id("panel-gap")
         .relative()
         .flex_none()
         .overflow_hidden()
         .map(|this| match slot.stacks() {
-            true => this.w_full().h(snap(room.height * open)).mt(spacing),
-            false => this.h(room.height).w(snap(room.width * open)).ml(spacing),
+            true => this.w_full().h(window.pixel_snap(room.height * open)),
+            false => this.h(room.height).w(window.pixel_snap(room.width * open)),
         })
         .children(look)
-        .into_any_element()
+        .into_any_element();
+    (element, open)
 }
 
-/// The room between two items of a slot while the bars are arranged.
-fn spacing(cx: &App) -> Pixels {
-    cx.theme().metrics.pad / 2.
+/// The room every bar sets between its items, a whole number of device pixels, so a slot that
+/// spaces its items with margins while the bars are arranged puts them exactly where the bar
+/// does once it eases out.
+pub(crate) fn spacing(window: &Window) -> Pixels {
+    window.pixel_snap(window.rem_size() * SPACING)
 }
 
 /// The size of a tile on the customize page.
@@ -1427,6 +1520,10 @@ pub(crate) fn figure(item: Item, pose: Pose, content: f32, cx: &App) -> Div {
     // On its card it reads in full, and without one in the muted ink of a resting row, so it
     // settles into its slot without changing colour at once.
     let ink = ui::mix(theme.muted_foreground, theme.foreground, fill);
+    // A name beside the icon and one below it take turns rather than show at once: each shows
+    // only once the other has half gone.
+    let turn = |shown: f32, other: f32| shown * (1. - other * 2.).clamp(0., 1.);
+    let (beside, below) = (turn(beside, below), turn(below, beside));
     let after = centre.x + side / 2.;
     let room = px(f32::from(size.width - after - ROW_INSET).max(0.));
     div()

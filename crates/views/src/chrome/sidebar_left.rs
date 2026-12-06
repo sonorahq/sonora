@@ -924,7 +924,7 @@ impl Render for SidebarLeft {
                                     .role(Role::Navigation)
                                     .flex()
                                     .flex_col()
-                                    .gap_1()
+                                    .gap(panels::spacing(window))
                                     .w_full()
                                     // The first row keeps a little clear of the title bar.
                                     .pt(theme.metrics.pad)

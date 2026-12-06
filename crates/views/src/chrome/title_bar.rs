@@ -194,7 +194,7 @@ impl TitleBar {
             .flex()
             .flex_none()
             .items_center()
-            .gap(HISTORY_GAP)
+            .gap(panels::spacing(window))
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
         if panels::tiled(cx) {
@@ -538,7 +538,7 @@ impl Render for TitleBar {
                     .flex()
                     .flex_1()
                     .min_w_0()
-                    .gap_1()
+                    .gap(panels::spacing(window))
                     .items_center()
                     .when(navigation, |this| this.child(start))
                     .when(dev_badge_shown(), |this| this.child(dev_badge()))

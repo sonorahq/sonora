@@ -321,7 +321,7 @@ impl PlayerBar {
             .flex()
             .flex_none()
             .items_center()
-            .gap_1();
+            .gap(panels::spacing(window));
         if panels::tiled(cx) {
             let tiles = panels::tiles(Slot::Player, Variant::Compact, window, cx);
             return panels::frame(Slot::Player, base, window, cx)
