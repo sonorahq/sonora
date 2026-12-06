@@ -2,8 +2,7 @@ use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Axis, Context, Div, ElementId, Entity, EntityId, Pixels, ScrollEvent,
-    ScrollHandle, SharedString, Stateful, WeakEntity, Window, div, linear_color_stop,
-    linear_gradient, point, px,
+    ScrollHandle, SharedString, Stateful, WeakEntity, Window, div, point, px,
 };
 use std::rc::Rc;
 
@@ -15,6 +14,7 @@ use ui::{
 
 use crate::shared::album_grid::{CardGrid, CardLayout};
 use crate::shared::cards;
+use crate::shared::picks::glass_card;
 
 const PLATE: Pixels = px(260.);
 const LANES: usize = 5;
@@ -23,6 +23,8 @@ const STEADY: Pixels = px(0.5);
 const PENDING: usize = 3;
 const RAIL_GAP: Pixels = px(16.);
 const STACK_GAP: Pixels = px(32.);
+/// Top and bottom `border_1` allowance on `glass_card` wrappers inside `Deck` rows.
+const GLASS_BORDER_PAD: Pixels = px(2.);
 const LANE_GAP: Pixels = px(8.);
 const HEADING_GAP: Pixels = px(12.);
 const LEADING: f32 = 1.4;
@@ -376,15 +378,6 @@ impl Shelves {
     }
 }
 
-pub(crate) fn plate(
-    id: impl Into<ElementId>,
-    genre: &music::Genre,
-    tile: Option<Pixels>,
-    cx: &App,
-) -> Card {
-    cards::genre_card(id, genre).map(|card| dressed(card, tile, cx))
-}
-
 pub(crate) fn grid(
     id: &'static str,
     genres: Rc<Vec<music::Genre>>,
@@ -393,7 +386,7 @@ pub(crate) fn grid(
     cx: &App,
 ) -> AnyElement {
     let lanes = lanes(width);
-    let row = snapped(cx.theme().metrics.list_row, window);
+    let row = snapped(cx.theme().metrics.list_row, window) + GLASS_BORDER_PAD;
     let rows = genres.len().div_ceil(lanes);
 
     Deck::new(id)
@@ -402,17 +395,29 @@ pub(crate) fn grid(
         .gap(LANE_GAP)
         .draw(move |place, _, cx| {
             let first = place * lanes;
+            let radius = cx.theme().radius;
             let cells = (first..(first + lanes).min(genres.len())).map(|index| {
-                plate((id, index), &genres[index], None, cx)
+                let card = cards::genre_card((id, index), &genres[index])
                     .aria_position_in_set(index + 1)
-                    .aria_size_of_set(genres.len())
+                    .aria_size_of_set(genres.len());
+                glass_card(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .rounded(radius)
+                        .overflow_hidden()
+                        .child(card),
+                    cx,
+                )
             });
 
             div()
                 .flex()
                 .w_full()
                 .gap_2()
-                .children(cells.map(|cell| div().flex().flex_col().flex_1().min_w_0().child(cell)))
+                .children(cells)
                 .into_any_element()
         })
         .into_any_element()
@@ -447,19 +452,13 @@ pub(crate) fn categories(id: &str, genres: &[music::Genre], width: Pixels, cx: &
                         .flex()
                         .gap(gap)
                         .children(genres_in_row.iter().enumerate().map(|(column, genre)| {
-                            let mut tint = theme.primary;
-                            // Spread tints around the theme's accent while keeping titles on the neutral side.
                             let index = row * columns + column;
-                            tint.h = (tint.h + (index % 5) as f32 * 0.13).fract();
-                            let tint = theme.accent(tint);
                             let cover = genre.cover.clone().filter(|url| covers[url.as_str()] == 1);
-
-                            cards::genre_card(
+                            let card = cards::genre_card(
                                 SharedString::from(format!("{id}-category-{}", genre.id)),
                                 genre,
                             )
                             .cover(cover)
-                            .accent()
                             .hint()
                             .aria_position_in_set(index + 1)
                             .aria_size_of_set(genres.len())
@@ -467,18 +466,18 @@ pub(crate) fn categories(id: &str, genres: &[music::Genre], width: Pixels, cx: &
                             .art_radius(theme.radius.min(gap))
                             .size(Text::Heading)
                             .h(category_height(cx))
-                            .w(tile)
-                            .min_w_0()
-                            .flex_none()
-                            .px(gap * 1.5)
-                            .border_1()
-                            .border_color(theme.border)
-                            .bg(linear_gradient(
-                                115.,
-                                linear_color_stop(theme.secondary.blend(tint.opacity(0.46)), 0.),
-                                linear_color_stop(theme.secondary, 0.75),
-                            ))
-                            .hover(|style| style.border_color(tint))
+                            .px(gap * 1.5);
+
+                            glass_card(
+                                div()
+                                    .w(tile)
+                                    .min_w_0()
+                                    .flex_none()
+                                    .rounded(theme.radius)
+                                    .overflow_hidden()
+                                    .child(card),
+                                cx,
+                            )
                         }))
                 }),
         )

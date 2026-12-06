@@ -25,6 +25,7 @@ use crate::chrome::{
     Busy, JamCode, JamInvite, JamJoin, PlayerBar, SessionCode, SessionJoin, ThemeInvite, TitleBar,
     TitleBarEvent, TitleBarOptions, ToastStack, Toolbar, Tooled,
 };
+use crate::screens::home::{BACKDROP_HEIGHT, Backdrop};
 use crate::screens::radio::RadioView;
 use crate::screens::search::SearchView;
 use crate::screens::settings::SettingsHeader;
@@ -183,6 +184,7 @@ pub struct Root {
     login: Entity<LoginView>,
     title_bar: Entity<TitleBar>,
     ambient: Entity<Ambient>,
+    backdrop: Entity<Backdrop>,
     /// The question before a Jam link is joined, drawn over whichever shell is up so a link
     /// opened in fullscreen is answered there.
     jam_invite: Entity<JamInvite>,
@@ -423,6 +425,16 @@ impl Root {
             .detach();
 
         let adaptive = cx.new(|cx| Adaptive::new(playback.clone(), cx));
+        let backdrop_playback = playback.clone();
+        let backdrop = cx.new(|cx| Backdrop::new(backdrop_playback, cx));
+        cx.observe(&backdrop, |this, _, cx| {
+            if this.view == RootView::Workspace
+                && Sonora::global(cx).settings.read(cx).home_backdrop()
+            {
+                cx.notify();
+            }
+        })
+        .detach();
 
         let mut root = Self {
             session,
@@ -430,6 +442,7 @@ impl Root {
             io,
             login,
             title_bar,
+            backdrop,
             shells: Shells {
                 workspace,
                 fullscreen,
@@ -1660,6 +1673,30 @@ impl Render for Root {
             .child(self.theme_invite.clone())
             .child(self.powerbar.clone());
 
+        let home_backdrop = (!ambient
+            && !show_sign_in
+            && self.view == RootView::Workspace
+            && Sonora::global(cx).settings.read(cx).home_backdrop())
+        .then(|| {
+            let style = StyleRefinement::default()
+                .absolute()
+                .top_0()
+                .left_0()
+                .w_full()
+                .h(BACKDROP_HEIGHT);
+            match self.backdrop.read(cx).is_fading() {
+                true => div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .w_full()
+                    .h(BACKDROP_HEIGHT)
+                    .child(self.backdrop.clone())
+                    .into_any_element(),
+                false => self.backdrop.clone().cached(style).into_any_element(),
+            }
+        });
+
         let root = div()
             .relative()
             .flex()
@@ -1741,6 +1778,7 @@ impl Render for Root {
             )
             // The ambient background sits behind everything, title bar included.
             .when(ambient && !opening, |this| this.child(self.ambient.clone()))
+            .children(home_backdrop)
             .children(leaving)
             .children(arriving)
             // The sign-in screen fills the whole window, under the bar.
