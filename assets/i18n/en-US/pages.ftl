@@ -193,7 +193,6 @@ song-album = Album
 song-album-artist = Album artist
 song-released = Released
 song-streams = Streams
-song-comments = Comments
 song-description = Description
 song-position = Position
 song-label = Label

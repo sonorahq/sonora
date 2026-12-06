@@ -26,7 +26,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - View account at the top of the account menu opens your own Spotify or SoundCloud profile.
 - History holds the songs you played on SoundCloud elsewhere too, and keeps them after the month SoundCloud remembers.
 - The song title in the player bar and the full-screen player opens the song's page on SoundCloud, and on other services when the song came out on no album.
-- A song's page has a heart to like it and, on SoundCloud, shows how many likes, reposts and comments the song has, lets you repost it, and shows what its uploader wrote about it, its label and who wrote it.
+- A song's page has a heart to like it and a button that opens its comments, even while another song plays, and on SoundCloud shows how many likes, reposts and comments the song has, lets you repost it, and shows what its uploader wrote about it, its label and who wrote it.
 
 ### Changed
 

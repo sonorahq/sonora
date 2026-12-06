@@ -5,6 +5,7 @@ use gpui::{
     SharedString, WeakEntity, Window, div, px,
 };
 use i18n::t;
+use input::ToggleComments;
 use music::{Credit, CreditSection, Fan, ItemId, Lyrics, Track};
 use router::{Destination, Link as _};
 use state::{LyricsState, Outcome, Playback, Shelf, SongDetail, SongPageChanged, Sonora, Toasts};
@@ -169,7 +170,9 @@ impl SongView {
         });
     }
 
-    fn hero(&self, track: &Track, cx: &Context<Self>) -> AnyElement {
+    /// The song's hero. `panel` is whether the window has room for the right sidebar, which the
+    /// comments open in.
+    fn hero(&self, track: &Track, panel: bool, cx: &Context<Self>) -> AnyElement {
         let theme = *cx.theme();
         let cover = self.cover(track, cx);
         let release = self.release_label(track, cx);
@@ -197,6 +200,7 @@ impl SongView {
             ))
             .children(self.like_button(track, cx))
             .children(self.repost_button(track, cx))
+            .children(self.comments_button(track, panel, cx))
             .when_some(track.album_id.clone(), |this, album_id| {
                 this.child(
                     Button::new("open-album")
@@ -328,6 +332,53 @@ impl SongView {
         })
     }
 
+    /// The button that opens the song's comments in the right sidebar, pressed while they show
+    /// there, with how many there are. It shows where the provider keeps comments on the song,
+    /// and opens them only while the window has room for the sidebar, as `panel` says.
+    fn comments_button(&self, track: &Track, panel: bool, cx: &Context<Self>) -> Option<Button> {
+        let id = track.id.clone()?;
+        let thread = Sonora::global(cx).comments.clone();
+        let shown = {
+            let thread = thread.read(cx);
+            if !thread.supports(&id, cx) {
+                return None;
+            }
+            thread.wanted() && thread.track() == Some(&id)
+        };
+        let count = self
+            .detail
+            .read(cx)
+            .tally()
+            .and_then(|tally| tally.comments());
+        let song = track.clone();
+        let button = Button::new("song-comments")
+            .outline()
+            .icon("icons/message-circle.svg")
+            .when_some(count, |button, count| {
+                button
+                    .label(short(count))
+                    .name(t!("comments-count", count = count))
+            })
+            .tooltip("comments-title")
+            .selected(shown)
+            .expanded(shown)
+            .disabled(!panel)
+            .on_click(move |_, window, cx| {
+                let (wanted, shown) = {
+                    let thread = thread.read(cx);
+                    (thread.wanted(), thread.track() == song.id.as_ref())
+                };
+                if !(wanted && shown) {
+                    thread.update(cx, |thread, cx| thread.choose(song.clone(), cx));
+                }
+                // the sidebar opens on them, or closes when it shows them already
+                if !wanted || shown {
+                    window.dispatch_action(Box::new(ToggleComments), cx);
+                }
+            });
+        Some(button)
+    }
+
     fn copy_lyrics_button(&self, cx: &Context<Self>) -> Button {
         let detail = self.detail.clone();
         let loading = detail.read(cx).lyrics_loading();
@@ -438,7 +489,7 @@ impl SongView {
         let album_artist = (!track.album_artist.is_empty() && track.album_artist != track.artists)
             .then(|| SharedString::from(track.album_artist.clone()));
         // a fact the provider did not give is left out rather than shown as missing, and the
-        // likes and reposts sit on the hero's buttons
+        // likes, reposts and comments sit on the hero's buttons
         [
             (
                 "song-fact-album",
@@ -454,14 +505,6 @@ impl SongView {
                 "song-fact-streams",
                 t!("song-streams"),
                 detail.playcount().map(cells::count),
-            ),
-            (
-                "song-fact-comments",
-                t!("song-comments"),
-                detail
-                    .tally()
-                    .and_then(|tally| tally.comments())
-                    .map(cells::count),
             ),
             ("song-fact-position", t!("song-position"), number),
             ("song-fact-label", t!("song-label"), label),
@@ -1054,6 +1097,7 @@ impl Render for SongView {
             let detail = self.detail.read(cx);
             (detail.track().cloned(), detail.is_loading())
         };
+        let panel = crate::chrome::SidebarRight::available(window);
 
         div()
             .relative()
@@ -1072,7 +1116,7 @@ impl Render for SongView {
                     })
                     .when_some(track, |this, track| {
                         let (facts, details) = self.fact_rows(&track, cx);
-                        this.child(self.hero(&track, cx))
+                        this.child(self.hero(&track, panel, cx))
                             .child(
                                 div()
                                     .flex()

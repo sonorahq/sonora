@@ -1,7 +1,7 @@
-//! The Comments panel of the right sidebar: what listeners said about the song playing, newest
-//! first, and at its foot the ones left at a moment of the song, popping up as playback passes
-//! them the way the provider's own player shows them. `state::Comments` reads them, and this
-//! only draws them.
+//! The Comments panel of the right sidebar: what listeners said about the song playing, or one
+//! whose page asked for them, newest first, and at its foot the ones left at a moment of the song
+//! playing, popping up as playback passes them the way the provider's own player shows them.
+//! `state::Comments` reads them, and this only draws them.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -18,7 +18,7 @@ use gpui::{
 use i18n::t;
 use music::features::AccountPages;
 use music::{Comment, TrackId};
-use router::Link as _;
+use router::{Destination, Link as _};
 use state::{CommentsState, Playback, Shelf, Sonora};
 use ui::{
     ActiveTheme as _, Button, Dismiss, FORM_CONTEXT, Glowing as _, Input, Perch, Scrollbar,
@@ -215,9 +215,14 @@ impl Comments {
     /// the reply goes to.
     fn show_moment(&mut self, cx: &mut Context<Self>) {
         let written = !self.field.read(cx).text().trim().is_empty();
+        let sonora = Sonora::global(cx);
+        // one on a song that does not play lands at its start
         let at = match self.replying.as_ref().and_then(|comment| comment.at) {
             Some(at) => at,
-            None => Sonora::global(cx).playback.read(cx).live_position(),
+            None if sonora.comments.read(cx).of_playing() => {
+                sonora.playback.read(cx).live_position()
+            }
+            None => Duration::ZERO,
         };
         let moment = written.then(|| clock(at));
         self.field
@@ -266,11 +271,14 @@ impl Comments {
     fn song_likes(&self, cx: &App) -> Option<AnyElement> {
         let theme = *cx.theme();
         let sonora = Sonora::global(cx);
-        let likes = sonora.comments.read(cx).likes(cx)?;
-        let track = sonora.comments.read(cx).track().cloned()?;
+        let thread = sonora.comments.read(cx);
+        let likes = thread.likes(cx)?;
+        let song = thread.song(cx)?;
         let library = sonora.library.clone();
-        let liked = library.read(cx).saved(&track);
-        let playback = sonora.playback.clone();
+        let liked = song
+            .id
+            .as_ref()
+            .is_some_and(|id| library.read(cx).saved(id));
         let button = Button::new("comments-song-like")
             .icon(match liked {
                 true => "icons/heart-filled.svg",
@@ -283,9 +291,7 @@ impl Comments {
                 false => "menu-add-to-library",
             })
             .on_click(move |_, _, cx| {
-                if let Some(track) = playback.read(cx).shown_track(cx) {
-                    library.update(cx, |library, cx| library.toggle(track, cx));
-                }
+                library.update(cx, |library, cx| library.toggle(song.clone(), cx));
             });
         Some(
             inline(button, cx)
@@ -449,6 +455,15 @@ impl Render for Comments {
             .child(div().flex_1())
             .children(self.song_likes(cx))
             .children(self.song_reposts(cx));
+        // a song other than the one playing, asked for from its page, says whose comments these
+        // are
+        let subject = {
+            let thread = Sonora::global(cx).comments.read(cx);
+            match thread.of_playing() {
+                true => None,
+                false => thread.song(cx).and_then(|song| subject(&song, cx)),
+            }
+        };
         let likers = {
             let thread = Sonora::global(cx).comments.read(cx);
             thread.track().and_then(|track| {
@@ -471,6 +486,7 @@ impl Render for Comments {
             .min_h_0()
             .min_w_0()
             .child(header)
+            .children(subject)
             // who around the listener liked the song, under the title as the counts beside it
             .children(likers.map(|line| div().flex_none().pl_4().pr_2().pb_2().child(line)));
 
@@ -627,6 +643,8 @@ struct Offers {
     pages: Option<Shelf>,
     likes: bool,
     replies: bool,
+    /// Whether a comment's moment plays the song from there, which only the song playing does.
+    plays: bool,
 }
 
 impl CommentList {
@@ -781,6 +799,7 @@ impl CommentList {
             pages,
             likes: thread.can_like(cx),
             replies: thread.can_write(cx),
+            plays: thread.of_playing(),
         }
     }
 
@@ -914,17 +933,30 @@ impl CommentList {
             let (me, played) = (me.clone(), comment.clone());
             let time = clock(at);
             // reads as the time beside the name, set like the player's clock, and only shows
-            // it is a button under the pointer
-            inline(
-                Button::new(SharedString::from(format!("comment-at-{key}")))
-                    .name(t!("comments-play-from", time = time.as_ref()))
-                    .label(time)
-                    .on_click(move |_, _, cx| {
-                        playback.update(cx, |playback, cx| playback.seek(at, cx));
-                        me.update(cx, |_, cx| cx.emit(ListEvent::Played(played.clone())));
-                    }),
-                cx,
-            )
+            // it is a button under the pointer; on a song that does not play it is only the time
+            let id = SharedString::from(format!("comment-at-{key}"));
+            match offers.plays {
+                true => inline(
+                    Button::new(id)
+                        .name(t!("comments-play-from", time = time.as_ref()))
+                        .label(time)
+                        .on_click(move |_, _, cx| {
+                            playback.update(cx, |playback, cx| playback.seek(at, cx));
+                            me.update(cx, |_, cx| cx.emit(ListEvent::Played(played.clone())));
+                        }),
+                    cx,
+                )
+                .into_any_element(),
+                false => div()
+                    .id(id)
+                    .flex_none()
+                    .px_1()
+                    .text_size(theme.text(Text::Small))
+                    .text_color(theme.muted_foreground)
+                    .font_features(tabular())
+                    .child(time)
+                    .into_any_element(),
+            }
         });
         let face = match answered {
             Some(_) => theme.metrics.control_small * REPLY_FACE,
@@ -1272,6 +1304,37 @@ fn said(comment: &Comment, answered: Option<&Comment>) -> SharedString {
 
 /// A button set as a word among the small muted text around it: no taller than that text, and
 /// filled only under the pointer.
+/// Whose comments the panel shows while it shows a song other than the one playing: its title and
+/// artists, which open its page.
+fn subject(song: &music::Track, cx: &App) -> Option<AnyElement> {
+    let theme = cx.theme();
+    let id = song.id.as_ref()?;
+    let named = SharedString::from(format!("{} · {}", song.name, song.artists));
+    Some(
+        div()
+            .flex_none()
+            .min_w_0()
+            .pl_4()
+            .pr_2()
+            .pb_2()
+            .child(
+                div()
+                    .id("comments-song")
+                    .role(Role::Link)
+                    .aria_label(named.clone())
+                    .min_w_0()
+                    .truncate()
+                    .cursor_pointer()
+                    .hover(|style| style.underline())
+                    .text_size(theme.text(Text::Small))
+                    .text_color(theme.muted_foreground)
+                    .link(Destination::Song(id.to_string().into()))
+                    .child(named),
+            )
+            .into_any_element(),
+    )
+}
+
 fn inline(button: Button, cx: &App) -> Button {
     let theme = cx.theme();
     button
@@ -1514,7 +1577,8 @@ impl Pops {
     fn check(&mut self, cx: &mut Context<Self>) {
         let sonora = Sonora::global(cx);
         let thread = sonora.comments.read(cx);
-        if !thread.wanted() || *thread.state() != CommentsState::Ready {
+        // only the song playing has its comments pop up as it plays
+        if !thread.wanted() || !thread.of_playing() || *thread.state() != CommentsState::Ready {
             self.track = None;
             self.runs.clear();
             if !self.pops.is_empty() {

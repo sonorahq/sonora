@@ -1,8 +1,8 @@
-//! The comments on the song playing, for the Comments panel of the right sidebar. They load only
-//! while the panel is open, a page at a time, and the ones left at a moment of the song are kept
-//! in the song's order as well, for the panel to pop up as playback passes them. Replies sit in
-//! threads under the comment they answer, and the listener can like comments and write their own
-//! where the provider lets them.
+//! The comments on the song playing, for the Comments panel of the right sidebar, or on a song
+//! whose page asked for them. They load only while the panel is open, a page at a time, and the
+//! ones left at a moment of the song are kept in the song's order as well, for the panel to pop
+//! up as playback passes them. Replies sit in threads under the comment they answer, and the
+//! listener can like comments and write their own where the provider lets them.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -48,6 +48,9 @@ pub struct Comments {
     io: Io,
     /// Whether the panel is open. Comments load only while it is.
     wanted: bool,
+    /// A song the listener asked for the comments of from its page while another plays. Its
+    /// comments show in place of the playing song's until the panel closes or it comes to play.
+    chosen: Option<music::Track>,
     /// The song the comments belong to.
     track: Option<TrackId>,
     state: CommentsState,
@@ -107,6 +110,7 @@ impl Comments {
         cx.subscribe(&session, |this, _, event, cx| match event {
             SessionEvent::SignedIn | SessionEvent::SignedOut => {
                 this.forget();
+                this.chosen = None;
                 this.follow(cx);
                 cx.notify();
             }
@@ -118,6 +122,7 @@ impl Comments {
             session,
             io,
             wanted: false,
+            chosen: None,
             track: None,
             state: CommentsState::Idle,
             comments: Vec::new(),
@@ -194,6 +199,31 @@ impl Comments {
     /// Whether the panel is open and so wants the comments.
     pub fn wanted(&self) -> bool {
         self.wanted
+    }
+
+    /// Whether the comments are of the song playing, so a comment's moment plays it from there
+    /// and one written lands at the moment playing. A song's page asks for those of another.
+    pub fn of_playing(&self) -> bool {
+        self.chosen.is_none()
+    }
+
+    /// The song the comments belong to, as the page that asked for them or the queue lists it.
+    pub fn song(&self, cx: &App) -> Option<music::Track> {
+        let track = self.track.as_ref()?;
+        self.chosen
+            .clone()
+            .or_else(|| self.playback.read(cx).shown_track(cx))
+            .filter(|song| song.id.as_ref() == Some(track))
+    }
+
+    /// Shows the comments of `song` in place of the playing song's, as its page asks. The panel
+    /// goes back to the song playing once it closes.
+    pub fn choose(&mut self, song: music::Track, cx: &mut Context<Self>) {
+        if song.id.is_none() {
+            return;
+        }
+        self.chosen = Some(song);
+        self.follow(cx);
     }
 
     /// Every comment read so far that answers none, in the order the provider ranks them.
@@ -368,6 +398,10 @@ impl Comments {
             return;
         }
         self.wanted = wanted;
+        // a song chosen from its page is let go with the panel
+        if !wanted {
+            self.chosen = None;
+        }
         self.follow(cx);
     }
 
@@ -487,7 +521,11 @@ impl Comments {
         let Some((track, client)) = self.target::<dyn CommentWriting>(cx) else {
             return;
         };
-        let at = self.playback.read(cx).live_position();
+        // a comment on a song that does not play lands at its start
+        let at = match self.chosen {
+            Some(_) => Duration::ZERO,
+            None => self.playback.read(cx).live_position(),
+        };
         let parent = reply_to.cloned();
         self.posting = true;
         self.refused = None;
@@ -526,8 +564,8 @@ impl Comments {
         }));
     }
 
-    /// Follows the song playing: a new one drops the comments of the last, and the panel being
-    /// open loads the new one's.
+    /// Follows the song playing, or the one chosen from its page: a new one drops the comments
+    /// of the last, and the panel being open loads the new one's.
     fn follow(&mut self, cx: &mut Context<Self>) {
         let playing = self
             .playback
@@ -535,9 +573,17 @@ impl Comments {
             .shown_track(cx)
             .and_then(|track| track.id)
             .filter(|id| !id.is_station());
-        if playing != self.track {
+        // a chosen song that comes to play is the song playing from then on
+        if self.chosen.as_ref().is_some_and(|song| song.id == playing) {
+            self.chosen = None;
+        }
+        let song = match &self.chosen {
+            Some(song) => song.id.clone(),
+            None => playing,
+        };
+        if song != self.track {
             self.forget();
-            self.track = playing;
+            self.track = song;
             cx.notify();
         }
         if !self.wanted || self.state != CommentsState::Idle {
@@ -560,11 +606,7 @@ impl Comments {
             false => None,
         };
         // the provider reads whose track it is off the track as it listed it
-        let listed = self
-            .playback
-            .read(cx)
-            .shown_track(cx)
-            .filter(|shown| shown.id.as_ref() == Some(&track));
+        let listed = self.song(cx);
         let (Some((client, comments)), Some(listed)) = (client, listed) else {
             self.state = CommentsState::Unsupported;
             cx.notify();
@@ -823,7 +865,9 @@ impl Comments {
             .get::<T>()
     }
 
-    fn supports(&self, track: &TrackId, cx: &App) -> bool {
+    /// Whether the song `track` can carry comments: its provider keeps them, and it is no
+    /// local file or station.
+    pub fn supports(&self, track: &TrackId, cx: &App) -> bool {
         !track.is_local()
             && !track.is_station()
             && self
