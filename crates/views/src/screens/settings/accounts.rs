@@ -20,7 +20,9 @@ use super::rows::{DashedOutline, SettingsButton as _};
 use super::{Group, SettingsView, Slot};
 use crate::shared::device_code::device_code;
 use crate::shared::local;
+use crate::shared::marks::ProviderMark;
 use crate::shared::popups::{AccountPicker, CookiePrompt, CredentialsPrompt};
+use crate::shared::sign_in::SignInChoice as _;
 use crate::shared::text;
 
 /// The icon beside a provider's sign-in error.
@@ -91,22 +93,6 @@ pub(super) struct Kept {
     active: bool,
 }
 
-/// The sign-in methods a provider's dialog lists, guest mode last so it stands under the ways
-/// to sign in to an account. A provider already in guest mode is not offered it again.
-fn offered(options: &[SignIn], guest: bool) -> Vec<SignIn> {
-    let mut methods: Vec<SignIn> = options
-        .iter()
-        .filter(|method| match method {
-            SignIn::Default | SignIn::Secret | SignIn::Credentials { .. } => true,
-            SignIn::Anonymous => !guest,
-            SignIn::Path(_) => false,
-        })
-        .cloned()
-        .collect();
-    methods.sort_by_key(|method| matches!(method, SignIn::Anonymous));
-    methods
-}
-
 impl SettingsView {
     pub(super) fn accounts_groups(&self) -> Vec<Group> {
         vec![Group::new("settings-group-library").rows([
@@ -149,11 +135,11 @@ impl SettingsView {
             .map(|card| match card {
                 Card::Account(account) => {
                     let color = match (account.active, account.stored) {
-                        (true, _) => crate::shared::provider_brand(account.slug, cx),
+                        (true, _) => ProviderMark::of(account.slug).brand(cx),
                         (false, true) => theme.foreground,
                         (false, false) => faint,
                     };
-                    (crate::shared::provider_logo(account.slug), color)
+                    (ProviderMark::of(account.slug).logo(), color)
                 }
                 Card::Offline { active } => {
                     let color = match active {
@@ -979,7 +965,7 @@ impl SettingsView {
                     leave: Some(self.sign_out_button(slug, slug, pending, cx)),
                 }
             }
-            (false, false) => Offer::SignIn(crate::screens::login::sign_in_offer(&options)),
+            (false, false) => Offer::SignIn(SignIn::offer(&options)),
         };
         // a guest already in use signs in to an account from its own card
         let press: Option<Press> = match (cancel, stored, active) {
@@ -998,8 +984,8 @@ impl SettingsView {
 
         ProviderCard {
             id: SharedString::from(format!("account-{kind}")),
-            logo: Some(crate::shared::provider_logo(slug)),
-            brand: crate::shared::provider_brand(slug, cx),
+            logo: Some(ProviderMark::of(slug).logo()),
+            brand: ProviderMark::of(slug).brand(cx),
             active,
             stored,
             name: name.into(),
@@ -1177,10 +1163,10 @@ impl SettingsView {
         guest: bool,
         cx: &mut Context<Self>,
     ) {
-        let methods = offered(options, guest);
+        let methods = SignIn::offered(options, guest);
         let buttons: usize = methods
             .iter()
-            .map(|method| method_count(method, web_sign_in))
+            .map(|method| method.buttons(web_sign_in))
             .sum();
         match methods.as_slice() {
             [SignIn::Credentials { .. }] => self.open_credentials(slug, cx),
@@ -1256,7 +1242,7 @@ impl SettingsView {
             .find(|info| info.slug == slug);
         let web_sign_in = info.as_ref().is_some_and(|info| info.web_sign_in);
         let methods = info
-            .map(|info| offered(&info.options, info.guest))
+            .map(|info| SignIn::offered(&info.options, info.guest))
             .unwrap_or_default();
         let buttons = methods.into_iter().flat_map(|method| {
             self.method_buttons(slug, provider, method, web_sign_in, pending, cx)
@@ -1775,13 +1761,6 @@ impl RenderOnce for ProviderCard {
                 )
             })
     }
-}
-
-/// How many buttons one sign-in method draws: the method itself, and the manual paste beside
-/// a cookie one. A provider that draws exactly one never opens the choice dialog.
-pub(super) fn method_count(method: &SignIn, web_sign_in: bool) -> usize {
-    let manual = matches!(method, SignIn::Secret);
-    usize::from(!manual || web_sign_in) + usize::from(manual)
 }
 
 /// A provider's sign-in error in one line, for the fixed-height card. The full notice does

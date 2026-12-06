@@ -5,6 +5,8 @@ use scrobble::{Link, Secret};
 use state::ScrobbleState;
 use ui::{ActiveTheme as _, Button, Form, Modal, Room, Switch};
 
+use crate::shared::marks::ScrobblerMark;
+
 use super::Row;
 use super::accounts::{Offer, Press, ProviderCard};
 use super::{Group, SettingsView, Slot};
@@ -193,8 +195,8 @@ impl SettingsView {
 
         ProviderCard {
             id: SharedString::from(format!("scrobble-{service}")),
-            logo: Some(crate::shared::scrobbler_logo(service)),
-            brand: crate::shared::scrobbler_brand(service, cx),
+            logo: Some(ScrobblerMark::of(service).logo()),
+            brand: ScrobblerMark::of(service).brand(cx),
             active: linked && enabled,
             stored: linked || linking,
             name: title,

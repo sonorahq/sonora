@@ -234,6 +234,25 @@ impl Render for OutputMeter {
     }
 }
 
+impl Alter {
+    /// The short label of the change.
+    fn label(self) -> SharedString {
+        match self {
+            Self::Direct => t!("equalizer-status-direct"),
+            Self::Rounded(from) => t!("equalizer-status-bits", from = from, to = FLOAT_BITS),
+            Self::Normalized => t!("equalizer-status-normalized"),
+            Self::Resampled(from, to) => {
+                t!("equalizer-status-rate", from = khz(from), to = khz(to))
+            }
+            Self::Equalized => t!("equalizer-status-equalized"),
+            Self::Volume => t!("equalizer-status-volume"),
+            Self::Remixed(from, to) => t!("equalizer-status-channels", from = from, to = to),
+            Self::Requantized(Some(from), to) => t!("equalizer-status-bits", from = from, to = to),
+            Self::Requantized(None, to) => t!("equalizer-status-float", to = to),
+        }
+    }
+}
+
 impl From<Change> for Alter {
     fn from(change: Change) -> Self {
         match change {
@@ -264,7 +283,7 @@ fn spell(status: &Status) -> Said {
             ),
         },
         Status::Altered(changes) => {
-            let labels: Vec<SharedString> = changes.iter().copied().map(label).collect();
+            let labels: Vec<SharedString> = changes.iter().copied().map(Alter::label).collect();
             let mut text = labels
                 .iter()
                 .take(INLINE)
@@ -294,22 +313,6 @@ fn status(signal: &Signal) -> Status {
             server: path.server_rate(),
         },
         false => Status::Altered(changes.into_iter().map(Alter::from).collect()),
-    }
-}
-
-fn label(alter: Alter) -> SharedString {
-    match alter {
-        Alter::Direct => t!("equalizer-status-direct"),
-        Alter::Rounded(from) => t!("equalizer-status-bits", from = from, to = FLOAT_BITS),
-        Alter::Normalized => t!("equalizer-status-normalized"),
-        Alter::Resampled(from, to) => {
-            t!("equalizer-status-rate", from = khz(from), to = khz(to))
-        }
-        Alter::Equalized => t!("equalizer-status-equalized"),
-        Alter::Volume => t!("equalizer-status-volume"),
-        Alter::Remixed(from, to) => t!("equalizer-status-channels", from = from, to = to),
-        Alter::Requantized(Some(from), to) => t!("equalizer-status-bits", from = from, to = to),
-        Alter::Requantized(None, to) => t!("equalizer-status-float", to = to),
     }
 }
 

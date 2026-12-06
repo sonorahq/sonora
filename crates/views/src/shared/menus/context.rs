@@ -1349,38 +1349,35 @@ pub(crate) fn item_menu(
     cx: &App,
 ) -> Menu {
     let library = Sonora::global(cx).library.clone();
-    let built = match pin.kind {
-        PinKind::Album => Some(album_menu(
+    let item = match pin.kind {
+        PinKind::Album => Some(Item::Album(
             library
                 .read(cx)
                 .album(&state::pinned_item(pin))
                 .cloned()
                 .unwrap_or_else(|| pinned_album(pin)),
-            playback.clone(),
-            tracks,
-            cx,
         )),
         PinKind::Playlist => library
             .read(cx)
             .playlist(&state::pinned_item(pin))
             .cloned()
-            .map(|playlist| playlist_menu(playlist, playback.clone(), cx)),
-        PinKind::Artist => Some(artist_menu(
+            .map(Item::Playlist),
+        PinKind::Artist => Some(Item::Artist(
             library
                 .read(cx)
                 .artist(&state::pinned_item(pin))
                 .cloned()
                 .unwrap_or_else(|| pinned_artist(pin)),
-            playback.clone(),
-            false,
-            cx,
         )),
-        PinKind::Song => {
-            saved_track(&state::pinned_track(pin), cx).map(|track| tracks.for_track(&track, cx))
-        }
-        PinKind::Liked => Some(liked_menu(playback.clone(), cx)),
-        PinKind::Station => Some(pinned_station_menu(pin, cx)),
-        PinKind::Folder => Some(folder_menu(pin, cx)),
+        PinKind::Song => saved_track(&state::pinned_track(pin), cx).map(Item::Track),
+        PinKind::Folder => Some(Item::Folder(pin.clone())),
+        PinKind::Liked | PinKind::Station => None,
+    };
+    let built = match (item, pin.kind) {
+        (Some(item), _) => Some(item.menu(tracks, playback.clone(), false, cx)),
+        (None, PinKind::Liked) => Some(liked_menu(playback.clone(), cx)),
+        (None, PinKind::Station) => Some(pinned_station_menu(pin, cx)),
+        (None, _) => None,
     };
 
     built.unwrap_or_else(|| sparse_menu(pin, playback, cx))

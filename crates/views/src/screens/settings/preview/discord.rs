@@ -26,7 +26,7 @@ use ui::{Artwork, HoverFade, Label, Menu, MenuItem, Picker, Popover, Popovers, T
 use super::PreviewFrame;
 use super::Tick;
 use crate::screens::settings::SettingsView;
-use crate::shared::{provider_brand, provider_logo};
+use crate::shared::marks::ProviderMark;
 
 /// The face Discord's cards are set in here.
 const FONT: &str = "Inter";
@@ -258,7 +258,7 @@ pub(in crate::screens::settings) fn preview(
     let provider_face = provider.map(|(slug, name, _)| Face::Provider {
         slug,
         name,
-        brand: provider_brand(slug, cx),
+        brand: ProviderMark::of(slug).brand(cx),
     });
     let face = match choice {
         DiscordBadge::Off => None,
@@ -562,7 +562,7 @@ fn image(art: Option<String>, badge: Badge) -> Div {
             .bg(brand)
             .child(
                 svg()
-                    .path(icons::path(provider_logo(slug)))
+                    .path(icons::path(ProviderMark::of(slug).logo()))
                     .size(BADGE_SIZE * BADGE_MARK_SHARE)
                     .text_color(rgb(BADGE_MARK)),
             )
