@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::session::Session;
-use anyhow::{Context as _, Result, anyhow};
+use anyhow::{Context as _, Result, anyhow, ensure};
 use bytes::Bytes;
 use futures::StreamExt as _;
 use spotifyapis::proto::extended_metadata::ExtensionKind;
@@ -17,6 +17,9 @@ use music::cover::{self, CoverLimits};
 use music::order;
 use music::{Contributor, ItemId, Playlist, PlaylistDetail, PlaylistPreview, Track, TrackId};
 
+const RATING_FOLDER: &str = "Rated";
+const GROUP_START: &str = "spotify:start-group:";
+const GROUP_END: &str = "spotify:end-group";
 const TRACK_PREFIX: &str = "spotify:track:";
 const PLAYLIST_PREFIX: &str = "spotify:playlist:";
 const COVER_SLACK: usize = 4;
@@ -29,6 +32,13 @@ const COVER_LIMITS: CoverLimits = CoverLimits {
 };
 
 pub async fn create(session: &Session, name: &str) -> Result<String> {
+    let id = create_unlisted(session, name).await?;
+    add_to_library(session, &id).await?;
+    Ok(id)
+}
+
+/// Creates a playlist before placing it in the account's root list.
+async fn create_unlisted(session: &Session, name: &str) -> Result<String> {
     let body = playlist_v2::changes(None, [playlist_v2::rename(name)]);
     let reply = session
         .api()
@@ -46,8 +56,51 @@ pub async fn create(session: &Session, name: &str) -> Result<String> {
 
     rename(session, &id, name).await?;
 
-    add_to_library(session, &id).await?;
+    Ok(id)
+}
 
+/// Reads the numeric playlists directly inside the account's Rated folder.
+pub(super) async fn rating_playlists(session: &Session) -> Result<Vec<(String, u8)>> {
+    let (root, _) = rating_rootlist(session).await?;
+    Ok(rated_folder(&root)?
+        .map(|(_, playlists)| playlists)
+        .unwrap_or_default())
+}
+
+/// Creates a private numeric playlist and places it in the Rated folder.
+pub(super) async fn create_rating_playlist(session: &Session, rating: u8) -> Result<String> {
+    let (root, revision) = rating_rootlist(session).await?;
+    let folder = rated_folder(&root)?;
+    let id = create_unlisted(session, &music::rating_label(rating)).await?;
+    let uri = format!("{PLAYLIST_PREFIX}{id}");
+    let mut op = match folder {
+        Some(_) => playlist_v2::append([uri]),
+        None => {
+            let group = format!("{:016x}", fastrand::u64(..));
+            playlist_v2::append([
+                format!("{GROUP_START}{group}:{RATING_FOLDER}"),
+                uri,
+                format!("{GROUP_END}:{group}"),
+            ])
+        }
+    };
+    let add = op
+        .add
+        .as_mut()
+        .context("cannot build the rating playlist edit")?;
+    let item = match folder {
+        Some((end, _)) => {
+            add.add_last = None;
+            add.from_index = Some(i32::try_from(end)?);
+            &mut add.items[0]
+        }
+        None => &mut add.items[1],
+    };
+    item.attributes = Some(playlist_v2::ItemAttributes {
+        public: Some(false),
+        ..Default::default()
+    });
+    rootlist_edit(session, &playlist_v2::changes(Some(&revision), [op])).await?;
     Ok(id)
 }
 
@@ -463,6 +516,23 @@ pub async fn playlist_tracks(session: &Session, playlist_id: &str) -> Result<Vec
         .context("cannot read track metadata")
 }
 
+/// Reads rating playlist membership without hydrating track metadata.
+pub(super) async fn entries(
+    session: &Session,
+    playlist_id: &str,
+) -> Result<Vec<(String, Option<i64>)>> {
+    let (content, _) = snapshot(session, playlist_id, &[AttributeKind::ApproximateLength]).await?;
+    require_complete(&content)?;
+    Ok(track_items(&content)
+        .map(|entry| {
+            (
+                entry.uri[TRACK_PREFIX.len()..].to_owned(),
+                entry.added_at.as_ref().map(|stamp| stamp.seconds),
+            )
+        })
+        .collect())
+}
+
 /// Reads full playlist membership with optional cover candidates.
 pub(super) async fn memberships(
     session: &Session,
@@ -594,6 +664,103 @@ async fn snapshot(
         .await
         .map_err(sign_in_error)
         .context("cannot read the playlist")
+}
+
+/// Reads the ordered folder markers and playlist names at one root-list revision.
+async fn rating_rootlist(session: &Session) -> Result<(ListEntity, Bytes)> {
+    let (root, revision) = session
+        .api()
+        .get_list(
+            &ListQuery {
+                uri: format!("spotify:user:{}:rootlist", session.username()),
+                page: None,
+                offset: 0,
+            },
+            ListProjection {
+                list: &[AttributeKind::ApproximateLength],
+                items: &[AttributeKind::Uri],
+                referenced: &[AttributeKind::Name],
+            },
+        )
+        .await
+        .map_err(sign_in_error)
+        .context("cannot read the rating folders")?;
+    require_complete(&root)?;
+    ensure!(
+        !revision.is_empty(),
+        "Spotify omitted the root-list revision"
+    );
+    Ok((root, revision))
+}
+
+/// Rejects a projected list if it reports missing entries or omits any entry URI.
+fn require_complete(list: &ListEntity) -> Result<()> {
+    ensure!(
+        !list
+            .attributes
+            .as_ref()
+            .and_then(|attrs| attrs.approximate_length)
+            .is_some_and(|length| length > list.items.len() as i64)
+            && list.items.iter().all(|item| item
+                .attributes
+                .as_ref()
+                .is_some_and(|attrs| !attrs.uri.is_empty())),
+        "cannot read every playlist entry"
+    );
+    Ok(())
+}
+
+/// Finds the closing index and numeric playlists of the top-level Rated folder.
+type RatedFolder = (usize, Vec<(String, u8)>);
+
+fn rated_folder(root: &ListEntity) -> Result<Option<RatedFolder>> {
+    let mut depth = 0usize;
+    let mut inside = false;
+    let mut found = None;
+    let mut playlists = Vec::new();
+    for (index, item) in root.items.iter().enumerate() {
+        let uri = &item
+            .attributes
+            .as_ref()
+            .context("cannot read the playlist entry")?
+            .uri;
+        let name = root
+            .meta_items
+            .get(uri)
+            .and_then(|meta| meta.attributes.as_ref())
+            .map(|attrs| attrs.name.as_str());
+        if let Some(group) = uri.strip_prefix(GROUP_START) {
+            let label = group
+                .split_once(':')
+                .map(|(_, label)| label)
+                .unwrap_or_default();
+            if depth == 0
+                && (percent_encoding::percent_decode_str(label).decode_utf8_lossy()
+                    == RATING_FOLDER
+                    || name == Some(RATING_FOLDER))
+            {
+                ensure!(found.is_none(), "more than one Rated folder exists");
+                inside = true;
+            }
+            depth += 1;
+        } else if uri.starts_with(GROUP_END) {
+            if inside && depth == 1 {
+                found = Some((index, std::mem::take(&mut playlists)));
+                inside = false;
+            }
+            depth = depth.saturating_sub(1);
+        } else if inside
+            && depth == 1
+            && let Some(id) = uri.strip_prefix(PLAYLIST_PREFIX)
+        {
+            let name = name.context("cannot read rating playlist names")?;
+            if let Some(rating) = music::parse_rating(name) {
+                playlists.push((id.to_owned(), rating));
+            }
+        }
+    }
+    ensure!(!inside, "cannot read the complete Rated folder");
+    Ok(found)
 }
 
 /// Reads the revision and ordered items used by indexed playlist edits.

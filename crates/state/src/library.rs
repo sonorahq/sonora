@@ -1368,6 +1368,8 @@ impl Savable for SavedArtist {
 }
 
 pub enum LibraryEvent {
+    /// A streaming library refresh was requested, including changes from another client.
+    Refreshing,
     PlaylistGone(ItemId),
     /// A playlist an Undo brought back into the library after `PlaylistGone` took it out.
     PlaylistBack(ItemId),
@@ -2367,6 +2369,31 @@ impl Library {
             && !self
                 .held_back
                 .contains_key(&(Family::SavedTracks, Subject::Track(track_id.clone())))
+    }
+
+    /// Waits for a pending favorite write to settle or be canceled by a session change.
+    pub(crate) fn pending_favorite(
+        library: &Entity<Self>,
+        id: &TrackId,
+        cx: &mut App,
+    ) -> Option<impl Future<Output = ()> + use<>> {
+        if !library.read(cx).pending(id) {
+            return None;
+        }
+        let id = id.to_owned();
+        let (completion, result) = oneshot::channel();
+        let mut completion = Some(completion);
+        let subscription = cx.observe(library, move |library, cx| {
+            if !library.read(cx).pending(&id)
+                && let Some(completion) = completion.take()
+            {
+                let _ = completion.send(());
+            }
+        });
+        Some(async move {
+            let _subscription = subscription;
+            result.await.ok();
+        })
     }
 
     /// Flips the heart on a track. A removal is reported in a toast with an Undo, and the
@@ -4529,6 +4556,7 @@ impl Library {
     /// can be snapshotted.
     pub fn refresh(&mut self, shelf: Shelf, cx: &mut Context<Self>) {
         if shelf == Shelf::Streaming {
+            cx.emit(LibraryEvent::Refreshing);
             self.sync_pin_targets(cx);
         }
         let held = self.held_mut(shelf);
@@ -4546,7 +4574,10 @@ impl Library {
     pub fn reload(&mut self, shelf: Shelf, cx: &mut Context<Self>) {
         self.held_mut(shelf).stale.clear();
         match shelf {
-            Shelf::Streaming => self.sync_pin_targets(cx),
+            Shelf::Streaming => {
+                cx.emit(LibraryEvent::Refreshing);
+                self.sync_pin_targets(cx);
+            }
             Shelf::Local if !self.session.read(cx).local_paths().is_empty() => {
                 self.rescan_local(ScanDepth::Refresh, cx);
                 return;

@@ -95,7 +95,7 @@ impl RadioView {
                 cx,
             )
             .stations()
-            .table(cx.weak_entity());
+            .table(cx);
             TableState::new(TableDelegate::new(source, width, cx), cx).follow(&scrollbar, cx)
         });
 

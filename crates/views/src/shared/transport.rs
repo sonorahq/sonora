@@ -4,7 +4,7 @@ use gpui::accesskit::Toggled;
 use gpui::prelude::*;
 use gpui::{App, Entity, Global, SharedString, div};
 use i18n::t;
-use state::{Elsewhere, ListenMode, Playback, Repeat, Sonora};
+use state::{Elsewhere, Playback, Repeat, Sonora};
 use ui::{ActiveTheme as _, Button, Side, clock};
 
 use crate::shared::ambient;
@@ -125,44 +125,6 @@ pub(crate) fn volume_icon(level: f32) -> &'static str {
 
 pub(crate) fn percent(fraction: f32) -> SharedString {
     t!("unit-percent", value = (fraction * 100.).round())
-}
-
-/// The heart that shows whether `track` is saved. A click toggles the track shown at click time.
-pub(crate) fn like(track: Option<&music::Track>, playback: &Entity<Playback>, cx: &App) -> Button {
-    let theme = *cx.theme();
-    let library = Sonora::global(cx).library.clone();
-    let playback = playback.clone();
-    let id = track.and_then(|track| track.id.as_ref());
-    let saved = id.is_some_and(|id| library.read(cx).saved(id));
-    // a radio station is kept on the Radio page, never in a library, but the heart keeps its
-    // room so the controls beside it stay where they are
-    let station = ListenMode::of(track).live();
-
-    Button::new("toggle-liked-track")
-        .ghost()
-        .backgroundless()
-        .small()
-        .icon(match saved {
-            true => "icons/heart-filled.svg",
-            false => "icons/heart.svg",
-        })
-        .tooltip_above(match saved {
-            true => "menu-remove-from-library",
-            false => "menu-add-to-library",
-        })
-        .tint(match saved {
-            true => theme.primary,
-            false => theme.muted_foreground,
-        })
-        .disabled(id.is_none() || station)
-        .when(station, |button| button.invisible())
-        .on_click(move |_, _, cx| {
-            // `track` always returns the local track, which is not the currently played track
-            // if remote playback has taken over. Use `shown_track` instead.
-            if let Some(track) = playback.read(cx).shown_track(cx) {
-                library.update(cx, |library, cx| library.toggle(track, cx));
-            }
-        })
 }
 
 /// `big` is only true in fullscreen, where these buttons float over the ambient

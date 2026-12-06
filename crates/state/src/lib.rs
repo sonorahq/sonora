@@ -33,6 +33,7 @@ mod potoken;
 mod profile;
 mod queue;
 mod radio_stations;
+mod ratings;
 mod releases;
 mod remote;
 mod requirements;
@@ -97,6 +98,7 @@ pub use queue::{
     RemoteQueuePick, Resume, Stub,
 };
 pub use radio_stations::{Keeper, Listed, RadioStations};
+pub use ratings::Ratings;
 pub use releases::{
     NewRelease, ReleaseDay, ReleaseKind, Releases, ReleasesState, days as release_days,
 };
@@ -109,7 +111,7 @@ pub use session::{Failure, ProviderInfo, Session, SessionEvent, SessionState, So
 pub use settings::{
     AppSettings, ConnectName, DiscordBadge, DiscordName, FilterValue, FullscreenControlsAutohide,
     LYRICS_SOURCES, PageWidth, PlayerBarIsland, PlayerBarLayout, Reloaded, RomanizationScripts,
-    SYSTEM_FONT, SideTab, ThemeFamily, ThemeOffer, ThemeVariant, VisualizerScreens,
+    SYSTEM_FONT, SideTab, StarRatings, ThemeFamily, ThemeOffer, ThemeVariant, VisualizerScreens,
     equalizer_profile_label, remember_window, window_placement,
 };
 pub use signal::{Change, Equalizing, FLOAT_BITS, Following, Signal, SignalPath};
@@ -314,6 +316,7 @@ pub struct Sonora {
     pub radio_stations: Entity<RadioStations>,
     /// The new releases of the followed artists.
     pub releases: Entity<Releases>,
+    pub ratings: Entity<Ratings>,
     pub requirements: Entity<Requirements>,
     pub scan: Entity<Scan>,
     pub scrobbling: Entity<Scrobbling>,
@@ -383,6 +386,7 @@ pub fn init(
             cx,
         )
     });
+    let ratings = cx.new(|cx| Ratings::new(session.clone(), settings.clone(), library.clone(), cx));
     let outputs = cx.new(|cx| Outputs::new(settings.clone(), playback.clone(), cx));
     let sponsorblock = cx.new(|cx| {
         sponsorblock::SponsorBlock::new(
@@ -541,6 +545,7 @@ pub fn init(
         queue,
         radio_stations,
         releases,
+        ratings,
         requirements,
         scan,
         scrobbling,
