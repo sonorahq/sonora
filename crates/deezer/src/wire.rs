@@ -285,6 +285,7 @@ pub fn credits(value: &Value, artists: &[ArtistRef]) -> Vec<Credit> {
             // Deezer keys its roles by their DDEX codes, save for a few of its own.
             let role = match key.as_str() {
                 "author" => "Lyricist".to_owned(),
+                "artist" => "Performer".to_owned(),
                 "featuring" | "featured_artist" => "Featured artist".to_owned(),
                 other => crate::ddex::role(other)
                     .unwrap_or_else(|| Credit::role_name(&other.replace('_', " "))),
@@ -296,6 +297,9 @@ pub fn credits(value: &Value, artists: &[ArtistRef]) -> Vec<Credit> {
                 .filter_map(Value::as_str)
                 .map(|name| escape::unescape(name.trim()).into_owned())
                 .filter(|name| !name.is_empty())
+                // Its plain artists repeat the track's own, once by name and once as the
+                // joined line, so only the other performers are kept.
+                .filter(|name| key != "artist" || !names_track_artists(name, artists))
                 .map(move |name| Credit {
                     name,
                     role: role.clone(),
@@ -336,6 +340,16 @@ pub fn credits(value: &Value, artists: &[ArtistRef]) -> Vec<Credit> {
         })
         .chain(others)
         .collect()
+}
+
+/// Whether `name` is one of the track's artists or several of them joined into one line.
+fn names_track_artists(name: &str, artists: &[ArtistRef]) -> bool {
+    let known = |part: &str| {
+        artists
+            .iter()
+            .any(|artist| artist.name.eq_ignore_ascii_case(part.trim()))
+    };
+    known(name) || name.split([',', '&']).all(known)
 }
 
 /// One track from either api. Anything the response omits falls back to a neutral default;
