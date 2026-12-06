@@ -590,7 +590,7 @@ fn snapshot(playback: &Entity<Playback>, lyrics: &Entity<Lyrics>, cx: &App) -> S
     let (position, duration) = playback.shown_time(cx);
     let state = match playback.steered(cx) {
         Some(remote) if remote.state.playing => "playing",
-        Some(_) if track.is_some() => "paused",
+        Some(remote) if remote.state.track.is_some() => "paused",
         Some(_) => "stopped",
         None => match playback.state() {
             PlaybackState::Playing => "playing",
