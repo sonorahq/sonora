@@ -1,7 +1,8 @@
 use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
 use async_trait::async_trait;
@@ -15,6 +16,7 @@ use music::{
     UserProfile, distinct_covers,
 };
 use storage::Database;
+use tokio::sync::watch;
 
 use super::index::Index;
 use super::scan::{self, Scanned};
@@ -28,6 +30,8 @@ const COVER_LIMITS: CoverLimits = CoverLimits {
     side: 1200,
     bytes: 2 * 1024 * 1024,
 };
+/// How long a single-item save/unsave waits for others to join its batch.
+const COALESCE: Duration = Duration::from_millis(10);
 
 /// Where a new cover for `playlist_id` goes, in Sonora's data folder rather than the cache,
 /// since the listener's picture cannot be fetched again.
@@ -60,6 +64,68 @@ fn discard(cover: Option<PathBuf>) {
     }
 }
 
+/// What one batch of favorite changes came to, shared by every call that joined it.
+type Outcome = watch::Sender<Option<Result<(), String>>>;
+
+/// Favorite changes of one kind waiting a moment for others to join them, so a burst of single
+/// saves reaches the database in one write. Every call that joined a batch answers with its
+/// result.
+#[derive(Default)]
+struct PendingSaves(Mutex<Batch>);
+
+/// The latest wanted saved state per id, and where the batch's result goes.
+#[derive(Default)]
+struct Batch {
+    wanted: HashMap<String, bool>,
+    outcome: Option<Outcome>,
+}
+
+impl PendingSaves {
+    /// Asks for `id` to end up saved or not, writing it with whatever else arrives within
+    /// `COALESCE` through `write`, which takes the ids and whether they are saved. A later call
+    /// for the same id within the window replaces this one.
+    async fn settle(
+        &self,
+        id: &str,
+        saved: bool,
+        write: impl Fn(&[String], bool) -> Result<()>,
+    ) -> Result<()> {
+        let mut done = {
+            let mut batch = self.0.lock().unwrap();
+            batch.wanted.insert(id.to_owned(), saved);
+            batch
+                .outcome
+                .get_or_insert_with(|| watch::channel(None).0)
+                .subscribe()
+        };
+        tokio::time::sleep(COALESCE).await;
+        let taken = {
+            let mut batch = self.0.lock().unwrap();
+            batch
+                .outcome
+                .take()
+                .map(|outcome| (outcome, std::mem::take(&mut batch.wanted)))
+        };
+        // the first call to wake writes the batch, the others wait for its result
+        if let Some((outcome, wanted)) = taken {
+            let (star, unstar): (Vec<_>, Vec<_>) =
+                wanted.into_iter().partition(|(_, saved)| *saved);
+            let ids = |part: Vec<(String, bool)>| -> Vec<String> {
+                part.into_iter().map(|(id, _)| id).collect()
+            };
+            let result = write(&ids(star), true).and_then(|()| write(&ids(unstar), false));
+            outcome.send_replace(Some(result.map_err(|error| format!("{error:#}"))));
+        }
+        let result = done
+            .wait_for(Option::is_some)
+            .await
+            .context("cannot update local favorites")?
+            .clone()
+            .context("cannot update local favorites")?;
+        result.map_err(|error| anyhow!(error))
+    }
+}
+
 /// The library a scan found, which never changes for the life of the client, with where each
 /// track, album and artist sits in it by id.
 pub struct LocalClient {
@@ -67,6 +133,9 @@ pub struct LocalClient {
     lookup: Lookup,
     store: Store,
     index: Index,
+    pending_tracks: PendingSaves,
+    pending_albums: PendingSaves,
+    pending_artists: PendingSaves,
 }
 
 /// Positions in a scan's lists by id, built once so a lookup by id costs a hash rather than a
@@ -124,6 +193,9 @@ impl LocalClient {
             scanned,
             store: Store::new(database),
             index,
+            pending_tracks: PendingSaves::default(),
+            pending_albums: PendingSaves::default(),
+            pending_artists: PendingSaves::default(),
         }
     }
 
@@ -178,6 +250,34 @@ impl LocalClient {
     fn current_album_id(&self, id: &str) -> String {
         self.local_album(id)
             .map_or_else(|| id.to_owned(), |album| album.id.to_string())
+    }
+
+    /// Saves or unsaves the tracks `track_ids` in one write. Unsaving also clears the old ids a
+    /// move left behind.
+    fn write_tracks_saved(&self, track_ids: &[String], saved: bool) -> Result<()> {
+        let ids: Vec<String> = track_ids
+            .iter()
+            .map(|id| self.current_id(id))
+            .flat_map(|id| match saved {
+                true => vec![id],
+                false => self.aliases(&id, false),
+            })
+            .collect();
+        self.store.set_starred(Starred::Tracks, &ids, saved)
+    }
+
+    /// Saves or unsaves the albums `album_ids` in one write. Unsaving also clears the old ids a
+    /// moved folder left behind.
+    fn write_albums_saved(&self, album_ids: &[String], saved: bool) -> Result<()> {
+        let ids: Vec<String> = album_ids
+            .iter()
+            .map(|id| self.current_album_id(id))
+            .flat_map(|id| match saved {
+                true => vec![id],
+                false => self.aliases(&id, true),
+            })
+            .collect();
+        self.store.set_starred(Starred::Albums, &ids, saved)
     }
 
     /// Old IDs written by a scan's previous client belong to the same removal, unless reused.
@@ -459,13 +559,11 @@ impl MusicApi for LocalClient {
     }
 
     async fn set_track_saved(&self, track_id: &str, saved: bool) -> Result<()> {
-        let id = self.current_id(track_id);
-        match saved {
-            true => self.store.set_starred(Starred::Tracks, &id, true),
-            false => self
-                .store
-                .unstar(Starred::Tracks, &self.aliases(&id, false)),
-        }
+        self.pending_tracks
+            .settle(&self.current_id(track_id), saved, |ids, saved| {
+                self.write_tracks_saved(ids, saved)
+            })
+            .await
     }
 
     async fn track(&self, track_id: &str) -> Result<Track> {
@@ -528,11 +626,28 @@ impl MusicApi for LocalClient {
         self.store.add(playlist_id, &self.current_id(track_id))
     }
 
+    async fn add_tracks_to_playlist(&self, playlist_id: &str, track_ids: &[String]) -> Result<()> {
+        let ids: Vec<String> = track_ids.iter().map(|id| self.current_id(id)).collect();
+        self.store.extend(playlist_id, &ids)
+    }
+
     async fn remove_track_from_playlist(&self, playlist_id: &str, track_id: &str) -> Result<()> {
         self.store.remove(
             playlist_id,
             &self.aliases(&self.current_id(track_id), false),
         )
+    }
+
+    async fn remove_tracks_from_playlist(
+        &self,
+        playlist_id: &str,
+        track_ids: &[String],
+    ) -> Result<()> {
+        let ids: Vec<String> = track_ids
+            .iter()
+            .flat_map(|id| self.aliases(&self.current_id(id), false))
+            .collect();
+        self.store.remove(playlist_id, &ids)
     }
 
     async fn saved_albums(&self) -> Result<Vec<Album>> {
@@ -556,11 +671,11 @@ impl MusicApi for LocalClient {
     }
 
     async fn set_album_saved(&self, album_id: &str, saved: bool) -> Result<()> {
-        let id = self.current_album_id(album_id);
-        match saved {
-            true => self.store.set_starred(Starred::Albums, &id, true),
-            false => self.store.unstar(Starred::Albums, &self.aliases(&id, true)),
-        }
+        self.pending_albums
+            .settle(&self.current_album_id(album_id), saved, |ids, saved| {
+                self.write_albums_saved(ids, saved)
+            })
+            .await
     }
 
     async fn saved_artists(&self) -> Result<Vec<SavedArtist>> {
@@ -580,7 +695,11 @@ impl MusicApi for LocalClient {
     }
 
     async fn set_artist_saved(&self, artist_id: &str, saved: bool) -> Result<()> {
-        self.store.set_starred(Starred::Artists, artist_id, saved)
+        self.pending_artists
+            .settle(artist_id, saved, |ids, saved| {
+                self.store.set_starred(Starred::Artists, ids, saved)
+            })
+            .await
     }
 
     async fn album(&self, album_id: &str) -> Result<AlbumDetail> {

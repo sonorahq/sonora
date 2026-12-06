@@ -310,7 +310,7 @@ impl Downloads {
         // A downloaded playlist changed in Sonora downloads what was added to it.
         cx.subscribe(library, |this, _, event, cx| match event {
             LibraryEvent::TrackAdded { playlist }
-            | LibraryEvent::TrackDropped { playlist, .. }
+            | LibraryEvent::TracksDropped { playlist, .. }
             | LibraryEvent::PlaylistChanged(playlist)
             | LibraryEvent::PlaylistChangedRemotely(playlist, _) => {
                 this.sync_soon([playlist.clone()], cx)

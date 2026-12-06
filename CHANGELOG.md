@@ -36,6 +36,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Local MP3 and WAV files whose year tag holds a full date, such as 2020-05-01, show their year again, and the tag editor shows and saves the whole date instead of only the year.
 - When a Soloist update cannot start a song, Sonora starts it another way and goes back to the Soloist build you had before.
 - In the fullscreen player, songs dragged within the queue and files dragged in from another app land where you drop them again, even after the cursor rests for a moment.
+- Adding or removing several thousand songs in a local playlist is now instant instead of taking half a minute.
+- Favoriting or un-favoriting thousands of songs at once no longer freezes Sonora for a few seconds.
 
 ## [0.52.0] - 2026-12-05
 

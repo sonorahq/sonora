@@ -221,10 +221,12 @@ impl Detail {
             LibraryEvent::ReorderFailed(playlist) if this.id.as_ref() == Some(playlist) => {
                 this.load(Collection::Playlist, playlist.clone(), false, cx);
             }
-            LibraryEvent::TrackDropped { playlist, track }
+            LibraryEvent::TracksDropped { playlist, tracks }
                 if this.id.as_ref() == Some(playlist) =>
             {
-                this.tracks.retain(|shown| shown.id.as_ref() != Some(track));
+                let dropped: HashSet<&TrackId> = tracks.iter().collect();
+                this.tracks
+                    .retain(|shown| !shown.id.as_ref().is_some_and(|id| dropped.contains(id)));
                 cx.notify();
             }
             LibraryEvent::TracksHidden(ids) => {

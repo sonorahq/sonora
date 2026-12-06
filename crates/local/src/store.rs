@@ -177,43 +177,39 @@ impl Store {
             .context("cannot read most played local tracks")
     }
 
-    pub fn set_starred(&self, kind: Starred, id: &str, saved: bool) -> Result<()> {
-        let connection = self.open()?;
-        match saved {
-            true => connection.execute(
-                &format!(
-                    "INSERT OR REPLACE INTO {} ({}, added_at) VALUES (?, ?)",
-                    kind.table(),
-                    kind.column()
-                ),
-                params![id, stamp()],
-            ),
-            false => connection.execute(
-                &format!("DELETE FROM {} WHERE {} = ?", kind.table(), kind.column()),
-                params![id],
-            ),
+    pub fn set_starred(&self, kind: Starred, ids: &[String], saved: bool) -> Result<()> {
+        if ids.is_empty() {
+            return Ok(());
         }
-        .context("cannot update a local favorite")?;
-        Ok(())
-    }
-
-    /// Removes a favorite and late writes through its old aliases in one transaction.
-    pub fn unstar(&self, kind: Starred, ids: &[String]) -> Result<()> {
         let mut connection = self.open()?;
         let transaction = connection.transaction()?;
-        {
-            let mut remove = transaction.prepare(&format!(
-                "DELETE FROM {} WHERE {} = ?",
-                kind.table(),
-                kind.column()
-            ))?;
-            for id in ids {
-                remove.execute([id])?;
+        match saved {
+            true => {
+                let mut add = transaction
+                    .prepare(&format!(
+                        "INSERT OR REPLACE INTO {} ({}, added_at) VALUES (?, ?)",
+                        kind.table(),
+                        kind.column()
+                    ))
+                    .context("cannot add a local favorite")?;
+                for id in ids {
+                    add.execute(params![id, stamp()])?;
+                }
+            }
+            false => {
+                let mut remove = transaction.prepare(&format!(
+                    "DELETE FROM {} WHERE {} = ?",
+                    kind.table(),
+                    kind.column()
+                ))?;
+                for id in ids {
+                    remove.execute(params![id])?;
+                }
             }
         }
         transaction
             .commit()
-            .context("cannot remove a local favorite")
+            .context("cannot update local favorites")
     }
 
     pub fn list(&self) -> Result<Vec<Stored>> {
