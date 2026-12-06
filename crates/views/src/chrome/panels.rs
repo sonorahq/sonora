@@ -115,6 +115,11 @@ pub(crate) struct Arranging {
     /// How strongly each slot's outline shows, by slot: fully while the slot can take the held
     /// item, and not at all while it cannot.
     outlines: RefCell<[Sprung; Slot::ALL.len()]>,
+    /// The order each slot drew its items and hole in last frame, a hole as `None`.
+    orders: RefCell<[Vec<Option<Item>>; Slot::ALL.len()]>,
+    /// Whether each slot's order changed this frame. Its items fly only then, since a hole
+    /// that opens or closes already moves them smoothly, and a flight would trail behind it.
+    reordered: Cell<[bool; Slot::ALL.len()]>,
 }
 
 /// An item flying from where it was let go to where it now stands, turning from the shape it
@@ -125,8 +130,9 @@ struct Landing {
     morph: Morph,
     /// Where it stands in the window.
     at: [Sprung; 2],
-    /// Where its tile stands in the window and as what, once the tile has drawn.
-    to: Option<(Bounds<Pixels>, Shape)>,
+    /// Where its tile stands in the window, as what and in what ink when its slot says, once the
+    /// tile has drawn.
+    to: Option<(Bounds<Pixels>, Shape, Option<f32>)>,
     /// How much of it still shows, for a separator, which fades into the rule it becomes
     /// rather than turning into it.
     fade: Option<Sprung>,
@@ -159,8 +165,8 @@ struct Gap {
     closing: bool,
     /// The shape the held item takes over the slot.
     shape: Shape,
-    /// Whether its slot stacks its items in a column.
-    stacks: bool,
+    /// The slot it opens in.
+    slot: Slot,
 }
 
 struct Installed(Entity<Arranging>);
@@ -206,11 +212,14 @@ pub(crate) struct Pose {
     /// How far its fill is a solid card with an edge rather than the hover tint of a row, from
     /// 0 to 1. A row stays a hovered row while it is held over its bars.
     solid: f32,
+    /// How far it is drawn in the full ink of a card or a bar's button rather than the muted ink
+    /// of a sidebar row.
+    bright: f32,
 }
 
 /// A pose that springs from one shape to the next.
 #[derive(Clone, Copy)]
-struct Morph([Sprung; 11]);
+struct Morph([Sprung; 12]);
 
 /// The view gpui draws at the pointer while an item is dragged. It draws nothing: the customize
 /// page draws the held item over the whole window instead, since gpui composites the bars'
@@ -266,6 +275,8 @@ impl Arranging {
                 landing: Rc::default(),
                 lift: RefCell::new(None),
                 outlines: RefCell::new([Sprung::at(1.); Slot::ALL.len()]),
+                orders: RefCell::default(),
+                reordered: Cell::new([true; Slot::ALL.len()]),
             });
             cx.set_global(Installed(arranging));
         }
@@ -327,7 +338,7 @@ impl Arranging {
                     at,
                     closing: false,
                     shape,
-                    stacks: slot.stacks(),
+                    slot,
                 });
             }
             cx.notify();
@@ -367,9 +378,9 @@ impl Arranging {
         };
         let (to, fade) = match (item.repeats(), rule) {
             (false, _) => (None, None),
-            (true, Some(rule)) => (Some(rule), None),
+            (true, Some((bounds, shape))) => (Some((bounds, shape, None)), None),
             (true, None) => (
-                Some((Bounds::new(origin, pose.size), Shape::Chip)),
+                Some((Bounds::new(origin, pose.size), Shape::Chip, None)),
                 Some(Sprung::at(1.)),
             ),
         };
@@ -416,7 +427,7 @@ impl Arranging {
             at,
             closing: true,
             shape: Shape::Icon,
-            stacks: slot.stacks(),
+            slot,
         });
     }
 
@@ -465,6 +476,7 @@ impl Shape {
                 fill: 0.,
                 lift: 0.,
                 solid: 0.,
+                bright: 0.,
             },
             Self::Row => Pose {
                 size,
@@ -476,6 +488,7 @@ impl Shape {
                 fill: 0.,
                 lift: 0.,
                 solid: 0.,
+                bright: 0.,
             },
             Self::Tile => Pose {
                 size,
@@ -487,6 +500,7 @@ impl Shape {
                 fill: 1.,
                 lift: 0.,
                 solid: 1.,
+                bright: 1.,
             },
             Self::Chip => Pose {
                 size,
@@ -498,13 +512,14 @@ impl Shape {
                 fill: 1.,
                 lift: 1.,
                 solid: 1.,
+                bright: 1.,
             },
         }
     }
 }
 
 impl Pose {
-    fn parts(self) -> [f32; 11] {
+    fn parts(self) -> [f32; 12] {
         [
             self.size.width.into(),
             self.size.height.into(),
@@ -517,6 +532,7 @@ impl Pose {
             self.fill,
             self.lift,
             self.solid,
+            self.bright,
         ]
     }
 
@@ -533,7 +549,8 @@ impl Pose {
             fill,
             lift,
             solid,
-        ]: [f32; 11],
+            bright,
+        ]: [f32; 12],
     ) -> Self {
         Self {
             size: size(px(width), px(height)),
@@ -545,7 +562,12 @@ impl Pose {
             fill,
             lift,
             solid,
+            bright,
         }
+    }
+
+    fn inked(self, bright: f32) -> Self {
+        Self { bright, ..self }
     }
 }
 
@@ -599,7 +621,10 @@ impl Lift {
                     Item::Separator => 0.,
                     _ => 1.,
                 },
-                ..shape.pose(grabbed, cx)
+                ..match dragged.from {
+                    Some((slot, _)) => shape.pose(grabbed, cx).inked(ink(dragged.item, slot, cx)),
+                    None => shape.pose(grabbed, cx),
+                }
             }),
             hold: [
                 Sprung::at(share(grab.x, grabbed.width)),
@@ -642,12 +667,13 @@ impl Lift {
                 // Over a slot a held item looks just as it did under the pointer when it was
                 // picked up: its row with the hover tint behind it. A separator is the bare rule
                 // it will be.
+                // Along a bar it sits in its own hole, so it shows as the bare button it will be.
                 let pose = Pose {
-                    fill: match self.item {
-                        Item::Separator => 0.,
+                    fill: match (self.item, gap.slot.stacks()) {
+                        (Item::Separator, _) | (_, false) => 0.,
                         _ => 1.,
                     },
-                    ..gap.shape.pose(room, cx)
+                    ..gap.shape.pose(room, cx).inked(ink(self.item, gap.slot, cx))
                 };
                 (pose, self.grabbed)
             }
@@ -676,7 +702,7 @@ impl Lift {
             self.lined = Some(gap);
         }
         if let Some(gap) = self.lined {
-            match gap.stacks {
+            match gap.slot.stacks() {
                 // It lines up with the pixel its hole draws at, so it lands without moving
                 // across the slot's run at all.
                 true => {
@@ -700,9 +726,6 @@ impl Lift {
                     top = top + (hole.y - origin.y - top) * lined;
                 }
             }
-        }
-        if gap.is_none() {
-            self.slide = None;
         }
         // It never leaves the top of the window, where a card held above the pointer would.
         top = top.max(-origin.y);
@@ -987,11 +1010,8 @@ pub(crate) fn control(
     Some(button.into_any_element())
 }
 
-/// Lights `button`, the face of `item` in `slot`, when its page or panel is on show: a row down
-/// the sidebar takes the accent and a button along a bar the selected look. Its tiles light the
-/// same, so the bars do not change as they ease out of arranging.
-fn lit(item: Item, slot: Slot, button: Button, cx: &App) -> Button {
-    let theme = *cx.theme();
+/// Whether the page or panel `item` opens is on show, or `None` for an item that opens neither.
+fn on(item: Item, cx: &App) -> Option<bool> {
     let settings = Sonora::global(cx).settings.read(cx);
     let side = match item {
         Item::Lyrics => Some(SideTab::Lyrics),
@@ -999,12 +1019,33 @@ fn lit(item: Item, slot: Slot, button: Button, cx: &App) -> Button {
         Item::Members => Some(SideTab::Members),
         _ => None,
     };
-    let on = match (side, route(item)) {
-        (Some(side), _) => settings.sidebar_right_open() && settings.sidebar_right_tab() == side,
-        (None, Some(destination)) => {
-            destination.same_section(&router::trail(cx).read(cx).current())
+    match (side, route(item)) {
+        (Some(side), _) => {
+            Some(settings.sidebar_right_open() && settings.sidebar_right_tab() == side)
         }
-        (None, None) => return button,
+        (None, Some(destination)) => {
+            Some(destination.same_section(&router::trail(cx).read(cx).current()))
+        }
+        (None, None) => None,
+    }
+}
+
+/// How far `item` draws in full ink in `slot` rather than muted, just as its button there does:
+/// in full when it is on show or along a bar with nothing to show, and muted otherwise.
+fn ink(item: Item, slot: Slot, cx: &App) -> f32 {
+    match (on(item, cx), slot.stacks()) {
+        (Some(true), _) | (None, false) => 1.,
+        _ => 0.,
+    }
+}
+
+/// Lights `button`, the face of `item` in `slot`, when its page or panel is on show: a row down
+/// the sidebar takes the accent and a button along a bar the selected look. Its tiles light the
+/// same, so the bars do not change as they ease out of arranging.
+fn lit(item: Item, slot: Slot, button: Button, cx: &App) -> Button {
+    let theme = *cx.theme();
+    let Some(on) = on(item, cx) else {
+        return button;
     };
     let button = match slot.stacks() {
         true => button.lit(on, theme.sidebar_accent),
@@ -1113,20 +1154,21 @@ pub(crate) fn frame(slot: Slot, base: Stateful<Div>, window: &Window, cx: &App) 
     // An empty slot is already as large as one item, so the first one dropped in fills it
     // without the slot growing.
     let one = |side: Pixels| snap(side * shown) + room * 2.;
+    let item = item_size(slot, window, cx);
 
     base.role(Role::List)
         .aria_label(i18n::lookup(slot.key(), None))
         .relative()
         .flex()
         .map(|this| match slot.stacks() {
-            true => this.flex_col().min_h(one(theme.metrics.control)),
+            true => this.flex_col().min_h(one(item.height)),
             // A bar's slot can be wider than what it holds, so its items sit in its middle
             // rather than against one end.
             false => this
                 .items_center()
                 .justify_center()
-                .min_w(one(theme.metrics.control))
-                .min_h(one(theme.metrics.control_small)),
+                .min_w(one(item.width))
+                .min_h(one(item.height)),
         })
         .gap_0()
         .p(room)
@@ -1134,10 +1176,20 @@ pub(crate) fn frame(slot: Slot, base: Stateful<Div>, window: &Window, cx: &App) 
         .child(outline)
         .on_drag_move(move |event: &DragMoveEvent<DraggedItem>, _, cx| {
             let position = event.event.position;
-            let inside = event.bounds.contains(&position);
-            // A slot keeps the item a little past its edge, so a pointer on the edge does not
-            // flip it in and out.
-            let near = event.bounds.dilate(safe).contains(&position);
+            // A bar's slot is barely taller than its buttons, so it takes the item a little
+            // before the pointer reaches it, as soon as the held card is over it.
+            let stacks = slot.stacks();
+            let inside = match stacks {
+                true => event.bounds.contains(&position),
+                false => event.bounds.dilate(safe).contains(&position),
+            };
+            // A slot keeps the item a little past where it takes it, so a pointer on the edge
+            // does not flip it in and out.
+            let near = match stacks {
+                true => event.bounds.dilate(safe),
+                false => event.bounds.dilate(safe * 2.),
+            }
+            .contains(&position);
             let item = event.drag(cx).item;
             let toward = Arranging::read(cx)
                 .and_then(|this| this.aim)
@@ -1243,6 +1295,20 @@ pub(crate) fn tiles(slot: Slot, variant: Variant, window: &Window, cx: &App) -> 
         false => spots,
     };
     let count = spots.len();
+    if let Some(this) = Arranging::read(cx) {
+        let order: Vec<Option<Item>> = spots
+            .iter()
+            .map(|spot| match spot {
+                Spot::Item { item, .. } => Some(*item),
+                Spot::Gap(_) => None,
+            })
+            .collect();
+        let mut reordered = this.reordered.get();
+        let mut orders = this.orders.borrow_mut();
+        reordered[slot as usize] = orders[slot as usize] != order;
+        orders[slot as usize] = order;
+        this.reordered.set(reordered);
+    }
     let room = spacing(window);
     // The slot spaces its items with margins rather than a gap, so a gap closing to nothing
     // takes the room beside it along: before it, or after it when it comes first.
@@ -1409,7 +1475,7 @@ fn tile(
             let bounds = measured.get();
             Arranging::vacate(slot, rest, bounds, cx);
             if !item.repeats() {
-                let pose = shape.pose(bounds.size, cx);
+                let pose = shape.pose(bounds.size, cx).inked(ink(item, slot, cx));
                 let from = point(
                     window.pixel_snap(bounds.origin.x),
                     window.pixel_snap(bounds.origin.y),
@@ -1457,10 +1523,12 @@ fn tile(
         true => key,
         false => item.id().to_owned(),
     };
-    // While it lands its flight holds still, so it shows exactly where the item lands.
+    // While it lands its flight holds still, so it shows exactly where the item lands. It flies
+    // only when the slot's order changes, and rides a hole opening or closing beside it as is.
+    let reordered = Arranging::read(cx).is_none_or(|this| this.reordered.get()[slot as usize]);
     Flight::new(ElementId::Name(format!("panel-flight-{id}").into()), tile)
         .unscaled()
-        .follows(lands.is_none())
+        .follows(lands.is_none() && reordered)
         .spring(Springs::REORDER)
         .reach(BADGE)
         .into_any_element()
@@ -1490,7 +1558,7 @@ fn gap(
             at,
             closing: false,
             shape: Shape::of(variant),
-            stacks: slot.stacks(),
+            slot,
         });
         kept.at = at;
         kept.shape = Shape::of(variant);
@@ -1590,11 +1658,12 @@ pub(crate) fn figure(item: Item, pose: Pose, content: f32, cx: &App) -> Div {
         below,
         fill,
         solid,
+        bright,
         ..
     } = pose;
     // On its card it reads in full, and as a row in the muted ink of a resting row, so it
     // settles into its slot without changing colour at once.
-    let ink = ui::mix(theme.muted_foreground, theme.foreground, fill * solid);
+    let ink = ui::mix(theme.muted_foreground, theme.foreground, bright);
     let tint = ui::mix(hover(cx), card(cx), solid);
     // A name beside the icon and one below it take turns rather than show at once: each shows
     // only once the other has half gone.
@@ -1671,14 +1740,20 @@ pub(crate) fn figure(item: Item, pose: Pose, content: f32, cx: &App) -> Div {
             )
         })
         // A separator is never named beside its icon, since off its card it is a bare rule.
+        // A name sits in a box of a fixed size that only moves as the card changes, on a whole
+        // pixel with the rest of the way made up by its layer, so its text never re-centres
+        // itself a pixel at a time as the card grows or shrinks.
         .when(beside > 0. && item != Item::Separator, |this| {
+            let line = theme.metrics.control;
+            let (whole, part) = glide(point(after, centre.y - line / 2.));
             this.child(
                 div()
                     .absolute()
-                    .left(after)
-                    .top_0()
+                    .left(whole.x)
+                    .top(whole.y)
                     .w(room)
-                    .h(size.height)
+                    .h(line)
+                    .layer_translate(part)
                     .pl(gpui::rems(ROW_GAP))
                     .flex()
                     .items_center()
@@ -1688,12 +1763,15 @@ pub(crate) fn figure(item: Item, pose: Pose, content: f32, cx: &App) -> Div {
             )
         })
         .when(below > 0., |this| {
+            let width = tile_size(cx).width;
+            let (whole, part) = glide(point((size.width - width) / 2., size.height * TILE_CAPTION));
             this.child(
                 div()
                     .absolute()
-                    .left_0()
-                    .top(size.height * TILE_CAPTION)
-                    .w(size.width)
+                    .left(whole.x)
+                    .top(whole.y)
+                    .w(width)
+                    .layer_translate(part)
                     .px(theme.metrics.pad)
                     .text_center()
                     .text_size(theme.text(Text::Label))
@@ -1703,6 +1781,25 @@ pub(crate) fn figure(item: Item, pose: Pose, content: f32, cx: &App) -> Div {
                     .child(name),
             )
         })
+}
+
+/// The size of the icon button `slot` draws, which an empty slot keeps so that the first item
+/// dropped in fills it without the slot changing size.
+fn item_size(slot: Slot, window: &Window, cx: &App) -> Size<Pixels> {
+    let theme = cx.theme();
+    let side = match slot {
+        Slot::Player => theme.metrics.control_small,
+        _ if slot.stacks() => theme.metrics.control,
+        _ => window.rem_size() * 2.,
+    };
+    size(side, side)
+}
+
+/// `at` split into the whole pixel below it and the fraction past it, for an element laid out
+/// on the pixel and slid the rest of the way by its layer.
+fn glide(at: Point<Pixels>) -> (Point<Pixels>, Point<Pixels>) {
+    let whole = point(at.x.floor(), at.y.floor());
+    (whole, at - whole)
 }
 
 /// The colour of an item's card: the theme's secondary fill laid over its background, so a
@@ -1770,10 +1867,11 @@ pub(crate) fn landing_spot(
 ) -> Option<AnyElement> {
     let landing = Arranging::read(cx)?.landing.clone();
     self::landing(item, cx)?;
+    let bright = face.map(|(slot, _)| ink(item, slot, cx));
     let spot = canvas(
         move |bounds, _, _| {
             if let Some(landing) = landing.borrow_mut().as_mut() {
-                landing.to = Some((bounds, shape));
+                landing.to = Some((bounds, shape, bright));
                 if face.is_some() {
                     landing.face = face;
                 }
@@ -1793,10 +1891,16 @@ pub(crate) fn flying(window: &Window, cx: &App) -> Option<AnyElement> {
     let mut slot = this.landing.borrow_mut();
     let landing = slot.as_mut()?;
     let (pose, at) = match landing.to {
-        Some((bounds, shape)) => {
-            let pose = landing
-                .morph
-                .follow(shape.pose(bounds.size, cx), LAND, window, cx);
+        Some((bounds, shape, bright)) => {
+            let pose = landing.morph.follow(
+                {
+                    let pose = shape.pose(bounds.size, cx);
+                    bright.map_or(pose, |bright| pose.inked(bright))
+                },
+                LAND,
+                window,
+                cx,
+            );
             // A tile draws on whole device pixels, so the item lands on the pixel the tile draws
             // at rather than where layout puts it, and hands over without a step.
             let to = point(
@@ -1862,8 +1966,10 @@ pub(crate) fn flying(window: &Window, cx: &App) -> Option<AnyElement> {
     let pose = crisp(pose, window);
     // Off its card it is its tile's own button, so it lands exactly as its tile draws. A button
     // paints its name past any fade it sits in, so the two take turns rather than cross over,
-    // at a moment the card is all but gone and they look alike.
-    let bare = pose.fill <= BARE;
+    // at a moment the card is all but gone and its icon has reached the button's size and place,
+    // when they look alike.
+    let settled = landing.morph.0[..CARD_PARTS].iter().all(Sprung::resting);
+    let bare = pose.fill <= BARE && settled;
     let button = face.filter(|_| bare).map(|(slot, variant)| {
         let button = lit(
             item,
@@ -1932,19 +2038,24 @@ fn crisp(pose: Pose, window: &Window) -> Pose {
 }
 
 /// `item` drawn at `pose` the way it shows while it is held or flying, lifted off what is under
-/// it by a shadow as strong as the pose asks.
+/// it by a shadow as strong as the pose asks. It draws on a layer of its own, since gpui
+/// composites layers over everything drawn without one, and the items it passes over slide
+/// aside on layers.
 fn lifted_figure(item: Item, pose: Pose, content: f32, cx: &App) -> Div {
-    let mut figure = figure(item, pose, content, cx);
+    let mut lifted = div()
+        .flex_none()
+        .rounded(pose.radius)
+        .child(figure(item, pose, content, cx).clip_corners());
     if pose.lift <= 0. {
-        return figure;
+        return lifted;
     }
-    figure = figure.shadow_lg();
-    if let Some(shadows) = figure.style().box_shadow.as_mut() {
+    lifted = lifted.shadow_lg();
+    if let Some(shadows) = lifted.style().box_shadow.as_mut() {
         for shadow in shadows.iter_mut() {
             shadow.color = shadow.color.opacity(pose.lift);
         }
     }
-    figure
+    lifted
 }
 
 /// An empty element over its parent that notes the parent's bounds every frame it draws.
