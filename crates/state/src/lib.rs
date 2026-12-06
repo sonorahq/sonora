@@ -399,6 +399,7 @@ pub fn init(
             queue.clone(),
             session.clone(),
             settings.clone(),
+            &network,
             cx,
         )
     });

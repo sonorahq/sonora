@@ -31,9 +31,11 @@ impl AiFilter {
         queue: Entity<Queue>,
         session: Entity<Session>,
         settings: Entity<AppSettings>,
+        network: &Entity<Network>,
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&queue, |this, _, cx| this.follow(cx)).detach();
+        cx.observe(network, |this, _, cx| this.follow(cx)).detach();
         cx.observe(&settings, |this, _, cx| this.follow(cx))
             .detach();
         cx.observe(&session, |this, _, cx| this.follow(cx)).detach();
@@ -84,7 +86,8 @@ impl AiFilter {
             let Some(id) = track.id.as_ref() else {
                 continue;
             };
-            if Shelf::of_track(id) != Shelf::Streaming {
+            // a file or an internet radio station is no song of the provider's
+            if id.provider().is_none() {
                 continue;
             }
             match self.verdicts.get(id) {

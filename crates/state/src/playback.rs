@@ -530,14 +530,16 @@ impl Origin {
         if !skip_ai {
             return Ok((tracks, next));
         }
-        let marks = features.get::<dyn AiMarks>();
-        crate::ai_filter::drop_marked(marks.clone(), &mut tracks).await;
+        let Some(marks) = features.get::<dyn AiMarks>() else {
+            return Ok((tracks, next));
+        };
+        crate::ai_filter::drop_marked(Some(marks.clone()), &mut tracks).await;
         for _ in 0..MARKED_STRETCHES {
             let Some(from) = next.clone().filter(|_| tracks.is_empty()) else {
                 break;
             };
             (tracks, next) = self.stretch(client, features, Some(&from)).await?;
-            crate::ai_filter::drop_marked(marks.clone(), &mut tracks).await;
+            crate::ai_filter::drop_marked(Some(marks.clone()), &mut tracks).await;
         }
         Ok((tracks, next))
     }
@@ -2305,12 +2307,20 @@ impl Playback {
     /// Leaves `ids` out of what is still to come, keeping the current track and what already
     /// played. A track the engine lined up to join gaplessly is taken back, so it never starts.
     pub(crate) fn leave_out(&mut self, ids: &[TrackId], cx: &mut Context<Self>) {
+        let next_left = self
+            .queue
+            .read(cx)
+            .upcoming()
+            .next()
+            .and_then(|track| track.id.as_ref())
+            .is_some_and(|id| ids.contains(id));
         self.queue
             .update(cx, |queue, cx| queue.remove_upcoming(ids, cx));
-        if self
-            .preloaded
-            .as_ref()
-            .is_some_and(|held| ids.contains(&held.id))
+        if next_left
+            || self
+                .preloaded
+                .as_ref()
+                .is_some_and(|held| ids.contains(&held.id))
         {
             self.unline();
         }
@@ -2319,6 +2329,14 @@ impl Playback {
     /// Whether songs marked as made by AI are to be left out of what plays.
     fn skips_ai(&self, cx: &App) -> bool {
         self.settings.read(cx).skip_ai_music()
+    }
+
+    /// The marks of the provider holding `shelf` while songs made by AI are to be left out, for
+    /// a batch that may start playing before the queue is looked at.
+    fn ai_marks(&self, shelf: Shelf, cx: &Context<Self>) -> Option<Arc<dyn AiMarks>> {
+        self.skips_ai(cx)
+            .then(|| self.features(shelf, cx).get::<dyn AiMarks>())
+            .flatten()
     }
 
     /// Removing tracks from queue
@@ -2534,6 +2552,7 @@ impl Playback {
         };
 
         let queued = self.queue.read(cx).ids();
+        let marks = self.ai_marks(Shelf::of_track(&id), cx);
         self.seeded = Some(id.clone());
         let title = seed.name.clone();
         let origin = Origin::radio(&id).named(seed.name);
@@ -2541,6 +2560,7 @@ impl Playback {
             async move {
                 let (mut tracks, _) = radio.track_radio(&id.to_string(), None).await?;
                 unheard(&mut tracks, &queued);
+                crate::ai_filter::drop_marked(marks, &mut tracks).await;
                 tracks.truncate(SIMILAR_LIMIT);
                 anyhow::Ok(tracks)
             },
@@ -2721,10 +2741,7 @@ impl Playback {
 
         let origin = Origin::radio(&id).named(seed.name.clone());
         let heard = self.queue.read(cx).ids();
-        let marks = self
-            .skips_ai(cx)
-            .then(|| self.features(Shelf::of_track(&id), cx).get::<dyn AiMarks>())
-            .flatten();
+        let marks = self.ai_marks(Shelf::of_track(&id), cx);
         self.sought = None;
         self.fetch = Some(Io::global(cx).load(
             async move {
