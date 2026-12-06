@@ -57,6 +57,9 @@ const ENHANCEMENT: &str = "context_enhancement";
 const RECOMMENDATION: &str = "RECOMMENDATION";
 /// Smart shuffle is offered on playlists alone.
 const PLAYLIST_PREFIX: &str = "spotify:playlist:";
+/// The context a list of songs plays under on Soloist. Soloist 2.0 stops at once on a list with
+/// an empty context uri, which older builds and the official apps take.
+const SOLOIST_LIST: &str = "spotify:internal:queue";
 const DERIVED_UID: usize = 20;
 const CARRIED: usize = 80;
 const PREVIOUS: usize = 10;
@@ -1375,7 +1378,6 @@ async fn move_playback(session: &Session, from: &str, to: &str) -> anyhow::Resul
         .map_err(sign_in_error)
 }
 
-/// Sends a control to the remote device without changing the local queue.
 /// Starts `start` on `device` through Spotify Connect and says whether Spotify took it, as Soloist
 /// is started inside an album or playlist.
 pub(crate) async fn start_on(session: &Session, device: &str, start: &Start) -> anyhow::Result<()> {
@@ -1383,7 +1385,7 @@ pub(crate) async fn start_on(session: &Session, device: &str, start: &Start) -> 
     let remote = session
         .api()
         .connect_device(session.device_id(), device, &connection);
-    play_from(&remote, start, session.username())
+    play_from(&remote, start, session.username(), SOLOIST_LIST)
         .await
         .map_err(sign_in_error)
 }
@@ -1406,6 +1408,7 @@ pub(crate) async fn requeue_on(
         .map_err(sign_in_error)
 }
 
+/// Sends a control to the remote device without changing the local queue.
 async fn control(session: &Session, device: &str, command: Command) {
     let connection = session.connection_id();
     let remote = session
@@ -1424,7 +1427,7 @@ async fn control(session: &Session, device: &str, command: Command) {
                 .await
         }
         Command::Enqueue { id, .. } => remote.enqueue(&track_uri(&id)).await,
-        Command::Start(start) => play_from(&remote, &start, session.username()).await,
+        Command::Start(start) => play_from(&remote, &start, session.username(), "").await,
         Command::Volume(level) => remote.volume(volume_word(level)).await,
         _ => return,
     };
@@ -1514,11 +1517,13 @@ fn device_info(session: &Session, name: &str, observer: bool) -> DeviceInfo {
     info
 }
 
-/// Starts playback on another device from Sonora’s selected context.
+/// Starts playback on another device from Sonora’s selected context. A queue in Sonora's own
+/// order goes as a list of songs under the context uri `list`.
 async fn play_from(
     device: &ConnectDevice<'_>,
     start: &Start,
     username: &str,
+    list: &str,
 ) -> anyhow::Result<()> {
     let preserve = start.preserve_queue;
     let start = &start.state;
@@ -1545,7 +1550,7 @@ async fn play_from(
     // a named collection is read by Spotify in its own order, so a list of songs goes alone
     let (context, url) = match tracks.is_empty() {
         true => (context.clone(), format!("context://{context}")),
-        false => (String::new(), String::new()),
+        false => (list.to_owned(), String::new()),
     };
     device
         .play(Play {
