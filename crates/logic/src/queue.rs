@@ -848,16 +848,13 @@ impl<O: Clone + PartialEq> Order<O> {
             .chain(self.current.as_ref())
             .map(|entry| entry.uid.clone())
             .collect();
-        let keep = |entry: &Entry<O>| {
-            heard.contains(&entry.uid) || !entry.id().is_some_and(|id| ids.contains(id))
-        };
-        if sift(
-            &mut self.past,
-            &mut self.current,
-            &mut self.upcoming,
-            &mut self.source,
-            keep,
-        ) {
+        let marked = |entry: &Entry<O>| entry.id().is_some_and(|id| ids.contains(id));
+        let before = self.upcoming.len() + self.source.len();
+        // shuffle lines up played songs again under their own uid, so upcoming is sifted alone
+        self.upcoming.retain(|entry| !marked(entry));
+        self.source
+            .retain(|entry| heard.contains(&entry.uid) || !marked(entry));
+        if before != self.upcoming.len() + self.source.len() {
             self.changed();
         }
     }

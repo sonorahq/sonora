@@ -579,6 +579,7 @@ impl DeezerClient {
             return Ok(marks);
         }
         let jwt = self.jwt().await?;
+        let mut failed = None;
         for batch in ids.chunks(AI_MARK_BATCH) {
             let fields: String = batch
                 .iter()
@@ -602,10 +603,13 @@ impl DeezerClient {
             // album answered at all mean the query itself failed
             if marks.len() == answered && answer["errors"].as_array().is_some_and(|e| !e.is_empty())
             {
-                bail!("deezer's pipe answered no album: {}", answer["errors"]);
+                failed = Some(answer["errors"].clone());
             }
         }
-        Ok(marks)
+        match failed {
+            Some(errors) if marks.is_empty() => bail!("deezer's pipe answered no album: {errors}"),
+            _ => Ok(marks),
+        }
     }
 
     /// A gateway call with the current api token. One retry with a refreshed token when the
