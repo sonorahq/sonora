@@ -220,7 +220,10 @@ impl Lyrics {
     ) -> Task<Result<music::Lyrics, LyricsState>> {
         let query = self.query(track, id, cx);
         if self.following.as_ref() == Some(id)
-            && self.following_query.as_ref() == Some(&query)
+            && self
+                .following_query
+                .as_ref()
+                .is_some_and(|following| following.asks_same(&query))
             && self.state == LyricsState::Ready
             && let Some(hit) = self.current()
         {
@@ -315,7 +318,11 @@ impl Lyrics {
         };
         let query = self.query(track, id, cx);
         if self.following.as_ref() == Some(id) {
-            if self.following_query.as_ref() == Some(&query) {
+            if self
+                .following_query
+                .as_ref()
+                .is_some_and(|following| following.asks_same(&query))
+            {
                 return;
             }
             self.task = None;
@@ -1188,13 +1195,14 @@ fn scripts_of(settings: &AppSettings) -> Scripts {
     }
 }
 
-/// Whether `query` is what [`query_for`] makes of `track` with the key of `provider` and `id`,
-/// compared field by field instead of built.
+/// Whether `query` asks what [`query_for`] makes of `track` with the key of `provider` and `id`,
+/// compared field by field instead of built and with the length's slack of
+/// [`LyricsQuery::fits_length`].
 fn asks(query: &LyricsQuery, track: &Track, provider: Option<&'static str>, id: &TrackId) -> bool {
     query.title == track.name
         && *query.artist == *track.artists
         && query.album.as_deref() == (!track.album.is_empty()).then_some(&*track.album)
-        && query.duration == track.duration
+        && query.fits_length(track.duration)
         && match (&query.track, provider) {
             (Some(key), Some(provider)) => key.provider == provider && *id == *key.id,
             (None, None) => true,
