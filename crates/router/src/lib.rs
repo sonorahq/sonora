@@ -396,6 +396,9 @@ pub enum Destination {
     /// The equalizer's own settings page, opened from Sound.
     Equalizer,
     Fullscreen,
+    /// The page that arranges the title bar, the sidebar and the player bar. The bars stand
+    /// ready to take and give up items for as long as it shows.
+    Customize,
 }
 
 impl From<&ui::Pin> for Destination {
@@ -451,6 +454,7 @@ impl Destination {
                 | Destination::Settings(_)
                 | Destination::Equalizer
                 | Destination::Fullscreen
+                | Destination::Customize
         )
     }
 }

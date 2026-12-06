@@ -4,8 +4,8 @@ use gpui::{
     AnyElement, App, Context, Div, Hsla, Pixels, SharedString, Window, div, px, relative, svg,
 };
 use i18n::t;
-use router::NavEntry;
-use state::SYSTEM_FONT;
+use router::{Destination, NavEntry, navigate};
+use state::{Item, SYSTEM_FONT};
 use ui::{
     ActiveTheme as _, Button, Look, MAX_FONT, MAX_TRANSPARENCY, MIN_FONT, MenuItem, OptionCard,
     Pace, Picker, Rounding, RowSize, Scrubber, Stillness, Switch, Theme, ThemeKind,
@@ -13,7 +13,8 @@ use ui::{
 
 use super::rows::{Announced as _, chip, chips, grid, outward, segmented};
 use super::{Group, SettingsView, Slot, TYPEFACES};
-use crate::shared::nav::{entry_offered, entry_shown, set_entry_shown};
+use crate::chrome::panels;
+use crate::shared::nav::entry_offered;
 use crate::shared::popups::matches_query;
 
 /// The website's gallery of themes people made, whose install buttons hand a theme to Sonora.
@@ -545,27 +546,54 @@ impl SettingsView {
         )
     }
 
+    /// The sidebar entries picker: every page an item opens, shown wherever the bars hold it,
+    /// the pinned section, and the way into arranging the bars.
     pub(super) fn entries_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let held = self.settings.read(cx).panels();
+        let pages = Item::ALL.into_iter().filter_map(|item| {
+            panels::route(item)?;
+            if item == Item::Releases && !entry_offered(NavEntry::Releases, cx) {
+                return None;
+            }
+            let shown = held.holds(item);
+            Some(
+                MenuItem::new(item.id(), i18n::lookup(panels::label(item), None))
+                    .selected(shown)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.settings.update(cx, |settings, cx| {
+                            let mut panels = settings.panels();
+                            match shown {
+                                true => panels.hide(item),
+                                false => _ = panels.show(item),
+                            }
+                            settings.set_panels(panels, cx);
+                        });
+                        cx.notify();
+                    })),
+            )
+        });
+        let pins = NavEntry::Pins;
+        let pinned = self.settings.read(cx).nav_shown(pins.id());
         let picker = Picker::new(ENTRIES, &self.popovers, t!("settings-entries-pick"))
             .width(Picker::REGULAR)
             .sticky()
-            .items(NavEntry::ALL.into_iter().filter_map(|entry| {
-                if !entry_offered(entry, cx) {
-                    return None;
-                }
-                let shown = entry_shown(entry, self.settings.read(cx));
-
-                Some(
-                    MenuItem::new(entry.id(), i18n::lookup(entry.key(), None))
-                        .selected(shown)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.settings.update(cx, |settings, cx| {
-                                set_entry_shown(entry, !shown, settings, cx)
-                            });
-                            cx.notify();
-                        })),
-                )
-            }));
+            .items(pages)
+            .item(
+                MenuItem::new(pins.id(), i18n::lookup(pins.key(), None))
+                    .selected(pinned)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.settings.update(cx, |settings, cx| {
+                            settings.set_nav_shown(pins.id(), !pinned, cx)
+                        });
+                        cx.notify();
+                    })),
+            )
+            .item(MenuItem::separator("entries-customize-rule"))
+            .item(
+                MenuItem::new("entries-customize", t!("panels-customize"))
+                    .icon("icons/pencil.svg")
+                    .on_click(|_, _, cx| navigate(Destination::Customize, cx)),
+            );
 
         self.row(
             t!("settings-entries"),

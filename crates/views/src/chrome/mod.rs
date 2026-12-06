@@ -4,6 +4,7 @@ pub(crate) mod jam;
 pub(crate) mod members;
 mod notice;
 mod output_picker;
+pub(crate) mod panels;
 mod player_bar;
 mod session;
 mod sessions_button;

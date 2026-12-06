@@ -23,6 +23,7 @@ mod network;
 mod on_air;
 mod outputs;
 mod overload;
+mod panels;
 mod pins;
 mod playback;
 mod portraits;
@@ -80,6 +81,7 @@ pub use music::connect::{Elsewhere, Repeat};
 pub use network::{Network, Reconnected};
 pub use outputs::Outputs;
 pub use overload::OutputLevel;
+pub use panels::{Item, Panels, Slot, Variant};
 pub use pins::{PinSort, Pins, pinned_item, pinned_track, station_pin};
 pub use playback::{
     Origin, Playback, PlaybackState, PositionTick, Sleep, Unreachable, VOLUME_STEP, Whence,

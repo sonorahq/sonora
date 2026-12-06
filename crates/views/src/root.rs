@@ -25,6 +25,7 @@ use crate::chrome::{
     Busy, JamCode, JamInvite, JamJoin, PlayerBar, SessionCode, SessionJoin, ThemeInvite, TitleBar,
     TitleBarEvent, TitleBarOptions, ToastStack, Toolbar, Tooled,
 };
+use crate::screens::customize::{self, CustomizeView};
 use crate::screens::radio::RadioView;
 use crate::screens::search::SearchView;
 use crate::screens::settings::SettingsHeader;
@@ -61,6 +62,7 @@ struct Screens {
     home: Entity<HomeView>,
     history: Entity<HistoryView>,
     releases: Entity<ReleasesView>,
+    customize: Entity<CustomizeView>,
     library: Entity<LibraryView>,
     radio: Entity<RadioView>,
     artist: Option<Entity<ArtistView>>,
@@ -290,6 +292,7 @@ impl Root {
         let releases = Sonora::global(cx).releases.clone();
         let releases = cx.new(|cx| ReleasesView::new(releases, playback.clone(), cx));
         let radio = cx.new(|cx| RadioView::new(playback.clone(), window, cx));
+        let customize = cx.new(CustomizeView::new);
 
         let stations = Sonora::global(cx).radio_stations.clone();
         let searcher = |cx: &mut Context<Search>| {
@@ -450,6 +453,7 @@ impl Root {
                 home,
                 history,
                 releases,
+                customize,
                 library: library_view,
                 radio,
                 artist: None,
@@ -725,6 +729,7 @@ impl Root {
             Destination::Song(_) => {
                 self.screens.song.update(cx, |view, cx| view.escape(cx));
             }
+            Destination::Customize => customize::done(cx),
             _ => {}
         }
     }
@@ -819,7 +824,8 @@ impl Root {
             Destination::Search
             | Destination::Settings(_)
             | Destination::Equalizer
-            | Destination::Fullscreen => return None,
+            | Destination::Fullscreen
+            | Destination::Customize => return None,
         })
     }
 
@@ -883,7 +889,8 @@ impl Root {
             Destination::Search
             | Destination::Settings(_)
             | Destination::Equalizer
-            | Destination::Fullscreen => {}
+            | Destination::Fullscreen
+            | Destination::Customize => {}
         }
     }
 
@@ -1186,6 +1193,7 @@ impl Root {
                 header = Some(self.screens.settings_header.clone().into());
                 self.screens.settings.clone().into()
             }
+            Destination::Customize => self.screens.customize.clone().into(),
         };
 
         if let Some(toolbar) = toolbar
