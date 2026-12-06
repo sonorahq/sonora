@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use anyhow::{Context as _, Result, anyhow, bail};
+use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use music::features::PlaylistOrder;
 use music::{MusicApi, MusicProvider};
 use youtube::YouTubeProvider;
@@ -37,6 +37,11 @@ async fn youtube_reorders_a_playlist_move_after_move() -> Result<()> {
         .filter_map(|track| track.id.as_ref().map(ToString::to_string))
         .take(TRACKS)
         .collect();
+    ensure!(
+        picks.len() == TRACKS,
+        "the search found only {} tracks",
+        picks.len()
+    );
     let playlist_id = api.create_playlist(NAME).await?;
 
     let exercise = async {
