@@ -83,9 +83,9 @@ const CHIP_HOLD: (f32, f32) = (0.5, 1.1);
 /// The room every bar sets between its items, in rems.
 const SPACING: f32 = 0.25;
 /// How long a held item keeps the shape of a slot the pointer has just left.
-const LINGER: Duration = Duration::from_millis(180);
+const LINGER: Duration = Duration::from_millis(120);
 /// How far past its edge a slot keeps the held item, as a share of the pad metric.
-const SAFE: f32 = 2.;
+const SAFE: f32 = 0.75;
 /// How close to closed a gap comes before it is gone.
 const GAP_REST: f32 = 1e-3;
 
