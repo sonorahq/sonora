@@ -343,12 +343,25 @@ impl Lyrics {
         if !self.reads_file(&id, cx)
             && let Some(found) = self.recall(&id)
             && found.usable(&query, &self.enabled_providers)
-            && self
+        {
+            let covered = self
                 .asked(&id, cx)
                 .iter()
-                .all(|provider| found.covers(provider))
-        {
+                .all(|provider| found.covers(provider));
+            let ahead = match self.ahead_of.as_ref() == Some(&id) {
+                true => {
+                    self.ahead_of = None;
+                    self.ahead.take()
+                }
+                false => None,
+            };
             self.show(&id, &found, &query, cx);
+            // A source that has not answered yet, such as one that failed last time, is asked
+            // again behind the held answer, which stays up unless that source beats it.
+            if !covered && self.task.is_none() {
+                self.settled = false;
+                self.task = Some(ahead.unwrap_or_else(|| self.fetch(id, track, cx)));
+            }
             return;
         }
         self.load(id, track, cx);
