@@ -59,10 +59,10 @@ impl AiSList {
                 .flat_map(char::to_lowercase)
                 .collect()
         };
-        let bare = handle(char::is_alphanumeric);
-        if bare.chars().count() < min {
+        if name.chars().filter(|c| c.is_alphanumeric()).count() < min {
             return false;
         }
+        let bare = handle(char::is_alphanumeric);
         [
             handle(|c| c.is_alphanumeric() || matches!(c, '.' | '_' | '-')),
             bare,
