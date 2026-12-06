@@ -3782,12 +3782,10 @@ fn read_frame_rate<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<
         Some("medium") => 60,
         Some("strong") => 30,
         Some(_) => 0,
-        None => match value.as_i64() {
-            Some(rate) if rate < 0 => MIN_FRAME_RATE,
-            _ => value
-                .as_u64()
-                .map_or(0, |rate| rate.min(u32::MAX as u64) as u32),
-        },
+        None => value.as_f64().map_or(0, |rate| match rate == 0. {
+            true => 0,
+            false => rate.clamp(MIN_FRAME_RATE as f64, u32::MAX as f64) as u32,
+        }),
     })
 }
 
@@ -4252,6 +4250,10 @@ mod tests {
         assert_eq!(read("\"medium\""), 60);
         assert_eq!(read("\"off\""), 0);
         assert_eq!(read("-5"), MIN_FRAME_RATE);
+        assert_eq!(read("16.5"), 16);
+        assert_eq!(read("0.5"), MIN_FRAME_RATE);
+        assert_eq!(read("-5.5"), MIN_FRAME_RATE);
+        assert_eq!(read("0"), 0);
         assert_eq!(frame_interval(0), None);
         assert_eq!(frame_interval(5), Some(Duration::from_secs(1) / 15));
     }
