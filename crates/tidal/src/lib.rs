@@ -18,8 +18,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use music::features::{
-    CollectionRadio, Credits, Downloads, Keeps, PlaylistCovers, PlaylistVisibility, Qualities,
-    Radio,
+    CollectionRadio, Downloads, Keeps, PlaylistCovers, PlaylistVisibility, Qualities, Radio,
 };
 use music::{
     Features, InputSource, MusicApi as _, MusicProvider, PlaybackFactory, PromptSink,
@@ -199,7 +198,6 @@ async fn session(client: TidalClient) -> Result<ProviderSession> {
             .with::<dyn CollectionRadio>(api.clone())
             .with::<dyn PlaylistCovers>(api.clone())
             .with::<dyn PlaylistVisibility>(api.clone())
-            .with::<dyn Credits>(api.clone())
             .fact(Keeps)
             .fact(Downloads)
             .fact(Qualities(client::QUALITIES)),

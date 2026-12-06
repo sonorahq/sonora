@@ -17,7 +17,7 @@ use engine::Loudness;
 use futures::stream::{self, StreamExt as _};
 use md5::{Digest as _, Md5};
 use music::cover::{self, CoverLimits};
-use music::features::{CollectionRadio, Credits, PlaylistCovers, PlaylistVisibility, Radio};
+use music::features::{CollectionRadio, PlaylistCovers, PlaylistVisibility, Radio};
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Encoding, Genre,
     GenreDetail, GenreItem, GenreSection, HomeFeed, MediaKind, MusicApi, Offer, Page, Pages,
@@ -1266,6 +1266,16 @@ impl MusicApi for TidalClient {
         wire::track(&answer).with_context(|| format!("cannot read the tidal track {track_id}"))
     }
 
+    async fn credits(&self, track_id: &str) -> Result<Vec<music::Credit>> {
+        let answer = self
+            .get(
+                &format!("/tracks/{}/credits", escape::component(track_id)),
+                &[],
+            )
+            .await?;
+        Ok(wire::credits(&answer))
+    }
+
     /// The listener's own playlists and the ones they follow, in one listing.
     async fn playlists(&self) -> Result<Vec<Playlist>> {
         let user_id = self.user_id().await;
@@ -1650,19 +1660,6 @@ impl MusicApi for TidalClient {
             return Ok(None);
         }
         Ok(self.explore_page(genre_id).await?.cover())
-    }
-}
-
-#[async_trait]
-impl Credits for TidalClient {
-    async fn credits(&self, track_id: &str) -> Result<Vec<music::Credit>> {
-        let answer = self
-            .get(
-                &format!("/tracks/{}/credits", escape::component(track_id)),
-                &[],
-            )
-            .await?;
-        Ok(wire::credits(&answer))
     }
 }
 

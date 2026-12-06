@@ -341,7 +341,7 @@ impl SongView {
 
     fn credits(&self, track: &Track, cx: &Context<Self>) -> AnyElement {
         let theme = *cx.theme();
-        let mut rows = credit_rows(&track.meta.credits);
+        let mut rows = credit_rows(self.detail.read(cx).credits());
         // A provider that names its people without ids, as Apple Music and YouTube do, still
         // links the track's own artists to their pages.
         for row in rows.iter_mut().filter(|row| row.id.is_none()) {

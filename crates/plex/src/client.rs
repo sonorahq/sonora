@@ -919,6 +919,11 @@ impl MusicApi for PlexClient {
         Ok(self.track(item))
     }
 
+    /// Plex lists no one on a track beyond its artists, so the song page credits them alone.
+    async fn credits(&self, _track_id: &str) -> Result<Vec<music::Credit>> {
+        Ok(Vec::new())
+    }
+
     /// Tells the server where the listener is in the track, which is what shows it as playing on
     /// the server's dashboard. Plex counts the listen itself through `played`.
     async fn report(&self, track_id: &str, report: Report, position: Duration) -> Result<()> {

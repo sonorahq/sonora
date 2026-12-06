@@ -17,8 +17,8 @@ use async_trait::async_trait;
 use jiff::civil::Date;
 
 use crate::{
-    Arrival, ArtistCatalogue, Credit, ImportedPlaylist, MediaKind, MusicApi, Offer, PinOutcome,
-    PinTarget, PinTargetKind, RadioSeed, RadioStation, RuleVocabulary, SkipSegment, SmartPlaylist,
+    Arrival, ArtistCatalogue, ImportedPlaylist, MediaKind, MusicApi, Offer, PinOutcome, PinTarget,
+    PinTargetKind, RadioSeed, RadioStation, RuleVocabulary, SkipSegment, SmartPlaylist,
     SmartPlaylistUpdate, SmartRules, StationDraft, Track, TrackTags,
 };
 
@@ -255,15 +255,6 @@ pub trait SkipSegments: Send + Sync {
     async fn skip_segments(&self, track_id: &str) -> Result<Vec<SkipSegment>>;
 }
 
-/// The provider credits more people on a track than the track itself names, so the song page
-/// asks it for the full sheet.
-#[async_trait]
-pub trait Credits: Send + Sync {
-    /// Everyone credited on `track_id`: performers, writers, producers and engineers, then the
-    /// labels named as sources. Empty when the provider credits nobody beyond the artists.
-    async fn credits(&self, track_id: &str) -> Result<Vec<Credit>>;
-}
-
 /// Tracks carry a play count worth a column of its own.
 pub struct Playcounts;
 
@@ -313,7 +304,6 @@ impl Feature for dyn TagEditing {}
 impl Feature for dyn FileDeletion {}
 impl Feature for dyn PlaylistFiles {}
 impl Feature for dyn SkipSegments {}
-impl Feature for dyn Credits {}
 impl Feature for Playcounts {}
 impl Feature for Transcodes {}
 impl Feature for Keeps {}

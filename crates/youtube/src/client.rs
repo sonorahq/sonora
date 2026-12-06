@@ -6,9 +6,7 @@ use async_trait::async_trait;
 use futures::{StreamExt as _, stream};
 use music::connect::Connect;
 use music::cover::{self, CoverLimits};
-use music::features::{
-    CollectionRadio, Credits, PlaylistCovers, PlaylistVisibility, Radio, SkipSegments,
-};
+use music::features::{CollectionRadio, PlaylistCovers, PlaylistVisibility, Radio, SkipSegments};
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Feed, Genre,
     GenreDetail, HomeFeed, MediaKind, MusicApi, Playlist, PlaylistDetail, RadioSeed, SUGGESTIONS,
@@ -308,6 +306,18 @@ impl MusicApi for YouTubeClient {
         Ok(track)
     }
 
+    async fn credits(&self, track_id: &str) -> Result<Vec<music::Credit>> {
+        let response = self
+            .api
+            .execute(
+                "browse",
+                ytmusic::Client::Music,
+                serde_json::json!({ "browseId": crate::credits::browse_id(track_id) }),
+            )
+            .await?;
+        Ok(crate::credits::credits(&response))
+    }
+
     /// Records the play in the account's YouTube Music history, which is what its Recap counts.
     /// A guest session keeps no history and sends nothing.
     async fn report_play(&self, track_id: &str, _playlist_id: Option<&str>) -> Result<()> {
@@ -575,21 +585,6 @@ impl CollectionRadio for YouTubeClient {
             RadioSeed::Artist => radio::artist_seed(&self.api, id).await?,
         };
         radio::collection(&self.api, &playlist, from).await
-    }
-}
-
-#[async_trait]
-impl Credits for YouTubeClient {
-    async fn credits(&self, track_id: &str) -> Result<Vec<music::Credit>> {
-        let response = self
-            .api
-            .execute(
-                "browse",
-                ytmusic::Client::Music,
-                serde_json::json!({ "browseId": crate::credits::browse_id(track_id) }),
-            )
-            .await?;
-        Ok(crate::credits::credits(&response))
     }
 }
 

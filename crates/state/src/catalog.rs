@@ -5,7 +5,6 @@ use std::time::{Duration, UNIX_EPOCH};
 use anyhow::{Result, anyhow};
 use async_trait::async_trait;
 use moka::{future::Cache, sync::Cache as SyncCache};
-use music::features::Credits;
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Credit,
     GenreDetail, MusicApi, PlaylistDetail, PlaylistPreview, Track,
@@ -79,19 +78,15 @@ trait CatalogBackend: Send + Sync {
 
 /// The signed-in provider. An album or playlist it hands over is kept in the cache and copied
 /// into every queue it plays from, so its tracks share their repeated text on the way in.
-struct ApiBackend {
-    api: Arc<dyn MusicApi>,
-    /// The provider's full credits, when it has more than its tracks carry.
-    credits: Option<Arc<dyn Credits>>,
-}
+struct ApiBackend(Arc<dyn MusicApi>);
 
 #[async_trait]
 impl CatalogBackend for ApiBackend {
     async fn artist(&self, id: &str) -> Result<Artist> {
-        self.api.artist(id).await
+        self.0.artist(id).await
     }
     async fn artist_catalogue(&self, id: &str, known: &[Track]) -> Result<ArtistCatalogue> {
-        self.api.artist_catalogue(id, known).await
+        self.0.artist_catalogue(id, known).await
     }
     async fn artist_catalogue_with_preview(
         &self,
@@ -99,42 +94,39 @@ impl CatalogBackend for ApiBackend {
         known: &[Track],
         preview: mpsc::Sender<ArtistCatalogue>,
     ) -> Result<ArtistCatalogue> {
-        self.api
+        self.0
             .artist_catalogue_with_preview(id, known, preview)
             .await
     }
     async fn artist_profile(&self, id: &str) -> Result<ArtistProfile> {
-        self.api.artist_profile(id).await
+        self.0.artist_profile(id).await
     }
     async fn artist_images(&self, ids: Vec<String>) -> Result<HashMap<String, String>> {
-        self.api.artist_images(ids).await
+        self.0.artist_images(ids).await
     }
     async fn track(&self, id: &str) -> Result<Track> {
-        self.api.track(id).await
+        self.0.track(id).await
     }
     async fn credits(&self, id: &str) -> Result<Vec<Credit>> {
-        match &self.credits {
-            Some(credits) => credits.credits(id).await,
-            None => Ok(Vec::new()),
-        }
+        self.0.credits(id).await
     }
     async fn album(&self, id: &str) -> Result<AlbumDetail> {
-        let mut album = self.api.album(id).await?;
+        let mut album = self.0.album(id).await?;
         music::share_text(&mut album.tracks);
         Ok(album)
     }
     async fn song_album(&self, id: &str) -> Result<Option<Album>> {
-        self.api.song_album(id).await
+        self.0.song_album(id).await
     }
     async fn album_catalogue(
         &self,
         album_id: &str,
         artist_id: Option<&str>,
     ) -> Result<AlbumCatalogue> {
-        self.api.album_catalogue(album_id, artist_id).await
+        self.0.album_catalogue(album_id, artist_id).await
     }
     async fn playlist(&self, id: &str) -> Result<PlaylistDetail> {
-        let mut playlist = self.api.playlist(id).await?;
+        let mut playlist = self.0.playlist(id).await?;
         music::share_text(&mut playlist.tracks);
         Ok(playlist)
     }
@@ -143,7 +135,7 @@ impl CatalogBackend for ApiBackend {
         id: &str,
         preview: mpsc::Sender<PlaylistPreview>,
     ) -> Result<PlaylistDetail> {
-        let mut playlist = self.api.playlist_with_preview(id, preview).await?;
+        let mut playlist = self.0.playlist_with_preview(id, preview).await?;
         music::share_text(&mut playlist.tracks);
         Ok(playlist)
     }
@@ -151,7 +143,7 @@ impl CatalogBackend for ApiBackend {
         &self,
         continuation: &str,
     ) -> Result<(Vec<Track>, Option<String>)> {
-        self.api.playlist_continuation(continuation).await
+        self.0.playlist_continuation(continuation).await
     }
     async fn genre(
         &self,
@@ -159,7 +151,7 @@ impl CatalogBackend for ApiBackend {
         title: Option<&str>,
         preview: mpsc::Sender<GenreDetail>,
     ) -> Result<GenreDetail> {
-        self.api.genre_with_preview(id, title, preview).await
+        self.0.genre_with_preview(id, title, preview).await
     }
 }
 
@@ -207,6 +199,8 @@ impl<T: Send + Sync + 'static> CatalogCache<T> {
 
 pub(crate) struct SongPage {
     pub(crate) track: Track,
+    /// Everyone the provider credits on the track, as [`MusicApi::credits`] answered.
+    pub(crate) credits: Vec<Credit>,
     pub(crate) album: Option<Arc<AlbumDetail>>,
     pub(crate) artist: Option<Arc<ArtistProfile>>,
     pub(crate) portraits: HashMap<String, String>,
@@ -224,10 +218,8 @@ pub(crate) struct CatalogSource {
 }
 
 impl CatalogSource {
-    /// The catalog of a signed-in provider, reading full song credits through `credits` when
-    /// the provider offers them.
-    pub(crate) fn new(api: Arc<dyn MusicApi>, credits: Option<Arc<dyn Credits>>) -> Self {
-        Self::from_backend(Arc::new(ApiBackend { api, credits }))
+    pub(crate) fn new(client: Arc<dyn MusicApi>) -> Self {
+        Self::from_backend(Arc::new(ApiBackend(client)))
     }
 
     fn from_backend(backend: Arc<dyn CatalogBackend>) -> Self {
@@ -408,21 +400,18 @@ impl CatalogSource {
         self.songs
             .load(id, async {
                 // The credits are extra, so a provider that never answers for them only costs
-                // the page its full credits, never the page itself.
+                // the page its credits, and the page then credits the track's artists alone.
                 let credits = async {
                     tokio::time::timeout(CREDITS_DEADLINE, self.backend.credits(id))
                         .await
                         .unwrap_or_else(|_| Err(anyhow!("timed out")))
+                        .unwrap_or_else(|error| {
+                            log::warn!("catalog: cannot load the credits of {id}: {error:#}");
+                            Vec::new()
+                        })
                 };
                 let (track, credits) = tokio::join!(self.backend.track(id), credits);
                 let mut track = track?;
-                match credits {
-                    Ok(credits) if !credits.is_empty() => {
-                        track.meta.edit(|meta| meta.credits = credits);
-                    }
-                    Ok(_) => {}
-                    Err(error) => log::warn!("catalog: cannot load the credits of {id}: {error:#}"),
-                }
                 let album_id = track.album_id.clone();
                 let artist_id = track
                     .artist_refs
@@ -431,7 +420,7 @@ impl CatalogSource {
                 // The track's artists first, then the performers, so a sheet of dozens of
                 // engineers never asks the provider for dozens of portraits.
                 let mut seen = HashSet::new();
-                let mut credited = track.meta.credits.iter().collect::<Vec<_>>();
+                let mut credited = credits.iter().collect::<Vec<_>>();
                 credited.sort_by_key(|credit| credit.section());
                 let credit_ids = track
                     .artist_refs
@@ -507,6 +496,7 @@ impl CatalogSource {
                 }
                 Ok(SongPage {
                     track,
+                    credits,
                     album,
                     artist,
                     portraits,

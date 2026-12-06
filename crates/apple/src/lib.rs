@@ -26,8 +26,8 @@ use std::sync::Arc;
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use music::features::{
-    Credits, Downloads, EditableLibrary, Keeps, NewReleases, Pins, PlaylistArrival, Qualities,
-    Radio, SongArrival,
+    Downloads, EditableLibrary, Keeps, NewReleases, Pins, PlaylistArrival, Qualities, Radio,
+    SongArrival,
 };
 use music::{
     Arrival, Catalog, Features, InputSource, MusicApi as _, MusicProvider, PromptSink,
@@ -143,7 +143,6 @@ fn session(client: AppleClient, profile: music::UserProfile) -> ProviderSession 
             .with::<dyn NewReleases>(api.clone())
             .with::<dyn Pins>(api.clone())
             .with::<dyn EditableLibrary>(api.clone())
-            .with::<dyn Credits>(api.clone())
             .fact(Keeps)
             .fact(Downloads)
             .fact(Qualities(stream::QUALITIES))

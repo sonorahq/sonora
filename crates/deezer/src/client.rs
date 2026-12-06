@@ -1451,13 +1451,15 @@ impl MusicApi for DeezerClient {
 
     async fn track(&self, track_id: &str) -> Result<Track> {
         let data = self.track_data(track_id).await?;
-        let mut track = wire::track(&data)
-            .with_context(|| format!("cannot read the deezer track {track_id}"))?;
-        let credits = wire::credits(&data, &track.artist_refs);
-        if !credits.is_empty() {
-            track.meta.edit(|meta| meta.credits = credits);
-        }
-        Ok(track)
+        wire::track(&data).with_context(|| format!("cannot read the deezer track {track_id}"))
+    }
+
+    async fn credits(&self, track_id: &str) -> Result<Vec<music::Credit>> {
+        let data = self.track_data(track_id).await?;
+        let artists = wire::track(&data)
+            .map(|track| track.artist_refs)
+            .unwrap_or_default();
+        Ok(wire::credits(&data, &artists))
     }
 
     async fn playlists(&self) -> Result<Vec<Playlist>> {

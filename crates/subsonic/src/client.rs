@@ -1225,22 +1225,29 @@ impl MusicApi for SubsonicClient {
     }
 
     async fn track(&self, track_id: &str) -> Result<Track> {
-        let mut song = self
+        let song = self
             .client
             .get_song(track_id)
             .await
             .map_err(bare)
             .with_context(|| format!("cannot load the song {track_id}"))?;
-        // Only the song page reads a single song, so only it carries the full credits.
-        let contributors = song.contributors.take().unwrap_or_default();
         let mut track = [self.song(song)];
         self.mark_subtitles(&mut track).await;
-        let [mut track] = track;
-        let credits = wire::credits(&contributors, &track.artist_refs);
-        if !credits.is_empty() {
-            track.meta.edit(|meta| meta.credits = credits);
-        }
+        let [track] = track;
         Ok(track)
+    }
+
+    /// The song's contributors, which only an OpenSubsonic server such as Navidrome lists.
+    async fn credits(&self, track_id: &str) -> Result<Vec<music::Credit>> {
+        let song = self
+            .client
+            .get_song(track_id)
+            .await
+            .map_err(bare)
+            .with_context(|| format!("cannot load the song {track_id}"))?;
+        Ok(wire::credits(
+            song.contributors.as_deref().unwrap_or_default(),
+        ))
     }
 
     /// Sends the position and state through `reportPlayback`, with scrobbling left to `played`.

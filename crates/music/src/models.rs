@@ -247,7 +247,6 @@ pub struct TrackMeta {
     pub moods: Vec<String>,
     pub bpm: Option<f32>,
     pub languages: Vec<String>,
-    pub credits: Vec<Credit>,
     /// The classical work the track is a movement of, such as a symphony, so an album can head
     /// each work's tracks with its name. Left out of a stored row when unknown.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -263,7 +262,6 @@ static NO_META: TrackMeta = TrackMeta {
     moods: Vec::new(),
     bpm: None,
     languages: Vec::new(),
-    credits: Vec::new(),
     work: None,
 };
 
@@ -1247,20 +1245,6 @@ mod tests {
                 moods: vec!["Energetic".to_owned()],
                 bpm: Some(130.5),
                 languages: vec!["en".to_owned()],
-                credits: vec![
-                    Credit {
-                        name: "New Order".to_owned(),
-                        role: "Main artist".to_owned(),
-                        id: Some("0yNLKJebCb8Aueb54LYya3".to_owned()),
-                        section: None,
-                    },
-                    Credit {
-                        name: "Stephen Morris".to_owned(),
-                        role: "Composer".to_owned(),
-                        id: None,
-                        section: None,
-                    },
-                ],
                 work: None,
             }
             .into(),
@@ -1272,10 +1256,10 @@ mod tests {
         let [default, full, station] = V0_52_0.map(|stored| {
             let track: Track = serde_json::from_str(stored).unwrap();
             let written = serde_json::to_value(&track).unwrap();
-            assert_eq!(
-                written,
-                serde_json::from_str::<serde_json::Value>(stored).unwrap()
-            );
+            let mut expected = serde_json::from_str::<serde_json::Value>(stored).unwrap();
+            // credits moved to `MusicApi::credits`, so a row that still holds them reads as before
+            expected.as_object_mut().unwrap().remove("credits");
+            assert_eq!(written, expected);
             track
         });
         assert_eq!(default, Track::default());

@@ -67,6 +67,14 @@ impl SongDetail {
     pub fn track(&self) -> Option<&Track> {
         self.page.as_ref().map(|page| &page.track)
     }
+    /// Everyone the provider credits on the open song. Empty while it loads and when the
+    /// provider credits nobody beyond the track's artists.
+    pub fn credits(&self) -> &[music::Credit] {
+        self.page
+            .as_ref()
+            .map(|page| page.credits.as_slice())
+            .unwrap_or_default()
+    }
     pub fn album(&self) -> Option<&AlbumDetail> {
         self.page.as_ref()?.album.as_deref()
     }

@@ -311,7 +311,6 @@ impl Covers {
     pub fn track(&self, item: Item) -> Track {
         let cover = self.of(&item, COVER);
         let (artists, artist_refs) = artists_of(&item.artist_items, &item.artists);
-        let credits = credits(&item, &artist_refs);
         Track {
             id: Some(TrackId::Provider(item.id.clone())),
             name: item.name.clone().unwrap_or_default(),
@@ -340,7 +339,6 @@ impl Covers {
             genres: item.genres,
             meta: TrackMeta {
                 playcount: item.user_data.as_ref().and_then(|data| data.play_count),
-                credits,
                 ..TrackMeta::default()
             }
             .into(),
@@ -530,12 +528,9 @@ fn artists_of(items: &[NameId], names: &[String]) -> (String, Vec<ArtistRef>) {
     (line, refs)
 }
 
-/// Who wrote and made a track, read from the people the server lists on it. The song page
-/// credits the track's artists by itself while there are no credits, so the artists lead the
-/// list only once someone else is named.
-fn credits(item: &Item, artists: &[ArtistRef]) -> Vec<Credit> {
-    let others: Vec<Credit> = item
-        .people
+/// Who wrote and made a track, read from the people the server lists on it.
+pub fn credits(item: &Item) -> Vec<Credit> {
+    item.people
         .iter()
         .filter_map(|person| {
             let role = match person.kind.as_deref()? {
@@ -556,19 +551,6 @@ fn credits(item: &Item, artists: &[ArtistRef]) -> Vec<Credit> {
                 section: None,
             })
         })
-        .collect();
-    if others.is_empty() {
-        return Vec::new();
-    }
-    artists
-        .iter()
-        .map(|artist| Credit {
-            name: artist.name.clone(),
-            role: "Main artist".to_owned(),
-            id: artist.id.clone(),
-            section: None,
-        })
-        .chain(others)
         .collect()
 }
 

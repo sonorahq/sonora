@@ -636,7 +636,7 @@ pub fn track_from_file(
             .and_then(|fb| release_type(fb.release.iter().map(String::as_str), fb.compilation)),
     };
 
-    let (genres, moods, bpm, people, languages, label) = match (tag, fallback) {
+    let (genres, moods, bpm, languages, label) = match (tag, fallback) {
         (Some(tag), _) => {
             let listed = |key| clean_multiple(tag.get_strings(key));
             (
@@ -645,10 +645,6 @@ pub fn track_from_file(
                 [ItemKey::Bpm, ItemKey::IntegerBpm]
                     .into_iter()
                     .find_map(|key| parse_bpm(tag.get_string(key)?)),
-                CREDITED
-                    .iter()
-                    .flat_map(|(key, role)| listed(*key).into_iter().map(move |name| (*role, name)))
-                    .collect::<Vec<_>>(),
                 listed(ItemKey::Language),
                 listed(ItemKey::Label)
                     .into_iter()
@@ -661,39 +657,11 @@ pub fn track_from_file(
             fb.genres,
             fb.moods,
             fb.bpm,
-            fb.people,
             fb.languages,
             fb.label.unwrap_or_default(),
         ),
         (None, None) => Default::default(),
     };
-    // Credits lead with the track artists, so a performer tag never pushes them off the song
-    // page. A file that credits nobody else leaves the artists to the page.
-    let credits = match people.is_empty() {
-        true => Vec::new(),
-        false => track_artist_refs
-            .iter()
-            .map(|artist| Credit {
-                name: artist.name.clone(),
-                role: "Main artist".to_owned(),
-                id: artist.id.clone(),
-                section: None,
-            })
-            .chain(people.into_iter().map(|(role, name)| {
-                let (name, role) = match role {
-                    "Performer" => performer(name),
-                    role => (name, role.to_owned()),
-                };
-                Credit {
-                    name,
-                    role,
-                    id: None,
-                    section: None,
-                }
-            }))
-            .collect(),
-    };
-
     Some(Tagged {
         track: Track {
             id: Some(track_id(path)),
@@ -718,7 +686,6 @@ pub fn track_from_file(
                 moods,
                 bpm,
                 languages: languages.iter().map(|code| language_code(code)).collect(),
-                credits,
                 ..TrackMeta::default()
             }
             .into(),
@@ -1077,6 +1044,43 @@ fn language_code(code: &str) -> String {
         _ => return code.to_owned(),
     };
     short.to_owned()
+}
+
+/// Everyone a file's tags credit beyond its artists, read from the file itself since the
+/// index keeps no credits. A file that cannot be read credits nobody.
+pub fn credits(path: &Path) -> Vec<Credit> {
+    let tagged = Probe::open(path).ok().and_then(|file| file.read().ok());
+    let tag = tagged
+        .as_ref()
+        .and_then(|file| file.primary_tag().or_else(|| file.first_tag()));
+    let people = match tag {
+        Some(tag) => CREDITED
+            .iter()
+            .flat_map(|(key, role)| {
+                clean_multiple(tag.get_strings(*key))
+                    .into_iter()
+                    .map(move |name| (*role, name))
+            })
+            .collect(),
+        None => probe_symphonia(path)
+            .map(|probe| probe.people)
+            .unwrap_or_default(),
+    };
+    people
+        .into_iter()
+        .map(|(role, name)| {
+            let (name, role) = match role {
+                "Performer" => performer(name),
+                role => (name, role.to_owned()),
+            };
+            Credit {
+                name,
+                role,
+                id: None,
+                section: None,
+            }
+        })
+        .collect()
 }
 
 /// A performer tag as a name and a role. Taggers write the instrument after the name, as in

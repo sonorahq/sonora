@@ -60,10 +60,9 @@ pub fn track(song: Child, cover: Option<String>) -> Track {
 }
 
 /// Everyone an OpenSubsonic server credits on a song beyond its artists, such as composers,
-/// producers and the players of each instrument, led by the song's artists. Empty when the
-/// server names nobody else, so the song page keeps crediting the artists by itself.
-pub fn credits(contributors: &[Contributor], artists: &[ArtistRef]) -> Vec<Credit> {
-    let others: Vec<Credit> = contributors
+/// producers and the players of each instrument.
+pub fn credits(contributors: &[Contributor]) -> Vec<Credit> {
+    contributors
         .iter()
         .filter(|person| !matches!(person.role.as_str(), "artist" | "albumartist"))
         .filter(|person| !person.artist.name.trim().is_empty())
@@ -80,19 +79,6 @@ pub fn credits(contributors: &[Contributor], artists: &[ArtistRef]) -> Vec<Credi
             id: Some(person.artist.id.clone()).filter(|id| !id.is_empty()),
             section: None,
         })
-        .collect();
-    if others.is_empty() {
-        return Vec::new();
-    }
-    artists
-        .iter()
-        .map(|artist| Credit {
-            name: artist.name.clone(),
-            role: "Main artist".to_owned(),
-            id: artist.id.clone(),
-            section: None,
-        })
-        .chain(others)
         .collect()
 }
 

@@ -6,8 +6,7 @@ use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use music::connect::{Connect, Pairing};
 use music::features::{
-    CollectionRadio, Credits, NewReleases, Pins, PlaylistCovers, PlaylistOrder, PlaylistVisibility,
-    Radio,
+    CollectionRadio, NewReleases, Pins, PlaylistCovers, PlaylistOrder, PlaylistVisibility, Radio,
 };
 use music::{MediaKind, MusicApi, Stream, escape};
 
@@ -137,6 +136,11 @@ impl MusicApi for SpotifyClient {
             .await?
             .remove(&uri)
             .context("track metadata is missing")
+    }
+
+    async fn credits(&self, track_id: &str) -> Result<Vec<Credit>> {
+        let found = self.session.api().track_credits(track_id).await?;
+        Ok(crate::credits::credits(found))
     }
 
     async fn tracks_by_id(&self, ids: &[String]) -> Result<HashMap<String, Track>> {
@@ -398,14 +402,6 @@ impl PlaylistCovers for SpotifyClient {
         image: Option<&[u8]>,
     ) -> Result<Option<String>> {
         playlists::edit_appearance(&self.session, playlist_id, name, image).await
-    }
-}
-
-#[async_trait]
-impl Credits for SpotifyClient {
-    async fn credits(&self, track_id: &str) -> Result<Vec<Credit>> {
-        let found = self.session.api().track_credits(track_id).await?;
-        Ok(crate::credits::credits(found))
     }
 }
 
