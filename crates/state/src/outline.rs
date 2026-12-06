@@ -52,7 +52,9 @@ impl Outline {
     pub fn read(entries: Vec<OutlineEntry>) -> Self {
         let mut outline = Self::default();
         for entry in entries {
-            if let OutlineEntry::Folder(folder) = entry {
+            if let OutlineEntry::Folder(folder) = entry
+                && !outline.folders.contains_key(&folder.id)
+            {
                 outline.top.push(folder.id.clone());
                 outline.file(folder, None);
             }
@@ -96,6 +98,23 @@ impl Outline {
         path
     }
 
+    /// Every folder, top-level ones first and each followed by the folders inside it.
+    pub fn folders(&self) -> Vec<&Folder> {
+        let mut found = Vec::with_capacity(self.folders.len());
+        let mut waiting: Vec<&ItemId> = self.top.iter().rev().collect();
+        while let Some(id) = waiting.pop() {
+            let Some(folder) = self.folders.get(id) else {
+                continue;
+            };
+            found.push(folder);
+            waiting.extend(folder.entries.iter().rev().filter_map(|entry| match entry {
+                Filed::Folder(id) => Some(id),
+                Filed::Playlist(_) => None,
+            }));
+        }
+        found
+    }
+
     /// Every playlist inside `folder`, however deep, in the provider's order.
     pub fn playlists_in(&self, folder: &ItemId) -> Vec<&ItemId> {
         let mut found = Vec::new();
@@ -115,7 +134,21 @@ impl Outline {
         }
     }
 
+    /// Indexes `folder` and everything inside it. A folder id seen before is skipped, so a tree
+    /// that names a folder inside itself cannot loop.
     fn file(&mut self, folder: music::PlaylistFolder, parent: Option<ItemId>) {
+        if self.folders.contains_key(&folder.id) {
+            return;
+        }
+        self.folders.insert(
+            folder.id.clone(),
+            Folder {
+                id: folder.id.clone(),
+                name: folder.name,
+                parent,
+                entries: Vec::new(),
+            },
+        );
         let mut entries = Vec::with_capacity(folder.entries.len());
         for entry in folder.entries {
             match entry {
@@ -123,20 +156,15 @@ impl Outline {
                     self.filed.insert(id.clone(), folder.id.clone());
                     entries.push(Filed::Playlist(id));
                 }
-                OutlineEntry::Folder(inner) => {
+                OutlineEntry::Folder(inner) if !self.folders.contains_key(&inner.id) => {
                     entries.push(Filed::Folder(inner.id.clone()));
                     self.file(inner, Some(folder.id.clone()));
                 }
+                OutlineEntry::Folder(_) => {}
             }
         }
-        self.folders.insert(
-            folder.id.clone(),
-            Folder {
-                id: folder.id,
-                name: folder.name,
-                parent,
-                entries,
-            },
-        );
+        if let Some(filed) = self.folders.get_mut(&folder.id) {
+            filed.entries = entries;
+        }
     }
 }

@@ -779,6 +779,9 @@ pub struct Playback {
     /// How many tracks played out to their end, which a Sonora Session tells apart from the
     /// listener moving on.
     ends: u64,
+    /// How many times something was started or asked for, so work that gathers tracks for a
+    /// while can tell whether the listener moved on before it finished.
+    starts: u64,
     /// Where the music of the track with this id starts after a section SponsorBlock skips from
     /// its opening. The previous button counts its restart window from there.
     lead_in: Option<(String, Duration)>,
@@ -944,6 +947,7 @@ impl Playback {
             devices: None,
             local: false,
             seeks: 0,
+            starts: 0,
             ends: 0,
             lead_in: None,
         };
@@ -1524,6 +1528,7 @@ impl Playback {
         let Some(radio) = radio else {
             return;
         };
+        self.starts += 1;
         self.fetch = Some(Io::global(cx).load(
             async move {
                 let (mut tracks, next) = radio.track_radio(&id.to_string(), None).await?;
@@ -2163,6 +2168,7 @@ impl Playback {
         origin: Option<Origin>,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.starts += 1;
         if self.hand_over(&tracks, index, origin.as_ref(), cx) {
             return false;
         }
@@ -2221,6 +2227,7 @@ impl Playback {
             self.track = None;
             self.state = PlaybackState::Loading;
         }
+        self.starts += 1;
         self.fetch = Some(match running {
             Some(running) => running,
             None => self.collect(origin.clone(), client, Duration::ZERO, cx),
@@ -3289,6 +3296,11 @@ impl Playback {
     /// How many tracks played out to their end since launch.
     pub fn ends(&self) -> u64 {
         self.ends
+    }
+
+    /// How many starts and fetches were asked for since launch.
+    pub fn starts(&self) -> u64 {
+        self.starts
     }
 
     pub fn state(&self) -> &PlaybackState {

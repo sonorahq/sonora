@@ -191,8 +191,8 @@ impl Pins {
                 let filed = outline.is_filed(&playlist.id);
                 (&playlist.id, &playlist.name, &playlist.cover, filed).hash(&mut hasher);
             }
-            for id in outline.top() {
-                (id, outline.folder(id).map(|folder| &folder.name)).hash(&mut hasher);
+            for folder in outline.folders() {
+                (&folder.id, &folder.name, library.folder_cover(&folder.id)).hash(&mut hasher);
             }
             for album in held.albums() {
                 (&album.id, &album.name, &album.cover_large, &album.cover).hash(&mut hasher);
@@ -224,9 +224,9 @@ impl Pins {
         rest
     }
 
-    /// Every album, artist and top-level folder the shelves in use list, and every playlist,
-    /// named and pictured as the library has them now, in shelf order. Without `filed` a
-    /// playlist inside a folder is left to that folder's page, which keeps the sidebar short.
+    /// Every album, artist, folder and playlist the shelves in use list, named and pictured as
+    /// the library has them now, in shelf order. Without `filed` only top-level folders and the
+    /// playlists outside a folder are listed, which keeps the sidebar short.
     fn shelved(&self, filed: bool, cx: &App) -> Vec<Pin> {
         let library = self.library.read(cx);
         let mut shelved = Vec::new();
@@ -236,12 +236,17 @@ impl Pins {
             }
             let held = library.state(shelf);
             let outline = library.outline(shelf);
-            shelved.extend(outline.top().iter().filter_map(|id| {
-                let folder = outline.folder(id)?;
-                Some(
-                    Pin::new(PinKind::Folder, id.to_string(), &folder.name)
-                        .cover(library.folder_cover(id)),
-                )
+            let folders = match filed {
+                true => outline.folders(),
+                false => outline
+                    .top()
+                    .iter()
+                    .filter_map(|id| outline.folder(id))
+                    .collect(),
+            };
+            shelved.extend(folders.into_iter().map(|folder| {
+                Pin::new(PinKind::Folder, folder.id.to_string(), &folder.name)
+                    .cover(library.folder_cover(&folder.id))
             }));
             shelved.extend(
                 held.playlists()

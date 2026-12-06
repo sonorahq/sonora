@@ -2118,6 +2118,12 @@ impl Library {
         &self.held(shelf).outline
     }
 
+    /// Whether the folders of `shelf` or its playlists are still on their way, so a folder not
+    /// found yet may still turn up.
+    pub fn outlining(&self, shelf: Shelf, cx: &App) -> bool {
+        self.held(shelf).outlining.is_some() || self.waiting(shelf, LibraryPart::Playlists, cx)
+    }
+
     /// The picture a folder shows: the cover of the first playlist inside it that has one,
     /// however deep.
     pub fn folder_cover(&self, id: &ItemId) -> Option<String> {

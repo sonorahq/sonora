@@ -58,14 +58,14 @@ impl FolderShuffle {
 
         let io = self.io.clone();
         let playback = self.playback.clone();
-        let pressed_over = playback.read(cx).shown_origin(cx);
+        let pressed_at = playback.read(cx).starts();
         self.gathering = Some(cx.spawn(async move |this, cx| {
             let tracks =
                 join(io.spawn(async move { anyhow::Ok(gather(client, playlists).await) })).await;
 
             this.update(cx, |this, cx| {
                 this.gathering = None;
-                let moved_on = playback.read(cx).shown_origin(cx) != pressed_over;
+                let moved_on = playback.read(cx).starts() != pressed_at;
                 match tracks {
                     Ok(_) if moved_on => {}
                     Ok(tracks) if tracks.is_empty() => {}

@@ -842,7 +842,11 @@ impl Root {
                 let profile = self.screens.user_profile.clone();
                 Box::new(move |cx| profile.read(cx).is_loading())
             }
-            Destination::Folder(id) => shelf(Shelf::of(&routed(id))),
+            Destination::Folder(id) => {
+                let shelf = Shelf::of(&routed(id));
+                let library = library.clone();
+                Box::new(move |cx| library.read(cx).outlining(shelf, cx))
+            }
             Destination::Search
             | Destination::Settings(_)
             | Destination::Equalizer

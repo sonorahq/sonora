@@ -190,7 +190,14 @@ impl Render for FolderView {
             self.width = room;
         }
 
+        let shelf = self.id.as_ref().map(Shelf::of);
+        let arriving = shelf.is_some_and(|shelf| self.library.read(cx).outlining(shelf, cx));
         let body = match self.folder(cx) {
+            None if arriving => vec![
+                PageHero::new("folder-hero", "")
+                    .pending(true)
+                    .into_any_element(),
+            ],
             None => vec![
                 Vacancy::new(t!("folder-missing"))
                     .icon(PinKind::Folder.icon())

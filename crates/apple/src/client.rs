@@ -2543,15 +2543,18 @@ impl AppleClient {
                 "/me/library/playlist-folders/{}/children",
                 escape::component(id)
             );
-            let rows = self
-                .pages::<()>(&path, PAGE, &[], None)
-                .await?
-                .read(&|row| {
-                    let id = row.id.as_str()?.to_owned();
-                    let folder = row.kind.as_str()? == FOLDER_KIND;
-                    let name = wire::text(&row.attributes.as_ref()?.name).unwrap_or_default();
-                    Some((id, folder, name))
-                });
+            // Apple answers an empty folder with a 404
+            let bodies = match self.pages::<()>(&path, PAGE, &[], None).await {
+                Ok(bodies) => bodies,
+                Err(error) if error.is::<Missing>() => return Ok(Vec::new()),
+                Err(error) => return Err(error),
+            };
+            let rows = bodies.read(&|row| {
+                let id = row.id.as_str()?.to_owned();
+                let folder = row.kind.as_str()? == FOLDER_KIND;
+                let name = wire::text(&row.attributes.as_ref()?.name).unwrap_or_default();
+                Some((id, folder, name))
+            });
 
             let mut entries = Vec::with_capacity(rows.len());
             for (id, folder, name) in rows {
