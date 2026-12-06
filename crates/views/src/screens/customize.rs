@@ -46,20 +46,18 @@ impl CustomizeView {
         let held = lifted(item, cx) && !item.repeats();
         let lands = landing(item, cx);
 
-        let tile = figure(item, Shape::Tile.pose(size, cx), cx)
+        let tile = figure(item, Shape::Tile.pose(size, cx), 1., cx)
             .id(SharedString::from(format!("customize-{}", item.id())))
             .role(Role::ListItem)
             .aria_label(name)
             .aria_position_in_set(index + 1)
             .aria_size_of_set(count)
-            .border_1()
-            .border_color(theme.border)
             .hover(|style| style.bg(theme.secondary_hover))
             .cursor_grab()
             .when(held, |this| this.invisible());
         let tile = offered(item, size, tile)
-            .children(landing_spot(item, Shape::Tile, cx))
-            .when(lands, |this| this.opacity(0.));
+            .children(landing_spot(item, Shape::Tile, None, cx))
+            .when_some(lands, |this, shown| this.opacity(shown));
         // A held tile leaves its flight behind, so it does not slide while it is away.
         if held {
             return tile.into_any_element();
@@ -69,7 +67,7 @@ impl CustomizeView {
             tile,
         )
         .unscaled()
-        .follows(!lands)
+        .follows(lands.is_none())
         .spring(Springs::REORDER)
         .into_any_element()
     }
