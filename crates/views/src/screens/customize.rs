@@ -13,7 +13,9 @@ use state::{AppSettings, Item, Sonora};
 use ui::{ActiveTheme as _, Button, Flight, Springs};
 
 use crate::chrome::Chrome;
-use crate::chrome::panels::{self, Shape, figure, lifted, offered, sighting, tile_size};
+use crate::chrome::panels::{
+    self, Shape, figure, flying, landing, landing_spot, lifted, offered, tile_size,
+};
 
 /// The most tiles a row of the page holds.
 const COLUMNS: usize = 5;
@@ -52,22 +54,20 @@ impl CustomizeView {
             .hover(|style| style.bg(theme.secondary_hover))
             .cursor_grab()
             .when(held, |this| this.invisible());
-        let tile = offered(item, size, tile);
-        // A held tile leaves its flight behind, so it flies back from the pointer when the item
-        // is let go anywhere but a slot.
-        let Some(name) = sighting(item).filter(|_| !held) else {
+        let tile = offered(item, size, tile)
+            .children(landing_spot(item, Shape::Tile, cx))
+            .when(landing(item, cx), |this| this.invisible());
+        // A held tile leaves its flight behind, so it does not slide while it is away.
+        if held {
             return tile.into_any_element();
-        };
+        }
         Flight::new(
             SharedString::from(format!("customize-flight-{}", item.id())),
             tile,
         )
+        .unscaled()
         .above()
         .spring(Springs::REORDER)
-        .transfer_spring(Springs::FLIGHT)
-        .seen_as(name.clone())
-        .lands_from(name)
-        .recent()
         .into_any_element()
     }
 }
@@ -132,6 +132,7 @@ impl Render for CustomizeView {
                             .on_click(|_, _, cx| done(cx)),
                     ),
             )
+            .children(flying(window, cx))
     }
 }
 

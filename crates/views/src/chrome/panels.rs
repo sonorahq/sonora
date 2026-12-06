@@ -14,8 +14,8 @@ use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Bounds, Context, Div, DragMoveEvent, ElementId, Entity, Global, MouseButton,
-    Pixels, Point, Render, SharedString, Size, SpringConfig, Stateful, Window, canvas, div, point,
-    px, size, svg,
+    Pixels, Point, Render, SharedString, Size, SpringConfig, Stateful, Window, anchored, canvas,
+    deferred, div, point, px, size, svg,
 };
 use i18n::t;
 use input::{
@@ -30,6 +30,8 @@ use crate::shared::nav::{any_stations, entry_offered, nav_icon, nav_row};
 
 /// How quickly a grabbed item shrinks into the card it is held as.
 const SHRINK: SpringConfig = ui::spring(0.45, 0.);
+/// How an item let go flies into its place and turns into what it is there.
+const LAND: SpringConfig = ui::spring(0.5, 0.);
 /// How close a held item's shape and size come to where they are heading before they count as
 /// there.
 const MORPH_REST: f32 = 0.01;
@@ -83,6 +85,22 @@ pub(crate) struct Arranging {
     held: Option<(Item, Option<(Slot, usize)>)>,
     /// The room each slot keeps for the held item, by slot.
     gaps: Gaps,
+    /// Where the held item drew last, in the window, and in what pose.
+    drawn: Cell<Option<(Pose, Point<Pixels>)>>,
+    /// The item flying into its place after it was let go or taken out of its slot.
+    landing: Rc<RefCell<Option<Landing>>>,
+}
+
+/// An item flying from where it was let go to where it now stands, turning from the shape it
+/// was held as into the one it takes there. Its own tile hides until it lands, so the item never
+/// jumps from one size to another.
+struct Landing {
+    item: Item,
+    morph: Morph,
+    /// Where it stands in the window.
+    at: [Sprung; 2],
+    /// Where its tile stands in the window and as what, once the tile has drawn.
+    to: Option<(Bounds<Pixels>, Shape)>,
 }
 
 /// The room every slot keeps for a held item, shared with the holes that measure it.
@@ -185,6 +203,8 @@ impl Arranging {
                 aim: None,
                 held: None,
                 gaps: Rc::default(),
+                drawn: Cell::new(None),
+                landing: Rc::default(),
             });
             cx.set_global(Installed(arranging));
         }
@@ -234,6 +254,8 @@ impl Arranging {
         Self::entity(cx).update(cx, |this, cx| {
             this.held = Some((item, from));
             this.aim = from;
+            this.drawn.set(None);
+            *this.landing.borrow_mut() = None;
             let mut gaps = this.gaps.borrow_mut();
             *gaps = Default::default();
             if let Some((slot, at)) = from {
@@ -266,6 +288,22 @@ impl Arranging {
                 }
             }
         }
+    }
+
+    /// Sends `item` flying from `pose` at `origin` in the window to wherever its tile draws next.
+    fn fly(item: Item, (pose, origin): (Pose, Point<Pixels>), cx: &App) {
+        let Some(this) = Self::read(cx) else {
+            return;
+        };
+        *this.landing.borrow_mut() = Some(Landing {
+            item,
+            morph: Morph::at(pose),
+            at: [
+                Sprung::at(f32::from(origin.x)),
+                Sprung::at(f32::from(origin.y)),
+            ],
+            to: None,
+        });
     }
 
     /// Opens a closing gap within `bounds` at `at` in `slot`, for an item about to leave it.
@@ -391,12 +429,12 @@ impl Morph {
         Self(pose.parts().map(Sprung::at))
     }
 
-    /// Steps every part towards `pose` and answers the pose drawn now.
-    fn follow(&mut self, pose: Pose, window: &Window, cx: &App) -> Pose {
+    /// Steps every part towards `pose` on `config` and answers the pose drawn now.
+    fn follow(&mut self, pose: Pose, config: SpringConfig, window: &Window, cx: &App) -> Pose {
         let target = pose.parts();
         let mut now = target;
         for ((spring, target), now) in self.0.iter_mut().zip(target).zip(now.iter_mut()) {
-            *now = spring.follow(target, SHRINK, MORPH_REST, window, cx);
+            *now = spring.follow(target, config, MORPH_REST, window, cx);
         }
         Pose::from_parts(now)
     }
@@ -437,7 +475,12 @@ impl Render for Lifted {
         let (target, hold) = match gap {
             Some(gap) => {
                 let room = gap.bounds.size;
-                let pose = gap.shape.pose(room, cx);
+                // A held item keeps a card behind it, so it reads apart from the items it
+                // passes over.
+                let pose = Pose {
+                    fill: 1.,
+                    ..gap.shape.pose(room, cx)
+                };
                 let x = match room.width > Pixels::ZERO {
                     true => pose.centre.x / room.width,
                     false => 0.5,
@@ -449,7 +492,7 @@ impl Render for Lifted {
                 (Shape::Chip.pose(size(side, side), cx), CHIP_HOLD)
             }
         };
-        let pose = self.morph.follow(target, window, cx);
+        let pose = self.morph.follow(target, SHRINK, window, cx);
         let [x, y] = &mut self.hold;
         let x = x.follow(hold.0, SHRINK, MORPH_REST, window, cx);
         let y = y.follow(hold.1, SHRINK, MORPH_REST, window, cx);
@@ -477,19 +520,15 @@ impl Render for Lifted {
         }
         // It never leaves the top of the window, where a card held above the pointer would.
         top = top.max(-origin.y);
-        let held = figure(self.item, pose, cx)
-            .left(left)
-            .top(top)
-            .pixel_snap(false)
-            .border_1()
-            .border_color(theme.border.opacity(pose.fill))
-            .shadow_lg()
-            .cursor_grabbing();
-        let flight = Flight::new("panels-held", held).follows(false);
-        div().child(match sighting(self.item) {
-            Some(name) => flight.seen_as(name),
-            None => flight,
-        })
+        if let Some(arranging) = Arranging::read(cx) {
+            arranging.drawn.set(Some((pose, origin + point(left, top))));
+        }
+        div().child(
+            lifted_figure(self.item, pose, cx)
+                .left(left)
+                .top(top)
+                .cursor_grabbing(),
+        )
     }
 }
 
@@ -519,8 +558,9 @@ pub(crate) fn tiled(cx: &App) -> bool {
 }
 
 /// Steps the bars' arranging look, and keeps a bar that is being arranged drawing every frame
-/// while a drag is in flight, so its items step aside as the pointer moves. Called from the render of every view that draws
-/// tiles.
+/// while a drag is in flight, so its items step aside as the pointer moves, and while an item
+/// flies into it, so its tile shows the moment the item lands. Called from the render of every
+/// view that draws tiles.
 pub(crate) fn animate(window: &Window, cx: &App) {
     if let Some(reveal) = cx.try_global::<Reveal>() {
         let target = match arranging(cx) {
@@ -532,7 +572,8 @@ pub(crate) fn animate(window: &Window, cx: &App) {
             .borrow_mut()
             .follow(target, Springs::REORDER, GAP_REST, window, cx);
     }
-    if arranging(cx) && cx.has_active_drag() {
+    let flying = Arranging::read(cx).is_some_and(|this| this.landing.borrow().is_some());
+    if arranging(cx) && (cx.has_active_drag() || flying) {
         window.request_animation_frame();
     }
 }
@@ -1011,6 +1052,7 @@ fn tile(
         .cursor_grab()
         .child(look)
         .child(measure(measured.clone()))
+        .children(landing_spot(item, shape, cx))
         .on_drag(
             DraggedItem {
                 item,
@@ -1070,7 +1112,9 @@ fn tile(
         )
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |_, _, cx| {
-            Arranging::vacate(slot, rest, measured.get(), cx);
+            let bounds = measured.get();
+            Arranging::vacate(slot, rest, bounds, cx);
+            Arranging::fly(item, (shape.pose(bounds.size, cx), bounds.origin), cx);
             remove(slot, index, cx);
         });
     let corner = div()
@@ -1087,6 +1131,7 @@ fn tile(
 
     let tile = div()
         .id(SharedString::from(format!("panel-tile-{key}")))
+        .when(landing(item, cx), |this| this.invisible())
         .group(TILE_GROUP)
         .role(Role::ListItem)
         .aria_label(name)
@@ -1110,20 +1155,12 @@ fn tile(
         true => key,
         false => item.id().to_owned(),
     };
-    let flight = Flight::new(ElementId::Name(format!("panel-flight-{id}").into()), tile)
-        .scales_landing()
+    Flight::new(ElementId::Name(format!("panel-flight-{id}").into()), tile)
+        .unscaled()
         .spring(Springs::REORDER)
-        .transfer_spring(Springs::FLIGHT)
         .above()
-        .reach(BADGE);
-    match sighting(item) {
-        Some(name) => flight
-            .seen_as(name.clone())
-            .lands_from(name)
-            .recent()
-            .into_any_element(),
-        None => flight.into_any_element(),
-    }
+        .reach(BADGE)
+        .into_any_element()
 }
 
 /// The room `slot` keeps at `at` for the held item: the hole it would fill, as large as the item
@@ -1237,6 +1274,9 @@ pub(crate) fn figure(item: Item, pose: Pose, cx: &App) -> Div {
         below,
         fill,
     } = pose;
+    // On its card it reads in full, and without one in the muted ink of a resting row, so it
+    // settles into its slot without changing colour at once.
+    let ink = ui::mix(theme.muted_foreground, theme.foreground, fill);
     let after = centre.x + side / 2. + ROW_GAP;
     let room = px(f32::from(size.width - after - ROW_INSET).max(0.));
     div()
@@ -1247,7 +1287,7 @@ pub(crate) fn figure(item: Item, pose: Pose, cx: &App) -> Div {
         .overflow_hidden()
         .rounded(radius)
         .bg(theme.secondary.opacity(fill))
-        .text_color(theme.foreground)
+        .text_color(ink)
         .child(
             svg()
                 .path(icons::path(icon(item)))
@@ -1255,7 +1295,7 @@ pub(crate) fn figure(item: Item, pose: Pose, cx: &App) -> Div {
                 .left(centre.x - side / 2.)
                 .top(centre.y - side / 2.)
                 .size(side)
-                .text_color(theme.foreground),
+                .text_color(ink),
         )
         .when(beside > 0., |this| {
             this.child(
@@ -1306,11 +1346,87 @@ pub(crate) fn offered(item: Item, size: Size<Pixels>, base: Stateful<Div>) -> St
     )
 }
 
-/// The name an item is seen as wherever it draws while the bars are arranged, so it flies from
-/// one place to the next: from the page into a slot, out of a slot onto the page, and from
-/// the pointer to where it is let go. A separator can stand in many places, so it has none.
-pub(crate) fn sighting(item: Item) -> Option<SharedString> {
-    (!item.repeats()).then(|| SharedString::from(format!("panel-{}", item.id())))
+/// Whether `item` is flying into its place now, which keeps its own tile hidden until it lands.
+pub(crate) fn landing(item: Item, cx: &App) -> bool {
+    Arranging::read(cx).is_some_and(|this| {
+        this.landing
+            .borrow()
+            .as_ref()
+            .is_some_and(|landing| landing.item == item)
+    })
+}
+
+/// An empty element over the tile of `item`, drawn as `shape`, that tells the item flying there
+/// where it lands, or `None` while it is not flying.
+pub(crate) fn landing_spot(item: Item, shape: Shape, cx: &App) -> Option<AnyElement> {
+    let landing = Arranging::read(cx)?.landing.clone();
+    if !self::landing(item, cx) {
+        return None;
+    }
+    let spot = canvas(
+        move |bounds, _, _| {
+            if let Some(landing) = landing.borrow_mut().as_mut() {
+                landing.to = Some((bounds, shape));
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_full();
+    Some(spot.into_any_element())
+}
+
+/// The item flying into its place, drawn over the whole window, or `None` once it has landed.
+/// The customize page draws it, so it flies over the page and the bars alike.
+pub(crate) fn flying(window: &Window, cx: &App) -> Option<AnyElement> {
+    let this = Arranging::read(cx)?;
+    let mut slot = this.landing.borrow_mut();
+    let landing = slot.as_mut()?;
+    let (pose, at) = match landing.to {
+        Some((bounds, shape)) => {
+            let pose = landing
+                .morph
+                .follow(shape.pose(bounds.size, cx), LAND, window, cx);
+            let [x, y] = &mut landing.at;
+            let x = x.follow(f32::from(bounds.origin.x), LAND, MORPH_REST, window, cx);
+            let y = y.follow(f32::from(bounds.origin.y), LAND, MORPH_REST, window, cx);
+            (pose, point(px(x), px(y)))
+        }
+        // Its tile has not drawn yet, so it waits where it was for a frame.
+        None => {
+            window.request_animation_frame();
+            let [x, y] = &landing.at;
+            (
+                Pose::from_parts(landing.morph.0.map(|part| part.position())),
+                point(px(x.position()), px(y.position())),
+            )
+        }
+    };
+    let landed = landing.to.is_some()
+        && landing.morph.0.iter().all(Sprung::resting)
+        && landing.at.iter().all(Sprung::resting);
+    let item = landing.item;
+    if landed {
+        *slot = None;
+        return None;
+    }
+    let figure = lifted_figure(item, pose, cx);
+    Some(
+        deferred(anchored().position(at).child(figure))
+            .with_priority(1)
+            .into_any_element(),
+    )
+}
+
+/// `item` drawn at `pose` the way it shows while it is held or flying: free of the pixel grid
+/// and lifted off what is under it by a shadow as far as its card shows.
+fn lifted_figure(item: Item, pose: Pose, cx: &App) -> Div {
+    let theme = *cx.theme();
+    figure(item, pose, cx)
+        .pixel_snap(false)
+        .border_1()
+        .border_color(theme.border.opacity(pose.fill))
+        .when(pose.fill > MORPH_REST, |this| this.shadow_lg())
 }
 
 /// An empty element over its parent that notes the parent's bounds every frame it draws.
@@ -1332,6 +1448,11 @@ pub(crate) fn release(cx: &mut App) {
     let Some((item, from, aim)) = Arranging::let_go(cx) else {
         return;
     };
+    if !item.repeats()
+        && let Some(drawn) = Arranging::read(cx).and_then(|this| this.drawn.get())
+    {
+        Arranging::fly(item, drawn, cx);
+    }
     let Some((slot, gap)) = aim else {
         Arranging::settle(None, cx);
         if let Some((slot, index)) = from {
