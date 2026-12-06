@@ -498,9 +498,15 @@ impl<S: TableSource> TableDelegate<S> {
         self
     }
 
-    pub fn set_width(&mut self, width: Pixels, cx: &App) {
+    /// Lays the columns out for `width`. A change under half a pixel is rounding noise and
+    /// leaves them alone, and the answer says whether they were laid out again.
+    pub fn set_width(&mut self, width: Pixels, cx: &App) -> bool {
+        if (width - self.width).abs() < px(0.5) {
+            return false;
+        }
         self.width = width;
         self.relayout(cx);
+        true
     }
 
     fn rebuild(&mut self, cx: &App) {
@@ -2810,6 +2816,8 @@ pub trait Listing {
     fn filtering(&self, cx: &App) -> bool;
     fn narrowed(&self, cx: &App) -> bool;
     fn toggles(&self, cx: &App) -> Vec<Toggle>;
+    /// Fits the columns to `width`. A change under half a pixel does nothing, so a page may
+    /// call it every frame.
     fn set_width(&self, width: Pixels, cx: &mut App);
     fn set_query(&self, query: &str, cx: &mut App);
     fn set_viewport(&self, viewport: Viewport, cx: &mut App);
@@ -2904,8 +2912,9 @@ impl<S: TableSource> Listing for Entity<TableState<S>> {
 
     fn set_width(&self, width: Pixels, cx: &mut App) {
         self.update(cx, |table, cx| {
-            table.delegate_mut().set_width(width, cx);
-            table.refresh(cx);
+            if table.delegate_mut().set_width(width, cx) {
+                table.refresh(cx);
+            }
         });
     }
 

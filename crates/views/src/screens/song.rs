@@ -10,7 +10,7 @@ use router::{Destination, Link as _};
 use state::{LyricsState, Outcome, Playback, Shelf, SongDetail, SongPageChanged, Sonora, Toasts};
 use ui::{
     ActiveTheme as _, Avatar, Button, Fact, Glowing as _, InfoCard, Initials, Popup, Scrollbar,
-    Scroller, Skeleton, Tails as _, Text, clock,
+    Skeleton, Tails as _, Text, clock,
 };
 
 use crate::shared::about::{AboutArtist, about_modal};
@@ -20,6 +20,7 @@ use crate::shared::hero::{
     HeroMetaStrip, HeroPlayButton, PageHero, copyright_notice, release_date_label,
 };
 use crate::shared::menus::ItemMenu;
+use crate::shared::page::Page;
 use crate::shared::pins::Pinned as _;
 use crate::shared::shelved::Shelved;
 use crate::shared::trouble;
@@ -715,13 +716,9 @@ impl Render for SongView {
             .relative()
             .size_full()
             .child(
-                Scroller::new("song-page", &self.scrollbar)
+                Page::new("song-page", &self.scrollbar)
                     .hold()
-                    .bottom_inset(crate::chrome::Chrome::track_bottom(cx))
-                    .top_inset(crate::chrome::Chrome::sheet_corners(cx).top_right)
-                    .map(|page| {
-                        crate::chrome::Chrome::sides(theme.metrics.inset, window, cx).pad(page)
-                    })
+                    .side(theme.metrics.inset)
                     .py(theme.metrics.inset)
                     .when(loading && track.is_none(), |this| {
                         this.child(self.loading(cx))

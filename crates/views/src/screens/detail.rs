@@ -2,7 +2,7 @@ use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, ClickEvent, Context, Entity, Hsla, Pixels, Point, Render, ScrollHandle,
-    SharedString, Task, WeakEntity, Window, div, px,
+    SharedString, Task, WeakEntity, Window, div,
 };
 
 use std::rc::Rc;
@@ -21,7 +21,7 @@ use ui::{
 };
 use ui::{
     ColumnSpec, FilterChange, Listing as _, MIN_CONTENT, Pending, Pin, PinKind, Scrollbar,
-    Scroller, TableDelegate, TableEvent, TableState, Text, runtime, table,
+    TableDelegate, TableEvent, TableState, Text, runtime,
 };
 
 use crate::shared::menus::{album_menu, playlist_menu};
@@ -36,12 +36,15 @@ use crate::shared::cover_viewer::CoverViewer;
 use crate::shared::hero::{
     ACTION_GAP, HeroMetaStrip, HeroPlayButton, PageHero, copyright_notices, release_date_label,
 };
+use crate::shared::page::Page;
 use crate::shared::shelved::Shelved;
 use crate::shared::shelves::{Rail, RailSpec};
+use crate::shared::table_memory::TableMemory;
 use crate::shared::tracks::{
-    PlaybackStatus, TrackField, TrackSource, Tracks, drop_picked, playback_status, playlist_columns,
+    PlaybackStatus, TrackField, TrackSource, TrackTable as _, Tracks, playback_status,
+    playlist_columns,
 };
-use crate::shared::{cells, countdown, page};
+use crate::shared::{cells, countdown};
 
 const PINNED: [&str; 3] = ["cover", "title", "name"];
 
@@ -269,15 +272,15 @@ impl DetailView {
         cx.subscribe(&table, |this, _, event, cx| match event {
             TableEvent::DoubleClicked(display) => {
                 if !this.detail.read(cx).previewing_playlist() {
-                    page::play(&this.table, &this.playback, *display, cx);
+                    this.table.play(*display, cx);
                 }
             }
             TableEvent::Activated(display) => {
                 if !this.detail.read(cx).previewing_playlist() {
-                    page::play_or_toggle(&this.table, &this.playback, *display, cx);
+                    this.table.play_or_toggle(*display, cx);
                 }
             }
-            TableEvent::Removed => drop_picked(&this.table, cx),
+            TableEvent::Removed => this.table.drop_picked(cx),
             TableEvent::Moved { from, to } => this.move_track(*from, *to, cx),
             TableEvent::MoveRefused => {
                 let key = match this.detail.read(cx).reorder(cx) {
@@ -403,13 +406,11 @@ impl DetailView {
 
     fn persist(&mut self, cx: &mut Context<Self>) {
         let key = self.sort_key(cx);
-        page::store(
-            &self.settings.clone(),
-            &self.table.clone(),
-            self.section,
-            &key,
-            cx,
-        );
+        let memory = TableMemory {
+            layout: self.section,
+            sort: &key,
+        };
+        memory.store(&self.settings, &self.table, cx);
     }
 
     fn sift(&mut self, change: FilterChange, cx: &mut Context<Self>) {
@@ -421,7 +422,7 @@ impl DetailView {
     /// Fills filter axes the storage names for the detail on show. See `LibraryView::restore`.
     fn restore_filters(&mut self, cx: &mut Context<Self>) {
         let key = self.sort_key(cx);
-        page::restore(&self.settings.clone(), &self.table, &key, cx);
+        TableMemory::of(&key).restore(&self.settings, &self.table, cx);
     }
 
     fn header(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
@@ -881,21 +882,8 @@ impl Render for DetailView {
                 .into_any_element();
         }
 
-        self.table.claim(cx);
         let inset = cx.theme().metrics.inset;
-        let framed = page::framed(window, cx);
-        let width = page::bleed_width(window, cx);
-        if (width - self.width).abs() >= px(0.5) {
-            self.width = width;
-            self.table.set_width(width, cx);
-        }
-
-        let viewport = match framed {
-            true => page::past_border(page::viewport(&self.scrollbar, inset, window, cx)),
-            false => page::viewport(&self.scrollbar, inset, window, cx),
-        };
-        self.table
-            .update(cx, |table, _| table.set_viewport(viewport));
+        self.width = Page::table_width(window, cx);
 
         let context_menu = self.context_menu.and_then(|position| {
             let menu = self.menu(cx)?;
@@ -934,18 +922,15 @@ impl Render for DetailView {
             .relative()
             .size_full()
             .child(
-                Scroller::new("detail-page", &self.scrollbar)
+                Page::new("detail-page", &self.scrollbar)
                     .hold()
-                    .bottom_inset(crate::chrome::Chrome::track_bottom(cx))
-                    .top_inset(page::below_head(window, cx))
-                    .map(|page| crate::chrome::Chrome::sides(Pixels::ZERO, window, cx).pad(page))
                     .pt(inset)
                     .pb(inset)
                     .child(div().px(inset).child(self.header(window, cx)))
                     .when_some(countdown, |this, pill| {
                         this.child(div().flex().px(inset).pb_6().child(pill))
                     })
-                    .child(page::bleed(table(&self.table), framed, cx))
+                    .table(&self.table)
                     .children(self.notices(cx))
                     .child(
                         div()

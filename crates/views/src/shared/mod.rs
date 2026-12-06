@@ -31,6 +31,7 @@ pub(crate) mod soloist;
 pub(crate) mod station_editor;
 pub(crate) mod station_menu;
 pub(crate) mod steps;
+pub(crate) mod table_memory;
 pub(crate) mod tag_editor;
 pub(crate) mod text;
 pub(crate) mod theme_miniature;

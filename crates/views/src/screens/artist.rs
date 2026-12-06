@@ -33,11 +33,14 @@ use crate::shared::countdown;
 use crate::shared::cover_viewer::CoverViewer;
 use crate::shared::hero::{HeroMetaStrip, HeroPlayButton, PageHero};
 use crate::shared::menus::{ItemMenu, artist_menu};
-use crate::shared::page;
+use crate::shared::page::{Page, Seat};
 use crate::shared::picks::{Picks, Shape};
 use crate::shared::shelved::Shelved;
 use crate::shared::shelves::{Rail, RailSpec};
-use crate::shared::tracks::{PlaybackStatus, TrackSource, Tracks, drop_picked, playback_status};
+use crate::shared::table_memory::TableMemory;
+use crate::shared::tracks::{
+    PlaybackStatus, TrackSource, TrackTable as _, Tracks, playback_status,
+};
 use crate::shared::trouble;
 
 const SECTION: &str = "artist";
@@ -270,13 +273,9 @@ impl ArtistView {
         })
         .detach();
         cx.subscribe(&table, |this, _, event, cx| match event {
-            TableEvent::DoubleClicked(display) => {
-                page::play(&this.table, &this.playback, *display, cx)
-            }
-            TableEvent::Activated(display) => {
-                page::play_or_toggle(&this.table, &this.playback, *display, cx)
-            }
-            TableEvent::Removed => drop_picked(&this.table, cx),
+            TableEvent::DoubleClicked(display) => this.table.play(*display, cx),
+            TableEvent::Activated(display) => this.table.play_or_toggle(*display, cx),
+            TableEvent::Removed => this.table.drop_picked(cx),
             _ => this.persist(cx),
         })
         .detach();
@@ -323,13 +322,7 @@ impl ArtistView {
     }
 
     fn persist(&mut self, cx: &mut Context<Self>) {
-        page::store(
-            &self.settings.clone(),
-            &self.table.clone(),
-            SECTION,
-            SECTION,
-            cx,
-        );
+        TableMemory::of(SECTION).store(&self.settings, &self.table, cx);
     }
 
     fn rebuild(&mut self, cx: &mut Context<Self>) {
@@ -1347,13 +1340,17 @@ impl Render for ArtistView {
 
         let theme = *cx.theme();
         let inset = theme.metrics.inset;
-        let previous = self.width;
-        page::resize(&self.table, &mut self.width, inset, window, cx);
+        let width = Page::framed_width(window, cx);
+        let resized = (width - self.width).abs() >= px(0.5);
+        if resized {
+            self.width = width;
+            self.table.set_width(width, cx);
+        }
 
         let scroll = self.scrollbar.read(cx).scroll().clone();
         self.settle_release_padding(scrolled(&scroll));
         self.hold_releases(window, cx);
-        if self.width != previous {
+        if resized {
             self.scrollbar
                 .update(cx, |bar, cx| bar.set_max_offset(None, cx));
         }
@@ -1363,10 +1360,13 @@ impl Render for ArtistView {
             self.popular_page = 0;
         }
         if self.mode == Mode::List {
-            self.table.claim(cx);
-            let viewport = page::past_border(page::viewport(&self.scrollbar, inset, window, cx));
-            self.table
-                .update(cx, |table, _| table.set_viewport(viewport));
+            // The popular songs open the second child, under the hero
+            let seat = Seat {
+                place: 1,
+                lead: inset,
+                framed: true,
+            };
+            seat.follow(&self.table, &self.scrollbar, window, cx);
         }
 
         let picked = self.track_context.and_then(|(place, position)| {
