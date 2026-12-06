@@ -4,7 +4,7 @@ use crate::session::Session;
 use anyhow::{Context as _, Result};
 
 use crate::{auth::sign_in_error, collection, wire};
-use music::{Contributor, Playlist, UserDetail, UserProfile};
+use music::{Contributor, ItemId, Playlist, UserDetail, UserProfile};
 use spotifyapis::proto::extended_metadata::{ExtensionKind, IdentityProfile};
 use spotifyapis::proto::user_profile_view::PublicPlaylist;
 
@@ -138,7 +138,7 @@ fn listed(found: PublicPlaylist) -> Option<Playlist> {
 
     Some(Playlist {
         revision: None,
-        id: id.to_owned(),
+        id: ItemId::provider(id),
         name: found.name,
         owner: if found.owner_name.is_empty() {
             owner_id.to_owned()

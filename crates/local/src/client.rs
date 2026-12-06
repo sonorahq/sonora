@@ -10,9 +10,9 @@ use music::features::{FileDeletion, PlaylistCovers, PlaylistFiles, PlaylistOrder
 use music::order;
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Genre, GenreDetail,
-    GenreItem, GenreSection, HomeFeed, ImportedPlaylist, LOCAL_GENRE_PREFIX, MediaKind, MusicApi,
-    Playlist, PlaylistDetail, SavedArtist, ScanReport, Track, TrackId, TrackTags, UserProfile,
-    distinct_covers,
+    GenreItem, GenreSection, HomeFeed, ImportedPlaylist, ItemId, LOCAL_GENRE_PREFIX, MediaKind,
+    MusicApi, Playlist, PlaylistDetail, SavedArtist, ScanReport, Track, TrackId, TrackTags,
+    UserProfile, distinct_covers,
 };
 use storage::Database;
 
@@ -94,16 +94,16 @@ impl Lookup {
             if let Some(album) = &track.album_id {
                 lookup
                     .album_tracks
-                    .entry(album.clone())
+                    .entry(album.text())
                     .or_default()
                     .push(at);
             }
         }
         for (at, album) in scanned.albums.iter().enumerate() {
-            lookup.albums.entry(album.id.clone()).or_insert(at);
+            lookup.albums.entry(album.id.to_string()).or_insert(at);
         }
         for (at, artist) in scanned.artists.iter().enumerate() {
-            lookup.artists.entry(artist.id.clone()).or_insert(at);
+            lookup.artists.entry(artist.id.to_string()).or_insert(at);
         }
         for (moves, into) in [
             (&scanned.report.moved, &mut lookup.moved),
@@ -177,7 +177,7 @@ impl LocalClient {
     /// Keeps old album links usable after an entire folder-based album moves.
     fn current_album_id(&self, id: &str) -> String {
         self.local_album(id)
-            .map_or_else(|| id.to_owned(), |album| album.id.clone())
+            .map_or_else(|| id.to_owned(), |album| album.id.to_string())
     }
 
     /// Old IDs written by a scan's previous client belong to the same removal, unless reused.
@@ -237,7 +237,7 @@ impl LocalClient {
     fn album_track_paths(&self, track_id: &str) -> Vec<PathBuf> {
         let Some(album_id) = self
             .track_by_id(track_id)
-            .and_then(|track| track.album_id.as_deref())
+            .and_then(|track| track.album_id.as_ref().map(ItemId::as_str))
         else {
             return Vec::new();
         };
@@ -304,7 +304,7 @@ fn playlist_from(stored: Stored, tracks: &[impl Borrow<Track>]) -> Playlist {
         .map(|path| format!("file://{}", path.display()));
     Playlist {
         revision: None,
-        id: stored.id,
+        id: ItemId::local(stored.id),
         name: stored.name,
         owner: String::new(),
         owner_id: String::new(),
@@ -370,10 +370,9 @@ impl MusicApi for LocalClient {
                 .tracks
                 .iter()
                 .filter(|track| {
-                    track
-                        .artist_refs
-                        .iter()
-                        .any(|artist_ref| artist_ref.id.as_deref() == Some(artist_id))
+                    track.artist_refs.iter().any(|artist_ref| {
+                        artist_ref.id.as_ref().map(ItemId::as_str) == Some(artist_id)
+                    })
                 })
                 .cloned()
                 .collect(),
@@ -381,10 +380,9 @@ impl MusicApi for LocalClient {
                 .albums
                 .iter()
                 .filter(|album| {
-                    album
-                        .artist_refs
-                        .iter()
-                        .any(|artist_ref| artist_ref.id.as_deref() == Some(artist_id))
+                    album.artist_refs.iter().any(|artist_ref| {
+                        artist_ref.id.as_ref().map(ItemId::as_str) == Some(artist_id)
+                    })
                 })
                 .cloned()
                 .collect(),
@@ -397,13 +395,13 @@ impl MusicApi for LocalClient {
         let scanned = &self.scanned;
         let credits = |refs: &[music::ArtistRef]| {
             refs.iter()
-                .any(|artist_ref| artist_ref.id.as_deref() == Some(artist_id))
+                .any(|artist_ref| artist_ref.id.as_ref().map(ItemId::as_str) == Some(artist_id))
         };
         let guested: HashSet<&str> = scanned
             .tracks
             .iter()
             .filter(|track| credits(&track.artist_refs))
-            .filter_map(|track| track.album_id.as_deref())
+            .filter_map(|track| track.album_id.as_ref().map(ItemId::as_str))
             .collect();
         let mut appears_on: Vec<Album> = scanned
             .albums
@@ -620,13 +618,13 @@ impl MusicApi for LocalClient {
         for artist in page
             .artist_refs
             .iter()
-            .filter_map(|artist| artist.id.as_deref())
+            .filter_map(|artist| artist.id.as_ref().map(ItemId::as_str))
         {
             for album in &scanned.albums {
                 let theirs = album
                     .artist_refs
                     .iter()
-                    .any(|credit| credit.id.as_deref() == Some(artist));
+                    .any(|credit| credit.id.as_ref().map(ItemId::as_str) == Some(artist));
                 if theirs && seen.insert(album.id.as_str()) {
                     also_like.push(album.clone());
                 }
@@ -699,7 +697,7 @@ impl MusicApi for LocalClient {
         for track in &scanned.tracks {
             for tag in &track.meta.tags {
                 let genre = genres.entry(tag.to_lowercase()).or_insert_with(|| Genre {
-                    id: format!("{LOCAL_GENRE_PREFIX}{}", tag.to_lowercase()),
+                    id: ItemId::local(format!("{LOCAL_GENRE_PREFIX}{}", tag.to_lowercase())),
                     name: tag.clone(),
                     cover: None,
                 });
@@ -737,7 +735,7 @@ impl MusicApi for LocalClient {
             .unwrap_or_else(|| tag.to_owned());
         let albums: HashSet<&str> = tracks
             .iter()
-            .filter_map(|track| track.album_id.as_deref())
+            .filter_map(|track| track.album_id.as_ref().map(ItemId::as_str))
             .collect();
         let mut sections = Vec::new();
         let items: Vec<GenreItem> = scanned

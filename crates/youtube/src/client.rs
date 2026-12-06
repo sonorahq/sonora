@@ -188,7 +188,7 @@ impl MusicApi for YouTubeClient {
         let mut albums: Vec<Album> = albums.into_iter().map(wire::album).collect();
         albums.sort_by_key(|album| std::cmp::Reverse(album.release_date));
         let releases = stream::iter(albums)
-            .map(|album| async move { (self.album_tracks(&album.id).await, album.id) })
+            .map(|album| async move { (self.album_tracks(album.id.as_str()).await, album.id) })
             .buffered(ALBUM_READS)
             .collect::<Vec<_>>();
         let (ranked, releases) = tokio::join!(ranked, releases);
@@ -449,7 +449,7 @@ impl MusicApi for YouTubeClient {
             .into_iter()
             .chain(artist.singles)
             .map(wire::album)
-            .filter(|album| album.id != album_id)
+            .filter(|album| album.id.as_str() != album_id)
             .take(SUGGESTIONS)
             .collect();
         Ok(AlbumCatalogue {

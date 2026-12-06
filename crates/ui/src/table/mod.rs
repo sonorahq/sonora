@@ -27,6 +27,7 @@ use crate::motion::Glowing as _;
 use crate::pin::{DraggedPin, Pin, Pinnable, Spot};
 use crate::popup::Popup;
 use crate::scrollbar::Scrollbar;
+use crate::scroller::middle_scroll;
 use crate::skeleton::Skeleton;
 use crate::theme::ActiveTheme as _;
 use crate::tooltip::{ClippedText, Perch, Tipped as _};
@@ -1017,6 +1018,9 @@ pub struct TableState<S: TableSource> {
     bar: Option<Entity<Scrollbar>>,
     context_menu: Option<OpenMenu>,
     moving: Option<(usize, usize)>,
+    /// The head the left button went down on. Only a release on that same head sorts, so a
+    /// press elsewhere on the page that ends over the head leaves the order alone.
+    pressed: Option<usize>,
     sizing: Option<Sizing>,
     column_menu: Option<Point<Pixels>>,
     /// The gap a dragged row would land in, counted in displayed rows.
@@ -1110,6 +1114,7 @@ impl<S: TableSource> TableState<S> {
             bar: None,
             context_menu: None,
             moving: None,
+            pressed: None,
             sizing: None,
             column_menu: None,
             drop_gap: None,
@@ -1738,6 +1743,7 @@ impl<S: TableSource> TableState<S> {
 
     fn finish_column_drag(&mut self, cx: &mut Context<Self>) {
         self.sizing = None;
+        self.pressed = None;
         let Some((from, to)) = self.moving.take() else {
             return;
         };
@@ -1893,6 +1899,12 @@ impl<S: TableSource> TableState<S> {
                         .when(dragged, |this| this.bg(theme.table_active))
                         .when(sortable, |this| {
                             this.cursor_pointer()
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _: &MouseDownEvent, _, _| {
+                                        this.pressed = Some(ix);
+                                    }),
+                                )
                                 .glow_text(
                                     theme.table_head_foreground,
                                     theme.foreground,
@@ -1902,7 +1914,10 @@ impl<S: TableSource> TableState<S> {
                                 .on_mouse_up(
                                     MouseButton::Left,
                                     cx.listener(move |this, _: &MouseUpEvent, _, cx| {
-                                        if this.moving.is_some() || this.sizing.is_some() {
+                                        if this.pressed.take() != Some(ix)
+                                            || this.moving.is_some()
+                                            || this.sizing.is_some()
+                                        {
                                             return;
                                         }
                                         this.toggle_sort(ix, cx);
@@ -2650,9 +2665,12 @@ impl<S: TableSource> Render for TableState<S> {
                             }),
                     ),
             )
+            // The head blocks the pointer from the scroller behind it, so it starts the
+            // scroller's middle-button auto-scroll itself.
             .child(
                 div()
                     .block_mouse_except_scroll()
+                    .when_some(self.bar.clone(), |this, bar| middle_scroll(this, &bar))
                     .absolute()
                     .top(pinned)
                     .left_0()

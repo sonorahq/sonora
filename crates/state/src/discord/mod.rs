@@ -6,7 +6,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use artwork::{ArtworkQuery, ArtworkSearch};
 use discord_rich_presence::{DiscordIpc, activity};
 use gpui::{App, AppContext as _, Context, Entity, Global, Task};
-use music::{MediaKind, MusicProvider, Track, TrackId};
+use music::{ItemId, MediaKind, MusicProvider, Track, TrackId};
 use tokio::sync::watch;
 
 use crate::{
@@ -162,7 +162,7 @@ struct Discord {
     asked: Option<Wanted>,
     /// The artist whose picture the last presence went without, asked of `portraits` once it is
     /// published.
-    portrait: Option<String>,
+    portrait: Option<ItemId>,
     lookup: Option<Task<()>>,
     _worker: Task<()>,
 }
@@ -474,7 +474,7 @@ impl Discord {
     ) -> Option<Badge> {
         let provider_badge = || {
             provider.map(|provider| Badge {
-                image: music::credentials::kind(provider.slug()).to_owned(),
+                image: provider.kind().to_owned(),
                 text: provider.name().to_owned(),
             })
         };
@@ -495,7 +495,7 @@ impl Discord {
                 let picture = match self.portraits.read(cx).get(id) {
                     Some(picture) => picture.filter(|url| shareable(url)).map(str::to_owned),
                     None => {
-                        self.portrait = Some(id.to_owned());
+                        self.portrait = Some(id.clone());
                         None
                     }
                 };
@@ -530,7 +530,7 @@ impl Discord {
             .then(|| {
                 track
                     .album_id
-                    .as_deref()
+                    .as_ref()
                     .and_then(|album| self.cover.read(cx).large_for(album))
                     .map(str::to_owned)
                     .or_else(|| track.cover.as_deref().map(str::to_owned))
@@ -564,7 +564,7 @@ impl Discord {
         // a provider url or a local file, neither of which leaves the machine, only the picture
         let source = track
             .album_id
-            .as_deref()
+            .as_ref()
             .and_then(|album| self.cover.read(cx).large_for(album))
             .map(str::to_owned)
             .or_else(|| track.cover.as_deref().map(str::to_owned))
@@ -841,12 +841,12 @@ fn buttons(
 }
 
 /// The id and name of the track's first credited artist that has an artist page.
-fn first_artist(track: &Track) -> Option<(&str, &str)> {
+fn first_artist(track: &Track) -> Option<(&ItemId, &str)> {
     track
         .artist_refs
         .iter()
         .filter(|artist| !artist.channel)
-        .find_map(|artist| Some((artist.id.as_deref()?, artist.name.as_str())))
+        .find_map(|artist| Some((artist.id.as_ref()?, artist.name.as_str())))
 }
 
 /// Whether Discord can show the image at `url`: it fetches only https, and refuses a url past

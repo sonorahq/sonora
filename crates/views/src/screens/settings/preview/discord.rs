@@ -177,7 +177,7 @@ pub(in crate::screens::settings) fn preview(
     // the artist's picture is asked for only while the badge can show it
     let portrait = sample
         .artist_id
-        .as_deref()
+        .as_ref()
         .filter(|_| choice == DiscordBadge::Artist && !hidden && public_art)
         .and_then(|id| {
             Sonora::global(cx)

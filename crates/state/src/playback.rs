@@ -12,7 +12,7 @@ use music::connect::{self, Command, Repeat};
 use music::features::{CollectionRadio, Radio};
 use music::vault::Vault;
 use music::{
-    Analyzer, Ask, Contributor, Features, Meter, MusicApi, PlaybackConfig,
+    Analyzer, Ask, Contributor, Features, ItemId, Meter, MusicApi, PlaybackConfig,
     PlaybackEvent as BackendEvent, PlaybackEvents, PlaybackFactory, Player, Quality, RadioSeed,
     Spectrum, Track, TrackId, TrackSignal, Transcode, Tuning,
 };
@@ -144,7 +144,7 @@ const KEYS_FAQ: &str = "https://sonorahq.org/faq#spotify-playback-keys";
 struct Warm {
     origin: Origin,
     /// The tracks, the radio continuation and when they arrived.
-    loaded: Option<(Vec<Track>, Option<String>, Instant)>,
+    loaded: Option<(Vec<Track>, Option<station::Next>, Instant)>,
     /// The fetch while it runs unclaimed. A press moves it to the playback's `fetch`.
     fetch: Option<Task<()>>,
     /// Drops `loaded` once `WARM_TTL` is up, so tracks no press can use any more are not held.
@@ -418,7 +418,9 @@ pub enum Whence {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Origin {
     pub whence: Whence,
-    pub id: String,
+    /// The collection, or the seed track of a track's radio. The saved songs and the local
+    /// files carry an empty one.
+    pub id: ItemId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<SharedString>,
 }
@@ -432,32 +434,41 @@ impl PartialEq for Origin {
 impl Eq for Origin {}
 
 impl Origin {
-    pub fn album(id: impl Into<String>) -> Self {
+    pub fn album(id: ItemId) -> Self {
         Self::of(Whence::Album, id)
     }
 
-    pub fn playlist(id: impl Into<String>) -> Self {
+    pub fn playlist(id: ItemId) -> Self {
         Self::of(Whence::Playlist, id)
     }
 
-    pub fn artist(id: impl Into<String>) -> Self {
+    pub fn artist(id: ItemId) -> Self {
         Self::of(Whence::Artist, id)
     }
 
-    pub fn radio(id: impl Into<String>) -> Self {
-        Self::of(Whence::Radio, id)
+    /// The radio `seed` starts. A station seeds none, and comes back with an empty id.
+    pub fn radio(seed: &TrackId) -> Self {
+        Self::of(Whence::Radio, ItemId::of_track(seed).unwrap_or_default())
     }
 
-    pub fn collection_radio(seed: RadioSeed, id: impl Into<String>) -> Self {
+    pub fn collection_radio(seed: RadioSeed, id: ItemId) -> Self {
         Self::of(Whence::CollectionRadio(seed), id)
     }
 
     pub fn saved() -> Self {
-        Self::of(Whence::Saved, String::new())
+        Self::of(Whence::Saved, ItemId::default())
     }
 
     pub fn local() -> Self {
-        Self::of(Whence::Local, String::new())
+        Self::of(Whence::Local, ItemId::default())
+    }
+
+    /// The shelf whose provider holds the collection.
+    pub fn shelf(&self) -> Shelf {
+        match self.whence {
+            Whence::Local => Shelf::Local,
+            _ => Shelf::of(&self.id),
+        }
     }
 
     pub fn named(mut self, name: impl Into<SharedString>) -> Self {
@@ -478,14 +489,14 @@ impl Origin {
         &self,
         client: &dyn MusicApi,
         features: &Features,
-    ) -> Result<(Vec<Track>, Option<String>)> {
+    ) -> Result<(Vec<Track>, Option<station::Next>)> {
         let tracks = match self.whence {
-            Whence::Album => client.album_tracks(&self.id).await?,
-            Whence::Playlist => client.playlist_tracks(&self.id).await?,
-            Whence::Artist => client.artist_tracks(&self.id).await?,
+            Whence::Album => client.album_tracks(self.id.as_str()).await?,
+            Whence::Playlist => client.playlist_tracks(self.id.as_str()).await?,
+            Whence::Artist => client.artist_tracks(self.id.as_str()).await?,
             Whence::Saved => client.saved_tracks().await?,
             Whence::Radio if !features.has::<dyn Radio>() => {
-                return Ok((vec![client.track(&self.id).await?], None));
+                return Ok((vec![client.track(self.id.as_str()).await?], None));
             }
             Whence::CollectionRadio(_) if !features.has::<dyn Radio>() => {
                 anyhow::bail!("the provider seeds no radio")
@@ -507,43 +518,66 @@ impl Origin {
         &self,
         client: &dyn MusicApi,
         features: &Features,
-        from: Option<&str>,
-    ) -> Result<(Vec<Track>, Option<String>)> {
+        from: Option<&station::Next>,
+    ) -> Result<(Vec<Track>, Option<station::Next>)> {
         let radio = features
             .get::<dyn Radio>()
             .context("the provider seeds no radio")?;
         match self.whence {
             Whence::CollectionRadio(seed) => {
                 let native = features.get::<dyn CollectionRadio>();
-                station::collection_radio(client, &*radio, native.as_deref(), seed, &self.id, from)
-                    .await
+                station::collection_radio(
+                    client,
+                    &*radio,
+                    native.as_deref(),
+                    seed,
+                    self.id.as_str(),
+                    from,
+                )
+                .await
             }
-            _ => radio.track_radio(&self.id, from).await,
+            _ => {
+                let token = match from {
+                    Some(next) => Some(next.provider().context("a song's radio is never blended")?),
+                    None => None,
+                };
+                let (tracks, next) = radio.track_radio(self.id.as_str(), token).await?;
+                Ok((tracks, next.map(station::Next::Provider)))
+            }
         }
     }
 
-    fn of(whence: Whence, id: impl Into<String>) -> Self {
+    fn of(whence: Whence, id: ItemId) -> Self {
         Self {
             whence,
-            id: id.into(),
+            id,
             name: None,
         }
     }
 }
 
+/// The origin a pin plays as. The settings keep a pin's id as text, so this reads it back.
 impl From<&Pin> for Origin {
     fn from(pin: &Pin) -> Self {
+        let stored = || crate::pinned_item(pin);
         let origin = match pin.kind {
-            PinKind::Album => Origin::album(pin.id.clone()),
-            PinKind::Playlist => Origin::playlist(pin.id.clone()),
-            PinKind::Artist => Origin::artist(pin.id.clone()),
-            PinKind::Song => Origin::radio(pin.id.clone()),
+            PinKind::Album => Origin::album(stored()),
+            PinKind::Playlist => Origin::playlist(stored()),
+            PinKind::Artist => Origin::artist(stored()),
+            PinKind::Song => Origin::radio(&crate::pinned_track(pin)),
             PinKind::Liked => Origin::saved(),
-            // A station is tuned in rather than fetched, so its origin is one nothing loads
-            PinKind::Station => Origin::of(Whence::Local, pin.id.clone()),
+            // A station is tuned in rather than fetched, so its origin is one nothing loads, and
+            // its address serves only to tell two stations apart
+            PinKind::Station => Origin::of(Whence::Local, stored()),
         };
         origin.named(pin.title.clone())
     }
+}
+
+/// What a queue fetch reads: a whole collection, or one song by its id.
+enum Wanted {
+    Collection(Origin),
+    Song(TrackId),
 }
 
 /// A station the queue was started from: the collection its tracks are tagged with, and the
@@ -556,9 +590,9 @@ struct Station {
 
 impl Station {
     /// The station of `origin`, a radio, that the provider continues at `next`.
-    fn of(origin: Origin, next: String) -> Self {
+    fn of(origin: Origin, next: station::Next) -> Self {
         Self {
-            rest: station::Station::new(origin.id.clone(), next),
+            rest: station::Station::new(origin.id.to_string(), next),
             origin,
         }
     }
@@ -1117,10 +1151,10 @@ impl Playback {
             fastrand::shuffle(&mut upcoming);
         }
         let context = origin.and_then(|origin| match origin.whence {
-            Whence::Radio => Some(connect::Collection::Radio(origin.id.clone())),
+            Whence::Radio => Some(connect::Collection::Radio(origin.id.to_string())),
             Whence::CollectionRadio(seed) => Some(connect::Collection::CollectionRadio(
                 seed,
-                origin.id.clone(),
+                origin.id.to_string(),
             )),
             _ => collection_of(origin),
         });
@@ -1470,7 +1504,7 @@ impl Playback {
             return self.start(vec![seed.clone()], 0, None, cx);
         }
 
-        let origin = Origin::radio(id.to_string()).named(seed.name.clone());
+        let origin = Origin::radio(&id).named(seed.name.clone());
         if self.client_for(Shelf::of_track(&id), cx).is_none() {
             return;
         }
@@ -1492,7 +1526,7 @@ impl Playback {
             async move {
                 let (mut tracks, next) = radio.track_radio(&id.to_string(), None).await?;
                 tracks.retain(|track| track.id != seed_id && track.playable);
-                Ok((tracks, next))
+                Ok((tracks, next.map(station::Next::Provider)))
             },
             move |this, loaded, cx| match loaded {
                 Ok((tracks, next)) if this.origin(cx) == Some(&origin) => {
@@ -1816,13 +1850,11 @@ impl Playback {
         if pin.kind == PinKind::Station {
             return;
         }
-        let origin = (pin.kind != PinKind::Song).then(|| Origin::from(pin));
-        self.enqueue_from(
-            &pin.id,
-            origin,
-            QueuePlacement::Gap(gap.unwrap_or(usize::MAX)),
-            cx,
-        );
+        let wanted = match pin.kind {
+            PinKind::Song => Wanted::Song(crate::pinned_track(pin)),
+            _ => Wanted::Collection(Origin::from(pin)),
+        };
+        self.enqueue_from(wanted, QueuePlacement::Gap(gap.unwrap_or(usize::MAX)), cx);
     }
 
     /// Fetches any collection through the same queue placement path.
@@ -1832,8 +1864,7 @@ impl Playback {
         placement: QueuePlacement,
         cx: &mut Context<Self>,
     ) {
-        let id = origin.id.clone();
-        self.enqueue_from(&id, Some(origin), placement, cx);
+        self.enqueue_from(Wanted::Collection(origin), placement, cx);
     }
 
     fn client_for(&self, shelf: Shelf, cx: &Context<Self>) -> Option<Arc<dyn MusicApi>> {
@@ -1860,18 +1891,20 @@ impl Playback {
     /// toast once they land or the fetch fails. One fetch runs at a time, and a second request
     /// while one runs is dropped before it shows anything. The tracks keep `origin` as the
     /// collection they were queued from.
-    fn enqueue_from(
-        &mut self,
-        id: &str,
-        origin: Option<Origin>,
-        placement: QueuePlacement,
-        cx: &mut Context<Self>,
-    ) {
+    fn enqueue_from(&mut self, wanted: Wanted, placement: QueuePlacement, cx: &mut Context<Self>) {
         if self.enqueue.is_some() {
             return;
         }
-        let Some(client) = self.client_for(Shelf::of(id), cx) else {
+        let shelf = match &wanted {
+            Wanted::Collection(origin) => origin.shelf(),
+            Wanted::Song(id) => Shelf::of_track(id),
+        };
+        let Some(client) = self.client_for(shelf, cx) else {
             return;
+        };
+        let origin = match &wanted {
+            Wanted::Collection(origin) => Some(origin.clone()),
+            Wanted::Song(_) => None,
         };
         let source = match origin.as_ref().map(|origin| origin.whence) {
             Some(Whence::Album) => "album",
@@ -1879,17 +1912,17 @@ impl Playback {
             Some(Whence::Artist) => "artist",
             _ => "tracks",
         };
-        let id = id.to_owned();
-        let from = origin.clone();
-        let features = self.features(Shelf::of(&id), cx);
+        let features = self.features(shelf, cx);
         self.enqueue = Some(Io::global(cx).load(
             async move {
-                match from {
-                    Some(origin) => origin
+                match wanted {
+                    Wanted::Collection(origin) => origin
                         .load(&*client, &features)
                         .await
                         .map(|(tracks, _)| tracks),
-                    None => client.track(&id).await.map(|track| vec![track]),
+                    Wanted::Song(id) => {
+                        client.track(&id.to_string()).await.map(|track| vec![track])
+                    }
                 }
             },
             move |this, loaded, cx| {
@@ -1967,7 +2000,7 @@ impl Playback {
         if self.warm.as_ref().is_some_and(|warm| warm.serves(origin)) {
             return;
         }
-        let Some(client) = self.client_for(Shelf::of(&origin.id), cx) else {
+        let Some(client) = self.client_for(origin.shelf(), cx) else {
             return;
         };
         self.warm = Some(Warm {
@@ -2004,7 +2037,7 @@ impl Playback {
         cx: &mut Context<Self>,
     ) -> Task<()> {
         let io = Io::global(cx);
-        let features = self.features(Shelf::of(&origin.id), cx);
+        let features = self.features(origin.shelf(), cx);
         cx.spawn(async move |this, cx| {
             if !dwell.is_zero() {
                 cx.background_executor().timer(dwell).await;
@@ -2023,7 +2056,7 @@ impl Playback {
     fn collected(
         &mut self,
         origin: Origin,
-        loaded: Result<(Vec<Track>, Option<String>)>,
+        loaded: Result<(Vec<Track>, Option<station::Next>)>,
         cx: &mut Context<Self>,
     ) {
         let pressed = match self.awaits(&origin) {
@@ -2090,7 +2123,7 @@ impl Playback {
         &mut self,
         origin: Origin,
         tracks: Vec<Track>,
-        next: Option<String>,
+        next: Option<station::Next>,
         shuffled: bool,
         cx: &mut Context<Self>,
     ) {
@@ -2162,7 +2195,7 @@ impl Playback {
     /// rather than repeated. Shows Loading only when nothing plays yet, so a failure
     /// mid-playback is logged rather than shown.
     fn gather(&mut self, origin: Origin, shuffled: bool, cx: &mut Context<Self>) {
-        let Some(client) = self.client_for(Shelf::of(&origin.id), cx) else {
+        let Some(client) = self.client_for(origin.shelf(), cx) else {
             return;
         };
         if self.awaits(&origin) {
@@ -2347,14 +2380,14 @@ impl Playback {
         let Some(station) = self.station.clone() else {
             return;
         };
-        let Some(client) = self.client_for(Shelf::of(&station.origin.id), cx) else {
+        let Some(client) = self.client_for(station.origin.shelf(), cx) else {
             return;
         };
 
         let heard = self.queue.read(cx).ids();
-        let features = self.features(Shelf::of(&station.origin.id), cx);
+        let features = self.features(station.origin.shelf(), cx);
         let seed = station.origin.clone();
-        let token = station.rest.next().to_owned();
+        let token = station.rest.next().clone();
         self.topping = Some(Io::global(cx).load(
             async move {
                 let (mut tracks, next) = seed.station(&*client, &features, Some(&token)).await?;
@@ -2440,7 +2473,7 @@ impl Playback {
         let queued = self.queue.read(cx).ids();
         self.seeded = Some(id.clone());
         let title = seed.name.clone();
-        let origin = Origin::radio(id.to_string()).named(seed.name);
+        let origin = Origin::radio(&id).named(seed.name);
         self.suggest = Some(Io::global(cx).load(
             async move {
                 let (mut tracks, _) = radio.track_radio(&id.to_string(), None).await?;
@@ -2623,7 +2656,7 @@ impl Playback {
             return self.next(cx);
         };
 
-        let origin = Origin::radio(id.to_string()).named(seed.name.clone());
+        let origin = Origin::radio(&id).named(seed.name.clone());
         let heard = self.queue.read(cx).ids();
         self.sought = None;
         self.fetch = Some(Io::global(cx).load(
@@ -2703,7 +2736,7 @@ impl Playback {
 
     /// The station `id` as listed, without the song it says it plays, while it is the one that
     /// plays.
-    pub fn bare_station(&self, id: &str) -> Option<Track> {
+    pub fn bare_station(&self, id: &TrackId) -> Option<Track> {
         self.on_air.bare(id).cloned()
     }
 

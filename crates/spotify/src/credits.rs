@@ -1,6 +1,6 @@
 //! A song's credits as Spotify's desktop credits dialog lists them.
 
-use music::{Credit, CreditSection};
+use music::{Credit, CreditSection, ItemId};
 use spotifyapis::proto::track_credits::TrackCredits;
 
 /// Spotify's credits dialog as song page credits, one per role, then its sources.
@@ -23,7 +23,7 @@ pub(crate) fn credits(found: TrackCredits) -> Vec<Credit> {
                 .uri
                 .strip_prefix("spotify:artist:")
                 .filter(|id| !id.is_empty())
-                .map(str::to_owned);
+                .map(ItemId::provider);
             let roles = match artist.subroles.is_empty() {
                 true => vec![String::new()],
                 false => artist.subroles,

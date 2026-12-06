@@ -1,7 +1,7 @@
 //! A song's credits as YouTube Music's Song credits dialog lists them. The dialog has a few
 //! sections, such as `Written by`, each naming its people one per line.
 
-use music::{Credit, CreditSection};
+use music::{Credit, CreditSection, ItemId};
 use serde_json::Value;
 use ytmusic::{nav::Nav as _, parse::find_renderers};
 
@@ -25,7 +25,7 @@ pub(crate) fn credits(response: &Value) -> Vec<Credit> {
                     role: role.clone(),
                     id: run
                         .str_at(&["navigationEndpoint", "browseEndpoint", "browseId"])
-                        .map(str::to_owned),
+                        .map(ItemId::provider),
                     section: Some(section_of),
                 })
             })

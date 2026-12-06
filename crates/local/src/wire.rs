@@ -13,7 +13,7 @@ use lofty::prelude::Accessor;
 use lofty::probe::Probe;
 use lofty::tag::{ItemKey, Tag};
 use music::{
-    Album, ArtistRef, Credit, LOCAL_ALBUM_PREFIX, LOCAL_ARTIST_PREFIX, LOCAL_TRACK_PREFIX,
+    Album, ArtistRef, Credit, ItemId, LOCAL_ALBUM_PREFIX, LOCAL_ARTIST_PREFIX, LOCAL_TRACK_PREFIX,
     ReleaseType, Track, TrackId, TrackMeta,
 };
 use serde::{Deserialize, Serialize};
@@ -188,7 +188,7 @@ pub fn artist_id(name: &str) -> String {
 /// A navigable local artist, keyed without regard to capitalization.
 pub fn artist_ref(name: &str) -> ArtistRef {
     ArtistRef {
-        id: Some(artist_id(name)),
+        id: Some(ItemId::local(artist_id(name))),
         name: name.to_owned(),
         channel: false,
     }
@@ -672,7 +672,7 @@ pub fn track_from_file(
             artist_refs: track_artist_refs.into(),
             album: album_name.into(),
             album_artist: album_artist.as_deref().unwrap_or_default().into(),
-            album_id: album_id.map(Into::into),
+            album_id: album_id.map(ItemId::local),
             cover: cover.map(Into::into),
             duration,
             added_at: modified_at(path),
@@ -729,7 +729,7 @@ pub fn album_from_tracks(
         .iter()
         .find_map(|track| track.cover.as_deref().map(str::to_owned));
     Album {
-        id: id.to_owned(),
+        id: ItemId::local(id),
         name: name.to_owned(),
         artists,
         artist_refs: artist_refs.to_vec(),

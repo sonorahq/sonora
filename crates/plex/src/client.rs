@@ -9,10 +9,10 @@ use engine::Loudness;
 use music::features::{CollectionRadio, Radio, SmartPlaylists};
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, ArtistRef, Genre,
-    GenreDetail, GenreItem, GenreSection, HomeFeed, MediaKind, MusicApi, Page, Pages, Playlist,
-    PlaylistDetail, RadioSeed, ReleaseType, Report, Rule, RuleVocabulary, SUGGESTIONS, SavedArtist,
-    SignInFailure, SignInProblem, SmartPlaylist, SmartPlaylistUpdate, SmartRules, Track, TrackId,
-    TrackMeta, UserProfile, distinct_covers, escape,
+    GenreDetail, GenreItem, GenreSection, HomeFeed, ItemId, MediaKind, MusicApi, Page, Pages,
+    Playlist, PlaylistDetail, RadioSeed, ReleaseType, Report, Rule, RuleVocabulary, SUGGESTIONS,
+    SavedArtist, SignInFailure, SignInProblem, SmartPlaylist, SmartPlaylistUpdate, SmartRules,
+    Track, TrackId, TrackMeta, UserProfile, distinct_covers, escape,
 };
 use reqwest::Method;
 use reqwest::header::{ACCEPT, HeaderMap, HeaderValue};
@@ -372,7 +372,8 @@ impl PlexClient {
                 id: item
                     .grandparent_rating_key
                     .clone()
-                    .filter(|id| !id.is_empty()),
+                    .filter(|id| !id.is_empty())
+                    .map(ItemId::provider),
                 channel: false,
             }],
         };
@@ -399,7 +400,7 @@ impl PlexClient {
             album_id: item
                 .parent_rating_key
                 .filter(|id| !id.is_empty())
-                .map(Into::into),
+                .map(ItemId::provider),
             cover: cover.map(Into::into),
             duration: Duration::from_millis(item.duration.unwrap_or(0)),
             added_at: item.added_at,
@@ -422,7 +423,11 @@ impl PlexClient {
             true => Vec::new(),
             false => vec![ArtistRef {
                 name: artist.clone(),
-                id: item.parent_rating_key.clone().filter(|id| !id.is_empty()),
+                id: item
+                    .parent_rating_key
+                    .clone()
+                    .filter(|id| !id.is_empty())
+                    .map(ItemId::provider),
                 channel: false,
             }],
         };
@@ -444,7 +449,7 @@ impl PlexClient {
                 .and_then(music::ReleaseDate::parse)
                 .or_else(|| music::ReleaseDate::from_parts(year, 0, 0)),
             label: item.studio.clone().unwrap_or_default(),
-            id: item.rating_key,
+            id: ItemId::provider(item.rating_key),
             name: item.title,
             artists: artist,
             artist_refs,
@@ -458,7 +463,7 @@ impl PlexClient {
     fn artist_card(&self, item: Item) -> SavedArtist {
         SavedArtist {
             cover: self.image(item.thumb.as_deref(), 300),
-            id: item.rating_key,
+            id: ItemId::provider(item.rating_key),
             name: item.title,
             added_at: item.added_at,
         }
@@ -469,7 +474,7 @@ impl PlexClient {
         Playlist {
             revision: None,
             cover: self.image(item.composite.as_deref(), 300),
-            id: item.rating_key,
+            id: ItemId::provider(item.rating_key),
             name: item.title,
             owner_id: self.inner.stored.user.id.clone(),
             owner,
@@ -568,7 +573,7 @@ impl PlexClient {
             .artist_albums(artist_id)
             .await?
             .into_iter()
-            .filter(|album| album.id != album_id)
+            .filter(|album| album.id.as_str() != album_id)
             .take(SUGGESTIONS)
             .collect())
     }
@@ -1367,7 +1372,7 @@ impl MusicApi for PlexClient {
             .directory
             .into_iter()
             .map(|genre| Genre {
-                id: genre.key,
+                id: ItemId::provider(genre.key),
                 name: genre.title,
                 cover: None,
             })
@@ -1379,7 +1384,11 @@ impl MusicApi for PlexClient {
             .genres()
             .await
             .ok()
-            .and_then(|genres| genres.into_iter().find(|genre| genre.id == genre_id))
+            .and_then(|genres| {
+                genres
+                    .into_iter()
+                    .find(|genre| genre.id.as_str() == genre_id)
+            })
             .map_or_else(|| genre_id.to_owned(), |genre| genre.name);
         let albums = self
             .items(

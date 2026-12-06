@@ -35,10 +35,10 @@ pub struct Lyrics {
     picked: bool,
     settled: bool,
     revision: u64,
-    following: Option<String>,
+    following: Option<TrackId>,
     following_query: Option<LyricsQuery>,
     /// The answers looked at most recently, newest first.
-    recent: VecDeque<(String, Found)>,
+    recent: VecDeque<(TrackId, Found)>,
     store: Sheets,
     /// Answers found since the last save, written together once lookups go quiet.
     unsaved: Vec<Unsaved>,
@@ -64,9 +64,9 @@ pub struct Lyrics {
     io: Io,
     task: Option<Task<()>>,
     ahead: Option<Task<()>>,
-    ahead_of: Option<String>,
+    ahead_of: Option<TrackId>,
     /// Rankings being made off the main thread for answers held in memory, by track and stamp.
-    preparing: Vec<(String, u64, Task<()>)>,
+    preparing: Vec<(TrackId, u64, Task<()>)>,
     romanizing: Option<Task<()>>,
     /// The stamp last given to an answer held in memory, which tells a ranking made ahead of it
     /// apart from one of an answer it replaced.
@@ -103,10 +103,10 @@ impl Lyrics {
             if !matches!(event, SessionEvent::LocalChanged) {
                 return;
             }
-            this.recent.retain(|(id, _)| !music::is_local_id(id));
+            this.recent.retain(|(id, _)| !id.is_local());
             this.ahead = None;
             this.ahead_of = None;
-            if this.following.as_deref().is_some_and(music::is_local_id) {
+            if this.following.as_ref().is_some_and(TrackId::is_local) {
                 this.forget(cx);
                 this.follow(cx);
             }
@@ -199,8 +199,8 @@ impl Lyrics {
         &self.state
     }
 
-    pub fn following(&self) -> Option<&str> {
-        self.following.as_deref()
+    pub fn following(&self) -> Option<&TrackId> {
+        self.following.as_ref()
     }
 
     pub fn hits(&self) -> &[LyricsHit] {
@@ -214,12 +214,12 @@ impl Lyrics {
     /// Looks up the lyrics for a song without changing the sheet the player follows.
     pub(crate) fn for_song(
         &self,
-        id: &str,
+        id: &TrackId,
         track: &Track,
         cx: &App,
     ) -> Task<Result<music::Lyrics, LyricsState>> {
         let query = self.query(track, id, cx);
-        if self.following.as_deref() == Some(id)
+        if self.following.as_ref() == Some(id)
             && self.following_query.as_ref() == Some(&query)
             && self.state == LyricsState::Ready
             && let Some(hit) = self.current()
@@ -310,18 +310,11 @@ impl Lyrics {
         let Some(track) = shown.as_ref() else {
             return self.forget(cx);
         };
-        // the lyrics cache keys a track by its text form, as it was stored
-        let Some(id) = track
-            .id
-            .as_ref()
-            .filter(|id| !id.is_station())
-            .map(TrackId::to_string)
-        else {
+        let Some(id) = track.id.as_ref().filter(|id| !id.is_station()) else {
             return self.forget(cx);
         };
-        let id = id.as_str();
         let query = self.query(track, id, cx);
-        if self.following.as_deref() == Some(id) {
+        if self.following.as_ref() == Some(id) {
             if self.following_query.as_ref() == Some(&query) {
                 return;
             }
@@ -358,7 +351,7 @@ impl Lyrics {
     /// return false so [`Self::follow`] can compare their snapshots.
     fn still_following(&self, cx: &App) -> bool {
         let (Some(following), Some(query)) =
-            (self.following.as_deref(), self.following_query.as_ref())
+            (self.following.as_ref(), self.following_query.as_ref())
         else {
             return false;
         };
@@ -376,14 +369,14 @@ impl Lyrics {
             && asks(
                 query,
                 track,
-                self.session.read(cx).slug_for(following),
+                self.session.read(cx).track_slug(following),
                 following,
             )
     }
 
     /// Puts the held answer on screen as ranked for the current settings. Without that ranking
     /// it ranks one off the main thread and keeps a ranking of the same sources up meanwhile.
-    fn show(&mut self, id: &str, found: &Found, query: &LyricsQuery, cx: &mut Context<Self>) {
+    fn show(&mut self, id: &TrackId, found: &Found, query: &LyricsQuery, cx: &mut Context<Self>) {
         let ranking = self.ranking(query.clone());
         if let Some(shown) = found.shown.as_ref().filter(|shown| {
             shown.ranking.query == ranking.query && shown.ranking.enabled == ranking.enabled
@@ -428,7 +421,7 @@ impl Lyrics {
 
     /// Ranks the answer held for `id` off the main thread and keeps the ranking with it, so the
     /// track shows its lyrics the moment it starts, whether it comes up next or is played again.
-    fn prepare(&mut self, id: &str, query: &LyricsQuery, cx: &mut Context<Self>) {
+    fn prepare(&mut self, id: &TrackId, query: &LyricsQuery, cx: &mut Context<Self>) {
         let ranking = self.ranking(query.clone());
         let Some((_, found)) = self.recent.iter().find(|(held, _)| held == id) else {
             return;
@@ -462,7 +455,7 @@ impl Lyrics {
     }
 
     /// Keeps a ranking with the answer held for `id`, unless another answer took its place.
-    fn remember(&mut self, id: &str, stamp: u64, shown: Arc<Shown>) {
+    fn remember(&mut self, id: &TrackId, stamp: u64, shown: Arc<Shown>) {
         if let Some((_, found)) = self
             .recent
             .iter_mut()
@@ -486,7 +479,7 @@ impl Lyrics {
 
     /// Whether `ranking` is what [`Self::ranking`] makes now for `track` under `id`, compared
     /// field by field instead of built.
-    fn ranks_now(&self, ranking: &Ranking, track: &Track, id: &str, cx: &App) -> bool {
+    fn ranks_now(&self, ranking: &Ranking, track: &Track, id: &TrackId, cx: &App) -> bool {
         ranking.enabled == self.enabled_providers
             && ranking.priority == self.priority
             && ranking.worded_first == self.worded_first
@@ -494,7 +487,7 @@ impl Lyrics {
             && asks(
                 &ranking.query,
                 track,
-                self.session.read(cx).slug_for(id),
+                self.session.read(cx).track_slug(id),
                 id,
             )
     }
@@ -551,7 +544,7 @@ impl Lyrics {
     }
 
     /// The answer held in memory for `id`, which becomes the most recently used.
-    fn recall(&mut self, id: &str) -> Option<Found> {
+    fn recall(&mut self, id: &TrackId) -> Option<Found> {
         let index = self.recent.iter().position(|(held, _)| held == id)?;
         let entry = self.recent.remove(index)?;
         let found = entry.1.clone();
@@ -559,13 +552,13 @@ impl Lyrics {
         Some(found)
     }
 
-    fn recalls(&self, id: &str) -> bool {
+    fn recalls(&self, id: &TrackId) -> bool {
         self.recent.iter().any(|(held, _)| held == id)
     }
 
     /// Holds `found` in memory as the newest answer, letting the oldest go past `RECENT`, and
     /// returns the stamp it is held under.
-    fn hold(&mut self, id: String, mut found: Found) -> u64 {
+    fn hold(&mut self, id: TrackId, mut found: Found) -> u64 {
         self.stamp += 1;
         found.stamp = self.stamp;
         self.recent.retain(|(held, _)| *held != id);
@@ -575,7 +568,7 @@ impl Lyrics {
     }
 
     /// Reads the answer stored for `id` off the main thread.
-    fn stored(&self, id: &str, track: &Track, cx: &App) -> Task<Option<Found>> {
+    fn stored(&self, id: &TrackId, track: &Track, cx: &App) -> Task<Option<Found>> {
         let key = self.key(id, track, cx);
         let known: Vec<&'static str> = self
             .providers
@@ -596,12 +589,12 @@ impl Lyrics {
     /// One key per track. The stored answer covers every service that has replied, whichever
     /// are enabled now, and the selection is applied when it is shown. Services that replied
     /// empty are asked again while the stored answer holds nothing usable.
-    fn key(&self, id: &str, track: &Track, cx: &App) -> String {
-        let key = match self.session.read(cx).slug_for(id) {
+    fn key(&self, id: &TrackId, track: &Track, cx: &App) -> String {
+        let key = match self.session.read(cx).track_slug(id) {
             Some(slug) => format!("{slug}:{id}:lyrics"),
             None => format!("{id}:lyrics"),
         };
-        if !music::is_local_id(id) {
+        if !id.is_local() {
             return key;
         }
         let mut hash = std::collections::hash_map::DefaultHasher::new();
@@ -611,7 +604,7 @@ impl Lyrics {
 
     /// The providers a lookup for `id` may ask. The file's own lyrics are read only for a local
     /// file, and the services only when its metadata may go online.
-    fn asked(&self, id: &str, cx: &App) -> Vec<Arc<dyn LyricsProvider>> {
+    fn asked(&self, id: &TrackId, cx: &App) -> Vec<Arc<dyn LyricsProvider>> {
         let online = self.online(id, cx);
         let reads_file = self.reads_file(id, cx);
         let settings = self.settings.read(cx);
@@ -627,7 +620,7 @@ impl Lyrics {
     }
 
     /// Sources whose cached sheets may be shown and sources this lookup may contact.
-    fn sources(&self, id: &str, cx: &App) -> (Vec<&'static str>, Vec<Arc<dyn LyricsProvider>>) {
+    fn sources(&self, id: &TrackId, cx: &App) -> (Vec<&'static str>, Vec<Arc<dyn LyricsProvider>>) {
         let settings = self.settings.read(cx);
         let enabled = self
             .providers
@@ -642,31 +635,36 @@ impl Lyrics {
         (enabled, asked)
     }
 
-    fn query(&self, track: &Track, id: &str, cx: &App) -> LyricsQuery {
-        let key = self.session.read(cx).slug_for(id).map(|provider| TrackKey {
-            provider,
-            id: id.to_owned(),
-        });
+    fn query(&self, track: &Track, id: &TrackId, cx: &App) -> LyricsQuery {
+        let key = self
+            .session
+            .read(cx)
+            .provider_for(id)
+            .map(|provider| TrackKey {
+                provider: provider.slug(),
+                kind: provider.kind(),
+                id: id.to_string(),
+            });
         query_for(track, key)
     }
 
     /// Whether the services may be asked about this track, which a local file only allows when
     /// the user lets its metadata go online.
-    fn online(&self, id: &str, cx: &App) -> bool {
-        !music::is_local_id(id) || self.settings.read(cx).lyrics_for_local_files()
+    fn online(&self, id: &TrackId, cx: &App) -> bool {
+        !id.is_local() || self.settings.read(cx).lyrics_for_local_files()
     }
 
-    fn reads_file(&self, id: &str, cx: &App) -> bool {
-        music::is_local_id(id) && self.settings.read(cx).lyrics_provider_enabled(LOCAL)
+    fn reads_file(&self, id: &TrackId, cx: &App) -> bool {
+        id.is_local() && self.settings.read(cx).lyrics_provider_enabled(LOCAL)
     }
 
     /// Ends a lookup's bookkeeping; true when it was for the track on screen.
-    fn finished(&mut self, id: &str) -> bool {
-        let current = self.following.as_deref() == Some(id);
+    fn finished(&mut self, id: &TrackId) -> bool {
+        let current = self.following.as_ref() == Some(id);
         if current {
             self.task = None;
         }
-        if self.ahead_of.as_deref() == Some(id) {
+        if self.ahead_of.as_ref() == Some(id) {
             self.ahead_of = None;
         }
         current
@@ -688,12 +686,12 @@ impl Lyrics {
         cx.notify();
     }
 
-    fn load(&mut self, id: String, track: Track, cx: &mut Context<Self>) {
+    fn load(&mut self, id: TrackId, track: Track, cx: &mut Context<Self>) {
         self.hits.clear();
         self.state = LyricsState::Loading;
         cx.notify();
 
-        if self.ahead_of.as_deref() == Some(id.as_str()) && self.ahead.is_some() {
+        if self.ahead_of.as_ref() == Some(&id) && self.ahead.is_some() {
             self.task = self.ahead.take();
             self.ahead_of = None;
             return;
@@ -709,15 +707,10 @@ impl Lyrics {
         let Some(track) = queue.track(QueuePosition::Upcoming(0), cx) else {
             return;
         };
-        let Some(id) = track
-            .id
-            .as_ref()
-            .filter(|id| !id.is_station())
-            .map(TrackId::to_string)
-        else {
+        let Some(id) = track.id.clone().filter(|id| !id.is_station()) else {
             return;
         };
-        if self.ahead_of.as_deref() == Some(id.as_str()) {
+        if self.ahead_of.as_ref() == Some(&id) {
             return;
         }
         if self.recalls(&id) {
@@ -745,9 +738,9 @@ impl Lyrics {
         let Some(id) = track.id.as_ref().filter(|id| !id.is_station()) else {
             return true;
         };
-        self.ahead_of.as_deref().is_some_and(|ahead| *id == *ahead)
+        self.ahead_of.as_ref().is_some_and(|ahead| id == ahead)
             || self.recent.iter().any(|(held, found)| {
-                *id == **held
+                id == held
                     && (found
                         .shown
                         .as_ref()
@@ -762,7 +755,7 @@ impl Lyrics {
 
     /// Looks in memory and on disk before asking providers for missing answers or fresh file
     /// tags. Ranks cached and incoming sheets together in the background as replies arrive.
-    fn fetch(&mut self, id: String, track: Track, cx: &mut Context<Self>) -> Task<()> {
+    fn fetch(&mut self, id: TrackId, track: Track, cx: &mut Context<Self>) -> Task<()> {
         let (enabled, asked) = self.sources(&id, cx);
         let key = self.key(&id, &track, cx);
         let remembered = self.recall(&id);
@@ -848,7 +841,7 @@ impl Lyrics {
                 });
                 let (painted, anchor) = (ranked.clone(), displayed.clone());
                 this.update(cx, |this, cx| {
-                    if this.following.as_deref() != Some(id.as_str()) {
+                    if this.following.as_ref() != Some(&id) {
                         return;
                     }
                     this.paint(painted, anchor.as_ref(), waiting, ranking.scripts, cx);
@@ -969,7 +962,7 @@ impl Lyrics {
     /// Returns the cache stamp when the lookup can be held in memory.
     fn keep(
         &mut self,
-        id: String,
+        id: TrackId,
         key: String,
         mut found: Found,
         hits: &[LyricsHit],
@@ -1197,16 +1190,16 @@ fn scripts_of(settings: &AppSettings) -> Scripts {
 
 /// Whether `query` is what [`query_for`] makes of `track` with the key of `provider` and `id`,
 /// compared field by field instead of built.
-fn asks(query: &LyricsQuery, track: &Track, provider: Option<&'static str>, id: &str) -> bool {
+fn asks(query: &LyricsQuery, track: &Track, provider: Option<&'static str>, id: &TrackId) -> bool {
     query.title == track.name
         && *query.artist == *track.artists
         && query.album.as_deref() == (!track.album.is_empty()).then_some(&*track.album)
         && query.duration == track.duration
-        && query
-            .track
-            .as_ref()
-            .map(|key| (key.provider, key.id.as_str()))
-            == provider.map(|provider| (provider, id))
+        && match (&query.track, provider) {
+            (Some(key), Some(provider)) => key.provider == provider && *id == *key.id,
+            (None, None) => true,
+            _ => false,
+        }
 }
 
 /// Whether a sheet on screen is still the one a romanization was started from: the same lines,

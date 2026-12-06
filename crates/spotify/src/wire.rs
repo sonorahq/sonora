@@ -1,3 +1,4 @@
+use music::ItemId;
 use std::fmt::Write as _;
 
 use spotifyapis::proto::extended_metadata::Image;
@@ -204,7 +205,7 @@ pub(super) fn playlist_summary(
         &attrs.picture_file_id,
     );
     music::Playlist {
-        id,
+        id: ItemId::provider(id),
         name: playlist_label(&attrs.name),
         owner: playlist_label(&attrs.owner_username),
         owned: attrs.owner_username == username,
