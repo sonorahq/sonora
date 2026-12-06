@@ -3,7 +3,7 @@ use std::sync::Arc;
 use anyhow::{Context as _, Result, bail};
 use music::{
     Features, InputSource, MusicApi, MusicProvider, PlaybackFactory, PromptSink, ProviderSession,
-    Shape, SignIn, WebSignIn,
+    Shape, SignIn, SignInFailure, SignInProblem, WebSignIn,
 };
 
 /// The provider accounts a host can use and the one currently signed in.
@@ -126,17 +126,26 @@ impl Session {
 
     /// Restores the stored sign-in of the provider named `slug`.
     ///
-    /// `Ok(false)` means the provider has nothing stored. An existing active session is left
-    /// untouched in that case, so a caller can try providers in order without losing the one that
-    /// already restored.
+    /// `Ok(false)` means the provider has nothing stored. A stored sign-in the provider rejects
+    /// is an error instead, since the host has to ask for a fresh one. An existing active session
+    /// is left untouched in either case, so a caller can try providers in order without losing
+    /// the one that already restored.
     pub async fn restore(&mut self, slug: &str) -> Result<bool> {
         let index = self.index(slug)?;
         let provider = self.providers[index].clone();
+        let stored = provider.stored();
         let Some(account) = provider
             .restore()
             .await
             .with_context(|| format!("cannot restore {}", provider.name()))?
         else {
+            if stored {
+                let error: anyhow::Error = SignInFailure(SignInProblem::Credentials).into();
+                return Err(error.context(format!(
+                    "the stored {} sign-in is no longer usable",
+                    provider.name()
+                )));
+            }
             return Ok(false);
         };
         self.active = Some(index);
@@ -355,6 +364,7 @@ mod tests {
     struct FakeProvider {
         slug: &'static str,
         stored: bool,
+        usable: bool,
     }
 
     impl FakeProvider {
@@ -393,7 +403,7 @@ mod tests {
         }
 
         async fn restore(&self) -> Result<Option<ProviderSession>> {
-            Ok(self.stored.then(|| self.session()))
+            Ok((self.stored && self.usable).then(|| self.session()))
         }
 
         async fn sign_in(
@@ -409,7 +419,19 @@ mod tests {
     }
 
     fn provider(slug: &'static str, stored: bool) -> Arc<dyn MusicProvider> {
-        Arc::new(FakeProvider { slug, stored })
+        Arc::new(FakeProvider {
+            slug,
+            stored,
+            usable: stored,
+        })
+    }
+
+    fn rejected_provider(slug: &'static str) -> Arc<dyn MusicProvider> {
+        Arc::new(FakeProvider {
+            slug,
+            stored: true,
+            usable: false,
+        })
     }
 
     #[tokio::test]
@@ -425,6 +447,15 @@ mod tests {
         assert_eq!(restored, Some("two"));
         assert_eq!(session.active_slug(), Some("two"));
         assert!(session.api().is_some());
+    }
+
+    #[tokio::test]
+    async fn restore_rejected_stored_sign_in_is_an_error() {
+        let mut session = Session::new(vec![rejected_provider("one")]);
+
+        let error = session.restore("one").await.unwrap_err();
+
+        assert!(format!("{error:#}").contains("no longer usable"));
     }
 
     #[tokio::test]
