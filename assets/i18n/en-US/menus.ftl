@@ -155,6 +155,7 @@ cover-view = View cover
 cover-zoom-in = Zoom in
 cover-zoom-out = Zoom out
 cover-zoom-fit = Fit to window
+cover-copy-address = Copy image address
 
 # confirm
 confirm-delete-track-files-title = Delete track files?
