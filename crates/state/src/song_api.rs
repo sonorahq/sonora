@@ -1524,4 +1524,21 @@ mod tests {
         };
         assert_eq!(event_for(&playing, &seeked), "seek");
     }
+
+    #[test]
+    fn tokenless_mode_recognizes_loopback_peers() {
+        for address in [
+            "127.0.0.1:8750",
+            "[::1]:8750",
+            "[::ffff:127.0.0.1]:8750",
+        ] {
+            assert!(
+                peer_is_loopback(address.parse().unwrap()),
+                "{address} should be loopback"
+            );
+        }
+
+        assert!(!peer_is_loopback("192.0.2.1:8750".parse().unwrap()));
+        assert!(!peer_is_loopback("[2001:db8::1]:8750".parse().unwrap()));
+    }
 }
