@@ -29,6 +29,8 @@ pub(crate) struct Page {
     scroller: Scroller,
     bar: Entity<Scrollbar>,
     side: Pixels,
+    /// Whether the side padding sits on whole pixels.
+    snapped: bool,
     parts: Vec<Part>,
     /// The table the page keeps in step, and its place among the page's children.
     table: Option<(usize, Box<dyn Listing>)>,
@@ -58,6 +60,7 @@ impl Page {
             scroller: Scroller::new(id, bar),
             bar: bar.clone(),
             side: Pixels::ZERO,
+            snapped: false,
             parts: Vec::new(),
             table: None,
         }
@@ -73,6 +76,13 @@ impl Page {
     /// Pads the content this far in from either side of the centred page.
     pub(crate) fn side(mut self, pad: Pixels) -> Self {
         self.side = pad;
+        self
+    }
+
+    /// Sets the side padding on whole pixels, so content laid out from one width ends on the
+    /// same pixel at either side.
+    pub(crate) fn snapped(mut self) -> Self {
+        self.snapped = true;
         self
     }
 
@@ -194,7 +204,11 @@ impl RenderOnce for Page {
             .top_inset(top)
             .children(parts);
 
-        Chrome::sides(self.side, window, cx).pad(scroller)
+        let sides = match self.snapped {
+            true => Chrome::snapped_sides(self.side, window, cx),
+            false => Chrome::sides(self.side, window, cx),
+        };
+        sides.pad(scroller)
     }
 }
 

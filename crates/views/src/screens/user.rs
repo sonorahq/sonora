@@ -1,11 +1,9 @@
 use gpui::accesskit::Role;
 use gpui::prelude::*;
-use gpui::{
-    AnyElement, Context, Entity, Pixels, Render, ScrollHandle, SharedString, Window, div, px,
-};
+use gpui::{AnyElement, Context, Entity, Render, ScrollHandle, SharedString, Window, div};
 use i18n::t;
 use state::{Playback, Profile, Shelf};
-use ui::{ActiveTheme as _, Card, Scrollbar, heading, vacant};
+use ui::{ActiveTheme as _, Card, Scrollbar, Steady, heading, vacant};
 
 use crate::chrome::Chrome;
 use crate::shared::album_grid::CardGrid;
@@ -17,13 +15,12 @@ use crate::shared::trouble;
 
 const FALLBACK: &str = "icons/user.svg";
 const PENDING: usize = 6;
-const STEADY: Pixels = px(0.5);
 
 pub(crate) struct UserView {
     profile: Entity<Profile>,
     playback: Entity<Playback>,
     scrollbar: Entity<Scrollbar>,
-    width: Pixels,
+    width: Steady,
 }
 
 impl UserView {
@@ -51,7 +48,7 @@ impl UserView {
             profile,
             playback,
             scrollbar: cx.new(|_| Scrollbar::new(ScrollHandle::new()).watching(id)),
-            width: Pixels::ZERO,
+            width: Steady::default(),
         }
     }
 
@@ -86,7 +83,7 @@ impl UserView {
         let profile = self.profile.read(cx);
         let loading = profile.is_loading();
         let listed = profile.playlists();
-        let layout = CardGrid::layout(self.width, window);
+        let layout = CardGrid::layout(self.width.get(), window);
 
         let total = listed.len();
         let cards = match loading {
@@ -193,9 +190,7 @@ impl Render for UserView {
         let theme = *cx.theme();
         let pad = theme.metrics.inset;
         let room = cells::content_width(window, pad * 2., cx);
-        if (room - self.width).abs() >= STEADY {
-            self.width = room;
-        }
+        self.width.follow(room);
 
         div()
             .flex()

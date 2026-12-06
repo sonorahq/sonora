@@ -6,7 +6,7 @@ use gpui::{
 };
 use i18n::t;
 use state::{AppSettings, GenreDetails, Playback, Shelf, Sonora};
-use ui::{ActiveTheme as _, Mode, Popovers, Scrollbar, Skeleton, Text, vacant};
+use ui::{ActiveTheme as _, Mode, Popovers, Scrollbar, Skeleton, Steady, Text, vacant};
 
 use crate::chrome::{Chrome, Tool, Toolbar, Tooled, tools};
 use crate::shared::cells;
@@ -17,7 +17,6 @@ use music::{Genre, GenreItem, GenreSection};
 
 /// How wide the title skeleton reaches while the genre name is on its way.
 const TITLE_SKELETON: Pixels = px(240.);
-const STEADY: Pixels = px(0.5);
 const SECTION: &str = "genre";
 
 pub(crate) struct GenreView {
@@ -28,7 +27,7 @@ pub(crate) struct GenreView {
     toolbar: Entity<Toolbar>,
     popovers: Popovers,
     mode: Mode,
-    width: Pixels,
+    width: Steady,
     me: WeakEntity<Self>,
 }
 
@@ -64,7 +63,7 @@ impl GenreView {
             toolbar,
             popovers: Popovers::default(),
             mode,
-            width: Pixels::ZERO,
+            width: Steady::default(),
             me: me.downgrade(),
         }
     }
@@ -139,16 +138,14 @@ impl Render for GenreView {
         let theme = *cx.theme();
         let pad = theme.metrics.inset;
         let room = cells::content_width(window, pad * 2., cx);
-        if (room - self.width).abs() >= STEADY {
-            self.width = room;
-        }
+        self.width.follow(room);
 
         let detail = self.detail.read(cx);
         let loading = detail.is_loading();
         let title = detail.name().map(str::to_owned);
         let sections = detail.sections();
         let empty = !loading && sections.is_empty();
-        let (mode, width) = (self.mode, self.width);
+        let (mode, width) = (self.mode, self.width.get());
         let shelves = match category_directory(&sections) {
             Some(categories) => vec![shelves::categories(
                 "genre-directory",

@@ -21,6 +21,7 @@ use crate::drag::{Edge, drop_gap, drop_marker};
 use crate::filters::FilterChange;
 use crate::glass::{bar_surface, blurring, popover_surface};
 use crate::input::SelectAll;
+use crate::layout::Steady;
 use crate::menu::{Menu, MenuItem};
 use crate::metrics::{Metrics, Text, snapped, text_width};
 use crate::motion::Glowing as _;
@@ -379,7 +380,7 @@ enum Slot {
 pub struct TableDelegate<S: TableSource> {
     source: S,
     columns: Vec<Resolved<S::Field>>,
-    width: Pixels,
+    width: Steady,
     layout: Layout,
     heads: Vec<Pixels>,
     measured: Option<(i18n::Language, Pixels, SharedString)>,
@@ -422,7 +423,7 @@ impl<S: TableSource> TableDelegate<S> {
         let mut delegate = Self {
             source,
             columns,
-            width,
+            width: Steady::new(width),
             layout: Layout::default(),
             heads,
             measured: None,
@@ -501,10 +502,9 @@ impl<S: TableSource> TableDelegate<S> {
     /// Lays the columns out for `width`. A change under half a pixel is rounding noise and
     /// leaves them alone, and the answer says whether they were laid out again.
     pub fn set_width(&mut self, width: Pixels, cx: &App) -> bool {
-        if (width - self.width).abs() < px(0.5) {
+        if !self.width.follow(width) {
             return false;
         }
-        self.width = width;
         self.relayout(cx);
         true
     }
@@ -709,7 +709,7 @@ impl<S: TableSource> TableDelegate<S> {
 
         self.columns = resolve(
             self.source.columns(),
-            self.width,
+            self.width.get(),
             cx.theme().metrics,
             &self.layout,
             &self.heads,

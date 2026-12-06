@@ -6,26 +6,25 @@ use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Context, Entity, MouseDownEvent, Pixels, Point, Render, ScrollHandle,
-    WeakEntity, Window, div, px,
+    WeakEntity, Window, div,
 };
 use i18n::t;
 use music::GenreItem;
 use state::{Home, Network, Playback, Sonora};
-use ui::{ActiveTheme as _, Lazy, Mode, Popup, Scrollbar, Scroller};
+use ui::{ActiveTheme as _, Lazy, Mode, Popup, Scrollbar, Steady};
 
+use crate::shared::page::Page;
 use crate::shared::picks::{Picks, Shape};
 use crate::shared::shelves::Shelves;
 use crate::shared::tracks::{PlaybackStatus, playback_status};
 use crate::shared::trouble;
-
-const STEADY: Pixels = px(0.5);
 
 pub(crate) struct HomeView {
     home: Entity<Home>,
     playback: Entity<Playback>,
     playback_status: PlaybackStatus,
     shelves: Entity<Shelves>,
-    width: Pixels,
+    width: Steady,
     quick_picks: Pager,
     scrollbar: Entity<Scrollbar>,
     /// The submenu state of a track's context menu.
@@ -90,7 +89,7 @@ impl HomeView {
             playback,
             playback_status: current_playback,
             shelves,
-            width: Pixels::ZERO,
+            width: Steady::default(),
             quick_picks: Pager::default(),
             scrollbar: cx.new(|_| Scrollbar::new(ScrollHandle::new()).watching(me)),
             menus,
@@ -194,16 +193,13 @@ impl Render for HomeView {
                 .into_any_element();
         }
 
-        let theme = *cx.theme();
+        let inset = cx.theme().metrics.inset;
         // The side padding sits on whole pixels, so Quick picks and the shelves under it are
         // laid out from one width and end on the same pixel at either side.
-        let margin = Chrome::margin(window, cx);
-        let pad = window.pixel_snap(theme.metrics.inset + margin);
-        let shift = Chrome::shift(margin, window, cx);
-        let available = (Chrome::content(window, cx) - pad * 2.).max(ui::MIN_CONTENT);
-        if (available - self.width).abs() >= STEADY {
-            self.width = available;
-        }
+        let sides = Chrome::snapped_sides(inset, window, cx);
+        let available =
+            (Chrome::content(window, cx) - (sides.left + sides.right)).max(ui::MIN_CONTENT);
+        self.width.follow(available);
         let context_menu = self.context_menu.clone().map(|(item, position)| {
             let menu = item.menu(&self.menus, self.playback.clone(), false, cx);
             Popup::new(position, menu).on_close(cx.listener(|this, _, _, cx| {
@@ -218,7 +214,7 @@ impl Render for HomeView {
         });
         let sections = self.home.read(cx).sections();
         let feeding = self.home.read(cx).is_feeding();
-        let width = self.width;
+        let width = self.width.get();
         let shelves = self
             .shelves
             .update(cx, |shelves, cx| match sections.is_empty() && feeding {
@@ -226,13 +222,11 @@ impl Render for HomeView {
                 false => vec![shelves.render(sections, Mode::Grid, width, window, cx)],
             });
 
-        Scroller::new("home-page", &self.scrollbar)
+        Page::new("home-page", &self.scrollbar)
             .hold()
-            .bottom_inset(crate::chrome::Chrome::track_bottom(cx))
-            .top_inset(crate::chrome::Chrome::sheet_corners(cx).top_right)
-            .py(theme.metrics.inset)
-            .pl(pad + shift)
-            .pr(pad - shift)
+            .snapped()
+            .side(inset)
+            .py(inset)
             .child(
                 div()
                     .flex()
