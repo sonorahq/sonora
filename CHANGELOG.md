@@ -21,6 +21,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Playlist folders from Spotify, Apple Music and Tidal show in Your Library and the sidebar. A folder opens a page with the playlists and folders inside it and a Shuffle button for all of them.
 - Turn on Leave out AI music under Settings → Playback to keep songs Spotify, Deezer, Tidal or Apple Music mark as made by AI out of your queue and radio.
 - Turn on Block AI music under Settings → Playback to keep songs Spotify, Deezer, Tidal or Apple Music mark as made by AI out of your queue and radio.
+- Turn on Block AI music under Settings → Playback to keep songs made by AI out of your queue and radio on Spotify, Deezer, Tidal, Apple Music and YouTube Music.
 
 ### Changed
 
