@@ -56,6 +56,12 @@ struct ServerConfig {
     share_artwork: bool,
 }
 
+/// Owns the listener supervisor and the latest requested configuration.
+struct ServerTask {
+    commands: watch::Sender<Option<(u64, ServerConfig)>>,
+    supervisor: JoinHandle<()>,
+}
+
 /// A playback snapshot and the revision at which it was published.
 struct Versioned {
     revision: u64,
@@ -86,7 +92,7 @@ pub struct SongApi {
     status: SongApiStatus,
     status_tx: watch::Sender<SongApiStatus>,
     _status_task: Option<Task<()>>,
-    server: Option<JoinHandle<()>>,
+    server: Option<ServerTask>,
 }
 
 impl SongApi {
@@ -158,10 +164,13 @@ impl SongApi {
         cx.observe(&settings, |this, _, cx| this.settings_changed(cx))
             .detach();
         cx.on_app_quit(|this, _| {
-            if let Some(server) = this.server.take() {
-                server.abort();
+            let server = this.server.take();
+            async move {
+                if let Some(server) = server {
+                    drop(server.commands);
+                    let _ = server.supervisor.await;
+                }
             }
-            async {}
         })
         .detach();
 
@@ -212,118 +221,45 @@ impl SongApi {
         }
     }
 
-    /// Starts a listener for the current config, waiting for the old task to release its address.
+    /// Requests a listener restart. A persistent supervisor owns every shutdown wait.
     fn start(&mut self) {
-        let previous = self.server.take();
-        if let Some(previous) = &previous {
-            previous.abort();
-        }
-
         let generation = {
             let _guard = self
                 .status_lock
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            self.generation.fetch_add(1, Ordering::SeqCst) + 1
+            let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+            self.status_tx.send_replace(SongApiStatus::Starting);
+            generation
         };
-        let report = {
-            let status = self.status_tx.clone();
-            let current = self.generation.clone();
-            let status_lock = self.status_lock.clone();
-            move |value: SongApiStatus| {
-                let _guard = status_lock
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if current.load(Ordering::SeqCst) == generation {
-                    status.send_replace(value);
-                }
-            }
-        };
-        report(SongApiStatus::Starting);
 
         self.share_artwork
             .store(self.config.share_artwork, Ordering::Relaxed);
-        let config = self.config.clone();
-        let latest = self.latest.clone();
-        let artwork_cache = self.artwork_cache.clone();
-        let share_artwork = self.share_artwork.clone();
-        let outgoing = self.outgoing.clone();
+        let command = Some((generation, self.config.clone()));
 
-        self.server = Some(self.io.spawn(async move {
-            if let Some(previous) = previous {
-                let _ = previous.await;
-            }
+        if let Some(server) = &self.server {
+            server.commands.send_replace(command);
+            return;
+        }
 
-            let address = match bind_address(&config.host, config.port) {
-                Ok(address) => address,
-                Err(reason) => {
-                    log::error!("song-api: {reason}");
-                    report(SongApiStatus::Failed(reason));
-                    return;
-                }
-            };
-            let listener = match TcpListener::bind(address).await {
-                Ok(listener) => listener,
-                Err(error) => {
-                    let reason = format!("Cannot bind {address}: {error}");
-                    log::error!("song-api: {reason}");
-                    report(SongApiStatus::Failed(reason));
-                    return;
-                }
-            };
-
-            report(SongApiStatus::Running {
-                address: address.to_string(),
-            });
-            let limit = Arc::new(tokio::sync::Semaphore::new(MAX_CLIENTS));
-            let mut clients = JoinSet::new();
-
-            loop {
-                tokio::select! {
-                    accepted = listener.accept() => {
-                        match accepted {
-                            Ok((stream, _)) => {
-                                let Ok(permit) = limit.clone().try_acquire_owned() else {
-                                    continue;
-                                };
-                                let latest = latest.clone();
-                                let artwork_cache = artwork_cache.clone();
-                                let share_artwork = share_artwork.clone();
-                                let outgoing = outgoing.clone();
-                                let token = config.token.clone();
-                                clients.spawn(async move {
-                                    let _permit = permit;
-                                    if let Err(error) = handle_connection(
-                                        stream,
-                                        latest,
-                                        outgoing,
-                                        token,
-                                        share_artwork,
-                                        artwork_cache,
-                                    ).await {
-                                        log::debug!("song-api: client disconnected: {error:#}");
-                                    }
-                                });
-                            }
-                            Err(error) => {
-                                let reason = format!("Listener failed: {error}");
-                                log::error!("song-api: {reason}");
-                                report(SongApiStatus::Failed(reason));
-                                return;
-                            }
-                        }
-                    }
-                    joined = clients.join_next(), if !clients.is_empty() => {
-                        if let Some(Err(error)) = joined {
-                            log::debug!("song-api: client task failed: {error}");
-                        }
-                    }
-                }
-            }
-        }));
+        let (commands, receiver) = watch::channel(command);
+        let supervisor = self.io.spawn(run_server_supervisor(
+            receiver,
+            self.latest.clone(),
+            self.artwork_cache.clone(),
+            self.share_artwork.clone(),
+            self.outgoing.clone(),
+            self.status_tx.clone(),
+            self.generation.clone(),
+            self.status_lock.clone(),
+        ));
+        self.server = Some(ServerTask {
+            commands,
+            supervisor,
+        });
     }
 
-    /// Stops the listener. The aborted handle stays here so a later start can await its exit.
+    /// Stops the listener without cancelling the supervisor that owns its shutdown wait.
     fn stop(&mut self) {
         let _guard = self
             .status_lock
@@ -331,7 +267,7 @@ impl SongApi {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         self.generation.fetch_add(1, Ordering::SeqCst);
         if let Some(server) = &self.server {
-            server.abort();
+            server.commands.send_replace(None);
         }
         self.status_tx.send_replace(SongApiStatus::Stopped);
     }
@@ -380,6 +316,172 @@ impl ServerConfig {
             port: settings.song_api_port(),
             token: settings.song_api_token().to_owned(),
             share_artwork: settings.song_api_share_artwork(),
+        }
+    }
+}
+
+/// Keeps shutdown ownership outside the replaceable listener task. A newer command is
+/// applied only after the previous listener has been aborted and joined.
+async fn run_server_supervisor(
+    mut commands: watch::Receiver<Option<(u64, ServerConfig)>>,
+    latest: Latest,
+    artwork_cache: Arc<Mutex<Option<CachedArtwork>>>,
+    share_artwork: Arc<AtomicBool>,
+    outgoing: broadcast::Sender<Update>,
+    status: watch::Sender<SongApiStatus>,
+    current_generation: Arc<AtomicU64>,
+    status_lock: Arc<StdMutex<()>>,
+) {
+    enum Event {
+        CommandChanged,
+        ListenerExited,
+    }
+
+    let mut command = commands.borrow_and_update().clone();
+    let mut listener: Option<JoinHandle<()>> = None;
+
+    loop {
+        if let Some((generation, config)) = command.take() {
+            let report = {
+                let status = status.clone();
+                let current = current_generation.clone();
+                let status_lock = status_lock.clone();
+                move |value: SongApiStatus| {
+                    let _guard = status_lock
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if current.load(Ordering::SeqCst) == generation {
+                        status.send_replace(value);
+                    }
+                }
+            };
+
+            listener = Some(tokio::spawn(run_server(
+                config,
+                latest.clone(),
+                artwork_cache.clone(),
+                share_artwork.clone(),
+                outgoing.clone(),
+                report,
+            )));
+        }
+
+        let event = if let Some(active) = listener.as_mut() {
+            tokio::select! {
+                changed = commands.changed() => {
+                    if changed.is_err() {
+                        break;
+                    }
+                    Event::CommandChanged
+                }
+                result = active => {
+                    if let Err(error) = result {
+                        log::error!("song-api: listener task failed: {error}");
+                    }
+                    Event::ListenerExited
+                }
+            }
+        } else {
+            if commands.changed().await.is_err() {
+                break;
+            }
+            Event::CommandChanged
+        };
+
+        match event {
+            Event::CommandChanged => {
+                command = commands.borrow_and_update().clone();
+                if let Some(previous) = listener.take() {
+                    previous.abort();
+                    let _ = previous.await;
+                }
+            }
+            Event::ListenerExited => {
+                listener = None;
+            }
+        }
+    }
+
+    if let Some(listener) = listener {
+        listener.abort();
+        let _ = listener.await;
+    }
+}
+
+async fn run_server(
+    config: ServerConfig,
+    latest: Latest,
+    artwork_cache: Arc<Mutex<Option<CachedArtwork>>>,
+    share_artwork: Arc<AtomicBool>,
+    outgoing: broadcast::Sender<Update>,
+    report: impl Fn(SongApiStatus) + Send + 'static,
+) {
+    let address = match bind_address(&config.host, config.port) {
+        Ok(address) => address,
+        Err(reason) => {
+            log::error!("song-api: {reason}");
+            report(SongApiStatus::Failed(reason));
+            return;
+        }
+    };
+    let listener = match TcpListener::bind(address).await {
+        Ok(listener) => listener,
+        Err(error) => {
+            let reason = format!("Cannot bind {address}: {error}");
+            log::error!("song-api: {reason}");
+            report(SongApiStatus::Failed(reason));
+            return;
+        }
+    };
+
+    report(SongApiStatus::Running {
+        address: address.to_string(),
+    });
+    let limit = Arc::new(tokio::sync::Semaphore::new(MAX_CLIENTS));
+    let mut clients = JoinSet::new();
+
+    loop {
+        tokio::select! {
+            accepted = listener.accept() => {
+                match accepted {
+                    Ok((stream, peer)) => {
+                        let Ok(permit) = limit.clone().try_acquire_owned() else {
+                            continue;
+                        };
+                        let latest = latest.clone();
+                        let artwork_cache = artwork_cache.clone();
+                        let share_artwork = share_artwork.clone();
+                        let outgoing = outgoing.clone();
+                        let token = config.token.clone();
+                        let peer_loopback = peer_is_loopback(peer);
+                        clients.spawn(async move {
+                            let _permit = permit;
+                            if let Err(error) = handle_connection(
+                                stream,
+                                peer_loopback,
+                                latest,
+                                outgoing,
+                                token,
+                                share_artwork,
+                                artwork_cache,
+                            ).await {
+                                log::debug!("song-api: client disconnected: {error:#}");
+                            }
+                        });
+                    }
+                    Err(error) => {
+                        let reason = format!("Listener failed: {error}");
+                        log::error!("song-api: {reason}");
+                        report(SongApiStatus::Failed(reason));
+                        return;
+                    }
+                }
+            }
+            joined = clients.join_next(), if !clients.is_empty() => {
+                if let Some(Err(error)) = joined {
+                    log::debug!("song-api: client task failed: {error}");
+                }
+            }
         }
     }
 }
@@ -486,13 +588,11 @@ fn snapshot(playback: &Entity<Playback>, lyrics: &Entity<Lyrics>, cx: &App) -> S
     let playback = playback.read(cx);
     let track = playback.shown_track(cx);
     let (position, duration) = playback.shown_time(cx);
-    let state = match (track.is_some(), playback.steered(cx)) {
-        (false, _) => "stopped",
-        (true, Some(remote)) => match remote.state.playing {
-            true => "playing",
-            false => "paused",
-        },
-        (true, None) => match playback.state() {
+    let state = match playback.steered(cx) {
+        Some(remote) if remote.state.playing => "playing",
+        Some(_) if track.is_some() => "paused",
+        Some(_) => "stopped",
+        None => match playback.state() {
             PlaybackState::Playing => "playing",
             PlaybackState::Paused => "paused",
             PlaybackState::Loading => "loading",
@@ -781,8 +881,21 @@ fn latest_versioned(latest: &RwLock<Versioned>) -> (u64, Arc<SongSnapshot>) {
     }
 }
 
+fn peer_is_loopback(peer: SocketAddr) -> bool {
+    match peer.ip() {
+        IpAddr::V4(address) => address.is_loopback(),
+        IpAddr::V6(address) => {
+            address.is_loopback()
+                || address
+                    .to_ipv4_mapped()
+                    .is_some_and(|mapped| mapped.is_loopback())
+        }
+    }
+}
+
 async fn handle_connection(
     stream: TcpStream,
+    peer_loopback: bool,
     latest: Latest,
     outgoing: broadcast::Sender<Update>,
     token: String,
@@ -805,9 +918,10 @@ async fn handle_connection(
 
     // Without a token, allow only loopback clients and pages running on this computer.
     if token.is_empty()
-        && (headers
-            .get("origin")
-            .is_some_and(|origin| !origin_allowed(origin))
+        && (!peer_loopback
+            || headers
+                .get("origin")
+                .is_some_and(|origin| !origin_allowed(origin))
             || headers
                 .get("host")
                 .is_none_or(|host| !host_allowed(host)))
