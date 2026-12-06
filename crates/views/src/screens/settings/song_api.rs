@@ -217,6 +217,9 @@ impl SettingsView {
     }
 
     /// Reloads untouched fields from settings while keeping any text the user has edited.
+    ///
+    /// Each initial value is the clean baseline for its draft. It advances only while that
+    /// field is untouched, so repeated reloads cannot accidentally make an unsaved draft clean.
     pub(super) fn song_api_settings_changed(&mut self, cx: &mut Context<Self>) {
         let (host, port, token) = {
             let settings = self.settings.read(cx);
@@ -228,36 +231,39 @@ impl SettingsView {
         };
 
         let host_draft = self.song_api_host.read(cx).text().trim().to_owned();
+        let host_edited = host_draft != self.song_api_host_initial.trim();
         if host != self.song_api_host_initial {
-            if host_draft == self.song_api_host_initial.trim() {
+            if !host_edited {
                 self.song_api_host
                     .update(cx, |input, cx| input.set_text(host.clone(), cx));
+                self.song_api_host_initial = host;
             } else {
                 self.song_api_external_change = true;
             }
-            self.song_api_host_initial = host;
         }
 
         let port_draft = self.song_api_port.read(cx).text().trim().to_owned();
+        let port_edited = port_draft != self.song_api_port_initial.trim();
         if port != self.song_api_port_initial {
-            if port_draft == self.song_api_port_initial.trim() {
+            if !port_edited {
                 self.song_api_port
                     .update(cx, |input, cx| input.set_text(port.clone(), cx));
+                self.song_api_port_initial = port;
             } else {
                 self.song_api_external_change = true;
             }
-            self.song_api_port_initial = port;
         }
 
         let token_draft = self.song_api_token.read(cx).text().to_owned();
+        let token_edited = token_draft != self.song_api_token_initial;
         if token != self.song_api_token_initial {
-            if token_draft == self.song_api_token_initial {
+            if !token_edited {
                 self.song_api_token
                     .update(cx, |input, cx| input.set_text(token.clone(), cx));
+                self.song_api_token_initial = token;
             } else {
                 self.song_api_external_change = true;
             }
-            self.song_api_token_initial = token;
         }
 
         cx.notify();
@@ -276,22 +282,13 @@ impl SettingsView {
         let port_draft = self.song_api_port.read(cx).text().trim().to_owned();
         let token_draft = self.song_api_token.read(cx).text().to_owned();
 
-        // A field left untouched since the page opened must not overwrite a newer saved value.
-        let host = if host_draft == self.song_api_host_initial {
-            saved_host
-        } else {
-            host_draft
-        };
-        let port_text = if port_draft == self.song_api_port_initial {
-            saved_port
-        } else {
-            port_draft
-        };
-        let token = if token_draft == self.song_api_token_initial {
-            saved_token
-        } else {
-            token_draft
-        };
+        // The same per-field dirty checks used during reload decide what Save should keep.
+        let host_edited = host_draft != self.song_api_host_initial.trim();
+        let port_edited = port_draft != self.song_api_port_initial.trim();
+        let token_edited = token_draft != self.song_api_token_initial;
+        let host = if host_edited { host_draft } else { saved_host };
+        let port_text = if port_edited { port_draft } else { saved_port };
+        let token = if token_edited { token_draft } else { saved_token };
         let valid_host = host.parse::<IpAddr>().is_ok();
         let port = port_text.parse::<u16>().ok().filter(|port| *port != 0);
 
