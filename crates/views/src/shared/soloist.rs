@@ -11,6 +11,7 @@ use gpui::{
 use i18n::t;
 use soloist::{DASHBOARD, DEVICE, TERMS};
 use state::{Soloist, SoloistProblem, SoloistState, SoloistStep, Sonora};
+use ui::FocusAfterFrame as _;
 use ui::{
     ActiveTheme as _, Button, Dismiss, FORM_CONTEXT, Field, Form, Input, Modal, Notice, Spinner,
     Submit, Text,
@@ -97,10 +98,12 @@ impl SoloistSetup {
         self.step = Some(step);
         Modal::rewind(ID, cx);
         match step {
-            SoloistStep::Key => {
-                ui::focus_after_frame(&self.key.read(cx).focus_handle(cx), window, cx)
-            }
-            _ => ui::focus_after_frame(&self.focus, window, cx),
+            SoloistStep::Key => self
+                .key
+                .read(cx)
+                .focus_handle(cx)
+                .focus_after_frame(window, cx),
+            _ => self.focus.focus_after_frame(window, cx),
         }
     }
 

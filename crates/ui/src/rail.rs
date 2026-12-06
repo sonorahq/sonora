@@ -136,7 +136,7 @@ impl RenderOnce for Rail {
             // A touchpad already moves smoothly. A wheel jumps a whole step, which the glide
             // eases out.
             .on_scroll(move |event: &ScrollEvent, window, cx| {
-                crate::hold_swipe(event, &wheeled, cx);
+                crate::Swipe::hold(event, &wheeled, cx);
                 match event.delta.precise() {
                     true => gliding.jump(&wheeled, wheeled.offset()),
                     false if event.delta.pixel_delta(LINE).x != Pixels::ZERO => {

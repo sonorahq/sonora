@@ -10,7 +10,7 @@ use gpui::{CursorStyle, Decorations, ResizeEdge};
 
 use i18n::t;
 
-use crate::motion::{glow_fill, glowing, mix};
+use crate::motion::{Glowing as _, glow_fill, mix};
 use crate::theme::ActiveTheme as _;
 
 const SYSTEM_ACTS: bool = cfg!(target_os = "windows");
@@ -219,8 +219,7 @@ impl RenderOnce for WindowControls {
                     false => (theme.secondary_active, theme.foreground),
                 };
                 // The fill and the glyph both follow one glow, so they fade out together.
-                let (button, level) = glowing(
-                    div().id(control.id()),
+                let (button, level) = div().id(control.id()).glow_level(
                     &ElementId::from(control.id()),
                     false,
                     1.,

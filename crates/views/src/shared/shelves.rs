@@ -567,7 +567,7 @@ impl RenderOnce for CardRail {
                     .restrict_scroll_to_axis()
                     .track_scroll(&scroll)
                     .on_scroll(move |event: &ScrollEvent, window, cx| {
-                        ui::hold_swipe(event, &scrolled, cx);
+                        ui::Swipe::hold(event, &scrolled, cx);
                         if !sideways(event) {
                             return;
                         }

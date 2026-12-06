@@ -10,7 +10,7 @@ use gpui::{
 };
 
 use crate::button::Button;
-use crate::glass::{blurring, glass};
+use crate::glass::{Glass as _, blurring};
 use crate::glide::Glide;
 use crate::motion::{Motion, Motioned as _, animates};
 use crate::theme::ActiveTheme as _;
@@ -354,7 +354,7 @@ impl RenderOnce for TabBar {
             .border_1()
             .border_color(theme.border)
             .when(blurred, |bar| bar.shadow_sm())
-            .when(glassy, |bar| glass(bar, cx))
+            .when(glassy, |bar| bar.glass(cx))
             .child(row)
             .when_some(rails.filter(|_| !glassy), |bar, rails| {
                 bar.children(

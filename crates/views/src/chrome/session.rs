@@ -11,6 +11,7 @@ use gpui::{
 use i18n::t;
 use music::connect::JamMember;
 use state::{Listening, Outcome, Room, SESSION_CODE_LENGTH, Session, Sonora, Toasts};
+use ui::FocusAfterFrame as _;
 use ui::{
     ActiveTheme as _, Button, Dismiss, FORM_CONTEXT, Field, Form, Modal, OtpInput, OtpSlots, Submit,
 };
@@ -84,7 +85,10 @@ impl Render for SessionJoin {
         }
         if !self.shown {
             self.restore = window.focused(cx);
-            ui::focus_after_frame(&self.code.read(cx).focus_handle(cx), window, cx);
+            self.code
+                .read(cx)
+                .focus_handle(cx)
+                .focus_after_frame(window, cx);
             self.shown = true;
         }
         let ready = self.code.read(cx).complete();
@@ -184,7 +188,7 @@ impl Render for SessionCode {
         };
         if !self.shown {
             self.restore = window.focused(cx);
-            ui::focus_after_frame(&self.focus, window, cx);
+            self.focus.focus_after_frame(window, cx);
             self.shown = true;
         }
         let provider = self

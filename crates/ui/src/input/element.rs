@@ -8,7 +8,7 @@ use gpui::{
 use i18n::t;
 
 use crate::button::Button;
-use crate::glass::{blurring, glass};
+use crate::glass::{Glass as _, blurring};
 use crate::input::{
     CARET, CARET_LINES, Copy, Cut, INPUT_CONTEXT, Input, Paste, SelectAll, clamp_offset,
     clamp_range, masked_text, primary_paste, span,
@@ -398,7 +398,7 @@ impl Render for Input {
             .map(
                 |this| match (self.bare, self.blurred, self.tucked, blurring(cx)) {
                     (true, ..) => this,
-                    (false, true, _, true) => glass(this, cx),
+                    (false, true, _, true) => this.glass(cx),
                     (false, false, true, true) => this.bg(theme.secondary_hover),
                     _ => this.bg(theme.foreground.opacity(FILL)),
                 },

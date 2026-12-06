@@ -14,6 +14,7 @@ use music::Contributor;
 use music::connect::{Jam, JamMember};
 use router::{Destination, Link as _};
 use state::{Devices, Outcome, Sonora, Toasts};
+use ui::FocusAfterFrame as _;
 use ui::{
     ActiveTheme as _, Avatar, Button, Dismiss, FORM_CONTEXT, Field, Form, Input, Label, Modal,
     Perch, Qr, Submit, Text, Theme, Tipped as _, single_line, snapped,
@@ -108,7 +109,7 @@ impl Render for JamInvite {
         };
         if !self.shown {
             self.restore = window.focused(cx);
-            ui::focus_after_frame(&self.focus, window, cx);
+            self.focus.focus_after_frame(window, cx);
             self.shown = true;
         }
 
@@ -223,7 +224,10 @@ impl Render for JamJoin {
         }
         if !self.shown {
             self.restore = window.focused(cx);
-            ui::focus_after_frame(&self.link.read(cx).focus_handle(cx), window, cx);
+            self.link
+                .read(cx)
+                .focus_handle(cx)
+                .focus_after_frame(window, cx);
             self.shown = true;
         }
 
@@ -344,7 +348,7 @@ impl Render for JamCode {
         };
         if !self.shown {
             self.restore = window.focused(cx);
-            ui::focus_after_frame(&self.focus, window, cx);
+            self.focus.focus_after_frame(window, cx);
             self.shown = true;
         }
 

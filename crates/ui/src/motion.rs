@@ -272,23 +272,27 @@ fn entrance() -> Animation {
     Animation::new(entrance_span()).with_easing(ease_out_expo)
 }
 
-pub fn veiled<E: Styled>(element: E, hidden: f32) -> E {
-    let hidden = hidden.clamp(0., 1.);
+/// The entrance a panel or page comes in with, at `hidden` of the way out, from 0 shown to 1
+/// gone.
+pub trait Veiled: Styled + Sized {
+    /// Zooms the element back and blurs it, leaving its opacity alone, for a site where a scrim
+    /// stands in for the fade. It stays out of the way of a cached layout.
+    fn veiled(self, hidden: f32) -> Self {
+        let hidden = hidden.clamp(0., 1.);
+        self.layer_scale(1. - ENTRANCE_ZOOM * hidden)
+            .blur(ENTRANCE_BLUR * hidden)
+    }
 
-    element
-        .layer_scale(1. - ENTRANCE_ZOOM * hidden)
-        .blur(ENTRANCE_BLUR * hidden)
+    /// The whole entrance: the veil plus the fade that goes with it. Use this where the element
+    /// has to carry its own opacity. Never put this over a cached view: opacity is baked into
+    /// primitives as they are painted, and a cached view replays them, so the fade freezes at
+    /// whatever frame the cache was filled on.
+    fn entering(self, hidden: f32) -> Self {
+        self.veiled(hidden).opacity(1. - hidden.clamp(0., 1.))
+    }
 }
 
-/// The whole entrance: the veil plus the fade that goes with it. Use this where
-/// the element has to carry its own opacity; where a scrim can stand in for the
-/// fade, prefer [`veiled`], which stays out of the way of a cached layout. Never
-/// put this over a cached view: opacity is baked into primitives as they are
-/// painted, and a cached view replays them, so the fade freezes at whatever
-/// frame the cache was filled on.
-pub fn entering<E: Styled>(element: E, hidden: f32) -> E {
-    veiled(element, hidden).opacity(1. - hidden.clamp(0., 1.))
-}
+impl<E: Styled> Veiled for E {}
 
 /// The entrance's fade with none of its filter, for the one thing that cannot ride the
 /// entrance itself. `veiled` and `entering` are paint filters, and the renderer drops a
@@ -313,7 +317,7 @@ pub trait Rising: Sized {
 impl<E: Styled + IntoElement + 'static> Rising for E {
     fn rising(self, id: impl Into<ElementId>) -> AnimationElement<Self> {
         self.with_animation(id, entrance(), |element, delta| {
-            entering(element, 1. - delta)
+            element.entering(1. - delta)
         })
     }
 }
@@ -611,10 +615,8 @@ impl Glow {
     }
 }
 
-/// Follows the pointer over `element` and answers how lit it is, as [`Glow::peaked`] counts it
-/// with `on` and `hover`. The caller paints the highlight from that level. `id` keys the glow, so keep it
-/// stable across frames and unique within the view. The element takes no other `on_hover`.
-pub fn glowing<E: StatefulInteractiveElement>(
+/// Follows the pointer over `element` and answers how lit it is. See `Glowing::glow_level`.
+fn lit<E: StatefulInteractiveElement>(
     element: E,
     id: &ElementId,
     on: bool,
@@ -667,6 +669,21 @@ pub(crate) fn solid_fill(style: &StyleRefinement) -> Option<Hsla> {
 /// Hover highlights that fade out, in place of `hover`. Each needs an element with an id that
 /// is unique within the view, and leaves it no `on_hover` for anything else.
 pub trait Glowing: StatefulInteractiveElement + Styled + Sized {
+    /// Follows the pointer over the element and answers how lit it is, as [`Glow::peaked`]
+    /// counts it with `on` and `hover`. The caller paints the highlight from that level. `id`
+    /// keys the glow, so keep it stable across frames and unique within the view. The element
+    /// takes no other `on_hover`.
+    fn glow_level(
+        self,
+        id: &ElementId,
+        on: bool,
+        hover: f32,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (Self, f32) {
+        lit(self, id, on, hover, window, cx)
+    }
+
     /// Fills the element with `fill` under the pointer at once, and lets the fill fade back to
     /// the element's own background once the pointer leaves. Call it after `bg`.
     fn glow(self, fill: Hsla, window: &mut Window, cx: &mut App) -> Self {
@@ -707,6 +724,20 @@ pub trait Glowing: StatefulInteractiveElement + Styled + Sized {
 }
 
 impl<E: StatefulInteractiveElement + Styled> Glowing for E {}
+
+/// A paint-only press on an element. See `Pressing::pressing`.
+pub trait Pressing: InteractiveElement + Styled + ParentElement + Sized {
+    /// Animates a paint-only press without changing layout or hitboxes, cancelling it on drag,
+    /// pointer exit or loss of window activation. `depth` is the scale a short element shrinks
+    /// to. One longer than `PRESS_REACH` shrinks by the same number of pixels instead, so every
+    /// press moves the edges alike. Call this after the element's mouse handlers and keep `id`
+    /// stable across frames.
+    fn pressing(self, id: &ElementId, depth: f32, window: &mut Window, cx: &mut App) -> Self {
+        pressed(self, id, depth, window, cx)
+    }
+}
+
+impl<E: InteractiveElement + Styled + ParentElement> Pressing for E {}
 
 /// An element that lights up under the pointer once it renders, from [`Glowing::glowed`].
 #[derive(IntoElement)]
@@ -888,12 +919,8 @@ struct Held {
     _activation: gpui::Subscription,
 }
 
-/// Animates a paint-only press without changing layout or hitboxes, cancelling it on drag,
-/// pointer exit or loss of window activation. `depth` is the scale a short element shrinks to.
-/// One longer than `PRESS_REACH` shrinks by the same number of pixels instead, so every press
-/// moves the edges alike. Call this after the element's mouse handlers and keep `id` stable
-/// across frames.
-pub fn pressing<E: InteractiveElement + Styled + ParentElement>(
+/// Animates a paint-only press. See `Pressing::pressing`.
+fn pressed<E: InteractiveElement + Styled + ParentElement>(
     element: E,
     id: &ElementId,
     depth: f32,

@@ -19,7 +19,7 @@ use i18n::t;
 use crate::artwork::{PREFETCH_REACH, Prefetch, artwork_epoch};
 use crate::drag::{Edge, drop_gap, drop_marker};
 use crate::filters::FilterChange;
-use crate::glass::{bar_surface, blurring, popover_surface};
+use crate::glass::{Glass as _, blurring};
 use crate::input::SelectAll;
 use crate::layout::Steady;
 use crate::menu::{Menu, MenuItem};
@@ -28,7 +28,7 @@ use crate::motion::Glowing as _;
 use crate::pin::{DraggedPin, Pin, Pinnable, Spot};
 use crate::popup::Popup;
 use crate::scrollbar::Scrollbar;
-use crate::scroller::middle_scroll;
+use crate::scroller::MiddleScrolling as _;
 use crate::skeleton::Skeleton;
 use crate::theme::ActiveTheme as _;
 use crate::tooltip::{ClippedText, Perch, Tipped as _};
@@ -1879,8 +1879,8 @@ impl<S: TableSource> TableState<S> {
                 // The menu material is nearly opaque, so a see-through window takes the
                 // player bar's surface instead and the head stays as clear as the page.
                 |this| match theme.transparent {
-                    true => bar_surface(this, cx),
-                    false => popover_surface(this, cx),
+                    true => this.bar_surface(cx),
+                    false => this.popover_surface(cx),
                 },
                 |this| this.bg(theme.table_head),
             )
@@ -2720,7 +2720,7 @@ impl<S: TableSource> Render for TableState<S> {
             .child(
                 div()
                     .block_mouse_except_scroll()
-                    .when_some(self.bar.clone(), |this, bar| middle_scroll(this, &bar))
+                    .when_some(self.bar.clone(), |this, bar| this.middle_scroll(&bar))
                     .absolute()
                     .top(pinned)
                     .left_0()
