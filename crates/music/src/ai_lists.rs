@@ -44,20 +44,29 @@ pub struct AiSList {
 
 impl AiSList {
     /// Whether an artist called `name` goes by one of the listed handles. A handle has no spaces,
-    /// so the name is compared with its spaces and punctuation taken out, and a name shorter than
-    /// `min` letters is never matched, since a short handle names too many people.
+    /// so the name is compared with its spaces and punctuation taken out, once keeping the `.`,
+    /// `_` and `-` a handle may hold and once without them. A name shorter than `min` letters is
+    /// never matched, since a short handle names too many people.
     pub fn names(&self, name: &str, min: usize) -> bool {
-        let squashed: String = name
-            .chars()
-            .filter(|c| c.is_alphanumeric() || matches!(c, '.' | '_' | '-'))
-            .flat_map(char::to_lowercase)
-            .collect();
-        squashed.chars().count() >= min && self.handles.contains(&format!("@{squashed}"))
+        let handle = |keep: fn(char) -> bool| -> String {
+            name.chars()
+                .filter(|&c| keep(c))
+                .flat_map(char::to_lowercase)
+                .collect()
+        };
+        [
+            handle(|c| c.is_alphanumeric() || matches!(c, '.' | '_' | '-')),
+            handle(char::is_alphanumeric),
+        ]
+        .iter()
+        .any(|squashed| {
+            squashed.chars().count() >= min && self.handles.contains(&format!("@{squashed}"))
+        })
     }
 }
 
 /// The ids Soul Over AI lists for `service`. An entry the list took back is left out, and so is
-/// an artist who says AI made only parts of their songs, such as the mastering or the lyrics.
+/// an artist who says AI touched only the mastering, the mixing or the lyrics of their songs.
 pub async fn soul_over_ai(http: &reqwest::Client, service: Listed) -> Result<HashSet<String>> {
     let list: Value = http
         .get(SOUL_OVER_AI)
@@ -74,11 +83,27 @@ pub async fn soul_over_ai(http: &reqwest::Client, service: Listed) -> Result<Has
         .into_iter()
         .flatten()
         .filter(|artist| artist["removed"].as_bool() != Some(true))
-        .filter(|artist| artist["disclosure"].as_str() != Some("partial"))
+        .filter(|artist| !finishing_only(artist))
         .filter_map(|artist| artist[service.field()].as_str())
         .filter(|id| !id.is_empty())
         .map(str::to_owned)
         .collect())
+}
+
+/// Whether an entry says AI did no more than finish songs a person made: the list marks it
+/// partial and names only the mastering, the mixing or the lyrics as AI's part.
+fn finishing_only(artist: &Value) -> bool {
+    let parts: Vec<&str> = artist["disclosureTypes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    artist["disclosure"].as_str() == Some("partial")
+        && !parts.is_empty()
+        && parts
+            .iter()
+            .all(|part| matches!(*part, "mastering" | "mixing" | "lyrics"))
 }
 
 /// AiSList as it stands today. A list larger than [`AISLIST_MAX_BYTES`] or with no entries at
