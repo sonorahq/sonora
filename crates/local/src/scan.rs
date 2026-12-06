@@ -625,7 +625,8 @@ fn group_albums(parsed: &[Tagged], looks: &[Look]) -> Vec<Album> {
 fn album_year(indices: &[usize], parsed: &[Tagged]) -> i32 {
     indices
         .iter()
-        .find_map(|&i| parsed[i].year)
+        .map(|&i| parsed[i].year)
+        .find(|year| *year > 0)
         .or_else(|| {
             parsed[indices[0]]
                 .track

@@ -129,7 +129,7 @@ ksni = { version = "0.3", default-features = false, features = [
 # until those releases carry a newer proxy.
 zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
 libc = "0.2"
-lofty = "0.25"
+lofty = "0.26"
 log = "0.4"
 md-5 = "0.11"
 mdns-sd = "0.22"
