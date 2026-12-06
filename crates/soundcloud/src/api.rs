@@ -6,6 +6,7 @@
 //! albums and playlists share their ids, and an album is saved by liking it.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail};
@@ -14,9 +15,13 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use futures::{StreamExt as _, TryStreamExt as _};
 use music::cover::{self, CoverLimits};
+use music::features::{
+    CollectionRadio, CommentLikes, CommentWriting, Comments, PlaylistCovers, PlaylistOrder,
+    PlaylistVisibility, Radio, Reposts, ServerShares,
+};
 use music::{
     Album, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Comment, Contributor, CoverSize,
-    Engagement, Fans, Feed, Found, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed,
+    Credit, Engagement, Fans, Feed, Found, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed,
     MediaKind, Mixed, MusicApi, Page, Pages, Playlist, PlaylistDetail, Plays, RadioSeed,
     SavedArtist, SearchPart, Track, TrackId, TrackNotes, UserProfile, order,
 };
@@ -204,78 +209,18 @@ impl MusicApi for SoundCloudClient {
         None
     }
 
-    async fn server_share(&self, kind: MediaKind, id: &str) -> Result<String> {
-        let item = match kind {
-            MediaKind::Track => self.get(&format!("tracks/{}", numeric(id)?), &[]).await,
-            MediaKind::Artist => self.get(&format!("users/{}", numeric(id)?), &[]).await,
-            MediaKind::Album => {
-                let id = self.release(id).await?;
-                match id.strip_prefix(wire::TRACK_RELEASE) {
-                    Some(track) => self.get(&format!("tracks/{}", numeric(track)?), &[]).await,
-                    None => self.raw_playlist(&id).await,
-                }
-            }
-            MediaKind::Playlist => self.raw_playlist(id).await,
-        }
-        .context("cannot load what to share")?;
-        wire::text(&item, "permalink_url")
-            .map(str::to_owned)
-            .context("soundcloud named no page for it")
-    }
-
     async fn profile(&self) -> Result<UserProfile> {
         Ok(wire::profile(&self.get("me", &[]).await?))
     }
 
-    async fn comments(&self, track: &Track) -> Result<Pages<Comment>> {
-        let id = track
-            .id
-            .as_ref()
-            .and_then(TrackId::provider)
-            .context("the track has no soundcloud id")?;
-        // the artist with a page is the one who uploaded it, whose likes count as the artist's
-        let artist = track.artist_refs.iter().find_map(|artist| {
-            Some(Contributor {
-                id: artist.id.clone()?,
-                name: artist.name.clone(),
-                avatar: None,
-            })
-        });
-        Ok(self.comment_pages(numeric(id)?, artist))
-    }
-
-    async fn timed_comments(&self, track: &Track) -> Result<Option<Vec<Comment>>> {
-        let id = track
-            .id
-            .as_ref()
-            .and_then(TrackId::provider)
-            .context("the track has no soundcloud id")?;
-        Ok(Some(self.waveform_comments(numeric(id)?).await?))
-    }
-
-    async fn delete_comment(&self, _track_id: &str, comment_id: &str) -> Result<()> {
-        let path = format!("comments/{}", numeric(comment_id)?);
-        self.send(Method::DELETE, &path, &[], None)
+    /// The writers SoundCloud's release metadata names. The song page puts the track's own
+    /// artists before them.
+    async fn credits(&self, track_id: &str) -> Result<Vec<Credit>> {
+        let track = self
+            .get(&format!("tracks/{}", numeric(track_id)?), &[])
             .await
-            .context("cannot delete the comment")?;
-        Ok(())
-    }
-
-    async fn set_comment_liked(&self, track_id: &str, comment_id: &str, liked: bool) -> Result<()> {
-        self.like_comment(numeric(track_id)?, comment_id, liked)
-            .await
-            .context("cannot change the comment's like")
-    }
-
-    async fn post_comment(
-        &self,
-        track_id: &str,
-        body: &str,
-        at: Duration,
-        reply_to: Option<&Comment>,
-    ) -> Result<Comment> {
-        self.write_comment(numeric(track_id)?, body, at, reply_to)
-            .await
+            .context("cannot load the track's credits")?;
+        Ok(wire::writers(&track))
     }
 
     async fn engagement(&self, track_id: &str) -> Result<Engagement> {
@@ -308,24 +253,6 @@ impl MusicApi for SoundCloudClient {
         self.followed_likers(numeric(track_id)?)
             .await
             .context("cannot load who liked the track")
-    }
-
-    async fn reposted_tracks(&self) -> Result<Vec<String>> {
-        self.reposted_ids()
-            .await
-            .context("cannot load the reposted tracks")
-    }
-
-    async fn set_reposted(&self, track_id: &str, reposted: bool) -> Result<()> {
-        let method = match reposted {
-            true => Method::PUT,
-            false => Method::DELETE,
-        };
-        let path = format!("me/track_reposts/{}", numeric(track_id)?);
-        self.send(method, &path, &[], None)
-            .await
-            .context("cannot change the track's repost")?;
-        Ok(())
     }
 
     async fn artist(&self, artist_id: &str) -> Result<Artist> {
@@ -362,6 +289,7 @@ impl MusicApi for SoundCloudClient {
             followers: user["followers_count"].as_u64(),
             top_tracks,
             albums: releases(wire::rows(&sets)),
+            upcoming_release: None,
         })
     }
 
@@ -573,36 +501,6 @@ impl MusicApi for SoundCloudClient {
             .context("cannot like the playlist")
     }
 
-    async fn set_playlist_public(&self, playlist_id: &str, public: bool) -> Result<()> {
-        let sharing = match public {
-            true => "public",
-            false => "private",
-        };
-        self.save_playlist(own(playlist_id)?, json!({ "sharing": sharing }))
-            .await
-            .context("cannot change who sees the playlist")
-    }
-
-    /// Uploads a new cover the way the web player does, as the picture's bytes in base64. api-v2
-    /// has no call that takes a playlist's cover off again.
-    async fn set_playlist_cover(&self, playlist_id: &str, image: Option<&[u8]>) -> Result<()> {
-        let id = own(playlist_id)?;
-        let Some(image) = image else {
-            bail!("soundcloud cannot take a playlist's cover off");
-        };
-        let jpeg = cover::square_jpeg(image, COVER_LIMITS)?;
-        let body = json!({ "image_data": STANDARD.encode(jpeg) });
-        self.send(
-            Method::PUT,
-            &format!("playlists/{PLAYLIST_URN}{id}/artwork"),
-            &[],
-            Some(&body),
-        )
-        .await
-        .context("cannot upload the playlist's cover")?;
-        Ok(())
-    }
-
     async fn add_track_to_playlist(&self, playlist_id: &str, track_id: &str) -> Result<()> {
         self.add_tracks_to_playlist(playlist_id, &[track_id.to_owned()])
             .await
@@ -638,40 +536,6 @@ impl MusicApi for SoundCloudClient {
         self.save_playlist(id, json!({ "tracks": held }))
             .await
             .context("cannot remove from the playlist")
-    }
-
-    /// Moves the rows the listener saw and leaves the rows SoundCloud no longer serves, which
-    /// the listing leaves out, beside their neighbours.
-    async fn reorder_playlist(
-        &self,
-        playlist_id: &str,
-        seen: &[String],
-        wanted: &[String],
-    ) -> Result<()> {
-        let id = own(playlist_id)?;
-        let playlist = self
-            .get(&format!("playlists/{id}"), &[])
-            .await
-            .context("cannot load the playlist")?;
-        let rows = wire::rows(&playlist["tracks"]);
-        let mut held: Vec<u64> = rows.iter().filter_map(|row| row["id"].as_u64()).collect();
-        if held.len() != rows.len() {
-            bail!("soundcloud listed a track without an id");
-        }
-        let listed = self.listed(rows).await?;
-        let shown: Vec<Option<&str>> = listed
-            .iter()
-            .map(|(_, track)| track.provider_id())
-            .collect();
-        order::confirm(&shown, seen)?;
-        let steps = order::moves(seen, wanted)?;
-        let at: Vec<usize> = listed.iter().map(|(at, _)| *at).collect();
-        for placement in order::placements(held.len(), &at, &steps)? {
-            order::move_item(&mut held, placement.from, placement.to());
-        }
-        self.save_playlist(id, json!({ "tracks": held }))
-            .await
-            .context("cannot reorder the playlist")
     }
 
     async fn saved_albums(&self) -> Result<Vec<Album>> {
@@ -748,17 +612,24 @@ impl MusicApi for SoundCloudClient {
             album.cover_large = wire::sized(cover, wire::LARGE).or_else(|| Some(cover.to_owned()));
             album.cover = Some(cover.to_owned());
         }
+        let name: Arc<str> = album.name.as_str().into();
+        let artists: Arc<str> = album.artists.as_str().into();
+        let cover = album.cover.as_deref().map(Arc::<str>::from);
         for (number, track) in (1..).zip(&mut tracks) {
-            track.album = album.name.clone();
+            track.album = name.clone();
             track.album_id = Some(album.id.clone());
-            track.album_artist = album.artists.clone();
+            track.album_artist = artists.clone();
             track.track_number = number;
             if track.cover.is_none() {
-                track.cover = album.cover.clone();
+                track.cover = cover.clone();
             }
         }
         album.date_tracks(&mut tracks);
-        Ok(AlbumDetail { album, tracks })
+        Ok(AlbumDetail {
+            album,
+            tracks,
+            release_at: None,
+        })
     }
 
     async fn album_tracks(&self, album_id: &str) -> Result<Vec<Track>> {
@@ -776,7 +647,9 @@ impl MusicApi for SoundCloudClient {
             .map(|(_, track)| track)
             .collect();
         if playlist.cover.is_none() {
-            playlist.cover = tracks.iter().find_map(|track| track.cover.clone());
+            playlist.cover = tracks
+                .iter()
+                .find_map(|track| track.cover.as_deref().map(str::to_owned));
         }
         Ok(PlaylistDetail {
             playlist,
@@ -811,66 +684,6 @@ impl MusicApi for SoundCloudClient {
             covers = music::distinct_covers(full.iter().chain(&more), wanted);
         }
         Ok(covers)
-    }
-
-    /// SoundCloud's related tracks, a stretch at a time. The continuation is the listing's
-    /// next page.
-    async fn track_radio(
-        &self,
-        track_id: &str,
-        from: Option<&str>,
-    ) -> Result<(Vec<Track>, Option<String>)> {
-        let page = match from {
-            Some(next) => self.get(next, &[]).await,
-            None => {
-                let path = format!("tracks/{}/related", numeric(track_id)?);
-                self.get(&path, &[("limit", RADIO)]).await
-            }
-        }
-        .context("cannot load the related tracks")?;
-        let tracks = tracks(&page)
-            .into_iter()
-            .filter(|track| track.playable)
-            .collect();
-        Ok((tracks, crate::client::next_href(&page)))
-    }
-
-    /// An artist's radio is the station SoundCloud makes for them. An artist without one gets
-    /// the related tracks of their most popular track.
-    async fn collection_radio(
-        &self,
-        seed: RadioSeed,
-        id: &str,
-        from: Option<&str>,
-    ) -> Result<(Vec<Track>, Option<String>)> {
-        if seed != RadioSeed::Artist {
-            bail!("soundcloud builds no radio from a {seed:?}");
-        }
-        if from.is_some() {
-            return self.track_radio("", from).await;
-        }
-        let artist = numeric(id)?;
-        match self.playlist(&format!("{ARTIST_STATION}{artist}")).await {
-            Ok(station) if station.tracks.iter().any(|track| track.playable) => {
-                let tracks = station
-                    .tracks
-                    .into_iter()
-                    .filter(|track| track.playable)
-                    .collect();
-                return Ok((tracks, None));
-            }
-            Ok(_) => log::debug!("soundcloud: the artist's station is empty"),
-            Err(error) => log::debug!("soundcloud: no station for the artist: {error:#}"),
-        }
-        let top = self
-            .get(&format!("users/{artist}/toptracks"), &[])
-            .await
-            .context("cannot load the artist's tracks")?;
-        let seed = tracks(&top)
-            .into_iter()
-            .find_map(|track| track.provider_id().map(str::to_owned))
-            .context("the artist has no tracks to start a radio from")?;
-        self.track_radio(&seed, None).await
     }
 
     async fn search(&self, query: &str) -> Result<Vec<Track>> {
@@ -1041,6 +854,260 @@ impl MusicApi for SoundCloudClient {
     }
 }
 
+#[async_trait]
+impl ServerShares for SoundCloudClient {
+    async fn server_share(&self, kind: MediaKind, id: &str) -> Result<String> {
+        let item = match kind {
+            MediaKind::Track => self.get(&format!("tracks/{}", numeric(id)?), &[]).await,
+            MediaKind::Artist => self.get(&format!("users/{}", numeric(id)?), &[]).await,
+            MediaKind::Album => {
+                let id = self.release(id).await?;
+                match id.strip_prefix(wire::TRACK_RELEASE) {
+                    Some(track) => self.get(&format!("tracks/{}", numeric(track)?), &[]).await,
+                    None => self.raw_playlist(&id).await,
+                }
+            }
+            MediaKind::Playlist => self.raw_playlist(id).await,
+        }
+        .context("cannot load what to share")?;
+        wire::text(&item, "permalink_url")
+            .map(str::to_owned)
+            .context("soundcloud named no page for it")
+    }
+}
+
+#[async_trait]
+impl Comments for SoundCloudClient {
+    async fn comments(&self, track: &Track) -> Result<Pages<Comment>> {
+        let id = track
+            .id
+            .as_ref()
+            .and_then(TrackId::provider)
+            .context("the track has no soundcloud id")?;
+        // the artist with a page is the one who uploaded it, whose likes count as the artist's
+        let artist = track.artist_refs.iter().find_map(|artist| {
+            Some(Contributor {
+                id: artist.id.as_ref()?.as_str().to_owned(),
+                name: artist.name.clone(),
+                avatar: None,
+            })
+        });
+        Ok(self.comment_pages(numeric(id)?, artist))
+    }
+
+    async fn timed_comments(&self, track: &Track) -> Result<Option<Vec<Comment>>> {
+        let id = track
+            .id
+            .as_ref()
+            .and_then(TrackId::provider)
+            .context("the track has no soundcloud id")?;
+        Ok(Some(self.waveform_comments(numeric(id)?).await?))
+    }
+}
+
+#[async_trait]
+impl CommentLikes for SoundCloudClient {
+    async fn set_comment_liked(&self, track_id: &str, comment_id: &str, liked: bool) -> Result<()> {
+        self.like_comment(numeric(track_id)?, comment_id, liked)
+            .await
+            .context("cannot change the comment's like")
+    }
+}
+
+#[async_trait]
+impl CommentWriting for SoundCloudClient {
+    async fn post_comment(
+        &self,
+        track_id: &str,
+        body: &str,
+        at: Duration,
+        reply_to: Option<&Comment>,
+    ) -> Result<Comment> {
+        self.write_comment(numeric(track_id)?, body, at, reply_to)
+            .await
+    }
+
+    async fn delete_comment(&self, _track_id: &str, comment_id: &str) -> Result<()> {
+        let path = format!("comments/{}", numeric(comment_id)?);
+        self.send(Method::DELETE, &path, &[], None)
+            .await
+            .context("cannot delete the comment")?;
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl Reposts for SoundCloudClient {
+    async fn reposted_tracks(&self) -> Result<Vec<String>> {
+        self.reposted_ids()
+            .await
+            .context("cannot load the reposted tracks")
+    }
+
+    async fn set_reposted(&self, track_id: &str, reposted: bool) -> Result<()> {
+        let method = match reposted {
+            true => Method::PUT,
+            false => Method::DELETE,
+        };
+        let path = format!("me/track_reposts/{}", numeric(track_id)?);
+        self.send(method, &path, &[], None)
+            .await
+            .context("cannot change the track's repost")?;
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl Radio for SoundCloudClient {
+    /// SoundCloud's related tracks, a stretch at a time. The continuation is the listing's
+    /// next page.
+    async fn track_radio(
+        &self,
+        track_id: &str,
+        from: Option<&str>,
+    ) -> Result<(Vec<Track>, Option<String>)> {
+        let page = match from {
+            Some(next) => self.get(next, &[]).await,
+            None => {
+                let path = format!("tracks/{}/related", numeric(track_id)?);
+                self.get(&path, &[("limit", RADIO)]).await
+            }
+        }
+        .context("cannot load the related tracks")?;
+        let tracks = tracks(&page)
+            .into_iter()
+            .filter(|track| track.playable)
+            .collect();
+        Ok((tracks, crate::client::next_href(&page)))
+    }
+}
+
+#[async_trait]
+impl CollectionRadio for SoundCloudClient {
+    fn seeds(&self) -> &'static [RadioSeed] {
+        &[RadioSeed::Artist]
+    }
+
+    /// An artist's radio is the station SoundCloud makes for them. An artist without one gets
+    /// the related tracks of their most popular track.
+    async fn collection_radio(
+        &self,
+        seed: RadioSeed,
+        id: &str,
+        from: Option<&str>,
+    ) -> Result<(Vec<Track>, Option<String>)> {
+        if seed != RadioSeed::Artist {
+            bail!("soundcloud builds no radio from a {seed:?}");
+        }
+        if from.is_some() {
+            return self.track_radio("", from).await;
+        }
+        let artist = numeric(id)?;
+        match self.playlist(&format!("{ARTIST_STATION}{artist}")).await {
+            Ok(station) if station.tracks.iter().any(|track| track.playable) => {
+                let tracks = station
+                    .tracks
+                    .into_iter()
+                    .filter(|track| track.playable)
+                    .collect();
+                return Ok((tracks, None));
+            }
+            Ok(_) => log::debug!("soundcloud: the artist's station is empty"),
+            Err(error) => log::debug!("soundcloud: no station for the artist: {error:#}"),
+        }
+        let top = self
+            .get(&format!("users/{artist}/toptracks"), &[])
+            .await
+            .context("cannot load the artist's tracks")?;
+        let seed = tracks(&top)
+            .into_iter()
+            .find_map(|track| track.provider_id().map(str::to_owned))
+            .context("the artist has no tracks to start a radio from")?;
+        self.track_radio(&seed, None).await
+    }
+}
+
+#[async_trait]
+impl PlaylistCovers for SoundCloudClient {
+    /// Uploads a new cover the way the web player does, as the picture's bytes in base64. api-v2
+    /// has no call that takes a playlist's cover off again, which `FixedCovers` tells the editor.
+    async fn edit_playlist_appearance(
+        &self,
+        playlist_id: &str,
+        name: Option<&str>,
+        image: Option<&[u8]>,
+    ) -> Result<Option<String>> {
+        let id = own(playlist_id)?;
+        let Some(image) = image else {
+            bail!("soundcloud cannot take a playlist's cover off");
+        };
+        let jpeg = cover::square_jpeg(image, COVER_LIMITS)?;
+        let body = json!({ "image_data": STANDARD.encode(jpeg) });
+        self.send(
+            Method::PUT,
+            &format!("playlists/{PLAYLIST_URN}{id}/artwork"),
+            &[],
+            Some(&body),
+        )
+        .await
+        .context("cannot upload the playlist's cover")?;
+        if let Some(name) = name {
+            self.rename_playlist(playlist_id, name).await?;
+        }
+        Ok(music::features::current_cover(self, playlist_id).await)
+    }
+}
+
+#[async_trait]
+impl PlaylistOrder for SoundCloudClient {
+    /// Moves the rows the listener saw and leaves the rows SoundCloud no longer serves, which
+    /// the listing leaves out, beside their neighbours.
+    async fn reorder_playlist(
+        &self,
+        playlist_id: &str,
+        seen: &[String],
+        wanted: &[String],
+    ) -> Result<()> {
+        let id = own(playlist_id)?;
+        let playlist = self
+            .get(&format!("playlists/{id}"), &[])
+            .await
+            .context("cannot load the playlist")?;
+        let rows = wire::rows(&playlist["tracks"]);
+        let mut held: Vec<u64> = rows.iter().filter_map(|row| row["id"].as_u64()).collect();
+        if held.len() != rows.len() {
+            bail!("soundcloud listed a track without an id");
+        }
+        let listed = self.listed(rows).await?;
+        let shown: Vec<Option<&str>> = listed
+            .iter()
+            .map(|(_, track)| track.provider_id())
+            .collect();
+        order::confirm(&shown, seen)?;
+        let steps = order::moves(seen, wanted)?;
+        let at: Vec<usize> = listed.iter().map(|(at, _)| *at).collect();
+        for placement in order::placements(held.len(), &at, &steps)? {
+            order::move_item(&mut held, placement.from, placement.to());
+        }
+        self.save_playlist(id, json!({ "tracks": held }))
+            .await
+            .context("cannot reorder the playlist")
+    }
+}
+
+#[async_trait]
+impl PlaylistVisibility for SoundCloudClient {
+    async fn set_playlist_public(&self, playlist_id: &str, public: bool) -> Result<()> {
+        let sharing = match public {
+            true => "public",
+            false => "private",
+        };
+        self.save_playlist(own(playlist_id)?, json!({ "sharing": sharing }))
+            .await
+            .context("cannot change who sees the playlist")
+    }
+}
+
 impl SoundCloudClient {
     /// The tracks the artist `id` uploaded on their own, newest first, as singles a page at a
     /// time. A song one of their sets holds is released there already and stays out, uploaded
@@ -1154,13 +1221,14 @@ impl SoundCloudClient {
             .context("cannot load the single")?;
         let album = wire::single(&value).context("soundcloud answered without the track")?;
         let mut track = wire::track(&value).context("soundcloud answered without the track")?;
-        track.album = album.name.clone();
+        track.album = album.name.as_str().into();
         track.album_id = Some(album.id.clone());
-        track.album_artist = album.artists.clone();
+        track.album_artist = album.artists.as_str().into();
         track.track_number = 1;
         Ok(AlbumDetail {
             album,
             tracks: vec![track],
+            release_at: None,
         })
     }
 
@@ -1335,7 +1403,7 @@ impl SoundCloudClient {
             let items: Vec<GenreItem> = items.collect();
             if urn(&selection) == MIXES && mix.is_none() {
                 mix = items.iter().find_map(|item| match item {
-                    GenreItem::Playlist(playlist) => Some(playlist.id.clone()),
+                    GenreItem::Playlist(playlist) => Some(playlist.id.as_str().to_owned()),
                     _ => None,
                 });
             }

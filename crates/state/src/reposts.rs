@@ -3,9 +3,11 @@
 //! the provider, which puts it back as it was when it refuses.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use gpui::{App, Context, Entity, Task};
 use music::TrackId;
+use music::features::Reposts as Reposting;
 
 use crate::library::Shelf;
 use crate::{Io, Outcome, Session, SessionEvent, Toasts, join};
@@ -53,13 +55,18 @@ impl Reposts {
 
     /// Whether the listener can repost `track`: one of a provider that lets them repost.
     pub fn can_repost(&self, track: &TrackId, cx: &App) -> bool {
-        !track.is_local()
-            && !track.is_station()
-            && self
-                .session
-                .read(cx)
-                .capabilities_of(Shelf::of_track(track))
-                .reposts
+        self.reposting(track, cx).is_some()
+    }
+
+    /// The provider of `track`'s reposting, where it lets the listener repost.
+    fn reposting(&self, track: &TrackId, cx: &App) -> Option<Arc<dyn Reposting>> {
+        if track.is_local() || track.is_station() {
+            return None;
+        }
+        self.session
+            .read(cx)
+            .features_of(Shelf::of_track(track))
+            .get::<dyn Reposting>()
     }
 
     /// Whether every track the listener reposted is read, so `reposted` tells for any of them.
@@ -74,13 +81,10 @@ impl Reposts {
 
     /// Reposts `track` to the listener's followers, or takes the repost back.
     pub fn toggle(&mut self, track: &TrackId, cx: &mut Context<Self>) {
-        if !self.can_repost(track, cx) {
-            return;
-        }
-        let Some(id) = track.provider().map(str::to_owned) else {
+        let Some(client) = self.reposting(track, cx) else {
             return;
         };
-        let Some(client) = self.session.read(cx).client_of(Shelf::of_track(track)) else {
+        let Some(id) = track.provider().map(str::to_owned) else {
             return;
         };
         let reposted = !self.ids.contains(&id);
@@ -120,11 +124,12 @@ impl Reposts {
 
     /// Reads every track the listener reposted, where the streaming provider lets them repost.
     fn load(&mut self, cx: &mut Context<Self>) {
-        let session = self.session.read(cx);
-        if !session.capabilities_of(Shelf::Streaming).reposts {
-            return;
-        }
-        let Some(client) = session.client_of(Shelf::Streaming) else {
+        let Some(client) = self
+            .session
+            .read(cx)
+            .features_of(Shelf::Streaming)
+            .get::<dyn Reposting>()
+        else {
             return;
         };
         let read = self.io.spawn(async move { client.reposted_tracks().await });

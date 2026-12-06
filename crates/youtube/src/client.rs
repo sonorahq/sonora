@@ -6,7 +6,9 @@ use async_trait::async_trait;
 use futures::{StreamExt as _, stream};
 use music::connect::Connect;
 use music::cover::{self, CoverLimits};
-use music::features::{CollectionRadio, PlaylistCovers, PlaylistVisibility, Radio, SkipSegments};
+use music::features::{
+    CollectionRadio, Comments, PlaylistCovers, PlaylistVisibility, Radio, SkipSegments,
+};
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Comment, Feed,
     Genre, GenreDetail, HomeFeed, MediaKind, MusicApi, Pages, Playlist, PlaylistDetail, RadioSeed,
@@ -133,23 +135,6 @@ impl MusicApi for YouTubeClient {
             MediaKind::Playlist => format!("https://music.youtube.com/playlist?list={id}"),
         };
         Some(url)
-    }
-
-    async fn comments(&self, track: &Track) -> Result<Pages<Comment>> {
-        let id = track
-            .id
-            .as_ref()
-            .and_then(music::TrackId::provider)
-            .context("the track has no youtube id")?;
-        crate::comments::comments(self.api.clone(), id.to_owned()).await
-    }
-
-    async fn comment_replies(&self, track_id: &str, thread: &str) -> Result<Pages<Comment>> {
-        Ok(crate::comments::replies(
-            self.api.clone(),
-            track_id.to_owned(),
-            thread.to_owned(),
-        ))
     }
 
     async fn profile(&self) -> Result<UserProfile> {
@@ -566,6 +551,26 @@ impl MusicApi for YouTubeClient {
     /// The first cover on the category's own page, since the category buttons carry only a colour.
     async fn genre_cover(&self, genre_id: &str) -> Result<Option<String>> {
         Ok(genres::genre(&self.api, genre_id).await?.cover())
+    }
+}
+
+#[async_trait]
+impl Comments for YouTubeClient {
+    async fn comments(&self, track: &Track) -> Result<Pages<Comment>> {
+        let id = track
+            .id
+            .as_ref()
+            .and_then(music::TrackId::provider)
+            .context("the track has no youtube id")?;
+        crate::comments::comments(self.api.clone(), id.to_owned()).await
+    }
+
+    async fn comment_replies(&self, track_id: &str, thread: &str) -> Result<Pages<Comment>> {
+        Ok(crate::comments::replies(
+            self.api.clone(),
+            track_id.to_owned(),
+            thread.to_owned(),
+        ))
     }
 }
 

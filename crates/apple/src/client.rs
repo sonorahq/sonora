@@ -23,7 +23,7 @@ use music::features::{EditableLibrary, NewReleases, Pins, PlaylistVisibility, Ra
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Found, Genre,
     GenreDetail, GenreItem, GenreSection, HomeFeed, ItemId, MediaKind, MusicApi, Page, Pages,
-    PinOutcome, PinTarget, PinTargetKind, Playlist, PlaylistDetail, SavedArtist, Track,
+    PinOutcome, PinTarget, PinTargetKind, Playlist, PlaylistDetail, SavedArtist, SearchPart, Track,
     UserProfile, escape,
 };
 use serde::de::IgnoredAny;

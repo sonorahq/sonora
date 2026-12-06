@@ -12,8 +12,8 @@ pub mod credentials;
 pub mod drm;
 pub mod escape;
 pub mod features;
-mod item_id;
 pub mod hls;
+mod item_id;
 pub mod link;
 mod models;
 pub mod order;
@@ -43,12 +43,13 @@ pub use features::{Feature, Features};
 pub use models::SearchPart;
 pub use models::{
     Album, AlbumCatalogue, AlbumDetail, Arrival, Artist, ArtistCatalogue, ArtistProfile, ArtistRef,
-    Comment, Contributor, CoverSize, Credit, CreditSection, Found, Genre, GenreDetail, GenreItem,
-    GenreSection, HomeFeed, ImportedPlaylist, Lyrics, LyricsHit, LyricsLane, LyricsLine,
-    LyricsQuery, LyricsWord, Meta, PinOutcome, PinTarget, PinTargetKind, Playlist, PlaylistDetail,
-    RadioStation, ReleaseType, RomanizedText, SavedArtist, ScanDepth, ScanReport, SkipSegment,
-    StationDraft, Track, TrackKey, TrackMeta, TrackTags, UpcomingRelease, UserDetail, UserProfile,
-    Voice, WritingSystem, share_text,
+    Comment, Contributor, CoverSize, Credit, CreditSection, Engagement, Fan, Fans, Found, Genre,
+    GenreDetail, GenreItem, GenreSection, HomeFeed, ImportedPlaylist, Lyrics, LyricsHit,
+    LyricsLane, LyricsLine, LyricsQuery, LyricsWord, Meta, Mixed, PinOutcome, PinTarget,
+    PinTargetKind, Playlist, PlaylistDetail, Plays, RadioStation, ReleaseType, RomanizedText,
+    SavedArtist, ScanDepth, ScanReport, SkipSegment, StationDraft, Track, TrackKey, TrackMeta,
+    TrackNotes, TrackTags, UpcomingRelease, UserDetail, UserProfile, Voice, WritingSystem,
+    share_text,
 };
 pub use redact::redact;
 pub use smart::{
@@ -204,50 +205,6 @@ pub trait MusicApi: Send + Sync {
         anyhow::bail!("user profiles are not supported")
     }
 
-    /// The comments on `track` a page at a time, in the order the provider ranks them, a reply
-    /// after the comment it answers where replies are listed among them. The track is the one
-    /// the provider listed, so its artists tell whose likes and comments stand out. Only a
-    /// provider whose capabilities list `comments` answers.
-    async fn comments(&self, _track: &Track) -> Result<Pages<Comment>> {
-        anyhow::bail!("comments are not supported")
-    }
-
-    /// The comments the provider's own player pins along `track`, read at once, which the
-    /// panel pops up as playback passes them. `None` where the provider keeps no such listing
-    /// apart, and the timed comments of `comments` stand in as they are read.
-    async fn timed_comments(&self, _track: &Track) -> Result<Option<Vec<Comment>>> {
-        Ok(None)
-    }
-
-    /// The replies to a comment a page at a time, oldest first. `thread` is the comment's own.
-    async fn comment_replies(&self, _track_id: &str, _thread: &str) -> Result<Pages<Comment>> {
-        anyhow::bail!("comment replies are not supported")
-    }
-
-    /// Likes a comment on a track, or takes the like back. Only a provider whose capabilities
-    /// list `comment_likes` answers.
-    async fn set_comment_liked(
-        &self,
-        _track_id: &str,
-        _comment_id: &str,
-        _liked: bool,
-    ) -> Result<()> {
-        anyhow::bail!("liking comments is not supported")
-    }
-
-    /// Leaves `body` on a track at `at`, or as a reply to `reply_to` at its moment, and answers
-    /// the comment as the track now lists it. Only a provider whose capabilities list
-    /// `comment_writing` answers.
-    async fn post_comment(
-        &self,
-        _track_id: &str,
-        _body: &str,
-        _at: Duration,
-        _reply_to: Option<&Comment>,
-    ) -> Result<Comment> {
-        anyhow::bail!("writing comments is not supported")
-    }
-
     /// How listeners took to the track `track_id`. A provider that counts nothing answers
     /// nothing known.
     async fn engagement(&self, _track_id: &str) -> Result<Engagement> {
@@ -276,25 +233,7 @@ pub trait MusicApi: Send + Sync {
         Ok(Vec::new())
     }
 
-    /// The ids of every track the listener reposted. Only a provider whose capabilities list
-    /// `reposts` answers.
-    async fn reposted_tracks(&self) -> Result<Vec<String>> {
-        anyhow::bail!("reposting is not supported")
-    }
-
-    /// Reposts a track to the listener's followers, or takes the repost back. Only a provider
-    /// whose capabilities list `reposts` answers.
-    async fn set_reposted(&self, _track_id: &str, _reposted: bool) -> Result<()> {
-        anyhow::bail!("reposting is not supported")
-    }
-
     async fn artist(&self, artist_id: &str) -> Result<Artist>;
-
-    /// Deletes a comment the listener wrote on a track. Only a provider whose capabilities list
-    /// `comment_writing` answers.
-    async fn delete_comment(&self, _track_id: &str, _comment_id: &str) -> Result<()> {
-        anyhow::bail!("deleting comments is not supported")
-    }
 
     /// The singles an artist uploaded on their own a page at a time, after the releases
     /// `artist_catalogue` answered, where there are too many to read at once. The page asks for

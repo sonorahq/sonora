@@ -10,7 +10,8 @@ use gpui::{
     MouseDownEvent, Pixels, SharedString, Stateful, Task, Window, div, px, relative, rems, svg,
 };
 use i18n::t;
-use music::{AccountPages, ArtistRef, Contributor, SavedArtist};
+use music::features::AccountPages;
+use music::{ArtistRef, Contributor, SavedArtist};
 use router::{Destination, Link as _, navigate};
 use state::{Playback, Shelf, Sonora};
 use ui::{
@@ -259,9 +260,9 @@ pub(crate) fn transport<F>(cell: &Cell<F>, resting: AnyElement, hover: Transport
 pub(crate) fn account(id: impl Into<SharedString>, shelf: Shelf, cx: &App) -> Destination {
     let id = id.into();
     let session = Sonora::global(cx).session.read(cx);
-    match session.capabilities_of(shelf).account_pages {
-        AccountPages::Artists => Destination::Artist(id),
-        AccountPages::None | AccountPages::Profiles => Destination::User(id),
+    match session.features_of(shelf).get::<AccountPages>().as_deref() {
+        Some(AccountPages::Artists) => Destination::Artist(id),
+        Some(AccountPages::Profiles) | None => Destination::User(id),
     }
 }
 

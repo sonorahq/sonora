@@ -7,7 +7,7 @@ use std::time::Duration;
 use anyhow::Error;
 use gpui::{Context, Entity, EventEmitter, Task};
 use i18n::t;
-use music::features::{Downloads, Qualities};
+use music::features::{AccountPages, Downloads, Qualities};
 use music::link::Linked;
 use music::{
     Catalog, Features, ItemId, Libraries, Library, MusicApi, MusicProvider, Offer, PlaybackFactory,
@@ -746,7 +746,7 @@ impl Session {
         let SessionState::SignedIn(profile) = &self.state else {
             return None;
         };
-        let kept = self.capabilities().account_pages != AccountPages::None;
+        let kept = self.features.has::<AccountPages>();
         let shown = !self.local_only && !self.guest() && kept;
         (shown && !profile.id.is_empty()).then_some(profile.id.as_str())
     }

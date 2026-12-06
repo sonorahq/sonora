@@ -3,11 +3,14 @@
 //! Every read is tolerant: a field api-v2 leaves out or sets to `null` falls back to the
 //! model's default rather than failing the whole row.
 
+use std::sync::Arc;
 use std::time::Duration;
 
+use music::features::BannerShape;
 use music::{
     Album, ArtistProfile, ArtistRef, Comment, Contributor, Credit, Engagement, Genre, GenreItem,
-    Playlist, ReleaseDate, ReleaseType, SavedArtist, Track, TrackId, UserProfile, calendar,
+    ItemId, Playlist, ReleaseDate, ReleaseType, SavedArtist, Track, TrackId, TrackMeta,
+    UserProfile, calendar,
 };
 use serde_json::Value;
 
@@ -27,7 +30,8 @@ pub(crate) const ORIGINAL: &str = "original";
 /// The size of an artist's banner, the wide picture across the top of their profile, which is
 /// the size the web player draws it at.
 const BANNER: &str = "t2480x520";
-pub(crate) const BANNER_SHAPE: (u32, u32) = (2480, 520);
+/// The shape of that banner.
+pub(crate) const BANNER_SHAPE: BannerShape = BannerShape(2480, 520);
 
 /// The sizes sndcdn names a picture by at the end of its file name, as in
 /// `artworks-…-large.jpg`. Any of them can be swapped for another.
@@ -86,6 +90,11 @@ pub(crate) fn id(value: &Value) -> Option<String> {
     }
 }
 
+/// A numeric id, as [`id`] reads it, naming one of SoundCloud's own items.
+pub(crate) fn item(value: &Value) -> Option<ItemId> {
+    id(value).map(ItemId::provider)
+}
+
 /// Whether `text` is a numeric id.
 pub(crate) fn is_number(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
@@ -138,28 +147,32 @@ pub(crate) fn track(value: &Value) -> Option<Track> {
     let credited = shown(publisher, "artist").unwrap_or(uploader);
     let released = shown(value, "release_date").or_else(|| shown(value, "display_date"));
     let album = album_title(value);
-    let artist_refs = credits(credited, user);
     Some(Track {
-        album_id: album.map(|_| format!("{TRACK_ALBUM}{id}")),
+        album_id: album.map(|_| ItemId::provider(format!("{TRACK_ALBUM}{id}"))),
         id: Some(TrackId::Provider(id)),
         name: text(value, "title").unwrap_or_default().to_owned(),
         playable: playable(value),
-        artists: credited.to_owned(),
-        credits: writers(shown(publisher, "writer_composer"), &artist_refs, user),
-        artist_refs,
-        album: album.unwrap_or_default().to_owned(),
-        cover: artwork(value, LISTED).or_else(|| avatar(user, LISTED)),
+        artists: credited.into(),
+        artist_refs: credits(credited, user).into(),
+        album: album.unwrap_or_default().into(),
+        cover: artwork(value, LISTED)
+            .or_else(|| avatar(user, LISTED))
+            .map(Arc::from),
         duration: millis(value, "full_duration")
             .or_else(|| millis(value, "duration"))
             .unwrap_or_default(),
         release_date: released.and_then(ReleaseDate::parse),
-        playcount: value["playback_count"].as_u64(),
         explicit: publisher["explicit"].as_bool().unwrap_or(false),
-        isrc: shown(publisher, "isrc").map(str::to_owned),
         genres: shown(value, "genre")
             .map(|genre| vec![genre.to_owned()])
             .unwrap_or_default(),
-        tags: tags(text(value, "tag_list").unwrap_or_default()),
+        meta: TrackMeta {
+            playcount: value["playback_count"].as_u64(),
+            isrc: shown(publisher, "isrc").map(str::to_owned),
+            tags: tags(text(value, "tag_list").unwrap_or_default()),
+            ..TrackMeta::default()
+        }
+        .into(),
         ..Track::default()
     })
 }
@@ -239,7 +252,7 @@ pub(crate) fn playlist(value: &Value, me: &str) -> Option<Playlist> {
         None => value["public"].as_bool().unwrap_or(true),
     };
     Some(Playlist {
-        id: id(&value["id"])?,
+        id: item(&value["id"])?,
         name: text(value, "title").unwrap_or_default().to_owned(),
         owner: text(user, "username").unwrap_or_default().to_owned(),
         owned: !owner_id.is_empty() && owner_id == me,
@@ -270,7 +283,7 @@ pub(crate) fn system_playlist(value: &Value) -> Option<Playlist> {
         .filter(|prefix| !prefix.is_empty())
         .or_else(|| shown(value, "short_description"));
     Some(Playlist {
-        id: urn.to_owned(),
+        id: ItemId::provider(urn),
         name: short.or(title).unwrap_or_default().to_owned(),
         owner: kind
             .or_else(|| text(maker, "username"))
@@ -315,7 +328,7 @@ pub(crate) fn album(value: &Value) -> Option<Album> {
         _ => ReleaseType::Album,
     };
     Some(Album {
-        id: id(&value["id"])?,
+        id: item(&value["id"])?,
         name: text(value, "title").unwrap_or_default().to_owned(),
         artists: text(user, "username").unwrap_or_default().to_owned(),
         artist_refs: credit(user).into_iter().collect(),
@@ -374,11 +387,11 @@ pub(crate) fn single(value: &Value) -> Option<Album> {
     let id = id(&value["id"])?;
     let user = &value["user"];
     Some(Album {
-        id: format!("{TRACK_RELEASE}{id}"),
+        id: ItemId::provider(format!("{TRACK_RELEASE}{id}")),
         name: track.name,
-        artists: track.artists,
-        artist_refs: track.artist_refs,
-        cover: track.cover,
+        artists: track.artists.to_string(),
+        artist_refs: track.artist_refs.to_vec(),
+        cover: track.cover.as_deref().map(str::to_owned),
         cover_large: artwork(value, LARGE).or_else(|| avatar(user, LARGE)),
         release_type: ReleaseType::Single,
         year: track.release_date.map_or(0, |date| date.year() as i32),
@@ -391,7 +404,7 @@ pub(crate) fn single(value: &Value) -> Option<Album> {
 /// An artist the listener follows or found: on SoundCloud any user.
 pub(crate) fn saved_artist(user: &Value) -> Option<SavedArtist> {
     Some(SavedArtist {
-        id: id(&user["id"])?,
+        id: item(&user["id"])?,
         name: text(user, "username").unwrap_or_default().to_owned(),
         cover: avatar(user, LISTED),
         added_at: None,
@@ -547,42 +560,35 @@ fn shown<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
 fn credit(user: &Value) -> Option<ArtistRef> {
     Some(ArtistRef {
         name: text(user, "username").unwrap_or_default().to_owned(),
-        id: Some(id(&user["id"])?),
+        id: Some(item(&user["id"])?),
         channel: false,
     })
 }
 
-/// Who the release says wrote the song, after the `performers`, or nothing when it names no
-/// writer, in which case the page credits the performers alone. A writer who is the uploader,
-/// by their username or their profile address, links to their page.
-fn writers(written: Option<&str>, performers: &[ArtistRef], user: &Value) -> Vec<Credit> {
-    let Some(written) = written else {
+/// Who wrote `track`, as its release metadata names them, a writer who is its uploader linked
+/// to their page. Empty where it names nobody, and the song page then credits the track's own
+/// artists alone.
+pub(crate) fn writers(track: &Value) -> Vec<Credit> {
+    let Some(written) = shown(&track["publisher_metadata"], "writer_composer") else {
         return Vec::new();
     };
+    let user = &track["user"];
     let uploader = credit(user);
     let permalink = text(user, "permalink").unwrap_or_default();
-    let names: Vec<&str> = written
+    written
         .split([',', '/', ';', '&'])
         .map(str::trim)
         .filter(|name| !name.is_empty())
-        .collect();
-    if names.is_empty() {
-        return Vec::new();
-    }
-    let performers = performers.iter().map(|artist| Credit {
-        name: artist.name.clone(),
-        role: "Main artist".to_owned(),
-        id: artist.id.clone(),
-    });
-    let writers = names.into_iter().map(|name| Credit {
-        id: uploader
-            .as_ref()
-            .filter(|uploader| same_name(&uploader.name, name) || same_name(permalink, name))
-            .and_then(|uploader| uploader.id.clone()),
-        name: name.to_owned(),
-        role: "Composer".to_owned(),
-    });
-    performers.chain(writers).collect()
+        .map(|name| Credit {
+            id: uploader
+                .as_ref()
+                .filter(|uploader| same_name(&uploader.name, name) || same_name(permalink, name))
+                .and_then(|uploader| uploader.id.clone()),
+            name: name.to_owned(),
+            role: "Composer".to_owned(),
+            section: None,
+        })
+        .collect()
 }
 
 /// The artists a track credits, from the names its release lists, such as "Calvin Harris, Dua

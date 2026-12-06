@@ -696,7 +696,7 @@ impl SongView {
     fn fans(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let theme = *cx.theme();
         let detail = self.detail.read(cx);
-        let shelf = Shelf::of(detail.id()?);
+        let shelf = Shelf::of_track(detail.id()?);
         let fans = detail.fans().cloned();
         let likers = detail.likers().to_vec();
         if fans.is_none() && likers.is_empty() {
@@ -866,7 +866,8 @@ impl SongView {
             (
                 "song-fact-tempo",
                 t!("song-tempo"),
-                meta.bpm.map(|bpm| t!("unit-bpm", value = f64::from(bpm.round()))),
+                meta.bpm
+                    .map(|bpm| t!("unit-bpm", value = f64::from(bpm.round()))),
             ),
             ("song-fact-tags", t!("song-tags"), listed(&meta.tags)),
             ("song-fact-moods", t!("song-moods"), listed(&meta.moods)),

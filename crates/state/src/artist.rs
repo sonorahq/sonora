@@ -163,14 +163,14 @@ impl ArtistDetail {
 
     /// Asks the provider for the releases it hands out a page at a time, once the catalogue is
     /// in, and reads the first of them.
-    fn open_releases(&mut self, id: &str, cx: &mut Context<Self>) {
+    fn open_releases(&mut self, id: &ItemId, cx: &mut Context<Self>) {
         let Some(client) = self.session.read(cx).client_of(Shelf::of(id)) else {
             return;
         };
         self.more = true;
         self.reading = true;
-        let held = id.to_owned();
-        let asked = held.clone();
+        let held = id.clone();
+        let asked = id.as_str().to_owned();
         let read = self.io.spawn(async move {
             let Some(mut pages) = client.artist_releases(&asked).await? else {
                 return Ok(None);
@@ -181,7 +181,7 @@ impl ArtistDetail {
         self.releases_task = Some(cx.spawn(async move |this, cx| {
             let opened = join(read).await;
             this.update(cx, |this, cx| {
-                if this.id.as_deref() != Some(held.as_str()) {
+                if this.id.as_ref() != Some(&held) {
                     return;
                 }
                 this.reading = false;

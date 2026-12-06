@@ -16,7 +16,8 @@ use gpui::{
     div, list, px, svg,
 };
 use i18n::t;
-use music::{AccountPages, Comment, TrackId};
+use music::features::AccountPages;
+use music::{Comment, TrackId};
 use router::Link as _;
 use state::{CommentsState, Playback, Shelf, Sonora};
 use ui::{
@@ -774,7 +775,7 @@ impl CommentList {
         // a commenter's page opens where the provider keeps one for every account
         let pages = thread.track().map(Shelf::of_track).filter(|shelf| {
             let session = sonora.session.read(cx);
-            session.capabilities_of(*shelf).account_pages != AccountPages::None
+            session.features_of(*shelf).has::<AccountPages>()
         });
         Offers {
             pages,

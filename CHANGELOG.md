@@ -30,11 +30,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Search suggestions show songs, artists and albums as each arrives instead of waiting for the slowest, SoundCloud's from one quicker search across everything, and pressing Enter shows what they found at once while the full results load.
 - A song's page leaves out what its service does not say, such as its language or popularity, instead of listing it as not provided, keeps a song with few details in one card, and shows its place on its album where the service leaves the number out.
 - Clearing the search in a song list scrolls back to the song you picked.
 
 ### Fixed
 
+- Search suggestions no longer offer an artist that opens nothing, such as a name credited on someone else's song, and such a name counts toward the account of the same name.
 - Lyrics from LRCLIB no longer run seconds behind the song on tracks where its word timing is off.
 - Deezer songs by several artists credit all of them again, not only the first.
 - On Linux, a title or lyric with a character none of your fonts has no longer makes Sonora load every installed font and keep it in memory, which took close to 200 MB on a computer with many fonts.
@@ -62,7 +64,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- A song's page leaves out what its service does not say, such as its language or popularity, instead of listing it as not provided, keeps a song with few details in one card, and shows its place on its album where the service leaves the number out.
 - Setting up Soloist signs it in with your Spotify account by itself, so you no longer need a Spotify app on another device to pick it.
 - A local album's page lists every other release by each of its artists under "More by …", where it used to show at most ten from the exact same artist credit.
 - Similar artists sit in their own row under an album's releases instead of behind a tab.
@@ -85,14 +86,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Covers appear sooner and cost far less CPU while you scroll albums, songs and Home, most of all with large cover art in a local library.
 - Covers download at the size they are drawn, Sonora uses less memory on a large library, and it stops redrawing while paused.
 - The first scan of a large local library writes its cache many times faster.
-- Search suggestions show songs, artists and albums as each arrives instead of waiting for the slowest, SoundCloud's from one quicker search across everything, and pressing Enter shows what they found at once while the full results load.
 
 ### Fixed
 
 - Spotify plays again on Premium accounts that Sonora mistook for free ones.
 - A Spotify account without Premium, or a Tidal account without a subscription, now says so once and links to the plans, instead of failing every song.
 - Unreleased Spotify, Apple Music and Deezer tracks stay visible without interrupting playback or entering the queue or favorites.
-- Search suggestions no longer offer an artist that opens nothing, such as a name credited on someone else's song, and such a name counts toward the account of the same name.
 - YouTube Music songs that said "could not be played" or stopped about a minute in play through again.
 - Pinned playlists, albums and artists in the sidebar show their current cover and name, where they used to keep the ones they had when pinned.
 - Lyrics load for songs whose whole title is in brackets, such as (Interlude).

@@ -265,9 +265,9 @@ impl SongDetail {
         }));
     }
 
-    /// Reads who played the open song the most and who of the people the listener follows liked
-    /// it. Neither is
-    /// part of the page, which the catalog keeps, since both change with every play and like.
+    /// Reads who played the open song the most, who of the people the listener follows liked it,
+    /// and its counts, description and label. None of it is part of the page, which the catalog
+    /// keeps, since it changes with every play, like and comment.
     fn read_audience(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.id.clone() else {
             return;
@@ -275,7 +275,7 @@ impl SongDetail {
         let Some(track) = self.track().and_then(Track::provider_id).map(str::to_owned) else {
             return;
         };
-        let Some(client) = self.session.read(cx).client_of(Shelf::of(&id)) else {
+        let Some(client) = self.session.read(cx).client_of(Shelf::of_track(&id)) else {
             return;
         };
         let read = self.io.spawn(async move {
@@ -291,7 +291,7 @@ impl SongDetail {
                 return;
             };
             this.update(cx, |this, cx| {
-                if this.id.as_deref() != Some(id.as_str()) {
+                if this.id.as_ref() != Some(&id) {
                     return;
                 }
                 match fans {

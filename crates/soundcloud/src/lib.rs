@@ -18,9 +18,14 @@ use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
+use music::features::{
+    AccountPages, CollectionRadio, CommentLikes, CommentWriting, Comments, FixedCovers, Playcounts,
+    PlaylistArrival, PlaylistCovers, PlaylistOrder, PlaylistVisibility, Qualities, Radio, Reposts,
+    ServerShares,
+};
 use music::{
-    AccountPages, Arrival, Capabilities, InputSource, MusicProvider, PromptSink, ProviderSession,
-    RadioSeed, Shape, SignIn, SignInPrompt, WebSignIn,
+    Arrival, Features, InputSource, MusicProvider, PromptSink, ProviderSession, Shape, SignIn,
+    SignInPrompt, WebSignIn,
 };
 
 pub use auth::CLIENT_ID_ENV;
@@ -77,36 +82,34 @@ impl SoundCloudProvider {
 }
 
 fn session(client: SoundCloudClient, profile: music::UserProfile) -> ProviderSession {
+    let api = Arc::new(client.clone());
     ProviderSession {
         profile,
-        api: Arc::new(client.clone()),
         playback: playback::factory(client),
         shape: Shape::Saved,
         authenticated: true,
-        capabilities: Capabilities {
-            follow_artists: true,
-            radio: true,
-            collection_radio: &[RadioSeed::Artist],
-            playcounts: true,
+        features: Features::default()
+            .with::<dyn Radio>(api.clone())
+            .with::<dyn CollectionRadio>(api.clone())
             // a cover can be uploaded, but api-v2 has no call that takes one off
-            playlist_covers: true,
-            fixed_covers: true,
-            playlist_order: true,
-            playlist_visibility: true,
-            // a playlist's rows carry no date, and new tracks go to the end
-            playlist_arrival: Some(Arrival::OldestFirst),
+            .with::<dyn PlaylistCovers>(api.clone())
+            .fact(FixedCovers)
+            .with::<dyn PlaylistOrder>(api.clone())
+            .with::<dyn PlaylistVisibility>(api.clone())
             // a link is the item's permalink, which only api-v2 knows
-            server_shares: true,
-            comments: true,
-            comment_likes: true,
-            comment_writing: true,
-            reposts: true,
+            .with::<dyn ServerShares>(api.clone())
+            .with::<dyn Comments>(api.clone())
+            .with::<dyn CommentLikes>(api.clone())
+            .with::<dyn CommentWriting>(api.clone())
+            .with::<dyn Reposts>(api.clone())
+            .fact(Playcounts)
+            // a playlist's rows carry no date, and new tracks go to the end
+            .fact(PlaylistArrival(Arrival::OldestFirst))
             // anyone can upload, so every account's page is an artist page
-            account_pages: AccountPages::Artists,
-            banner_shape: wire::BANNER_SHAPE,
-            qualities: playback::QUALITIES,
-            ..Capabilities::NONE
-        },
+            .fact(AccountPages::Artists)
+            .fact(wire::BANNER_SHAPE)
+            .fact(Qualities(playback::QUALITIES)),
+        api,
     }
 }
 

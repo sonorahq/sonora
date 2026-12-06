@@ -13,7 +13,7 @@ use crate::chrome::Chrome;
 use crate::shared::blend::Joined;
 use crate::shared::cells;
 use i18n::t;
-use music::features::Playcounts;
+use music::features::{BannerShape, Playcounts};
 use music::{ItemId, ReleaseType, SavedArtist, Track};
 use state::{AppSettings, ArtistDetail, Origin, Playback, Shelf, Sonora};
 use ui::ActiveTheme as _;
@@ -471,13 +471,15 @@ impl ArtistView {
         // Spotify's banners are a little narrower than the box, so they lose a strip at their top
         // and bottom but never their sides. A provider's wider ones keep their whole width.
         let shape = match (wash, detail.id()) {
-            (None, Some(id)) => {
-                let session = Sonora::global(cx).session.read(cx);
-                session.capabilities_of(Shelf::of(id)).banner_shape
-            }
-            _ => music::BANNER_SHAPE,
+            (None, Some(id)) => Sonora::global(cx)
+                .session
+                .read(cx)
+                .features_of(Shelf::of(id))
+                .get::<BannerShape>()
+                .map_or(BannerShape::USUAL, |shape| *shape),
+            _ => BannerShape::USUAL,
         };
-        let aspect = shape.0 as f32 / shape.1.max(1) as f32;
+        let aspect = shape.aspect();
         let whole = aspect > BANNER_BOX;
         // The box stretches to the page's edges at once, while the width measured here arrives a
         // frame later, so a window being resized would show the box's edge past the picture.

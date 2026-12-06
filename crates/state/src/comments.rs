@@ -5,10 +5,12 @@
 //! where the provider lets them.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{App, Context, Entity, Task};
-use music::{Comment, Contributor, Pages, TrackId};
+use music::features::{self, CommentLikes, CommentWriting};
+use music::{Comment, Contributor, Feature, MusicApi, Pages, TrackId};
 
 use crate::library::Shelf;
 use crate::tally::Tally;
@@ -168,7 +170,7 @@ impl Comments {
 
     /// Whether the listener can repost the song playing.
     pub fn can_repost(&self, cx: &App) -> bool {
-        self.capabilities(cx).reposts
+        self.feature::<dyn features::Reposts>(cx).is_some()
     }
 
     /// Reposts the song to the listener's followers, or takes the repost back.
@@ -232,13 +234,13 @@ impl Comments {
 
     /// Whether the listener can like comments on the song playing.
     pub fn can_like(&self, cx: &App) -> bool {
-        self.capabilities(cx).comment_likes
+        self.feature::<dyn CommentLikes>(cx).is_some()
     }
 
     /// Whether the listener can write comments on the song playing: where the provider lets
     /// them, unless whoever uploaded it turned its comments off.
     pub fn can_write(&self, cx: &App) -> bool {
-        self.capabilities(cx).comment_writing && !self.closed()
+        self.feature::<dyn CommentWriting>(cx).is_some() && !self.closed()
     }
 
     /// Whether the listener wrote `comment`, which they can delete where they can write.
@@ -253,7 +255,7 @@ impl Comments {
 
     /// Deletes a comment the listener wrote, taking it off the song once the provider has.
     pub fn delete(&mut self, comment: &str, cx: &mut Context<Self>) {
-        let Some((track, client)) = self.target(cx) else {
+        let Some((track, client)) = self.target::<dyn CommentWriting>(cx) else {
             return;
         };
         let id = comment.to_owned();
@@ -433,7 +435,7 @@ impl Comments {
     /// Likes `comment`, or takes the like back, at once on screen and then with the provider,
     /// which puts it back as it was when it refuses.
     pub fn like(&mut self, comment: &str, cx: &mut Context<Self>) {
-        let Some((track, client)) = self.target(cx) else {
+        let Some((track, client)) = self.target::<dyn CommentLikes>(cx) else {
             return;
         };
         let Some(held) = self.find(comment) else {
@@ -482,7 +484,7 @@ impl Comments {
         if body.is_empty() || self.posting {
             return;
         }
-        let Some((track, client)) = self.target(cx) else {
+        let Some((track, client)) = self.target::<dyn CommentWriting>(cx) else {
             return;
         };
         let at = self.playback.read(cx).live_position();
@@ -549,8 +551,12 @@ impl Comments {
 
     /// Reads the first page of the song's comments.
     fn load(&mut self, track: TrackId, cx: &mut Context<Self>) {
+        let shelf = Shelf::of_track(&track);
+        let session = self.session.read(cx);
         let client = match self.supports(&track, cx) {
-            true => self.session.read(cx).client_of(Shelf::of_track(&track)),
+            true => session
+                .client_of(shelf)
+                .zip(session.features_of(shelf).get::<dyn features::Comments>()),
             false => None,
         };
         // the provider reads whose track it is off the track as it listed it
@@ -559,16 +565,16 @@ impl Comments {
             .read(cx)
             .shown_track(cx)
             .filter(|shown| shown.id.as_ref() == Some(&track));
-        let (Some(client), Some(listed)) = (client, listed) else {
+        let (Some((client, comments)), Some(listed)) = (client, listed) else {
             self.state = CommentsState::Unsupported;
             cx.notify();
             return;
         };
         self.state = CommentsState::Loading;
-        self.count(&track, client.clone(), cx);
-        self.pin(&track, &listed, client.clone(), cx);
+        self.count(&track, client, cx);
+        self.pin(&track, &listed, comments.clone(), cx);
         let read = self.io.spawn(async move {
-            let mut pages = client.comments(&listed).await?;
+            let mut pages = comments.comments(&listed).await?;
             let first = pages.recv().await.transpose()?;
             Ok((pages, first))
         });
@@ -604,13 +610,13 @@ impl Comments {
         &mut self,
         track: &TrackId,
         listed: &music::Track,
-        client: std::sync::Arc<dyn music::MusicApi>,
+        comments: Arc<dyn features::Comments>,
         cx: &mut Context<Self>,
     ) {
         let listed = listed.clone();
         let read = self
             .io
-            .spawn(async move { client.timed_comments(&listed).await });
+            .spawn(async move { comments.timed_comments(&listed).await });
         let held = track.clone();
         self.pinning = Some(cx.spawn(async move |this, cx| {
             let pinned = join(read).await;
@@ -636,12 +642,7 @@ impl Comments {
     }
 
     /// Reads how listeners took to the song `track`, beside its comments.
-    fn count(
-        &mut self,
-        track: &TrackId,
-        client: std::sync::Arc<dyn music::MusicApi>,
-        cx: &mut Context<Self>,
-    ) {
+    fn count(&mut self, track: &TrackId, client: Arc<dyn MusicApi>, cx: &mut Context<Self>) {
         let Some(id) = track.provider().map(str::to_owned) else {
             return;
         };
@@ -672,7 +673,7 @@ impl Comments {
         &mut self,
         id: &str,
         track: &TrackId,
-        client: std::sync::Arc<dyn music::MusicApi>,
+        client: Arc<dyn MusicApi>,
         cx: &mut Context<Self>,
     ) {
         let id = id.to_owned();
@@ -743,7 +744,7 @@ impl Comments {
     /// Reads a page of replies to `comment`: the first from `from`, or the next of those already
     /// asked for.
     fn read_replies(&mut self, comment: String, from: Option<String>, cx: &mut Context<Self>) {
-        let Some((track, client)) = self.target(cx) else {
+        let Some((track, client)) = self.target::<dyn features::Comments>(cx) else {
             return;
         };
         let thread = self.threads.entry(comment.clone()).or_default();
@@ -805,22 +806,21 @@ impl Comments {
             .find(|comment| comment.id == id)
     }
 
-    /// The provider's id of the song playing and the client that keeps its comments.
-    fn target(&self, cx: &App) -> Option<(String, std::sync::Arc<dyn music::MusicApi>)> {
+    /// The provider's id of the song playing and the feature `T` of its provider, where the
+    /// provider has it.
+    fn target<T: Feature + ?Sized>(&self, cx: &App) -> Option<(String, Arc<T>)> {
         let track = self.track.as_ref()?;
-        let client = self.session.read(cx).client_of(Shelf::of_track(track))?;
-        Some((track.provider()?.to_owned(), client))
+        let feature = self.feature::<T>(cx)?;
+        Some((track.provider()?.to_owned(), feature))
     }
 
-    /// What the provider of the song playing can do.
-    fn capabilities(&self, cx: &App) -> music::Capabilities {
-        match &self.track {
-            Some(track) => self
-                .session
-                .read(cx)
-                .capabilities_of(Shelf::of_track(track)),
-            None => music::Capabilities::NONE,
-        }
+    /// The feature `T` of the provider of the song playing, where it has it.
+    fn feature<T: Feature + ?Sized>(&self, cx: &App) -> Option<Arc<T>> {
+        let track = self.track.as_ref()?;
+        self.session
+            .read(cx)
+            .features_of(Shelf::of_track(track))
+            .get::<T>()
     }
 
     fn supports(&self, track: &TrackId, cx: &App) -> bool {
@@ -829,8 +829,8 @@ impl Comments {
             && self
                 .session
                 .read(cx)
-                .capabilities_of(Shelf::of_track(track))
-                .comments
+                .features_of(Shelf::of_track(track))
+                .has::<dyn features::Comments>()
     }
 
     fn forget(&mut self) {
