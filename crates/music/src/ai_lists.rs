@@ -3,8 +3,10 @@
 //! no one.
 
 use std::collections::HashSet;
+use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail};
+use percent_encoding::percent_decode_str;
 use serde_json::Value;
 
 /// Soul Over AI's list of artists making AI music, published under CC BY 4.0 by Soul Over AI
@@ -18,6 +20,9 @@ const AISLIST: &str =
 /// The most of AiSList read. It passed 1 MB in November 2026, and the limit leaves room for it to
 /// grow while bounding what a broken mirror can make the app hold.
 const AISLIST_MAX_BYTES: usize = 8 * 1024 * 1024;
+/// How long a list may take to arrive. A station waits for the marks before it starts, so a
+/// stalled download fails instead of holding the music back.
+const TIMEOUT: Duration = Duration::from_secs(20);
 
 /// A service whose artist ids Soul Over AI lists.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,8 +50,8 @@ pub struct AiSList {
 impl AiSList {
     /// Whether an artist called `name` goes by one of the listed handles. A handle has no spaces,
     /// so the name is compared with its spaces and punctuation taken out, once keeping the `.`,
-    /// `_` and `-` a handle may hold and once without them. A name shorter than `min` letters is
-    /// never matched, since a short handle names too many people.
+    /// `_` and `-` a handle may hold and once without them. A name of fewer than `min` letters
+    /// and digits is never matched, since a short handle names too many people.
     pub fn names(&self, name: &str, min: usize) -> bool {
         let handle = |keep: fn(char) -> bool| -> String {
             name.chars()
@@ -54,14 +59,16 @@ impl AiSList {
                 .flat_map(char::to_lowercase)
                 .collect()
         };
+        let bare = handle(char::is_alphanumeric);
+        if bare.chars().count() < min {
+            return false;
+        }
         [
             handle(|c| c.is_alphanumeric() || matches!(c, '.' | '_' | '-')),
-            handle(char::is_alphanumeric),
+            bare,
         ]
         .iter()
-        .any(|squashed| {
-            squashed.chars().count() >= min && self.handles.contains(&format!("@{squashed}"))
-        })
+        .any(|squashed| self.handles.contains(&format!("@{squashed}")))
     }
 }
 
@@ -70,6 +77,7 @@ impl AiSList {
 pub async fn soul_over_ai(http: &reqwest::Client, service: Listed) -> Result<HashSet<String>> {
     let list: Value = http
         .get(SOUL_OVER_AI)
+        .timeout(TIMEOUT)
         .send()
         .await
         .context("cannot reach the list of ai artists")?
@@ -111,6 +119,7 @@ fn finishing_only(artist: &Value) -> bool {
 pub async fn aislist(http: &reqwest::Client) -> Result<AiSList> {
     let mut response = http
         .get(AISLIST)
+        .timeout(TIMEOUT)
         .send()
         .await
         .context("cannot reach aislist")?
@@ -137,12 +146,14 @@ pub async fn aislist(http: &reqwest::Client) -> Result<AiSList> {
 }
 
 /// The channel ids and handles of an AiSList file. Comment lines start with `!`, and anything
-/// that is neither a `UC…` channel id nor an `@handle` is skipped.
+/// that is neither a `UC…` channel id nor an `@handle` is skipped. A handle in another script is
+/// written percent-encoded there, so it is decoded to match a name.
 fn read_aislist(text: &str) -> AiSList {
     let mut list = AiSList::default();
     for line in text.lines().map(str::trim) {
         if line.starts_with('@') {
-            list.handles.insert(line.to_lowercase());
+            list.handles
+                .insert(percent_decode_str(line).decode_utf8_lossy().to_lowercase());
         } else if is_channel_id(line) {
             list.channels.insert(line.to_owned());
         }
