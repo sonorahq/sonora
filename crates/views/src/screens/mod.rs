@@ -1,4 +1,5 @@
 pub(crate) mod artist;
+pub(crate) mod customize;
 pub(crate) mod detail;
 pub(crate) mod equalizer;
 pub(crate) mod folder;

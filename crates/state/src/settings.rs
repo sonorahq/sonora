@@ -39,6 +39,7 @@ use ui::{
 
 use self::equalizer::Profile;
 use crate::equalizer::DeviceRule;
+use crate::panels::{Item, Panels, StoredPanels};
 use crate::pins::PinSort;
 use crate::queue::{Resume, gap_target};
 use crate::updates::{Channel, updates_itself};
@@ -596,6 +597,11 @@ struct Values {
     /// The optional sidebar rows the user added, which stay out of the sidebar otherwise.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     added_nav: Vec<String>,
+    /// What every slot of the title bar, the sidebar and the player bar holds, once the
+    /// listener arranged them. Until then the slots follow the defaults with the sidebar rows and
+    /// the Sessions button an older Sonora hid.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    panels: Option<StoredPanels>,
     /// Missing system requirements the user asked never to hear about again.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     silenced_requirements: Vec<String>,
@@ -934,6 +940,7 @@ impl Default for Values {
             local_folders: Vec::new(),
             hidden_nav: Vec::new(),
             added_nav: Vec::new(),
+            panels: None,
             silenced_requirements: Vec::new(),
             scrobbling_off: BTreeSet::new(),
             unscrobbled: BTreeSet::new(),
@@ -1386,9 +1393,21 @@ impl AppSettings {
         &self.values.spotify_connect_custom_name
     }
 
-    /// Whether the player bar shows the Sessions button.
+    /// Whether the player bar holds the Sessions button.
     pub fn sessions_button(&self) -> bool {
-        self.values.sessions_button
+        self.panels().holds(Item::Sessions)
+    }
+
+    /// What every slot of the bars holds.
+    pub fn panels(&self) -> Panels {
+        match &self.values.panels {
+            Some(stored) => Panels::read(stored),
+            None => Panels::seeded(
+                &self.values.hidden_nav,
+                &self.values.added_nav,
+                self.values.sessions_button,
+            ),
+        }
     }
 
     /// Whether Sonora Sessions go through the official server.
@@ -2121,7 +2140,32 @@ impl AppSettings {
     }
 
     pub fn set_sessions_button(&mut self, shown: bool, cx: &mut Context<Self>) {
-        self.values.sessions_button = shown;
+        let mut panels = self.panels();
+        match shown {
+            true => _ = panels.show(Item::Sessions),
+            false => panels.hide(Item::Sessions),
+        }
+        self.set_panels(panels, cx);
+    }
+
+    pub fn set_panels(&mut self, panels: Panels, cx: &mut Context<Self>) {
+        let stored = Some(panels.stored());
+        if self.values.panels == stored {
+            return;
+        }
+        self.values.panels = stored;
+        self.schedule_save(cx);
+    }
+
+    /// Puts the bars back the way a first run has them, forgetting the sidebar rows and the
+    /// Sessions button an older Sonora hid. Whether the pinned section shows stays as it was.
+    pub fn reset_panels(&mut self, cx: &mut Context<Self>) {
+        self.values.panels = None;
+        self.values.added_nav.clear();
+        self.values
+            .hidden_nav
+            .retain(|entry| Item::from_id(entry).is_none());
+        self.values.sessions_button = true;
         self.schedule_save(cx);
     }
 
