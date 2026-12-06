@@ -1,8 +1,8 @@
 //! The customize page, which stands in for the page while the bars are arranged.
 //!
 //! It holds every item no slot has, as captioned tiles to drag into the title bar, the sidebar
-//! or the player bar around it. An item dragged out of a bar and dropped anywhere on the page
-//! leaves its bar, and a click on a tile puts its item back where it usually stands.
+//! or the player bar around it. An item dragged out of a bar and let go anywhere off the bars
+//! leaves its bar.
 
 use gpui::accesskit::Role;
 use gpui::prelude::*;
@@ -10,7 +10,7 @@ use gpui::{AnyElement, App, Context, Entity, Render, SharedString, Window, div};
 use i18n::t;
 use router::{Destination, navigate};
 use state::{AppSettings, Item, Sonora};
-use ui::{ActiveTheme as _, Button, Flight};
+use ui::{ActiveTheme as _, Button, Flight, Springs};
 
 use crate::chrome::Chrome;
 use crate::chrome::panels::{self, Shape, figure, lifted, offered, sighting, tile_size};
@@ -63,6 +63,8 @@ impl CustomizeView {
             tile,
         )
         .above()
+        .spring(Springs::REORDER)
+        .transfer_spring(Springs::FLIGHT)
         .seen_as(name.clone())
         .lands_from(name)
         .recent()
@@ -88,7 +90,7 @@ impl Render for CustomizeView {
             .map(|(index, item)| self.tile(item, index, count, cx))
             .collect();
 
-        let page = div()
+        div()
             .id("customize")
             .role(Role::Region)
             .aria_label(t!("panels-title"))
@@ -129,8 +131,7 @@ impl Render for CustomizeView {
                             .label(t!("panels-done"))
                             .on_click(|_, _, cx| done(cx)),
                     ),
-            );
-        panels::discards(page)
+            )
     }
 }
 
