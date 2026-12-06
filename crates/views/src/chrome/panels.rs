@@ -13,9 +13,9 @@ use std::rc::Rc;
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, DragMoveEvent, ElementId, Entity, Global, MouseButton,
-    Pixels, Point, Render, SharedString, Size, SpringConfig, Stateful, Window, anchored, canvas,
-    deferred, div, point, px, size, svg,
+    AnyElement, App, Bounds, Context, DispatchPhase, Div, DragMoveEvent, ElementId, Entity, Global,
+    MouseButton, MouseUpEvent, Pixels, Point, Render, SharedString, Size, SpringConfig, Stateful,
+    Window, anchored, canvas, deferred, div, point, px, size, svg,
 };
 use i18n::t;
 use input::{
@@ -35,11 +35,11 @@ const LAND: SpringConfig = ui::spring(0.5, 0.);
 /// How close a held item's shape and size come to where they are heading before they count as
 /// there.
 const MORPH_REST: f32 = 0.01;
-/// A button's icon, the room before it in a row and the room between it and its name, the
-/// same as `ui::Button` and `nav_row` draw them.
+/// A button's icon and the room before it in a row, the same as `ui::Button` draws them, and
+/// the room between the icon and its name, in rems as `nav_row` sets it.
 const ICON: Pixels = px(16.);
 const ROW_INSET: Pixels = px(12.);
-const ROW_GAP: Pixels = px(10.);
+const ROW_GAP: f32 = 0.625;
 /// A tile on the customize page as shares of a control's height, its corner as a share of the
 /// theme's radius, and where its icon's centre and its caption's top stand as shares of its
 /// height.
@@ -163,10 +163,12 @@ pub(crate) struct Pose {
     below: f32,
     /// How solid the card behind it is.
     fill: f32,
+    /// How strongly its shadow lifts it off what is under it.
+    lift: f32,
 }
 
 /// A pose that springs from one shape to the next.
-struct Morph([Sprung; 9]);
+struct Morph([Sprung; 10]);
 
 /// The held item as it follows the pointer: grabbed at `grab` within its `grabbed` size, it
 /// shrinks into a card with its icon alone, so it never hides the slot it is over, and slides
@@ -364,6 +366,7 @@ impl Shape {
                 beside: 0.,
                 below: 0.,
                 fill: 0.,
+                lift: 0.,
             },
             Self::Row => Pose {
                 size,
@@ -373,6 +376,7 @@ impl Shape {
                 beside: 1.,
                 below: 0.,
                 fill: 0.,
+                lift: 0.,
             },
             Self::Tile => Pose {
                 size,
@@ -382,6 +386,7 @@ impl Shape {
                 beside: 0.,
                 below: 1.,
                 fill: 1.,
+                lift: 0.,
             },
             Self::Chip => Pose {
                 size,
@@ -391,13 +396,14 @@ impl Shape {
                 beside: 0.,
                 below: 0.,
                 fill: 1.,
+                lift: 1.,
             },
         }
     }
 }
 
 impl Pose {
-    fn parts(self) -> [f32; 9] {
+    fn parts(self) -> [f32; 10] {
         [
             self.size.width.into(),
             self.size.height.into(),
@@ -408,10 +414,13 @@ impl Pose {
             self.beside,
             self.below,
             self.fill,
+            self.lift,
         ]
     }
 
-    fn from_parts([width, height, radius, icon, x, y, beside, below, fill]: [f32; 9]) -> Self {
+    fn from_parts(
+        [width, height, radius, icon, x, y, beside, below, fill, lift]: [f32; 10],
+    ) -> Self {
         Self {
             size: size(px(width), px(height)),
             radius: px(radius),
@@ -420,6 +429,7 @@ impl Pose {
             beside,
             below,
             fill,
+            lift,
         }
     }
 }
@@ -479,6 +489,7 @@ impl Render for Lifted {
                 // passes over.
                 let pose = Pose {
                     fill: 1.,
+                    lift: 1.,
                     ..gap.shape.pose(room, cx)
                 };
                 let x = match room.width > Pixels::ZERO {
@@ -884,11 +895,13 @@ pub(crate) fn frame(slot: Slot, base: Stateful<Div>, cx: &App) -> Stateful<Div> 
     let shown = revealed(cx);
     let safe = theme.metrics.pad * SAFE;
     let room = theme.metrics.pad / 2. * shown;
+    // Its corner follows the corners of the items inside it at the room it keeps around them.
+    let radius = theme.radius + room;
     // The outline lies over the slot rather than around it, so it never moves what it frames.
     let outline = div()
         .absolute()
         .inset_0()
-        .rounded(theme.radius)
+        .rounded(radius)
         .border_1()
         .border_dashed()
         .border_color(match open {
@@ -903,17 +916,15 @@ pub(crate) fn frame(slot: Slot, base: Stateful<Div>, cx: &App) -> Stateful<Div> 
         .map(|this| match slot.stacks() {
             true => this
                 .flex_col()
-                .gap_1()
                 .w_full()
-                .p(room)
                 .min_h(theme.metrics.control * shown),
             false => this
                 .items_center()
-                .gap_1()
-                .px(room)
                 .min_w(theme.metrics.control * 2. * shown)
                 .min_h(theme.metrics.control_small * shown),
         })
+        .gap(spacing(cx))
+        .p(room)
         .child(outline)
         .on_drag_move(move |event: &DragMoveEvent<DraggedItem>, _, cx| {
             let position = event.event.position;
@@ -1239,18 +1250,25 @@ fn gap(
                 .size_full(),
             )
     });
+    // The slot's spacing beside it shrinks with it, so a gap closing to nothing leaves the slot
+    // the size it ends at.
+    let spacing = spacing(cx) * (open - 1.);
     div()
         .id("panel-gap")
         .relative()
         .flex_none()
         .overflow_hidden()
-        .pixel_snap(false)
         .map(|this| match slot.stacks() {
-            true => this.w_full().h(room.height * open),
-            false => this.h(room.height).w(room.width * open),
+            true => this.w_full().h(room.height * open).mt(spacing),
+            false => this.h(room.height).w(room.width * open).ml(spacing),
         })
         .children(look)
         .into_any_element()
+}
+
+/// The room between two items of a slot while the bars are arranged.
+fn spacing(cx: &App) -> Pixels {
+    cx.theme().metrics.pad / 2.
 }
 
 /// The size of a tile on the customize page.
@@ -1273,11 +1291,12 @@ pub(crate) fn figure(item: Item, pose: Pose, cx: &App) -> Div {
         beside,
         below,
         fill,
+        ..
     } = pose;
     // On its card it reads in full, and without one in the muted ink of a resting row, so it
     // settles into its slot without changing colour at once.
     let ink = ui::mix(theme.muted_foreground, theme.foreground, fill);
-    let after = centre.x + side / 2. + ROW_GAP;
+    let after = centre.x + side / 2.;
     let room = px(f32::from(size.width - after - ROW_INSET).max(0.));
     div()
         .relative()
@@ -1305,6 +1324,7 @@ pub(crate) fn figure(item: Item, pose: Pose, cx: &App) -> Div {
                     .top_0()
                     .w(room)
                     .h(size.height)
+                    .pl(gpui::rems(ROW_GAP))
                     .flex()
                     .items_center()
                     .opacity(beside)
@@ -1422,11 +1442,17 @@ pub(crate) fn flying(window: &Window, cx: &App) -> Option<AnyElement> {
 /// and lifted off what is under it by a shadow as far as its card shows.
 fn lifted_figure(item: Item, pose: Pose, cx: &App) -> Div {
     let theme = *cx.theme();
-    figure(item, pose, cx)
+    let mut figure = figure(item, pose, cx)
         .pixel_snap(false)
         .border_1()
         .border_color(theme.border.opacity(pose.fill))
-        .when(pose.fill > MORPH_REST, |this| this.shadow_lg())
+        .shadow_lg();
+    if let Some(shadows) = figure.style().box_shadow.as_mut() {
+        for shadow in shadows.iter_mut() {
+            shadow.color = shadow.color.opacity(pose.lift);
+        }
+    }
+    figure
 }
 
 /// An empty element over its parent that notes the parent's bounds every frame it draws.
@@ -1436,12 +1462,28 @@ fn measure(into: Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement {
         .size_full()
 }
 
+/// An empty element that hears every release of a button in the window, before anything under
+/// the pointer does, and lets go of the held item there. A listener on an element would miss a
+/// release over the bars, which keep the pointer to themselves.
+pub(crate) fn catcher() -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        |_, _, window, _| {
+            window.on_mouse_event(|_: &MouseUpEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture {
+                    release(cx);
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
+}
+
 /// Lets go of the held item where the pointer last aimed it, or takes it out of its slot when
-/// the pointer was aimed at no slot. The window calls it on every release of a button, before
-/// anything under the pointer hears of it, so an item lands where it shows wherever it is let
-/// go. The aim counts the slot's items without the held one, and `Panels::place` counts them
-/// with it.
-pub(crate) fn release(cx: &mut App) {
+/// the pointer was aimed at no slot, so an item lands where it shows wherever it is let go. The
+/// aim counts the slot's items without the held one, and `Panels::place` counts them with it.
+fn release(cx: &mut App) {
     if !cx.has_active_drag() {
         return;
     }
