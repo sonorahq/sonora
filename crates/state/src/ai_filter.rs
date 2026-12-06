@@ -11,8 +11,10 @@ use crate::{AppSettings, Io, Network, Playback, Queue, Session, SessionEvent, Sh
 /// moves toward them, so a long playlist costs no more than the stretch about to play.
 const LOOKAHEAD: usize = 100;
 
-/// Takes songs the streaming service marks as made by AI out of the queue while the listener
-/// asks for that. The song playing stays, so a song started on purpose plays to its end.
+/// Takes songs the streaming service marks as made by AI out of what is still to come in the
+/// queue while the listener asks for that. The song playing stays, so a song started on purpose
+/// plays to its end. A batch that starts playing by itself, as a station's next stretch does, is
+/// sifted by [`drop_marked`] before it reaches the queue.
 pub struct AiFilter {
     playback: Entity<Playback>,
     queue: Entity<Queue>,
@@ -75,7 +77,6 @@ impl AiFilter {
             return;
         };
         let queue = self.queue.read(cx);
-        let playing = queue.current().and_then(|track| track.id.clone());
         let mut known = Vec::new();
         let mut asked = HashSet::new();
         let mut unknown: Vec<Track> = Vec::new();
@@ -83,7 +84,7 @@ impl AiFilter {
             let Some(id) = track.id.as_ref() else {
                 continue;
             };
-            if Shelf::of_track(id) != Shelf::Streaming || Some(id) == playing.as_ref() {
+            if Shelf::of_track(id) != Shelf::Streaming {
                 continue;
             }
             match self.verdicts.get(id) {
@@ -95,8 +96,8 @@ impl AiFilter {
         }
         if !known.is_empty() {
             log::info!("ai filter: taking {} songs out of the queue", known.len());
-            self.queue
-                .update(cx, |queue, cx| queue.remove_tracks(&known, cx));
+            self.playback
+                .update(cx, |playback, cx| playback.leave_out(&known, cx));
         }
         if unknown.is_empty() || self.asking.is_some() {
             return;
@@ -122,5 +123,20 @@ impl AiFilter {
             })
             .ok();
         }));
+    }
+}
+
+/// Leaves out of `tracks` the ones `marks` says are made by AI, for a batch that may start playing
+/// before the queue is looked at. Without marks it leaves them all, and so it does when the
+/// service cannot answer, since a failed ask is no reason to stop the music.
+pub(crate) async fn drop_marked(marks: Option<Arc<dyn AiMarks>>, tracks: &mut Vec<Track>) {
+    let Some(marks) = marks else {
+        return;
+    };
+    match marks.made_by_ai(tracks).await {
+        Ok(made_by_ai) => {
+            tracks.retain(|track| track.id.as_ref().is_none_or(|id| !made_by_ai.contains(id)))
+        }
+        Err(error) => log::warn!("ai filter: cannot read the service's marks: {error:#}"),
     }
 }

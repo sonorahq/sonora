@@ -9,7 +9,7 @@ use gpui::{App, AppContext as _, Context, Entity, EventEmitter, SharedString, Ta
 use logic::live::ListenMode;
 use logic::station::{self, unheard};
 use music::connect::{self, Command, Repeat};
-use music::features::{CollectionRadio, Radio};
+use music::features::{AiMarks, CollectionRadio, Radio};
 use music::vault::Vault;
 use music::{
     Analyzer, Ask, Contributor, Features, ItemId, Meter, MusicApi, PlaybackConfig,
@@ -94,6 +94,9 @@ const RESTART_WINDOW: Duration = Duration::from_secs(3);
 /// worth tuning in to again.
 const LIVE_RETUNE_AFTER: Duration = Duration::from_secs(10);
 const KEY_COOLDOWN: Duration = Duration::from_secs(1);
+/// How many more stretches a station fetches when every song of one is marked as made by AI and
+/// left out, so a station that opens on such a song still starts.
+const MARKED_STRETCHES: usize = 3;
 /// How long after a play or pause press an engine event saying the opposite is taken for the
 /// echo of an earlier press rather than news. Past it the engine is believed again, so a pause
 /// the engine makes on its own is not lost for good.
@@ -489,6 +492,7 @@ impl Origin {
         &self,
         client: &dyn MusicApi,
         features: &Features,
+        skip_ai: bool,
     ) -> Result<(Vec<Track>, Option<station::Next>)> {
         let tracks = match self.whence {
             Whence::Album => client.album_tracks(self.id.as_str()).await?,
@@ -502,7 +506,7 @@ impl Origin {
                 anyhow::bail!("the provider seeds no radio")
             }
             Whence::Radio | Whence::CollectionRadio(_) => {
-                let (mut tracks, next) = self.station(client, features, None).await?;
+                let (mut tracks, next) = self.station(client, features, None, skip_ai).await?;
                 tracks.retain(|track| track.playable);
                 return Ok((tracks, next));
             }
@@ -513,8 +517,32 @@ impl Origin {
 
     /// The stretch of the station this origin names, from its start or from the continuation
     /// `from`. Only a radio is a station. `features` decide whether a collection's radio comes
-    /// from the provider or is blended from track radios.
+    /// from the provider or is blended from track radios. With `skip_ai` the songs the provider
+    /// marks as made by AI are left out before any of them can start playing.
     async fn station(
+        &self,
+        client: &dyn MusicApi,
+        features: &Features,
+        from: Option<&station::Next>,
+        skip_ai: bool,
+    ) -> Result<(Vec<Track>, Option<station::Next>)> {
+        let (mut tracks, mut next) = self.stretch(client, features, from).await?;
+        if !skip_ai {
+            return Ok((tracks, next));
+        }
+        let marks = features.get::<dyn AiMarks>();
+        crate::ai_filter::drop_marked(marks.clone(), &mut tracks).await;
+        for _ in 0..MARKED_STRETCHES {
+            let Some(from) = next.clone().filter(|_| tracks.is_empty()) else {
+                break;
+            };
+            (tracks, next) = self.stretch(client, features, Some(&from)).await?;
+            crate::ai_filter::drop_marked(marks.clone(), &mut tracks).await;
+        }
+        Ok((tracks, next))
+    }
+
+    async fn stretch(
         &self,
         client: &dyn MusicApi,
         features: &Features,
@@ -1921,11 +1949,12 @@ impl Playback {
             _ => "tracks",
         };
         let features = self.features(shelf, cx);
+        let skip_ai = self.skips_ai(cx);
         self.enqueue = Some(Io::global(cx).load(
             async move {
                 match wanted {
                     Wanted::Collection(origin) => origin
-                        .load(&*client, &features)
+                        .load(&*client, &features, skip_ai)
                         .await
                         .map(|(tracks, _)| tracks),
                     Wanted::Song(id) => {
@@ -2046,13 +2075,15 @@ impl Playback {
     ) -> Task<()> {
         let io = Io::global(cx);
         let features = self.features(origin.shelf(), cx);
+        let skip_ai = self.skips_ai(cx);
         cx.spawn(async move |this, cx| {
             if !dwell.is_zero() {
                 cx.background_executor().timer(dwell).await;
             }
             let from = origin.clone();
             let loaded =
-                crate::join(io.spawn(async move { from.load(&*client, &features).await })).await;
+                crate::join(io.spawn(async move { from.load(&*client, &features, skip_ai).await }))
+                    .await;
             this.update(cx, |this, cx| this.collected(origin, loaded, cx))
                 .ok();
         })
@@ -2271,6 +2302,25 @@ impl Playback {
         self.follow_queue(start, cx);
     }
 
+    /// Leaves `ids` out of what is still to come, keeping the current track and what already
+    /// played. A track the engine lined up to join gaplessly is taken back, so it never starts.
+    pub(crate) fn leave_out(&mut self, ids: &[TrackId], cx: &mut Context<Self>) {
+        self.queue
+            .update(cx, |queue, cx| queue.remove_upcoming(ids, cx));
+        if self
+            .preloaded
+            .as_ref()
+            .is_some_and(|held| ids.contains(&held.id))
+        {
+            self.unline();
+        }
+    }
+
+    /// Whether songs marked as made by AI are to be left out of what plays.
+    fn skips_ai(&self, cx: &App) -> bool {
+        self.settings.read(cx).skip_ai_music()
+    }
+
     /// Removing tracks from queue
     pub fn remove_from_queue(&mut self, ids: &[TrackId], cx: &mut Context<Self>) {
         let current_removed = self
@@ -2398,9 +2448,12 @@ impl Playback {
         let features = self.features(station.origin.shelf(), cx);
         let seed = station.origin.clone();
         let token = station.rest.next().clone();
+        let skip_ai = self.skips_ai(cx);
         self.topping = Some(Io::global(cx).load(
             async move {
-                let (mut tracks, next) = seed.station(&*client, &features, Some(&token)).await?;
+                let (mut tracks, next) = seed
+                    .station(&*client, &features, Some(&token), skip_ai)
+                    .await?;
                 unheard(&mut tracks, &heard);
                 anyhow::Ok((tracks, next))
             },
@@ -2668,11 +2721,16 @@ impl Playback {
 
         let origin = Origin::radio(&id).named(seed.name.clone());
         let heard = self.queue.read(cx).ids();
+        let marks = self
+            .skips_ai(cx)
+            .then(|| self.features(Shelf::of_track(&id), cx).get::<dyn AiMarks>())
+            .flatten();
         self.sought = None;
         self.fetch = Some(Io::global(cx).load(
             async move {
                 let (mut tracks, _) = radio.track_radio(&id.to_string(), None).await?;
                 unheard(&mut tracks, &heard);
+                crate::ai_filter::drop_marked(marks, &mut tracks).await;
                 anyhow::Ok(tracks)
             },
             move |this, loaded, cx| match loaded {

@@ -590,12 +590,19 @@ impl DeezerClient {
             let answer = self
                 .pipe_answer(&jwt, &format!("query {{ {fields}}}"), json!({}))
                 .await?;
+            let answered = marks.len();
             for (index, id) in batch.iter().enumerate() {
                 if let Some(mark) =
                     answer["data"][format!("a{index}")]["hasIdentifiedAIContent"].as_bool()
                 {
                     marks.insert((*id).to_owned(), mark);
                 }
+            }
+            // Deezer reports an album it does not know as an error of its own, so errors and no
+            // album answered at all mean the query itself failed
+            if marks.len() == answered && answer["errors"].as_array().is_some_and(|e| !e.is_empty())
+            {
+                bail!("deezer's pipe answered no album: {}", answer["errors"]);
             }
         }
         Ok(marks)

@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use music::connect::QueuedTrack;
-use music::{ArtistRef, ItemId, Track, TrackId};
+use music::{ArtistRef, ItemId, ReleaseDate, Track, TrackId, TrackMeta};
 use serde::{Deserialize, Serialize};
 
 mod sections;
@@ -75,6 +75,16 @@ pub struct Stub {
     /// Whether the provider mixed the song in as a recommendation, as smart shuffle does.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub recommended: bool,
+    /// When the track came out, which Apple Music's AI marks need to tell an older band from a
+    /// newer AI project filed under the same name.
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "music::calendar::lenient"
+    )]
+    pub released: Option<ReleaseDate>,
+    /// Whether the service marked the track as made by AI when it listed it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub ai: bool,
 }
 
 impl<O> Default for Resume<O> {
@@ -229,6 +239,8 @@ fn stub(track: &Track) -> Option<Stub> {
         from: None,
         kind: QueueKind::Context,
         recommended: false,
+        released: track.release_date,
+        ai: track.meta.ai,
     })
 }
 
@@ -244,7 +256,13 @@ fn hydrate(stub: Stub) -> Track {
         album_id: stub.album_id,
         cover: stub.cover,
         duration: Duration::from_secs_f32(stub.seconds.max(0.)),
+        release_date: stub.released,
         explicit: stub.explicit,
+        meta: TrackMeta {
+            ai: stub.ai,
+            ..TrackMeta::default()
+        }
+        .into(),
         ..Default::default()
     }
 }
@@ -816,6 +834,32 @@ impl<O: Clone + PartialEq> Order<O> {
             .chain(self.upcoming.iter())
             .filter_map(|entry| entry.track.id.clone())
             .collect()
+    }
+
+    /// Drops every occurrence of `ids` that is still to come, keeping the current track and what
+    /// already played, so the rest of the queue leaves a song out without its history changing.
+    pub fn remove_upcoming(&mut self, ids: &[TrackId]) {
+        if ids.is_empty() {
+            return;
+        }
+        let heard: HashSet<String> = self
+            .past
+            .iter()
+            .chain(self.current.as_ref())
+            .map(|entry| entry.uid.clone())
+            .collect();
+        let keep = |entry: &Entry<O>| {
+            heard.contains(&entry.uid) || !entry.id().is_some_and(|id| ids.contains(id))
+        };
+        if sift(
+            &mut self.past,
+            &mut self.current,
+            &mut self.upcoming,
+            &mut self.source,
+            keep,
+        ) {
+            self.changed();
+        }
     }
 
     pub fn remove_tracks(&mut self, ids: &[TrackId]) -> bool {

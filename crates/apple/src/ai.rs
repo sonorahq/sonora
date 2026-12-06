@@ -13,7 +13,7 @@ use tokio::sync::OnceCell;
 const LIST: &str = "https://raw.githubusercontent.com/xoundbyte/soul-over-ai/c9e2e0f036a04d4f9f62b2614912b96bcdc8c017/dist/artists.json";
 /// The first year songs made by AI reached streaming services in numbers. Apple sometimes files
 /// a newer AI project under an older band of the same name, so a listed artist's songs from
-/// before this year are left alone.
+/// before this year, or with no date at all, are left alone.
 const FIRST_AI_YEAR: u32 = 2023;
 
 /// AI marks for Apple Music, read from Soul Over AI's list by the catalog artist id a song
@@ -61,7 +61,7 @@ impl AiMarks for Marks {
             .filter(|track| {
                 track
                     .release_date
-                    .is_none_or(|date| date.year() >= FIRST_AI_YEAR)
+                    .is_some_and(|date| date.year() >= FIRST_AI_YEAR)
             })
             .filter(|track| {
                 track
