@@ -254,6 +254,15 @@ pub trait MusicApi: Send + Sync {
         Ok(Engagement::default())
     }
 
+    /// What the page of the track `track_id` tells beyond the track: its counts and its
+    /// uploader's description. A provider that keeps no description answers its counts alone.
+    async fn track_notes(&self, track_id: &str) -> Result<TrackNotes> {
+        Ok(TrackNotes {
+            engagement: self.engagement(track_id).await?,
+            description: None,
+        })
+    }
+
     /// Who played the track `track_id` the most. `None` from a provider that ranks no fans, and
     /// for a track whose artist keeps them hidden.
     async fn fans(&self, _track_id: &str) -> Result<Option<Fans>> {

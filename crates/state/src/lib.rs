@@ -48,6 +48,7 @@ mod soloist;
 mod song;
 mod sponsorblock;
 mod tags;
+mod tally;
 mod toast;
 mod updates;
 mod usage;
@@ -116,6 +117,7 @@ pub use soloist::{Soloist, SoloistProblem, SoloistState, SoloistStep, SoloistSwi
 pub use song::{SongDetail, SongPageChanged};
 pub use sponsorblock::SponsorBlock;
 pub use tags::{TagState, Tags};
+pub use tally::Tally;
 pub use toast::{Outcome, Target, Toast, ToastAction, Toasts};
 pub use updates::{
     Channel, Release, UpdateState, Updates, commit, start_staged, updates_itself, version,

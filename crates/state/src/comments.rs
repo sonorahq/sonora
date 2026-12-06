@@ -8,9 +8,10 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use gpui::{App, Context, Entity, Task};
-use music::{Comment, Contributor, Engagement, Pages, TrackId};
+use music::{Comment, Contributor, Pages, TrackId};
 
 use crate::library::Shelf;
+use crate::tally::Tally;
 use crate::{Io, Outcome, Playback, Reposts, Session, SessionEvent, Sonora, Toasts, join};
 
 /// What the panel has to show for the song playing.
@@ -23,15 +24,6 @@ pub enum CommentsState {
     Loading,
     Ready,
     Failed(String),
-}
-
-/// How listeners took to the song, with whether the listener had liked and reposted it when it
-/// was counted, which the counts take in then. Whether they had reposted it is unknown until
-/// every repost is read.
-struct Counted {
-    engagement: Engagement,
-    liked: bool,
-    reposted: Option<bool>,
 }
 
 /// The replies under one comment.
@@ -75,9 +67,8 @@ pub struct Comments {
     posted: usize,
     /// Likes and comments on their way to the provider.
     writes: Vec<Task<()>>,
-    /// How listeners took to the song, once its provider answered, with whether the listener
-    /// had liked it then, which the likes counted then take in.
-    engagement: Option<Counted>,
+    /// How listeners took to the song, once its provider answered.
+    engagement: Option<Tally>,
     counting: Option<Task<()>>,
     /// The people the listener follows who liked the song.
     likers: Vec<Contributor>,
@@ -99,11 +90,12 @@ impl Comments {
         // counts that landed before every repost was read learn the listener's own once it is
         cx.observe(&reposts, |this, reposts, cx| {
             let reposts = reposts.read(cx);
-            let Some(track) = this.track.clone().filter(|_| reposts.loaded()) else {
+            let Some(track) = this.track.clone() else {
                 return;
             };
-            if let Some(counted) = this.engagement.as_mut().filter(|it| it.reposted.is_none()) {
-                counted.reposted = Some(reposts.reposted(&track));
+            if let Some(tally) = this.engagement.as_mut()
+                && tally.learn_reposts(&track, reposts)
+            {
                 cx.notify();
             }
         })
@@ -147,34 +139,13 @@ impl Comments {
 
     /// How many listeners liked the song, the listener's own like taken in as it stands now.
     pub fn likes(&self, cx: &App) -> Option<u64> {
-        let Counted {
-            engagement, liked, ..
-        } = self.engagement.as_ref()?;
-        let likes = engagement.likes?;
-        let track = self.track.as_ref()?;
-        let liking = Sonora::global(cx).library.read(cx).saved(track);
-        Some(match (liked, liking) {
-            (false, true) => likes + 1,
-            (true, false) => likes.saturating_sub(1),
-            _ => likes,
-        })
+        self.engagement.as_ref()?.likes(self.track.as_ref()?, cx)
     }
 
     /// How many listeners reposted the song, the listener's own repost taken in as it stands
     /// now.
     pub fn reposts(&self, cx: &App) -> Option<u64> {
-        let Counted {
-            engagement,
-            reposted,
-            ..
-        } = self.engagement.as_ref()?;
-        let reposts = engagement.reposts?;
-        // until every repost is read, the count stands as the provider gave it
-        Some(match (*reposted, self.reposted(cx)) {
-            (Some(false), true) => reposts + 1,
-            (Some(true), false) => reposts.saturating_sub(1),
-            _ => reposts,
-        })
+        self.engagement.as_ref()?.reposts(self.track.as_ref()?, cx)
     }
 
     /// The people the listener follows who liked the song. Empty where the provider cannot tell
@@ -185,7 +156,7 @@ impl Comments {
 
     /// How many comments the song has, replies included.
     pub fn comment_count(&self) -> Option<u64> {
-        self.engagement.as_ref()?.engagement.comments
+        self.engagement.as_ref()?.comments()
     }
 
     /// Whether the listener reposted the song.
@@ -684,16 +655,7 @@ impl Comments {
                     return;
                 }
                 match counted {
-                    Ok(engagement) => {
-                        // the counts take in the listener's own like and repost as they stood
-                        let sonora = Sonora::global(cx);
-                        let reposts = sonora.reposts.read(cx);
-                        this.engagement = Some(Counted {
-                            engagement,
-                            liked: sonora.library.read(cx).saved(&held),
-                            reposted: reposts.loaded().then(|| reposts.reposted(&held)),
-                        });
-                    }
+                    Ok(engagement) => this.engagement = Some(Tally::new(engagement, &held, cx)),
                     Err(error) => {
                         log::warn!("comments: cannot count the song's listeners: {error:#}")
                     }

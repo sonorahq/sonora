@@ -116,6 +116,11 @@ pub(crate) fn engagement(track: &Value) -> Engagement {
     }
 }
 
+/// What the uploader wrote about `track` on its page, or `None` when they left it blank.
+pub(crate) fn description(track: &Value) -> Option<String> {
+    shown(track, "description").map(str::to_owned)
+}
+
 /// A track, or `None` for a [`stub`].
 pub(crate) fn track(value: &Value) -> Option<Track> {
     if stub(value) {

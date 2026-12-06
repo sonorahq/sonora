@@ -6,7 +6,7 @@ use music::{AlbumDetail, ArtistProfile, Contributor, Fans, Track, TrackId};
 use tokio::task::AbortHandle;
 
 use crate::catalog::SongPage;
-use crate::{Io, LyricsState, Session, SessionEvent, Shelf, Sonora, join};
+use crate::{Io, LyricsState, Session, SessionEvent, Shelf, Sonora, Tally, join};
 
 /// Signals a change to the song page itself.
 pub struct SongPageChanged;
@@ -25,6 +25,11 @@ pub struct SongDetail {
     fans: Option<Fans>,
     /// The people the listener follows who liked the song.
     likers: Vec<Contributor>,
+    /// How many listeners liked, reposted and commented on the song, where its provider counts
+    /// them.
+    tally: Option<Tally>,
+    /// What the song's uploader wrote about it, where its provider keeps that.
+    description: Option<String>,
     audience_task: Option<Task<()>>,
 }
 
@@ -32,6 +37,19 @@ impl EventEmitter<SongPageChanged> for SongDetail {}
 
 impl SongDetail {
     pub fn new(session: Entity<Session>, io: Io, cx: &mut Context<Self>) -> Self {
+        // counts that landed before every repost was read learn the listener's own once it is
+        cx.observe(&Sonora::global(cx).reposts.clone(), |this, reposts, cx| {
+            let Some(track) = this.track().and_then(|track| track.id.clone()) else {
+                return;
+            };
+            let reposts = reposts.read(cx);
+            if let Some(tally) = this.tally.as_mut()
+                && tally.learn_reposts(&track, reposts)
+            {
+                cx.notify();
+            }
+        })
+        .detach();
         cx.subscribe(&session, |this, _, event, cx| match event {
             SessionEvent::SignedIn => {
                 if let Some(id) = this.id.clone().filter(|id| !id.is_local()) {
@@ -64,6 +82,8 @@ impl SongDetail {
             lyrics_task: None,
             fans: None,
             likers: Vec::new(),
+            tally: None,
+            description: None,
             audience_task: None,
         }
     }
@@ -111,6 +131,18 @@ impl SongDetail {
     pub fn likers(&self) -> &[Contributor] {
         &self.likers
     }
+
+    /// How many listeners liked, reposted and commented on the song, once its provider has
+    /// counted them.
+    pub fn tally(&self) -> Option<&Tally> {
+        self.tally.as_ref()
+    }
+
+    /// What the song's uploader wrote about it, where its provider keeps that.
+    pub fn description(&self) -> Option<&str> {
+        self.description.as_deref()
+    }
+
     pub fn error(&self) -> Option<&str> {
         self.error.as_deref()
     }
@@ -238,11 +270,15 @@ impl SongDetail {
             return;
         };
         let read = self.io.spawn(async move {
-            let (fans, likers) = tokio::join!(client.fans(&track), client.followed_likers(&track));
-            anyhow::Ok((fans, likers))
+            let (fans, likers, notes) = tokio::join!(
+                client.fans(&track),
+                client.followed_likers(&track),
+                client.track_notes(&track)
+            );
+            anyhow::Ok((fans, likers, notes))
         });
         self.audience_task = Some(cx.spawn(async move |this, cx| {
-            let Ok((fans, likers)) = join(read).await else {
+            let Ok((fans, likers, notes)) = join(read).await else {
                 return;
             };
             this.update(cx, |this, cx| {
@@ -256,6 +292,14 @@ impl SongDetail {
                 match likers {
                     Ok(likers) => this.likers = likers,
                     Err(error) => log::warn!("song: cannot read who liked the song: {error:#}"),
+                }
+                match notes {
+                    Ok(notes) => {
+                        let track = this.track().and_then(|track| track.id.clone());
+                        this.tally = track.map(|track| Tally::new(notes.engagement, &track, cx));
+                        this.description = notes.description;
+                    }
+                    Err(error) => log::warn!("song: cannot read the song's counts: {error:#}"),
                 }
                 cx.notify();
             })
@@ -280,6 +324,8 @@ impl SongDetail {
         self.error = None;
         self.fans = None;
         self.likers.clear();
+        self.tally = None;
+        self.description = None;
         self.audience_task = None;
     }
 }

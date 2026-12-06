@@ -18,7 +18,7 @@ use music::{
     Album, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Comment, Contributor, CoverSize,
     Engagement, Fans, Feed, Found, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed,
     MediaKind, Mixed, MusicApi, Page, Pages, Playlist, PlaylistDetail, Plays, RadioSeed,
-    SavedArtist, SearchPart, Track, TrackId, UserProfile, order,
+    SavedArtist, SearchPart, Track, TrackId, TrackNotes, UserProfile, order,
 };
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -284,6 +284,17 @@ impl MusicApi for SoundCloudClient {
             .await
             .context("cannot load the track's counts")?;
         Ok(wire::engagement(&track))
+    }
+
+    async fn track_notes(&self, track_id: &str) -> Result<TrackNotes> {
+        let track = self
+            .get(&format!("tracks/{}", numeric(track_id)?), &[])
+            .await
+            .context("cannot load the track's page")?;
+        Ok(TrackNotes {
+            engagement: wire::engagement(&track),
+            description: wire::description(&track),
+        })
     }
 
     async fn fans(&self, track_id: &str) -> Result<Option<Fans>> {

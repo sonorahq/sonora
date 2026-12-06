@@ -9,8 +9,8 @@ use music::{Credit, CreditSection, Fan, ItemId, Lyrics, Track};
 use router::{Destination, Link as _};
 use state::{LyricsState, Outcome, Playback, Shelf, SongDetail, SongPageChanged, Sonora, Toasts};
 use ui::{
-    ActiveTheme as _, Avatar, Button, Fact, Glowing as _, InfoCard, Initials, Popup, Scrollbar,
-    Scroller, Skeleton, TabBar, Tails as _, Text, clock, tabular,
+    ActiveTheme as _, Avatar, Button, Fact, Glowing as _, InfoCard, Initials, Popup, SMALL_INSET,
+    Scrollbar, Scroller, Skeleton, TabBar, Tails as _, Text, clock, tabular,
 };
 
 use crate::chrome::jam;
@@ -37,6 +37,11 @@ const PLACE: f32 = 1.2;
 /// How strongly the Fans card's fill tints the page behind it, as `InfoCard` paints it, which the
 /// faces of the likers' line are ringed in.
 const CARD_TINT: f32 = 0.45;
+/// How many lines of a song's description show until all of it is asked for.
+const DESCRIPTION_LINES: usize = 4;
+/// How long a description runs, in characters, before it wraps past those lines on a usual panel
+/// and folds even without line breaks.
+const DESCRIPTION_CHARS: usize = 320;
 
 pub(crate) struct SongView {
     detail: Entity<SongDetail>,
@@ -50,6 +55,8 @@ pub(crate) struct SongView {
     /// Whether the Fans card shows who played the song the most in its first days rather than
     /// of all time.
     first_fans: bool,
+    /// Whether a long description shows whole rather than folded to its first lines.
+    description_open: bool,
     me: WeakEntity<Self>,
 }
 
@@ -87,12 +94,15 @@ impl SongView {
                 .set_offset(gpui::Point::default());
             this.about_open = false;
             this.first_fans = false;
+            this.description_open = false;
         })
         .detach();
         cx.observe(&detail, |_, _, cx| cx.notify()).detach();
         cx.observe(&playback, |_, _, cx| cx.notify()).detach();
         let library = Sonora::global(cx).library.clone();
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
+        let reposts = Sonora::global(cx).reposts.clone();
+        cx.observe(&reposts, |_, _, cx| cx.notify()).detach();
         let settings = Sonora::global(cx).settings.clone();
         cx.observe(&settings, |_, _, cx| cx.notify()).detach();
         let chrome = crate::chrome::Chrome::entity(cx);
@@ -113,6 +123,7 @@ impl SongView {
             context_menu: None,
             cover_viewer,
             first_fans: false,
+            description_open: false,
             me: cx.weak_entity(),
         }
     }
@@ -177,6 +188,8 @@ impl SongView {
                 vec![track.clone()],
                 self.playback.clone(),
             ))
+            .children(self.like_button(track, cx))
+            .children(self.repost_button(track, cx))
             .when_some(track.album_id.clone(), |this, album_id| {
                 this.child(
                     Button::new("open-album")
@@ -225,6 +238,87 @@ impl SongView {
                 .ok();
             })
             .into_any_element()
+    }
+
+    /// The heart that likes the song, filled while the listener does, with how many listeners
+    /// did where the provider counts them.
+    fn like_button(&self, track: &Track, cx: &Context<Self>) -> Option<Button> {
+        let theme = *cx.theme();
+        let id = track.id.clone()?;
+        let library = Sonora::global(cx).library.clone();
+        let (saved, busy) = {
+            let library = library.read(cx);
+            (library.saved(&id), library.pending(&id))
+        };
+        let likes = self
+            .detail
+            .read(cx)
+            .tally()
+            .and_then(|tally| tally.likes(&id, cx));
+        let target = track.clone();
+        let heart = Button::new("song-toggle-library")
+            .outline()
+            .icon(match saved {
+                true => "icons/heart-filled.svg",
+                false => "icons/heart.svg",
+            })
+            .when_some(likes, |heart, likes| {
+                heart
+                    .label(short(likes))
+                    .name(t!("comments-likes", count = likes))
+            })
+            .tooltip(match saved {
+                true => "menu-remove-from-library",
+                false => "menu-add-to-library",
+            })
+            .disabled(busy)
+            .on_click(move |_, _, cx| {
+                library.update(cx, |library, cx| library.toggle(target.clone(), cx));
+            });
+        Some(match saved {
+            true => heart.tint(theme.primary),
+            false => heart,
+        })
+    }
+
+    /// The button that reposts the song to the listener's followers, lit while they have, with
+    /// how many listeners did. It shows where the provider counts reposts or takes one.
+    fn repost_button(&self, track: &Track, cx: &Context<Self>) -> Option<Button> {
+        let theme = *cx.theme();
+        let id = track.id.clone()?;
+        let reposts = Sonora::global(cx).reposts.clone();
+        let (open, reposted) = {
+            let reposts = reposts.read(cx);
+            (reposts.can_repost(&id, cx), reposts.reposted(&id))
+        };
+        let count = self
+            .detail
+            .read(cx)
+            .tally()
+            .and_then(|tally| tally.reposts(&id, cx));
+        if !open && count.is_none() {
+            return None;
+        }
+        let button = Button::new("song-repost")
+            .outline()
+            .icon("icons/repost.svg")
+            .when_some(count, |button, count| {
+                button
+                    .label(short(count))
+                    .name(t!("comments-reposts", count = count))
+            })
+            .tooltip(match reposted {
+                true => "comments-unrepost",
+                false => "comments-repost",
+            })
+            .disabled(!open)
+            .on_click(move |_, _, cx| {
+                reposts.update(cx, |reposts, cx| reposts.toggle(&id, cx));
+            });
+        Some(match reposted {
+            true => button.tint(theme.primary),
+            false => button,
+        })
     }
 
     fn copy_lyrics_button(&self, cx: &Context<Self>) -> Button {
@@ -304,7 +398,20 @@ impl SongView {
             .playcount()
             .map(cells::count)
             .unwrap_or_else(|| t!("common-not-available"));
-        let facts = [
+        // the likes and reposts sit on the hero's buttons, the comments only where counted
+        let comments = self
+            .detail
+            .read(cx)
+            .tally()
+            .and_then(|tally| tally.comments())
+            .map(|count| {
+                (
+                    "song-fact-comments",
+                    t!("song-comments"),
+                    cells::count(count),
+                )
+            });
+        let heard = [
             (
                 "song-fact-album",
                 t!("song-album"),
@@ -312,6 +419,8 @@ impl SongView {
             ),
             ("song-fact-released", t!("song-released"), release),
             ("song-fact-streams", t!("song-streams"), streams),
+        ];
+        let facts = [
             ("song-fact-position", t!("song-position"), number),
             ("song-fact-label", t!("song-label"), label),
             (
@@ -325,8 +434,10 @@ impl SongView {
             .stretch()
             .child(
                 div().flex().flex_col().children(
-                    facts
+                    heard
                         .into_iter()
+                        .chain(comments)
+                        .chain(facts)
                         .chain(
                             (!track.album_artist.is_empty() && track.album_artist != track.artists)
                                 .then(|| {
@@ -351,6 +462,72 @@ impl SongView {
                 ),
             )
             .into_any_element()
+    }
+
+    /// What the uploader wrote about the song, folded to its first lines while it runs long,
+    /// until the listener asks for all of it. `None` for a song with no description.
+    fn description(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let detail = self.detail.read(cx);
+        let text = detail.description()?.trim();
+        if text.is_empty() {
+            return None;
+        }
+        let long =
+            text.lines().count() > DESCRIPTION_LINES || text.chars().count() > DESCRIPTION_CHARS;
+        let open = self.description_open || !long;
+        let shown = match open {
+            true => SharedString::from(text.to_owned()),
+            false => SharedString::from(
+                text.lines()
+                    .take(DESCRIPTION_LINES)
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            ),
+        };
+        let expanded = self.description_open;
+        let muted = cx.theme().muted_foreground;
+
+        Some(
+            InfoCard::new(t!("song-description"))
+                .spoken("song-description-card")
+                .child(
+                    div()
+                        .id("song-description-text")
+                        .role(Role::Paragraph)
+                        .aria_label(SharedString::from(text.to_owned()))
+                        .min_w_0()
+                        .text_color(muted)
+                        .when(!open, |this| {
+                            this.line_clamp(DESCRIPTION_LINES).text_ellipsis()
+                        })
+                        .child(shown),
+                )
+                .when(long, |card| {
+                    card.child(
+                        div().flex().child(
+                            Button::new("song-description-more")
+                                .label(match expanded {
+                                    true => t!("common-show-less"),
+                                    false => t!("common-show-all"),
+                                })
+                                .trailing(match expanded {
+                                    true => "icons/chevron-up.svg",
+                                    false => "icons/chevron-down.svg",
+                                })
+                                .small()
+                                .ghost()
+                                // the label lines up with the text above rather than the button's edge
+                                .ml(-SMALL_INSET)
+                                .aria_expanded(expanded)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.description_open = !this.description_open;
+                                    cx.notify();
+                                })),
+                        ),
+                    )
+                })
+                .into_any_element(),
+        )
     }
 
     fn credits(&self, track: &Track, cx: &Context<Self>) -> AnyElement {
@@ -923,6 +1100,9 @@ impl Render for SongView {
                                             .map(|fans| div().min_w(PANEL).flex_1().child(fans)),
                                     ),
                             )
+                            .when_some(self.description(cx), |this, card| {
+                                this.child(div().pt_5().child(card))
+                            })
                             .when_some(self.artist_profile(cx), |this, profile| {
                                 this.child(div().pt_5().child(profile))
                             })
