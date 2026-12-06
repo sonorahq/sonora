@@ -1685,9 +1685,6 @@ impl Render for Root {
                 this.bg(theme.background)
             })
             .text_color(theme.foreground)
-            // A panel item dragged while the bars are arranged lands wherever it shows, which
-            // nothing under the pointer has to know about.
-            .capture_any_mouse_up(|_, _, cx| crate::chrome::panels::release(cx))
             .capture_any_mouse_down(|_, window, cx| {
                 if ui::cancel_middle_scroll(cx) {
                     window.refresh();

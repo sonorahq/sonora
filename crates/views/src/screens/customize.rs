@@ -133,6 +133,7 @@ impl Render for CustomizeView {
                     ),
             )
             .children(flying(window, cx))
+            .child(panels::catcher())
     }
 }
 
