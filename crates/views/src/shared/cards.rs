@@ -5,8 +5,8 @@ use music::{
     Album, ArtistRef, Genre, GenreItem, ItemId, Playlist, ReleaseType, SavedArtist, Track,
 };
 use router::{Destination, navigate};
-use state::{Origin, Playback, Sonora};
-use ui::{ActiveTheme as _, Card, InlineLinks, Pinnable, Text, Theme};
+use state::{Folder, Origin, Playback, Sonora};
+use ui::{ActiveTheme as _, Card, InlineLinks, Pin, PinKind, Pinnable, Text, Theme};
 
 use crate::shared::cells;
 use crate::shared::menus::{CardMenu, Item};
@@ -118,6 +118,52 @@ pub(crate) fn playlist_card(
             playback.clone(),
         ))
         .when_some(pin, Pinnable::pin)
+}
+
+/// A folder among the playlists it sits with. It wears the cover of a playlist inside it under
+/// a folder glyph, so it cannot pass for that playlist, and it opens rather than plays.
+pub(crate) fn folder_card(
+    id: impl Into<ElementId>,
+    folder: &Folder,
+    playback: &Entity<Playback>,
+    cx: &App,
+) -> Card {
+    let pin = folder_pin(folder, cx);
+    let opened = SharedString::from(folder.id.text());
+    let covered = pin.cover.is_some();
+
+    Card::new(id, SharedString::from(folder.name.clone()))
+        .aria_description(t!("kind-folder"))
+        .cover(pin.cover.clone())
+        .fallback(PinKind::Folder.icon())
+        .when(covered, |card| card.glyph(PinKind::Folder.icon()))
+        .weight(FontWeight::SEMIBOLD)
+        .underline()
+        .meta(holding(folder))
+        .press(move |_, _, cx| navigate(Destination::Folder(opened.clone()), cx))
+        .menu(CardMenu::opener(
+            Item::Folder(pin.clone()),
+            playback.clone(),
+        ))
+        .pin(pin)
+}
+
+/// The pin of a folder, wearing the cover its card shows.
+pub(crate) fn folder_pin(folder: &Folder, cx: &App) -> Pin {
+    let cover = Sonora::global(cx).library.read(cx).folder_cover(&folder.id);
+    Pin::new(PinKind::Folder, folder.id.to_string(), folder.name.clone()).cover(cover)
+}
+
+/// What sits directly inside a folder, as its card and page caption it.
+pub(crate) fn holding(folder: &Folder) -> SharedString {
+    let playlists = t!("count-playlists", count = folder.playlists());
+    match folder.folders() {
+        0 => playlists,
+        folders => SharedString::from(format!(
+            "{playlists} {BULLET} {}",
+            t!("count-folders", count = folders)
+        )),
+    }
 }
 
 /// The cover the library has for one of the listener's playlists, such as the mosaic it painted

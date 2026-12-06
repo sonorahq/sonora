@@ -362,6 +362,8 @@ pub(crate) struct PageHero {
     cover: Option<String>,
     cover_preview: Option<String>,
     fallback: Option<SharedString>,
+    /// A glyph laid over the cover, see [`PageHero::glyph`].
+    glyph: Option<SharedString>,
     accent: bool,
     eyebrow: Option<SharedString>,
     meta: Option<AnyElement>,
@@ -383,6 +385,7 @@ impl PageHero {
             cover: None,
             cover_preview: None,
             fallback: None,
+            glyph: None,
             accent: false,
             eyebrow: None,
             meta: None,
@@ -445,6 +448,13 @@ impl PageHero {
     /// The corner radius of the hero cover, which a cover flying to or from it eases towards.
     pub(crate) fn cover_radius(theme: &Theme) -> Pixels {
         theme.radius * 1.5
+    }
+
+    /// Marks the cover with `icon` under a veil while it shows a picture, as a folder's does
+    /// over the cover of a playlist inside it.
+    pub(crate) fn glyph(mut self, icon: impl Into<SharedString>) -> Self {
+        self.glyph = Some(icon.into());
+        self
     }
 
     pub(crate) fn fallback(mut self, icon: impl Into<SharedString>) -> Self {
@@ -574,7 +584,16 @@ impl RenderOnce for PageHero {
                                 .child(artwork(self.cover).overlay()),
                         )
                         .into_any_element(),
-                    None => artwork(self.cover).into_any_element(),
+                    None => match (self.glyph, self.cover.is_some()) {
+                        (Some(glyph), true) => ui::marked(
+                            artwork(self.cover),
+                            art,
+                            Self::cover_radius(&theme),
+                            glyph,
+                            cx,
+                        ),
+                        _ => artwork(self.cover).into_any_element(),
+                    },
                 };
                 let cover =
                     div()

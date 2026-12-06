@@ -157,7 +157,7 @@ impl Pins {
             .get_or_init(|| {
                 let slugs = self.slugs(cx);
                 let mut pinned = self.settings.read(cx).pinned(&slugs);
-                let shelved = self.shelved(cx);
+                let shelved = self.shelved(true, cx);
                 for pin in &mut pinned {
                     refresh(pin, &shelved);
                 }
@@ -186,8 +186,14 @@ impl Pins {
                 continue;
             }
             let held = library.state(shelf);
+            let outline = library.outline(shelf);
             for playlist in held.playlists() {
-                (&playlist.id, &playlist.name, &playlist.cover).hash(&mut hasher);
+                let filed = outline.is_filed(&playlist.id);
+                (&playlist.id, &playlist.name, &playlist.cover, filed).hash(&mut hasher);
+            }
+            outline.top().hash(&mut hasher);
+            for folder in outline.folders() {
+                (&folder.id, &folder.name, library.folder_cover(&folder.id)).hash(&mut hasher);
             }
             for album in held.albums() {
                 (&album.id, &album.name, &album.cover_large, &album.cover).hash(&mut hasher);
@@ -213,15 +219,16 @@ impl Pins {
 
     fn gather_library(&self, cx: &App) -> Vec<Pin> {
         let pinned = self.dragged(cx);
-        let mut rest = self.shelved(cx);
+        let mut rest = self.shelved(false, cx);
         rest.retain(|pin| !pinned.iter().any(|held| held.same(pin)));
         self.lay_out(&mut rest, cx);
         rest
     }
 
-    /// Every album, artist and playlist the shelves in use list, named and pictured as the
-    /// library has them now, in shelf order.
-    fn shelved(&self, cx: &App) -> Vec<Pin> {
+    /// Every album, artist, folder and playlist the shelves in use list, named and pictured as
+    /// the library has them now, in shelf order. Without `filed` only top-level folders and the
+    /// playlists outside a folder are listed, which keeps the sidebar short.
+    fn shelved(&self, filed: bool, cx: &App) -> Vec<Pin> {
         let library = self.library.read(cx);
         let mut shelved = Vec::new();
         for shelf in [Shelf::Streaming, Shelf::Local] {
@@ -229,10 +236,28 @@ impl Pins {
                 continue;
             }
             let held = library.state(shelf);
-            shelved.extend(held.playlists().iter().map(|playlist| {
-                Pin::new(PinKind::Playlist, playlist.id.to_string(), &playlist.name)
-                    .cover(playlist.cover.clone())
+            let outline = library.outline(shelf);
+            let folders = match filed {
+                true => outline.folders(),
+                false => outline
+                    .top()
+                    .iter()
+                    .filter_map(|id| outline.folder(id))
+                    .collect(),
+            };
+            shelved.extend(folders.into_iter().map(|folder| {
+                Pin::new(PinKind::Folder, folder.id.to_string(), &folder.name)
+                    .cover(library.folder_cover(&folder.id))
             }));
+            shelved.extend(
+                held.playlists()
+                    .iter()
+                    .filter(|playlist| filed || !outline.is_filed(&playlist.id))
+                    .map(|playlist| {
+                        Pin::new(PinKind::Playlist, playlist.id.to_string(), &playlist.name)
+                            .cover(playlist.cover.clone())
+                    }),
+            );
             shelved.extend(held.albums().iter().map(|album| {
                 Pin::new(PinKind::Album, album.id.to_string(), &album.name)
                     .cover(album.cover_large.clone().or_else(|| album.cover.clone()))
@@ -265,7 +290,7 @@ impl Pins {
             PinKind::Station => Some(STATIONS),
             PinKind::Song => session.track_slug(&pinned_track(pin)),
             PinKind::Liked => session.streaming_slug(),
-            PinKind::Playlist | PinKind::Album | PinKind::Artist => {
+            PinKind::Playlist | PinKind::Folder | PinKind::Album | PinKind::Artist => {
                 session.slug_for(&pinned_item(pin))
             }
         }
@@ -600,8 +625,8 @@ pub fn station_pin(track: &Track) -> Option<Pin> {
 /// Brings a stored pin's title and cover up to date with the library row it stands for, so a
 /// cover changed since it was pinned shows. A pin the library does not list, such as a station
 /// or a row not loaded yet, keeps what was stored. So does a row with no title, or with no cover
-/// unless it is a local playlist, since a streaming playlist has none until its mosaic is drawn
-/// while a local one with no cover-bearing track left truly has none.
+/// unless it is a local playlist or a folder, since a streaming playlist has none until its
+/// mosaic is drawn while the other two with nothing pictured inside truly have none.
 fn refresh(pin: &mut Pin, shelved: &[Pin]) {
     let Some(live) = shelved.iter().find(|live| live.same(pin)) else {
         return;
@@ -610,7 +635,7 @@ fn refresh(pin: &mut Pin, shelved: &[Pin]) {
         pin.title.clone_from(&live.title);
     }
     let local_playlist = pin.kind == PinKind::Playlist && pinned_item(pin).is_local();
-    if live.cover.is_some() || local_playlist {
+    if live.cover.is_some() || local_playlist || pin.kind == PinKind::Folder {
         pin.cover.clone_from(&live.cover);
     }
 }
@@ -619,7 +644,7 @@ fn refresh(pin: &mut Pin, shelved: &[Pin]) {
 fn target(pin: &Pin) -> Option<Target> {
     let id = pin.id.clone().into();
     Some(match pin.kind {
-        PinKind::Liked | PinKind::Station => return None,
+        PinKind::Liked | PinKind::Station | PinKind::Folder => return None,
         PinKind::Playlist => Target::Playlist(id),
         PinKind::Album => Target::Album(id),
         PinKind::Artist => Target::Artist(id),
@@ -630,11 +655,12 @@ fn target(pin: &Pin) -> Option<Target> {
 fn rank(kind: PinKind) -> u8 {
     match kind {
         PinKind::Liked => 0,
-        PinKind::Playlist => 1,
-        PinKind::Album => 2,
-        PinKind::Artist => 3,
-        PinKind::Song => 4,
-        PinKind::Station => 5,
+        PinKind::Folder => 1,
+        PinKind::Playlist => 2,
+        PinKind::Album => 3,
+        PinKind::Artist => 4,
+        PinKind::Song => 5,
+        PinKind::Station => 6,
     }
 }
 
@@ -662,14 +688,15 @@ pub fn pinned_track(pin: &Pin) -> TrackId {
     TrackId::from(pin.id.as_str())
 }
 
-/// The provider's kind for a pin, or `None` for a song or a station, which no provider pins.
+/// The provider's kind for a pin, or `None` for a song, a station or a folder, which no
+/// provider pins.
 fn target_kind(kind: PinKind) -> Option<PinTargetKind> {
     match kind {
         PinKind::Playlist => Some(PinTargetKind::Playlist),
         PinKind::Album => Some(PinTargetKind::Album),
         PinKind::Artist => Some(PinTargetKind::Artist),
         PinKind::Liked => Some(PinTargetKind::LikedSongs),
-        PinKind::Song | PinKind::Station => None,
+        PinKind::Song | PinKind::Station | PinKind::Folder => None,
     }
 }
 

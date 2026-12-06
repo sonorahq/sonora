@@ -17,9 +17,9 @@ use async_trait::async_trait;
 use jiff::civil::Date;
 
 use crate::{
-    Arrival, ArtistCatalogue, ImportedPlaylist, MediaKind, MusicApi, Offer, PinOutcome, PinTarget,
-    PinTargetKind, RadioSeed, RadioStation, RuleVocabulary, SkipSegment, SmartPlaylist,
-    SmartPlaylistUpdate, SmartRules, StationDraft, Track, TrackTags,
+    Arrival, ArtistCatalogue, ImportedPlaylist, MediaKind, MusicApi, Offer, OutlineEntry,
+    PinOutcome, PinTarget, PinTargetKind, RadioSeed, RadioStation, RuleVocabulary, SkipSegment,
+    SmartPlaylist, SmartPlaylistUpdate, SmartRules, StationDraft, Track, TrackTags,
 };
 
 /// A type that can sit in [`Features`]. Only the feature traits and facts of this module
@@ -172,6 +172,14 @@ pub trait PlaylistVisibility: Send + Sync {
     async fn set_playlist_public(&self, playlist_id: &str, public: bool) -> Result<()>;
 }
 
+/// The listener files playlists into folders, which may nest, as on Spotify.
+#[async_trait]
+pub trait PlaylistFolders: Send + Sync {
+    /// The library's folders and playlists as ids, in the provider's order. A playlist the
+    /// library lists but this leaves out sits at the top level.
+    async fn playlist_outline(&self) -> Result<Vec<OutlineEntry>>;
+}
+
 /// The listener can create a smart playlist and change an owned one's rules.
 #[async_trait]
 pub trait SmartPlaylists: Send + Sync {
@@ -297,6 +305,7 @@ impl Feature for dyn Pins {}
 impl Feature for dyn PlaylistCovers {}
 impl Feature for dyn PlaylistOrder {}
 impl Feature for dyn PlaylistVisibility {}
+impl Feature for dyn PlaylistFolders {}
 impl Feature for dyn SmartPlaylists {}
 impl Feature for dyn RadioStations {}
 impl Feature for dyn ServerShares {}

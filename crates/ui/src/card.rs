@@ -56,6 +56,8 @@ pub struct Card {
     trailing: Option<AnyElement>,
     cover: Option<String>,
     fallback: Option<SharedString>,
+    /// A glyph laid over the cover under the overlay veil, see [`Card::glyph`].
+    glyph: Option<SharedString>,
     accent: bool,
     art: Option<Pixels>,
     art_radius: Option<Pixels>,
@@ -106,6 +108,7 @@ impl Card {
             trailing: None,
             cover: None,
             fallback: None,
+            glyph: None,
             accent: false,
             art: None,
             art_radius: None,
@@ -228,6 +231,13 @@ impl Card {
 
     pub fn fallback(mut self, icon: impl Into<SharedString>) -> Self {
         self.fallback = Some(icon.into());
+        self
+    }
+
+    /// Lays `icon` over the cover under a veil, for a card whose picture alone would pass for
+    /// something else, as a folder wearing the cover of a playlist inside it does.
+    pub fn glyph(mut self, icon: impl Into<SharedString>) -> Self {
+        self.glyph = Some(icon.into());
         self
     }
 
@@ -398,6 +408,7 @@ impl RenderOnce for Card {
             trailing,
             cover,
             fallback,
+            glyph,
             accent,
             art,
             art_radius,
@@ -480,6 +491,10 @@ impl RenderOnce for Card {
                 .when_some(fallback, Artwork::fallback)
                 .when(accent, Artwork::accent)
                 .into_any_element(),
+        };
+        let leading = match glyph.filter(|_| !loading) {
+            None => leading,
+            Some(glyph) => crate::artwork::marked(leading, art, corner, glyph, cx),
         };
         let leading = match play {
             None => leading,

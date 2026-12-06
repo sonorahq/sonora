@@ -72,6 +72,10 @@ login-offline-use = Continue offline
 
 # album and playlist pages
 
+# playlist folder page
+folder-empty = This folder is empty
+folder-missing = This folder is no longer in your library
+
 # artist page
 artist-eyebrow = Artist
 artist-monthly-listeners = { $count ->

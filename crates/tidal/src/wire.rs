@@ -92,6 +92,26 @@ pub fn decimal(value: &Value, key: &str) -> Option<f64> {
 /// The items of a paged answer. Favorites and playlist items come wrapped in an object with
 /// `item` beside `created` or `dateAdded`, and the wrapper is kept so the caller can read when
 /// the item was added.
+/// One row of a collection folder: a playlist by its uuid, or a folder by id and name.
+pub enum Filed {
+    Playlist(String),
+    Folder { id: String, name: String },
+}
+
+/// Reads one row of a `my-collection/playlists/folders` listing. A row of any other kind, such
+/// as a mix, is left out.
+pub fn filed(row: &Value) -> Option<Filed> {
+    let data = row.get("data")?;
+    match text(row, "itemType")? {
+        "FOLDER" => Some(Filed::Folder {
+            id: text(data, "id")?.to_owned(),
+            name: text(data, "name").unwrap_or_default().to_owned(),
+        }),
+        "PLAYLIST" => Some(Filed::Playlist(text(data, "uuid")?.to_owned())),
+        _ => None,
+    }
+}
+
 pub fn items(page: &Value) -> &[Value] {
     page.get("items")
         .and_then(Value::as_array)

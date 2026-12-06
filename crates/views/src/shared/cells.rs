@@ -62,6 +62,8 @@ impl RenderOnce for Glyph {
 struct Thumb {
     row: usize,
     url: Option<String>,
+    /// The glyph shown without a picture, or the artwork's own placeholder.
+    fallback: Option<&'static str>,
 }
 
 impl RenderOnce for Thumb {
@@ -71,6 +73,7 @@ impl RenderOnce for Thumb {
         Artwork::new(self.url)
             .id(("artwork", self.row))
             .size(theme.metrics.table_thumb)
+            .when_some(self.fallback, Artwork::fallback)
     }
 }
 
@@ -122,7 +125,7 @@ pub(crate) fn index<F>(
                 false => faded,
             })
             .group_hover(ROW_GROUP, |style| style.invisible())
-            .child(number.unwrap_or_else(|| SharedString::from((cell.display + 1).to_string())))
+            .child(number.unwrap_or_else(|| SharedString::from((cell.place + 1).to_string())))
             .into_any_element(),
     };
 
@@ -585,7 +588,26 @@ pub(crate) fn artists_under(
 
 pub(crate) fn artwork<F>(cell: &Cell<F>, url: Option<String>) -> AnyElement {
     cell.middle()
-        .child(Thumb { row: cell.row, url })
+        .child(Thumb {
+            row: cell.row,
+            url,
+            fallback: None,
+        })
+        .into_any_element()
+}
+
+/// The artwork cell of a row whose kind its placeholder should name, as a folder's does.
+pub(crate) fn artwork_or<F>(
+    cell: &Cell<F>,
+    url: Option<String>,
+    fallback: &'static str,
+) -> AnyElement {
+    cell.middle()
+        .child(Thumb {
+            row: cell.row,
+            url,
+            fallback: Some(fallback),
+        })
         .into_any_element()
 }
 

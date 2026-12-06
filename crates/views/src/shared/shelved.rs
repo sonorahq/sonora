@@ -25,14 +25,15 @@ impl Shelved {
         }
     }
 
-    /// What a pin stands for, or `None` for the liked songs and a station, which are no page item.
+    /// What a pin stands for, or `None` for the liked songs, a station or a folder, which are no
+    /// page item.
     pub(crate) fn pinned(pin: &Pin) -> Option<Self> {
         match pin.kind {
             PinKind::Song => Some(Self::track(&state::pinned_track(pin))),
             PinKind::Album | PinKind::Artist | PinKind::Playlist => {
                 Some(Self::item(&state::pinned_item(pin)))
             }
-            PinKind::Liked | PinKind::Station => None,
+            PinKind::Liked | PinKind::Station | PinKind::Folder => None,
         }
     }
 }

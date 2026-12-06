@@ -11,8 +11,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use anyhow::Context as _;
 use gpui::{App, Context, Entity, SharedString, Task};
 use music::features::{
-    EditableLibrary, Pins, PlaylistCovers, PlaylistFiles, PlaylistOrder, PlaylistVisibility,
-    SmartPlaylists, SongArrival,
+    EditableLibrary, Pins, PlaylistCovers, PlaylistFiles, PlaylistFolders, PlaylistOrder,
+    PlaylistVisibility, SmartPlaylists, SongArrival,
 };
 use music::{
     Album, Arrival, Catalog, Feature, ImportedPlaylist, ItemId, MediaKind, MusicApi, Page, Pages,
@@ -20,6 +20,7 @@ use music::{
 };
 use tokio::sync::{Semaphore, oneshot};
 
+use crate::outline::Outline;
 use crate::session::folder_name;
 use crate::snapshot::{Kind, Remembered, Snapshots};
 use crate::{
@@ -133,6 +134,10 @@ struct Held {
     /// Whether the favorite songs of a `Shape::Catalog` shelf are still being read.
     starring: bool,
     tasks: Vec<Task<()>>,
+    /// How the provider files the shelf's playlists into folders. Empty for a provider
+    /// without folders, and until the first read of them lands.
+    outline: Outline,
+    outlining: Option<Task<()>>,
 }
 
 impl Held {
@@ -148,6 +153,8 @@ impl Held {
             edits: Vec::new(),
             starring: false,
             tasks: Vec::new(),
+            outline: Outline::default(),
+            outlining: None,
         }
     }
 
@@ -2148,6 +2155,50 @@ impl Library {
 
     pub fn state(&self, shelf: Shelf) -> &LibraryState {
         &self.held(shelf).state
+    }
+
+    /// How `shelf` files its playlists into folders.
+    pub fn outline(&self, shelf: Shelf) -> &Outline {
+        &self.held(shelf).outline
+    }
+
+    /// Whether the folders of `shelf` or its playlists are still on their way, so a folder not
+    /// found yet may still turn up.
+    pub fn outlining(&self, shelf: Shelf, cx: &App) -> bool {
+        self.held(shelf).outlining.is_some() || self.waiting(shelf, LibraryPart::Playlists, cx)
+    }
+
+    /// The picture a folder shows: the cover of the first playlist inside it that has one,
+    /// however deep.
+    pub fn folder_cover(&self, id: &ItemId) -> Option<String> {
+        self.outline(Shelf::of(id))
+            .playlists_in(id)
+            .into_iter()
+            .find_map(|playlist| self.playlist(playlist)?.cover.clone())
+    }
+
+    /// Reads how the provider holding `shelf` files its playlists into folders. A provider
+    /// without folders is never asked, and a failed read keeps the outline already there.
+    fn read_outline(&mut self, shelf: Shelf, cx: &mut Context<Self>) {
+        let Some(folders) = self.feature::<dyn PlaylistFolders>(shelf, cx) else {
+            return;
+        };
+        let task = self.io.load(
+            async move { folders.playlist_outline().await },
+            move |this, loaded, cx| {
+                let held = this.held_mut(shelf);
+                held.outlining = None;
+                match loaded {
+                    Ok(entries) => held.outline = Outline::read(entries),
+                    Err(error) => {
+                        log::warn!("library: cannot read the playlist folders: {error:#}")
+                    }
+                }
+                cx.notify();
+            },
+            cx,
+        );
+        self.held_mut(shelf).outlining = Some(task);
     }
 
     /// Whether the shelf has rows to show, this run's or a snapshot's. The sidebar asks, so
@@ -4388,10 +4439,14 @@ impl Library {
             return;
         }
         let selected = !changed.is_empty();
-        let held = self.held_mut(Shelf::Streaming);
-        if !matches!(held.state, LibraryState::Ready(_)) {
+        if !matches!(self.held(Shelf::Streaming).state, LibraryState::Ready(_)) {
             return;
         }
+        // a whole list read follows a change to the rootlist, which is where folders live
+        if !selected {
+            self.read_outline(Shelf::Streaming, cx);
+        }
+        let held = self.held_mut(Shelf::Streaming);
         let ids: Vec<_> = held
             .state
             .playlists()
@@ -4548,6 +4603,7 @@ impl Library {
             }
         }
         cx.notify();
+        self.read_outline(shelf, cx);
 
         let tracks = client.clone();
         let playlists = client.clone();

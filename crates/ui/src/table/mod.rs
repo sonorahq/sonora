@@ -122,6 +122,9 @@ pub struct Cell<F> {
     /// Whether section headings stand over the rows, so a cell can leave out what its heading
     /// already says.
     pub sectioned: bool,
+    /// The row's place among the shown rows the source numbers, from zero. It equals `display`
+    /// unless rows the source leaves unnumbered, such as folders, come before it.
+    pub place: usize,
 }
 
 impl<F> Cell<F> {
@@ -252,6 +255,24 @@ pub trait TableSource: 'static {
         }
     }
 
+    /// Whether `row` shows at all, before any search or filter. A row that belongs elsewhere,
+    /// as a playlist listed inside its folder, answers `false`.
+    fn listed(&self, _row: usize, _cx: &App) -> bool {
+        true
+    }
+
+    /// Whether `row` comes before every row that does not, whichever way the table is sorted,
+    /// as a folder leads the playlists beside it.
+    fn leads(&self, _row: usize, _cx: &App) -> bool {
+        false
+    }
+
+    /// Whether `row` takes a number in the index column. A row that does not, as a folder
+    /// among playlists, leaves the count to the rows after it.
+    fn numbered(&self, _row: usize, _cx: &App) -> bool {
+        true
+    }
+
     fn matches(&self, _row: usize, _query: &str, _cx: &App) -> bool {
         true
     }
@@ -374,6 +395,8 @@ pub struct TableDelegate<S: TableSource> {
     /// then back into view. A new search before that render drops it.
     pending_reveal: bool,
     order: Vec<usize>,
+    /// The displayed places of the rows the source leaves unnumbered, in order.
+    unnumbered: Vec<usize>,
     /// The headings drawn between the rows, in display order. Only the source's own order has
     /// any, since sorting scatters a section across the table.
     headings: Vec<Heading>,
@@ -411,6 +434,7 @@ impl<S: TableSource> TableDelegate<S> {
             query: String::new(),
             pending_reveal: false,
             order: Vec::new(),
+            unnumbered: Vec::new(),
             headings: Vec::new(),
             limit: None,
             revision: 0,
@@ -820,19 +844,37 @@ impl<S: TableSource> TableDelegate<S> {
         self.revision
     }
 
+    /// Where displayed row `display` falls among the numbered rows shown.
+    fn place(&self, display: usize) -> usize {
+        display
+            - self
+                .unnumbered
+                .partition_point(|&skipped| skipped < display)
+    }
+
     fn reorder(&mut self, cx: &App) {
         let every = self.query.is_empty() && !self.source.filtered(cx);
         let mut order: Vec<usize> = (0..self.source.rows(cx))
-            .filter(|row| every || self.source.matches(*row, &self.query, cx))
+            .filter(|row| {
+                self.source.listed(*row, cx)
+                    && (every || self.source.matches(*row, &self.query, cx))
+            })
             .collect();
 
         if let Some((field, direction)) = self.sort {
             self.source.sort(field, direction, &mut order, cx);
         }
+        order.sort_by_key(|row| !self.source.leads(*row, cx));
         if let Some(limit) = self.limit {
             order.truncate(limit);
         }
 
+        self.unnumbered = order
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| !self.source.numbered(**row, cx))
+            .map(|(display, _)| display)
+            .collect();
         self.order = order;
         self.headings = match self.sort {
             Some(_) => Vec::new(),
@@ -2166,6 +2208,7 @@ impl<S: TableSource> TableState<S> {
                     tipped: tip.is_some(),
                     stacked,
                     sectioned,
+                    place: self.delegate.place(display),
                 };
                 self.delegate.source.cell(cell, cx)
             })
@@ -2384,6 +2427,7 @@ impl<S: TableSource> TableState<S> {
                     tipped: false,
                     stacked: false,
                     sectioned: false,
+                    place: self.delegate.place(display),
                 };
                 cells.push(self.delegate.source.cell(cell, cx));
             }

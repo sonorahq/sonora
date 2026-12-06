@@ -19,6 +19,8 @@ pub enum PinKind {
     Album,
     Artist,
     Playlist,
+    /// A folder of playlists. It opens, and nothing plays it.
+    Folder,
     Song,
     /// The listener's liked songs, which open the library's Songs page.
     Liked,
@@ -38,6 +40,7 @@ impl PinKind {
             Self::Album => "icons/disc-3.svg",
             Self::Artist => "icons/guitar.svg",
             Self::Playlist => "icons/list-music.svg",
+            Self::Folder => "icons/folder.svg",
             Self::Song => "icons/music.svg",
             Self::Liked => "icons/heart-filled.svg",
             Self::Station => "icons/radio.svg",
@@ -49,6 +52,7 @@ impl PinKind {
             Self::Album => "kind-album",
             Self::Artist => "kind-artist",
             Self::Playlist => "kind-playlist",
+            Self::Folder => "kind-folder",
             Self::Song => "kind-song",
             Self::Liked => "kind-playlist",
             Self::Station => "kind-station",

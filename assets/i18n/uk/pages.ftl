@@ -71,6 +71,10 @@ login-offline-use = Продовжити офлайн
 
 # album and playlist pages
 
+# playlist folder page
+folder-empty = Ця папка порожня
+folder-missing = Цієї папки більше немає у вашій медіатеці
+
 # artist page
 artist-eyebrow = Виконавець
 artist-monthly-listeners = { $count ->
