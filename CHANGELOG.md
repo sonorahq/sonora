@@ -17,6 +17,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Hover a title, artist or any other name cut short with an ellipsis to read it in full.
 - Create Plex smart playlists and edit the rules of the ones you already have from the playlists menu.
 - Classical albums from Navidrome group their movements under the name of each work, such as a symphony or suite.
+- Cap how many frames a second Sonora draws under Settings → General, to spare the GPU on a high refresh rate display.
 
 ### Changed
 

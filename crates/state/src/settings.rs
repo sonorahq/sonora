@@ -808,6 +808,8 @@ struct Appearance {
     reduce_motion: String,
     motion_pace: String,
     battery_saver: String,
+    /// The frame cap of the window at all times, a `Saver` id.
+    frame_cap: String,
     theme_overrides: ThemeOverrides,
     fullscreen_controls_autohide: String,
     os_fullscreen: bool,
@@ -1197,6 +1199,7 @@ impl Default for Appearance {
             reduce_motion: Stillness::default().id().to_owned(),
             motion_pace: Pace::default().id().to_owned(),
             battery_saver: Saver::default().id().to_owned(),
+            frame_cap: Saver::default().id().to_owned(),
             theme_overrides: ThemeOverrides::default(),
             fullscreen_controls_autohide: FullscreenControlsAutohide::Automatic.id().to_owned(),
             os_fullscreen: false,
@@ -1890,6 +1893,11 @@ impl AppSettings {
 
     pub fn saver(&self) -> Saver {
         Saver::from_id(&self.values.appearance.battery_saver)
+    }
+
+    /// The frame cap the window keeps even while it is in front. Applies from the next start.
+    pub fn frame_cap(&self) -> Saver {
+        Saver::from_id(&self.values.appearance.frame_cap)
     }
 
     pub fn system_theme(&self) -> ThemeKind {
@@ -2952,6 +2960,14 @@ impl AppSettings {
             return;
         }
         self.values.appearance.battery_saver = saver.id().to_owned();
+        self.schedule_save(cx);
+    }
+
+    pub fn set_frame_cap(&mut self, cap: Saver, cx: &mut Context<Self>) {
+        if self.frame_cap() == cap {
+            return;
+        }
+        self.values.appearance.frame_cap = cap.id().to_owned();
         self.schedule_save(cx);
     }
 
