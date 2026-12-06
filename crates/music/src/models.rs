@@ -123,8 +123,9 @@ pub struct Comment {
 pub struct ArtistRef {
     pub name: String,
     pub id: Option<ItemId>,
-    /// True when the credit is a plain video channel and not an artist page, as for fan uploads
-    /// on YouTube. Search does not offer such a channel as an artist.
+    /// True when the credit links to the account that uploaded the song rather than to the
+    /// credited artist's own page, as for a fan upload on YouTube or a re-upload on SoundCloud.
+    /// Search does not offer such an account as an artist.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub channel: bool,
 }
