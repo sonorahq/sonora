@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ReleaseDate, TrackId};
+use crate::{ItemId, ReleaseDate, TrackId};
 
 /// A size of the same cover that a provider can name without fetching anything.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,7 +58,7 @@ impl Contributor {
 #[serde(default)]
 pub struct ArtistRef {
     pub name: String,
-    pub id: Option<String>,
+    pub id: Option<ItemId>,
     /// True when the credit is a plain video channel and not an artist page, as for fan uploads
     /// on YouTube. Search does not offer such a channel as an artist.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -70,7 +70,7 @@ pub struct ArtistRef {
 pub struct Credit {
     pub name: String,
     pub role: String,
-    pub id: Option<String>,
+    pub id: Option<ItemId>,
 }
 
 /// How much a local scan may take from what the previous one recorded. The variants run from
@@ -126,7 +126,7 @@ pub struct Track {
     /// Who the album is credited to, as the provider names it. Empty when the provider does not
     /// say, rather than the track's own artists.
     pub album_artist: Arc<str>,
-    pub album_id: Option<Arc<str>>,
+    pub album_id: Option<ItemId>,
     pub cover: Option<Arc<str>>,
     pub duration: Duration,
     pub added_at: Option<i64>,
@@ -297,9 +297,11 @@ pub fn share_text<'a>(tracks: impl IntoIterator<Item = &'a mut Track>) {
             &mut track.album,
             &mut track.album_artist,
         ];
-        let optional = [&mut track.album_id, &mut track.cover];
-        for field in fields.into_iter().chain(optional.into_iter().flatten()) {
+        for field in fields.into_iter().chain(track.cover.as_mut()) {
             share(&mut text, field);
+        }
+        if let Some(album) = track.album_id.as_mut() {
+            album.share_text(|id| share(&mut text, id));
         }
         share(&mut artists, &mut track.artist_refs);
     }
@@ -366,7 +368,7 @@ pub struct StationDraft {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Playlist {
-    pub id: String,
+    pub id: ItemId,
     pub name: String,
     pub owner: String,
     pub owner_id: String,
@@ -444,7 +446,7 @@ impl ReleaseType {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Album {
-    pub id: String,
+    pub id: ItemId,
     pub name: String,
     pub artists: String,
     pub artist_refs: Vec<ArtistRef>,
@@ -564,7 +566,7 @@ impl AlbumCatalogue {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Genre {
-    pub id: String,
+    pub id: ItemId,
     pub name: String,
     pub cover: Option<String>,
 }
@@ -745,7 +747,7 @@ pub struct ArtistProfile {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SavedArtist {
-    pub id: String,
+    pub id: ItemId,
     pub name: String,
     pub cover: Option<String>,
     pub added_at: Option<i64>,
@@ -963,8 +965,11 @@ pub struct LyricsWord {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// A track as the lyrics sources ask a provider about it: the slug of the account it belongs to,
+/// the provider that account is one of, and the track's id there.
 pub struct TrackKey {
     pub provider: &'static str,
+    pub kind: &'static str,
     pub id: String,
 }
 
@@ -986,9 +991,7 @@ impl LyricsQuery {
     /// The track and the slug of the account it belongs to, when that account is one of
     /// `provider`'s.
     pub fn key_for(&self, provider: &str) -> Option<&TrackKey> {
-        self.track
-            .as_ref()
-            .filter(|track| crate::credentials::kind(track.provider) == provider)
+        self.track.as_ref().filter(|track| track.kind == provider)
     }
 }
 
@@ -1005,11 +1008,12 @@ pub struct LyricsHit {
     pub writers: Vec<String>,
 }
 
-/// Something the provider keeps sidebar pins for, with whether it is pinned now. The uri is
-/// the provider's own and is what `MusicApi::set_pinned` takes.
+/// Something the provider keeps sidebar pins for, with whether it is pinned now. Its kind and id
+/// are what `Pins::set_pinned` takes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PinTarget {
-    pub uri: String,
+    /// The playlist, album or artist pinned. The liked songs have no id and keep an empty one.
+    pub id: ItemId,
     pub name: String,
     pub subtitle: String,
     pub cover: Option<String>,
@@ -1017,7 +1021,7 @@ pub struct PinTarget {
     pub pinned: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PinTargetKind {
     Playlist,
     Album,
@@ -1123,7 +1127,7 @@ mod tests {
             artist_refs: Arc::from([
                 ArtistRef {
                     name: "New Order".to_owned(),
-                    id: Some("0yNLKJebCb8Aueb54LYya3".to_owned()),
+                    id: Some(ItemId::provider("0yNLKJebCb8Aueb54LYya3")),
                     channel: false,
                 },
                 ArtistRef {
@@ -1134,7 +1138,7 @@ mod tests {
             ]),
             album: "Power, Corruption & Lies".into(),
             album_artist: "New Order".into(),
-            album_id: Some("2Gq5U3rDvaJfvKpUnHfJ5d".into()),
+            album_id: Some(ItemId::provider("2Gq5U3rDvaJfvKpUnHfJ5d")),
             cover: Some("https://i.scdn.co/image/ab67616d00001e02cover".into()),
             duration: Duration::from_millis(447_500),
             added_at: Some(1_700_000_000),
@@ -1160,7 +1164,7 @@ mod tests {
                     Credit {
                         name: "New Order".to_owned(),
                         role: "Main artist".to_owned(),
-                        id: Some("0yNLKJebCb8Aueb54LYya3".to_owned()),
+                        id: Some(ItemId::provider("0yNLKJebCb8Aueb54LYya3")),
                     },
                     Credit {
                         name: "Stephen Morris".to_owned(),
@@ -1248,7 +1252,7 @@ mod tests {
             artists: "New Order".into(),
             artist_refs: Arc::from([ArtistRef {
                 name: "New Order".to_owned(),
-                id: Some("0yNLKJebCb8Aueb54LYya3".to_owned()),
+                id: Some(ItemId::provider("0yNLKJebCb8Aueb54LYya3")),
                 channel: false,
             }]),
             album: album.into(),

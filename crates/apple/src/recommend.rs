@@ -8,7 +8,9 @@ use std::collections::HashSet;
 use anyhow::{Context as _, Result};
 use jiff::civil::Date;
 use music::escape;
-use music::{Album, AlbumCatalogue, ArtistCatalogue, ReleaseDate, SUGGESTIONS, SavedArtist, Track};
+use music::{
+    Album, AlbumCatalogue, ArtistCatalogue, ItemId, ReleaseDate, SUGGESTIONS, SavedArtist, Track,
+};
 
 use crate::client::{ALBUM_ARTISTS, AppleClient, Missing};
 use crate::wire;
@@ -68,16 +70,15 @@ pub(crate) async fn artist_catalogue(
             Vec::new()
         }
     };
-    let uploaded = uploaded
-        .into_iter()
-        .filter(|album| {
-            album
-                .artist_refs
-                .iter()
-                .any(|artist| artist.id.as_deref() == Some(catalog_id.as_str()))
-                || album.artists.eq_ignore_ascii_case(artist_name)
-        })
-        .collect();
+    let uploaded =
+        uploaded
+            .into_iter()
+            .filter(|album| {
+                album.artist_refs.iter().any(|artist| {
+                    artist.id.as_ref().map(ItemId::as_str) == Some(catalog_id.as_str())
+                }) || album.artists.eq_ignore_ascii_case(artist_name)
+            })
+            .collect();
     let albums = wire::merge_albums(albums, uploaded);
     Ok(ArtistCatalogue {
         albums,
@@ -192,7 +193,7 @@ async fn related_albums(client: &AppleClient, album_id: &str) -> Result<Vec<Albu
     Ok(wire::view(found, "related-albums")
         .iter()
         .filter_map(wire::album)
-        .filter(|album| album.id != album_id)
+        .filter(|album| album.id.as_str() != album_id)
         .collect())
 }
 
@@ -229,7 +230,7 @@ async fn more_from_artist(
         .iter()
         .chain(wire::view(found, "singles").iter())
         .filter_map(wire::album)
-        .filter(|album| album.id != album_id)
+        .filter(|album| album.id.as_str() != album_id)
         .collect();
     let similar = wire::view(found, "similar-artists")
         .iter()
@@ -264,7 +265,7 @@ async fn library_more_from_artist(
     let more = outline
         .read(&wire::library_album)
         .into_iter()
-        .filter(|album| album.id != album_id)
+        .filter(|album| album.id.as_str() != album_id)
         .collect();
     Ok((more, Vec::new()))
 }
@@ -287,7 +288,7 @@ async fn releases_by(client: &AppleClient, album_id: &str, artist_id: &str) -> R
         .iter()
         .chain(wire::view(found, "singles").iter())
         .filter_map(wire::album)
-        .filter(|album| album.id != album_id)
+        .filter(|album| album.id.as_str() != album_id)
         .take(SIMILAR_RELEASES)
         .collect())
 }
@@ -349,7 +350,7 @@ pub(crate) async fn album_catalogue(
         .filter(|album| seen.insert(album.id.clone()))
         .take(SUGGESTIONS)
         .collect();
-    let similar_ids: Vec<String> = similar.iter().map(|artist| artist.id.clone()).collect();
+    let similar_ids: Vec<String> = similar.iter().map(|artist| artist.id.to_string()).collect();
     if liked.len() < SUGGESTIONS && !similar_ids.is_empty() {
         for album in similar_releases(client, album_id, &similar_ids).await {
             if liked.len() >= SUGGESTIONS {

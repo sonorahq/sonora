@@ -24,8 +24,8 @@ use state::{
     Reorder, Shelf, Sonora,
 };
 use ui::{
-    ArrowRing, Button, Cell, ColumnSpec, Menu, Metrics, Pending, Pin, ROW_GROUP, RowMoves,
-    Scrollbar, Sort, TableSource, TableState, Text,
+    ArrowRing, Button, Cell, ColumnSpec, DragOrigin, Menu, Metrics, Pending, Pin, ROW_GROUP,
+    RowMoves, Scrollbar, Sort, TableSource, TableState, Text,
 };
 
 use crate::shared::blend::{Joined, Reach};
@@ -397,7 +397,7 @@ impl TrackSource {
     /// The origin tag a song dragged from this table carries, for a move. A song its playlist
     /// holds more than once stays a copy, since the provider would take out every copy and the
     /// Undo would bring back one.
-    fn origin_tag(&self, track: &Track, tracks: Joined<'_, Track>, cx: &App) -> Option<String> {
+    fn origin_tag(&self, track: &Track, tracks: Joined<'_, Track>, cx: &App) -> Option<DragOrigin> {
         let origin = self.whence(cx)?;
         let once = origin.whence != state::Whence::Playlist
             || tracks.iter().filter(|other| other.id == track.id).count() == 1;
@@ -596,7 +596,7 @@ impl TrackSource {
             .album(&id)
             .cloned()
             .unwrap_or_else(|| Album {
-                id: id.to_string(),
+                id: id.clone(),
                 name: track.album.to_string(),
                 artists: track.album_artist.to_string(),
                 cover: track.cover.as_deref().map(str::to_owned),
@@ -608,7 +608,7 @@ impl TrackSource {
             "album",
             track.album.clone(),
             color,
-            Destination::Album(id.into()),
+            Destination::Album(id.text().into()),
             Some(Item::Album(album)),
         )
     }

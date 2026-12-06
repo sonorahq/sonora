@@ -20,11 +20,11 @@ use ui::{
     css_ease_out, snapped,
 };
 
-use music::is_local_id;
-use state::{SessionEvent, Sonora};
+use state::{SessionEvent, Shelf, Sonora};
 
 use crate::chrome::Timeline;
 use crate::shared::hero::{COVER_FLIGHT, PageHero};
+use crate::shared::shelved::Shelved;
 
 /// How dark the window goes behind the artwork.
 const BACKDROP: f32 = 0.85;
@@ -63,9 +63,8 @@ struct Drag {
 }
 
 struct Open {
-    /// The id of the page item the cover belongs to, which the viewer closes once the page shows
-    /// another.
-    owner: Option<String>,
+    /// The page item the cover belongs to, which the viewer closes once the page shows another.
+    owner: Option<Shelved>,
     title: SharedString,
     large: SharedString,
     /// Whether the page draws the cover as a circle, as an artist's portrait, so the flight
@@ -196,10 +195,9 @@ impl CoverViewer {
             // within one frame, so the page's stale check can miss it. A local item's art does
             // not depend on the account.
             if matches!(event, SessionEvent::SignedOut | SessionEvent::SignedIn)
-                && this
-                    .open
-                    .as_ref()
-                    .is_some_and(|open| !open.owner.as_deref().is_some_and(is_local_id))
+                && this.open.as_ref().is_some_and(|open| {
+                    !open.owner.as_ref().is_some_and(|owner| owner.shelf.local())
+                })
             {
                 this.force_close(None, cx);
             }
@@ -221,17 +219,14 @@ impl CoverViewer {
     /// in from the page hero's, which is a circle when `round`.
     pub(crate) fn open(
         &mut self,
-        owner: Option<String>,
+        owner: Option<Shelved>,
         title: SharedString,
         large: String,
         round: bool,
         cx: &mut Context<Self>,
     ) {
-        let session = Sonora::global(cx).session.read(cx);
-        let client = match owner.as_deref() {
-            Some(id) if is_local_id(id) => session.local_client(),
-            _ => session.client(),
-        };
+        let shelf = owner.as_ref().map_or(Shelf::Streaming, |owner| owner.shelf);
+        let client = Sonora::global(cx).session.read(cx).client_of(shelf);
         let full = client
             .and_then(|client| client.cover_original(&large))
             .filter(|full| full != &large)
@@ -272,14 +267,15 @@ impl CoverViewer {
     /// cover `cover`, after navigation or a provider switch that signs the cover url anew.
     pub(crate) fn close_if_stale(
         &mut self,
-        owner: Option<&str>,
+        owner: Option<&Shelved>,
         cover: Option<&str>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let stale = self.open.as_ref().is_some_and(|open| {
-            open.owner.as_deref() != owner || Some(open.large.as_ref()) != cover
-        });
+        let stale = self
+            .open
+            .as_ref()
+            .is_some_and(|open| open.owner.as_ref() != owner || Some(open.large.as_ref()) != cover);
         if stale {
             self.force_close(Some(window), cx);
         }

@@ -15,7 +15,7 @@ use tokio::sync::mpsc;
 use crate::{auth::sign_in_error, collection, profiles, wire};
 use music::cover::{self, CoverLimits};
 use music::order;
-use music::{Contributor, Playlist, PlaylistDetail, PlaylistPreview, Track, TrackId};
+use music::{Contributor, ItemId, Playlist, PlaylistDetail, PlaylistPreview, Track, TrackId};
 
 const TRACK_PREFIX: &str = "spotify:track:";
 const PLAYLIST_PREFIX: &str = "spotify:playlist:";
@@ -864,7 +864,7 @@ pub(super) fn playlist_card(id: &str, attributes: Attributes) -> Option<Playlist
             _ => None,
         });
     Some(Playlist {
-        id: id.to_owned(),
+        id: ItemId::provider(id),
         name: attributes.name,
         owner: if attributes.owner_username == "spotify" {
             "Spotify".to_owned()

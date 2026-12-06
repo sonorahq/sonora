@@ -11,8 +11,8 @@ use spotifyapis::proto::extended_metadata::{
 
 use crate::{albums, collection, collection::take, wire};
 use music::{
-    Album, AlbumCatalogue, Artist, ArtistCatalogue, ArtistProfile, ReleaseDate, SUGGESTIONS,
-    SavedArtist, Track, UpcomingRelease,
+    Album, AlbumCatalogue, Artist, ArtistCatalogue, ArtistProfile, ItemId, ReleaseDate,
+    SUGGESTIONS, SavedArtist, Track, UpcomingRelease,
 };
 use spotifyapis::proto::extended_metadata::{ExtensionKind, MetadataKey, MetadataPayload};
 
@@ -558,7 +558,7 @@ pub(super) async fn cards(
     .context("cannot read artist portraits")?;
     Ok(cards
         .into_values()
-        .map(|card| (card.id.clone(), card))
+        .map(|card| (card.id.to_string(), card))
         .collect())
 }
 
@@ -572,7 +572,7 @@ pub(super) fn artist_card(uri: &str, message: &ArtistMessage) -> Option<SavedArt
         name => name,
     };
     Some(SavedArtist {
-        id: id.to_owned(),
+        id: ItemId::provider(id),
         name: name.to_owned(),
         cover,
         added_at: None,

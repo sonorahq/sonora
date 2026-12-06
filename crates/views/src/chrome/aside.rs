@@ -14,7 +14,7 @@ use gpui::{
 };
 use i18n::t;
 use music::features::Radio;
-use music::{Contributor, RadioSeed, Shape, Track, Voice};
+use music::{Contributor, RadioSeed, Shape, Track, TrackId, Voice};
 use router::{Destination, LibraryTab, Link as _};
 use state::{
     AppSettings, ListenMode, Lyrics, LyricsState, Network, Playback, PlaybackState, Queue,
@@ -339,7 +339,7 @@ pub(crate) struct Aside {
     nudges: u64,
     pinned: bool,
     nudged: Option<std::time::Instant>,
-    verse_of: Option<String>,
+    verse_of: Option<TrackId>,
     verse_take: u64,
     placing: bool,
     /// The verse the sheet was last put on without a glide, and the offset it was put at. While
@@ -1379,8 +1379,8 @@ impl Aside {
                 });
             }
         }
-        let following = (self.verse_of.as_deref() != lyrics.following())
-            .then(|| lyrics.following().map(str::to_owned));
+        let following =
+            (self.verse_of.as_ref() != lyrics.following()).then(|| lyrics.following().cloned());
         let take = lyrics.revision();
         let (karaoke_lyrics, romanization_scripts) = {
             let settings = self.settings.read(cx);
@@ -2461,7 +2461,7 @@ impl Aside {
         origin: &state::Origin,
         cx: &App,
     ) -> Option<(SharedString, Destination)> {
-        let id = SharedString::from(origin.id.clone());
+        let id = SharedString::from(origin.id.text());
         let place = match origin.whence {
             Whence::Album => Destination::Album(id),
             Whence::Playlist => Destination::Playlist(id),

@@ -654,8 +654,8 @@ impl FullscreenView {
             None => (None, None, false, SharedString::default()),
         };
         let cover = self.cover.read(cx);
-        let cover_large = album.as_deref().and_then(|album| cover.large_for(album));
-        let cover_full = album.as_deref().and_then(|album| cover.full_for(album));
+        let cover_large = album.as_ref().and_then(|album| cover.large_for(album));
+        let cover_full = album.as_ref().and_then(|album| cover.full_for(album));
         let local = local_id || small.as_ref().is_some_and(|url| url.starts_with("file://"));
         // Only upgrade resolution for non-local tracks, since a local cover is always
         // the full resolution picture. The track's own embedded cover is prioritized
@@ -704,7 +704,7 @@ impl FullscreenView {
                 this.role(Role::Link)
                     .aria_label(named)
                     .cursor_pointer()
-                    .on_click(move |_, _, cx| open_album(&album, cx))
+                    .on_click(move |_, _, cx| open_album(album.as_str(), cx))
             })
             .child(
                 div()
@@ -883,7 +883,7 @@ impl FullscreenView {
                             .when_some(album, |this, album| {
                                 this.cursor_pointer()
                                     .hover(|style| style.underline())
-                                    .on_click(move |_, _, cx| open_album(&album, cx))
+                                    .on_click(move |_, _, cx| open_album(album.as_str(), cx))
                             })
                             .on_mouse_down(
                                 MouseButton::Right,
@@ -1028,7 +1028,7 @@ impl FullscreenView {
                     this.role(Role::Link)
                         .aria_label(named)
                         .cursor_pointer()
-                        .on_click(move |_, _, cx| open_album(&album, cx))
+                        .on_click(move |_, _, cx| open_album(album.as_str(), cx))
                 })
                 .child(self.strip_cover(track, side, self.landing || self.panel.is_none()))
                 .children(members::picked_by(cx).filter(|_| room > 0.).map(|added| {

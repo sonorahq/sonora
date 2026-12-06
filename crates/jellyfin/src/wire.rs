@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use music::escape;
 use music::{
-    Album, ArtistRef, CoverSize, Credit, Encoding, Genre, LyricsLine, LyricsWord, Playlist,
+    Album, ArtistRef, CoverSize, Credit, Encoding, Genre, ItemId, LyricsLine, LyricsWord, Playlist,
     ReleaseType, SavedArtist, Track, TrackId, TrackMeta, UserProfile, Voice, iso_8601_to_epoch,
 };
 use serde::Deserialize;
@@ -324,7 +324,7 @@ impl Covers {
                 .album_id
                 .as_deref()
                 .filter(|id| !id.is_empty())
-                .map(Into::into),
+                .map(ItemId::provider),
             cover: cover.map(Into::into),
             duration: item.duration(),
             added_at: iso_8601_to_epoch(item.date_created.as_deref()),
@@ -364,7 +364,7 @@ impl Covers {
             false => ReleaseType::Album,
         };
         Album {
-            id: item.id,
+            id: ItemId::provider(item.id),
             name: item.name.unwrap_or_default(),
             artists,
             artist_refs,
@@ -393,7 +393,7 @@ impl Covers {
     pub fn artist(&self, item: Item) -> SavedArtist {
         SavedArtist {
             cover: self.of(&item, COVER),
-            id: item.id,
+            id: ItemId::provider(item.id),
             name: item.name.unwrap_or_default(),
             added_at: None,
         }
@@ -409,7 +409,7 @@ impl Covers {
         Playlist {
             revision: None,
             cover: self.of(&item, COVER),
-            id: item.id,
+            id: ItemId::provider(item.id),
             name: item.name.unwrap_or_default(),
             owner: String::new(),
             owner_id: String::new(),
@@ -426,7 +426,7 @@ impl Covers {
     pub fn genre(&self, item: Item) -> Genre {
         Genre {
             cover: self.of(&item, COVER),
-            id: item.id,
+            id: ItemId::provider(item.id),
             name: item.name.unwrap_or_default(),
         }
     }
@@ -507,7 +507,11 @@ fn artists_of(items: &[NameId], names: &[String]) -> (String, Vec<ArtistRef>) {
                 let name = artist.name.clone().filter(|name| !name.is_empty())?;
                 Some(ArtistRef {
                     name,
-                    id: artist.id.clone().filter(|id| !id.is_empty()),
+                    id: artist
+                        .id
+                        .clone()
+                        .filter(|id| !id.is_empty())
+                        .map(ItemId::provider),
                     channel: false,
                 })
             })

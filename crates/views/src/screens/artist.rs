@@ -14,7 +14,7 @@ use crate::shared::blend::Joined;
 use crate::shared::cells;
 use i18n::t;
 use music::features::Playcounts;
-use music::{SavedArtist, Track};
+use music::{ItemId, SavedArtist, Track};
 use state::{AppSettings, ArtistDetail, Origin, Playback, Shelf, Sonora};
 use ui::ActiveTheme as _;
 use ui::Listing as _;
@@ -35,6 +35,7 @@ use crate::shared::hero::{HeroMetaStrip, HeroPlayButton, PageHero};
 use crate::shared::menus::{ItemMenu, artist_menu};
 use crate::shared::page;
 use crate::shared::picks::{Picks, Shape};
+use crate::shared::shelved::Shelved;
 use crate::shared::shelves::{Rail, RailSpec};
 use crate::shared::tracks::{PlaybackStatus, TrackSource, Tracks, drop_picked, playback_status};
 use crate::shared::trouble;
@@ -122,7 +123,7 @@ pub(crate) struct ArtistView {
     detail: Entity<ArtistDetail>,
     playback: Entity<Playback>,
     playback_status: PlaybackStatus,
-    artist_id: Option<String>,
+    artist_id: Option<ItemId>,
     release_filter: ReleaseFilter,
     releases_expanded: bool,
     release_padding: Pixels,
@@ -197,7 +198,7 @@ impl ArtistView {
                 move |cx: &App| {
                     let detail = detail.read(cx);
                     let name = detail.artist()?.name.clone();
-                    Some(Origin::artist(detail.id()?).named(name))
+                    Some(Origin::artist(detail.id()?.clone()).named(name))
                 }
             })
             .with_liked(Sonora::global(cx).library.clone())
@@ -212,8 +213,7 @@ impl ArtistView {
 
         cx.subscribe(&detail, |_, _, event, cx| {
             let state::ArtistDetailEvent::Gone(id) = event;
-            if router::trail(cx).read(cx).current()
-                == router::Destination::Artist(id.clone().into())
+            if router::trail(cx).read(cx).current() == router::Destination::Artist(id.text().into())
             {
                 router::replace(
                     router::Destination::Library(router::LibraryTab::Artists),
@@ -224,7 +224,7 @@ impl ArtistView {
         .detach();
 
         cx.observe(&detail, |this, detail, cx| {
-            let artist_id = detail.read(cx).id().map(str::to_owned);
+            let artist_id = detail.read(cx).id().cloned();
             if this.artist_id != artist_id {
                 this.artist_id = artist_id;
                 this.release_filter = ReleaseFilter::All;
@@ -258,7 +258,7 @@ impl ArtistView {
         })
         .detach();
         let current_playback = playback_status(&playback, cx);
-        let artist_id = detail.read(cx).id().map(str::to_owned);
+        let artist_id = detail.read(cx).id().cloned();
         cx.observe(&playback, |this, playback, cx| {
             let current = playback_status(&playback, cx);
             if this.playback_status == current {
@@ -406,18 +406,16 @@ impl ArtistView {
             .children(overflow);
 
         let cover = artist.and_then(|artist| artist.cover_large.clone());
-        let pin = self
-            .detail
-            .read(cx)
-            .id()
-            .map(|id| Pin::new(PinKind::Artist, id, title.clone()).cover(cover.clone()));
+        let pin = self.detail.read(cx).id().map(|id| {
+            Pin::new(PinKind::Artist, id.to_string(), title.clone()).cover(cover.clone())
+        });
 
         let view_cover = cover.clone().map(|cover| {
             let view = self.me.clone();
             let title = title.clone();
             move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
                 view.update(cx, |this, cx| {
-                    let owner = this.detail.read(cx).id().map(str::to_owned);
+                    let owner = this.detail.read(cx).id().map(Shelved::item);
                     this.cover_viewer.update(cx, |viewer, cx| {
                         viewer.open(owner, title.clone(), cover.clone(), true, cx);
                     });
@@ -769,7 +767,7 @@ impl ArtistView {
             .artist()
             .and_then(|artist| artist.upcoming_release.as_ref());
         let album = &release?.album;
-        let opened = SharedString::from(album.id.clone());
+        let opened = SharedString::from(album.id.text());
         let id = (gpui::ElementId::from("upcoming-release"), opened.clone());
         Some(
             div()
@@ -809,7 +807,7 @@ impl ArtistView {
         if albums.is_empty() && !loading {
             return None;
         }
-        let local = detail.id().is_some_and(music::is_local_id);
+        let local = detail.id().is_some_and(ItemId::is_local);
         let filters = match loading {
             true => Vec::new(),
             false => cards::release_filters(local, albums.iter().map(|album| album.release_type)),
@@ -1066,7 +1064,7 @@ impl ArtistView {
         let detail = self.detail.read(cx);
         let name = detail.artist()?.name.clone();
 
-        Some(Origin::artist(detail.id()?).named(name))
+        Some(Origin::artist(detail.id()?.clone()).named(name))
     }
 
     fn popular(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1290,7 +1288,7 @@ impl ArtistView {
     /// and the failure of its own load otherwise. Opening the same artist again is the retry.
     fn failure(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let id = self.detail.read(cx).id()?.to_owned();
-        let reason = match trouble::unreachable(&id, cx) {
+        let reason = match trouble::unreachable(Shelf::of(&id), cx) {
             true => None,
             false => Some(self.detail.read(cx).error()?.to_owned()),
         };
@@ -1330,12 +1328,12 @@ impl Tooled for ArtistView {
 impl Render for ArtistView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let artist = self.detail.read(cx);
-        let owner = artist.id().map(str::to_owned);
+        let owner = artist.id().map(Shelved::item);
         let cover = artist
             .artist()
             .and_then(|artist| artist.cover_large.clone());
         self.cover_viewer.update(cx, |viewer, cx| {
-            viewer.close_if_stale(owner.as_deref(), cover.as_deref(), window, cx)
+            viewer.close_if_stale(owner.as_ref(), cover.as_deref(), window, cx)
         });
         if let Some(failure) = self.failure(cx) {
             return div()

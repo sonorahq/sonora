@@ -10,7 +10,7 @@ use futures::StreamExt as _;
 use gpui::{Context, Entity, Task};
 use jiff::{Span, Timestamp, civil::Date, tz::TimeZone};
 use music::features::NewReleases;
-use music::{Album, ArtistCatalogue, ArtistRef, ReleaseDate, ReleaseType, SavedArtist};
+use music::{Album, ArtistCatalogue, ArtistRef, ItemId, ReleaseDate, ReleaseType, SavedArtist};
 use serde::{Deserialize, Serialize};
 use tokio::task::AbortHandle;
 
@@ -94,9 +94,9 @@ pub struct Releases {
     /// Whether a screen has asked for the feed, so a sign-in knows to fetch it again.
     wanted: bool,
     /// The latest answer from each artist that has been loaded.
-    gathered: HashMap<String, (SavedArtist, ArtistCatalogue)>,
+    gathered: HashMap<ItemId, (SavedArtist, ArtistCatalogue)>,
     /// Artists for whom the provider still has unread releases.
-    older: HashMap<String, SavedArtist>,
+    older: HashMap<ItemId, SavedArtist>,
     releases: Rc<Vec<NewRelease>>,
     today: Date,
     /// When the last listing of followed artists or the oldest answer since then came from the
@@ -105,7 +105,7 @@ pub struct Releases {
     oldest: Option<u64>,
     months: i32,
     has_older: bool,
-    failed: HashMap<String, SavedArtist>,
+    failed: HashMap<ItemId, SavedArtist>,
     /// Whether the last listing of followed artists failed, so a retry lists them again before
     /// it trusts `failed`.
     listing_failed: bool,
@@ -113,7 +113,7 @@ pub struct Releases {
     /// provider lists for an artist, so they are read only once the listener shows them.
     appearances: bool,
     /// Confirmed changes the provider's listing has yet to reflect.
-    follow_changes: HashMap<String, Option<SavedArtist>>,
+    follow_changes: HashMap<ItemId, Option<SavedArtist>>,
     /// How many followed artists have answered, and how many there are.
     progress: (usize, usize),
     error: Option<String>,
@@ -540,13 +540,13 @@ impl Releases {
 /// Keeps confirmed edits visible until the provider's followed list catches up.
 fn reconcile_follows(
     artists: &mut Vec<SavedArtist>,
-    changes: &mut HashMap<String, Option<SavedArtist>>,
+    changes: &mut HashMap<ItemId, Option<SavedArtist>>,
 ) {
     if changes.is_empty() {
         return;
     }
-    let listed: HashSet<_> = artists.iter().map(|artist| artist.id.as_str()).collect();
-    changes.retain(|id, change| listed.contains(id.as_str()) != change.is_some());
+    let listed: HashSet<&ItemId> = artists.iter().map(|artist| &artist.id).collect();
+    changes.retain(|id, change| listed.contains(id) != change.is_some());
     artists.retain(|artist| !matches!(changes.get(&artist.id), Some(None)));
     artists.extend(changes.values().flatten().cloned());
 }
@@ -662,7 +662,7 @@ async fn gather(
     artists: Vec<SavedArtist>,
     wanted: Wanted,
 ) -> Result<Vec<(SavedArtist, Result<Answer>)>> {
-    let ids: Vec<_> = artists.iter().map(|artist| artist.id.clone()).collect();
+    let ids: Vec<String> = artists.iter().map(|artist| artist.id.to_string()).collect();
     let read = releases
         .releases_since(&ids, wanted.since, wanted.appearances)
         .await;
@@ -813,7 +813,7 @@ mod tests {
 
     fn album(id: &str, name: &str, date: &str, release_type: ReleaseType) -> Album {
         Album {
-            id: id.to_owned(),
+            id: ItemId::provider(id),
             name: name.to_owned(),
             release_date: ReleaseDate::parse(date),
             release_type,
@@ -823,7 +823,7 @@ mod tests {
 
     fn artist(id: &str) -> SavedArtist {
         SavedArtist {
-            id: id.to_owned(),
+            id: ItemId::provider(id),
             name: id.to_uppercase(),
             ..Default::default()
         }
@@ -832,13 +832,13 @@ mod tests {
     #[test]
     fn confirmed_follows_override_a_stale_provider_listing() {
         let mut changes = HashMap::from([
-            ("added".to_owned(), Some(artist("added"))),
-            ("removed".to_owned(), None),
+            (ItemId::provider("added"), Some(artist("added"))),
+            (ItemId::provider("removed"), None),
         ]);
         let mut listed = vec![artist("removed")];
         reconcile_follows(&mut listed, &mut changes);
         assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].id, "added");
+        assert_eq!(listed[0].id.as_str(), "added");
         assert_eq!(changes.len(), 2);
 
         reconcile_follows(&mut listed, &mut changes);

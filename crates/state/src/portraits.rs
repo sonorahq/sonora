@@ -2,6 +2,8 @@ use std::collections::HashMap;
 
 use gpui::{Context, Entity, Task};
 
+use music::ItemId;
+
 use crate::{Io, Session, SessionEvent, Shelf, join};
 
 /// How many artists' pictures are remembered, misses included. Past this an artist that comes
@@ -14,9 +16,9 @@ pub struct Portraits {
     session: Entity<Session>,
     io: Io,
     /// The picture of each artist asked about, `None` for one the provider has none for.
-    known: HashMap<String, Option<String>>,
+    known: HashMap<ItemId, Option<String>>,
     /// The lookups still running, by artist id.
-    asked: HashMap<String, Task<()>>,
+    asked: HashMap<ItemId, Task<()>>,
 }
 
 impl Portraits {
@@ -40,13 +42,13 @@ impl Portraits {
 
     /// What is known of artist `id`'s picture: `None` before it has been asked for or while the
     /// question runs, `Some(None)` when the artist has none.
-    pub fn get(&self, id: &str) -> Option<Option<&str>> {
+    pub fn get(&self, id: &ItemId) -> Option<Option<&str>> {
         self.known.get(id).map(Option::as_deref)
     }
 
     /// Asks the provider for artist `id`'s picture unless it is known or already asked for, and
     /// notifies once the answer is in.
-    pub fn want(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub fn want(&mut self, id: &ItemId, cx: &mut Context<Self>) {
         if self.known.contains_key(id) || self.asked.contains_key(id) {
             return;
         }
@@ -55,15 +57,15 @@ impl Portraits {
         };
 
         let io = self.io.clone();
-        let wanted = id.to_owned();
+        let wanted = id.clone();
         let task = cx.spawn(async move |this, cx| {
-            let asked = vec![wanted.clone()];
+            let asked = vec![wanted.to_string()];
             let found = join(io.spawn(async move { client.artist_images(asked).await })).await;
 
             this.update(cx, |this, cx| {
                 this.asked.remove(&wanted);
                 let picture = match found {
-                    Ok(mut found) => found.remove(&wanted).filter(|url| !url.is_empty()),
+                    Ok(mut found) => found.remove(wanted.as_str()).filter(|url| !url.is_empty()),
                     Err(error) => {
                         log::warn!("portraits: cannot load {wanted}: {error:#}");
                         None
@@ -80,6 +82,6 @@ impl Portraits {
             })
             .ok();
         });
-        self.asked.insert(id.to_owned(), task);
+        self.asked.insert(id.clone(), task);
     }
 }

@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use moka::{future::Cache, sync::Cache as SyncCache};
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, GenreDetail,
-    MusicApi, PlaylistDetail, PlaylistPreview, Track,
+    ItemId, MusicApi, PlaylistDetail, PlaylistPreview, Track,
 };
 use tokio::sync::mpsc;
 
@@ -369,14 +369,14 @@ impl CatalogSource {
     /// read asks the provider for all three.
     pub(crate) async fn invalidate_song(&self, id: &str) {
         if let Some(page) = self.songs.peek(id) {
-            if let Some(album) = page.track.album_id.as_deref() {
+            if let Some(album) = page.track.album_id.as_ref().map(ItemId::as_str) {
                 self.albums.invalidate(album).await;
             }
             if let Some(artist) = page
                 .track
                 .artist_refs
                 .first()
-                .and_then(|first| first.id.as_deref())
+                .and_then(|first| first.id.as_ref().map(ItemId::as_str))
             {
                 self.artist_profiles.invalidate(artist).await;
             }
@@ -407,19 +407,20 @@ impl CatalogSource {
                     .collect::<HashSet<_>>()
                     .into_iter()
                     .collect::<Vec<_>>();
-                if let Some(artist_id) = artist_id.as_deref() {
+                if let Some(artist_id) = &artist_id {
                     credit_ids.retain(|id| id != artist_id);
                 }
+                let credit_ids: Vec<String> = credit_ids.iter().map(ItemId::to_string).collect();
                 let primary_artist = artist_id.clone();
                 let album = async {
                     match album_id {
-                        Some(album_id) => self.song_album(&album_id).await.ok(),
+                        Some(album_id) => self.song_album(album_id.as_str()).await.ok(),
                         None => None,
                     }
                 };
                 let artist = async {
                     match artist_id {
-                        Some(artist_id) => self.artist_profile(&artist_id).await.ok(),
+                        Some(artist_id) => self.artist_profile(artist_id.as_str()).await.ok(),
                         None => None,
                     }
                 };
@@ -440,7 +441,7 @@ impl CatalogSource {
                         .as_ref()
                         .and_then(|artist| artist.cover_large.clone()),
                 ) {
-                    portraits.insert(id, cover);
+                    portraits.insert(id.to_string(), cover);
                 }
                 let album_track = album.as_ref().and_then(|album| {
                     album
@@ -507,7 +508,7 @@ mod tests {
     use anyhow::anyhow;
     use async_trait::async_trait;
     use music::{
-        Album, AlbumDetail, Artist, ArtistProfile, ArtistRef, GenreDetail, Playlist,
+        Album, AlbumDetail, Artist, ArtistProfile, ArtistRef, GenreDetail, ItemId, Playlist,
         PlaylistDetail, Track, TrackId,
     };
 
@@ -561,11 +562,11 @@ mod tests {
                 artists: "Artist".into(),
                 artist_refs: Arc::from([ArtistRef {
                     name: "Artist".to_owned(),
-                    id: Some("artist".to_owned()),
+                    id: Some(ItemId::provider("artist")),
                     channel: false,
                 }]),
                 album: "Album".into(),
-                album_id: Some("album".into()),
+                album_id: Some(ItemId::provider("album")),
                 track_number: 1,
                 disc_number: 1,
                 ..Default::default()
@@ -575,7 +576,7 @@ mod tests {
         fn album_value(&self, id: &str) -> AlbumDetail {
             AlbumDetail {
                 album: Album {
-                    id: id.to_owned(),
+                    id: ItemId::provider(id),
                     name: format!("{}:{id}", self.label),
                     ..Default::default()
                 },
@@ -587,7 +588,7 @@ mod tests {
         fn playlist_value(&self, id: &str) -> PlaylistDetail {
             PlaylistDetail {
                 playlist: Playlist {
-                    id: id.to_owned(),
+                    id: ItemId::provider(id),
                     name: format!("{}:{id}", self.label),
                     ..Default::default()
                 },

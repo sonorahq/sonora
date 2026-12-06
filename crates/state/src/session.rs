@@ -10,7 +10,7 @@ use i18n::t;
 use music::features::{Downloads, Qualities};
 use music::link::Linked;
 use music::{
-    Catalog, Features, Libraries, Library, MusicApi, MusicProvider, Offer, PlaybackFactory,
+    Catalog, Features, ItemId, Libraries, Library, MusicApi, MusicProvider, Offer, PlaybackFactory,
     PromptSink, ProviderSession, ScanDepth, ScanReport, Shape, SignIn, SignInFailure,
     SignInProblem, SignInPrompt, Track, TrackId, UserProfile,
 };
@@ -375,10 +375,10 @@ impl Session {
         }
     }
 
-    pub(crate) fn catalog(&self, id: &str) -> Option<Arc<CatalogSource>> {
-        match music::is_local_id(id) {
-            true => self.local_catalog.clone(),
-            false => self.catalog.clone(),
+    pub(crate) fn catalog(&self, shelf: Shelf) -> Option<Arc<CatalogSource>> {
+        match shelf {
+            Shelf::Local => self.local_catalog.clone(),
+            Shelf::Streaming => self.catalog.clone(),
         }
     }
 
@@ -410,7 +410,7 @@ impl Session {
             .collect();
         let mut kinds: Vec<&'static str> = Vec::new();
         for provider in &self.providers {
-            let kind = music::credentials::kind(provider.slug());
+            let kind = provider.kind();
             if !kinds.contains(&kind) {
                 kinds.push(kind);
             }
@@ -418,7 +418,7 @@ impl Session {
         let mut shown: Vec<(usize, bool)> = Vec::new();
         for kind in kinds {
             let slots: Vec<usize> = (0..self.providers.len())
-                .filter(|&index| music::credentials::kind(self.providers[index].slug()) == kind)
+                .filter(|&index| self.providers[index].kind() == kind)
                 .collect();
             let accounts = slots.iter().filter(|&&index| stored[index]).count();
             let busy = |index: usize| {
@@ -442,11 +442,11 @@ impl Session {
             }
         }
         shown.sort_by_key(|&(index, _)| {
-            let kind = music::credentials::kind(self.providers[index].slug());
+            let kind = self.providers[index].kind();
             let first = self
                 .providers
                 .iter()
-                .position(|provider| music::credentials::kind(provider.slug()) == kind);
+                .position(|provider| provider.kind() == kind);
             (first, !stored[index], index)
         });
         let labels: Vec<Option<String>> = shown
@@ -462,12 +462,11 @@ impl Session {
         let numbers: Vec<Option<usize>> = (0..shown.len())
             .map(|place| {
                 let label = labels[place].as_ref()?;
-                let kind = music::credentials::kind(self.providers[shown[place].0].slug());
+                let kind = self.providers[shown[place].0].kind();
                 let before = (0..place)
                     .filter(|&earlier| {
                         labels[earlier].as_ref() == Some(label)
-                            && music::credentials::kind(self.providers[shown[earlier].0].slug())
-                                == kind
+                            && self.providers[shown[earlier].0].kind() == kind
                     })
                     .count();
                 (before > 0).then_some(before + 1)
@@ -476,11 +475,13 @@ impl Session {
         shown.into_iter().zip(labels.into_iter().zip(numbers)).map(
             move |((index, several), (label, number))| {
                 let provider = &self.providers[index];
-                let kind = music::credentials::kind(provider.slug());
+                let kind = provider.kind();
                 let spare = !stored[index]
-                    && self.providers.iter().enumerate().any(|(other, sibling)| {
-                        stored[other] && music::credentials::kind(sibling.slug()) == kind
-                    });
+                    && self
+                        .providers
+                        .iter()
+                        .enumerate()
+                        .any(|(other, sibling)| stored[other] && sibling.kind() == kind);
                 ProviderInfo {
                     slug: provider.slug(),
                     kind,
@@ -524,14 +525,14 @@ impl Session {
     fn keep_spares(&mut self) {
         let mut spares = Vec::new();
         for provider in &self.providers {
-            let kind = music::credentials::kind(provider.slug());
+            let kind = provider.kind();
             if !provider.keeps_several() || provider.slug() != kind {
                 continue;
             }
             let free = self
                 .providers
                 .iter()
-                .any(|slot| music::credentials::kind(slot.slug()) == kind && !slot.stored());
+                .any(|slot| slot.kind() == kind && !slot.stored());
             if !free {
                 spares.extend(provider.spare());
             }
@@ -685,17 +686,17 @@ impl Session {
         }
     }
 
-    /// The slug of the provider that owns `id`, an id of any kind in its text form. A station
-    /// belongs to none.
-    pub fn slug_for(&self, id: &str) -> Option<&'static str> {
-        if id.starts_with(music::STATION_PREFIX) {
-            return None;
+    /// The slug of the provider that owns the album, artist, playlist or genre `id`.
+    pub fn slug_for(&self, id: &ItemId) -> Option<&'static str> {
+        match Shelf::of(id) {
+            Shelf::Local => Some(self.local_provider.slug()),
+            Shelf::Streaming => self.streaming_slug(),
         }
-        let provider = match music::is_local_id(id) {
-            true => Some(self.local_provider.as_ref()),
-            false => self.active.map(|index| self.providers[index].as_ref()),
-        };
-        provider.map(|provider| provider.slug())
+    }
+
+    /// The slug of the signed-in streaming provider, or `None` while there is none.
+    pub fn streaming_slug(&self) -> Option<&'static str> {
+        self.active.map(|index| self.providers[index].slug())
     }
 
     /// The slug of the provider that owns the track `id`, or `None` for a station.

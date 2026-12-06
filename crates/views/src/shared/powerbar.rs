@@ -731,15 +731,15 @@ fn navigate_hit(hit: &Hit, cx: &mut App) {
         }
         Hit::Artist(artist) => {
             if let Some(id) = &artist.id {
-                navigate(Destination::Artist(SharedString::from(id.clone())), cx);
+                navigate(Destination::Artist(SharedString::from(id.text())), cx);
             }
         }
         Hit::Album(album) => {
-            navigate(Destination::Album(SharedString::from(album.id.clone())), cx);
+            navigate(Destination::Album(SharedString::from(album.id.text())), cx);
         }
         Hit::Playlist(list) => {
             navigate(
-                Destination::Playlist(SharedString::from(list.id.clone())),
+                Destination::Playlist(SharedString::from(list.id.text())),
                 cx,
             );
         }

@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use music::{
-    Album, ArtistRef, Playlist, ReleaseType, SavedArtist, Track, TrackId, TrackMeta, UserProfile,
-    iso_8601_to_epoch,
+    Album, ArtistRef, ItemId, Playlist, ReleaseType, SavedArtist, Track, TrackId, TrackMeta,
+    UserProfile, iso_8601_to_epoch,
 };
 use opensubsonic::data::{AlbumId3, ArtistId3, Child, ItemDate, ItemGenre, RecordLabel};
 
@@ -30,7 +30,10 @@ pub fn track(song: Child, cover: Option<String>) -> Track {
         artist_refs: artist_refs.into(),
         album: song.album.unwrap_or_default().into(),
         album_artist: album_artist.into(),
-        album_id: song.album_id.filter(|id| !id.is_empty()).map(Into::into),
+        album_id: song
+            .album_id
+            .filter(|id| !id.is_empty())
+            .map(ItemId::provider),
         cover: cover.map(Into::into),
         duration: Duration::from_secs(song.duration.unwrap_or(0).max(0) as u64),
         added_at: iso_8601_to_epoch(song.created.as_deref()),
@@ -100,7 +103,7 @@ pub fn album(source: AlbumId3, cover: Option<String>, cover_large: Option<String
     let year = source.year.unwrap_or(0);
     let label = labels(source.record_labels.as_deref());
     Album {
-        id: source.id,
+        id: ItemId::provider(source.id),
         name: source.name,
         artists,
         artist_refs,
@@ -149,7 +152,7 @@ pub fn playlist(
     let owner = owner.unwrap_or_default().to_owned();
     Playlist {
         revision: None,
-        id: id.to_owned(),
+        id: ItemId::provider(id),
         name: name.to_owned(),
         owner: owner.clone(),
         owner_id: owner.clone(),
@@ -166,7 +169,7 @@ pub fn playlist(
 
 pub fn saved_artist(source: &ArtistId3, cover: Option<String>) -> SavedArtist {
     SavedArtist {
-        id: source.id.clone(),
+        id: ItemId::provider(source.id.clone()),
         name: source.name.clone(),
         cover,
         added_at: None,
@@ -192,7 +195,7 @@ pub(crate) fn artists_of(
             .iter()
             .map(|item| ArtistRef {
                 name: item.name.clone(),
-                id: Some(item.id.clone()),
+                id: Some(ItemId::provider(item.id.clone())),
                 channel: false,
             })
             .collect();
@@ -214,7 +217,7 @@ pub(crate) fn artists_of(
         (true, _) => Vec::new(),
         (false, id) => vec![ArtistRef {
             name: name.clone(),
-            id,
+            id: id.map(ItemId::provider),
             channel: false,
         }],
     };

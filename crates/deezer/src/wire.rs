@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use music::{
-    AccountChoice, Album, ArtistRef, Genre, GenreItem, GenreSection, Playlist, ReleaseType,
+    AccountChoice, Album, ArtistRef, Genre, GenreItem, GenreSection, ItemId, Playlist, ReleaseType,
     SavedArtist, Track, TrackId, TrackMeta, UserProfile, calendar, escape,
 };
 use serde_json::Value;
@@ -174,7 +174,8 @@ fn artists_of(value: &Value) -> (String, Vec<ArtistRef>) {
                 id: artist
                     .get("ART_ID")
                     .or_else(|| artist.get("id"))
-                    .and_then(id),
+                    .and_then(id)
+                    .map(ItemId::provider),
                 channel: false,
             })
         })
@@ -205,7 +206,7 @@ fn artists_of(value: &Value) -> (String, Vec<ArtistRef>) {
         let refs = match (single, names.len()) {
             (Some((names, artist_id)), 1) => vec![ArtistRef {
                 name: names[0].clone(),
-                id: Some(artist_id),
+                id: Some(ItemId::provider(artist_id)),
                 channel: false,
             }],
             _ => names
@@ -226,7 +227,7 @@ fn artists_of(value: &Value) -> (String, Vec<ArtistRef>) {
             name.clone(),
             vec![ArtistRef {
                 name,
-                id: artist.get("id").and_then(id),
+                id: artist.get("id").and_then(id).map(ItemId::provider),
                 channel: false,
             }],
         );
@@ -236,7 +237,7 @@ fn artists_of(value: &Value) -> (String, Vec<ArtistRef>) {
         true => Vec::new(),
         false => vec![ArtistRef {
             name: name.clone(),
-            id: value.get("ART_ID").and_then(id),
+            id: value.get("ART_ID").and_then(id).map(ItemId::provider),
             channel: false,
         }],
     };
@@ -303,7 +304,7 @@ pub fn track(value: &Value) -> Option<Track> {
             .get("id")
             .and_then(id)
             .or_else(|| value.get("ALB_ID").and_then(id))
-            .map(Into::into),
+            .map(ItemId::provider),
         cover: cover(&album, 300)
             .or_else(|| cover(value, 300))
             .map(Into::into),
@@ -348,7 +349,7 @@ pub fn shelve(track: &mut Track, album: &Album) {
         track.album = album.name.as_str().into();
     }
     if track.album_id.is_none() {
-        track.album_id = Some(album.id.as_str().into());
+        track.album_id = Some(ItemId::provider(album.id.as_str()));
     }
     if track.cover.is_none() {
         track.cover = album.cover.as_deref().map(Into::into);
@@ -377,7 +378,7 @@ pub fn album(value: &Value) -> Option<Album> {
         .and_then(|year| year.parse().ok())
         .unwrap_or(0);
     Some(Album {
-        id: album_id,
+        id: ItemId::provider(album_id),
         name: plain(value, &["ALB_TITLE", "title"]).unwrap_or_default(),
         artists,
         artist_refs,
@@ -423,7 +424,7 @@ pub fn playlist(value: &Value, user_id: &str) -> Option<Playlist> {
     let kind = text(value, &["PICTURE_TYPE"]).unwrap_or("playlist");
     Some(Playlist {
         revision: None,
-        id: playlist_id,
+        id: ItemId::provider(playlist_id),
         name: plain(value, &["TITLE", "title"]).unwrap_or_default(),
         owner: escape::unescape(owner).into_owned(),
         owner_id: owner_id.clone(),
@@ -448,7 +449,7 @@ pub fn saved_artist(value: &Value) -> Option<SavedArtist> {
         .or_else(|| value.get("id"))
         .and_then(id)?;
     Some(SavedArtist {
-        id: artist_id,
+        id: ItemId::provider(artist_id),
         name: plain(value, &["ART_NAME", "name"]).unwrap_or_default(),
         cover: artist_picture(value, 300),
         added_at: when(value, &["ADDED_AT", "time_add", "DATE_ADD"]),
@@ -551,7 +552,7 @@ fn channel(item: &Value) -> Option<Genre> {
         )
     });
     Some(Genre {
-        id: path.to_owned(),
+        id: ItemId::provider(path),
         name: escape::unescape(name).into_owned(),
         cover,
     })
@@ -571,7 +572,7 @@ fn picture(item: &Value, size: u32) -> Option<String> {
 fn made(id: String, name: &str, cover: Option<String>, track_count: u32) -> Playlist {
     Playlist {
         revision: None,
-        id,
+        id: ItemId::provider(id),
         name: escape::unescape(name).into_owned(),
         owner: MAKER.to_owned(),
         owner_id: String::new(),
@@ -620,7 +621,7 @@ pub fn explore(page: &Value) -> Vec<Genre> {
         .flatten()
         .filter(|item| text(item, &["type"]) == Some("channel"))
         .filter_map(channel)
-        .filter(|genre| genre.id != "channels/podcasts")
+        .filter(|genre| genre.id.as_str() != "channels/podcasts")
         .collect()
 }
 
