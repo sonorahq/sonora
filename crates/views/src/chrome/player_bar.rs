@@ -322,7 +322,7 @@ impl PlayerBar {
             .flex_none()
             .items_center()
             .gap_1();
-        if panels::arranging(cx) {
+        if panels::tiled(cx) {
             let tiles = panels::tiles(Slot::Player, Variant::Compact, window, cx);
             return panels::frame(Slot::Player, base, cx)
                 .children(tiles)
@@ -693,7 +693,7 @@ impl PlayerBar {
     /// How many icon buttons stand before the volume: the items of the bar's slot that have
     /// something to show, or room for its tiles and two at least while the bars are arranged.
     fn tool_count(window: &Window, cx: &App) -> usize {
-        match panels::arranging(cx) {
+        match panels::tiled(cx) {
             true => panels::shown(Slot::Player, cx).max(2),
             false => panels::items(Slot::Player, cx)
                 .into_iter()

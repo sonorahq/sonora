@@ -82,7 +82,6 @@ nav-pin-hint = Drop here to pin
 panels-customize = Customize panels
 panels-title = Customize panels
 panels-offers = Items to add
-panels-add = Add { $name }
 panels-remove = Remove { $name }
 panels-restore = Reset
 panels-done = Done

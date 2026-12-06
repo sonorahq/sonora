@@ -80,6 +80,7 @@ pub struct Flight {
     zoom: Option<Rc<Cell<Zoom>>>,
     above: bool,
     scales: bool,
+    lands_scaled: bool,
     present: f32,
     spring: SpringConfig,
     transfer_spring: Option<SpringConfig>,
@@ -137,6 +138,7 @@ impl Flight {
             zoom: None,
             above: false,
             scales: true,
+            lands_scaled: false,
             present: 1.,
             spring: Springs::FLIGHT,
             transfer_spring: None,
@@ -218,6 +220,15 @@ impl Flight {
         self
     }
 
+    /// Slides the element without scaling it as layout moves or resizes it, but still scales
+    /// it from the size of what it [`lands_from`](Self::lands_from), for one whose own size
+    /// changes as it settles but that should grow out of a smaller stand-in.
+    pub fn scales_landing(mut self) -> Self {
+        self.scales = false;
+        self.lands_scaled = true;
+        self
+    }
+
     pub fn spring(mut self, spring: SpringConfig) -> Self {
         self.spring = spring;
         self
@@ -276,6 +287,7 @@ impl Element for Flight {
             .filter(|(_, seen)| !recent || seen.elapsed() < RECENT)
             .map(|(bounds, _)| bounds);
         let (spring, scales, follows) = (self.spring, self.scales, self.follows);
+        let lands_scaled = scales || self.lands_scaled;
         let transfer_spring = self.transfer_spring.unwrap_or(spring);
         let heading = self
             .heads_to
@@ -325,7 +337,7 @@ impl Element for Flight {
                             let from = start.center() - bounds.center();
                             course.x.jump(f32::from(from.x));
                             course.y.jump(f32::from(from.y));
-                            if scales {
+                            if lands_scaled {
                                 course.from = start.size.width / bounds.size.width;
                                 course.to = 1.;
                                 course.scale.jump(course.from);
