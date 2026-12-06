@@ -27,18 +27,17 @@ const HEADING: Pixels = px(140.);
 
 pub(crate) struct Shelves {
     id: &'static str,
-    host: EntityId,
     playback: Entity<Playback>,
-    rails: Vec<(ScrollHandle, Glide)>,
+    /// Counts the resets, so the rails of a new set of sections start over at their first card.
+    generation: u64,
 }
 
 impl Shelves {
-    pub(crate) fn new(id: &'static str, host: EntityId, playback: Entity<Playback>) -> Self {
+    pub(crate) fn new(id: &'static str, playback: Entity<Playback>) -> Self {
         Self {
             id,
-            host,
             playback,
-            rails: Vec::new(),
+            generation: 0,
         }
     }
 
@@ -82,7 +81,7 @@ impl Shelves {
     }
 
     pub(crate) fn reset(&mut self) {
-        self.rails.clear();
+        self.generation += 1;
     }
 
     /// Virtualizes full-width sections while keeping headings and lists inside the content inset.
@@ -94,15 +93,6 @@ impl Shelves {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        while self.rails.len() < sections.len() {
-            let mut glide = Glide::default();
-            glide.watch(self.host);
-            self.rails.push((ScrollHandle::new(), glide));
-        }
-        for (scroll, glide) in &self.rails {
-            glide.sync(scroll);
-        }
-
         let heights: Vec<Pixels> = sections
             .iter()
             .map(|section| self.height(section, mode, width, window, cx))
@@ -124,7 +114,7 @@ impl Shelves {
                 let shelves = view.read(cx);
 
                 match mode {
-                    Mode::Grid => shelves.rail(place, &sections, width, &holder, window, cx),
+                    Mode::Grid => shelves.rail(place, &sections, width, &holder, window),
                     Mode::List => shelves.lane(place, section, width, window, cx),
                 }
             });
@@ -200,9 +190,7 @@ impl Shelves {
             .into_any_element()
     }
 
-    /// A section's heading over its cards in a sideways scroller. The scroller reaches past the
-    /// content by the page inset on either side and fades its cards out across that inset, so
-    /// at rest the fades lie over empty room.
+    /// A section's heading over its cards in a sideways scroller.
     fn rail(
         &self,
         place: usize,
@@ -210,157 +198,34 @@ impl Shelves {
         width: Pixels,
         me: &WeakEntity<Self>,
         window: &Window,
-        cx: &App,
     ) -> AnyElement {
         let Some(section) = sections.get(place) else {
             return div().into_any_element();
         };
-        let layout = CardGrid::layout(width, window);
-        let (handle, glide) = self.rails[place].clone();
-        let crowded = section.items.len() > layout.columns;
+        let card = CardGrid::layout(width, window).card;
         let feed = sections.clone();
         let drawn = me.clone();
-        let card = layout.card;
-        let tall = Card::tile_height(card, window, cx);
-        let inset = cx.theme().metrics.inset;
-        // The gap spreads the room the cards leave exactly, unlike the grid's whole-pixel gap,
-        // so a full row ends on the content's right edge and an arrow press moves one row.
-        let gap = row_gap(width, layout);
-        let page = (card + gap) * layout.columns as f32;
-        let line = heading_line(window, cx);
 
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(
-                div()
-                    .flex()
-                    .px(cx.theme().metrics.inset)
-                    .items_end()
-                    .justify_between()
-                    .gap_4()
-                    .h(head(window, cx))
-                    .child(
-                        Label::new(i18n::translate(&section.title))
-                            .title()
-                            .heading(self.tag("heading", place), 2),
-                    )
-                    .when(crowded, |this| {
-                        this.child(self.arrows(place, page, line, &handle, &glide, me))
-                    }),
-            )
-            .child(Hold::new(
-                (self.id, place),
-                Axis::Horizontal,
-                &handle,
-                div()
-                    .id((self.id, place))
-                    .w_full()
-                    .px(inset)
-                    .h(tall)
-                    .fade_sides(inset, inset)
-                    .overflow_x_scroll()
-                    .restrict_scroll_to_axis()
-                    .track_scroll(&handle)
-                    .on_scroll({
-                        let scroll = handle.clone();
-                        move |event: &ScrollEvent, window, cx| {
-                            ui::hold_swipe(event, &scroll, cx);
-                            if !sideways(event) {
-                                return;
-                            }
-                            glide.nudge(&scroll, window);
-                        }
-                    })
-                    .child(
-                        Deck::new(self.tag("rail", place))
-                            .across()
-                            .hold()
-                            .rows(section.items.iter().map(|_| card))
-                            .gap(gap)
-                            .draw(move |index, _, cx| {
-                                let Some(view) = drawn.upgrade() else {
-                                    return div().into_any_element();
-                                };
-                                let Some(items) = feed.get(place).map(|section| &section.items)
-                                else {
-                                    return div().into_any_element();
-                                };
-                                let Some(item) = items.get(index) else {
-                                    return div().into_any_element();
-                                };
+        CardRail::new(self.id, place, i18n::translate(&section.title), width)
+            .subject(self.generation.to_string())
+            .cards(section.items.len(), move |index, _, cx| {
+                let Some(view) = drawn.upgrade() else {
+                    return div().into_any_element();
+                };
+                let Some(items) = feed.get(place).map(|section| &section.items) else {
+                    return div().into_any_element();
+                };
+                let Some(item) = items.get(index) else {
+                    return div().into_any_element();
+                };
 
-                                view.read(cx)
-                                    .card(place * 100 + index, item, Some(card), cx)
-                                    .aria_position_in_set(index + 1)
-                                    .aria_size_of_set(items.len())
-                                    .into_any_element()
-                            }),
-                    ),
-            ))
+                view.read(cx)
+                    .card(place * 100 + index, item, Some(card), cx)
+                    .aria_position_in_set(index + 1)
+                    .aria_size_of_set(items.len())
+                    .into_any_element()
+            })
             .into_any_element()
-    }
-
-    fn arrows(
-        &self,
-        place: usize,
-        page: Pixels,
-        line: Pixels,
-        handle: &ScrollHandle,
-        glide: &Glide,
-        me: &WeakEntity<Self>,
-    ) -> AnyElement {
-        let at = glide.goal(handle).x;
-        let reach = handle.max_offset().x;
-
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap_1()
-            // As tall as the heading's line and at the bottom of the head with it, so the
-            // arrows centre on the title.
-            .h(line)
-            .child(
-                self.arrow(self.tag("previous", place), false, page, handle, glide, me)
-                    .disabled(at >= -STEADY),
-            )
-            .child(
-                self.arrow(self.tag("next", place), true, page, handle, glide, me)
-                    .disabled(reach > Pixels::ZERO && at <= STEADY - reach),
-            )
-            .into_any_element()
-    }
-
-    fn arrow(
-        &self,
-        id: impl Into<ElementId>,
-        forward: bool,
-        page: Pixels,
-        handle: &ScrollHandle,
-        glide: &Glide,
-        me: &WeakEntity<Self>,
-    ) -> Button {
-        let handle = handle.clone();
-        let glide = glide.clone();
-        let me = me.clone();
-
-        Button::new(id)
-            .small()
-            .outline()
-            .icon(match forward {
-                true => "icons/chevron-right.svg",
-                false => "icons/chevron-left.svg",
-            })
-            .tooltip(match forward {
-                true => "common-next",
-                false => "common-previous",
-            })
-            .on_click(move |_, window, cx| {
-                slide(&handle, &glide, forward, Some(page), window);
-                me.update(cx, |_, cx| cx.notify()).ok();
-            })
     }
 
     fn card(&self, id: usize, item: &GenreItem, tile: Option<Pixels>, cx: &App) -> Card {
@@ -560,17 +425,20 @@ fn slide(
 /// Draws the card at a place in a rail once it scrolls into view.
 type DrawCard = Box<dyn Fn(usize, &mut Window, &mut App) -> AnyElement>;
 
-/// One horizontal card rail outside a shelf page: a heading with paging arrows over a sideways
-/// scroller. Artist and album pages draw their recommendations with these, so neither rebuilds
-/// the scroll plumbing a shelf keeps for its sections. A rail given no cards stands in for them
-/// with skeleton tiles while they are on their way.
+/// One horizontal card rail: its title with paging arrows centred on it, over a sideways
+/// scroller whose cards spread so a full row spans the content exactly and an arrow press moves
+/// one row. The scroller reaches past the content by the page inset on either side and fades its
+/// cards out across that inset, so at rest the fades lie over empty room. Home and genre shelves
+/// and the recommendations of artist and album pages all draw with it. A rail given no cards
+/// stands in for them with skeleton tiles while they are on their way.
 #[derive(IntoElement)]
 pub(crate) struct CardRail {
     tag: &'static str,
     place: usize,
     title: SharedString,
-    tile: Pixels,
-    columns: usize,
+    /// The width of the content the cards span, which decides how wide each stands and how many
+    /// fit across.
+    width: Pixels,
     cards: Option<(usize, DrawCard)>,
     /// What the rail recommends from, so it starts over at its first card for another one.
     subject: SharedString,
@@ -584,21 +452,15 @@ struct RailState {
 }
 
 impl CardRail {
-    /// A rail under `title`, unique on its page by `tag` and `place`. `tile` is how wide one card
-    /// stands and `columns` how many fit across, which decides whether the paging arrows show.
-    pub(crate) fn new(
-        tag: &'static str,
-        place: usize,
-        title: SharedString,
-        tile: Pixels,
-        columns: usize,
-    ) -> Self {
+    /// A rail under `title`, unique on its page by `tag` and `place`, laid out across content
+    /// `width` wide. It fills its parent, which reaches past the content by the page inset on
+    /// either side.
+    pub(crate) fn new(tag: &'static str, place: usize, title: SharedString, width: Pixels) -> Self {
         Self {
             tag,
             place,
             title,
-            tile,
-            columns,
+            width,
             cards: None,
             subject: SharedString::default(),
         }
@@ -628,15 +490,16 @@ impl RenderOnce for CardRail {
             tag,
             place,
             title,
-            tile,
-            columns,
+            width,
             cards,
             subject,
         } = self;
-        let tall = Card::tile_height(tile, window, cx);
+        let layout = CardGrid::layout(width, window);
+        let card = layout.card;
+        let tall = Card::tile_height(card, window, cx);
         let inset = cx.theme().metrics.inset;
         let Some((count, draw)) = cards else {
-            return pending_rail(title, tile, columns, window, cx);
+            return pending_rail(title, width, window, cx);
         };
 
         let page = window.current_view();
@@ -654,16 +517,26 @@ impl RenderOnce for CardRail {
             (state.scroll.clone(), state.glide.clone())
         };
         glide.sync(&scroll);
+        // The gap spreads the room the cards leave exactly, unlike the grid's whole-pixel gap,
+        // so a full row ends on the content's right edge and an arrow press moves one row.
+        let gap = row_gap(width, layout);
+        let row = (card + gap) * layout.columns as f32;
         let (scrolled, glided) = (scroll.clone(), glide.clone());
-        let arrows = match count > columns {
-            true => Some(arrows(tag, place, &scroll, &glide, page)),
-            false => None,
-        };
+        let arrows = (count > layout.columns).then(|| {
+            Arrows {
+                tag,
+                place,
+                row,
+                scroll: scroll.clone(),
+                glide: glide.clone(),
+                page,
+            }
+            .render(window, cx)
+        });
 
         div()
             .flex()
             .flex_col()
-            .mx(-inset)
             .gap_3()
             .child(
                 div()
@@ -704,8 +577,8 @@ impl RenderOnce for CardRail {
                         Deck::new(SharedString::from(format!("{tag}-rail-{place}")))
                             .across()
                             .hold()
-                            .rows(std::iter::repeat_n(tile, count))
-                            .gap(RAIL_GAP)
+                            .rows(std::iter::repeat_n(card, count))
+                            .gap(gap)
                             .draw(move |index, window, cx| draw(index, window, cx)),
                     ),
             ))
@@ -714,20 +587,14 @@ impl RenderOnce for CardRail {
 }
 
 /// A rail while its cards are still on their way: the heading over skeleton tiles.
-fn pending_rail(
-    title: SharedString,
-    tile: Pixels,
-    columns: usize,
-    window: &Window,
-    cx: &App,
-) -> AnyElement {
-    let tall = Card::tile_height(tile, window, cx);
+fn pending_rail(title: SharedString, width: Pixels, window: &Window, cx: &App) -> AnyElement {
+    let layout = CardGrid::layout(width, window);
+    let tall = Card::tile_height(layout.card, window, cx);
     let inset = cx.theme().metrics.inset;
 
     div()
         .flex()
         .flex_col()
-        .mx(-inset)
         .gap_3()
         .child(
             div()
@@ -746,82 +613,73 @@ fn pending_rail(
                 .w_full()
                 .px(inset)
                 .h(tall)
-                .gap(RAIL_GAP)
+                .gap(row_gap(width, layout))
                 .overflow_hidden()
-                .children((0..=columns).map(|place| {
+                .children((0..=layout.columns).map(|place| {
                     Card::skeleton(("rail-pending", place))
-                        .tile(tile)
+                        .tile(layout.card)
                         .into_any_element()
                 })),
         )
         .into_any_element()
 }
 
-/// The paging arrows of a rail head, which is what tells a crowded rail from a short one. A
-/// press repaints `page`, the view holding the rail, so the arrows refresh themselves.
-fn arrows(
+/// The paging arrows of a rail head, which is what tells a crowded rail from a short one. They
+/// stand as tall as the title's line at the foot of the head with it, so they centre on the
+/// title. A press moves the rail one `row` and repaints `page`, the view holding the rail, so
+/// the arrows refresh themselves.
+struct Arrows {
     tag: &'static str,
     place: usize,
-    scroll: &ScrollHandle,
-    glide: &Glide,
+    row: Pixels,
+    scroll: ScrollHandle,
+    glide: Glide,
     page: EntityId,
-) -> AnyElement {
-    let at = glide.goal(scroll).x;
-    let reach = scroll.max_offset().x;
-
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap_1()
-        .child(
-            arrow(
-                SharedString::from(format!("{tag}-previous-{place}")),
-                false,
-                scroll,
-                glide,
-                page,
-            )
-            .disabled(at >= -STEADY),
-        )
-        .child(
-            arrow(
-                SharedString::from(format!("{tag}-next-{place}")),
-                true,
-                scroll,
-                glide,
-                page,
-            )
-            .disabled(reach > Pixels::ZERO && at <= STEADY - reach),
-        )
-        .into_any_element()
 }
 
-fn arrow(
-    id: SharedString,
-    forward: bool,
-    scroll: &ScrollHandle,
-    glide: &Glide,
-    page: EntityId,
-) -> Button {
-    let scroll = scroll.clone();
-    let glide = glide.clone();
+impl Arrows {
+    fn render(self, window: &Window, cx: &App) -> AnyElement {
+        let at = self.glide.goal(&self.scroll).x;
+        let reach = self.scroll.max_offset().x;
+        let (tag, place) = (self.tag, self.place);
 
-    Button::new(id)
-        .small()
-        .outline()
-        .icon(match forward {
-            true => "icons/chevron-right.svg",
-            false => "icons/chevron-left.svg",
-        })
-        .tooltip(match forward {
-            true => "common-next",
-            false => "common-previous",
-        })
-        .on_click(move |_, window, cx| {
-            slide(&scroll, &glide, forward, None, window);
-            cx.notify(page);
-        })
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_1()
+            .h(heading_line(window, cx))
+            .child(
+                self.arrow(SharedString::from(format!("{tag}-previous-{place}")), false)
+                    .disabled(at >= -STEADY),
+            )
+            .child(
+                self.arrow(SharedString::from(format!("{tag}-next-{place}")), true)
+                    .disabled(reach > Pixels::ZERO && at <= STEADY - reach),
+            )
+            .into_any_element()
+    }
+
+    fn arrow(&self, id: SharedString, forward: bool) -> Button {
+        let (scroll, glide, row, page) =
+            (self.scroll.clone(), self.glide.clone(), self.row, self.page);
+
+        Button::new(id)
+            .small()
+            .outline()
+            .icon(match forward {
+                true => "icons/chevron-right.svg",
+                false => "icons/chevron-left.svg",
+            })
+            .tooltip(match forward {
+                true => "common-next",
+                false => "common-previous",
+            })
+            .on_click(move |_, window, cx| {
+                slide(&scroll, &glide, forward, Some(row), window);
+                cx.notify(page);
+            })
+    }
 }
 
 fn slot(kind: &'static str, place: usize) -> ElementId {

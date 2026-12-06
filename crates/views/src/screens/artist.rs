@@ -946,48 +946,57 @@ impl ArtistView {
             .as_ref()
             .map(|id| SharedString::from(id.text()))
             .unwrap_or_default();
-        let grid = CardGrid::layout(self.width.get(), window);
-        let card = grid.card;
-        let columns = grid.columns.max(1);
+        let inset = cx.theme().metrics.inset;
+        let card = CardGrid::layout(self.width.get(), window).card;
         let detail = self.detail.read(cx);
         let filling = detail.is_filling();
         let appears = detail.appears_on().len();
 
         vec![match appears {
             0 if filling => Some(
-                CardRail::new("artist-appears", 0, t!("artist-appears-on"), card, columns)
-                    .into_any_element(),
+                CardRail::new(
+                    "artist-appears",
+                    0,
+                    t!("artist-appears-on"),
+                    self.width.get(),
+                )
+                .into_any_element(),
             ),
             0 => None,
             _ => {
                 let opened = self.me.clone();
                 Some(
-                    CardRail::new("artist-appears", 0, t!("artist-appears-on"), card, columns)
-                        .subject(subject)
-                        .cards(appears, move |index, _, cx| {
-                            let Some(view) = opened.upgrade() else {
-                                return div().into_any_element();
-                            };
-                            let held = view.read(cx);
-                            let detail = held.detail.read(cx);
-                            let Some(album) = detail.appears_on().get(index) else {
-                                return div().into_any_element();
-                            };
-                            let id = SharedString::from(format!("artist-appears-{}", album.id));
-                            cards::album_card(id, album, &held.playback, cx)
-                                .tile(card)
-                                .flat()
-                                .aria_position_in_set(index + 1)
-                                .aria_size_of_set(appears)
-                                .into_any_element()
-                        })
-                        .into_any_element(),
+                    CardRail::new(
+                        "artist-appears",
+                        0,
+                        t!("artist-appears-on"),
+                        self.width.get(),
+                    )
+                    .subject(subject)
+                    .cards(appears, move |index, _, cx| {
+                        let Some(view) = opened.upgrade() else {
+                            return div().into_any_element();
+                        };
+                        let held = view.read(cx);
+                        let detail = held.detail.read(cx);
+                        let Some(album) = detail.appears_on().get(index) else {
+                            return div().into_any_element();
+                        };
+                        let id = SharedString::from(format!("artist-appears-{}", album.id));
+                        cards::album_card(id, album, &held.playback, cx)
+                            .tile(card)
+                            .flat()
+                            .aria_position_in_set(index + 1)
+                            .aria_size_of_set(appears)
+                            .into_any_element()
+                    })
+                    .into_any_element(),
                 )
             }
         }]
         .into_iter()
         .flatten()
-        .map(|rail| div().pt_6().child(rail).into_any_element())
+        .map(|rail| div().pt_6().mx(-inset).child(rail).into_any_element())
         .collect()
     }
 

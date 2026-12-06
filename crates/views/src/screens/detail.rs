@@ -717,9 +717,8 @@ impl DetailView {
     /// then similar artists, each shown while its list holds something. While nothing of
     /// either is up yet, a pending releases rail stands in for both.
     fn recommended(&self, window: &Window, cx: &mut App) -> Vec<AnyElement> {
-        let grid = CardGrid::layout(self.width - cx.theme().metrics.inset * 2., window);
-        let card = grid.card;
-        let columns = grid.columns.max(1);
+        let width = self.width - cx.theme().metrics.inset * 2.;
+        let card = CardGrid::layout(width, window).card;
         let detail = self.detail.read(cx);
         let Some(album) = detail.album() else {
             return Vec::new();
@@ -733,9 +732,7 @@ impl DetailView {
         let artists = detail.similar().len();
         if albums == 0 && artists == 0 {
             return match filling {
-                true => vec![
-                    CardRail::new("detail-also-like", 0, title, card, columns).into_any_element(),
-                ],
+                true => vec![CardRail::new("detail-also-like", 0, title, width).into_any_element()],
                 false => Vec::new(),
             };
         }
@@ -745,7 +742,7 @@ impl DetailView {
         if albums > 0 {
             let opened = self.me.clone();
             rails.push(
-                CardRail::new("detail-also-like", 0, title, card, columns)
+                CardRail::new("detail-also-like", 0, title, width)
                     .subject(subject.clone())
                     .cards(albums, move |position, _, cx| {
                         let Some(view) = opened.upgrade() else {
@@ -769,31 +766,25 @@ impl DetailView {
         if artists > 0 {
             let opened = self.me.clone();
             rails.push(
-                CardRail::new(
-                    "detail-similar",
-                    1,
-                    t!("album-similar-artists"),
-                    card,
-                    columns,
-                )
-                .subject(subject)
-                .cards(artists, move |position, _, cx| {
-                    let Some(view) = opened.upgrade() else {
-                        return div().into_any_element();
-                    };
-                    let held = view.read(cx);
-                    let Some(artist) = held.detail.read(cx).similar().get(position) else {
-                        return div().into_any_element();
-                    };
-                    let id = SharedString::from(format!("detail-similar-{}", artist.id));
-                    cards::artist_card(id, artist, &held.playback, cx)
-                        .tile(card)
-                        .flat()
-                        .aria_position_in_set(position + 1)
-                        .aria_size_of_set(artists)
-                        .into_any_element()
-                })
-                .into_any_element(),
+                CardRail::new("detail-similar", 1, t!("album-similar-artists"), width)
+                    .subject(subject)
+                    .cards(artists, move |position, _, cx| {
+                        let Some(view) = opened.upgrade() else {
+                            return div().into_any_element();
+                        };
+                        let held = view.read(cx);
+                        let Some(artist) = held.detail.read(cx).similar().get(position) else {
+                            return div().into_any_element();
+                        };
+                        let id = SharedString::from(format!("detail-similar-{}", artist.id));
+                        cards::artist_card(id, artist, &held.playback, cx)
+                            .tile(card)
+                            .flat()
+                            .aria_position_in_set(position + 1)
+                            .aria_size_of_set(artists)
+                            .into_any_element()
+                    })
+                    .into_any_element(),
             );
         }
         rails
@@ -913,7 +904,7 @@ impl Render for DetailView {
                             .flex()
                             .flex_col()
                             .gap_10()
-                            .children(rails),
+                            .children(rails.into_iter().map(|rail| div().mx(-inset).child(rail))),
                     ),
             )
             .when_some(context_menu, |this, menu| this.child(menu))
