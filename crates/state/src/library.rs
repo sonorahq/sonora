@@ -40,6 +40,9 @@ const PIN_POLL: Duration = Duration::from_secs(60);
 const REORDER_PAUSE: Duration = Duration::from_millis(1200);
 /// How soon a new order waiting on another playlist change tries again.
 const REORDER_RETRY: Duration = Duration::from_millis(300);
+/// How long a pause in the favorite answers waits before the library announces it, so
+/// favoriting many items at once announces once instead of once per item.
+const SETTLE_PAUSE: Duration = Duration::from_millis(100);
 
 /// Lets a few playlists have their contents or mosaic covers read at a time. A library asks for
 /// all of its playlists at once. Each read holds every track of its playlist until it is cut down,
@@ -835,7 +838,7 @@ impl Library {
         // a second click while the toast holds the removal back takes it back
         let key: Subject = id.clone().into();
         if self.release(S::FAMILY, &key, false) {
-            self.withdraw(S::FAMILY, &key, cx);
+            self.withdraw(S::FAMILY, &HashSet::from([key]), cx);
             finish_save(completion, true);
             return;
         }
@@ -862,6 +865,28 @@ impl Library {
             wait
         });
 
+        self.send_saved(shown.clone(), previous, wait, completion, client, cx);
+        // held once the request is out, so the shelf keeps the change until it is answered
+        S::hold(self, shown, saved);
+        cx.notify();
+    }
+
+    /// Sends one favorite change to the provider and settles the shelf when it answers.
+    /// `item` joins the favorites when `previous` is `None` and leaves them otherwise.
+    fn send_saved<S: Savable>(
+        &mut self,
+        item: S,
+        previous: Option<S>,
+        wait: Option<oneshot::Receiver<bool>>,
+        completion: Option<oneshot::Sender<bool>>,
+        client: Arc<dyn MusicApi>,
+        cx: &mut Context<Self>,
+    ) {
+        let saved = previous.is_none();
+        let Some(id) = item.id().cloned() else {
+            finish_save(completion, false);
+            return;
+        };
         let asked = id.clone();
         let answered = id.clone();
         let target = S::target(&id);
@@ -909,14 +934,28 @@ impl Library {
                     }
                 }
                 finish_save(completion, succeeded);
-                cx.notify();
+                this.schedule_notify(cx);
             })
             .ok();
         });
         S::requests(self).insert(id, task);
-        // held once the request is out, so the shelf keeps the change until it is answered
-        S::hold(self, shown, saved);
-        cx.notify();
+    }
+
+    /// Says the library has changed once a pause in the favorite answers has passed. A burst of
+    /// answers announces together, so a bulk favorite does not re-sort the open table and wake
+    /// every observer once per item.
+    fn schedule_notify(&mut self, cx: &mut Context<Self>) {
+        if self.settling.is_some() {
+            return;
+        }
+        self.settling = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SETTLE_PAUSE).await;
+            this.update(cx, |this, cx| {
+                this.settling = None;
+                cx.notify();
+            })
+            .ok();
+        }));
     }
 
     /// Lets the favorite removal held back for `id` reach the provider, or with `go` false
@@ -927,15 +966,15 @@ impl Library {
             .is_some_and(|sender| sender.send(go).is_ok())
     }
 
-    /// Drops `id` from the toast its family shows, closing the toast once nothing is left.
-    fn withdraw(&mut self, family: Family, id: &Subject, cx: &mut Context<Self>) {
+    /// Drops `ids` from the toast its family shows, closing the toast once nothing is left.
+    fn withdraw(&mut self, family: Family, ids: &HashSet<Subject>, cx: &mut Context<Self>) {
         let Some(Raised { toast, mut gone }) = self.raised.remove(&family) else {
             return;
         };
         if !showing(toast, cx) {
             return;
         }
-        gone.retain(|removed| removed.gone.id().as_ref() != Some(id));
+        gone.retain(|removed| !removed.gone.id().is_some_and(|id| ids.contains(&id)));
         match gone.is_empty() {
             true => Toasts::close(toast, cx),
             false => {
@@ -1020,10 +1059,12 @@ impl Library {
             Some(raised) => (Some(raised.toast), raised.gone),
             None => (None, Vec::new()),
         };
-        for removed in gone {
-            all.retain(|known| known.gone.id() != removed.gone.id());
-            all.push(removed);
-        }
+        let replaced: HashSet<String> = gone
+            .iter()
+            .filter_map(|removed| removed.gone.id())
+            .collect();
+        all.retain(|known| !known.gone.id().is_some_and(|id| replaced.contains(&id)));
+        all.extend(gone);
 
         let library = cx.weak_entity();
         let back = all.clone();
@@ -1665,6 +1706,8 @@ pub struct Library {
     reorder_timer: Option<Task<()>>,
     /// The playlist whose new order is being written now.
     writing_order: Option<ItemId>,
+    /// Waits out a pause in the favorite answers before the library announces it.
+    settling: Option<Task<()>>,
 }
 
 impl Library {
@@ -1800,6 +1843,7 @@ impl Library {
             reorders: HashMap::new(),
             reorder_timer: None,
             writing_order: None,
+            settling: None,
         };
         library.held_mut(Shelf::Streaming).state = LibraryState::Loading;
         library.prime(Shelf::Streaming, cx);
@@ -2307,15 +2351,64 @@ impl Library {
     /// Favorites every track not yet a favorite, or takes every favorite out. Taking them out
     /// is reported in one toast with an Undo.
     pub fn save_tracks(&mut self, tracks: Vec<Track>, saved: bool, cx: &mut Context<Self>) {
-        for track in tracks {
-            let Some(id) = track.id.as_ref() else {
+        // read everything first, so the row index is built once
+        let mut seen: HashSet<TrackId> = HashSet::new();
+        let mut taken_back: HashSet<Subject> = HashSet::new();
+        let mut changes: [Vec<(Track, Option<Track>)>; 2] = [Vec::new(), Vec::new()];
+        for mut track in tracks {
+            let Some(id) = track.id.clone() else {
                 continue;
             };
-            if self.saved(id) == saved || self.pending(id) {
+            let key = Subject::Track(id.clone());
+            if self.release(Family::SavedTracks, &key, false) {
+                taken_back.insert(key);
                 continue;
             }
-            self.toggle_saved(track, !saved, None, cx);
+            if self.saved(&id) == saved || self.pending(&id) || !seen.insert(id.clone()) {
+                continue;
+            }
+            if saved {
+                track.stamp_added();
+            }
+            let previous = self
+                .track_favorites(&id)
+                .and_then(|held| held.tracks.find(&id).cloned());
+            changes[Shelf::of_track(&id).slot()].push((track, previous));
         }
+        if !taken_back.is_empty() {
+            self.withdraw(Family::SavedTracks, &taken_back, cx);
+        }
+
+        for shelf in [Shelf::Streaming, Shelf::Local] {
+            let changes = std::mem::take(&mut changes[shelf.slot()]);
+            if changes.is_empty() || self.refuse_guest(shelf, cx) {
+                continue;
+            }
+            let Some(client) = self.session.read(cx).client_of(shelf) else {
+                continue;
+            };
+            for (track, previous) in &changes {
+                let wait = previous.as_ref().and_then(|previous| {
+                    let (go, wait) = oneshot::channel();
+                    let id = track.id.clone()?;
+                    self.held_back
+                        .insert((Family::SavedTracks, Subject::Track(id)), go);
+                    let sweep = self.gather(Family::SavedTracks, cx);
+                    self.answer(sweep, Some(Gone::SavedTrack(previous.clone())), cx);
+                    Some(wait)
+                });
+                self.send_saved(
+                    track.clone(),
+                    previous.clone(),
+                    wait,
+                    None,
+                    client.clone(),
+                    cx,
+                );
+            }
+            self.set_saved_all(shelf, &changes);
+        }
+        cx.notify();
     }
 
     /// Whether the album `id` is in the shelf's own library, apart from its favorites. Only a
@@ -4183,6 +4276,39 @@ impl Library {
             true if !tracks.iter().any(same) => arrival.admit(tracks, track),
             false => tracks.retain(|held| !same(held)),
             _ => {}
+        }
+    }
+
+    /// Writes a batch of favorite changes onto one shelf in a single pass.
+    fn set_saved_all(&mut self, shelf: Shelf, changes: &[(Track, Option<Track>)]) {
+        let changed: HashSet<&TrackId> = changes
+            .iter()
+            .filter_map(|(track, _)| track.id.as_ref())
+            .collect();
+        let held = self.held_mut(shelf);
+        let arrival = held.arrival.unwrap_or(Arrival::OldestFirst);
+        held.edits.retain(|(edited, _)| !changed.contains(edited));
+        // every change is out with the provider, so a load landing before its answer keeps it
+        for (track, previous) in changes {
+            if let Some(id) = &track.id {
+                held.edits
+                    .push((id.clone(), previous.is_none().then(|| track.clone())));
+            }
+        }
+        let Some(favorites) = held.favorites_mut() else {
+            return;
+        };
+        let tracks = favorites.tracks;
+        tracks.retain(|track| !track.id.as_ref().is_some_and(|id| changed.contains(id)));
+        let adds = changes
+            .iter()
+            .filter(|(_, previous)| previous.is_none())
+            .map(|(track, _)| track);
+        match arrival {
+            Arrival::OldestFirst => tracks.extend(adds.cloned()),
+            Arrival::NewestFirst => {
+                tracks.splice(0..0, adds.cloned().rev());
+            }
         }
     }
 
