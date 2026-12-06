@@ -1027,8 +1027,11 @@ pub(crate) fn frame(slot: Slot, base: Stateful<Div>, window: &Window, cx: &App) 
                 .flex_col()
                 .w_full()
                 .min_h(snap(theme.metrics.control * shown)),
+            // A bar's slot is wider than one item when it holds few, so they sit in its middle
+            // rather than against one end.
             false => this
                 .items_center()
+                .justify_center()
                 .min_w(snap(theme.metrics.control * 2. * shown))
                 .min_h(snap(theme.metrics.control_small * shown)),
         })
