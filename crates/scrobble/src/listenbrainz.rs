@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, bail};
 use async_trait::async_trait;
@@ -13,6 +13,10 @@ const API: &str = "https://api.listenbrainz.org";
 const SETTINGS: &str = "https://listenbrainz.org/settings/";
 /// How many listens the endpoint takes in one call.
 const BATCH: usize = 50;
+/// How long one submission may spend asking MusicBrainz about its listens. MusicBrainz answers
+/// once a second, so a long backlog would otherwise wait minutes, and the listens past the budget
+/// go with only the answers already known.
+const LOOKUP_BUDGET: Duration = Duration::from_secs(10);
 const CLIENT: &str = "Sonora";
 /// The version both the player and the submitting client report, since Sonora is both.
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -90,10 +94,15 @@ impl Service for ListenBrainz {
     }
 
     async fn scrobble(&self, account: &Account, plays: &[Play]) -> Result<()> {
+        let deadline = Instant::now() + LOOKUP_BUDGET;
         for batch in plays.chunks(BATCH) {
             let mut identities = Vec::with_capacity(batch.len());
             for play in batch {
-                identities.push(musicbrainz::identify(play).await);
+                let identity = match Instant::now() < deadline {
+                    true => musicbrainz::identify(play).await,
+                    false => musicbrainz::known(play),
+                };
+                identities.push(identity);
             }
             let listens: Vec<Listen<'_>> = batch
                 .iter()
