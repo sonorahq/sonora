@@ -1645,8 +1645,9 @@ pub(crate) fn offered(item: Item, size: Size<Pixels>, base: Stateful<Div>) -> St
     )
 }
 
-/// How much of `item`'s tile shows while the item flies into its place, from nothing until it
-/// lands to all of it once the tile has taken over, or `None` while it is not flying.
+/// How much of `item`'s tile shows while the item flies into its place: nothing until it lands,
+/// and `None` once it has landed or while it is not flying. A tile shows whole as soon as the
+/// flight has come to rest, so nothing under the flight ever thins as the two cross over.
 pub(crate) fn landing(item: Item, cx: &App) -> Option<f32> {
     if item.repeats() {
         return None;
@@ -1654,7 +1655,7 @@ pub(crate) fn landing(item: Item, cx: &App) -> Option<f32> {
     let this = Arranging::read(cx)?;
     let landing = this.landing.borrow();
     let landing = landing.as_ref().filter(|landing| landing.item == item)?;
-    (!landing.landed).then(|| landing.handover.map_or(0., |handover| handover.position()))
+    (!landing.landed && landing.handover.is_none()).then_some(0.)
 }
 
 /// An empty element over the tile of `item`, drawn as `shape`, that tells the item flying there
@@ -1728,8 +1729,16 @@ pub(crate) fn flying(window: &Window, cx: &App) -> Option<AnyElement> {
         *slot = None;
         return None;
     }
-    let handover = match landed {
-        true => {
+    // A flight that shows as its tile's own button hands over in one frame, since the two draw
+    // alike. One that shows as its own figure fades out over its tile, now whole under it.
+    let face = landing.face;
+    let handover = match (landed, face) {
+        (true, Some(_)) => {
+            landing.landed = true;
+            window.request_animation_frame();
+            0.
+        }
+        (true, None) => {
             let handover = landing.handover.get_or_insert_with(|| Sprung::at(0.));
             let shown = handover.follow(1., CARD, MORPH_REST, window, cx);
             if handover.resting() {
@@ -1738,9 +1747,15 @@ pub(crate) fn flying(window: &Window, cx: &App) -> Option<AnyElement> {
             window.request_animation_frame();
             shown
         }
-        false => 0.,
+        (false, _) => 0.,
     };
-    let face = landing.face;
+    // A tile with nothing to show now rests faded in its slot, so the flight fades with it as
+    // it sheds its card.
+    let resting = !present(item, window, cx);
+    let dim = match resting {
+        true => 1. - (1. - RESTING) * (1. - pose.fill).clamp(0., 1.),
+        false => 1.,
+    };
     let (whole, part) = split(at, window);
     let pose = crisp(pose, window);
     // Off its card it is its tile's own button, so it lands exactly as its tile draws. A button
@@ -1778,7 +1793,7 @@ pub(crate) fn flying(window: &Window, cx: &App) -> Option<AnyElement> {
         .children(button)
         .layer_translate(part)
         .map(|this| {
-            let shown = fade.unwrap_or(1.) * (1. - handover);
+            let shown = fade.unwrap_or(1.) * (1. - handover) * dim;
             match shown < 1. {
                 true => this.opacity(shown),
                 false => this,
