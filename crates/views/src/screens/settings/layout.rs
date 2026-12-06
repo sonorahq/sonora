@@ -3,11 +3,10 @@
 //! under it. The header measures itself and every page starts below what it measured, so the
 //! header, the pages and the equalizer all work the places out here from the same numbers.
 
-use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, Entity, Global, Pixels, SharedString, Window, div, px};
 use router::{Destination, SettingsPage};
-use ui::{ActiveTheme as _, Button, Room, Scrollbar, Scroller, effects, heading};
+use ui::{ActiveTheme as _, Button, Label, Room, Scrollbar, Scroller, effects};
 
 use crate::chrome::Chrome;
 
@@ -161,11 +160,9 @@ fn headline(label: SharedString, trailing: Option<AnyElement>, cx: &App) -> Div 
         .gap_4()
         .h(cx.theme().metrics.field)
         .child(
-            heading(label.clone(), cx)
-                .id(SharedString::from(format!("settings-title-{label}")))
-                .role(Role::Heading)
-                .aria_level(1)
-                .aria_label(label),
+            Label::new(label.clone())
+                .title()
+                .heading(SharedString::from(format!("settings-title-{label}")), 1),
         )
         .children(trailing)
 }

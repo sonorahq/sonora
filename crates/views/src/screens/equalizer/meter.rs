@@ -3,7 +3,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, Context, Entity, FontWeight, Render, SharedString, Window, div, svg};
 use i18n::t;
 use state::{Change, Equalizer, FLOAT_BITS, OutputLevel, Signal};
-use ui::{ActiveTheme as _, Button, LevelMeter, Perch, Text, Tipped as _};
+use ui::{ActiveTheme as _, Button, Label, LevelMeter, Perch, Text, Tipped as _};
 
 use super::rows::figure;
 
@@ -206,13 +206,11 @@ impl Render for OutputMeter {
                         .text_color(theme.danger),
                 )
                 .child(
-                    ui::spoken(
-                        "equalizer-overload",
-                        match warning.db < SLIGHT_OVERLOAD {
-                            true => t!("equalizer-overload-slight"),
-                            false => t!("equalizer-overload", db = figure(warning.db, 1)),
-                        },
-                    )
+                    Label::new(match warning.db < SLIGHT_OVERLOAD {
+                        true => t!("equalizer-overload-slight"),
+                        false => t!("equalizer-overload", db = figure(warning.db, 1)),
+                    })
+                    .spoken("equalizer-overload")
                     .min_w_0()
                     .truncate()
                     .font_weight(FontWeight::MEDIUM)

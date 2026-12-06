@@ -8,8 +8,8 @@ use music::WritingSystem;
 use router::{Destination, SettingsPage, navigate};
 use state::{AppSettings, LYRICS_SOURCES};
 use ui::{
-    ActiveTheme as _, Button, Ghost, MAX_LYRICS_SCALE, MIN_LYRICS_SCALE, MenuItem, Picker, Switch,
-    drop_gap, drop_marker, grip, tabular,
+    ActiveTheme as _, Button, Ghost, Label, MAX_LYRICS_SCALE, MIN_LYRICS_SCALE, MenuItem, Picker,
+    Switch, drop_gap, drop_marker, grip, tabular,
 };
 
 use super::rows::drill;
@@ -138,11 +138,11 @@ impl SettingsView {
             .items_center()
             .gap_2()
             .child(step("smaller", "\u{2212}", "settings-font-smaller", -0.1))
-            .child(ui::spoken_steady(
-                SharedString::from(format!("{id}-value")),
-                percent(scale),
-                [percent(MIN_LYRICS_SCALE), percent(MAX_LYRICS_SCALE)],
-            ))
+            .child(
+                Label::new(percent(scale))
+                    .steady([percent(MIN_LYRICS_SCALE), percent(MAX_LYRICS_SCALE)])
+                    .spoken(SharedString::from(format!("{id}-value"))),
+            )
             .child(step("larger", "+", "settings-font-larger", 0.1));
 
         self.row(i18n::lookup(title, None), actions.into_any_element())

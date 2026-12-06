@@ -19,9 +19,9 @@ use state::{AppSettings, ArtistDetail, Origin, Playback, Shelf, Sonora};
 use ui::ActiveTheme as _;
 use ui::Listing as _;
 use ui::{
-    Artwork, Button, Card, Deck, MIN_CONTENT, Modal, Mode, Pending, Picker, Pin, PinKind, Popovers,
-    Popup, Scrollbar, Scroller, Steady, TabBar, TableDelegate, TableEvent, TableState, Text,
-    effects, scrolled, snapped, spoken, table,
+    Artwork, Button, Card, Deck, Label, MIN_CONTENT, Modal, Mode, Pending, Picker, Pin, PinKind,
+    Popovers, Popup, Scrollbar, Scroller, Steady, TabBar, TableDelegate, TableEvent, TableState,
+    Text, effects, scrolled, snapped, table,
 };
 
 use crate::chrome::tools;
@@ -766,13 +766,10 @@ impl ArtistView {
             div()
                 .pt_6()
                 .child(
-                    ui::spoken_heading(
-                        "artist-countdown-heading",
-                        t!("release-countdown-heading"),
-                        2,
-                        cx,
-                    )
-                    .pb_2(),
+                    Label::new(t!("release-countdown-heading"))
+                        .title()
+                        .heading("artist-countdown-heading", 2)
+                        .pb_2(),
                 )
                 .child(
                     Card::new(id, album.name.clone())
@@ -884,15 +881,10 @@ impl ArtistView {
                 .gap_3()
                 .pt_6()
                 .child({
-                    let label = t!("artist-releases");
-                    div()
-                        .id("artist-releases-heading")
-                        .role(Role::Heading)
-                        .aria_level(2)
-                        .aria_label(label.clone())
+                    Label::new(t!("artist-releases"))
+                        .heading("artist-releases-heading", 2)
                         .text_size(theme.text(Text::Title))
                         .font_weight(FontWeight::BOLD)
-                        .child(label)
                 })
                 .when(!filters.is_empty(), |this| {
                     let chosen = self.release_filter;
@@ -1206,7 +1198,7 @@ impl ArtistView {
                 .w(cx.theme().metrics.cover * FAVORITES_WIDTH)
                 .child(rows)
                 .when(count == 0, |modal| {
-                    modal.child(ui::vacant(t!("library-no-songs"), cx))
+                    modal.child(Label::new(t!("library-no-songs")).vacant())
                 })
                 .close_button()
                 .on_dismiss(cx.listener(|this, _, _, cx| {
@@ -1437,17 +1429,12 @@ impl Render for ArtistView {
                     .child(head)
                     .children(favorites)
                     .when(listed, |this| {
-                        let label = t!("artist-popular");
                         this.child(
-                            div()
-                                .id("artist-popular-heading")
-                                .role(Role::Heading)
-                                .aria_level(2)
-                                .aria_label(label.clone())
+                            Label::new(t!("artist-popular"))
+                                .heading("artist-popular-heading", 2)
                                 .pb_3()
                                 .text_size(theme.text(Text::Title))
-                                .font_weight(FontWeight::BOLD)
-                                .child(label),
+                                .font_weight(FontWeight::BOLD),
                         )
                     }),
             )
@@ -1485,7 +1472,7 @@ fn artist_meta(listeners: Option<SharedString>, followers: Option<SharedString>)
         None => strip,
     };
     match followers {
-        Some(followers) => strip.item(spoken("artist-followers", followers)),
+        Some(followers) => strip.item(Label::new(followers).spoken("artist-followers")),
         None => strip,
     }
 }

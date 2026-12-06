@@ -12,7 +12,7 @@ use music::{AccountChoices, ScanDepth, SignIn, SignInPrompt};
 use router::{Destination, SettingsPage, navigate};
 use state::{Failure, Outcome, Scan, SessionState, Sonora, Source, Toast, Toasts};
 use ui::{
-    ActiveTheme as _, Avatar, Button, Checkbox, ClippedText, HoverFade, Initials, LEADING,
+    ActiveTheme as _, Avatar, Button, Checkbox, ClippedText, HoverFade, Initials, LEADING, Label,
     MenuItem, Modal, Picker, Radio, Room, Skeleton, Text, Theme, mix,
 };
 
@@ -218,12 +218,11 @@ impl SettingsView {
                     .flex_col()
                     .gap_1()
                     .child(match self.session.read(cx).state() {
-                        SessionState::SignedIn(profile) => {
-                            ui::spoken("settings-profile-name", profile.display_name.clone())
-                                .text_size(theme.text(Text::Large))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .into_any_element()
-                        }
+                        SessionState::SignedIn(profile) => Label::new(profile.display_name.clone())
+                            .spoken("settings-profile-name")
+                            .text_size(theme.text(Text::Large))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .into_any_element(),
                         _ => Skeleton::new().w(px(140.)).h(px(14.)).into_any_element(),
                     })
                     .min_w_0()
@@ -548,7 +547,8 @@ impl SettingsView {
                 .w_full()
                 .min_h(theme.metrics.control * 2.)
                 .child(
-                    ui::spoken("library-error", reason)
+                    Label::new(reason)
+                        .spoken("library-error")
                         .w_full()
                         .text_color(theme.muted_foreground)
                         .text_size(theme.text(Text::Small)),
@@ -680,7 +680,8 @@ impl SettingsView {
                 .children(items)
         });
         let empty = list.is_none().then(|| {
-            ui::spoken("local-folders-empty", t!("settings-local-folder-none"))
+            Label::new(t!("settings-local-folder-none"))
+                .spoken("local-folders-empty")
                 .flex()
                 .items_center()
                 .h(theme.metrics.list_row)
@@ -703,7 +704,8 @@ impl SettingsView {
                     .children(rescan.into_iter().flatten())
                     .child(div().flex_1())
                     .children(note.map(|note| {
-                        ui::spoken("local-folders-scan", note)
+                        Label::new(note)
+                            .spoken("local-folders-scan")
                             .flex_none()
                             .text_color(theme.muted_foreground)
                             .text_size(theme.text(Text::Label))

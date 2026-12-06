@@ -13,7 +13,7 @@ use gpui::{
 use i18n::t;
 use music::{Encoding, Normalisation};
 use state::{Following, SignalPath};
-use ui::{ActiveTheme as _, Text, tabular};
+use ui::{ActiveTheme as _, Label, Text, tabular};
 
 use crate::screens::settings::SettingsView;
 use crate::shared::equalizer::sound_name;
@@ -227,10 +227,10 @@ pub(in crate::screens::settings) fn preview(
                                 .size(theme.text(Text::Tiny))
                                 .text_color(theme.primary),
                         )
-                        .child(ui::spoken(
-                            "signal-bit-perfect",
-                            t!("equalizer-status-bit-perfect"),
-                        )),
+                        .child(
+                            Label::new(t!("equalizer-status-bit-perfect"))
+                                .spoken("signal-bit-perfect"),
+                        ),
                 )
             })
             .into_any_element(),

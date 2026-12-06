@@ -3,7 +3,7 @@ use gpui::{AnyElement, App, Context, MouseButton, Pixels, SharedString, div, px,
 use i18n::t;
 use router::{Destination, navigate};
 use state::Outputs;
-use ui::{ActiveTheme as _, Button, Glowing as _, Picker, Switch, Text};
+use ui::{ActiveTheme as _, Button, Glowing as _, Label, Picker, Switch, Text};
 
 use super::{Group, Row, SettingsView, Slot};
 use crate::shared::equalizer::sound_picker;
@@ -111,7 +111,9 @@ impl SettingsView {
         let rate = current
             .map(khz)
             .unwrap_or_else(|| t!("settings-output-idle"));
-        let rate = ui::spoken_steady("sample-rate-value", rate, rates.iter().copied().map(khz));
+        let rate = Label::new(rate)
+            .steady(rates.iter().copied().map(khz))
+            .spoken("sample-rate-value");
         let stepper = current
             .filter(|_| rates.len() > 1 && !following)
             .map(|current| {
@@ -193,13 +195,13 @@ impl SettingsView {
         let buffer = current
             .map(|frames| SharedString::from(frames.to_string()))
             .unwrap_or_else(|| t!("settings-output-idle"));
-        let buffer = ui::spoken_steady(
-            "buffer-value",
-            buffer,
-            buffers
-                .iter()
-                .map(|frames| SharedString::from(frames.to_string())),
-        );
+        let buffer = Label::new(buffer)
+            .steady(
+                buffers
+                    .iter()
+                    .map(|frames| SharedString::from(frames.to_string())),
+            )
+            .spoken("buffer-value");
         let stepper = current.filter(|_| buffers.len() > 1).map(|current| {
             output_stepper(
                 "buffer",

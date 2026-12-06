@@ -3,7 +3,7 @@ use gpui::{AnyElement, Context, SharedString, div};
 use i18n::{Language, t};
 use router::Screen;
 use state::Source;
-use ui::{Button, MenuItem, Picker, Saver, Switch};
+use ui::{Button, Label, MenuItem, Picker, Saver, Switch};
 
 use super::{Group, LANGUAGES, SettingsView, Slot};
 use crate::shared::popups::matches_query;
@@ -238,11 +238,11 @@ impl SettingsView {
                 "settings-saver-lower",
                 lower,
             ))
-            .child(ui::spoken_steady(
-                "settings-saver-value",
-                current.label(),
-                Saver::ALL.map(Saver::label),
-            ))
+            .child(
+                Label::new(current.label())
+                    .steady(Saver::ALL.map(Saver::label))
+                    .spoken("settings-saver-value"),
+            )
             .child(step("saver-higher", "+", "settings-saver-higher", higher));
 
         super::Row::new(t!("settings-saver"), stepper.into_any_element())

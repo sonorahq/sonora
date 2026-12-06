@@ -9,9 +9,7 @@ use gpui::{
 };
 use i18n::t;
 use router::{Destination, navigate};
-use ui::{
-    ActiveTheme as _, Artwork, Button, Glowing as _, Modal, Scrollbar, Scroller, eyebrow, heading,
-};
+use ui::{ActiveTheme as _, Artwork, Button, Glowing as _, Label, Modal, Scrollbar, Scroller};
 
 use crate::shared::effects;
 
@@ -99,8 +97,8 @@ impl RenderOnce for AboutArtist {
                     .flex_1()
                     .min_w_0()
                     .gap_2()
-                    .child(eyebrow(t!("artist-about"), cx))
-                    .child(heading(self.name, cx).min_w_0().truncate())
+                    .child(Label::new(t!("artist-about")).eyebrow())
+                    .child(Label::new(self.name).title().min_w_0().truncate())
                     .child(
                         div()
                             .min_w_0()

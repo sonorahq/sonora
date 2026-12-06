@@ -6,8 +6,8 @@ use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, Focusable, MouseButton,
-    MouseDownEvent, Pixels, Render, ScrollHandle, SharedString, Stateful, Subscription, Task,
-    Window, canvas, div, point, px,
+    MouseDownEvent, Pixels, Render, ScrollHandle, SharedString, Subscription, Task, Window, canvas,
+    div, point, px,
 };
 use i18n::{Language, t};
 use input::{CHECKLIST_CONTEXT, SEARCH_CONTEXT};
@@ -18,9 +18,9 @@ use state::{
     SessionState, Sleep, Soloist, Sonora, Updates,
 };
 use ui::{
-    Activate, ActiveTheme as _, Card, Cascade, Deck, Dismiss, Dropdown, Input, Lazy, Popovers,
-    Room, Scrollbar, ScrubberState, SelectNext, SelectPrevious, Spin, Submit, Unfold, Vacancy,
-    ease_out_quad, paced, snapped,
+    Activate, ActiveTheme as _, Card, Cascade, Deck, Dismiss, Dropdown, Input, Label, Lazy,
+    Popovers, Room, Scrollbar, ScrubberState, SelectNext, SelectPrevious, Spin, SpokenLabel,
+    Submit, Unfold, Vacancy, ease_out_quad, paced, snapped,
 };
 
 use crate::chrome::{Chrome, OutputPicker};
@@ -1508,7 +1508,6 @@ impl SettingsView {
             group_label(
                 SharedString::from(format!("settings-group-{key}")),
                 i18n::lookup(key, None),
-                cx,
             )
             .into_any_element()
         });
@@ -2084,20 +2083,21 @@ fn result_key(page: SettingsPage, slot: Slot) -> String {
 }
 
 /// A group's heading: its icon, when it has one, before its name as an uppercase eyebrow.
-pub(super) fn group_heading(label: SharedString, icon: Option<&'static str>, cx: &App) -> Div {
-    ui::eyebrow_with(icon, label, cx).mb(cx.theme().metrics.pad)
+pub(super) fn group_heading(label: SharedString, icon: Option<&'static str>, cx: &App) -> Label {
+    Label::new(label)
+        .eyebrow()
+        .when_some(icon, |this, icon| this.icon(icon))
+        .mb(cx.theme().metrics.pad)
 }
 
 /// A group's name as it stands in the column beside the group, read as a level two heading. A
 /// name wider than the column wraps onto more lines, since translations often run longer.
-pub(super) fn group_label(id: SharedString, label: SharedString, cx: &App) -> Stateful<Div> {
-    ui::eyebrow(label.clone(), cx)
+pub(super) fn group_label(id: SharedString, label: SharedString) -> SpokenLabel {
+    Label::new(label)
+        .eyebrow()
         .flex_1()
         .min_w_0()
-        .id(id)
-        .role(Role::Heading)
-        .aria_level(2)
-        .aria_label(label)
+        .heading(id, 2)
 }
 
 /// Lays `body` out beside its `label` where the column has the room, and under it where it does

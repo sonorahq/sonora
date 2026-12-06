@@ -21,7 +21,7 @@ use i18n::t;
 use state::{DiscordBadge, DiscordName, Sonora};
 use ui::ActiveTheme as _;
 use ui::Glowing as _;
-use ui::{Artwork, HoverFade, Menu, MenuItem, Picker, Popover, Popovers, Text, tabular};
+use ui::{Artwork, HoverFade, Label, Menu, MenuItem, Picker, Popover, Popovers, Text, tabular};
 
 use super::Tick;
 use crate::screens::settings::SettingsView;
@@ -325,14 +325,12 @@ pub(in crate::screens::settings) fn preview(
 
     // the header names the status the way Discord does, cut short within the card, and opens
     // the menu of names while the card can be changed
-    let header = ui::spoken(
-        "discord-preview-header",
-        t!("settings-discord-preview-listening", name = &listening),
-    )
-    .min_w_0()
-    .text_size(HEADER_SIZE)
-    .text_color(rgb(HEADER))
-    .truncate();
+    let header = Label::new(t!("settings-discord-preview-listening", name = &listening))
+        .spoken("discord-preview-header")
+        .min_w_0()
+        .text_size(HEADER_SIZE)
+        .text_color(rgb(HEADER))
+        .truncate();
     let header = match on {
         true => Popover::new(NAME_MENU, view.popovers.clone())
             .name(t!("settings-discord-name"))
@@ -431,7 +429,8 @@ pub(in crate::screens::settings) fn preview(
             .child(card.when(!on, |card| card.opacity(super::DIMMED)))
             .when(on, |surface| {
                 surface.child(
-                    ui::spoken("discord-preview-hint", t!("settings-discord-preview-hint"))
+                    Label::new(t!("settings-discord-preview-hint"))
+                        .spoken("discord-preview-hint")
                         .text_size(theme.text(Text::Small))
                         .text_color(theme.muted_foreground),
                 )
@@ -697,7 +696,8 @@ fn details(
     timing: Timing,
 ) -> Div {
     let time = |id: &'static str, value: Duration| {
-        ui::spoken(id, elapsed_clock(value))
+        Label::new(elapsed_clock(value))
+            .spoken(id)
             .flex_none()
             .text_size(TIME_SIZE)
             .text_color(rgb(MUTED))
@@ -710,20 +710,23 @@ fn details(
         .flex()
         .flex_col()
         .child(
-            ui::spoken("discord-preview-title", title)
+            Label::new(title)
+                .spoken("discord-preview-title")
                 .text_size(TITLE_SIZE)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(rgb(TITLE))
                 .truncate(),
         )
         .children(artist.map(|artist| {
-            ui::spoken("discord-preview-artist", artist)
+            Label::new(artist)
+                .spoken("discord-preview-artist")
                 .text_size(TEXT_SIZE)
                 .text_color(rgb(TEXT))
                 .truncate()
         }))
         .children(album.map(|album| {
-            ui::spoken("discord-preview-album", album)
+            Label::new(album)
+                .spoken("discord-preview-album")
                 .text_size(TEXT_SIZE)
                 .text_color(rgb(TEXT))
                 .truncate()
@@ -753,13 +756,11 @@ fn details(
                     .child(time("discord-preview-total", total)),
             ),
             Timing::Elapsed(elapsed) => this.child(
-                ui::spoken(
-                    "discord-preview-elapsed",
-                    t!(
-                        "settings-discord-preview-elapsed",
-                        time = elapsed_clock(elapsed)
-                    ),
-                )
+                Label::new(t!(
+                    "settings-discord-preview-elapsed",
+                    time = elapsed_clock(elapsed)
+                ))
+                .spoken("discord-preview-elapsed")
                 .mt_1()
                 .text_size(TIME_SIZE)
                 .text_color(rgb(MUTED))

@@ -109,10 +109,7 @@ pub use input::{
     set_focus_fallback, single_line,
 };
 pub use kbd::Kbd;
-pub use label::{
-    Tails, eyebrow, eyebrow_with, faint, heading, spoken, spoken_eyebrow, spoken_heading,
-    spoken_steady, spoken_vacant, vacant,
-};
+pub use label::{Faint, Label, SpokenLabel, Tails};
 pub use lattice::Lattice;
 pub use layout::{ALWAYS, GRAND, MIN_CONTENT, ROOMY, Room, SNUG, Steady, VAST, WIDE};
 pub use lazy::Lazy;

@@ -11,9 +11,9 @@ use music::TrackId;
 use router::{Destination, navigate};
 use state::{Hit, Origin, Playback, Search};
 use ui::{
-    ActiveTheme as _, Button, Card, Cascade, Dismiss, Input, Kbd, Scrollbar, Scroller, SelectNext,
-    SelectPrevious, Spinner, Sprung, Submit, Text, Unfold, blurring, corners, effects, eyebrow,
-    popover_fill, snapped, spoken_vacant,
+    ActiveTheme as _, Button, Card, Cascade, Dismiss, Input, Kbd, Label, Scrollbar, Scroller,
+    SelectNext, SelectPrevious, Spinner, Sprung, Submit, Text, Unfold, blurring, corners, effects,
+    popover_fill, snapped,
 };
 
 use crate::screens::search::hit_card;
@@ -481,7 +481,12 @@ impl Powerbar {
                 .into_any_element(),
             );
         }
-        Some(spoken_vacant("powerbar-empty", t!("search-no-matches"), cx).into_any_element())
+        Some(
+            Label::new(t!("search-no-matches"))
+                .vacant()
+                .spoken("powerbar-empty")
+                .into_any_element(),
+        )
     }
 
     /// The row of key hints along the foot of the panel.
@@ -573,11 +578,9 @@ impl Render for Powerbar {
             .when(self.recalling(cx) && !self.hits.is_empty(), |this| {
                 let label = t!("search-recent");
                 this.child(
-                    eyebrow(label.clone(), cx)
-                        .id("powerbar-recent-heading")
-                        .role(Role::Heading)
-                        .aria_level(2)
-                        .aria_label(label)
+                    Label::new(label)
+                        .eyebrow()
+                        .heading("powerbar-recent-heading", 2)
                         .px(theme.metrics.pad * 2.)
                         .pt(theme.metrics.pad * 1.5),
                 )

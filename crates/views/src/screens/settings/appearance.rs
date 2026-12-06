@@ -7,8 +7,8 @@ use i18n::t;
 use router::{Destination, navigate};
 use state::SYSTEM_FONT;
 use ui::{
-    ActiveTheme as _, Button, Look, MAX_FONT, MAX_TRANSPARENCY, MIN_FONT, MenuItem, OptionCard,
-    Pace, Picker, Rounding, RowSize, Scrubber, Stillness, Switch, Theme, ThemeKind,
+    ActiveTheme as _, Button, Label, Look, MAX_FONT, MAX_TRANSPARENCY, MIN_FONT, MenuItem,
+    OptionCard, Pace, Picker, Rounding, RowSize, Scrubber, Stillness, Switch, Theme, ThemeKind,
 };
 
 use super::rows::{Announced as _, chip, chips, drill, grid, outward, segmented};
@@ -328,11 +328,11 @@ impl SettingsView {
             .items_center()
             .gap_2()
             .child(step("font-smaller", "−", "settings-font-smaller", -1.))
-            .child(ui::spoken_steady(
-                "settings-font-value",
-                font_px(look.font),
-                [font_px(MIN_FONT), font_px(MAX_FONT)],
-            ))
+            .child(
+                Label::new(font_px(look.font))
+                    .steady([font_px(MIN_FONT), font_px(MAX_FONT)])
+                    .spoken("settings-font-value"),
+            )
             .child(step("font-larger", "+", "settings-font-larger", 1.));
         let actions = div()
             .flex()
@@ -450,14 +450,12 @@ impl SettingsView {
                     ),
             )
             .child(
-                ui::spoken(
-                    "settings-opacity-value",
-                    t!("unit-percent", value = percent),
-                )
-                .flex_none()
-                .w(theme.metrics.control * 1.5)
-                .whitespace_nowrap()
-                .text_right(),
+                Label::new(t!("unit-percent", value = percent))
+                    .spoken("settings-opacity-value")
+                    .flex_none()
+                    .w(theme.metrics.control * 1.5)
+                    .whitespace_nowrap()
+                    .text_right(),
             );
 
         self.row(t!("settings-opacity"), control.into_any_element())

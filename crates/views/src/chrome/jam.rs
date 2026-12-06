@@ -15,8 +15,8 @@ use music::connect::{Jam, JamMember};
 use router::{Destination, Link as _};
 use state::{Devices, Outcome, Sonora, Toasts};
 use ui::{
-    ActiveTheme as _, Avatar, Button, Dismiss, FORM_CONTEXT, Field, Form, Input, Modal, Perch, Qr,
-    Submit, Text, Theme, Tipped as _, single_line, snapped,
+    ActiveTheme as _, Avatar, Button, Dismiss, FORM_CONTEXT, Field, Form, Input, Label, Modal,
+    Perch, Qr, Submit, Text, Theme, Tipped as _, single_line, snapped,
 };
 
 /// The side of the Jam's QR code. It does not scale with the theme, since a code has to stay a
@@ -590,7 +590,8 @@ pub(crate) fn badge(
     label: SharedString,
     theme: &Theme,
 ) -> impl IntoElement {
-    ui::spoken(id, label)
+    Label::new(label)
+        .spoken(id)
         .flex_none()
         .px_2()
         .py_0p5()

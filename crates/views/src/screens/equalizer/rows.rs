@@ -10,7 +10,7 @@ use music::equalizer::{
     PREAMP_RANGE, Preamp, Q_RANGE, Width, apo,
 };
 use state::{Outcome, Toast, Toasts};
-use ui::{ActiveTheme as _, Button, Glowing as _, Input, MenuItem, Picker, Switch, Text, vacant};
+use ui::{ActiveTheme as _, Button, Glowing as _, Input, Label, MenuItem, Picker, Switch, Text};
 
 use super::{EqualizerView, FILTERS_ICON, heading};
 
@@ -407,10 +407,9 @@ impl EqualizerView {
             .child(heading("equalizer-filters", FILTERS_ICON, Some(add), cx))
             .map(|group| match rows.is_empty() {
                 true => group.child(
-                    vacant(empty.clone(), cx)
-                        .id("equalizer-no-filters")
-                        .role(Role::Label)
-                        .aria_value(empty)
+                    Label::new(empty.clone())
+                        .vacant()
+                        .spoken("equalizer-no-filters")
                         .rounded(theme.radius)
                         .border_1()
                         .border_dashed()

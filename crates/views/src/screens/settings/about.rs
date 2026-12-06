@@ -6,7 +6,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, img, px};
 use i18n::t;
 use state::{Channel, Contributor, Contributors, UpdateState};
-use ui::{ActiveTheme as _, Avatar, Button, Glowing as _, Switch, Text};
+use ui::{ActiveTheme as _, Avatar, Button, Glowing as _, Label, Switch, Text};
 
 use super::rows::{Row, outward, segmented};
 use super::{Group, SettingsView, Slot, beside, group_label};
@@ -265,14 +265,10 @@ impl SettingsView {
             .gap_5()
             .child(img(APP_ICON).size(tile).flex_none())
             .child(
-                div()
-                    .id("settings-about-name")
-                    .role(gpui::accesskit::Role::Heading)
-                    .aria_level(2)
-                    .aria_label(t!("common-sonora"))
+                Label::new(t!("common-sonora"))
+                    .heading("settings-about-name", 2)
                     .text_size(theme.text(Text::Title))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(t!("common-sonora")),
+                    .font_weight(FontWeight::SEMIBOLD),
             )
     }
 
@@ -297,7 +293,7 @@ impl SettingsView {
             .update(cx, |contributors, cx| contributors.want(cx));
         let others = others(self.contributors.read(cx), cx);
         let theme = *cx.theme();
-        let heading = group_label("settings-team".into(), t!("settings-team"), cx);
+        let heading = group_label("settings-team".into(), t!("settings-team"));
 
         let members = div()
             .grid()

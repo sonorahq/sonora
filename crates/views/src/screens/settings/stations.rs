@@ -4,7 +4,7 @@ use gpui::{AnyElement, Context, SharedString, div};
 use i18n::t;
 use router::{Destination, SettingsPage, navigate};
 use state::{Listed, Sonora};
-use ui::{ActiveTheme as _, Artwork, Button, Text};
+use ui::{ActiveTheme as _, Artwork, Button, Label, Text};
 
 use super::rows::drill;
 use super::{Group, SettingsView, Slot};
@@ -62,7 +62,8 @@ impl SettingsView {
                 true => t!("stations-not-loaded"),
                 false => t!("settings-radio-stations-none"),
             };
-            ui::spoken("settings-stations-empty", note)
+            Label::new(note)
+                .spoken("settings-stations-empty")
                 .flex()
                 .items_center()
                 .h(theme.metrics.list_row)

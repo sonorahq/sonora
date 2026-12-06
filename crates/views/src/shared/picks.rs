@@ -1,11 +1,10 @@
 use std::rc::Rc;
 
-use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Entity, MouseDownEvent, Pixels, SharedString, Window, div};
 use music::{GenreItem, Track};
 use state::Playback;
-use ui::{ActiveTheme as _, Button, Card, heading, snapped, vacant};
+use ui::{ActiveTheme as _, Button, Card, Label, snapped};
 
 use crate::shared::cards;
 use crate::shared::shelves::heading_line;
@@ -207,11 +206,9 @@ impl RenderOnce for Picks {
                     .pb_3()
                     .child({
                         let title = i18n::lookup(self.title, None);
-                        heading(title.clone(), cx)
-                            .id(SharedString::from(format!("{id}-heading")))
-                            .role(Role::Heading)
-                            .aria_level(2)
-                            .aria_label(title)
+                        Label::new(title)
+                            .title()
+                            .heading(SharedString::from(format!("{id}-heading")), 2)
                     })
                     .child(
                         div()
@@ -252,10 +249,9 @@ impl RenderOnce for Picks {
             .when(barren, |this| {
                 let vacancy = i18n::lookup(self.vacancy, None);
                 this.child(
-                    vacant(vacancy.clone(), cx)
-                        .id(SharedString::from(format!("{id}-vacancy")))
-                        .role(Role::Label)
-                        .aria_value(vacancy),
+                    Label::new(vacancy)
+                        .vacant()
+                        .spoken(SharedString::from(format!("{id}-vacancy"))),
                 )
             })
             .when(!barren, |this| {
