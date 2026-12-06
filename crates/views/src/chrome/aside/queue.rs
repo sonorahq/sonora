@@ -1,34 +1,38 @@
 //! The queue tab of the panel: its rows, what dropping onto it does and the pin that keeps the
 //! playing song in view.
 
+use std::rc::Rc;
 use std::{ops::Range, path::PathBuf};
 
 use gpui::prelude::*;
 
-use gpui::accesskit::Role;
+use gpui::accesskit::{Role, Toggled};
 use gpui::{
-    App, Bounds, Context, Div, DragMoveEvent, ExternalPaths, FontWeight, MouseDownEvent, Pixels,
-    Point, SharedString, Window, div, px, uniform_list,
+    App, Bounds, Context, Div, DragMoveEvent, Entity, ExternalPaths, FontWeight, MouseDownEvent,
+    Pixels, Point, Render, SharedString, UniformListScrollHandle, Window, div, px, uniform_list,
 };
 use i18n::t;
+use music::features::Radio;
 use music::{Contributor, RadioSeed, Shape, Track};
 use router::{Destination, LibraryTab, Link as _};
 use state::{
-    ListenMode, QueuePosition, QueueSections as Sections, QueueSlot as Slot, QueueView, Shelf,
-    SideTab, Sonora, Whence,
+    ListenMode, Playback, Queue, QueuePosition, QueueSections as Sections, QueueSlot as Slot,
+    QueueView, Shelf, Sonora, Whence,
 };
 use ui::{
     ActiveTheme as _, Avatar, Button, Card, ClippedText, DraggedPin, Edge, Faint as _,
-    Glowing as _, Initials, Label, PREFETCH_REACH, Perch, Pin, Pinnable as _, Popup, Spot,
-    Tails as _, Text, drop_gap, drop_marker, prefetch, snapped,
+    Glowing as _, Initials, Label, PREFETCH_REACH, Perch, Pin, Pinnable as _, Popup, Scrollbar,
+    Scroller, Spot, Tails as _, Text, drop_gap, drop_marker, prefetch, snapped,
 };
 
-use crate::chrome::section_label;
+use crate::chrome::{Chrome, PlayerBar, section_label};
 use crate::shared::artist_links::ArtistLinks as _;
+use crate::shared::effects;
+use crate::shared::menus::ItemMenu;
 use crate::shared::pins::Pinned as _;
 
-use super::Aside;
-use super::sheet::RowLook;
+use super::sheet::{FADE, RowLook};
+use super::{PanelHeader, Remeasure, bottom, raise_perch};
 
 pub(super) const QUEUE: &str = "queue";
 /// How many text heights across the picture of whoever queued a song is.
@@ -62,7 +66,211 @@ pub(super) struct ContextMenuState {
     pub(super) position: Point<Pixels>,
 }
 
-impl Aside {
+/// The queue tab of the side panel: what plays before and after the song now playing, which a
+/// drop of songs or files adds to and a drag reorders.
+pub(crate) struct QueuePanel {
+    queue: Entity<Queue>,
+    playback: Entity<Playback>,
+    context_menu: Option<ContextMenuState>,
+    track_menu: ItemMenu,
+    drop_gap: Option<usize>,
+    /// The queue row being dragged, kept so a release outside the panel can remove it.
+    dragged_queue: Option<(Spot, DraggedPin)>,
+    scroll: UniformListScrollHandle,
+    scrollbar: Entity<Scrollbar>,
+    past_len: usize,
+    /// The id of the steered device's track the list was last pinned for, or `None` over this
+    /// app's own queue. A change pins the now-playing row again.
+    queue_track: Option<music::TrackId>,
+    anchor: bool,
+    /// The last pin while it has not landed yet, cleared once it does.
+    queue_pin: Option<Pinned>,
+    /// Whether the panel stands in the workspace with its title, rather than in the fullscreen
+    /// player.
+    titled: bool,
+    /// How far above the panel's bottom its scrollbar ends, clear of the fullscreen corner.
+    bar_clearance: Pixels,
+    /// Whether the queue is drawn anywhere. A hidden one leaves playback and the queue alone,
+    /// and draws once as it shows again to catch up with them.
+    visible: bool,
+    /// What the render could not measure, which the layout of its frame asks another frame for.
+    remeasure: Rc<Remeasure>,
+}
+
+impl QueuePanel {
+    pub(super) fn new(
+        queue: Entity<Queue>,
+        playback: Entity<Playback>,
+        visible: bool,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        cx.observe(&queue, |this, queue, cx| {
+            let revision = queue.read(cx).revision();
+            if this
+                .context_menu
+                .as_ref()
+                .is_some_and(|menu| menu.revision != revision)
+            {
+                this.track_menu.reset(cx);
+                this.context_menu = None;
+            }
+            this.redraw(cx);
+        })
+        .detach();
+        cx.observe(&playback, |this, _, cx| this.redraw(cx))
+            .detach();
+        let chrome = Chrome::entity(cx);
+        cx.observe(&chrome, |this, _, cx| this.redraw(cx)).detach();
+        let library = Sonora::global(cx).library.clone();
+        cx.observe(&library, |this, _, cx| {
+            if this.context_menu.is_some() {
+                this.redraw(cx);
+            }
+        })
+        .detach();
+
+        let me = cx.entity_id();
+        let scroll = UniformListScrollHandle::new();
+        let scrollbar =
+            cx.new(|_| Scrollbar::new(scroll.0.borrow().base_handle.clone()).watching(me));
+        let playlist_scrollbar = cx.new(|_| Scrollbar::inset().watching(me));
+
+        Self {
+            queue,
+            playback,
+            context_menu: None,
+            track_menu: ItemMenu::new(playlist_scrollbar, cx),
+            drop_gap: None,
+            dragged_queue: None,
+            scroll,
+            scrollbar,
+            past_len: 0,
+            queue_track: None,
+            anchor: true,
+            queue_pin: None,
+            titled: true,
+            bar_clearance: Pixels::ZERO,
+            visible,
+            remeasure: Rc::default(),
+        }
+    }
+
+    pub(super) fn strip(&mut self) {
+        self.titled = false;
+    }
+
+    /// Says whether the queue is drawn anywhere, drawing it as it shows again.
+    pub(super) fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        if self.visible == visible {
+            return;
+        }
+        self.visible = visible;
+        if visible {
+            self.remeasure.asked.set(0);
+            cx.notify();
+        }
+    }
+
+    /// Draws the queue again for something it shows, but only while it is drawn anywhere.
+    fn redraw(&mut self, cx: &mut Context<Self>) {
+        if self.visible {
+            cx.notify();
+        }
+    }
+
+    pub(super) fn set_bar_clearance(&mut self, clearance: Pixels, cx: &mut Context<Self>) {
+        if self.bar_clearance != clearance {
+            self.bar_clearance = clearance;
+            cx.notify();
+        }
+    }
+
+    /// Pins the now-playing row again on the next draw.
+    pub(super) fn anchor(&mut self, cx: &mut Context<Self>) {
+        self.anchor = true;
+        cx.notify();
+    }
+
+    pub(super) fn menu_open(&self) -> bool {
+        self.context_menu.is_some()
+    }
+
+    pub(super) fn scrollbar_active(&self, cx: &App) -> bool {
+        self.scrollbar.read(cx).hovered()
+    }
+
+    pub(super) fn dismiss(&mut self, cx: &mut Context<Self>) {
+        self.track_menu.reset(cx);
+        self.context_menu = None;
+        cx.notify();
+    }
+
+    /// The floating return button of a fullscreen queue, which leaves it out of its own render.
+    pub(super) fn perches(&self, window: &Window, cx: &mut Context<Self>) -> Vec<Div> {
+        let sections = self.playback.read(cx).shown_queue(cx).sections;
+        self.recall(&sections, window, cx).into_iter().collect()
+    }
+
+    /// The controls that change this app's own queue, at the end of the panel's title row.
+    fn controls(&self, sections: &Sections, cx: &mut Context<Self>) -> Div {
+        let theme = *cx.theme();
+
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            // Only where a station exists to keep the queue going, and never under an internet
+            // radio station, which has no end for it to follow.
+            .when(
+                Sonora::global(cx)
+                    .session
+                    .read(cx)
+                    .features_of(Shelf::Streaming)
+                    .has::<dyn Radio>()
+                    && !self.playback.read(cx).listen_mode().live(),
+                |this| {
+                    this.child(
+                        Button::new("toggle-radio")
+                            .ghost()
+                            .small()
+                            .icon("icons/radio.svg")
+                            .tooltip("queue-radio")
+                            .aria_toggled(Toggled::from(self.playback.read(cx).suggesting()))
+                            .tint(match self.playback.read(cx).radio() {
+                                true => theme.primary,
+                                false => theme.muted_foreground,
+                            })
+                            .disabled(!self.playback.read(cx).suggestions_allowed())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.playback
+                                    .update(cx, |playback, cx| playback.toggle_radio(cx));
+                            })),
+                    )
+                },
+            )
+            .child(
+                Button::new("reset-queue")
+                    .ghost()
+                    .small()
+                    .label(t!("queue-reset"))
+                    .tint(theme.muted_foreground)
+                    .disabled(!self.queue.read(cx).reordered())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.queue.update(cx, |queue, cx| queue.reset(cx));
+                    })),
+            )
+            .child(
+                Button::new("clear-queue")
+                    .ghost()
+                    .small()
+                    .label(t!("queue-clear"))
+                    .tint(theme.muted_foreground)
+                    .disabled(sections.upcoming == 0)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.queue.update(cx, |queue, cx| queue.clear_upcoming(cx));
+                    })),
+            )
+    }
     pub(super) fn set_gap(
         &mut self,
         bounds: Bounds<Pixels>,
@@ -343,29 +551,6 @@ impl Aside {
         )
     }
 
-    pub(super) fn follow(&self, cx: &mut Context<Self>) -> Option<Div> {
-        if self.tab != SideTab::Lyrics || self.pinned {
-            return None;
-        }
-
-        Some(
-            self.raised(
-                ui::perched(
-                    Button::new("resume-pin")
-                        .secondary()
-                        .icon("icons/undo-2.svg")
-                        .tooltip("lyrics-follow")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.anchor_verse();
-                            cx.notify();
-                        })),
-                    cx,
-                ),
-                cx,
-            ),
-        )
-    }
-
     /// The trip back to the now-playing row, or to the top while nothing is playing, once the
     /// queue has drifted far enough from it to want one.
     pub(super) fn recall(
@@ -374,9 +559,6 @@ impl Aside {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
-        if self.tab != SideTab::Queue {
-            return None;
-        }
         let goal = self.resting_offset(sections, window, cx)?;
         let tooltip = match sections.current {
             true => "queue-return-playing",
@@ -384,7 +566,7 @@ impl Aside {
         };
         let perch = ui::return_to("queue-return-top", &self.scrollbar, goal, tooltip, cx)?;
 
-        Some(self.raised(perch, cx))
+        Some(raise_perch(self.titled, perch, cx))
     }
 
     pub(super) fn pin(&mut self, sections: &Sections, window: &Window, cx: &Context<Self>) {
@@ -519,7 +701,7 @@ impl Aside {
         let audible = listing.playing;
         // A uniform list only draws rows inside its padding, so the space under a see-through
         // player bar is made of blank rows, which keeps the songs scrolling under it drawn.
-        let under = (self.bottom(cx) / cx.theme().metrics.list_row).ceil() as usize;
+        let under = (bottom(self.titled, cx) / cx.theme().metrics.list_row).ceil() as usize;
 
         uniform_list(
             "queue-rows",
@@ -596,6 +778,146 @@ impl Aside {
                 rows
             }),
         )
+    }
+}
+
+impl Render for QueuePanel {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.remeasure.wanted.set(false);
+        self.scrollbar.read(cx).sync();
+        let listing = self.playback.read(cx).shown_queue(cx);
+        let sections = listing.sections.clone();
+        let remote = !listing.editable();
+        let empty = sections.is_empty();
+        if !cx.has_active_drag() {
+            self.drop_gap = None;
+            self.dragged_queue = None;
+        }
+
+        if self.past_len != sections.past {
+            self.past_len = sections.past;
+            self.anchor = true;
+        }
+        let queue_track = listing
+            .track(QueuePosition::Current, cx)
+            .and_then(|track| track.id);
+        if self.queue_track != queue_track {
+            self.queue_track = queue_track;
+            self.anchor = true;
+        }
+        self.settle_pin(&sections, cx);
+        if self.anchor {
+            self.pin(&sections, window, cx);
+        }
+
+        let controls = (!remote).then(|| self.controls(&sections, cx));
+        let panel = div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .min_h_0()
+            .min_w_0()
+            .on_drag_move(
+                cx.listener(move |this, event: &DragMoveEvent<DraggedPin>, _, cx| {
+                    if this.drop_gap.take().is_some() {
+                        cx.notify();
+                    }
+                    let dragged = event.drag(cx);
+                    let spot = dragged
+                        .spot(QUEUE)
+                        .filter(|spot| !remote && this.queue.read(cx).revision() == spot.revision);
+                    this.dragged_queue = spot.map(|spot| (spot, dragged.clone()));
+                    dragged.mark_discard(
+                        spot.is_some() && !event.bounds.contains(&event.event.position),
+                    );
+                }),
+            )
+            .when(!remote, |this| {
+                this.on_mouse_up_out(
+                    gpui::MouseButton::Left,
+                    cx.listener(|this, _, _, cx| this.remove_dragged(cx)),
+                )
+            })
+            .on_drag_move(
+                cx.listener(|this, _: &DragMoveEvent<ExternalPaths>, _, cx| {
+                    if this.drop_gap.take().is_some() {
+                        cx.notify();
+                    }
+                }),
+            )
+            .child(
+                PanelHeader::new(t!("queue-title"), self.titled)
+                    .when_some(controls, PanelHeader::controls),
+            )
+            .child(
+                div()
+                    .id("queue-drop")
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .when(!remote, |this| {
+                        this.on_drop(cx.listener(|this, dragged: &DraggedPin, _, cx| {
+                            this.land(Dragged::Pin(dragged), cx)
+                        }))
+                        .on_drop(cx.listener(
+                            |this, dragged: &ExternalPaths, _, cx| {
+                                this.land(Dragged::Paths(dragged.paths()), cx)
+                            },
+                        ))
+                    })
+                    .when(empty, |this| {
+                        this.child(
+                            Label::new(t!("queue-empty"))
+                                .vacant()
+                                .spoken("queue-empty")
+                                .flex_1(),
+                        )
+                    })
+                    .when(!empty, |this| {
+                        this.child(
+                            div().flex_1().min_h_0().child(
+                                Scroller::listing("queue-rows", &self.scrollbar)
+                                    .bottom_inset(bottom(self.titled, cx))
+                                    .bar_bottom(self.bar_clearance)
+                                    .when(effects(), |this| {
+                                        let under = match self.titled {
+                                            true => Pixels::ZERO,
+                                            false => px(FADE * 0.5),
+                                        };
+                                        // Beside a floating island the rows fade out at the foot
+                                        // as the page does. The fullscreen queue keeps its own.
+                                        let island = self.titled && PlayerBar::floating(window, cx);
+                                        let under = match island {
+                                            true => under.max(cx.theme().metrics.inset),
+                                            false => under,
+                                        };
+                                        let scrolled =
+                                            -self.scroll.0.borrow().base_handle.offset().y
+                                                > px(0.5);
+                                        let over = match scrolled {
+                                            true => cx.theme().metrics.pad * 2.,
+                                            false => Pixels::ZERO,
+                                        };
+                                        this.fade_edges(over, under)
+                                    })
+                                    .child(
+                                        self.rows(listing, sections.clone(), cx)
+                                            .px_2()
+                                            .pt(cx.theme().metrics.pad)
+                                            .track_scroll(&self.scroll)
+                                            .size_full(),
+                                    ),
+                            ),
+                        )
+                    })
+                    .when(self.titled, |this| {
+                        this.children(self.recall(&sections, window, cx))
+                    }),
+            )
+            .children(self.menu(cx));
+        panel.child(self.remeasure.finish())
     }
 }
 

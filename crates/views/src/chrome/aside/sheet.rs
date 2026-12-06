@@ -1,23 +1,33 @@
 //! The lyrics tab of the panel: how the sheet follows the song, answers the pointer and glides
 //! between verses.
 
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
 use gpui::prelude::*;
 
 use gpui::accesskit::Role;
 use gpui::{
-    Animation, AnimationExt as _, App, Context, FontWeight, MouseUpEvent, Pixels, ScrollHandle,
-    SharedString, Size, Window, canvas, div, ease_in_out, px, size,
+    Animation, AnimationExt as _, App, Bounds, Context, Div, Entity, FontWeight, MouseUpEvent,
+    Pixels, Render, ScrollHandle, SharedString, Size, SpringState, Task, Window, canvas, div,
+    ease_in_out, px, size,
 };
 use i18n::t;
-use music::Voice;
-use state::{LyricsState, Network, PlaybackState, RomanizationScripts};
-use ui::{ActiveTheme as _, Edge, Label, Motion, Scroller, Text, ease_out_cubic, mix, snapped};
+use music::{TrackId, Voice};
+use state::{
+    AppSettings, Lyrics, LyricsState, Network, Playback, PlaybackState, RomanizationScripts, Sonora,
+};
+use ui::{
+    ActiveTheme as _, Button, Edge, Label, Motion, Scrollbar, Scroller, Springs, Text,
+    ease_out_cubic, mix, snapped,
+};
 
+use crate::chrome::{Chrome, PlayerBar};
 use crate::shared::{effects, quiet};
 
-use super::Aside;
 use super::verse::{
-    Drag, active_instrumental, active_lyrics_row, active_verse_size, adrift,
+    Drag, Wrapped, active_instrumental, active_lyrics_row, active_verse_size, adrift,
     anchored_lyrics_offset, background_line_singing, credit_lines, fixed_lyrics_lane, font_key,
     has_right_to_left, hugs_end, instrumental_gap_before, instrumental_row, karaoke_lane,
     karaoke_tint, lag_spring, lanes_room, letter_rise, line_has_passed, lyric_row_count,
@@ -26,6 +36,7 @@ use super::verse::{
     secondary_lane_started, secondary_lyrics_lane, selected_romanization, stepped, stepped_size,
     sung_line, verse_gap, verse_sizes, viewport_along, viewport_haze, viewport_place, wordless,
 };
+use super::{PanelHeader, Remeasure, bottom, raise_perch};
 
 pub(super) const FADE: f32 = 96.;
 pub(super) const REST: f32 = FADE * 0.75;
@@ -106,7 +117,6 @@ pub(super) const KARAOKE_FRAME: std::time::Duration =
 pub(super) const LANDING: f32 = 0.2;
 /// How many frames in a row the panel asks for to measure a list its last frame left without
 /// bounds, so one laid out with no room never draws every frame waiting for some.
-pub(super) const REMEASURE: u8 = 4;
 /// How far a sung letter of a karaoke verse stands above its line, relative to the verse size.
 pub(super) const LETTER_RISE: f32 = 0.07;
 /// The shortest time, in seconds, a word takes to rise. A word starts its rise the moment the
@@ -290,7 +300,255 @@ pub(super) struct SheetLayout {
     pub(super) font: u64,
 }
 
-impl Aside {
+/// The lyrics tab of the side panel: the sheet of the song playing, which follows the song, glides
+/// between verses and answers the pointer. The fullscreen player shows one of its own.
+pub(crate) struct LyricsSheet {
+    playback: Entity<Playback>,
+    lyrics: Entity<Lyrics>,
+    settings: Entity<AppSettings>,
+    verse_bar: Entity<Scrollbar>,
+    followed: Option<usize>,
+    nudges: u64,
+    pinned: bool,
+    nudged: Option<std::time::Instant>,
+    verse_of: Option<TrackId>,
+    verse_take: u64,
+    placing: bool,
+    /// The verse the sheet was last put on without a glide, and the offset it was put at. While
+    /// that verse is still the one followed, the sheet is put again whenever layout moves the
+    /// place it belongs, since the rows only reach their final sizes a few frames after the
+    /// sheet first shows.
+    put: Option<(usize, Pixels)>,
+    /// When the verses were last followed, which tells a sheet that was off screen for a while.
+    drawn: std::time::Instant,
+    /// How far the reader scrolled a plain sheet away from where the song puts it, which it
+    /// keeps while it goes on scrolling at the song's pace.
+    plain_shift: Pixels,
+    /// Where a plain sheet scrolling with the song stood last frame, so a move between frames
+    /// tells the reader's scroll apart from the sheet's own.
+    plain_at: Option<Pixels>,
+    /// Whether the sheet stands in the workspace with its title, rather than in the fullscreen
+    /// player.
+    titled: bool,
+    /// How far above the panel's bottom its scrollbar ends, clear of the fullscreen corner.
+    bar_clearance: Pixels,
+    aiming: bool,
+    rested: Option<Pixels>,
+    since: std::time::Instant,
+    over: Option<Warm>,
+    hovered: Option<Warm>,
+    fading: Option<Warm>,
+    linger: Option<Task<()>>,
+    previous_active_line: Option<usize>,
+    departing_line: Option<usize>,
+    departed: std::time::Instant,
+    arrived: std::time::Instant,
+    arrival: u64,
+    departure: u64,
+    lyrics_wrap_width: Option<Pixels>,
+    lyrics_wrap_size: Option<Pixels>,
+    lyrics_wraps: HashMap<usize, Wrapped>,
+    /// The fastest the karaoke fill may run through the shown lyrics, kept with the line count and
+    /// last line start of the sheet it was worked out for.
+    pace: Option<(usize, std::time::Duration, f32)>,
+    lane_rooms: HashMap<usize, Pixels>,
+    seen: Pixels,
+    /// Whether the rows took new heights last frame, when the hold moved the scroll to keep the
+    /// sheet in place. The rows do not lag behind that move, since the sheet did not slide.
+    reflowed: bool,
+    flying: bool,
+    flew: bool,
+    slid: std::time::Instant,
+    drifts: HashMap<usize, SpringState>,
+    pinning: Option<usize>,
+    held: Option<Warm>,
+    rising: Option<Warm>,
+    sank: std::time::Instant,
+    sinking: Option<Task<()>>,
+    swept_frame: std::time::Instant,
+    sweeping: Option<Task<()>>,
+    showed: bool,
+    resolving: bool,
+    credit: Option<Credit>,
+    /// Set once the sheet has been laid out, and taken by the next render, so rows are only stood
+    /// in for while the bounds the scroll handle holds are the last frame's.
+    laid: Rc<Cell<bool>>,
+    /// What the render could not measure, which the layout of its frame asks another frame for.
+    remeasure: Rc<Remeasure>,
+    /// Whether the sheet is drawn anywhere. A hidden one leaves the position, playback and the
+    /// lyrics alone, and draws once as it shows again to catch up with them.
+    visible: bool,
+    sheet_layout: Option<SheetLayout>,
+    /// Which rows this frame drew with nothing about them in motion, by row.
+    settled: Vec<bool>,
+    /// The same for the frame before, which the scroll handle's bounds describe.
+    was_settled: Vec<bool>,
+}
+
+impl LyricsSheet {
+    pub(super) fn new(playback: Entity<Playback>, visible: bool, cx: &mut Context<Self>) -> Self {
+        cx.observe(&playback, |this, _, cx| this.redraw(cx))
+            .detach();
+        // the sheet follows the position as it moves
+        let ticks = playback.read(cx).ticks().clone();
+        cx.observe(&ticks, |this, _, cx| this.redraw(cx)).detach();
+        let chrome = Chrome::entity(cx);
+        cx.observe(&chrome, |this, _, cx| this.redraw(cx)).detach();
+        let lyrics = Sonora::global(cx).lyrics.clone();
+        cx.observe(&lyrics, |this, _, cx| this.redraw(cx)).detach();
+        let settings = Sonora::global(cx).settings.clone();
+        cx.observe(&settings, |this, _, cx| this.redraw(cx))
+            .detach();
+        let me = cx.entity_id();
+        let verse_bar = cx.new(|_| {
+            Scrollbar::new(ScrollHandle::new())
+                .spring(Springs::LYRICS_SCROLL)
+                .watching(me)
+        });
+
+        Self {
+            playback,
+            lyrics,
+            settings,
+            verse_bar,
+            followed: None,
+            nudges: 0,
+            pinned: true,
+            nudged: None,
+            verse_of: None,
+            verse_take: 0,
+            placing: false,
+            put: None,
+            drawn: std::time::Instant::now(),
+            plain_shift: Pixels::ZERO,
+            plain_at: None,
+            titled: true,
+            bar_clearance: Pixels::ZERO,
+            aiming: false,
+            rested: None,
+            since: std::time::Instant::now(),
+            over: None,
+            hovered: None,
+            fading: None,
+            linger: None,
+            previous_active_line: None,
+            departing_line: None,
+            departed: std::time::Instant::now(),
+            arrived: std::time::Instant::now(),
+            arrival: 0,
+            departure: 0,
+            lyrics_wrap_width: None,
+            lyrics_wrap_size: None,
+            lyrics_wraps: HashMap::new(),
+            pace: None,
+            lane_rooms: HashMap::new(),
+            seen: px(0.),
+            reflowed: false,
+            flying: false,
+            flew: true,
+            slid: std::time::Instant::now(),
+            drifts: HashMap::new(),
+            pinning: None,
+            held: None,
+            rising: None,
+            sank: std::time::Instant::now(),
+            sinking: None,
+            swept_frame: std::time::Instant::now(),
+            sweeping: None,
+            showed: false,
+            resolving: false,
+            credit: None,
+            laid: Rc::new(Cell::new(false)),
+            remeasure: Rc::default(),
+            visible,
+            sheet_layout: None,
+            settled: Vec::new(),
+            was_settled: Vec::new(),
+        }
+    }
+
+    pub(super) fn strip(&mut self) {
+        self.titled = false;
+    }
+
+    /// Says whether the sheet is drawn anywhere, drawing it as it shows again.
+    pub(super) fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        if self.visible == visible {
+            return;
+        }
+        self.visible = visible;
+        if visible {
+            self.remeasure.asked.set(0);
+            cx.notify();
+        }
+    }
+
+    /// Draws the sheet again for something it shows, but only while it is drawn anywhere.
+    fn redraw(&mut self, cx: &mut Context<Self>) {
+        if self.visible {
+            cx.notify();
+        }
+    }
+
+    pub(super) fn set_bar_clearance(&mut self, clearance: Pixels, cx: &mut Context<Self>) {
+        if self.bar_clearance != clearance {
+            self.bar_clearance = clearance;
+            cx.notify();
+        }
+    }
+
+    /// Lets go of the verse the reader held and follows the song again, as a sheet that has just
+    /// come into view does.
+    pub(super) fn refollow(&mut self, cx: &mut Context<Self>) {
+        self.forget_verse();
+        self.anchor_verse();
+        cx.notify();
+    }
+
+    pub(super) fn scrollbar_active(&self, cx: &App) -> bool {
+        self.verse_bar.read(cx).hovered()
+    }
+
+    /// The floating follow button of a fullscreen sheet, which leaves it out of its own render.
+    pub(super) fn perches(&self, cx: &mut Context<Self>) -> Vec<Div> {
+        self.follow(cx).into_iter().collect()
+    }
+
+    /// The part of the sheet's `view` above the player bar, which is where the sung line is
+    /// pinned, so a translucent bar the sheet runs under does not lower the verses. It goes by
+    /// where the bar stands rather than by `Chrome::bottom`, since `view` is last frame's layout
+    /// and the two would disagree for a frame after the bar turns translucent.
+    fn shown(&self, mut view: Bounds<Pixels>, window: &Window, cx: &App) -> Bounds<Pixels> {
+        if !self.titled {
+            return view;
+        }
+        let foot = window.viewport_size().height - PlayerBar::height(window, cx);
+        view.size.height = (view.bottom().min(foot) - view.top()).max(Pixels::ZERO);
+        view
+    }
+
+    pub(super) fn follow(&self, cx: &mut Context<Self>) -> Option<Div> {
+        if self.pinned {
+            return None;
+        }
+
+        Some(raise_perch(
+            self.titled,
+            ui::perched(
+                Button::new("resume-pin")
+                    .secondary()
+                    .icon("icons/undo-2.svg")
+                    .tooltip("lyrics-follow")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.anchor_verse();
+                        cx.notify();
+                    })),
+                cx,
+            ),
+            cx,
+        ))
+    }
+
     /// How far a verse has sunk under the pointer, or risen back after being let
     /// go of.
     pub(super) fn sink_progress(&self, window: &mut Window) -> f32 {
@@ -1317,7 +1575,7 @@ impl Aside {
             .hold_while(!self.pinned || kept.is_some())
             .keep(kept)
             .reflowed(rewrapped)
-            .bottom_inset(self.bottom(cx))
+            .bottom_inset(bottom(self.titled, cx))
             .bar_bottom(self.bar_clearance)
             .when(lines.is_some(), Scroller::manual_presentation)
             .when(lines.is_some(), |this| {
@@ -1362,25 +1620,6 @@ impl Aside {
                 .into_any_element(),
             false => sheet.into_any_element(),
         }
-    }
-
-    /// An empty element over the whole panel that, once its frame is laid out with room for the
-    /// panel, asks for one more frame to measure what the render could not. It asks at most
-    /// `REMEASURE` frames in a row, and none for a panel laid out with no room at all.
-    pub(super) fn remeasurer(&self) -> impl IntoElement {
-        let remeasure = self.remeasure.clone();
-        canvas(
-            move |bounds, window, _| {
-                let asked = remeasure.asked.get();
-                if remeasure.wanted.take() && !bounds.is_empty() && asked < REMEASURE {
-                    remeasure.asked.set(asked + 1);
-                    window.request_animation_frame();
-                }
-            },
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .size_full()
     }
 
     /// An empty element that marks the sheet as laid out once the frame it renders in has been.
@@ -1596,5 +1835,32 @@ impl Aside {
                 self.verse_bar.update(cx, |bar, _| bar.aim(goal, window));
             }
         }
+    }
+}
+
+impl Render for LyricsSheet {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.remeasure.wanted.set(false);
+        let sheet = div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .min_h_0()
+            .min_w_0()
+            .when(self.titled, |this| {
+                this.child(PanelHeader::new(t!("lyrics-title"), true))
+            })
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .child(self.verses(window, cx))
+                    .child(self.witness())
+                    .when(self.titled, |this| this.children(self.follow(cx))),
+            );
+        sheet.child(self.remeasure.finish())
     }
 }

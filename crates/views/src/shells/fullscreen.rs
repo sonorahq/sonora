@@ -267,7 +267,7 @@ impl FullscreenView {
         let aside = cx.new(|cx| Aside::new(queue.clone(), playback.clone(), shown, cx));
         // The player opens hidden, and its panel with it.
         aside.update(cx, |aside, cx| {
-            aside.strip();
+            aside.strip(cx);
             aside.set_shown(false, cx);
         });
         let me = cx.entity_id();
@@ -495,7 +495,7 @@ impl FullscreenView {
             || cx.has_active_drag()
             || CardMenu::open(cx)
             || self.sessions.read(cx).open()
-            || (self.panel.is_some() && self.aside.read(cx).menu_open())
+            || (self.panel.is_some() && self.aside.read(cx).menu_open(cx))
             || Sonora::global(cx).devices.read(cx).invite().is_some()
     }
 
