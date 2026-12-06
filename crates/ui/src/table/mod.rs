@@ -252,6 +252,12 @@ pub trait TableSource: 'static {
         }
     }
 
+    /// Whether `row` shows at all, before any search or filter. A row that belongs elsewhere,
+    /// as a playlist listed inside its folder, answers `false`.
+    fn listed(&self, _row: usize, _cx: &App) -> bool {
+        true
+    }
+
     fn matches(&self, _row: usize, _query: &str, _cx: &App) -> bool {
         true
     }
@@ -823,7 +829,10 @@ impl<S: TableSource> TableDelegate<S> {
     fn reorder(&mut self, cx: &App) {
         let every = self.query.is_empty() && !self.source.filtered(cx);
         let mut order: Vec<usize> = (0..self.source.rows(cx))
-            .filter(|row| every || self.source.matches(*row, &self.query, cx))
+            .filter(|row| {
+                self.source.listed(*row, cx)
+                    && (every || self.source.matches(*row, &self.query, cx))
+            })
             .collect();
 
         if let Some((field, direction)) = self.sort {

@@ -39,6 +39,8 @@ pub(crate) enum Item {
     Playlist(Playlist),
     Artist(SavedArtist),
     Track(Track),
+    /// A folder of playlists, carried as its pin since it has no model of its own.
+    Folder(Pin),
 }
 
 impl Item {
@@ -67,6 +69,7 @@ impl Item {
             Self::Playlist(playlist) => playlist_menu(playlist.clone(), playback, cx),
             Self::Artist(artist) => artist_menu(artist.clone(), playback, opened_here, cx),
             Self::Track(track) => menus.for_track(track, cx),
+            Self::Folder(pin) => folder_menu(pin, cx),
         }
     }
 
@@ -77,6 +80,7 @@ impl Item {
             Self::Playlist(playlist) => playlist.pin(),
             Self::Artist(artist) => artist.pin(),
             Self::Track(track) => track.pin(),
+            Self::Folder(pin) => Some(pin.clone()),
         }
     }
 }
@@ -1376,9 +1380,23 @@ pub(crate) fn item_menu(
         }
         PinKind::Liked => Some(liked_menu(playback.clone(), cx)),
         PinKind::Station => Some(pinned_station_menu(pin, cx)),
+        PinKind::Folder => Some(folder_menu(pin, cx)),
     };
 
     built.unwrap_or_else(|| sparse_menu(pin, playback, cx))
+}
+
+/// The menu of a folder of playlists: its pin and the way to its page. Nothing plays or queues
+/// a folder, and it has no link of its own to copy.
+pub(crate) fn folder_menu(pin: &Pin, cx: &App) -> Menu {
+    sections(
+        pin_shell("folder-context-menu", Some(pin.clone()), cx),
+        vec![open_item(
+            Destination::from(pin),
+            open_key(PinKind::Folder),
+            cx,
+        )],
+    )
 }
 
 /// The menu of a pinned station: the station's own while the Radio page lists it, else only the
@@ -1438,6 +1456,7 @@ fn open_key(kind: PinKind) -> &'static str {
     match kind {
         PinKind::Album => "menu-go-to-album",
         PinKind::Playlist => "menu-go-to-playlist",
+        PinKind::Folder => "menu-go-to-folder",
         PinKind::Artist => "menu-go-to-artist",
         PinKind::Song => "menu-view-details",
         PinKind::Liked => "menu-go-to-playlist",
@@ -1489,12 +1508,14 @@ fn collection_queue_items(origin: Origin, playback: Entity<Playback>, cx: &App) 
 }
 
 fn transport_items(pin: &Pin, playback: Entity<Playback>, cx: &App) -> Vec<MenuItem> {
-    let played = Origin::from(pin);
+    let Some(played) = Origin::of_pin(pin) else {
+        return Vec::new();
+    };
     let seed = match pin.kind {
         PinKind::Album => Some(RadioSeed::Album),
         PinKind::Playlist => Some(RadioSeed::Playlist),
         PinKind::Artist => Some(RadioSeed::Artist),
-        PinKind::Song | PinKind::Liked | PinKind::Station => None,
+        PinKind::Song | PinKind::Liked | PinKind::Station | PinKind::Folder => None,
     };
     let mut items = match pin.kind {
         PinKind::Song | PinKind::Artist => {
@@ -1563,7 +1584,7 @@ fn media_kind(kind: PinKind) -> MediaKind {
         PinKind::Artist => MediaKind::Artist,
         PinKind::Playlist => MediaKind::Playlist,
         PinKind::Song | PinKind::Station => MediaKind::Track,
-        PinKind::Liked => MediaKind::Playlist,
+        PinKind::Liked | PinKind::Folder => MediaKind::Playlist,
     }
 }
 

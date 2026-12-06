@@ -192,6 +192,7 @@ kind-song = Song
 kind-artist = Artist
 kind-album = Album
 kind-playlist = Playlist
+kind-folder = Folder
 kind-station = Radio station
 
 # song languages
@@ -231,6 +232,16 @@ count-stations =
     { $count ->
         [one] { $count } station
        *[other] { $count } stations
+    }
+count-playlists =
+    { $count ->
+        [one] { $count } playlist
+       *[other] { $count } playlists
+    }
+count-folders =
+    { $count ->
+        [one] { $count } folder
+       *[other] { $count } folders
     }
 
 # dates

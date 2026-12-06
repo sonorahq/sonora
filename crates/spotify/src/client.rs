@@ -6,17 +6,19 @@ use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use music::connect::{Connect, Pairing};
 use music::features::{
-    CollectionRadio, NewReleases, Pins, PlaylistCovers, PlaylistOrder, PlaylistVisibility, Radio,
+    CollectionRadio, NewReleases, Pins, PlaylistCovers, PlaylistFolders, PlaylistOrder,
+    PlaylistVisibility, Radio,
 };
 use music::{MediaKind, MusicApi, Stream, escape};
 
 use crate::{
-    albums, artists, collection, connect::sequence, playlists, profiles, search, streams, wire,
+    albums, artists, collection, connect::sequence, folders, playlists, profiles, search, streams,
+    wire,
 };
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, CoverSize, Credit,
-    Genre, GenreDetail, HomeFeed, Playlist, PlaylistDetail, RadioSeed, SavedArtist, Track,
-    UserDetail, UserProfile,
+    Genre, GenreDetail, HomeFeed, OutlineEntry, Playlist, PlaylistDetail, RadioSeed, SavedArtist,
+    Track, UserDetail, UserProfile,
 };
 
 pub struct SpotifyClient {
@@ -390,6 +392,13 @@ impl CollectionRadio for SpotifyClient {
 impl PlaylistVisibility for SpotifyClient {
     async fn set_playlist_public(&self, playlist_id: &str, public: bool) -> Result<()> {
         playlists::set_public(&self.session, playlist_id, public).await
+    }
+}
+
+#[async_trait]
+impl PlaylistFolders for SpotifyClient {
+    async fn playlist_outline(&self) -> Result<Vec<OutlineEntry>> {
+        folders::outline(&self.session).await
     }
 }
 

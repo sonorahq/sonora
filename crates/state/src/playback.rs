@@ -556,9 +556,10 @@ impl Origin {
     }
 }
 
-/// The origin a pin plays as. The settings keep a pin's id as text, so this reads it back.
-impl From<&Pin> for Origin {
-    fn from(pin: &Pin) -> Self {
+impl Origin {
+    /// The origin a pin plays as, or `None` for a folder, which holds playlists rather than
+    /// tracks. The settings keep a pin's id as text, so this reads it back.
+    pub fn of_pin(pin: &Pin) -> Option<Self> {
         let stored = || crate::pinned_item(pin);
         let origin = match pin.kind {
             PinKind::Album => Origin::album(stored()),
@@ -569,8 +570,9 @@ impl From<&Pin> for Origin {
             // A station is tuned in rather than fetched, so its origin is one nothing loads, and
             // its address serves only to tell two stations apart
             PinKind::Station => Origin::of(Whence::Local, stored()),
+            PinKind::Folder => return None,
         };
-        origin.named(pin.title.clone())
+        Some(origin.named(pin.title.clone()))
     }
 }
 
@@ -1845,14 +1847,15 @@ impl Playback {
     }
 
     /// Fetches a pinned collection and inserts it `gap` tracks ahead, or at the end. A pinned
-    /// song goes in on its own, without an origin, and a station never joins songs at all.
+    /// song goes in on its own, without an origin, and a station or a folder never joins songs.
     pub fn enqueue_pin(&mut self, pin: &Pin, gap: Option<usize>, cx: &mut Context<Self>) {
-        if pin.kind == PinKind::Station {
-            return;
-        }
         let wanted = match pin.kind {
+            PinKind::Station => return,
             PinKind::Song => Wanted::Song(crate::pinned_track(pin)),
-            _ => Wanted::Collection(Origin::from(pin)),
+            _ => match Origin::of_pin(pin) {
+                Some(origin) => Wanted::Collection(origin),
+                None => return,
+            },
         };
         self.enqueue_from(wanted, QueuePlacement::Gap(gap.unwrap_or(usize::MAX)), cx);
     }

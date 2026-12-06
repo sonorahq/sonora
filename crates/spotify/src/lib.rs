@@ -7,6 +7,7 @@ mod collection;
 mod connect;
 mod credits;
 mod feeds;
+mod folders;
 mod links;
 mod lyrics;
 mod playback;
@@ -25,7 +26,7 @@ use async_trait::async_trait;
 use crate::playback::Factory;
 use music::features::{
     CollectionRadio, DownloadGap, Downloads, Keeps, NewReleases, Pins, Playcounts, PlaylistCovers,
-    PlaylistOrder, PlaylistVisibility, Qualities, Radio,
+    PlaylistFolders, PlaylistOrder, PlaylistVisibility, Qualities, Radio,
 };
 use music::{Features, MusicApi as _, MusicProvider, PlaybackFactory, ProviderSession, Shape};
 
@@ -80,6 +81,7 @@ impl SpotifyProvider {
             .with::<dyn PlaylistCovers>(client.clone())
             .with::<dyn PlaylistOrder>(client.clone())
             .with::<dyn PlaylistVisibility>(client.clone())
+            .with::<dyn PlaylistFolders>(client.clone())
             .fact(Playcounts)
             .fact(Keeps)
             .fact(Downloads)

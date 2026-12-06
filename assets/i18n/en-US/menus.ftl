@@ -22,6 +22,7 @@ menu-start-radio = Start radio
 menu-go-to-album = Go to album
 menu-go-to-artist = Go to artist
 menu-go-to-playlist = Go to playlist
+menu-go-to-folder = Go to folder
 menu-view-details = View details
 menu-copy-link = Copy link
 menu-select-all = Select all

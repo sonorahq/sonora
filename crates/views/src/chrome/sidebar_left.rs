@@ -671,11 +671,14 @@ impl SidebarLeft {
             _ => None,
         };
 
-        let origin = Origin::from(&pin);
-        let (tuned, playing) = match &station {
-            Some(track) => track_status(track, &self.playback, cx),
-            None => (false, self.playback.read(cx).engaged(&origin, cx)),
+        // a folder has no origin, so its row only opens
+        let origin = Origin::of_pin(&pin);
+        let (tuned, playing) = match (&station, &origin) {
+            (Some(track), _) => track_status(track, &self.playback, cx),
+            (None, Some(origin)) => (false, self.playback.read(cx).engaged(origin, cx)),
+            (None, None) => (false, false),
         };
+        let plays = station.is_some() || origin.is_some();
         let warmed = origin.clone();
         let live = station.is_some();
         let (started, pressed) = (station.clone(), station);
@@ -689,21 +692,29 @@ impl SidebarLeft {
             .when(pin.kind == PinKind::Liked, Card::accent)
             .when(live, Card::stops)
             .when(self.folded(), Card::glance)
-            .play(
-                playing,
-                cx.listener(move |this, _, _, cx| match &started {
-                    Some(track) if !tuned => tune_all(track, cx),
-                    Some(_) => this
-                        .playback
-                        .update(cx, |playback, cx| playback.toggle_play(cx)),
-                    None => this
-                        .playback
-                        .update(cx, |playback, cx| playback.toggle_origin(&origin, cx)),
-                }),
-            )
-            .warm({
+            .when(pin.kind == PinKind::Folder && pin.cover.is_some(), |card| {
+                card.glyph(pin.kind.icon())
+            })
+            .when(plays, |card| {
+                card.play(
+                    playing,
+                    cx.listener(move |this, _, _, cx| match (&started, &origin) {
+                        (Some(track), _) if !tuned => tune_all(track, cx),
+                        (Some(_), _) => this
+                            .playback
+                            .update(cx, |playback, cx| playback.toggle_play(cx)),
+                        (None, Some(origin)) => this
+                            .playback
+                            .update(cx, |playback, cx| playback.toggle_origin(origin, cx)),
+                        (None, None) => {}
+                    }),
+                )
+            })
+            .when_some(warmed, |card, warmed| {
                 let playback = self.playback.clone();
-                move |_, cx| playback.update(cx, |playback, cx| playback.warm_origin(&warmed, cx))
+                card.warm(move |_, cx| {
+                    playback.update(cx, |playback, cx| playback.warm_origin(&warmed, cx))
+                })
             })
             .tint(match active {
                 true => theme.foreground,

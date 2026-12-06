@@ -485,6 +485,23 @@ impl Playlist {
     }
 }
 
+/// One row of a library's playlist outline: a playlist by id, or a folder with the rows inside it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OutlineEntry {
+    Playlist(ItemId),
+    Folder(PlaylistFolder),
+}
+
+/// A folder the listener files playlists into. It has no page on the provider and nothing plays
+/// it on its own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlaylistFolder {
+    pub id: ItemId,
+    pub name: String,
+    /// What sits directly inside, in the provider's order.
+    pub entries: Vec<OutlineEntry>,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ReleaseType {
     #[default]
