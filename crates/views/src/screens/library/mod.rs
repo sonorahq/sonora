@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use crate::chrome::tools::{self, Sliders};
 use crate::chrome::{Chrome, Searchable, Tool, Toolbar, Tooled};
+use crate::shared::artist_links::ArtistLinks as _;
 use crate::shared::menus::{ItemMenu, liked_menu, new_playlist_menu};
 use crate::shared::playlist_editor::{Edit, PlaylistEditor};
 
@@ -40,7 +41,7 @@ use crate::shared::tracks::{
     PlaybackStatus, SONGS_COLUMNS, TrackField, TrackSource, TrackTable as _, Tracks,
     playback_status,
 };
-use crate::shared::{cards, cells, local, text, trouble};
+use crate::shared::{cards, local, text, trouble};
 use albums::{AlbumField, AlbumSource};
 use artists::{ArtistField, ArtistSource};
 use playlists::{PlaylistField, PlaylistSource};
@@ -1131,7 +1132,7 @@ impl LibraryView {
         let played = pressed.clone();
         let current = listing.read(cx).delegate().source().now_playing(row, cx);
         let playing = current == Some(true);
-        let artists = cells::artist_links(
+        let artists = ui::InlineLinks::artists(
             SharedString::from(format!("library-track-artist-{display}")),
             &track.artist_refs,
             track.artists.clone(),

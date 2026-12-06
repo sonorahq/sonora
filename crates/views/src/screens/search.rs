@@ -14,7 +14,9 @@ use router::{Destination, navigate};
 use ui::Input;
 
 use crate::chrome::{Chrome, Sides};
+use crate::shared::artist_links::ArtistLinks as _;
 use crate::shared::menus::{ItemMenu, album_menu, artist_menu, playlist_menu};
+use crate::shared::page::Page;
 use state::{
     AlbumHit, ArtistHit, Genres, Hit, Kind, Listed, Network, Playback, PlaylistHit, Search, Sonora,
 };
@@ -26,7 +28,6 @@ use ui::{
 };
 
 use crate::shared::cards;
-use crate::shared::cells;
 use crate::shared::pins::Pinned as _;
 use crate::shared::shelves;
 use crate::shared::station_menu::{station_menu, tune_all};
@@ -135,6 +136,25 @@ pub(crate) struct SearchView {
     cursor: Option<(usize, usize)>,
     rows: [usize; 3],
     lead: Rc<Cell<Pixels>>,
+}
+
+/// Where a result row stands in its list, which screen readers announce, and whether the
+/// keyboard cursor is on it.
+#[derive(Clone, Copy)]
+struct ListSeat {
+    index: usize,
+    total: usize,
+    chosen: bool,
+}
+
+impl ListSeat {
+    fn new(index: usize, total: usize, chosen: bool) -> Self {
+        Self {
+            index,
+            total,
+            chosen,
+        }
+    }
 }
 
 impl SearchView {
@@ -441,7 +461,7 @@ impl SearchView {
         let hit = match offer {
             Offer::Hit(hit) => {
                 return self
-                    .row(hit, at, at, total, true, chosen, me, cx)
+                    .row(hit, at, ListSeat::new(at, total, chosen), true, me, cx)
                     .into_any_element();
             }
             Offer::Link(_) => {
@@ -468,7 +488,7 @@ impl SearchView {
         let forgotten = (**hit).clone();
         let forget = me.clone();
 
-        self.row(hit, at, at, total, true, chosen, me, cx)
+        self.row(hit, at, ListSeat::new(at, total, chosen), true, me, cx)
             .collapsed_action(
                 Button::new(("search-forget", at))
                     .ghost()
@@ -592,7 +612,7 @@ impl SearchView {
                 .when(open, |this| this.child(self.panel_rows(window, cx)))
         };
 
-        let width = cells::content_width(window, cx.theme().metrics.inset * 2., cx);
+        let width = Page::content_width(window, cx.theme().metrics.inset * 2., cx);
         let field = match shelves::lanes(width) == 1 {
             true => row().child(dropdown(
                 row().child(input).child(button).into_any_element(),
@@ -869,21 +889,20 @@ impl SearchView {
         }
     }
 
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "the row reports its seat in the list, so position and total ride along"
-    )]
     fn row(
         &self,
         hit: &Hit,
         place: usize,
-        index: usize,
-        total: usize,
+        seat: ListSeat,
         compact: bool,
-        chosen: bool,
         me: &WeakEntity<Self>,
         cx: &App,
     ) -> Card {
+        let ListSeat {
+            index,
+            total,
+            chosen,
+        } = seat;
         let current = self.current(hit);
 
         hit_card(hit, place, compact, current, cx)
@@ -1000,7 +1019,7 @@ impl SearchView {
             .size(Text::Title)
             .weight(FontWeight::BOLD)
             .bare_meta(
-                cells::artist_links(
+                InlineLinks::artists(
                     "best-artist-link",
                     artists,
                     meta(hit, false),
@@ -1150,7 +1169,7 @@ impl SearchView {
         let found = self.genres.read(cx).genres();
         let theme = *cx.theme();
         let pad = theme.metrics.inset;
-        let width = cells::content_width(window, pad * 2., cx);
+        let width = Page::content_width(window, pad * 2., cx);
         let plates = shelves::grid("genre", found, width, window, cx);
 
         div()
@@ -1298,10 +1317,8 @@ impl SearchView {
                 this.row(
                     hit,
                     place,
-                    index,
-                    seats.len(),
+                    ListSeat::new(index, seats.len(), this.cursor == Some((column, index))),
                     compact,
-                    this.cursor == Some((column, index)),
                     &view.downgrade(),
                     cx,
                 )
@@ -1597,7 +1614,7 @@ fn subtitle(hit: &Hit, place: usize, compact: bool, theme: &Theme) -> AnyElement
         }
     };
 
-    let links = cells::artist_links(id, artists, fallback, muted).truncate();
+    let links = InlineLinks::artists(id, artists, fallback, muted).truncate();
     if !compact {
         return links.into_any_element();
     }
@@ -1663,7 +1680,7 @@ impl Render for SearchView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *cx.theme();
         let pad = theme.metrics.inset;
-        let width = cells::content_width(window, pad * 2., cx);
+        let width = Page::content_width(window, pad * 2., cx);
         let stacked = !Chrome::room(window, cx).fits(Room::Wide);
         let inset = match width > VAST {
             true => (width - VAST) / 2.,

@@ -8,7 +8,7 @@ use ui::{ActiveTheme as _, Card, Label, Scrollbar, Steady};
 use crate::chrome::Chrome;
 use crate::shared::album_grid::CardGrid;
 use crate::shared::cards;
-use crate::shared::cells;
+use crate::shared::format;
 use crate::shared::hero::{HeroMetaStrip, PageHero};
 use crate::shared::page::Page;
 use crate::shared::trouble;
@@ -62,11 +62,11 @@ impl UserView {
 
         let mut strip = HeroMetaStrip::new();
         if let Some(followers) = user.and_then(|user| user.followers) {
-            let value = cells::count(followers);
+            let value = format::count(followers);
             strip = strip.text(t!("user-followers", count = followers, value = &value));
         }
         if let Some(following) = user.and_then(|user| user.following) {
-            let value = cells::count(following);
+            let value = format::count(following);
             strip = strip.text(t!("user-following", count = following, value = &value));
         }
 
@@ -187,7 +187,7 @@ impl Render for UserView {
 
         let theme = *cx.theme();
         let pad = theme.metrics.inset;
-        let room = cells::content_width(window, pad * 2., cx);
+        let room = Page::content_width(window, pad * 2., cx);
         self.width.follow(room);
 
         div()

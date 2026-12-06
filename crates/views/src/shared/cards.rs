@@ -8,7 +8,7 @@ use router::{Destination, navigate};
 use state::{Folder, Origin, Playback, Sonora};
 use ui::{ActiveTheme as _, Card, InlineLinks, Pin, PinKind, Pinnable, Text, Theme};
 
-use crate::shared::cells;
+use crate::shared::artist_links::ArtistLinks as _;
 use crate::shared::menus::{CardMenu, Item};
 use crate::shared::pins::Pinned as _;
 
@@ -221,7 +221,7 @@ pub(crate) fn track_artists(
     track: &Track,
     theme: &Theme,
 ) -> InlineLinks {
-    cells::artist_links(
+    InlineLinks::artists(
         id,
         &track.artist_refs,
         track.artists.clone(),
@@ -461,7 +461,7 @@ pub(crate) fn released(
         .cloned()
         .collect();
     let named = !credited.is_empty() || !fallback.is_empty();
-    let artists = cells::artist_links(id, &credited, fallback, muted)
+    let artists = InlineLinks::artists(id, &credited, fallback, muted)
         .text_size(small)
         .truncate();
 

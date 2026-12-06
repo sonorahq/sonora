@@ -5,7 +5,6 @@ use ui::ActiveTheme as _;
 use ui::{Listing, Scrollbar, Scroller, Table, TableSource, TableState, Viewport, scrolled};
 
 use crate::chrome::Chrome;
-use crate::shared::cells;
 
 /// The width of the border around a framed table, which starts its rows this much lower than
 /// the box the page measures the scroll from.
@@ -110,15 +109,21 @@ impl Page {
     /// either side. Card grids that line up with a framed table take this width too.
     pub(crate) fn framed_width(window: &Window, cx: &App) -> Pixels {
         let inset = cx.theme().metrics.inset;
-        cells::content_width(window, inset * 2. + TABLE_BORDER * 2., cx)
+        Self::content_width(window, inset * 2. + TABLE_BORDER * 2., cx)
     }
 
     /// The width of a table that fills the page, framed or not.
     pub(crate) fn table_width(window: &Window, cx: &App) -> Pixels {
         match Self::framed(window, cx) {
             true => Self::framed_width(window, cx),
-            false => cells::content_width(window, Pixels::ZERO, cx),
+            false => Self::content_width(window, Pixels::ZERO, cx),
         }
+    }
+
+    /// The room a page leaves for its content once `inset` is taken off its width. On a wide
+    /// window this is measured against the centred page, not the whole content area.
+    pub(crate) fn content_width(window: &Window, inset: Pixels, cx: &App) -> Pixels {
+        (Chrome::page(window, cx) - inset).max(ui::MIN_CONTENT)
     }
 
     /// The padding the caller gave the top of the page, which is where the first child starts.

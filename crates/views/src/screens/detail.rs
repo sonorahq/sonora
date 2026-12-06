@@ -24,6 +24,7 @@ use ui::{
     TableDelegate, TableEvent, TableState, Text, runtime,
 };
 
+use crate::shared::artist_links::ArtistLinks as _;
 use crate::shared::menus::{album_menu, playlist_menu};
 use crate::shared::trouble;
 
@@ -32,6 +33,7 @@ use crate::chrome::{Chrome, Searchable, Tool, Toolbar, Tooled};
 use crate::shared::album_grid::CardGrid;
 use crate::shared::blend::Joined;
 use crate::shared::cards;
+use crate::shared::countdown;
 use crate::shared::cover_viewer::CoverViewer;
 use crate::shared::hero::{
     ACTION_GAP, HeroMetaStrip, HeroPlayButton, PageHero, copyright_notices, release_date_label,
@@ -44,7 +46,6 @@ use crate::shared::tracks::{
     PlaybackStatus, TrackField, TrackSource, TrackTable as _, Tracks, playback_status,
     playlist_columns,
 };
-use crate::shared::{cells, countdown};
 
 const PINNED: [&str; 3] = ["cover", "title", "name"];
 
@@ -456,7 +457,7 @@ impl DetailView {
 
         let mut strip = HeroMetaStrip::new();
         if let Some(artist) = artist {
-            strip = strip.item(cells::artist_links(
+            strip = strip.item(InlineLinks::artists(
                 "detail-artist",
                 &artist_refs,
                 artist,

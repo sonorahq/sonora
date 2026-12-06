@@ -8,7 +8,7 @@ use router::{Destination, Link};
 use state::{Playback, QueuePosition};
 use ui::{ActiveTheme as _, Badge, ClippedText, Perch, Pinnable, Sparkle, Tails as _};
 
-use crate::shared::cells;
+use crate::shared::artist_links::ArtistLinks as _;
 use crate::shared::pins::Pinned as _;
 use crate::shared::transport::like;
 
@@ -139,7 +139,7 @@ pub(crate) fn track_details<V: 'static>(
             track.filter(|track| !track.artists.is_empty()),
             |this, track| {
                 this.child(
-                    cells::artist_links(
+                    ui::InlineLinks::artists(
                         "now-playing-artist",
                         &track.artist_refs,
                         track.artists.clone(),

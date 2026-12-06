@@ -9,7 +9,6 @@ use state::{AppSettings, GenreDetails, Playback, Shelf, Sonora};
 use ui::{ActiveTheme as _, Label, Mode, Popovers, Scrollbar, Skeleton, Steady, Text};
 
 use crate::chrome::{Chrome, Tool, Toolbar, Tooled, tools};
-use crate::shared::cells;
 use crate::shared::page::Page;
 use crate::shared::shelves::{self, Shelves};
 use crate::shared::trouble;
@@ -137,7 +136,7 @@ impl Render for GenreView {
 
         let theme = *cx.theme();
         let pad = theme.metrics.inset;
-        let room = cells::content_width(window, pad * 2., cx);
+        let room = Page::content_width(window, pad * 2., cx);
         self.width.follow(room);
 
         let detail = self.detail.read(cx);

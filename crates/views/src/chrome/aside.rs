@@ -30,6 +30,7 @@ use ui::{
 use unicode_bidi::{BidiClass, Direction};
 
 use crate::chrome::{Chrome, PlayerBar, section_label};
+use crate::shared::artist_links::ArtistLinks as _;
 use crate::shared::menus::ItemMenu;
 use crate::shared::pins::Pinned as _;
 use crate::shared::{effects, quiet};
@@ -1045,7 +1046,7 @@ impl Aside {
                     .gap_1()
                     .min_w_0()
                     .child(
-                        crate::shared::cells::artist_links(
+                        ui::InlineLinks::artists(
                             SharedString::from(format!("queue-track-artist-{key}")),
                             &track.artist_refs,
                             track.artists.clone(),

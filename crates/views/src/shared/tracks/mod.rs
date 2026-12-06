@@ -9,6 +9,11 @@ use std::hash::{BuildHasher as _, DefaultHasher, Hash as _, Hasher as _, RandomS
 use std::rc::Rc;
 use ui::{ActiveTheme as _, Filter, FilterChange, FlagAxis, RangeAxis, Unit};
 
+use crate::shared::cells::{
+    AddedByCell, ArtistsCell, ArtistsUnder, ArtworkCell, IndexCell, LinkCell, LocalBadge, TextCell,
+    TitleCell,
+};
+use crate::shared::format;
 use crate::shared::menus::{Item, ItemMenu, TrackColumns};
 use gpui::accesskit::Role;
 use gpui::prelude::FluentBuilder as _;
@@ -29,7 +34,6 @@ use ui::{
 };
 
 use crate::shared::blend::{Joined, Reach};
-use crate::shared::cells;
 use crate::shared::pins::{Pinned as _, origin_tag};
 
 pub(crate) use columns::{
@@ -600,7 +604,7 @@ impl TrackSource {
     }
 
     fn artist_cell(&self, cell: &Cell<TrackField>, track: &Track, color: Hsla) -> AnyElement {
-        cells::artists(cell, &track.artist_refs, track.artists.clone(), color)
+        ArtistsCell::new(cell, &track.artist_refs, track.artists.clone(), color).into_any_element()
     }
 
     /// The album's name, which opens the album and, right-clicked, the album's own menu. In a row
@@ -632,7 +636,9 @@ impl TrackSource {
         cx: &App,
     ) -> AnyElement {
         let Some(id) = track.album_id.clone() else {
-            return cells::dim(cell, track.album.clone(), color);
+            return TextCell::new(cell, track.album.clone())
+                .color(color)
+                .into_any_element();
         };
         let album = Sonora::global(cx)
             .library
@@ -647,14 +653,15 @@ impl TrackSource {
                 ..Album::default()
             });
 
-        cells::link(
+        LinkCell::new(
             cell,
             "album",
             track.album.clone(),
-            color,
             Destination::Album(id.text().into()),
-            Some(Item::Album(album)),
         )
+        .color(color)
+        .menu(Item::Album(album))
+        .into_any_element()
     }
 
     /// Whether a row can start playback now, which a track that has to be streamed cannot while
@@ -675,37 +682,38 @@ impl TrackSource {
                 .playlist
                 .as_ref()
                 .is_some_and(|detail| detail.read(cx).previewing_playlist());
-        let (preload, press) = match playable {
-            false => (None, None),
-            true => {
-                let playback = self.playback.clone();
-                let source = self.provider.clone();
-                let at = cell.row;
-                let preload: Option<cells::Tap> = Some(Box::new(move |cx| {
-                    let Some(track) = source.tracks(cx).get(at).cloned() else {
-                        return;
-                    };
-                    playback.update(cx, |playback, _| playback.preload(&track));
-                }));
-                let provider = self.provider.clone();
-                let table = self.table.clone();
-                let whence = self.whence.clone();
-                let row = cell.row;
-                let display = cell.display;
-                let press = cells::toggle(&self.playback, playing, move |playback, cx| {
-                    let from = whence.as_ref().and_then(|whence| whence(cx));
-                    match table.as_ref().and_then(|table| table.upgrade()) {
-                        Some(table) => playback.start(table.ordered(cx), display, from, cx),
-                        None => playback.start(provider.tracks(cx).to_vec(), row, from, cx),
-                    }
-                });
-                (preload, press)
-            }
-        };
-
         let number = self.number(track, cell.sectioned, cx);
+        let index = IndexCell::new(cell)
+            .playing(playing)
+            .playable(playable)
+            .when_some(number, IndexCell::number);
+        if !playable {
+            return index.into_any_element();
+        }
 
-        cells::index(cell, playing, playable, number, preload, press, cx)
+        let playback = self.playback.clone();
+        let source = self.provider.clone();
+        let at = cell.row;
+        let provider = self.provider.clone();
+        let table = self.table.clone();
+        let whence = self.whence.clone();
+        let row = cell.row;
+        let display = cell.display;
+        index
+            .preload(Box::new(move |cx| {
+                let Some(track) = source.tracks(cx).get(at).cloned() else {
+                    return;
+                };
+                playback.update(cx, |playback, _| playback.preload(&track));
+            }))
+            .toggles(&self.playback, move |playback, cx| {
+                let from = whence.as_ref().and_then(|whence| whence(cx));
+                match table.as_ref().and_then(|table| table.upgrade()) {
+                    Some(table) => playback.start(table.ordered(cx), display, from, cx),
+                    None => playback.start(provider.tracks(cx).to_vec(), row, from, cx),
+                }
+            })
+            .into_any_element()
     }
 
     fn title_cell(
@@ -729,27 +737,28 @@ impl TrackSource {
                 ..HighlightStyle::default()
             },
         };
-        cells::title(
-            cell,
-            track.name.clone(),
-            (!subtitle.is_empty()).then_some((title.len(), faint)),
-            color,
-            track.explicit.then(|| t!("song-explicit")),
-            self.names_artists(cell, track, cx).then(|| {
-                cells::artists_under(
-                    cell.tipped,
+        let status = match self.marks_local(cx) && track.id.as_ref().is_some_and(TrackId::is_local)
+        {
+            true => Some(LocalBadge::new(cell.row).into_any_element()),
+            false => download_mark(cell, track, cx),
+        };
+        TitleCell::new(cell, track.name.clone())
+            .when(!subtitle.is_empty(), |this| {
+                this.subtitle(title.len(), faint)
+            })
+            .when_some(color, TitleCell::color)
+            .when(track.explicit, |this| this.explicit(t!("song-explicit")))
+            .when(self.names_artists(cell, track, cx), |this| {
+                this.under(ArtistsUnder::new(
                     &track.artist_refs,
                     track.artists.clone(),
                     detail,
-                    cx.theme(),
-                )
-            }),
-            match self.marks_local(cx) && track.id.as_ref().is_some_and(TrackId::is_local) {
-                true => Some(cells::local_badge(cell.row)),
-                false => download_mark(cell, track, cx),
-            },
-            self.liked_button(cell, track, cx),
-        )
+                    cell.tipped,
+                ))
+            })
+            .when_some(status, TitleCell::status)
+            .when_some(self.liked_button(cell, track, cx), TitleCell::liked)
+            .into_any_element()
     }
 
     /// Whether the title names the track's artists under it. An album page has no artist column
@@ -1109,7 +1118,7 @@ impl TableSource for TrackSource {
         let muted = cx.theme().muted_foreground;
 
         let Some(track) = self.provider.tracks(cx).get(cell.row) else {
-            return cells::blank(&cell);
+            return cell.frame().into_any_element();
         };
 
         if cell.field == TrackField::Index {
@@ -1122,34 +1131,42 @@ impl TableSource for TrackSource {
         };
 
         match cell.field {
-            TrackField::Cover => cells::artwork(&cell, track.cover.as_deref().map(str::to_owned)),
+            TrackField::Cover => ArtworkCell::new(&cell, track.cover.as_deref().map(str::to_owned))
+                .into_any_element(),
             TrackField::Title => self.title_cell(&cell, track, title, detail, cx),
             TrackField::Artists => self.artist_cell(&cell, track, detail),
             TrackField::Album => self.album_cell(&cell, track, detail, cx),
-            TrackField::Genre => cells::dim(&cell, track.genres.join(", "), detail),
-            TrackField::AddedAt => cells::credited(
-                &cell,
-                track.meta.added_by.as_deref(),
-                cells::stamp(self.provider.added_at(track, cx)),
-                detail,
-            ),
-            TrackField::LikedAt => {
-                cells::dim(&cell, cells::stamp(self.liked_at(track, cx)), detail)
+            TrackField::Genre => TextCell::new(&cell, track.genres.join(", "))
+                .color(detail)
+                .into_any_element(),
+            TrackField::AddedAt => {
+                TextCell::new(&cell, format::stamp(self.provider.added_at(track, cx)))
+                    .color(detail)
+                    .credit(track.meta.added_by.as_deref())
+                    .into_any_element()
             }
+            TrackField::LikedAt => TextCell::new(&cell, format::stamp(self.liked_at(track, cx)))
+                .color(detail)
+                .into_any_element(),
             TrackField::AddedBy => match track.meta.added_by.as_deref() {
-                Some(added) => cells::added_by(&cell, added, detail),
-                None => cells::blank(&cell),
+                Some(added) => AddedByCell::new(&cell, added)
+                    .color(detail)
+                    .into_any_element(),
+                None => cell.frame().into_any_element(),
             },
-            TrackField::PlayedAt => {
-                cells::dim(&cell, cells::relative_stamp(track.added_at), detail)
-            }
-            TrackField::Plays => cells::dim(
+            TrackField::PlayedAt => TextCell::new(&cell, format::relative_stamp(track.added_at))
+                .color(detail)
+                .into_any_element(),
+            TrackField::Plays => TextCell::new(
                 &cell,
-                track.meta.playcount.map(cells::count).unwrap_or_default(),
-                detail,
-            ),
-            TrackField::Duration => cells::length(&cell, track.duration, detail),
-            TrackField::Index | TrackField::Random => cells::blank(&cell),
+                track.meta.playcount.map(format::count).unwrap_or_default(),
+            )
+            .color(detail)
+            .into_any_element(),
+            TrackField::Duration => TextCell::length(&cell, track.duration)
+                .color(detail)
+                .into_any_element(),
+            TrackField::Index | TrackField::Random => cell.frame().into_any_element(),
         }
     }
 
