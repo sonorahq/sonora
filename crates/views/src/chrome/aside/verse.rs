@@ -1693,8 +1693,8 @@ pub(super) fn viewport_haze(
     margin: Pixels,
     drift: Pixels,
 ) -> f32 {
-    // A row not laid out yet, as every row is on the first frame of a new sheet, is hazed in
-    // full, so the sheet comes in hazed rather than sharp for a frame before its haze lands.
+    // A row not laid out yet is hazed in full, so it comes in hazed rather than sharp for a
+    // frame before its haze lands.
     let Some(place) = viewport_place(scroll, row, view, drift) else {
         return 1.;
     };
