@@ -73,7 +73,7 @@ const TILE_GROUP: &str = "panel-tile";
 /// The hover group of the badge, which brightens its cross.
 const BADGE_GROUP: &str = "panel-badge";
 /// How strong the outline of a slot that can take an item is.
-const OUTLINE: f32 = 0.45;
+const OUTLINE: f32 = 0.35;
 /// The card a held item shrinks into, as a share of a control's height.
 const CHIP: f32 = 1.5;
 /// Where the pointer holds that card, as shares of its width and height: just below its middle,
@@ -1010,30 +1010,30 @@ pub(crate) fn frame(slot: Slot, base: Stateful<Div>, window: &Window, cx: &App) 
     // Its corner follows the corners of the items inside it at the room it keeps around them.
     let radius = theme.radius + room;
     // The outline lies over the slot rather than around it, so it never moves what it frames.
+    // It is a solid line, since dashes laid out afresh as the slot grows shimmer along it.
     let outline = div()
         .absolute()
         .inset_0()
         .rounded(radius)
         .border_1()
-        .border_dashed()
         .border_color(theme.primary.opacity(OUTLINE * shown * outlined));
+    // An empty slot is already as large as one item, so the first one dropped in fills it
+    // without the slot growing.
+    let one = |side: Pixels| snap(side * shown) + room * 2.;
 
     base.role(Role::List)
         .aria_label(i18n::lookup(slot.key(), None))
         .relative()
         .flex()
         .map(|this| match slot.stacks() {
-            true => this
-                .flex_col()
-                .w_full()
-                .min_h(snap(theme.metrics.control * shown)),
-            // A bar's slot is wider than one item when it holds few, so they sit in its middle
+            true => this.flex_col().w_full().min_h(one(theme.metrics.control)),
+            // A bar's slot can be wider than what it holds, so its items sit in its middle
             // rather than against one end.
             false => this
                 .items_center()
                 .justify_center()
-                .min_w(snap(theme.metrics.control * 2. * shown))
-                .min_h(snap(theme.metrics.control_small * shown)),
+                .min_w(one(theme.metrics.control))
+                .min_h(one(theme.metrics.control_small)),
         })
         .gap(spacing(cx))
         .p(room)
