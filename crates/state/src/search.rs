@@ -909,7 +909,9 @@ fn rank_kept(
     all.extend(stations_of(stations, &query, &mut folded));
     order(&mut all);
 
-    all.into_iter().map(|scored| scored.hit).collect()
+    let mut hits: Vec<Hit> = all.into_iter().map(|scored| scored.hit).collect();
+    lead_with_page(&mut hits);
+    hits
 }
 
 /// The hits of a search the provider ranked across every kind at once: what the library and the
@@ -991,7 +993,17 @@ fn in_provider_order(
             .map(|(_, hit)| hit)
             .filter(|hit| listed.insert(hit.key())),
     );
+    lead_with_page(&mut hits);
     hits
+}
+
+/// Moves the first hit that opens to the front when the best scored one does not, so a name
+/// credited on songs with no account behind it never stands as the best match nobody can open.
+/// The rest keep their order.
+fn lead_with_page(hits: &mut [Hit]) {
+    if let Some(at) = hits.iter().position(Hit::opens) {
+        hits[..=at].rotate_right(1);
+    }
 }
 
 /// The hits of `kind` for `asked` in the local library alone, best first and at most `take` of
