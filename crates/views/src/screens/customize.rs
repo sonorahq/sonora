@@ -47,19 +47,21 @@ impl CustomizeView {
             .cursor_grab()
             .when(held, |this| this.invisible())
             .on_click(move |_, _, cx| panels::add(item, cx));
-        let flight = Flight::new(
+        let tile = offered(item, size, tile);
+        // A held tile leaves its flight behind, so it flies back from the pointer when the item
+        // is let go anywhere but a slot.
+        let Some(name) = sighting(item).filter(|_| !held) else {
+            return tile.into_any_element();
+        };
+        Flight::new(
             SharedString::from(format!("customize-flight-{}", item.id())),
-            offered(item, size, tile),
+            tile,
         )
-        .unscaled();
-        match sighting(item) {
-            Some(name) => flight
-                .seen_as(name.clone())
-                .lands_from(name)
-                .recent()
-                .into_any_element(),
-            None => flight.into_any_element(),
-        }
+        .unscaled()
+        .seen_as(name.clone())
+        .lands_from(name)
+        .recent()
+        .into_any_element()
     }
 }
 
