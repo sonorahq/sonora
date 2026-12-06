@@ -2957,23 +2957,28 @@ fn karaoke_lane(
     // the letters move by spoken unit, which splits a long syllable written without spaces
     let (units, moments) = spoken_units(plan, &windows);
     let unit_of = |fragment: usize| units.get(fragment).copied().unwrap_or(fragment);
-    let rise_of = |first: usize, last: usize| match (moments.get(first), moments.get(last)) {
-        (Some(&(start, _)), Some(&(_, end))) => rising(start, end, position),
+    // a word on screen is sung from the start of its first unit to the end of its last
+    let span_of = |first: usize, last: usize| match (moments.get(first), moments.get(last)) {
+        (Some(&(start, _)), Some(&(_, end))) => Some((start, end)),
+        _ => None,
+    };
+    let rise_of = |first: usize, last: usize| match span_of(first, last) {
+        Some((start, end)) => rising(start, end, position),
+        None => 0.,
+    };
+    let glow_of = |first: usize, last: usize| match span_of(first, last) {
+        Some((start, end)) if sung.glow => glowing(start, end, position),
         _ => 0.,
     };
-    let glow_of = |unit: usize| match moments.get(unit) {
-        Some(&(start, end)) if sung.glow => glowing(start, end, position),
-        _ => 0.,
+    let swells_of = |first: usize, last: usize| {
+        span_of(first, last)
+            .is_some_and(|(start, end)| end.saturating_sub(start).as_secs_f32() > SWELL_SHORT)
     };
-    let swells_of = |unit: usize| {
-        moments
-            .get(unit)
-            .is_some_and(|&(start, end)| end.saturating_sub(start).as_secs_f32() > SWELL_SHORT)
-    };
-    let swell_of = |unit: usize, letter: usize, letters: usize| match moments.get(unit) {
-        Some(&(start, end)) if sung.swell => swelling(start, end, position, letter, letters),
-        _ => 0.,
-    };
+    let swell_of =
+        |first: usize, last: usize, letter: usize, letters: usize| match span_of(first, last) {
+            Some((start, end)) if sung.swell => swelling(start, end, position, letter, letters),
+            _ => 0.,
+        };
     // a right-to-left line is read from its right edge, so its fill grows from there, and the
     // text inside it hangs from that edge to line up with the text beneath
     let rtl = plan.rtl;
@@ -3073,18 +3078,19 @@ fn karaoke_lane(
     }
 }
 
-/// How the letters of a karaoke row move at the current position, asked per word.
+/// How the letters of a karaoke row move at the current position, asked per word on screen by
+/// its first and last spoken syllable, so a word made of several syllables rises, glows and
+/// swells once over the whole time it is sung.
 struct Letters<'a> {
-    /// How far a word on screen has risen, from 0 on the line to 1, given its first and last
-    /// spoken syllable.
+    /// How far a word has risen, from 0 on the line to 1.
     rise: &'a dyn Fn(usize, usize) -> f32,
     /// The opacity of a word's glow, 0 where it does not glow.
-    glow: &'a dyn Fn(usize) -> f32,
+    glow: &'a dyn Fn(usize, usize) -> f32,
     /// How much larger the `letter`th of a word's `letters` is drawn than its own size, 0 where
     /// it is not swollen.
-    swell: &'a dyn Fn(usize, usize, usize) -> f32,
+    swell: &'a dyn Fn(usize, usize, usize, usize) -> f32,
     /// Whether a word is held long enough to swell at all.
-    swells: &'a dyn Fn(usize) -> bool,
+    swells: &'a dyn Fn(usize, usize) -> bool,
     /// The spoken unit a fragment of the row belongs to, which every other question is asked by.
     unit: &'a dyn Fn(usize) -> usize,
 }
@@ -3188,7 +3194,8 @@ fn risen_row(
             }
             false => 0.,
         };
-        let big = sung.swell && group.iter().any(|&(word, _, _)| (letters.swells)(word));
+        let big = sung.swell && (letters.swells)(first_word, last_word);
+        let glow = (letters.glow)(first_word, last_word);
         // a word that ends its row grows into the free room after it, and any other one only as
         // far as leaves the spaces around it open
         let room = match cells_end >= cells.len() {
@@ -3196,31 +3203,23 @@ fn risen_row(
             false => (SWELL_ROOM * 2. * sung.size.as_f32() / (end - from).as_f32().max(1.) / SWELL)
                 .min(1.),
         };
-        for &(word, syllable_cell, syllable_count) in group {
-            let glow = (letters.glow)(word);
-            for cell in syllable_cell..syllable_cell + syllable_count {
-                let letter = cell - first_cell;
-                marks.push(Mark {
-                    word: at,
-                    start: cells[cell].0 * sung.fit,
-                    end: cells
-                        .get(cell + 1)
-                        .map_or(row_width, |next| next.0 * sung.fit),
-                    anchor,
-                    share,
-                    glow,
-                    grown: match big {
-                        true => {
-                            room * group
-                                .iter()
-                                .map(|&(word, _, _)| (letters.swell)(word, letter, count))
-                                .fold(0., f32::max)
-                        }
-                        false => 0.,
-                    },
-                    big,
-                });
-            }
+        for cell in first_cell..cells_end {
+            let letter = cell - first_cell;
+            marks.push(Mark {
+                word: at,
+                start: cells[cell].0 * sung.fit,
+                end: cells
+                    .get(cell + 1)
+                    .map_or(row_width, |next| next.0 * sung.fit),
+                anchor,
+                share,
+                glow,
+                grown: match big {
+                    true => room * (letters.swell)(first_word, last_word, letter, count),
+                    false => 0.,
+                },
+                big,
+            });
         }
         at += group.len();
     }
@@ -3256,9 +3255,7 @@ fn risen_row(
         match pieces.last_mut() {
             Some((last, joined)) if rtl && last.word == mark.word => {
                 last.end = mark.end;
-                // a joined word glows and swells only as far as all of it does, so a syllable
-                // not yet sung never lights up early
-                last.glow = last.glow.min(mark.glow);
+                // a joined word swells only as far as all of its letters do
                 last.grown = last.grown.min(mark.grown);
                 *joined = SharedString::from(format!("{joined}{text}"));
             }
