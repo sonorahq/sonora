@@ -13,9 +13,9 @@ use std::rc::Rc;
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, Div, DragMoveEvent, ElementId, Entity, Global, MouseButton, Pixels,
-    Point, Render, SharedString, Size, SpringConfig, Stateful, Window, canvas, div, point, px,
-    size, svg,
+    AnyElement, App, Bounds, Context, Div, DragMoveEvent, ElementId, Entity, Global, MouseButton,
+    Pixels, Point, Render, SharedString, Size, SpringConfig, Stateful, Window, canvas, div, point,
+    px, size, svg,
 };
 use i18n::t;
 use input::{
@@ -29,7 +29,7 @@ use crate::chrome::SidebarRight;
 use crate::shared::nav::{any_stations, entry_offered, nav_icon, nav_row};
 
 /// How quickly a grabbed item shrinks into the card it is held as.
-const SHRINK: SpringConfig = ui::spring(0.3, 0.);
+const SHRINK: SpringConfig = ui::spring(0.45, 0.);
 /// How close a held item's shape and size come to where they are heading before they count as
 /// there.
 const MORPH_REST: f32 = 0.01;
@@ -66,8 +66,13 @@ const CHIP: f32 = 1.5;
 /// Where the pointer holds that card, as shares of its width and height: just below its middle,
 /// so the icon stays above the pointer rather than under it.
 const CHIP_HOLD: (f32, f32) = (0.5, 1.1);
+/// How far past its edge a slot keeps the held item, as a share of the pad metric.
+const SAFE: f32 = 2.;
 /// How close to closed a gap comes before it is gone.
 const GAP_REST: f32 = 1e-3;
+
+/// A held item as it is let go: the item, where it came from and where it was aimed.
+type LetGo = (Item, Option<(Slot, usize)>, Option<(Slot, usize)>);
 
 /// The drag in flight while the bars are arranged.
 pub(crate) struct Arranging {
@@ -88,13 +93,18 @@ type Gaps = Rc<RefCell<[Option<Gap>; Slot::ALL.len()]>>;
 struct Gap {
     /// How far open it is, from 0 to 1.
     open: Sprung,
-    /// How large it is when open, as the hole last measured it.
-    size: Size<Pixels>,
+    /// Where it stands in the window and how large it is when open, as the hole last measured
+    /// it.
+    bounds: Bounds<Pixels>,
     /// Where it stands among the slot's items.
     at: usize,
     /// Whether it closes once the drag is over, as it does after its item left the slot. Any
     /// other gap goes with the drag, since the item it held room for is back in its place.
     closing: bool,
+    /// The shape the held item takes over the slot.
+    shape: Shape,
+    /// Whether its slot stacks its items in a column.
+    stacks: bool,
 }
 
 struct Installed(Entity<Arranging>);
@@ -149,6 +159,10 @@ pub(crate) struct Lifted {
     morph: Morph,
     /// Where the pointer holds the card, as shares of its width and height.
     hold: [Sprung; 2],
+    /// How far it has lined up with the hole it is over, from 0 to 1, across the slot's run.
+    align: Sprung,
+    /// The hole it lines up with, kept as it drifts free of a slot it left.
+    lined: Option<Gap>,
 }
 
 /// What a slot draws while the bars are arranged.
@@ -209,19 +223,27 @@ impl Arranging {
         Self::read(cx).map(|this| this.gaps.clone())
     }
 
-    /// Picks up `item` from `from`, whose place stays open at `size` so its slot does not move.
-    fn hold(item: Item, from: Option<(Slot, usize)>, size: Size<Pixels>, cx: &mut App) {
+    /// Picks up `item` from `from`, a slot where it drew as `shape` within `bounds`. Its place
+    /// stays open, so the slot does not move, and the pointer starts out aimed at it.
+    fn hold(
+        item: Item,
+        from: Option<(Slot, usize)>,
+        (bounds, shape): (Bounds<Pixels>, Shape),
+        cx: &mut App,
+    ) {
         Self::entity(cx).update(cx, |this, cx| {
             this.held = Some((item, from));
-            this.aim = None;
+            this.aim = from;
             let mut gaps = this.gaps.borrow_mut();
             *gaps = Default::default();
             if let Some((slot, at)) = from {
                 gaps[slot as usize] = Some(Gap {
                     open: Sprung::at(1.),
-                    size,
+                    bounds,
                     at,
                     closing: false,
+                    shape,
+                    stacks: slot.stacks(),
                 });
             }
             cx.notify();
@@ -246,27 +268,40 @@ impl Arranging {
         }
     }
 
-    /// Opens a closing gap of `size` at `at` in `slot`, for an item about to leave it.
-    fn vacate(slot: Slot, at: usize, size: Size<Pixels>, cx: &mut App) {
+    /// Opens a closing gap within `bounds` at `at` in `slot`, for an item about to leave it.
+    fn vacate(slot: Slot, at: usize, bounds: Bounds<Pixels>, cx: &mut App) {
         let Some(gaps) = Self::gaps(cx) else {
             return;
         };
         gaps.borrow_mut()[slot as usize] = Some(Gap {
             open: Sprung::at(1.),
-            size,
+            bounds,
             at,
             closing: true,
+            shape: Shape::Icon,
+            stacks: slot.stacks(),
         });
     }
 
-    /// Forgets the drag and answers where it was aimed. gpui takes the drag out of `cx` before it
-    /// calls a drop listener, so this reads the aim as it stands rather than through `aim`.
-    fn let_go(cx: &mut App) -> Option<(Slot, usize)> {
+    /// Forgets the drag and answers the item held, where it came from and where it was aimed,
+    /// or `None` when nothing was held.
+    fn let_go(cx: &mut App) -> Option<LetGo> {
         Self::entity(cx).update(cx, |this, cx| {
-            this.held = None;
+            let (item, from) = this.held.take()?;
             cx.notify();
-            this.aim.take()
+            Some((item, from, this.aim.take()))
         })
+    }
+
+    /// The hole in the slot the held item is aimed at, which it turns into, or `None` while it
+    /// is aimed at none.
+    fn target(cx: &App) -> Option<Gap> {
+        // gpui takes the drag out of `cx` while it draws the held item, so this reads the aim
+        // as it stands rather than through `aim`.
+        let this = Self::read(cx)?;
+        let (slot, _) = this.aim?;
+        let gap = this.gaps.borrow()[slot as usize]?;
+        (gap.bounds.size.width > Pixels::ZERO).then_some(gap)
     }
 }
 
@@ -387,6 +422,8 @@ impl Lifted {
                 Sprung::at(share(grab.x, grabbed.width)),
                 Sprung::at(share(grab.y, grabbed.height)),
             ],
+            align: Sprung::at(1.),
+            lined: None,
         }
     }
 }
@@ -394,16 +431,55 @@ impl Lifted {
 impl Render for Lifted {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *cx.theme();
-        let side = theme.metrics.control * CHIP;
-        let pose = self
-            .morph
-            .follow(Shape::Chip.pose(size(side, side), cx), window, cx);
+        // Over a slot the item turns into what it would be there, held by its icon. Anywhere
+        // else it is a card held above the pointer.
+        let gap = Arranging::target(cx);
+        let (target, hold) = match gap {
+            Some(gap) => {
+                let room = gap.bounds.size;
+                let pose = gap.shape.pose(room, cx);
+                let x = match room.width > Pixels::ZERO {
+                    true => pose.centre.x / room.width,
+                    false => 0.5,
+                };
+                (pose, (x, 0.5))
+            }
+            None => {
+                let side = theme.metrics.control * CHIP;
+                (Shape::Chip.pose(size(side, side), cx), CHIP_HOLD)
+            }
+        };
+        let pose = self.morph.follow(target, window, cx);
         let [x, y] = &mut self.hold;
-        let x = x.follow(CHIP_HOLD.0, SHRINK, MORPH_REST, window, cx);
-        let y = y.follow(CHIP_HOLD.1, SHRINK, MORPH_REST, window, cx);
+        let x = x.follow(hold.0, SHRINK, MORPH_REST, window, cx);
+        let y = y.follow(hold.1, SHRINK, MORPH_REST, window, cx);
+        // The held item stands where the pointer holds it. Over a slot it also lines up with the
+        // hole across the slot's run, so it slides along the slot rather than hanging off it.
+        // The view stands at the pointer less the grab, so a window position is that far off.
+        let origin = window.mouse_position() - self.grab;
+        let mut left = self.grab.x - pose.size.width * x;
+        let mut top = self.grab.y - pose.size.height * y;
+        let lined = self.align.follow(
+            f32::from(u8::from(gap.is_some())),
+            SHRINK,
+            MORPH_REST,
+            window,
+            cx,
+        );
+        if let Some(gap) = gap {
+            self.lined = Some(gap);
+        }
+        if let Some(gap) = self.lined {
+            match gap.stacks {
+                true => left = left + (gap.bounds.origin.x - origin.x - left) * lined,
+                false => top = top + (gap.bounds.origin.y - origin.y - top) * lined,
+            }
+        }
+        // It never leaves the top of the window, where a card held above the pointer would.
+        top = top.max(-origin.y);
         let held = figure(self.item, pose, cx)
-            .left(self.grab.x - pose.size.width * x)
-            .top(self.grab.y - pose.size.height * y)
+            .left(left)
+            .top(top)
             .pixel_snap(false)
             .border_1()
             .border_color(theme.border.opacity(pose.fill))
@@ -612,25 +688,9 @@ pub(crate) fn control(
     if !present(item, window, cx) {
         return None;
     }
-    let theme = *cx.theme();
-    let accent = theme.sidebar_accent;
     let id = SharedString::from(format!("{}-{}", slot.id(), item.id()));
     let button = face(item, slot, variant, id, cx);
-    // A lit control reads as the page or panel on show: a row down the sidebar takes the accent,
-    // a button along a bar the selected look.
-    let light = move |button: Button, on: bool| {
-        let button = match slot.stacks() {
-            true => button.lit(on, accent),
-            false => button.selected(on),
-        };
-        button
-            .tint(match on {
-                true => theme.foreground,
-                false => theme.muted_foreground,
-            })
-            .when(on, |button| button.aria_selected(true))
-    };
-    let settings = Sonora::global(cx).settings.read(cx);
+    let light = |button: Button| lit(item, slot, button, cx);
     let button =
         match item {
             Item::Separator | Item::Sessions => return None,
@@ -659,8 +719,7 @@ pub(crate) fn control(
                     Item::Queue => SideTab::Queue,
                     _ => SideTab::Members,
                 };
-                let showing = settings.sidebar_right_open() && settings.sidebar_right_tab() == side;
-                light(button, showing).on_click(move |_, window, cx| {
+                light(button).on_click(move |_, window, cx| {
                     let action: Box<dyn gpui::Action> = match side {
                         SideTab::Lyrics => Box::new(ToggleLyrics),
                         SideTab::Queue => Box::new(ToggleQueue),
@@ -671,8 +730,7 @@ pub(crate) fn control(
             }
             item => {
                 let destination = route(item)?;
-                let active = destination.same_section(&router::trail(cx).read(cx).current());
-                light(button, active).on_click(move |_, window, cx| match item {
+                light(button).on_click(move |_, window, cx| match item {
                     Item::Search => window.dispatch_action(Box::new(OpenSearch), cx),
                     Item::Settings => open_settings(cx),
                     _ => navigate(destination.clone(), cx),
@@ -680,6 +738,37 @@ pub(crate) fn control(
             }
         };
     Some(button.into_any_element())
+}
+
+/// Lights `button`, the face of `item` in `slot`, when its page or panel is on show: a row down
+/// the sidebar takes the accent and a button along a bar the selected look. Its tiles light the
+/// same, so the bars do not change as they ease out of arranging.
+fn lit(item: Item, slot: Slot, button: Button, cx: &App) -> Button {
+    let theme = *cx.theme();
+    let settings = Sonora::global(cx).settings.read(cx);
+    let side = match item {
+        Item::Lyrics => Some(SideTab::Lyrics),
+        Item::Queue => Some(SideTab::Queue),
+        Item::Members => Some(SideTab::Members),
+        _ => None,
+    };
+    let on = match (side, route(item)) {
+        (Some(side), _) => settings.sidebar_right_open() && settings.sidebar_right_tab() == side,
+        (None, Some(destination)) => {
+            destination.same_section(&router::trail(cx).read(cx).current())
+        }
+        (None, None) => return button,
+    };
+    let button = match slot.stacks() {
+        true => button.lit(on, theme.sidebar_accent),
+        false => button.selected(on),
+    };
+    button
+        .tint(match on {
+            true => theme.foreground,
+            false => theme.muted_foreground,
+        })
+        .when(on, |button| button.aria_selected(true))
 }
 
 /// The rule a separator draws: upright along a bar, level down the sidebar.
@@ -752,6 +841,7 @@ pub(crate) fn frame(slot: Slot, base: Stateful<Div>, cx: &App) -> Stateful<Div> 
     // The outline and the room inside it grow in with the customize page, so the bars ease
     // into their arranging look rather than jump.
     let shown = revealed(cx);
+    let safe = theme.metrics.pad * SAFE;
     let room = theme.metrics.pad / 2. * shown;
     // The outline lies over the slot rather than around it, so it never moves what it frames.
     let outline = div()
@@ -769,7 +859,6 @@ pub(crate) fn frame(slot: Slot, base: Stateful<Div>, cx: &App) -> Stateful<Div> 
         .aria_label(i18n::lookup(slot.key(), None))
         .relative()
         .flex()
-        .pixel_snap(shown >= 1.)
         .map(|this| match slot.stacks() {
             true => this
                 .flex_col()
@@ -786,28 +875,21 @@ pub(crate) fn frame(slot: Slot, base: Stateful<Div>, cx: &App) -> Stateful<Div> 
         })
         .child(outline)
         .on_drag_move(move |event: &DragMoveEvent<DraggedItem>, _, cx| {
-            let inside = event.bounds.contains(&event.event.position);
-            let dragged = event.drag(cx).clone();
-            // Until the pointer reaches another slot, the hole stays in the one the item came
-            // from, so the pointer is home there already.
+            let position = event.event.position;
+            let inside = event.bounds.contains(&position);
+            // A slot keeps the item a little past its edge, so a pointer on the edge does not
+            // flip it in and out.
+            let near = event.bounds.dilate(safe).contains(&position);
+            let item = event.drag(cx).item;
             let toward = Arranging::read(cx)
                 .and_then(|this| this.aim)
-                .or(dragged.from)
                 .map(|(aimed, _)| aimed);
-            match (inside, toward == Some(slot)) {
-                (true, false) if dragged.item.fits(slot) => {
-                    Arranging::set_aim(Some((slot, end)), cx)
-                }
-                (false, true) => Arranging::set_aim(None, cx),
+            match (inside, near, toward == Some(slot)) {
+                (true, _, false) if item.fits(slot) => Arranging::set_aim(Some((slot, end)), cx),
+                (_, false, true) => Arranging::set_aim(None, cx),
                 _ => {}
             }
         })
-        .can_drop(move |dragged, _, _| {
-            dragged
-                .downcast_ref::<DraggedItem>()
-                .is_some_and(|dragged| dragged.item.fits(slot))
-        })
-        .on_drop(move |dragged: &DraggedItem, _, cx| land(slot, dragged, cx))
 }
 
 /// What `slot` draws while the bars are arranged: its items, without the one being dragged out
@@ -852,7 +934,16 @@ pub(crate) fn shown(slot: Slot, cx: &App) -> usize {
 
 /// The tiles of `slot` while the bars are arranged, with the hole the held item would fill.
 pub(crate) fn tiles(slot: Slot, variant: Variant, window: &Window, cx: &App) -> Vec<AnyElement> {
-    let spots = spots(slot, cx);
+    // As the bars ease out of arranging, the items with nothing to show leave first, so the
+    // bars end as they will draw.
+    let leaving = !arranging(cx);
+    let spots: Vec<Spot> = spots(slot, cx)
+        .into_iter()
+        .filter(|spot| match spot {
+            Spot::Item { item, .. } => !leaving || present(*item, window, cx),
+            Spot::Gap(_) => true,
+        })
+        .collect();
     let count = spots.len();
     spots
         .into_iter()
@@ -890,15 +981,20 @@ fn tile(
     let resting = !present(item, window, cx);
     let name = i18n::lookup(label(item), None);
     let shape = Shape::of(variant);
-    let measured = Rc::new(Cell::new(Size::default()));
+    let measured = Rc::new(Cell::new(Bounds::default()));
 
     let look = match item {
         Item::Separator => rule(slot, cx).into_any_element(),
-        _ => face(
+        _ => lit(
             item,
             slot,
-            variant,
-            SharedString::from(format!("panel-face-{key}")),
+            face(
+                item,
+                slot,
+                variant,
+                SharedString::from(format!("panel-face-{key}")),
+                cx,
+            ),
             cx,
         )
         .when(slot.stacks() && variant == Variant::Full, |button| {
@@ -923,9 +1019,9 @@ fn tile(
             {
                 let measured = measured.clone();
                 move |dragged, grab, _, cx| {
-                    let size = measured.get();
-                    Arranging::hold(dragged.item, dragged.from, size, cx);
-                    cx.new(|cx| Lifted::new(dragged, grab, size, shape, cx))
+                    let bounds = measured.get();
+                    Arranging::hold(dragged.item, dragged.from, (bounds, shape), cx);
+                    cx.new(|cx| Lifted::new(dragged, grab, bounds.size, shape, cx))
                 }
             },
         )
@@ -1017,6 +1113,7 @@ fn tile(
     let flight = Flight::new(ElementId::Name(format!("panel-flight-{id}").into()), tile)
         .scales_landing()
         .spring(Springs::REORDER)
+        .transfer_spring(Springs::FLIGHT)
         .above()
         .reach(BADGE);
     match sighting(item) {
@@ -1048,11 +1145,14 @@ fn gap(
         let entry = &mut all[slot as usize];
         let kept = entry.get_or_insert(Gap {
             open: Sprung::at(0.),
-            size: Size::default(),
+            bounds: Bounds::default(),
             at,
             closing: false,
+            shape: Shape::of(variant),
+            stacks: slot.stacks(),
         });
         kept.at = at;
+        kept.shape = Shape::of(variant);
         let target = match held {
             Some(_) => 1.,
             None => 0.,
@@ -1060,7 +1160,7 @@ fn gap(
         let open = kept
             .open
             .follow(target, Springs::REORDER, GAP_REST, window, cx);
-        let room = kept.size;
+        let room = kept.bounds.size;
         if held.is_none() && open <= GAP_REST {
             *entry = None;
         }
@@ -1093,7 +1193,7 @@ fn gap(
                 canvas(
                     move |bounds, _, _| {
                         if let Some(kept) = gaps.borrow_mut()[slot as usize].as_mut() {
-                            kept.size = bounds.size;
+                            kept.bounds = bounds;
                         }
                     },
                     |_, _, _, _| {},
@@ -1199,7 +1299,8 @@ pub(crate) fn offered(item: Item, size: Size<Pixels>, base: Stateful<Div>) -> St
     base.on_drag(
         DraggedItem { item, from: None },
         move |dragged, grab, _, cx| {
-            Arranging::hold(dragged.item, None, size, cx);
+            let bounds = Bounds::new(Point::default(), size);
+            Arranging::hold(dragged.item, None, (bounds, Shape::Tile), cx);
             cx.new(|cx| Lifted::new(dragged, grab, size, Shape::Tile, cx))
         },
     )
@@ -1212,38 +1313,38 @@ pub(crate) fn sighting(item: Item) -> Option<SharedString> {
     (!item.repeats()).then(|| SharedString::from(format!("panel-{}", item.id())))
 }
 
-/// An empty element over its parent that notes the parent's size every frame it draws.
-fn measure(into: Rc<Cell<Size<Pixels>>>) -> impl IntoElement {
-    canvas(move |bounds, _, _| into.set(bounds.size), |_, _, _, _| {})
+/// An empty element over its parent that notes the parent's bounds every frame it draws.
+fn measure(into: Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement {
+    canvas(move |bounds, _, _| into.set(bounds), |_, _, _, _| {})
         .absolute()
         .size_full()
 }
 
-/// Makes `base` take an item dragged off its slot back onto the customize page.
-pub(crate) fn discards(base: Stateful<Div>) -> Stateful<Div> {
-    base.on_drop(|dragged: &DraggedItem, _, cx| {
-        Arranging::let_go(cx);
+/// Lets go of the held item where the pointer last aimed it, or takes it out of its slot when
+/// the pointer was aimed at no slot. The window calls it on every release of a button, before
+/// anything under the pointer hears of it, so an item lands where it shows wherever it is let
+/// go. The aim counts the slot's items without the held one, and `Panels::place` counts them
+/// with it.
+pub(crate) fn release(cx: &mut App) {
+    if !cx.has_active_drag() {
+        return;
+    }
+    let Some((item, from, aim)) = Arranging::let_go(cx) else {
+        return;
+    };
+    let Some((slot, gap)) = aim else {
         Arranging::settle(None, cx);
-        if let Some((slot, index)) = dragged.from {
+        if let Some((slot, index)) = from {
             remove(slot, index, cx);
         }
-    })
-}
-
-/// Puts the dragged item where it was aimed in `slot`. The aim counts the slot's items without
-/// the held one, and `Panels::place` counts them with it.
-fn land(slot: Slot, dragged: &DraggedItem, cx: &mut App) {
-    let Some((_, gap)) = Arranging::let_go(cx).filter(|(aimed, _)| *aimed == slot) else {
         return;
     };
     Arranging::settle(Some(slot), cx);
-    let gap = match dragged.from {
+    let gap = match from {
         Some((from, index)) if from == slot && gap >= index => gap + 1,
         _ => gap,
     };
-    edit(cx, |panels| {
-        panels.place(dragged.item, dragged.from, slot, gap)
-    });
+    edit(cx, |panels| panels.place(item, from, slot, gap));
 }
 
 fn remove(slot: Slot, index: usize, cx: &mut App) {
