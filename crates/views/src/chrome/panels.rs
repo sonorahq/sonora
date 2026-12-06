@@ -30,6 +30,10 @@ use crate::shared::nav::{any_stations, entry_offered, nav_icon, nav_row};
 
 /// How quickly a grabbed item shrinks into the card it is held as.
 const SHRINK: SpringConfig = ui::spring(0.45, 0.);
+/// How quickly a held item's card and shadow come and go, and where they start among a pose's
+/// parts.
+const CARD: SpringConfig = ui::spring(0.15, 0.);
+const CARD_PARTS: usize = 8;
 /// How an item let go flies into its place and turns into what it is there.
 const LAND: SpringConfig = ui::spring(0.5, 0.);
 /// How close a held item's shape and size come to where they are heading before they count as
@@ -91,6 +95,8 @@ pub(crate) struct Arranging {
     drawn: Cell<Option<(Pose, Point<Pixels>)>>,
     /// The item flying into its place after it was let go or taken out of its slot.
     landing: Rc<RefCell<Option<Landing>>>,
+    /// The item held at the pointer.
+    lift: RefCell<Option<Lift>>,
 }
 
 /// An item flying from where it was let go to where it now stands, turning from the shape it
@@ -175,10 +181,15 @@ pub(crate) struct Pose {
 /// A pose that springs from one shape to the next.
 struct Morph([Sprung; 10]);
 
+/// The view gpui draws at the pointer while an item is dragged. It draws nothing: the customize
+/// page draws the held item over the whole window instead, since gpui composites the bars'
+/// layers over what the drag view draws.
+pub(crate) struct Lifted;
+
 /// The held item as it follows the pointer: grabbed at `grab` within its `grabbed` size, it
-/// shrinks into a card with its icon alone, so it never hides the slot it is over, and slides
-/// above the pointer, so the pointer never hides it.
-pub(crate) struct Lifted {
+/// turns into what it would be in the slot under the pointer, and anywhere else into a card
+/// held above the pointer, so the pointer never hides it.
+struct Lift {
     item: Item,
     grab: Point<Pixels>,
     morph: Morph,
@@ -212,6 +223,7 @@ impl Arranging {
                 gaps: Rc::default(),
                 drawn: Cell::new(None),
                 landing: Rc::default(),
+                lift: RefCell::new(None),
             });
             cx.set_global(Installed(arranging));
         }
@@ -327,6 +339,13 @@ impl Arranging {
             to,
             fade,
         });
+    }
+
+    /// Starts drawing `lift` at the pointer.
+    fn lift(lift: Lift, cx: &App) {
+        if let Some(this) = Self::read(cx) {
+            *this.lift.borrow_mut() = Some(lift);
+        }
     }
 
     /// Opens a closing gap within `bounds` at `at` in `slot`, for an item about to leave it.
@@ -464,14 +483,26 @@ impl Morph {
     fn follow(&mut self, pose: Pose, config: SpringConfig, window: &Window, cx: &App) -> Pose {
         let target = pose.parts();
         let mut now = target;
-        for ((spring, target), now) in self.0.iter_mut().zip(target).zip(now.iter_mut()) {
+        // The card and its shadow come and go quicker than the shape changes, so a held item
+        // hides what it passes over almost at once.
+        for (part, ((spring, target), now)) in self
+            .0
+            .iter_mut()
+            .zip(target)
+            .zip(now.iter_mut())
+            .enumerate()
+        {
+            let config = match part >= CARD_PARTS {
+                true => CARD,
+                false => config,
+            };
             *now = spring.follow(target, config, MORPH_REST, window, cx);
         }
         Pose::from_parts(now)
     }
 }
 
-impl Lifted {
+impl Lift {
     fn new(
         dragged: &DraggedItem,
         grab: Point<Pixels>,
@@ -498,7 +529,15 @@ impl Lifted {
 }
 
 impl Render for Lifted {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+impl Lift {
+    /// Steps the held item towards the pose and place the pointer asks for and draws it there,
+    /// over the whole window.
+    fn draw(&mut self, window: &Window, cx: &App) -> AnyElement {
         let theme = *cx.theme();
         // Over a slot the item turns into what it would be there, held by its icon. Anywhere
         // else it is a card held above the pointer.
@@ -534,7 +573,6 @@ impl Render for Lifted {
         let y = y.follow(hold.1, SHRINK, MORPH_REST, window, cx);
         // The held item stands where the pointer holds it. Over a slot it also lines up with the
         // hole across the slot's run, so it slides along the slot rather than hanging off it.
-        // The view stands at the pointer less the grab, so a window position is that far off.
         let origin = window.mouse_position() - self.grab;
         let mut left = self.grab.x - pose.size.width * x;
         let mut top = self.grab.y - pose.size.height * y;
@@ -561,14 +599,19 @@ impl Render for Lifted {
             arranging.drawn.set(Some((pose, at)));
         }
         let (whole, part) = split(at, window);
-        div().child(
-            lifted_figure(self.item, crisp(pose, window), cx)
-                .left(whole.x - origin.x)
-                .top(whole.y - origin.y)
-                .layer_translate(part)
-                .cursor_grabbing(),
-        )
+        let figure = lifted_figure(self.item, crisp(pose, window), cx).layer_translate(part);
+        deferred(anchored().position(whole).child(figure))
+            .with_priority(2)
+            .into_any_element()
     }
+}
+
+/// The held item at the pointer, drawn over the whole window, or `None` while nothing is held.
+/// The customize page draws it.
+pub(crate) fn held(window: &Window, cx: &App) -> Option<AnyElement> {
+    let this = Arranging::read(cx).filter(|_| cx.has_active_drag())?;
+    let mut lift = this.lift.borrow_mut();
+    Some(lift.as_mut()?.draw(window, cx))
 }
 
 /// Whether the bars are being arranged, which they are for as long as the customize page shows.
@@ -1108,7 +1151,8 @@ fn tile(
                 move |dragged, grab, _, cx| {
                     let bounds = measured.get();
                     Arranging::hold(dragged.item, dragged.from, (bounds, shape), cx);
-                    cx.new(|cx| Lifted::new(dragged, grab, bounds.size, shape, cx))
+                    Arranging::lift(Lift::new(dragged, grab, bounds.size, shape, cx), cx);
+                    cx.new(|_| Lifted)
                 }
             },
         )
@@ -1438,7 +1482,8 @@ pub(crate) fn offered(item: Item, size: Size<Pixels>, base: Stateful<Div>) -> St
         move |dragged, grab, _, cx| {
             let bounds = Bounds::new(Point::default(), size);
             Arranging::hold(dragged.item, None, (bounds, Shape::Tile), cx);
-            cx.new(|cx| Lifted::new(dragged, grab, size, Shape::Tile, cx))
+            Arranging::lift(Lift::new(dragged, grab, size, Shape::Tile, cx), cx);
+            cx.new(|_| Lifted)
         },
     )
 }
