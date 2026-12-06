@@ -342,20 +342,41 @@ impl SongView {
     fn credits(&self, track: &Track, cx: &Context<Self>) -> AnyElement {
         let theme = *cx.theme();
         let mut rows = credit_rows(&track.meta.credits);
-        // Credits that name no performer, as a provider listing only writers or sources does,
-        // still lead with the track's own artists.
-        if !rows
+        // A provider that names its people without ids, as Apple Music and YouTube do, still
+        // links the track's own artists to their pages.
+        for row in rows.iter_mut().filter(|row| row.id.is_none()) {
+            row.id = track
+                .artist_refs
+                .iter()
+                .find(|artist| artist.name.eq_ignore_ascii_case(&row.name))
+                .and_then(|artist| artist.id.clone());
+        }
+        // The track's own artists lead the performers, also when the provider lists only
+        // writers, sources or session players.
+        let role = match rows.is_empty() {
+            true => t!("song-performed-by"),
+            false => role_label("Main artist").into(),
+        };
+        let missing: Vec<CreditRow> = track
+            .artist_refs
             .iter()
-            .any(|row| row.section == CreditSection::Performance)
-        {
-            let artists = track.artist_refs.iter().map(|artist| CreditRow {
+            .filter(|artist| {
+                !rows.iter().any(|row| {
+                    row.section == CreditSection::Performance
+                        && match (&row.id, &artist.id) {
+                            (Some(row), Some(artist)) => row == artist,
+                            _ => row.name.eq_ignore_ascii_case(&artist.name),
+                        }
+                })
+            })
+            .map(|artist| CreditRow {
                 section: CreditSection::Performance,
                 name: artist.name.clone(),
-                roles: t!("song-performed-by"),
+                roles: role.clone(),
                 id: artist.id.clone(),
-            });
-            rows.splice(0..0, artists);
-        }
+            })
+            .collect();
+        rows.splice(0..0, missing);
         // A provider that only names performers keeps the plain list it always had.
         let sectioned = rows
             .iter()

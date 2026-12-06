@@ -5,6 +5,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use anyhow::{Result, anyhow};
 use async_trait::async_trait;
 use moka::{future::Cache, sync::Cache as SyncCache};
+use music::features::Credits;
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Credit,
     GenreDetail, MusicApi, PlaylistDetail, PlaylistPreview, Track,
@@ -16,6 +17,8 @@ const ARTIST_PROFILES: usize = 64;
 const ALBUMS: usize = 48;
 const ALBUM_CATALOGUES: usize = 48;
 const SONGS: usize = 64;
+/// The most portraits a song page asks for beyond the lead artist's.
+const PORTRAITS: usize = 16;
 /// How long a song page waits for the provider's full credits before it shows the track's own.
 const CREDITS_DEADLINE: Duration = Duration::from_secs(10);
 
@@ -76,15 +79,19 @@ trait CatalogBackend: Send + Sync {
 
 /// The signed-in provider. An album or playlist it hands over is kept in the cache and copied
 /// into every queue it plays from, so its tracks share their repeated text on the way in.
-struct ApiBackend(Arc<dyn MusicApi>);
+struct ApiBackend {
+    api: Arc<dyn MusicApi>,
+    /// The provider's full credits, when it has more than its tracks carry.
+    credits: Option<Arc<dyn Credits>>,
+}
 
 #[async_trait]
 impl CatalogBackend for ApiBackend {
     async fn artist(&self, id: &str) -> Result<Artist> {
-        self.0.artist(id).await
+        self.api.artist(id).await
     }
     async fn artist_catalogue(&self, id: &str, known: &[Track]) -> Result<ArtistCatalogue> {
-        self.0.artist_catalogue(id, known).await
+        self.api.artist_catalogue(id, known).await
     }
     async fn artist_catalogue_with_preview(
         &self,
@@ -92,39 +99,42 @@ impl CatalogBackend for ApiBackend {
         known: &[Track],
         preview: mpsc::Sender<ArtistCatalogue>,
     ) -> Result<ArtistCatalogue> {
-        self.0
+        self.api
             .artist_catalogue_with_preview(id, known, preview)
             .await
     }
     async fn artist_profile(&self, id: &str) -> Result<ArtistProfile> {
-        self.0.artist_profile(id).await
+        self.api.artist_profile(id).await
     }
     async fn artist_images(&self, ids: Vec<String>) -> Result<HashMap<String, String>> {
-        self.0.artist_images(ids).await
+        self.api.artist_images(ids).await
     }
     async fn track(&self, id: &str) -> Result<Track> {
-        self.0.track(id).await
+        self.api.track(id).await
     }
     async fn credits(&self, id: &str) -> Result<Vec<Credit>> {
-        self.0.credits(id).await
+        match &self.credits {
+            Some(credits) => credits.credits(id).await,
+            None => Ok(Vec::new()),
+        }
     }
     async fn album(&self, id: &str) -> Result<AlbumDetail> {
-        let mut album = self.0.album(id).await?;
+        let mut album = self.api.album(id).await?;
         music::share_text(&mut album.tracks);
         Ok(album)
     }
     async fn song_album(&self, id: &str) -> Result<Option<Album>> {
-        self.0.song_album(id).await
+        self.api.song_album(id).await
     }
     async fn album_catalogue(
         &self,
         album_id: &str,
         artist_id: Option<&str>,
     ) -> Result<AlbumCatalogue> {
-        self.0.album_catalogue(album_id, artist_id).await
+        self.api.album_catalogue(album_id, artist_id).await
     }
     async fn playlist(&self, id: &str) -> Result<PlaylistDetail> {
-        let mut playlist = self.0.playlist(id).await?;
+        let mut playlist = self.api.playlist(id).await?;
         music::share_text(&mut playlist.tracks);
         Ok(playlist)
     }
@@ -133,7 +143,7 @@ impl CatalogBackend for ApiBackend {
         id: &str,
         preview: mpsc::Sender<PlaylistPreview>,
     ) -> Result<PlaylistDetail> {
-        let mut playlist = self.0.playlist_with_preview(id, preview).await?;
+        let mut playlist = self.api.playlist_with_preview(id, preview).await?;
         music::share_text(&mut playlist.tracks);
         Ok(playlist)
     }
@@ -141,7 +151,7 @@ impl CatalogBackend for ApiBackend {
         &self,
         continuation: &str,
     ) -> Result<(Vec<Track>, Option<String>)> {
-        self.0.playlist_continuation(continuation).await
+        self.api.playlist_continuation(continuation).await
     }
     async fn genre(
         &self,
@@ -149,7 +159,7 @@ impl CatalogBackend for ApiBackend {
         title: Option<&str>,
         preview: mpsc::Sender<GenreDetail>,
     ) -> Result<GenreDetail> {
-        self.0.genre_with_preview(id, title, preview).await
+        self.api.genre_with_preview(id, title, preview).await
     }
 }
 
@@ -214,8 +224,10 @@ pub(crate) struct CatalogSource {
 }
 
 impl CatalogSource {
-    pub(crate) fn new(client: Arc<dyn MusicApi>) -> Self {
-        Self::from_backend(Arc::new(ApiBackend(client)))
+    /// The catalog of a signed-in provider, reading full song credits through `credits` when
+    /// the provider offers them.
+    pub(crate) fn new(api: Arc<dyn MusicApi>, credits: Option<Arc<dyn Credits>>) -> Self {
+        Self::from_backend(Arc::new(ApiBackend { api, credits }))
     }
 
     fn from_backend(backend: Arc<dyn CatalogBackend>) -> Self {
@@ -416,23 +428,20 @@ impl CatalogSource {
                     .artist_refs
                     .first()
                     .and_then(|artist| artist.id.clone());
-                let mut credit_ids = track
-                    .meta
-                    .credits
+                // The track's artists first, then the performers, so a sheet of dozens of
+                // engineers never asks the provider for dozens of portraits.
+                let mut seen = HashSet::new();
+                let mut credited = track.meta.credits.iter().collect::<Vec<_>>();
+                credited.sort_by_key(|credit| credit.section());
+                let credit_ids = track
+                    .artist_refs
                     .iter()
-                    .filter_map(|credit| credit.id.clone())
-                    .chain(
-                        track
-                            .artist_refs
-                            .iter()
-                            .filter_map(|artist| artist.id.clone()),
-                    )
-                    .collect::<HashSet<_>>()
-                    .into_iter()
+                    .filter_map(|artist| artist.id.clone())
+                    .chain(credited.into_iter().filter_map(|credit| credit.id.clone()))
+                    .filter(|id| artist_id.as_deref() != Some(id.as_str()))
+                    .filter(|id| seen.insert(id.clone()))
+                    .take(PORTRAITS)
                     .collect::<Vec<_>>();
-                if let Some(artist_id) = artist_id.as_deref() {
-                    credit_ids.retain(|id| id != artist_id);
-                }
                 let primary_artist = artist_id.clone();
                 let album = async {
                     match album_id {

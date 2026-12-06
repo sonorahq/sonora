@@ -61,6 +61,20 @@ const MARKED_AGAIN: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// The credit of an album whose tracks name no album artist and share no artist either.
 const VARIOUS_ARTISTS: &str = "Various Artists";
+/// The tags that credit someone beyond the artists, with the role each credits them in.
+const CREDITED: &[(ItemKey, &str)] = &[
+    (ItemKey::Composer, "Composer"),
+    (ItemKey::Lyricist, "Lyricist"),
+    (ItemKey::Writer, "Writer"),
+    (ItemKey::Arranger, "Arranger"),
+    (ItemKey::Conductor, "Conductor"),
+    (ItemKey::Performer, "Performer"),
+    (ItemKey::Remixer, "Remixer"),
+    (ItemKey::Producer, "Producer"),
+    (ItemKey::Engineer, "Engineer"),
+    (ItemKey::MixEngineer, "Mixing engineer"),
+    (ItemKey::MixDj, "DJ mixer"),
+];
 
 const PLAYABLE_EXTENSIONS: &[&str] = &[
     "mp3", "flac", "m4a", "mp4", "aac", "ogg", "oga", "wav", "aiff", "aif", "aifc", "opus", "webm",
@@ -314,7 +328,8 @@ struct FallbackProbe {
     genres: Vec<String>,
     moods: Vec<String>,
     bpm: Option<f32>,
-    composers: Vec<String>,
+    /// Everyone the tags credit beyond the artists, as a role and a name.
+    people: Vec<(&'static str, String)>,
     languages: Vec<String>,
     label: Option<String>,
     compilation: bool,
@@ -394,7 +409,7 @@ fn probe_symphonia_at(path: &Path, skip: u64) -> Option<FallbackProbe> {
     let mut genres = Vec::new();
     let mut moods = Vec::new();
     let mut bpm = None;
-    let mut composers = Vec::new();
+    let mut people = Vec::new();
     let mut languages = Vec::new();
     let mut label = None;
     let mut compilation = false;
@@ -424,7 +439,23 @@ fn probe_symphonia_at(path: &Path, skip: u64) -> Option<FallbackProbe> {
                 StandardTag::Bpm(_) if bpm.is_none() => {
                     bpm = parse_bpm(&tag.raw.value.to_string());
                 }
-                StandardTag::Composer(_) => composers.extend(text()),
+                StandardTag::Composer(_) => people.extend(text().map(|name| ("Composer", name))),
+                StandardTag::Lyricist(_) => people.extend(text().map(|name| ("Lyricist", name))),
+                StandardTag::Writer(_) => people.extend(text().map(|name| ("Writer", name))),
+                StandardTag::Arranger(_) => people.extend(text().map(|name| ("Arranger", name))),
+                StandardTag::Conductor(_) => {
+                    people.extend(text().map(|name| ("Conductor", name)));
+                }
+                StandardTag::Performer(_) => {
+                    people.extend(text().map(|name| ("Performer", name)));
+                }
+                StandardTag::Remixer(_) => people.extend(text().map(|name| ("Remixer", name))),
+                StandardTag::Producer(_) => people.extend(text().map(|name| ("Producer", name))),
+                StandardTag::Engineer(_) => people.extend(text().map(|name| ("Engineer", name))),
+                StandardTag::MixEngineer(_) => {
+                    people.extend(text().map(|name| ("Mixing engineer", name)));
+                }
+                StandardTag::MixDj(_) => people.extend(text().map(|name| ("DJ mixer", name))),
                 StandardTag::Language(_) => languages.extend(text()),
                 StandardTag::Label(_) if label.is_none() => label = text(),
                 StandardTag::CompilationFlag(on) => compilation |= *on,
@@ -464,7 +495,7 @@ fn probe_symphonia_at(path: &Path, skip: u64) -> Option<FallbackProbe> {
         genres,
         moods,
         bpm,
-        composers,
+        people,
         languages,
         label,
         compilation,
@@ -605,7 +636,7 @@ pub fn track_from_file(
             .and_then(|fb| release_type(fb.release.iter().map(String::as_str), fb.compilation)),
     };
 
-    let (genres, moods, bpm, composers, languages, label) = match (tag, fallback) {
+    let (genres, moods, bpm, people, languages, label) = match (tag, fallback) {
         (Some(tag), _) => {
             let listed = |key| clean_multiple(tag.get_strings(key));
             (
@@ -614,7 +645,10 @@ pub fn track_from_file(
                 [ItemKey::Bpm, ItemKey::IntegerBpm]
                     .into_iter()
                     .find_map(|key| parse_bpm(tag.get_string(key)?)),
-                listed(ItemKey::Composer),
+                CREDITED
+                    .iter()
+                    .flat_map(|(key, role)| listed(*key).into_iter().map(move |name| (*role, name)))
+                    .collect::<Vec<_>>(),
                 listed(ItemKey::Language),
                 listed(ItemKey::Label)
                     .into_iter()
@@ -627,14 +661,15 @@ pub fn track_from_file(
             fb.genres,
             fb.moods,
             fb.bpm,
-            fb.composers,
+            fb.people,
             fb.languages,
             fb.label.unwrap_or_default(),
         ),
         (None, None) => Default::default(),
     };
-    // The view credits the track artists itself only while the track has no credits at all.
-    let credits = match composers.is_empty() {
+    // Credits lead with the track artists, so a performer tag never pushes them off the song
+    // page. A file that credits nobody else leaves the artists to the page.
+    let credits = match people.is_empty() {
         true => Vec::new(),
         false => track_artist_refs
             .iter()
@@ -644,11 +679,17 @@ pub fn track_from_file(
                 id: artist.id.clone(),
                 section: None,
             })
-            .chain(composers.into_iter().map(|name| Credit {
-                name,
-                role: "Composer".to_owned(),
-                id: None,
-                section: None,
+            .chain(people.into_iter().map(|(role, name)| {
+                let (name, role) = match role {
+                    "Performer" => performer(name),
+                    role => (name, role.to_owned()),
+                };
+                Credit {
+                    name,
+                    role,
+                    id: None,
+                    section: None,
+                }
             }))
             .collect(),
     };
@@ -1036,6 +1077,19 @@ fn language_code(code: &str) -> String {
         _ => return code.to_owned(),
     };
     short.to_owned()
+}
+
+/// A performer tag as a name and a role. Taggers write the instrument after the name, as in
+/// `Finn Guest (guitar)`, and a tag without one credits a plain performer.
+fn performer(tag: String) -> (String, String) {
+    if let Some((name, instrument)) = tag
+        .strip_suffix(')')
+        .and_then(|rest| rest.rsplit_once(" ("))
+        .filter(|(name, instrument)| !name.trim().is_empty() && !instrument.trim().is_empty())
+    {
+        return (name.trim().to_owned(), Credit::role_name(instrument));
+    }
+    (tag, "Performer".to_owned())
 }
 
 #[cfg(test)]

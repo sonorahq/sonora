@@ -1,10 +1,12 @@
 use std::time::Duration;
 
 use music::{
-    Album, ArtistRef, Playlist, ReleaseType, SavedArtist, Track, TrackId, TrackMeta, UserProfile,
-    iso_8601_to_epoch,
+    Album, ArtistRef, Credit, Playlist, ReleaseType, SavedArtist, Track, TrackId, TrackMeta,
+    UserProfile, iso_8601_to_epoch,
 };
-use opensubsonic::data::{AlbumId3, ArtistId3, Child, ItemDate, ItemGenre, RecordLabel};
+use opensubsonic::data::{
+    AlbumId3, ArtistId3, Child, Contributor, ItemDate, ItemGenre, RecordLabel,
+};
 
 pub fn track(song: Child, cover: Option<String>) -> Track {
     // only an OpenSubsonic server names the album's artists, so a plain one leaves this empty
@@ -55,6 +57,43 @@ pub fn track(song: Child, cover: Option<String>) -> Track {
         .into(),
         ..Track::default()
     }
+}
+
+/// Everyone an OpenSubsonic server credits on a song beyond its artists, such as composers,
+/// producers and the players of each instrument, led by the song's artists. Empty when the
+/// server names nobody else, so the song page keeps crediting the artists by itself.
+pub fn credits(contributors: &[Contributor], artists: &[ArtistRef]) -> Vec<Credit> {
+    let others: Vec<Credit> = contributors
+        .iter()
+        .filter(|person| !matches!(person.role.as_str(), "artist" | "albumartist"))
+        .filter(|person| !person.artist.name.trim().is_empty())
+        .map(|person| Credit {
+            name: person.artist.name.trim().to_owned(),
+            // A performer's sub-role is the instrument or voice they performed with.
+            role: Credit::role_name(
+                person
+                    .sub_role
+                    .as_deref()
+                    .filter(|sub| person.role == "performer" && !sub.trim().is_empty())
+                    .unwrap_or(&person.role),
+            ),
+            id: Some(person.artist.id.clone()).filter(|id| !id.is_empty()),
+            section: None,
+        })
+        .collect();
+    if others.is_empty() {
+        return Vec::new();
+    }
+    artists
+        .iter()
+        .map(|artist| Credit {
+            name: artist.name.clone(),
+            role: "Main artist".to_owned(),
+            id: artist.id.clone(),
+            section: None,
+        })
+        .chain(others)
+        .collect()
 }
 
 /// The genres a song is filed under. An OpenSubsonic server lists each of them, and any other

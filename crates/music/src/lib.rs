@@ -275,13 +275,6 @@ pub trait MusicApi: Send + Sync {
 
     async fn track(&self, track_id: &str) -> Result<Track>;
 
-    /// Everyone the provider credits on a track: performers, writers, producers and engineers,
-    /// with the labels it names as sources. Only the song page asks, so a provider whose track
-    /// already carries its credits, or that knows none beyond the artists, keeps the default.
-    async fn credits(&self, _track_id: &str) -> Result<Vec<Credit>> {
-        Ok(Vec::new())
-    }
-
     /// Resolves a group of track IDs, omitting unavailable rows.
     async fn tracks_by_id(&self, ids: &[String]) -> Result<HashMap<String, Track>> {
         use futures::StreamExt as _;

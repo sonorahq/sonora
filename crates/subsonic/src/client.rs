@@ -1225,15 +1225,21 @@ impl MusicApi for SubsonicClient {
     }
 
     async fn track(&self, track_id: &str) -> Result<Track> {
-        let song = self
+        let mut song = self
             .client
             .get_song(track_id)
             .await
             .map_err(bare)
             .with_context(|| format!("cannot load the song {track_id}"))?;
+        // Only the song page reads a single song, so only it carries the full credits.
+        let contributors = song.contributors.take().unwrap_or_default();
         let mut track = [self.song(song)];
         self.mark_subtitles(&mut track).await;
-        let [track] = track;
+        let [mut track] = track;
+        let credits = wire::credits(&contributors, &track.artist_refs);
+        if !credits.is_empty() {
+            track.meta.edit(|meta| meta.credits = credits);
+        }
         Ok(track)
     }
 

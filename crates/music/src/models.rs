@@ -87,6 +87,16 @@ impl Credit {
         self.section
             .unwrap_or_else(|| CreditSection::of(&self.role))
     }
+
+    /// A role as a provider spells it, trimmed and with its first letter raised, so
+    /// `music publisher` reads `Music publisher` the way every provider names a role.
+    pub fn role_name(raw: &str) -> String {
+        let mut chars = raw.trim().chars();
+        chars
+            .next()
+            .map(|first| first.to_uppercase().chain(chars).collect())
+            .unwrap_or_default()
+    }
 }
 
 /// The groups of a song's credits, in the order the song page shows them.

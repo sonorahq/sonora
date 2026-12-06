@@ -6,7 +6,8 @@ use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use music::connect::{Connect, Pairing};
 use music::features::{
-    CollectionRadio, NewReleases, Pins, PlaylistCovers, PlaylistOrder, PlaylistVisibility, Radio,
+    CollectionRadio, Credits, NewReleases, Pins, PlaylistCovers, PlaylistOrder, PlaylistVisibility,
+    Radio,
 };
 use music::{MediaKind, MusicApi, Stream, escape};
 
@@ -15,8 +16,8 @@ use crate::{
 };
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, CoverSize, Credit,
-    CreditSection, Genre, GenreDetail, HomeFeed, Playlist, PlaylistDetail, RadioSeed, SavedArtist,
-    Track, UserDetail, UserProfile,
+    Genre, GenreDetail, HomeFeed, Playlist, PlaylistDetail, RadioSeed, SavedArtist, Track,
+    UserDetail, UserProfile,
 };
 
 pub struct SpotifyClient {
@@ -136,11 +137,6 @@ impl MusicApi for SpotifyClient {
             .await?
             .remove(&uri)
             .context("track metadata is missing")
-    }
-
-    async fn credits(&self, track_id: &str) -> Result<Vec<Credit>> {
-        let found = self.session.api().track_credits(track_id).await?;
-        Ok(credits(found))
     }
 
     async fn tracks_by_id(&self, ids: &[String]) -> Result<HashMap<String, Track>> {
@@ -406,6 +402,14 @@ impl PlaylistCovers for SpotifyClient {
 }
 
 #[async_trait]
+impl Credits for SpotifyClient {
+    async fn credits(&self, track_id: &str) -> Result<Vec<Credit>> {
+        let found = self.session.api().track_credits(track_id).await?;
+        Ok(crate::credits::credits(found))
+    }
+}
+
+#[async_trait]
 impl PlaylistOrder for SpotifyClient {
     async fn reorder_playlist(
         &self,
@@ -431,60 +435,4 @@ impl Pins for SpotifyClient {
     fn pin_uri(&self, kind: music::PinTargetKind, id: &str) -> Option<String> {
         collection::pin_uri(kind, id)
     }
-}
-
-/// Spotify's credits dialog as song page credits, one per role, then its sources.
-fn credits(found: spotifyapis::proto::track_credits::TrackCredits) -> Vec<Credit> {
-    let mut credits = Vec::new();
-    for group in found.role_credits {
-        let title = group.role_title.to_ascii_lowercase();
-        let section = match title.as_str() {
-            "writers" => CreditSection::Writing,
-            "producers" => CreditSection::Production,
-            "performers" => CreditSection::Performance,
-            other => CreditSection::of(other),
-        };
-        for artist in group.artists {
-            let name = artist.name.trim();
-            if name.is_empty() {
-                continue;
-            }
-            let id = artist
-                .uri
-                .strip_prefix("spotify:artist:")
-                .filter(|id| !id.is_empty())
-                .map(str::to_owned);
-            let roles = match artist.subroles.is_empty() {
-                true => vec![String::new()],
-                false => artist.subroles,
-            };
-            credits.extend(roles.into_iter().map(|role| Credit {
-                name: name.to_owned(),
-                role: capitalised(role.trim()),
-                id: id.clone(),
-                section: Some(section),
-            }));
-        }
-    }
-    credits.extend(
-        found
-            .source_names
-            .into_iter()
-            .filter(|name| !name.trim().is_empty())
-            .map(|name| Credit {
-                name,
-                section: Some(CreditSection::Source),
-                ..Credit::default()
-            }),
-    );
-    credits
-}
-
-/// `main artist` as `Main artist`, the way every provider spells a role.
-fn capitalised(role: &str) -> String {
-    let mut chars = role.chars();
-    chars
-        .next()
-        .map(|first| first.to_uppercase().chain(chars).collect())
-        .unwrap_or_default()
 }

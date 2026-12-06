@@ -286,7 +286,7 @@ pub fn credits(value: &Value, artists: &[ArtistRef]) -> Vec<Credit> {
                 "author" => "Lyricist".to_owned(),
                 "featuring" | "featured_artist" => "Featured artist".to_owned(),
                 other => crate::ddex::role(other)
-                    .unwrap_or_else(|| capitalised(&other.replace('_', " "))),
+                    .unwrap_or_else(|| Credit::role_name(&other.replace('_', " "))),
             };
             names
                 .as_array()
@@ -706,13 +706,4 @@ pub fn unlocks_at(songs: &Value) -> Option<i64> {
         })
         .filter(|at| *at > now)
         .max()
-}
-
-/// `music publisher` as `Music publisher`, the way every provider spells a role.
-fn capitalised(role: &str) -> String {
-    let mut chars = role.chars();
-    chars
-        .next()
-        .map(|first| first.to_uppercase().chain(chars).collect())
-        .unwrap_or_default()
 }

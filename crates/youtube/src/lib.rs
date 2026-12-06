@@ -5,6 +5,7 @@ mod accounts;
 mod auth;
 mod cast;
 mod client;
+mod credits;
 mod genres;
 mod googlecast;
 mod links;
@@ -25,8 +26,8 @@ use std::time::{Duration, SystemTime};
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use music::features::{
-    CollectionRadio, Downloads, Keeps, PlaylistArrival, PlaylistCovers, PlaylistVisibility,
-    Qualities, Radio, SkipSegments, SongArrival,
+    CollectionRadio, Credits, Downloads, Keeps, PlaylistArrival, PlaylistCovers,
+    PlaylistVisibility, Qualities, Radio, SkipSegments, SongArrival,
 };
 use music::{
     AccountChoices, AccountKind, Arrival, Features, InputSource, MusicProvider, PlaybackFactory,
@@ -340,6 +341,7 @@ fn features(client: &Arc<YouTubeClient>) -> Features {
         .with::<dyn CollectionRadio>(client.clone())
         .with::<dyn PlaylistVisibility>(client.clone())
         .with::<dyn SkipSegments>(client.clone())
+        .with::<dyn Credits>(client.clone())
         .fact(Keeps)
         .fact(Downloads)
         .fact(Qualities(playback::QUALITIES))
