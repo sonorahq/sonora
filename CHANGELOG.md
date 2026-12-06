@@ -30,6 +30,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Background vocals in lyrics from Navidrome and other Subsonic servers keep the spaces between their words.
 - With Row height set to Compact, song lists show artists in their own column again instead of under the title, and their rows are as short as they used to be.
 - When songs of one album each have their own cover, your Discord status shows each song's cover instead of keeping the first one for the whole album.
+- With the Centered player bar, a song with many artists cuts their names short instead of running them over the buttons.
 
 ## [0.52.0] - 2026-12-05
 
