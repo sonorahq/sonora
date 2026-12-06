@@ -562,17 +562,21 @@ impl Discord {
     /// `Some(None)`. A missing source or failed upload returns `None` for artwork lookup.
     fn own_upload(&mut self, track: &Track, cx: &App) -> Option<Option<String>> {
         // a provider url or a local file, neither of which leaves the machine, only the picture
-        let source = track
+        let album_cover = track
             .album_id
             .as_ref()
             .and_then(|album| self.cover.read(cx).large_for(album))
-            .map(str::to_owned)
-            .or_else(|| track.cover.as_deref().map(str::to_owned))
-            .filter(|source| {
-                ["https://", "http://", "file://"]
-                    .iter()
-                    .any(|scheme| source.starts_with(scheme))
-            })?;
+            .map(str::to_owned);
+        let own_cover = track.cover.as_deref().map(str::to_owned);
+        let source = match track.id.as_ref().is_some_and(TrackId::is_local) {
+            true => own_cover,
+            false => album_cover.or(own_cover),
+        }
+        .filter(|source| {
+            ["https://", "http://", "file://"]
+                .iter()
+                .any(|scheme| source.starts_with(scheme))
+        })?;
         let settings = self.settings.read(cx);
         let server = match settings.discord_cover_official() {
             true => String::new(),
