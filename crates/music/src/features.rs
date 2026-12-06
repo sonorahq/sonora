@@ -19,7 +19,7 @@ use jiff::civil::Date;
 use crate::{
     Arrival, ArtistCatalogue, ImportedPlaylist, MediaKind, MusicApi, Offer, OutlineEntry,
     PinOutcome, PinTarget, PinTargetKind, RadioSeed, RadioStation, RuleVocabulary, SkipSegment,
-    SmartPlaylist, SmartPlaylistUpdate, SmartRules, StationDraft, Track, TrackTags,
+    SmartPlaylist, SmartPlaylistUpdate, SmartRules, StationDraft, Track, TrackId, TrackTags,
 };
 
 /// A type that can sit in [`Features`]. Only the feature traits and facts of this module
@@ -264,6 +264,15 @@ pub trait SkipSegments: Send + Sync {
     async fn skip_segments(&self, track_id: &str) -> Result<Vec<SkipSegment>>;
 }
 
+/// The service marks songs made by AI, so the queue can leave them out when the listener asks
+/// for that.
+#[async_trait]
+pub trait AiMarks: Send + Sync {
+    /// The ids of those `tracks` the service marks as made by AI. Every track is this
+    /// provider's. A track the service says nothing about counts as made by people.
+    async fn made_by_ai(&self, tracks: &[Track]) -> Result<Vec<TrackId>>;
+}
+
 /// Tracks carry a play count worth a column of its own.
 pub struct Playcounts;
 
@@ -314,6 +323,7 @@ impl Feature for dyn TagEditing {}
 impl Feature for dyn FileDeletion {}
 impl Feature for dyn PlaylistFiles {}
 impl Feature for dyn SkipSegments {}
+impl Feature for dyn AiMarks {}
 impl Feature for Playcounts {}
 impl Feature for Transcodes {}
 impl Feature for Keeps {}

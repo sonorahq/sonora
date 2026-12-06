@@ -11,6 +11,7 @@
 //! from the same endpoints the web player calls, described in [`client`]. One thing is missing
 //! rather than unfinished: lyrics, which the token read off the page has no permission for.
 
+mod ai;
 mod auth;
 mod client;
 mod credits;
@@ -26,8 +27,8 @@ use std::sync::Arc;
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use music::features::{
-    Downloads, EditableLibrary, Keeps, NewReleases, Pins, PlaylistArrival, PlaylistFolders,
-    Qualities, Radio, SongArrival,
+    AiMarks, Downloads, EditableLibrary, Keeps, NewReleases, Pins, PlaylistArrival,
+    PlaylistFolders, Qualities, Radio, SongArrival,
 };
 use music::{
     Arrival, Catalog, Features, InputSource, MusicApi as _, MusicProvider, PromptSink,
@@ -123,6 +124,7 @@ fn session(client: AppleClient, profile: music::UserProfile) -> ProviderSession 
         log::warn!("apple: no widevine module is here yet, so tracks cannot be decrypted");
     }
     let api = Arc::new(client.clone());
+    let marks = Arc::new(ai::Marks::new(client.http().clone()));
     ProviderSession {
         profile,
         playback: playback::factory(client),
@@ -144,6 +146,7 @@ fn session(client: AppleClient, profile: music::UserProfile) -> ProviderSession 
             .with::<dyn Pins>(api.clone())
             .with::<dyn EditableLibrary>(api.clone())
             .with::<dyn PlaylistFolders>(api.clone())
+            .with::<dyn AiMarks>(marks)
             .fact(Keeps)
             .fact(Downloads)
             .fact(Qualities(stream::QUALITIES))

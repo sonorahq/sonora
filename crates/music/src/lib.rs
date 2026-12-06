@@ -3,6 +3,7 @@
 //! as kept tracks, covers and links. Each provider is a crate of its own on top of this
 //! one, so `state` and `views` depend on the contract and never on a provider.
 
+pub mod ai_lists;
 pub mod calendar;
 pub mod connect;
 pub mod cover;

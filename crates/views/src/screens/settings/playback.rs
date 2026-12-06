@@ -5,7 +5,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, Context, Div, MouseUpEvent, SharedString, Window, div, relative};
 use i18n::t;
 use music::drm::Origin;
-use music::features::{SkipSegments, Transcodes};
+use music::features::{AiMarks, SkipSegments, Transcodes};
 use music::{Codec, Encoding, Offer, Quality, Transcode};
 use state::{CdmState, Shelf, Sleep, SoloistState};
 use ui::{ActiveTheme as _, Button, MenuItem, OptionCard, Picker, Scrubber, Switch, Text};
@@ -38,6 +38,9 @@ impl SettingsView {
         let mut playing = vec![Slot::Normalisation, Slot::Gapless];
         if features.has::<dyn SkipSegments>() {
             playing.push(Slot::SponsorBlock);
+        }
+        if features.has::<dyn AiMarks>() {
+            playing.push(Slot::SkipAiMusic);
         }
         playing.extend([Slot::Sleep, Slot::StayAwake]);
         let mut groups = vec![Group::new("settings-group-playing").rows(playing)];
@@ -109,6 +112,20 @@ impl SettingsView {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.settings
                         .update(cx, |settings, cx| settings.set_sponsorblock(!on, cx));
+                }))
+                .into_any_element(),
+        )
+    }
+
+    pub(super) fn skip_ai_music_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.settings.read(cx).skip_ai_music();
+        self.row(
+            t!("settings-skip-ai-music"),
+            Switch::new("skip-ai-music", on)
+                .name(t!("settings-skip-ai-music"))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.settings
+                        .update(cx, |settings, cx| settings.set_skip_ai_music(!on, cx));
                 }))
                 .into_any_element(),
         )
