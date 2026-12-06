@@ -912,9 +912,10 @@ fn rank_kept(
     all.into_iter().map(|scored| scored.hit).collect()
 }
 
-/// The hits of a search the provider ranked across every kind at once: what the library and the
-/// stations hold that fits `asked` first, ranked as `rank_kept` ranks them, then the provider's
-/// rows in its own order, less those already listed. No artist or album is drawn from the
+/// The hits of a search the provider ranked across every kind at once: the provider's first row
+/// when it is not a song, then what the library and the stations hold that fits `asked`, ranked
+/// as `rank_kept` ranks them, then the provider's other rows in its own order, less those already
+/// listed. No artist or album is drawn from the
 /// provider's songs, since its ranking already picked the ones that fit.
 fn in_provider_order(
     rows: SearchRows<'_>,
@@ -985,12 +986,21 @@ fn in_provider_order(
             }),
     );
     found.sort_by_key(|(at, _)| *at);
-    hits.extend(
-        found
-            .into_iter()
-            .map(|(_, hit)| hit)
-            .filter(|hit| listed.insert(hit.key())),
-    );
+    let mut found = found.into_iter().map(|(_, hit)| hit).peekable();
+    // The provider's best answer leads when it is an artist, album or playlist, so the library's
+    // songs that mention its name never bury it. A song it puts first leaves the library ahead,
+    // since the listener's own copy is the one they are after.
+    if let Some(top) = found.next_if(|hit| hit.kind() != Kind::Song) {
+        let key = top.key();
+        match hits.iter().position(|hit| hit.key() == key) {
+            Some(at) => hits[..=at].rotate_right(1),
+            None => {
+                listed.insert(key);
+                hits.insert(0, top);
+            }
+        }
+    }
+    hits.extend(found.filter(|hit| listed.insert(hit.key())));
     hits
 }
 
