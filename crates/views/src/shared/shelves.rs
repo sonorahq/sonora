@@ -557,55 +557,106 @@ fn slide(
     glide.aim(handle, point(next, at.y), window);
 }
 
-/// One horizontal card rail outside a shelf page: a heading with paging arrows over a
-/// sideways scroller. Artist and album pages draw their recommendations with these, so
-/// neither rebuilds the scroll plumbing a shelf keeps for its sections.
-pub(crate) struct Rail {
+/// Draws the card at a place in a rail once it scrolls into view.
+type DrawCard = Box<dyn Fn(usize, &mut Window, &mut App) -> AnyElement>;
+
+/// One horizontal card rail outside a shelf page: a heading with paging arrows over a sideways
+/// scroller. Artist and album pages draw their recommendations with these, so neither rebuilds
+/// the scroll plumbing a shelf keeps for its sections. A rail given no cards stands in for them
+/// with skeleton tiles while they are on their way.
+#[derive(IntoElement)]
+pub(crate) struct CardRail {
+    tag: &'static str,
+    place: usize,
+    title: SharedString,
+    tile: Pixels,
+    columns: usize,
+    cards: Option<(usize, DrawCard)>,
+    /// What the rail recommends from, so it starts over at its first card for another one.
+    subject: SharedString,
+}
+
+/// What a rail keeps between frames: where it is scrolled to and the glide that eases the wheel
+/// and the arrows.
+struct RailState {
     scroll: ScrollHandle,
     glide: Glide,
 }
 
-impl Rail {
-    /// A rail that reports its scrolls to `host`, the page holding it.
-    pub(crate) fn new(host: EntityId) -> Self {
-        let mut glide = Glide::default();
-        glide.watch(host);
+impl CardRail {
+    /// A rail under `title`, unique on its page by `tag` and `place`. `tile` is how wide one card
+    /// stands and `columns` how many fit across, which decides whether the paging arrows show.
+    pub(crate) fn new(
+        tag: &'static str,
+        place: usize,
+        title: SharedString,
+        tile: Pixels,
+        columns: usize,
+    ) -> Self {
         Self {
-            scroll: ScrollHandle::new(),
-            glide,
-        }
-    }
-
-    /// Catches the glide up with its scroller before the frame draws it.
-    pub(crate) fn sync(&self) {
-        self.glide.sync(&self.scroll);
-    }
-
-    /// The rail under its heading: the title with paging arrows beside it while the cards
-    /// overflow, and the cards in a sideways scroller. `notify` repaints the page holding the rail, which the arrows
-    /// need to refresh themselves.
-    pub(crate) fn render(
-        &self,
-        spec: RailSpec,
-        window: &Window,
-        cx: &mut App,
-        notify: &Rc<dyn Fn(&mut App)>,
-        draw: impl Fn(usize, &mut Window, &mut App) -> AnyElement + 'static,
-    ) -> AnyElement {
-        let RailSpec {
             tag,
             place,
             title,
-            count,
             tile,
             columns,
-        } = spec;
+            cards: None,
+            subject: SharedString::default(),
+        }
+    }
+
+    /// Names what the rail recommends from, such as the album whose page it stands on. The
+    /// rail starts over at its first card when the page shows another one.
+    pub(crate) fn subject(mut self, subject: impl Into<SharedString>) -> Self {
+        self.subject = subject.into();
+        self
+    }
+
+    /// Fills the rail with `count` cards, each drawn by `draw` once it scrolls into view.
+    pub(crate) fn cards(
+        mut self,
+        count: usize,
+        draw: impl Fn(usize, &mut Window, &mut App) -> AnyElement + 'static,
+    ) -> Self {
+        self.cards = Some((count, Box::new(draw)));
+        self
+    }
+}
+
+impl RenderOnce for CardRail {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Self {
+            tag,
+            place,
+            title,
+            tile,
+            columns,
+            cards,
+            subject,
+        } = self;
         let tall = Card::tile_height(tile, window, cx);
         let inset = cx.theme().metrics.inset;
-        let scrolled = self.scroll.clone();
-        let glided = self.glide.clone();
+        let Some((count, draw)) = cards else {
+            return pending_rail(title, tile, columns, window, cx);
+        };
+
+        let page = window.current_view();
+        let key = ElementId::NamedInteger(format!("{tag}-rail-{subject}").into(), place as u64);
+        let state = window.use_keyed_state(key, cx, |_, _| {
+            let mut glide = Glide::default();
+            glide.watch(page);
+            RailState {
+                scroll: ScrollHandle::new(),
+                glide,
+            }
+        });
+        let (scroll, glide) = {
+            let state = state.read(cx);
+            (state.scroll.clone(), state.glide.clone())
+        };
+        glide.sync(&scroll);
+        let (scrolled, glided) = (scroll.clone(), glide.clone());
         let arrows = match count > columns {
-            true => Some(arrows(tag, place, &self.scroll, &self.glide, notify)),
+            true => Some(arrows(tag, place, &scroll, &glide, page)),
             false => None,
         };
 
@@ -632,7 +683,7 @@ impl Rail {
             .child(Hold::new(
                 (tag, place),
                 Axis::Horizontal,
-                &self.scroll,
+                &scroll,
                 div()
                     .id((tag, place))
                     .w_full()
@@ -641,7 +692,7 @@ impl Rail {
                     .fade_sides(inset, inset)
                     .overflow_x_scroll()
                     .restrict_scroll_to_axis()
-                    .track_scroll(&self.scroll)
+                    .track_scroll(&scroll)
                     .on_scroll(move |event: &ScrollEvent, window, cx| {
                         ui::hold_swipe(event, &scrolled, cx);
                         if !sideways(event) {
@@ -655,76 +706,65 @@ impl Rail {
                             .hold()
                             .rows(std::iter::repeat_n(tile, count))
                             .gap(RAIL_GAP)
-                            .draw(draw),
+                            .draw(move |index, window, cx| draw(index, window, cx)),
                     ),
             ))
             .into_any_element()
     }
-
-    /// The rail while its cards are still on their way: the heading over skeleton tiles.
-    pub(crate) fn pending(
-        title: SharedString,
-        tile: Pixels,
-        columns: usize,
-        window: &Window,
-        cx: &mut App,
-    ) -> AnyElement {
-        let tall = Card::tile_height(tile, window, cx);
-        let inset = cx.theme().metrics.inset;
-
-        div()
-            .flex()
-            .flex_col()
-            .mx(-inset)
-            .gap_3()
-            .child(
-                div()
-                    .flex()
-                    .px(inset)
-                    .items_end()
-                    .h(head(window, cx))
-                    .child({
-                        let id = SharedString::from(format!("rail-pending-heading-{title}"));
-                        Label::new(title).title().heading(id, 2)
-                    }),
-            )
-            .child(
-                div()
-                    .flex()
-                    .w_full()
-                    .px(inset)
-                    .h(tall)
-                    .gap(RAIL_GAP)
-                    .overflow_hidden()
-                    .children((0..=columns).map(|place| {
-                        Card::skeleton(("rail-pending", place))
-                            .tile(tile)
-                            .into_any_element()
-                    })),
-            )
-            .into_any_element()
-    }
 }
 
-/// What a rail draws: its heading and the cards behind it. `tile` is how wide one card
-/// stands and `columns` how many fit across, which is what decides whether the paging
-/// arrows show.
-pub(crate) struct RailSpec {
-    pub tag: &'static str,
-    pub place: usize,
-    pub title: SharedString,
-    pub count: usize,
-    pub tile: Pixels,
-    pub columns: usize,
+/// A rail while its cards are still on their way: the heading over skeleton tiles.
+fn pending_rail(
+    title: SharedString,
+    tile: Pixels,
+    columns: usize,
+    window: &Window,
+    cx: &App,
+) -> AnyElement {
+    let tall = Card::tile_height(tile, window, cx);
+    let inset = cx.theme().metrics.inset;
+
+    div()
+        .flex()
+        .flex_col()
+        .mx(-inset)
+        .gap_3()
+        .child(
+            div()
+                .flex()
+                .px(inset)
+                .items_end()
+                .h(head(window, cx))
+                .child({
+                    let id = SharedString::from(format!("rail-pending-heading-{title}"));
+                    Label::new(title).title().heading(id, 2)
+                }),
+        )
+        .child(
+            div()
+                .flex()
+                .w_full()
+                .px(inset)
+                .h(tall)
+                .gap(RAIL_GAP)
+                .overflow_hidden()
+                .children((0..=columns).map(|place| {
+                    Card::skeleton(("rail-pending", place))
+                        .tile(tile)
+                        .into_any_element()
+                })),
+        )
+        .into_any_element()
 }
 
-/// The paging arrows of a rail head, which is what tells a crowded rail from a short one.
+/// The paging arrows of a rail head, which is what tells a crowded rail from a short one. A
+/// press repaints `page`, the view holding the rail, so the arrows refresh themselves.
 fn arrows(
     tag: &'static str,
     place: usize,
     scroll: &ScrollHandle,
     glide: &Glide,
-    notify: &Rc<dyn Fn(&mut App)>,
+    page: EntityId,
 ) -> AnyElement {
     let at = glide.goal(scroll).x;
     let reach = scroll.max_offset().x;
@@ -740,7 +780,7 @@ fn arrows(
                 false,
                 scroll,
                 glide,
-                notify,
+                page,
             )
             .disabled(at >= -STEADY),
         )
@@ -750,7 +790,7 @@ fn arrows(
                 true,
                 scroll,
                 glide,
-                notify,
+                page,
             )
             .disabled(reach > Pixels::ZERO && at <= STEADY - reach),
         )
@@ -762,11 +802,10 @@ fn arrow(
     forward: bool,
     scroll: &ScrollHandle,
     glide: &Glide,
-    notify: &Rc<dyn Fn(&mut App)>,
+    page: EntityId,
 ) -> Button {
     let scroll = scroll.clone();
     let glide = glide.clone();
-    let notify = notify.clone();
 
     Button::new(id)
         .small()
@@ -781,7 +820,7 @@ fn arrow(
         })
         .on_click(move |_, window, cx| {
             slide(&scroll, &glide, forward, None, window);
-            notify(cx);
+            cx.notify(page);
         })
 }
 
