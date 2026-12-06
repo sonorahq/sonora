@@ -34,6 +34,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - With the Centered player bar, a song with many artists cuts their names short instead of running them over the buttons.
 - With Soloist 2.0, songs from a shuffled queue or from Liked Songs play again instead of stopping at 0:00.
 - Local MP3 and WAV files whose year tag holds a full date, such as 2020-05-01, show their year again, and the tag editor shows and saves the whole date instead of only the year.
+- When a Soloist update cannot start a song, Sonora starts it another way and goes back to the Soloist build you had before.
 
 ## [0.52.0] - 2026-12-05
 

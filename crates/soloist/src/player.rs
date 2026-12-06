@@ -139,7 +139,8 @@ async fn drive(
 ) -> bool {
     let data = supervised.data.to_owned();
     let (launched, mut launches) = watch::channel(0u64);
-    let supervision = supervise(supervised, &launched);
+    let (stalls, stalled) = mpsc::unbounded_channel();
+    let supervision = supervise(supervised, &launched, stalled);
     tokio::pin!(supervision);
     let mut socket: Option<Socket> = None;
     let mut opening: Option<Opening> = None;
@@ -183,6 +184,9 @@ async fn drive(
         }
         for requeue in std::mem::take(&mut desk.requeues) {
             writes.send(Write::Requeue(requeue)).ok();
+        }
+        if std::mem::take(&mut desk.stalled) {
+            stalls.send(()).ok();
         }
         let Some(open) = &mut socket else {
             desk.outbox.clear();
@@ -247,8 +251,14 @@ fn write(
 }
 
 /// Retries recoverable failures. Only consecutive login refusals end supervision. Every daemon it
-/// starts moves `launched` on, so the connection is opened afresh.
-async fn supervise(supervised: Supervised<'_>, launched: &watch::Sender<u64>) {
+/// starts moves `launched` on, so the connection is opened afresh. A daemon that stopped a song
+/// as soon as Spotify started it, which `stalls` says, gives way to the build kept from before
+/// the last update when there is one.
+async fn supervise(
+    supervised: Supervised<'_>,
+    launched: &watch::Sender<u64>,
+    mut stalls: mpsc::UnboundedReceiver<()>,
+) {
     const RETRY_FIRST: Duration = Duration::from_secs(5);
     const RETRY_LAST: Duration = Duration::from_secs(60);
 
@@ -268,13 +278,42 @@ async fn supervise(supervised: Supervised<'_>, launched: &watch::Sender<u64>) {
         let exit = match launch(api_key, data, flags).await {
             Ok(daemon) => {
                 launched.send_modify(|launches| *launches += 1);
-                child
-                    .insert(daemon)
-                    .wait(|_| {})
-                    .await
-                    .map_err(anyhow::Error::from)
+                let daemon = child.insert(daemon);
+                loop {
+                    tokio::select! {
+                        exit = daemon.wait(|_| {}) => break Ended::Exit(exit.map_err(anyhow::Error::from)),
+                        Some(()) = stalls.recv() => {
+                            let earlier = tokio::task::spawn_blocking(binary::earlier).await;
+                            if let Ok(Some(earlier)) = earlier {
+                                break Ended::Stalled(earlier);
+                            }
+                        }
+                    }
+                }
             }
-            Err(error) => Err(error),
+            Err(error) => Ended::Exit(Err(error)),
+        };
+        let exit = match exit {
+            Ended::Exit(exit) => exit,
+            Ended::Stalled(earlier) => {
+                if let Some(daemon) = child.as_mut() {
+                    daemon.stop().await;
+                }
+                *child = None;
+                match tokio::task::spawn_blocking(binary::roll_back).await {
+                    Ok(Ok(_)) => log::warn!(
+                        "soloist: going back to {} since this build stops songs",
+                        earlier.version
+                    ),
+                    Ok(Err(error)) => {
+                        log::warn!("soloist: cannot go back to {}: {error:#}", earlier.version)
+                    }
+                    Err(error) => {
+                        log::warn!("soloist: cannot go back to {}: {error}", earlier.version)
+                    }
+                }
+                continue;
+            }
         };
         if started.elapsed() >= RETRY_LAST {
             delay = RETRY_FIRST;
@@ -310,6 +349,15 @@ async fn supervise(supervised: Supervised<'_>, launched: &watch::Sender<u64>) {
         tokio::time::sleep(delay).await;
         delay = (delay * 2).min(RETRY_LAST);
     }
+}
+
+/// How a daemon's run ended.
+enum Ended {
+    /// It exited, or a sign-in refusal ended it with no status.
+    Exit(Result<Option<std::process::ExitStatus>>),
+    /// It stopped a song as soon as Spotify started it, and the earlier build named here is
+    /// there to take over.
+    Stalled(binary::Build),
 }
 
 /// Connects to the daemon's WebSocket once it has written its port, retrying until it answers.
