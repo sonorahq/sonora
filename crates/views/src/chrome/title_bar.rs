@@ -541,7 +541,17 @@ impl Render for TitleBar {
                     .gap(panels::spacing(window))
                     .items_center()
                     .when(navigation, |this| this.child(start))
-                    .when(dev_badge_shown(), |this| this.child(dev_badge()))
+                    .when(dev_badge_shown(), |this| {
+                        let shift = panels::carry(Slot::TitleStart, cx);
+                        this.child(
+                            div()
+                                .min_w_0()
+                                .when(shift != Pixels::ZERO, |badge| {
+                                    badge.layer_translate(gpui::point(shift, Pixels::ZERO))
+                                })
+                                .child(dev_badge()),
+                        )
+                    })
                     .child(div().flex_1())
                     .when(navigation, |this| {
                         this.child(end).child(
