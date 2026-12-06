@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use music::connect::QueuedTrack;
-use music::{ArtistRef, Track, TrackId};
+use music::{ArtistRef, ItemId, Track, TrackId};
 use serde::{Deserialize, Serialize};
 
 mod sections;
@@ -61,7 +61,7 @@ pub struct Stub {
     #[serde(skip_serializing_if = "str::is_empty")]
     pub album_artist: Arc<str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub album_id: Option<Arc<str>>,
+    pub album_id: Option<ItemId>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cover: Option<Arc<str>>,
     pub seconds: f32,
@@ -1448,7 +1448,7 @@ mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
-    use music::{ArtistRef, Track, TrackId};
+    use music::{ArtistRef, ItemId, Track, TrackId};
 
     use super::{
         Entry, gap_target, hydrate, in_order, local, move_item, record, restore, scramble,
@@ -1703,7 +1703,7 @@ mod tests {
         source.artist_refs = Arc::from([
             ArtistRef {
                 name: "One".to_owned(),
-                id: Some("a1".to_owned()),
+                id: Some(ItemId::provider("a1")),
                 channel: false,
             },
             ArtistRef {
@@ -1713,7 +1713,7 @@ mod tests {
             },
         ]);
         source.album = "Album".into();
-        source.album_id = Some("al".into());
+        source.album_id = Some(ItemId::provider("al"));
         source.cover = Some("https://cover".into());
         source.explicit = true;
 

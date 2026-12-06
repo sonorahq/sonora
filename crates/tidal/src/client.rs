@@ -20,8 +20,8 @@ use music::cover::{self, CoverLimits};
 use music::features::{CollectionRadio, PlaylistCovers, PlaylistVisibility, Radio};
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Encoding, Genre,
-    GenreDetail, GenreItem, GenreSection, HomeFeed, MediaKind, MusicApi, Offer, Page, Pages,
-    Playlist, PlaylistDetail, Quality, RadioSeed, SUGGESTIONS, SavedArtist, SignInFailure,
+    GenreDetail, GenreItem, GenreSection, HomeFeed, ItemId, MediaKind, MusicApi, Offer, Page,
+    Pages, Playlist, PlaylistDetail, Quality, RadioSeed, SUGGESTIONS, SavedArtist, SignInFailure,
     SignInProblem, Track, UserProfile, distinct_covers, escape,
 };
 use reqwest::{Method, StatusCode};
@@ -930,7 +930,7 @@ impl TidalClient {
             .find_map(|module| module.get("mix").and_then(wire::mix))
             .unwrap_or_else(|| Playlist {
                 revision: None,
-                id: format!("{}{mix_id}", wire::MIX),
+                id: ItemId::provider(format!("{}{mix_id}", wire::MIX)),
                 name: wire::text(&page, "title").unwrap_or_default().to_owned(),
                 owner: "TIDAL".to_owned(),
                 owner_id: String::new(),
@@ -1469,7 +1469,7 @@ impl MusicApi for TidalClient {
             (Err(error), Err(_)) => return Err(error.context("cannot read any recommendations")),
             (more_by, similar) => (more_by.unwrap_or_default(), similar.unwrap_or_default()),
         };
-        let mut seen = HashSet::from([album_id.to_owned()]);
+        let mut seen = HashSet::from([ItemId::provider(album_id)]);
         let mut liked: Vec<Album> = wire::distinct(wire::without(more_by, album_id))
             .into_iter()
             .filter(|album| seen.insert(album.id.clone()))
@@ -1479,7 +1479,7 @@ impl MusicApi for TidalClient {
             let lenders: Vec<String> = similar
                 .iter()
                 .take(SIMILAR_ARTISTS)
-                .map(|artist| artist.id.clone())
+                .map(|artist| artist.id.to_string())
                 .collect();
             let lent = stream::iter(lenders)
                 .map(|id| async move {

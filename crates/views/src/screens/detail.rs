@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use i18n::t;
 use music::features::PlaylistArrival;
-use music::{Album, AlbumDetail, Arrival, Playlist, ReleaseType, Track};
+use music::{Album, AlbumDetail, Arrival, ItemId, Playlist, ReleaseType, Track};
 use router::{Destination, navigate};
 use state::{
     AppSettings, Collection, Detail, DownloadsChanged, LibraryEvent, Origin, Outcome, Playback,
@@ -36,6 +36,7 @@ use crate::shared::cover_viewer::CoverViewer;
 use crate::shared::hero::{
     ACTION_GAP, HeroMetaStrip, HeroPlayButton, PageHero, copyright_notices, release_date_label,
 };
+use crate::shared::shelved::Shelved;
 use crate::shared::shelves::{Rail, RailSpec};
 use crate::shared::tracks::{
     PlaybackStatus, TrackField, TrackSource, Tracks, drop_picked, playback_status, playlist_columns,
@@ -104,7 +105,7 @@ pub(crate) struct DetailView {
     sorted: Option<String>,
     /// The row the listener last moved and the track on it, kept picked across rebuilds.
     moved: Option<(usize, music::TrackId)>,
-    shown: Option<String>,
+    shown: Option<ItemId>,
     context_menu: Option<Point<Pixels>>,
     cover_viewer: Entity<CoverViewer>,
     countdown_tick: Option<Task<()>>,
@@ -176,7 +177,7 @@ impl DetailView {
         });
 
         cx.observe(&detail, |this, detail, cx| {
-            let shown = detail.read(cx).id().map(str::to_owned);
+            let shown = detail.read(cx).id().cloned();
             if this.shown != shown {
                 this.shown = shown;
                 this.moved = None;
@@ -212,7 +213,7 @@ impl DetailView {
                     return;
                 };
                 let trail = router::trail(cx);
-                if trail.read(cx).current() != router::Destination::Playlist(id.clone().into()) {
+                if trail.read(cx).current() != router::Destination::Playlist(id.text().into()) {
                     return;
                 }
                 match trail.read(cx).can_go_back() {
@@ -230,7 +231,7 @@ impl DetailView {
             cx.subscribe(&detail, |_, _, event, cx| {
                 let state::DetailEvent::AlbumGone(id) = event;
                 if router::trail(cx).read(cx).current()
-                    == router::Destination::Album(id.clone().into())
+                    == router::Destination::Album(id.text().into())
                 {
                     router::replace(router::Destination::Library(router::LibraryTab::Albums), cx);
                 }
@@ -538,7 +539,7 @@ impl DetailView {
         let cover = header.and_then(|header| header.cover.clone());
         let detail = self.detail.read(cx);
         let pin = match kind {
-            Collection::Album => detail.album().map(|album| album.id.as_str()),
+            Collection::Album => detail.album().map(|album| &album.id),
             Collection::Playlist => detail.id(),
         }
         .map(|id| {
@@ -546,7 +547,7 @@ impl DetailView {
                 Collection::Album => PinKind::Album,
                 Collection::Playlist => PinKind::Playlist,
             };
-            Pin::new(kind, id, title.clone()).cover(cover.clone())
+            Pin::new(kind, id.to_string(), title.clone()).cover(cover.clone())
         });
 
         let view = self.me.clone();
@@ -583,7 +584,7 @@ impl DetailView {
 
     /// Opens the album's or the playlist's `large` cover in the viewer.
     fn open_cover_viewer(&mut self, title: SharedString, large: String, cx: &mut Context<Self>) {
-        let owner = self.detail.read(cx).id().map(str::to_owned);
+        let owner = self.detail.read(cx).id().map(Shelved::item);
         self.cover_viewer.update(cx, |viewer, cx| {
             viewer.open(owner, title, large, false, cx);
         });
@@ -658,8 +659,8 @@ impl DetailView {
         let sonora = Sonora::global(cx);
         let downloads = sonora.downloads.clone();
         let detail = self.detail.read(cx);
-        let id = detail.id()?.to_owned();
-        if music::is_local_id(&id) {
+        let id = detail.id()?.clone();
+        if id.is_local() {
             return None;
         }
         let kind = detail.header()?.kind;
@@ -865,10 +866,10 @@ impl DetailView {
 impl Render for DetailView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let detail = self.detail.read(cx);
-        let owner = detail.id().map(str::to_owned);
+        let owner = detail.id().map(Shelved::item);
         let cover = detail.header().and_then(|header| header.cover.clone());
         self.cover_viewer.update(cx, |viewer, cx| {
-            viewer.close_if_stale(owner.as_deref(), cover.as_deref(), window, cx)
+            viewer.close_if_stale(owner.as_ref(), cover.as_deref(), window, cx)
         });
         if let Some(failure) = self.failure(cx) {
             return div()
@@ -980,7 +981,7 @@ impl DetailView {
         if kept && detail.error().is_none() {
             return None;
         }
-        let reason = match trouble::unreachable(&id, cx) {
+        let reason = match trouble::unreachable(Shelf::of(&id), cx) {
             true => None,
             false => Some(self.detail.read(cx).error()?.to_owned()),
         };

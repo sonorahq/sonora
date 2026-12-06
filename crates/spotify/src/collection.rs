@@ -16,8 +16,8 @@ use tokio::sync::mpsc;
 use super::albums::{ALBUM_PREFIX, hydrate_saved_albums};
 use crate::{auth::sign_in_error, feeds, wire};
 use music::{
-    ArtistRef, Credit, GenreItem, Page, PinTarget, PinTargetKind, SavedCollectionPages, Track,
-    TrackId, TrackMeta,
+    ArtistRef, Credit, GenreItem, ItemId, Page, PinTarget, PinTargetKind, SavedCollectionPages,
+    Track, TrackId, TrackMeta,
 };
 use spotifyapis::proto::collection::{CollectionItem, DeltaRequest, PageRequest, WriteRequest};
 use spotifyapis::proto::extended_metadata::{
@@ -383,7 +383,7 @@ pub(super) fn track_from(uri: &str, track: &TrackMessage) -> Track {
             .album
             .as_ref()
             .and_then(|album| base62(album.gid()))
-            .map(Into::into),
+            .map(ItemId::provider),
         cover: track.album.as_ref().and_then(cover_url).map(Into::into),
         duration: Duration::from_millis(track.duration_ms.unwrap_or_default().max(0) as u64),
         added_at: None,
@@ -422,7 +422,7 @@ pub(super) fn track_from(uri: &str, track: &TrackMessage) -> Track {
                     Some(Credit {
                         name,
                         role: role.to_owned(),
-                        id: base62(credit.artist_gid()),
+                        id: base62(credit.artist_gid()).map(ItemId::provider),
                     })
                 })
                 .collect(),
@@ -439,7 +439,7 @@ pub(crate) fn artists_from(artists: &[ArtistMessage]) -> (String, Vec<ArtistRef>
             let name = non_empty(artist.name.as_deref())?.to_owned();
             Some(ArtistRef {
                 name,
-                id: base62(artist.gid()),
+                id: base62(artist.gid()).map(ItemId::provider),
                 channel: false,
             })
         })
@@ -623,7 +623,11 @@ pub(super) async fn pins(session: &Session) -> Result<Vec<PinTarget>> {
     Ok(pins
         .into_iter()
         .map(|(kind, uri)| {
-            let id = uri.rsplit_once(':').unwrap_or_default().1;
+            let tail = uri.rsplit_once(':').unwrap_or_default().1;
+            let id = match kind {
+                PinTargetKind::LikedSongs => "",
+                _ => tail,
+            };
             let card = match cards.remove(&uri) {
                 Some(GenreItem::Playlist(item)) => Some((item.name, String::new(), item.cover)),
                 Some(GenreItem::Album(item)) => Some((item.name, item.artists, item.cover)),
@@ -631,9 +635,9 @@ pub(super) async fn pins(session: &Session) -> Result<Vec<PinTarget>> {
                 _ => None,
             };
             let (name, subtitle, cover) =
-                card.unwrap_or_else(|| (id.to_owned(), String::new(), None));
+                card.unwrap_or_else(|| (tail.to_owned(), String::new(), None));
             PinTarget {
-                uri,
+                id: ItemId::provider(id),
                 name,
                 subtitle,
                 cover,

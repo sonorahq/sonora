@@ -7,7 +7,7 @@ use gpui::{
 use i18n::t;
 use music::{Credit, Lyrics, Track};
 use router::{Destination, Link as _};
-use state::{LyricsState, Outcome, Playback, SongDetail, SongPageChanged, Sonora, Toasts};
+use state::{LyricsState, Outcome, Playback, Shelf, SongDetail, SongPageChanged, Sonora, Toasts};
 use ui::{
     ActiveTheme as _, Avatar, Button, Fact, Glowing as _, InfoCard, Initials, Popup, Scrollbar,
     Scroller, Skeleton, Tails as _, Text, clock,
@@ -21,6 +21,7 @@ use crate::shared::hero::{
 };
 use crate::shared::menus::ItemMenu;
 use crate::shared::pins::Pinned as _;
+use crate::shared::shelved::Shelved;
 use crate::shared::trouble;
 
 const PANEL: Pixels = px(300.);
@@ -127,7 +128,7 @@ impl SongView {
     /// Opens the song's `large` cover in the viewer.
     fn open_cover_viewer(
         &mut self,
-        owner: Option<String>,
+        owner: Option<Shelved>,
         title: SharedString,
         large: String,
         cx: &mut Context<Self>,
@@ -169,7 +170,7 @@ impl SongView {
                         .label(t!("song-view-album"))
                         .outline()
                         .on_click(move |_, _, cx| {
-                            router::navigate(Destination::Album(album_id.clone().into()), cx);
+                            router::navigate(Destination::Album(album_id.text().into()), cx);
                         }),
                 )
             })
@@ -182,7 +183,7 @@ impl SongView {
         let view = self.me.clone();
         let view_cover = cover.clone().map(|cover| {
             let view = self.me.clone();
-            let owner = track.id.as_ref().map(ToString::to_string);
+            let owner = track.id.as_ref().map(Shelved::track);
             let title = SharedString::from(track.name.clone());
             move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
                 view.update(cx, |this, cx| {
@@ -363,7 +364,11 @@ impl SongView {
                     .flex_col()
                     .gap_3()
                     .children(rows.into_iter().enumerate().map(|(index, credit)| {
-                        let portrait = credit.id.as_ref().and_then(|id| portraits.get(id)).cloned();
+                        let portrait = credit
+                            .id
+                            .as_ref()
+                            .and_then(|id| portraits.get(id.as_str()))
+                            .cloned();
                         let avatar = match portrait {
                             Some(portrait) => Avatar::new(Some(portrait))
                                 .size(theme.metrics.thumb)
@@ -424,7 +429,7 @@ impl SongView {
                                 .aria_description(role)
                                 .cursor_pointer()
                                 .rounded(theme.radius)
-                                .link(Destination::Artist(id.into()))
+                                .link(Destination::Artist(id.text().into()))
                                 .glowed(theme.secondary_hover)
                                 .into_any_element(),
                             None => row.into_any_element(),
@@ -590,7 +595,7 @@ impl SongView {
             about_modal(
                 artist.name.clone().into(),
                 artist.biography.clone(),
-                artist_id.map(Into::into),
+                artist_id.map(|id| id.text().into()),
                 &self.about_bar,
                 cx,
             )
@@ -618,7 +623,7 @@ impl SongView {
     /// Opening the same song again is the retry.
     fn failure(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let id = self.detail.read(cx).id()?.to_owned();
-        let reason = match trouble::unreachable(&id, cx) {
+        let reason = match trouble::unreachable(Shelf::of_track(&id), cx) {
             true => None,
             false => Some(self.detail.read(cx).error()?.to_owned()),
         };
@@ -644,12 +649,12 @@ impl SongView {
 impl Render for SongView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let shown = self.detail.read(cx).track().map(|track| {
-            let owner = track.id.as_ref().map(ToString::to_string);
+            let owner = track.id.as_ref().map(Shelved::track);
             (owner, self.cover(track, cx))
         });
         let (owner, cover) = shown.unwrap_or_default();
         self.cover_viewer.update(cx, |viewer, cx| {
-            viewer.close_if_stale(owner.as_deref(), cover.as_deref(), window, cx)
+            viewer.close_if_stale(owner.as_ref(), cover.as_deref(), window, cx)
         });
         if let Some(failure) = self.failure(cx) {
             return div()

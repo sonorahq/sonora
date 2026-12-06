@@ -10,6 +10,7 @@ pub mod credentials;
 pub mod drm;
 pub mod escape;
 pub mod features;
+mod item_id;
 pub mod link;
 mod models;
 pub mod order;
@@ -19,6 +20,7 @@ mod redact;
 pub mod smart;
 pub mod stations;
 pub mod tls;
+pub use item_id::ItemId;
 mod track_id;
 pub use track_id::TrackId;
 pub mod trouble;
@@ -72,20 +74,6 @@ pub const SUGGESTIONS: usize = 10;
 
 /// The duration tolerance for recognizing the same recording across releases.
 const SAME_SONG: Duration = Duration::from_secs(5);
-
-/// Whether `id` names something of the music folder: a file, or an album, artist, playlist or
-/// genre built from its tags.
-pub fn is_local_id(id: &str) -> bool {
-    [
-        LOCAL_TRACK_PREFIX,
-        LOCAL_ALBUM_PREFIX,
-        LOCAL_ARTIST_PREFIX,
-        LOCAL_PLAYLIST_PREFIX,
-        LOCAL_GENRE_PREFIX,
-    ]
-    .iter()
-    .any(|prefix| id.starts_with(prefix))
-}
 
 pub fn distinct_covers<'a>(
     tracks: impl IntoIterator<Item = &'a Track>,
@@ -1275,8 +1263,14 @@ pub struct Libraries {
 pub trait MusicProvider: Send + Sync {
     fn name(&self) -> &'static str;
     /// The slug this account goes by in settings, caches and downloads. A provider's further
-    /// accounts carry a suffix that [`credentials::kind`] strips.
+    /// accounts carry a suffix after the provider's own slug.
     fn slug(&self) -> &'static str;
+
+    /// The provider this account is one of, the same slug for each of its accounts. Only a
+    /// provider that keeps several accounts tells it apart from [`MusicProvider::slug`].
+    fn kind(&self) -> &'static str {
+        self.slug()
+    }
 
     /// Whether the user can keep more than one account of this provider, one per server, and
     /// switch between them.
@@ -1454,7 +1448,7 @@ pub fn artist_songs(tracks: Vec<Track>, artist_id: &str) -> Vec<Track> {
             let named = track
                 .artist_refs
                 .iter()
-                .filter_map(|artist| artist.id.as_deref());
+                .filter_map(|artist| artist.id.as_ref().map(ItemId::as_str));
             named.clone().next().is_none() || named.into_iter().any(|id| id == artist_id)
         })
         .filter(|track| {

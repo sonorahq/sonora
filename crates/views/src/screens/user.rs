@@ -4,7 +4,7 @@ use gpui::{
     AnyElement, Context, Entity, Pixels, Render, ScrollHandle, SharedString, Window, div, px,
 };
 use i18n::t;
-use state::{Playback, Profile};
+use state::{Playback, Profile, Shelf};
 use ui::{ActiveTheme as _, Card, Scrollbar, Scroller, heading, vacant};
 
 use crate::chrome::Chrome;
@@ -153,7 +153,7 @@ impl UserView {
     /// the same profile again is the retry, since a failed load leaves the page empty.
     fn failure(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let id = self.profile.read(cx).id()?.to_owned();
-        let reason = match trouble::unreachable(&id, cx) {
+        let reason = match trouble::unreachable(Shelf::Streaming, cx) {
             true => None,
             false => Some(self.profile.read(cx).error()?.to_owned()),
         };

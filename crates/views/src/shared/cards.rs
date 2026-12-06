@@ -1,7 +1,9 @@
 use gpui::prelude::*;
 use gpui::{App, ElementId, Entity, FontWeight, SharedString, div};
 use i18n::t;
-use music::{Album, ArtistRef, Genre, GenreItem, Playlist, ReleaseType, SavedArtist, Track};
+use music::{
+    Album, ArtistRef, Genre, GenreItem, ItemId, Playlist, ReleaseType, SavedArtist, Track,
+};
 use router::{Destination, navigate};
 use state::{Origin, Playback, Sonora};
 use ui::{ActiveTheme as _, Card, InlineLinks, Pinnable, Text, Theme};
@@ -43,7 +45,7 @@ pub(crate) fn told_album_card(
     let cover = album.cover_large.clone().or_else(|| album.cover.clone());
     let origin = album_origin(album);
     let pin = album.pin();
-    let opened = SharedString::from(album.id.clone());
+    let opened = SharedString::from(album.id.text());
     let toggled = playback.clone();
     let warmed = playback.clone();
 
@@ -88,7 +90,7 @@ pub(crate) fn playlist_card(
     let origin = Origin::playlist(playlist.id.clone()).named(playlist.name.clone());
     let playing = playback.read(cx).engaged(&origin, cx);
     let pin = playlist.pin();
-    let opened = SharedString::from(playlist.id.clone());
+    let opened = SharedString::from(playlist.id.text());
     let toggled = playback.clone();
     let warmed = playback.clone();
 
@@ -120,7 +122,7 @@ pub(crate) fn playlist_card(
 
 /// The cover the library has for one of the listener's playlists, such as the mosaic it painted
 /// for one with no picture of its own, which a shelf on Home lists without any.
-fn library_cover(id: &str, cx: &App) -> Option<String> {
+fn library_cover(id: &ItemId, cx: &App) -> Option<String> {
     Sonora::global(cx)
         .library
         .read(cx)
@@ -225,7 +227,7 @@ pub(crate) fn item_card(
 }
 
 pub(crate) fn genre_card(id: impl Into<ElementId>, genre: &Genre) -> Card {
-    let opened = SharedString::from(genre.id.clone());
+    let opened = SharedString::from(genre.id.text());
 
     Card::new(id, SharedString::from(genre.name.clone()))
         .cover(genre.cover.clone())
@@ -495,7 +497,7 @@ pub(crate) fn artist_card(
     let origin = Origin::artist(artist.id.clone()).named(artist.name.clone());
     let playing = playback.read(cx).engaged(&origin, cx);
     let pin = artist.pin();
-    let opened = SharedString::from(artist.id.clone());
+    let opened = SharedString::from(artist.id.text());
     let toggled = playback.clone();
     let warmed = playback.clone();
 

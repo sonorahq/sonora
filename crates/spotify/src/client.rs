@@ -414,8 +414,16 @@ impl PlaylistOrder for SpotifyClient {
 
 #[async_trait]
 impl Pins for SpotifyClient {
-    async fn set_pinned(&self, uri: &str, pinned: bool) -> Result<music::PinOutcome> {
-        collection::set_pinned(&self.session, uri, pinned).await?;
+    async fn set_pinned(
+        &self,
+        kind: music::PinTargetKind,
+        id: &str,
+        pinned: bool,
+    ) -> Result<music::PinOutcome> {
+        let Some(uri) = collection::pin_uri(kind, id) else {
+            return Ok(music::PinOutcome::Outside);
+        };
+        collection::set_pinned(&self.session, &uri, pinned).await?;
         Ok(music::PinOutcome::Updated)
     }
 
@@ -423,7 +431,7 @@ impl Pins for SpotifyClient {
         collection::pins(&self.session).await
     }
 
-    fn pin_uri(&self, kind: music::PinTargetKind, id: &str) -> Option<String> {
-        collection::pin_uri(kind, id)
+    fn pins(&self, kind: music::PinTargetKind, id: &str) -> bool {
+        collection::pin_uri(kind, id).is_some()
     }
 }
