@@ -374,6 +374,11 @@ impl BannerShape {
     }
 }
 
+/// A track's title opens the track's own page rather than its album's, since the provider's
+/// tracks mostly stand on their own and the album a track names is at best one it was later
+/// put on, as with uploads to SoundCloud.
+pub struct TrackOpensDetails;
+
 impl Feature for dyn Radio {}
 impl Feature for dyn CollectionRadio {}
 impl Feature for dyn NewReleases {}
@@ -405,3 +410,4 @@ impl Feature for PlaylistArrival {}
 impl Feature for FixedCovers {}
 impl Feature for AccountPages {}
 impl Feature for BannerShape {}
+impl Feature for TrackOpensDetails {}

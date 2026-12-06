@@ -21,7 +21,7 @@ use async_trait::async_trait;
 use music::features::{
     AccountPages, CollectionRadio, CommentLikes, CommentWriting, Comments, FixedCovers, Playcounts,
     PlaylistArrival, PlaylistCovers, PlaylistOrder, PlaylistVisibility, Qualities, Radio, Reposts,
-    ServerShares,
+    ServerShares, TrackOpensDetails,
 };
 use music::{
     Arrival, Features, InputSource, MusicProvider, PromptSink, ProviderSession, Shape, SignIn,
@@ -108,6 +108,9 @@ fn session(client: SoundCloudClient, profile: music::UserProfile) -> ProviderSes
             // anyone can upload, so every account's page is an artist page
             .fact(AccountPages::Artists)
             .fact(wire::BANNER_SHAPE)
+            // most uploads came out on no album, and the one a track names is at best a set it
+            // was later put on
+            .fact(TrackOpensDetails)
             .fact(Qualities(playback::QUALITIES)),
         api,
     }

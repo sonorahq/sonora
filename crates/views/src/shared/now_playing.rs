@@ -1,11 +1,12 @@
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    Context, Entity, MouseButton, MouseDownEvent, Pixels, Point, SharedString, Window, div,
+    App, Context, Entity, MouseButton, MouseDownEvent, Pixels, Point, SharedString, Window, div,
 };
 use i18n::t;
+use music::features::TrackOpensDetails;
 use router::{Destination, Link};
-use state::{Playback, QueuePosition};
+use state::{Playback, QueuePosition, Shelf, Sonora};
 use ui::{ActiveTheme as _, Badge, ClippedText, Perch, Pinnable, Sparkle, Tails as _};
 
 use crate::shared::cells;
@@ -40,13 +41,7 @@ pub(crate) fn track_details<V: 'static>(
     let title = match track {
         Some(track) => {
             let name = SharedString::from(track.name.clone());
-            // The title opens the song's album, or the song's own page when it came out on none,
-            // as most uploads to SoundCloud did.
-            let page = match (&track.album_id, track.provider_id()) {
-                (Some(album_id), _) => Some(Destination::Album(album_id.text().into())),
-                (None, Some(id)) => Some(Destination::Song(id.to_owned().into())),
-                (None, None) => None,
-            };
+            let page = title_page(track, cx);
             div()
                 .id("now-playing-track")
                 .when_some(track.pin(), Pinnable::pin)
@@ -158,4 +153,22 @@ pub(crate) fn track_details<V: 'static>(
                 )
             },
         )
+}
+
+/// The page the title of `track` opens: the song's own where its provider's songs stand on their
+/// own or the song came out on no album, and its album otherwise. `None` for a song with neither,
+/// such as a radio station's.
+pub(crate) fn title_page(track: &music::Track, cx: &App) -> Option<Destination> {
+    let id = track.id.as_ref().filter(|id| !id.is_station());
+    let alone = id.is_some_and(|id| {
+        Sonora::global(cx)
+            .session
+            .read(cx)
+            .features_of(Shelf::of_track(id))
+            .has::<TrackOpensDetails>()
+    });
+    match (&track.album_id, id) {
+        (Some(album), _) if !alone => Some(Destination::Album(album.text().into())),
+        (_, id) => id.map(|id| Destination::Song(id.to_string().into())),
+    }
 }
