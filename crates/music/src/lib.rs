@@ -261,16 +261,6 @@ pub trait MusicApi: Send + Sync {
 
     async fn set_track_saved(&self, track_id: &str, saved: bool) -> Result<()>;
 
-    /// Adds multiple tracks to or removes them from favorites. A provider that takes many at once
-    /// does it in one write. The default sets them one by one and stops at the first that fails,
-    /// leaving the ones before it changed.
-    async fn set_tracks_saved(&self, track_ids: &[String], saved: bool) -> Result<()> {
-        for track_id in track_ids {
-            self.set_track_saved(track_id, saved).await?;
-        }
-        Ok(())
-    }
-
     async fn track(&self, track_id: &str) -> Result<Track>;
 
     /// Everyone the provider credits on a track: performers, writers, producers and engineers,
@@ -385,17 +375,6 @@ pub trait MusicApi: Send + Sync {
     }
 
     async fn set_album_saved(&self, album_id: &str, saved: bool) -> Result<()>;
-
-    /// Adds multiple albums to or removes them from favorites. A provider that takes many at once
-    /// does it in one write. The default sets them one by one and stops at the first that fails,
-    /// leaving the ones before it changed.
-    async fn set_albums_saved(&self, album_ids: &[String], saved: bool) -> Result<()> {
-        for album_id in album_ids {
-            self.set_album_saved(album_id, saved).await?;
-        }
-        Ok(())
-    }
-
     async fn saved_artists(&self) -> Result<Vec<SavedArtist>>;
 
     /// Every artist the provider has. Only a `Shape::Catalog` provider answers.
@@ -412,17 +391,6 @@ pub trait MusicApi: Send + Sync {
     }
 
     async fn set_artist_saved(&self, artist_id: &str, saved: bool) -> Result<()>;
-
-    /// Adds multiple artists to or removes them from favorites. A provider that takes many at
-    /// once does it in one write. The default sets them one by one and stops at the first that
-    /// fails, leaving the ones before it changed.
-    async fn set_artists_saved(&self, artist_ids: &[String], saved: bool) -> Result<()> {
-        for artist_id in artist_ids {
-            self.set_artist_saved(artist_id, saved).await?;
-        }
-        Ok(())
-    }
-
     async fn album(&self, album_id: &str) -> Result<AlbumDetail>;
     /// Reads album metadata for a song page when the provider can fetch it without the tracks.
     async fn song_album(&self, _album_id: &str) -> Result<Option<Album>> {

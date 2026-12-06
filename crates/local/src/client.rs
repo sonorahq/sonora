@@ -16,6 +16,7 @@ use music::{
     UserProfile, distinct_covers,
 };
 use storage::Database;
+use tokio::sync::watch;
 
 use super::index::Index;
 use super::scan::{self, Scanned};
@@ -63,24 +64,65 @@ fn discard(cover: Option<PathBuf>) {
     }
 }
 
-/// The latest wanted saved state per id, waiting for the debounce window to close.
+/// What one batch of favorite changes came to, shared by every call that joined it.
+type Outcome = watch::Sender<Option<Result<(), String>>>;
+
+/// Favorite changes of one kind waiting a moment for others to join them, so a burst of single
+/// saves reaches the database in one write. Every call that joined a batch answers with its
+/// result.
 #[derive(Default)]
-struct PendingSaves(Mutex<HashMap<String, bool>>);
+struct PendingSaves(Mutex<Batch>);
+
+/// The latest wanted saved state per id, and where the batch's result goes.
+#[derive(Default)]
+struct Batch {
+    wanted: HashMap<String, bool>,
+    outcome: Option<Outcome>,
+}
 
 impl PendingSaves {
-    /// Records what `id` should end up as. A later call for the same id replaces this one.
-    fn queue(&self, id: &str, saved: bool) {
-        self.0.lock().unwrap().insert(id.to_owned(), saved);
-    }
-
-    /// Takes everything pending, split into (ids to save, ids to unsave).
-    fn drain(&self) -> (Vec<String>, Vec<String>) {
-        let drained = std::mem::take(&mut *self.0.lock().unwrap());
-        let (star, unstar): (Vec<_>, Vec<_>) = drained.into_iter().partition(|(_, saved)| *saved);
-        (
-            star.into_iter().map(|(id, _)| id).collect(),
-            unstar.into_iter().map(|(id, _)| id).collect(),
-        )
+    /// Asks for `id` to end up saved or not, writing it with whatever else arrives within
+    /// `COALESCE` through `write`, which takes the ids and whether they are saved. A later call
+    /// for the same id within the window replaces this one.
+    async fn settle(
+        &self,
+        id: &str,
+        saved: bool,
+        write: impl Fn(&[String], bool) -> Result<()>,
+    ) -> Result<()> {
+        let mut done = {
+            let mut batch = self.0.lock().unwrap();
+            batch.wanted.insert(id.to_owned(), saved);
+            batch
+                .outcome
+                .get_or_insert_with(|| watch::channel(None).0)
+                .subscribe()
+        };
+        tokio::time::sleep(COALESCE).await;
+        let taken = {
+            let mut batch = self.0.lock().unwrap();
+            batch
+                .outcome
+                .take()
+                .map(|outcome| (outcome, std::mem::take(&mut batch.wanted)))
+        };
+        // the first call to wake writes the batch, the others wait for its result
+        if let Some((outcome, wanted)) = taken {
+            let (star, unstar): (Vec<_>, Vec<_>) =
+                wanted.into_iter().partition(|(_, saved)| *saved);
+            let ids = |part: Vec<(String, bool)>| -> Vec<String> {
+                part.into_iter().map(|(id, _)| id).collect()
+            };
+            let result = write(&ids(star), true).and_then(|()| write(&ids(unstar), false));
+            outcome.send_replace(Some(result.map_err(|error| format!("{error:#}"))));
+        }
+        let result = done
+            .wait_for(Option::is_some)
+            .await
+            .context("cannot update local favorites")?
+            .clone()
+            .context("cannot update local favorites")?;
+        result.map_err(|error| anyhow!(error))
     }
 }
 
@@ -208,6 +250,34 @@ impl LocalClient {
     fn current_album_id(&self, id: &str) -> String {
         self.local_album(id)
             .map_or_else(|| id.to_owned(), |album| album.id.to_string())
+    }
+
+    /// Saves or unsaves the tracks `track_ids` in one write. Unsaving also clears the old ids a
+    /// move left behind.
+    fn write_tracks_saved(&self, track_ids: &[String], saved: bool) -> Result<()> {
+        let ids: Vec<String> = track_ids
+            .iter()
+            .map(|id| self.current_id(id))
+            .flat_map(|id| match saved {
+                true => vec![id],
+                false => self.aliases(&id, false),
+            })
+            .collect();
+        self.store.set_starred(Starred::Tracks, &ids, saved)
+    }
+
+    /// Saves or unsaves the albums `album_ids` in one write. Unsaving also clears the old ids a
+    /// moved folder left behind.
+    fn write_albums_saved(&self, album_ids: &[String], saved: bool) -> Result<()> {
+        let ids: Vec<String> = album_ids
+            .iter()
+            .map(|id| self.current_album_id(id))
+            .flat_map(|id| match saved {
+                true => vec![id],
+                false => self.aliases(&id, true),
+            })
+            .collect();
+        self.store.set_starred(Starred::Albums, &ids, saved)
     }
 
     /// Old IDs written by a scan's previous client belong to the same removal, unless reused.
@@ -489,28 +559,11 @@ impl MusicApi for LocalClient {
     }
 
     async fn set_track_saved(&self, track_id: &str, saved: bool) -> Result<()> {
-        self.pending_tracks.queue(track_id, saved);
-        tokio::time::sleep(COALESCE).await;
-        let (star, unstar) = self.pending_tracks.drain();
-        if !star.is_empty() {
-            self.set_tracks_saved(&star, true).await?;
-        }
-        if !unstar.is_empty() {
-            self.set_tracks_saved(&unstar, false).await?;
-        }
-        Ok(())
-    }
-
-    async fn set_tracks_saved(&self, track_ids: &[String], saved: bool) -> Result<()> {
-        let mut ids = Vec::new();
-        for track_id in track_ids {
-            let id = self.current_id(track_id);
-            match saved {
-                true => ids.push(id),
-                false => ids.append(&mut self.aliases(&id, false)),
-            }
-        }
-        self.store.set_starred(Starred::Tracks, &ids, saved)
+        self.pending_tracks
+            .settle(&self.current_id(track_id), saved, |ids, saved| {
+                self.write_tracks_saved(ids, saved)
+            })
+            .await
     }
 
     async fn track(&self, track_id: &str) -> Result<Track> {
@@ -618,28 +671,11 @@ impl MusicApi for LocalClient {
     }
 
     async fn set_album_saved(&self, album_id: &str, saved: bool) -> Result<()> {
-        self.pending_albums.queue(album_id, saved);
-        tokio::time::sleep(COALESCE).await;
-        let (star, unstar) = self.pending_albums.drain();
-        if !star.is_empty() {
-            self.set_albums_saved(&star, true).await?;
-        }
-        if !unstar.is_empty() {
-            self.set_albums_saved(&unstar, false).await?;
-        }
-        Ok(())
-    }
-
-    async fn set_albums_saved(&self, album_ids: &[String], saved: bool) -> Result<()> {
-        let mut ids = Vec::new();
-        for album_id in album_ids {
-            let id = self.current_album_id(album_id);
-            match saved {
-                true => ids.push(id),
-                false => ids.append(&mut self.aliases(&id, true)),
-            }
-        }
-        self.store.set_starred(Starred::Albums, &ids, saved)
+        self.pending_albums
+            .settle(&self.current_album_id(album_id), saved, |ids, saved| {
+                self.write_albums_saved(ids, saved)
+            })
+            .await
     }
 
     async fn saved_artists(&self) -> Result<Vec<SavedArtist>> {
@@ -659,20 +695,11 @@ impl MusicApi for LocalClient {
     }
 
     async fn set_artist_saved(&self, artist_id: &str, saved: bool) -> Result<()> {
-        self.pending_artists.queue(artist_id, saved);
-        tokio::time::sleep(COALESCE).await;
-        let (star, unstar) = self.pending_artists.drain();
-        if !star.is_empty() {
-            self.set_artists_saved(&star, true).await?;
-        }
-        if !unstar.is_empty() {
-            self.set_artists_saved(&unstar, false).await?;
-        }
-        Ok(())
-    }
-
-    async fn set_artists_saved(&self, artist_ids: &[String], saved: bool) -> Result<()> {
-        self.store.set_starred(Starred::Artists, artist_ids, saved)
+        self.pending_artists
+            .settle(artist_id, saved, |ids, saved| {
+                self.store.set_starred(Starred::Artists, ids, saved)
+            })
+            .await
     }
 
     async fn album(&self, album_id: &str) -> Result<AlbumDetail> {
