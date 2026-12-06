@@ -9,6 +9,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use gpui::accesskit::Role;
 use gpui::prelude::*;
@@ -29,10 +30,10 @@ use crate::chrome::SidebarRight;
 use crate::shared::nav::{any_stations, entry_offered, nav_icon, nav_row};
 
 /// How quickly a grabbed item shrinks into the card it is held as.
-const SHRINK: SpringConfig = ui::spring(0.32, 0.12);
+const SHRINK: SpringConfig = ui::spring(0.4, 0.06);
 /// How quickly a held item's name, card and shadow come and go, and where they start among a
 /// pose's parts.
-const CARD: SpringConfig = ui::spring(0.15, 0.);
+const CARD: SpringConfig = ui::spring(0.22, 0.);
 const CARD_PARTS: usize = 6;
 /// How far off a whole pixel a moving item may be and still draw on it.
 const NEAR: f32 = 0.05;
@@ -81,6 +82,8 @@ const CHIP: f32 = 1.5;
 const CHIP_HOLD: (f32, f32) = (0.5, 1.1);
 /// The room every bar sets between its items, in rems.
 const SPACING: f32 = 0.25;
+/// How long a held item keeps the shape of a slot the pointer has just left.
+const LINGER: Duration = Duration::from_millis(180);
 /// How far past its edge a slot keeps the held item, as a share of the pad metric.
 const SAFE: f32 = 2.;
 /// How close to closed a gap comes before it is gone.
@@ -218,6 +221,9 @@ struct Lift {
     align: Sprung,
     /// The hole it lines up with, kept as it drifts free of a slot it left.
     lined: Option<Gap>,
+    /// When the pointer left the last slot it was over. The item keeps that slot's shape for a
+    /// moment, so passing between two slots never flickers through the card.
+    away: Option<Instant>,
 }
 
 /// What a slot draws while the bars are arranged.
@@ -565,6 +571,7 @@ impl Lift {
             ],
             align: Sprung::at(1.),
             lined: None,
+            away: None,
         }
     }
 }
@@ -582,7 +589,15 @@ impl Lift {
         let theme = *cx.theme();
         // Over a slot the item turns into what it would be there, held by its icon. Anywhere
         // else it is a card held above the pointer.
-        let gap = Arranging::target(cx);
+        let over = Arranging::target(cx);
+        match over {
+            Some(_) => self.away = None,
+            None => {
+                self.away.get_or_insert_with(Instant::now);
+            }
+        }
+        let lingers = self.away.is_some_and(|away| away.elapsed() < LINGER);
+        let gap = over.or_else(|| self.lined.filter(|_| lingers));
         let (target, hold) = match gap {
             Some(gap) => {
                 let room = gap.bounds.size;
