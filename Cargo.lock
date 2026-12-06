@@ -3158,10 +3158,8 @@ name = "headless"
 version = "0.52.0"
 dependencies = [
  "anyhow",
- "async-trait",
  "logic",
  "music",
- "tokio",
 ]
 
 [[package]]

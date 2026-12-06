@@ -9,9 +9,6 @@ anyhow.workspace = true
 logic.workspace = true
 music.workspace = true
 
-[dev-dependencies]
-async-trait.workspace = true
-tokio.workspace = true
 
 [lints]
 workspace = true
