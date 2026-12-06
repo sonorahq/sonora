@@ -2873,6 +2873,7 @@ impl Playback {
             return self.toggle_play(cx);
         }
         self.fetch = None;
+        self.starts += 1;
         let suggested = self.queue.read(cx).kind(position) == Some(crate::QueueKind::Suggested);
         let track = self
             .queue
@@ -2890,6 +2891,7 @@ impl Playback {
         use crate::QueuePosition;
         let position = QueuePosition::Upcoming(index);
         self.fetch = None;
+        self.starts += 1;
         let suggested = self.queue.read(cx).kind(position) == Some(crate::QueueKind::Suggested);
         let track = self
             .queue
@@ -3300,6 +3302,15 @@ impl Playback {
 
     /// How many starts and fetches were asked for since launch.
     pub fn starts(&self) -> u64 {
+        self.starts
+    }
+
+    /// Claims the next start for work that gathers its tracks elsewhere, such as a folder's
+    /// Shuffle. A collection fetch still pending is dropped, since this request is newer. The
+    /// work starts its tracks only while `starts` still answers the number this returns.
+    pub fn claim_start(&mut self) -> u64 {
+        self.fetch = None;
+        self.starts += 1;
         self.starts
     }
 

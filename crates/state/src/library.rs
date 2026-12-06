@@ -2145,14 +2145,12 @@ impl Library {
                 let held = this.held_mut(shelf);
                 held.outlining = None;
                 match loaded {
-                    Ok(entries) => {
-                        held.outline = Outline::read(entries);
-                        cx.notify();
-                    }
+                    Ok(entries) => held.outline = Outline::read(entries),
                     Err(error) => {
                         log::warn!("library: cannot read the playlist folders: {error:#}")
                     }
                 }
+                cx.notify();
             },
             cx,
         );

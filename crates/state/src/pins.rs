@@ -191,6 +191,7 @@ impl Pins {
                 let filed = outline.is_filed(&playlist.id);
                 (&playlist.id, &playlist.name, &playlist.cover, filed).hash(&mut hasher);
             }
+            outline.top().hash(&mut hasher);
             for folder in outline.folders() {
                 (&folder.id, &folder.name, library.folder_cover(&folder.id)).hash(&mut hasher);
             }
@@ -624,8 +625,8 @@ pub fn station_pin(track: &Track) -> Option<Pin> {
 /// Brings a stored pin's title and cover up to date with the library row it stands for, so a
 /// cover changed since it was pinned shows. A pin the library does not list, such as a station
 /// or a row not loaded yet, keeps what was stored. So does a row with no title, or with no cover
-/// unless it is a local playlist, since a streaming playlist has none until its mosaic is drawn
-/// while a local one with no cover-bearing track left truly has none.
+/// unless it is a local playlist or a folder, since a streaming playlist has none until its
+/// mosaic is drawn while the other two with nothing pictured inside truly have none.
 fn refresh(pin: &mut Pin, shelved: &[Pin]) {
     let Some(live) = shelved.iter().find(|live| live.same(pin)) else {
         return;
@@ -634,7 +635,7 @@ fn refresh(pin: &mut Pin, shelved: &[Pin]) {
         pin.title.clone_from(&live.title);
     }
     let local_playlist = pin.kind == PinKind::Playlist && pinned_item(pin).is_local();
-    if live.cover.is_some() || local_playlist {
+    if live.cover.is_some() || local_playlist || pin.kind == PinKind::Folder {
         pin.cover.clone_from(&live.cover);
     }
 }
