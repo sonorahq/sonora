@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Context as _, Result, ensure};
 use async_trait::async_trait;
@@ -32,6 +33,10 @@ const COVER_LIMITS: CoverLimits = CoverLimits {
     bytes: 1024 * 1024,
 };
 const EPISODES: &str = "SE";
+/// How many times a reorder reads the playlist while waiting for YouTube's listing to catch up
+/// with an earlier edit, and how long it waits between reads.
+const LISTING_READS: usize = 6;
+const LISTING_RETRY: Duration = Duration::from_secs(1);
 
 pub struct YouTubeClient {
     api: Arc<YtMusic>,
@@ -646,6 +651,8 @@ impl SkipSegments for YouTubeClient {
 impl PlaylistOrder for YouTubeClient {
     /// Sets the playlist to its manual order in a call of its own first, since YouTube drops
     /// moves on a playlist sorted by date, then checks the listing again before moving anything.
+    /// The listing trails an edit YouTube already took by a few seconds, so it is read again
+    /// until it shows what the listener saw, and a playlist that never does is refused.
     async fn reorder_playlist(
         &self,
         playlist_id: &str,
@@ -661,8 +668,20 @@ impl PlaylistOrder for YouTubeClient {
         )
         .await
         .context("cannot put the playlist in its manual order")?;
-        let tracks = self.api.playlist(playlist_id).await?.tracks;
-        let tracks = self.api.swap_playable(tracks).await;
+        let mut reads = 1;
+        let tracks = loop {
+            let tracks = self.api.playlist(playlist_id).await?.tracks;
+            let tracks = self.api.swap_playable(tracks).await;
+            let caught_up = tracks
+                .iter()
+                .map(|track| track.video_id.as_deref())
+                .eq(seen.iter().map(|id| Some(id.as_str())));
+            if caught_up || reads == LISTING_READS {
+                break tracks;
+            }
+            reads += 1;
+            tokio::time::sleep(LISTING_RETRY).await;
+        };
         let listed: Vec<Option<&str>> = tracks
             .iter()
             .map(|track| track.video_id.as_deref())
