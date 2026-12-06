@@ -68,6 +68,11 @@ pub async fn identify(play: &Play) -> Option<Identity> {
     }
 }
 
+/// The answer already kept for `play`, without asking MusicBrainz.
+pub fn known(play: &Play) -> Option<Identity> {
+    recall(&Key::of(play)).flatten()
+}
+
 /// Which play an answer belongs to.
 #[derive(Clone, PartialEq, Eq)]
 struct Key {
