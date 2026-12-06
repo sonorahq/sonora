@@ -1,8 +1,8 @@
 //! The customize page, which stands in for the page while the bars are arranged.
 //!
-//! It holds every item no slot has, as jiggling tiles to drag into the title bar, the sidebar or
-//! the player bar around it. An item dragged out of a bar and dropped anywhere on the page leaves
-//! its bar, and a click on a tile puts its item back where it usually stands.
+//! It holds every item no slot has, as captioned tiles to drag into the title bar, the sidebar
+//! or the player bar around it. An item dragged out of a bar and dropped anywhere on the page
+//! leaves its bar, and a click on a tile puts its item back where it usually stands.
 
 use gpui::accesskit::Role;
 use gpui::prelude::*;
@@ -10,19 +10,10 @@ use gpui::{AnyElement, App, Context, Entity, Render, SharedString, Window, div};
 use i18n::t;
 use router::{Destination, navigate};
 use state::{AppSettings, Item, Sonora};
-use ui::{ActiveTheme as _, Button, Perch, Text, Tipped as _};
+use ui::{ActiveTheme as _, Button, Flight};
 
 use crate::chrome::Chrome;
-use crate::chrome::panels::{self, glyph_turned, jiggle, lifted, offered, seed, sway};
-
-/// A tile's side as a share of a control's height, and its corner as a share of the theme's
-/// radius.
-const TILE: f32 = 2.;
-const TILE_RADIUS: f32 = 2.;
-/// How far a tile bobs up and down as it jiggles, as a share of the pad metric.
-const BOB: f32 = 0.12;
-/// How faded a tile is while it is picked up.
-const LIFTED: f32 = 0.3;
+use crate::chrome::panels::{self, Shape, figure, lifted, offered, sighting, tile_size};
 
 pub(crate) struct CustomizeView {
     settings: Entity<AppSettings>,
@@ -35,48 +26,40 @@ impl CustomizeView {
         Self { settings }
     }
 
-    /// One item waiting on the page, which a drag takes into a slot and a click adds to the slot
-    /// it usually stands in. Its name shows on hover and to screen readers, never as a caption.
+    /// One item waiting on the page, captioned with its name, which a drag takes into a slot
+    /// and a click adds to the slot it usually stands in. It hides while it is held, unless it
+    /// is the separator, which the page always offers.
     fn tile(&self, item: Item, index: usize, count: usize, cx: &App) -> AnyElement {
         let theme = *cx.theme();
         let name = i18n::lookup(panels::label(item), None);
-        let seed = seed(item) + index;
-        let turn = jiggle(seed, cx);
-        // The bob runs a quarter sway behind the tilt, so a tile rocks rather than nods.
-        let bob = theme.metrics.pad * BOB * sway(seed, 0.25, cx);
-        let side = theme.metrics.control * TILE;
+        let size = tile_size(cx);
+        let held = lifted(item, cx) && !item.repeats();
 
-        let tile = div()
+        let tile = figure(item, Shape::Tile.pose(size, cx), cx)
             .id(SharedString::from(format!("customize-{}", item.id())))
             .role(Role::Button)
             .aria_label(t!("panels-add", name = name.as_ref()))
             .aria_position_in_set(index + 1)
             .aria_size_of_set(count)
-            .tip_label(name, Perch::Below)
-            .relative()
-            .top(bob)
-            .pixel_snap(false)
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(side)
-            .rounded(theme.radius * TILE_RADIUS)
             .border_1()
             .border_color(theme.border)
-            .bg(theme.secondary)
             .hover(|style| style.bg(theme.secondary_hover))
-            .shadow_sm()
             .cursor_grab()
-            .when(lifted(item, None, cx), |this| this.opacity(LIFTED))
-            .child(glyph_turned(
-                item,
-                theme.text(Text::Title),
-                theme.foreground,
-                turn,
-            ))
+            .when(held, |this| this.invisible())
             .on_click(move |_, _, cx| panels::add(item, cx));
-        offered(item, tile).into_any_element()
+        let flight = Flight::new(
+            SharedString::from(format!("customize-flight-{}", item.id())),
+            offered(item, size, tile),
+        )
+        .unscaled();
+        match sighting(item) {
+            Some(name) => flight
+                .seen_as(name.clone())
+                .lands_from(name)
+                .recent()
+                .into_any_element(),
+            None => flight.into_any_element(),
+        }
     }
 }
 
@@ -112,8 +95,8 @@ impl Render for CustomizeView {
                     .flex()
                     .flex_wrap()
                     .justify_center()
-                    .gap_4()
-                    .max_w(theme.metrics.cover * 4.)
+                    .gap_3()
+                    .max_w(theme.metrics.cover * 6.)
                     .children(tiles),
             )
             .child(

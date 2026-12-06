@@ -691,12 +691,11 @@ impl PlayerBar {
     }
 
     /// How many icon buttons stand before the volume: the items of the bar's slot that have
-    /// something to show, or room for two tiles at least while the bars are arranged.
+    /// something to show, or room for its tiles and two at least while the bars are arranged.
     fn tool_count(window: &Window, cx: &App) -> usize {
-        let items = panels::items(Slot::Player, cx);
         match panels::arranging(cx) {
-            true => items.len().max(2),
-            false => items
+            true => panels::shown(Slot::Player, cx).max(2),
+            false => panels::items(Slot::Player, cx)
                 .into_iter()
                 .filter(|item| panels::present(*item, window, cx))
                 .count(),

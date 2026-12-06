@@ -2145,14 +2145,12 @@ impl AppSettings {
         self.schedule_save(cx);
     }
 
-    /// Puts the bars back the way a first run has them, forgetting the sidebar rows and the
-    /// Sessions button an older Sonora hid. Whether the pinned section shows stays as it was.
+    /// Puts the bars back the way a first run has them, forgetting the sidebar rows, the pinned
+    /// section and the Sessions button an older Sonora hid.
     pub fn reset_panels(&mut self, cx: &mut Context<Self>) {
         self.values.panels = None;
         self.values.added_nav.clear();
-        self.values
-            .hidden_nav
-            .retain(|entry| Item::from_id(entry).is_none());
+        self.values.hidden_nav.clear();
         self.values.sessions_button = true;
         self.schedule_save(cx);
     }
@@ -2750,33 +2748,6 @@ impl AppSettings {
 
     pub fn nav_shown(&self, entry: &str) -> bool {
         !self.values.hidden_nav.iter().any(|hidden| hidden == entry)
-    }
-
-    pub fn set_nav_shown(&mut self, entry: &str, shown: bool, cx: &mut Context<Self>) {
-        if self.nav_shown(entry) == shown {
-            return;
-        }
-        match shown {
-            true => self.values.hidden_nav.retain(|hidden| hidden != entry),
-            false => self.values.hidden_nav.push(entry.to_owned()),
-        }
-        self.schedule_save(cx);
-    }
-
-    /// Whether the user added the optional sidebar row `entry`. None is added on a first run.
-    pub fn nav_added(&self, entry: &str) -> bool {
-        self.values.added_nav.iter().any(|added| added == entry)
-    }
-
-    pub fn set_nav_added(&mut self, entry: &str, added: bool, cx: &mut Context<Self>) {
-        if self.nav_added(entry) == added {
-            return;
-        }
-        match added {
-            true => self.values.added_nav.push(entry.to_owned()),
-            false => self.values.added_nav.retain(|known| known != entry),
-        }
-        self.schedule_save(cx);
     }
 
     pub fn requirement_silenced(&self, slug: &str) -> bool {
