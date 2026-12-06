@@ -141,27 +141,25 @@ const DOTS_BLURRED: f32 = 0.3;
 /// How long, in seconds, the first dot takes to clear of its blur.
 const DOT_CLEARING: f32 = 0.3;
 /// The two spat dots set out `SPAT_FROM` below the row, relative to the verse size, moving along
-/// at `SPAT_SPEED` steps a second and up at `SPAT_TOSS` verse sizes a second, the far one tossed
-/// `SPAT_TOSS_FAR` times as hard, while they grow from `SPAT_SMALL` of their size over
-/// `SPAT_GROWTH` seconds. They stand up to `SPAT_STRETCH` wider while fast. The first dot is
-/// pushed down at `SPIT_KICK` verse sizes a second as it lets them go.
+/// at `SPAT_SPEED` steps a second and up at `SPAT_TOSS` verse sizes a second, while they grow from
+/// `SPAT_SMALL` of their size over `SPAT_GROWTH` seconds. They stand up to `SPAT_STRETCH` wider
+/// while fast. The first dot is pushed down at `SPIT_KICK` verse sizes a second as it lets them go.
 const SPAT_FROM: f32 = -0.14;
 const SPAT_SPEED: f32 = 9.;
 const SPAT_TOSS: f32 = 3.;
-const SPAT_TOSS_FAR: f32 = 1.3;
 const SPAT_SMALL: f32 = 0.25;
 const SPAT_GROWTH: f32 = 0.35;
 const SPAT_STRETCH: f32 = 0.07;
 const SPIT_KICK: f32 = 1.2;
 /// The chain of springs the dots hang on as they come in. Each settles over `CHAIN_SPAN` seconds
 /// with `CHAIN_BOUNCE`, the first's `CHAIN_FIRST` as long, and every link down the chain takes
-/// `CHAIN_SLOWER` longer and bounces `CHAIN_LOOSER` more, so the motion swells toward the last
-/// dot as it does along a whip. The chain is worked out `CHAIN_STEP` seconds at a time.
+/// `CHAIN_SLOWER` longer, so each follows a moment after the one before. They all bounce alike,
+/// so the last comes out as softly as the second rather than cracking like the end of a whip. The
+/// chain is worked out `CHAIN_STEP` seconds at a time.
 const CHAIN_SPAN: f32 = 0.44;
 const CHAIN_BOUNCE: f32 = 0.25;
 const CHAIN_FIRST: f32 = 0.8;
 const CHAIN_SLOWER: f32 = 0.075;
-const CHAIN_LOOSER: f32 = 0.06;
 const CHAIN_STEP: f32 = 1. / 600.;
 /// How long after the break starts the sung colour sets out across the dots, once they are in.
 const DOTS_HOLD: std::time::Duration = std::time::Duration::from_millis(500);
@@ -193,7 +191,7 @@ const LEAVE_HOP_GROWTH: f32 = 0.3;
 /// `LEAVE_PULL_BOUNCE`. Until they hop each is held at its height on a spring settling over
 /// `LEAVE_HANG` seconds with `LEAVE_HANG_BOUNCE`, which also brings the first back down. Every
 /// link down the chain takes `LEAVE_PULL_SLOWER` or `LEAVE_HANG_SLOWER` longer and bounces
-/// `CHAIN_LOOSER` more.
+/// `LEAVE_LOOSER` more.
 const LEAVE_SINK: f32 = 0.1;
 const LEAVE_PAST: f32 = 0.05;
 const LEAVE_PULL: f32 = 0.3;
@@ -202,6 +200,7 @@ const LEAVE_PULL_SLOWER: f32 = 0.12;
 const LEAVE_HANG: f32 = 0.4;
 const LEAVE_HANG_BOUNCE: f32 = 0.3;
 const LEAVE_HANG_SLOWER: f32 = 0.1;
+const LEAVE_LOOSER: f32 = 0.06;
 /// As they go each swells like a held breath, toward `LEAVE_SWELL` of its size and
 /// `LEAVE_SWELL_STEP` more for each dot down the row, on a spring settling over `LEAVE_SIZE`
 /// seconds with `LEAVE_SIZE_BOUNCE`. A far dot within `LEAVE_SWALLOW_ALONG` steps and
@@ -545,6 +544,14 @@ pub(crate) struct Aside {
     /// The instrumental break playing on the sheet, by when it ends, and when the sheet first drew
     /// it playing. A break come to by a seek starts its dots from there.
     break_seen: Option<(std::time::Duration, std::time::Instant)>,
+    /// The break playing on the sheet as the last frame drew it.
+    break_stand: Option<Stand>,
+    /// A break the song left before its end, as a seek away from it does, and when it did. The
+    /// sheet draws it on while its dots leave and its room closes.
+    break_cut: Option<(Stand, std::time::Instant)>,
+    /// The row of a break left early and how much room it still has to give up as it closes, as
+    /// the last frame drew it, so a line followed is aimed at where it stands once it has.
+    break_closing: Option<(usize, Pixels)>,
 }
 
 impl Aside {
@@ -672,6 +679,9 @@ impl Aside {
             settled: Vec::new(),
             was_settled: Vec::new(),
             break_seen: None,
+            break_stand: None,
+            break_cut: None,
+            break_closing: None,
         }
     }
 
@@ -843,6 +853,9 @@ impl Aside {
         self.previous_active_line = None;
         self.departing_line = None;
         self.break_seen = None;
+        self.break_stand = None;
+        self.break_cut = None;
+        self.break_closing = None;
         self.adopting = false;
         self.placing = true;
         self.drifts.clear();
@@ -1636,6 +1649,16 @@ impl Aside {
                     self.aiming = true;
                     window.request_animation_frame();
                 }
+                // A break the song leaves before its end, as a seek away from it does, sees its
+                // dots out rather than dropping them.
+                if let Some(stand) = self.break_stand.take()
+                    && animations
+                    && instrumental_line != Some(stand.line)
+                    && !stand.cut(std::time::Duration::ZERO).over()
+                {
+                    self.break_cut = Some((stand, std::time::Instant::now()));
+                }
+                self.break_closing = None;
                 self.break_seen = match (break_end, self.break_seen) {
                     (Some(now), Some((end, at))) if same_break(end) => Some((now, at)),
                     (Some(now), _) => Some((now, std::time::Instant::now())),
@@ -1686,7 +1709,45 @@ impl Aside {
                             .break_seen
                             .filter(|_| instrumental_line == Some(index))
                             .map(|(_, at)| at.elapsed());
-                        match seen {
+                        let span = instrumental_start..line.start;
+                        let interlude = match seen {
+                            Some(seen) => {
+                                let shown = seen.min(position.saturating_sub(instrumental_start));
+                                self.break_stand = Some(Stand {
+                                    line: index,
+                                    span: span.clone(),
+                                    position,
+                                    shown,
+                                });
+                                if singing || (animations && seen < Interlude::ENTRANCE) {
+                                    window.request_animation_frame();
+                                }
+                                Some(Interlude {
+                                    span,
+                                    position,
+                                    shown,
+                                    moving: animations,
+                                    cut: None,
+                                })
+                            }
+                            None => {
+                                let cut = (self.break_cut.as_ref())
+                                    .filter(|(stand, _)| stand.line == index)
+                                    .map(|(stand, at)| stand.cut(at.elapsed()));
+                                match cut {
+                                    Some(cut) if cut.over() => {
+                                        self.break_cut = None;
+                                        None
+                                    }
+                                    Some(cut) => {
+                                        window.request_animation_frame();
+                                        Some(cut)
+                                    }
+                                    None => None,
+                                }
+                            }
+                        };
+                        match interlude {
                             // A break takes no room until it plays, so the sheet reads as the
                             // lyrics alone. The empty row keeps every line on its row number.
                             None => {
@@ -1700,16 +1761,7 @@ impl Aside {
                                         .into_any_element(),
                                 );
                             }
-                            Some(seen) => {
-                                let interlude = Interlude {
-                                    span: instrumental_start..line.start,
-                                    position,
-                                    shown: seen.min(position.saturating_sub(instrumental_start)),
-                                    moving: animations,
-                                };
-                                if singing || (animations && seen < Interlude::ENTRANCE) {
-                                    window.request_animation_frame();
-                                }
+                            Some(interlude) => {
                                 let open = interlude.open();
                                 let notes_along =
                                     viewport_along(&scroll, notes_row, view, drag.downward);
@@ -1718,6 +1770,10 @@ impl Aside {
                                 let notes_translation =
                                     presentation + notes_drift.unwrap_or_default();
                                 let room = (line_height + verse * VERSE_PADDING * 2.) * open;
+                                if interlude.cut.is_some() {
+                                    self.break_closing =
+                                        Some((notes_row, room + phrase_gap * open));
+                                }
                                 // Like a verse, the hover tint sits on the dots so it ends where
                                 // they do.
                                 let glyphs = interlude
@@ -1731,7 +1787,7 @@ impl Aside {
                                     .id(("instrumental", index))
                                     .role(Role::Button)
                                     .aria_label(t!("lyrics-instrumental-break"))
-                                    .aria_selected(true)
+                                    .aria_selected(interlude.cut.is_none())
                                     .w_full()
                                     .flex()
                                     .when(sung.mirrored, |this| this.justify_end())
@@ -2422,13 +2478,26 @@ impl Aside {
             return;
         };
         let view = scroll.bounds();
+        // A break left early gives up its room as it closes, moving the lines after it, so the
+        // verse is aimed at where it stands once the break has shut.
+        let (closing, above) = self
+            .break_closing
+            .map_or((px(0.), px(0.)), |(at, closing)| {
+                (
+                    closing,
+                    match at < row {
+                        true => closing,
+                        false => px(0.),
+                    },
+                )
+            });
         // Preserve the fractional target. Spring scrolls are presented by the compositor, so the
         // text never has to walk the raster grid while the layer is settling.
         let goal = anchored_lyrics_offset(
             view.origin.y,
-            item.origin.y,
+            item.origin.y - above,
             view.size.height,
-            scroll.max_offset().y,
+            (scroll.max_offset().y - closing).max(px(0.)),
         );
         if !self.aiming {
             // The verse was put before its rows had their final sizes, so the place it belongs
@@ -4372,33 +4441,28 @@ fn chained(spat: f32) -> [Link; 3] {
     if spat <= 0. {
         return links;
     }
-    let springs: [(f32, f32); 3] = std::array::from_fn(|index| {
-        let link = index as f32;
+    let springs: [f32; 3] = std::array::from_fn(|index| {
         let span = CHAIN_SPAN
             * match index {
                 0 => CHAIN_FIRST,
-                _ => 1. + CHAIN_SLOWER * link,
+                _ => 1. + CHAIN_SLOWER * index as f32,
             };
-        let natural = std::f32::consts::TAU / span;
-        (natural, 1. - CHAIN_BOUNCE - CHAIN_LOOSER * link)
+        std::f32::consts::TAU / span
     });
+    let damping = 1. - CHAIN_BOUNCE;
     // the first is pushed down as it spits the others up out of its underside
     links[0].rising = -SPIT_KICK;
-    for (index, link) in links.iter_mut().enumerate().skip(1) {
+    for link in links.iter_mut().skip(1) {
         *link = Link {
             along: 0.,
             up: SPAT_FROM,
             speed: SPAT_SPEED,
-            rising: SPAT_TOSS
-                * match index {
-                    2 => SPAT_TOSS_FAR,
-                    _ => 1.,
-                },
+            rising: SPAT_TOSS,
         };
     }
     for _ in 0..(spat / CHAIN_STEP).round() as usize {
         for index in 0..links.len() {
-            let (natural, damping) = springs[index];
+            let natural = springs[index];
             let (along, up) = match index.checked_sub(1) {
                 Some(before) => (links[before].along + 1., links[before].up),
                 None => (0., 0.),
@@ -4418,9 +4482,10 @@ fn chained(spat: f32) -> [Link; 3] {
     links
 }
 
-/// Where the dots of a break stand `gone` seconds after they start to leave, worked out
-/// `CHAIN_STEP` at a time, with whether they have hopped yet and whether the first is bursting.
-fn left(gone: f32) -> ([Leaver; 3], bool, bool) {
+/// Where the dots of a break stand `gone` seconds after they start to leave from `raised` verse
+/// sizes above their row, worked out `CHAIN_STEP` at a time, with whether they have hopped yet and
+/// whether the first is bursting.
+fn left(gone: f32, raised: [f32; 3]) -> ([Leaver; 3], bool, bool) {
     let mut dots: [Leaver; 3] = std::array::from_fn(|index| Leaver {
         along: SpringState {
             position: index as f32,
@@ -4430,7 +4495,7 @@ fn left(gone: f32) -> ([Leaver; 3], bool, bool) {
             },
         },
         up: SpringState {
-            position: 0.,
+            position: raised[index],
             velocity: -LEAVE_CROUCH,
         },
         size: SpringState {
@@ -4480,7 +4545,7 @@ fn left(gone: f32) -> ([Leaver; 3], bool, bool) {
             let (along, up) = (dots[before].along.position, dots[before].up.position);
             let link = index as f32;
             let pull = LEAVE_PULL * (1. + LEAVE_PULL_SLOWER * link);
-            let pull_bounce = LEAVE_PULL_BOUNCE + CHAIN_LOOSER * link;
+            let pull_bounce = LEAVE_PULL_BOUNCE + LEAVE_LOOSER * link;
             let dot = &mut dots[index];
             match hopped {
                 true => {
@@ -4493,7 +4558,7 @@ fn left(gone: f32) -> ([Leaver; 3], bool, bool) {
                         &mut dot.up,
                         0.,
                         LEAVE_HANG * (1. + LEAVE_HANG_SLOWER * link),
-                        LEAVE_HANG_BOUNCE + CHAIN_LOOSER * link,
+                        LEAVE_HANG_BOUNCE + LEAVE_LOOSER * link,
                     );
                 }
             }
@@ -4514,6 +4579,16 @@ fn left(gone: f32) -> ([Leaver; 3], bool, bool) {
         }
     }
     (dots, hopped, bursting)
+}
+
+/// How much of a dot the sung colour covers, averaged across it, when the sweep's front stands
+/// `reach` dot widths past the dot's near side. The front fades out over a dot's width.
+fn covered(reach: f32) -> f32 {
+    let reach = reach.clamp(0., 2.);
+    match reach <= 1. {
+        true => reach * reach / 2.,
+        false => 1. - (2. - reach).powi(2) / 2.,
+    }
 }
 
 /// Steps `state` one `CHAIN_STEP` toward `target` on a spring settling over `span` seconds with
@@ -4889,15 +4964,45 @@ struct Leaver {
 /// sweeps across them as it does across a sung word, handing a small lift from dot to dot as it
 /// goes, while the row breathes. Just before the next line they go back into the first the way
 /// they came out of it, in one small hop, and it swallows them and bursts before the room closes.
+/// A song that leaves the break early, as a seek away from it does, sees the dots out the same way
+/// from wherever they stood.
 struct Interlude {
     /// From the end of the line before to the start of the line after.
     span: Range<std::time::Duration>,
+    /// Where the song is in the break, or where it last was in one it left early.
     position: std::time::Duration,
     /// How long the dots have been on screen, which is less than the break has played after a
     /// seek into it, so they come in from nothing either way.
     shown: std::time::Duration,
     /// Whether the dots move at all. With motion turned down they only light up.
     moving: bool,
+    /// How long ago the song left the break before its end. The dots then stand lit as far as
+    /// the sweep had come and leave at once, and the room closes after them.
+    cut: Option<std::time::Duration>,
+}
+
+/// An instrumental break as the sheet drew it playing: the line it comes before, the break from
+/// the end of the line before to that line's start, where the song was in it and how long its
+/// dots had shown.
+#[derive(Clone)]
+struct Stand {
+    line: usize,
+    span: Range<std::time::Duration>,
+    position: std::time::Duration,
+    shown: std::time::Duration,
+}
+
+impl Stand {
+    /// The break `since` after the song left it early, its dots on their way out.
+    fn cut(&self, since: std::time::Duration) -> Interlude {
+        Interlude {
+            span: self.span.clone(),
+            position: self.position,
+            shown: self.shown + since,
+            moving: true,
+            cut: Some(since),
+        }
+    }
 }
 
 impl Interlude {
@@ -4912,20 +5017,39 @@ impl Interlude {
             return 1.;
         }
         let opening = sprung(DOTS_OPENING, 0., self.shown.as_secs_f32()).min(1.);
-        let closes = self.span.end.saturating_sub(DOTS_CLOSING);
-        if self.position < closes {
+        // it closes `DOTS_CLOSING` before the dots' time is up, the next line's start for a song
+        // that plays on into it
+        let closes = (DOTS_LEAVE + DOTS_GONE)
+            .saturating_sub(DOTS_CLOSING)
+            .as_secs_f32();
+        let Some(closing) = self.gone().map(|gone| gone - closes).filter(|at| *at >= 0.) else {
             return opening;
-        }
+        };
         // the spring would still be a little open as the line starts, so it is hurried to shut
         let left = |elapsed: f32| 1. - sprung(DOTS_OPENING, 0., elapsed);
         let tail = left(DOTS_CLOSING.as_secs_f32());
-        let closing = (left((self.position - closes).as_secs_f32()) - tail) / (1. - tail);
+        let closing = (left(closing) - tail) / (1. - tail);
         opening.min(closing.clamp(0., 1.))
     }
 
-    /// When the dots start to leave.
+    /// When the dots start to leave, for a song that plays on through the break.
     fn leaving(&self) -> std::time::Duration {
         self.span.end.saturating_sub(DOTS_GONE + DOTS_LEAVE)
+    }
+
+    /// How long, in seconds, the dots have been leaving, once they have started to.
+    fn gone(&self) -> Option<f32> {
+        let into = self.position.checked_sub(self.leaving());
+        match self.cut {
+            Some(cut) => Some((into.unwrap_or_default() + cut).as_secs_f32()),
+            None => into.map(|into| into.as_secs_f32()),
+        }
+    }
+
+    /// Whether the dots are gone and the room shut, so the break takes no room again.
+    fn over(&self) -> bool {
+        self.gone()
+            .is_some_and(|gone| gone >= (DOTS_LEAVE + DOTS_GONE).as_secs_f32())
     }
 
     /// When the dots start to light up, once they have come in.
@@ -4984,13 +5108,13 @@ impl Interlude {
     /// Where each dot stands as it leaves: all three crouch and hop a little at once, and the far
     /// two go back into the first from below as the chain shortens under them, each swelling like
     /// a held breath. The first swallows them, swells with them and bursts where the next line
-    /// starts.
-    fn exiting(&self) -> [Pose; 3] {
-        let leaving = self.leaving();
-        if !self.moving || self.position < leaving {
+    /// starts. They set out from `raised` verse sizes above their row, where the sweep's lift had
+    /// put them.
+    fn exiting(&self, raised: [f32; 3]) -> [Pose; 3] {
+        let Some(gone) = self.gone().filter(|_| self.moving) else {
             return [Pose::REST; 3];
-        }
-        let (dots, hopped, bursting) = left((self.position - leaving).as_secs_f32());
+        };
+        let (dots, hopped, bursting) = left(gone, raised);
         // the dot each goes into: the nearest before it still there, or the first
         let into: [usize; 3] = std::array::from_fn(|index| {
             (0..index)
@@ -5119,7 +5243,13 @@ impl Interlude {
         let held: [Range<std::time::Duration>; 3] =
             std::array::from_fn(|index| self.held(index, dot, gap));
         let blur = verse * GLOW_BLUR * largest;
-        let (entering, exiting) = (self.entering(), self.exiting());
+        // Once the dots leave the chain carries them, from as high as the lift held them.
+        let lifted: [f32; 3] = std::array::from_fn(|index| self.lifted(index, dot, gap));
+        let leaving = self.gone().is_some();
+        let (entering, exiting) = (
+            self.entering(),
+            self.exiting(lifted.map(|lifted| DOT_LIFT * lifted)),
+        );
         let poses: [Pose; 3] = std::array::from_fn(|index| entering[index].then(exiting[index]));
         let glows: [f32; 3] = std::array::from_fn(|index| match glow {
             true => {
@@ -5138,7 +5268,11 @@ impl Interlude {
                     true => 1.,
                     false => -1.,
                 };
-            let y = -(lift * self.lifted(index, dot, gap) + verse * largest * pose.up);
+            let raised = match leaving {
+                true => 0.,
+                false => lifted[index],
+            };
+            let y = -(lift * raised + verse * largest * pose.up);
             this.when(pose.squash.abs() > 1e-3, |this| {
                 // the footprint stays a dot, so the others keep their places
                 let wide = dot * (1. + pose.squash);
@@ -5207,13 +5341,19 @@ impl Interlude {
         // soft as a sung letter's is, and runs past the last dot by that edge so it ends fully lit.
         // A glowing dot lets some of its glow through, as a glowing letter does.
         let front = (width + dot) * self.swept();
-        let lit = row(std::array::from_fn(|index| {
-            let see = GLOW_SEE * (glows[index] / GLOW_MOST).min(1.);
-            tinted(index, theme.foreground.opacity(1. - see))
-        }));
-        let sweep = match self.swept() >= 1. {
-            // all lit, so nothing cuts the dots as they leave past the sweep's edges
-            true => Some(lit),
+        let lit = |share: [f32; 3]| {
+            row(std::array::from_fn(|index| {
+                let see = GLOW_SEE * (glows[index] / GLOW_MOST).min(1.);
+                tinted(index, theme.foreground.opacity((1. - see) * share[index]))
+            }))
+        };
+        let sweep = match self.swept() >= 1. || self.cut.is_some() {
+            // All lit, or left early with the dots moving off where the sweep stood: each takes as
+            // much of the sung colour as the sweep laid on it, whole, so nothing cuts the dots at
+            // the sweep's edges as they leave.
+            true => Some(lit(std::array::from_fn(|index| {
+                covered((front - pitch * index as f32) / dot)
+            }))),
             false => (front > px(0.)).then(|| {
                 div()
                     .absolute()
@@ -5225,7 +5365,7 @@ impl Interlude {
                         true => this.right(margin).fade_sides(dot, px(0.)),
                         false => this.left(margin).fade_sides(px(0.), dot),
                     })
-                    .child(lit.map(|this| match mirrored {
+                    .child(lit([1.; 3]).map(|this| match mirrored {
                         true => this.right_0(),
                         false => this.left_0(),
                     }))
