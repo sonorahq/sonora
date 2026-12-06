@@ -5,13 +5,14 @@ use gpui::{
 };
 use i18n::t;
 use state::{Playback, Profile, Shelf};
-use ui::{ActiveTheme as _, Card, Scrollbar, Scroller, heading, vacant};
+use ui::{ActiveTheme as _, Card, Scrollbar, heading, vacant};
 
 use crate::chrome::Chrome;
 use crate::shared::album_grid::CardGrid;
 use crate::shared::cards;
 use crate::shared::cells;
 use crate::shared::hero::{HeroMetaStrip, PageHero};
+use crate::shared::page::Page;
 use crate::shared::trouble;
 
 const FALLBACK: &str = "icons/user.svg";
@@ -201,12 +202,10 @@ impl Render for UserView {
             .flex_col()
             .size_full()
             .child(
-                Scroller::new("user-page", &self.scrollbar)
+                Page::new("user-page", &self.scrollbar)
                     .hold()
-                    .bottom_inset(crate::chrome::Chrome::track_bottom(cx))
-                    .top_inset(crate::chrome::Chrome::sheet_corners(cx).top_right)
+                    .side(pad)
                     .py(pad)
-                    .map(|page| crate::chrome::Chrome::sides(pad, window, cx).pad(page))
                     .child(
                         div()
                             .flex()

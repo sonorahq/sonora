@@ -14,7 +14,7 @@ use ui::{
     Skeleton, TableState, Tails as _, Text, Theme, Tipped as _, spoken,
 };
 
-use crate::shared::tracks::{self, TrackSource};
+use crate::shared::tracks::{TrackSource, TrackTable as _};
 
 /// How wide the skeleton bars of a pending hero reach, for the title, the meta line and the
 /// row of actions.
@@ -152,7 +152,7 @@ impl Listing {
     fn can_start(&self, cx: &App) -> bool {
         match self {
             Self::Owned(tracks) => tracks.iter().any(|track| track.playable),
-            Self::Listed(table) => tracks::first_playable(table, cx).is_some(),
+            Self::Listed(table) => table.first_playable(cx).is_some(),
             Self::Origin(origin) => origin.is_some(),
         }
     }
@@ -160,7 +160,7 @@ impl Listing {
     fn holds(&self, id: &TrackId, cx: &App) -> bool {
         match self {
             Self::Owned(tracks) => tracks.iter().any(|track| track.id.as_ref() == Some(id)),
-            Self::Listed(table) => tracks::holds(table, id, cx),
+            Self::Listed(table) => table.holds(id, cx),
             Self::Origin(_) => false,
         }
     }
@@ -168,7 +168,7 @@ impl Listing {
     fn whence(&self, cx: &App) -> Option<Origin> {
         match self {
             Self::Owned(_) => None,
-            Self::Listed(table) => tracks::whence(table, cx),
+            Self::Listed(table) => table.whence(cx),
             Self::Origin(origin) => origin.clone(),
         }
     }
@@ -186,7 +186,7 @@ impl Listing {
                 return;
             }
             Self::Owned(tracks) => tracks.clone(),
-            Self::Listed(table) => tracks::ordered(table, cx),
+            Self::Listed(table) => table.ordered(cx),
         };
         let from = self.whence(cx);
         match shuffle {

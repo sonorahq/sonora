@@ -27,18 +27,21 @@ use state::{
 };
 use ui::{
     ActiveTheme as _, Button, Card, Deck, FilterChange, LEADING, Mode, Pin, Pinnable, Popovers,
-    Popup, Scrollbar, Scroller, Sort, SortAxis, TableDelegate, TableEvent, TableSource, TableState,
-    Text, Vacancy, Viewport, heading, runtime, scrolled, snapped, table,
+    Popup, Scrollbar, Sort, SortAxis, TableDelegate, TableEvent, TableSource, TableState, Text,
+    Vacancy, heading, runtime, scrolled, snapped,
 };
 
 use crate::shared::album_grid::{AlbumTiles, CardGrid, TileLook};
 use crate::shared::blend::{self, Joined};
 use crate::shared::hero::{HeroMetaStrip, HeroPlayButton, PageHero};
+use crate::shared::page::Page;
 use crate::shared::pins::Pinned as _;
+use crate::shared::table_memory::TableMemory;
 use crate::shared::tracks::{
-    self, PlaybackStatus, SONGS_COLUMNS, TrackField, TrackSource, Tracks, playback_status,
+    PlaybackStatus, SONGS_COLUMNS, TrackField, TrackSource, TrackTable as _, Tracks,
+    playback_status,
 };
-use crate::shared::{cards, cells, local, page, text, trouble};
+use crate::shared::{cards, cells, local, text, trouble};
 use albums::{AlbumField, AlbumSource};
 use artists::{ArtistField, ArtistSource};
 use playlists::{PlaylistField, PlaylistSource};
@@ -233,7 +236,6 @@ pub struct LibraryView {
     /// The mode the view toggle last offered to leave. A section without a grid keeps it, so
     /// the toggle folds away with the icon it showed rather than swapping it on the way out.
     toggled: Cell<Mode>,
-    width: Pixels,
     card_columns: usize,
     card_tile: Pixels,
     card_heading: Pixels,
@@ -269,7 +271,7 @@ impl LibraryView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let width = page::bleed_width(window, cx);
+        let width = Page::table_width(window, cx);
         let settings = Sonora::global(cx).settings.clone();
         let stored = |section: Section, cx: &App| {
             let settings = settings.read(cx);
@@ -397,16 +399,13 @@ impl LibraryView {
 
         cx.subscribe(&songs, |this, _, event, cx| match event {
             TableEvent::DoubleClicked(display) => this.play(*display, cx),
-            TableEvent::Activated(display) => {
-                let table = this.tracks().clone();
-                page::play_or_toggle(&table, &this.playback, *display, cx)
-            }
+            TableEvent::Activated(display) => this.tracks().play_or_toggle(*display, cx),
             // on a saved shelf the list is the favorites, so removing one of its rows unstars it
             TableEvent::Removed => {
                 if this.library.read(cx).shape(Shelf::Streaming) == Shape::Saved {
                     let streaming =
                         |track: &Track| track.id.as_ref().is_some_and(|id| !id.is_local());
-                    tracks::drop_picked_if(&this.songs, streaming, cx);
+                    this.songs.drop_picked_if(streaming, cx);
                 }
             }
             _ => this.persist(Section::Songs, cx),
@@ -463,7 +462,6 @@ impl LibraryView {
             section: Section::Songs,
             views,
             toggled: Cell::new(Mode::Grid),
-            width,
             card_columns: 0,
             card_tile: Pixels::ZERO,
             card_heading: Pixels::ZERO,
@@ -544,8 +542,7 @@ impl LibraryView {
     }
 
     fn persist(&mut self, section: Section, cx: &mut Context<Self>) {
-        let key = section.key();
-        page::store(&self.settings.clone(), self.table(section), key, key, cx);
+        TableMemory::of(section.key()).store(&self.settings, self.table(section), cx);
     }
 
     /// Fills filter axes the storage names but the tables have not narrowed yet, for every
@@ -554,8 +551,7 @@ impl LibraryView {
     /// known.
     fn restore(&mut self, cx: &mut Context<Self>) {
         for section in Section::ALL {
-            let key = section.key();
-            page::restore(&self.settings.clone(), self.table(section), key, cx);
+            TableMemory::of(section.key()).restore(&self.settings, self.table(section), cx);
         }
     }
 
@@ -709,37 +705,7 @@ impl LibraryView {
         }
         self.section = section;
         self.freshen(cx);
-        if self.mode() == Mode::List {
-            self.table(section).set_width(self.width, cx);
-        }
         cx.notify();
-    }
-
-    /// The viewport of a table that opens the page with no header above it. `lead` is the space
-    /// the page leaves above the table.
-    fn viewport(
-        scrollbar: &Entity<Scrollbar>,
-        lead: Pixels,
-        window: &Window,
-        cx: &App,
-    ) -> Viewport {
-        let scrollbar = scrollbar.read(cx);
-        scrollbar.quantize(window);
-        let scroll = scrollbar.scroll();
-        let visible = scroll.bounds().size.height;
-
-        Viewport::measured(scrolled(scroll) - lead, visible, window).covered(Chrome::bottom(cx))
-    }
-
-    /// The shown section's table, framed like the artist page's when `framed` is true.
-    fn listed(&self, framed: bool, cx: &App) -> AnyElement {
-        match self.section {
-            Section::Songs => page::bleed(table(&self.songs), framed, cx),
-            Section::Albums => page::bleed(table(&self.albums), framed, cx),
-            Section::Playlists => page::bleed(table(&self.playlists), framed, cx),
-            Section::Artists => page::bleed(table(&self.artists), framed, cx),
-        }
-        .into_any_element()
     }
 
     fn header(&self, cx: &Context<Self>) -> AnyElement {
@@ -825,11 +791,7 @@ impl LibraryView {
     }
 
     fn play(&mut self, display: usize, cx: &mut Context<Self>) {
-        let table = self.tracks().clone();
-        let queued = tracks::ordered(&table, cx);
-        let from = tracks::whence(&table, cx);
-        self.playback
-            .update(cx, |playback, cx| playback.start(queued, display, from, cx));
+        self.tracks().play(display, cx);
     }
 
     fn open_album(&mut self, display: usize, cx: &mut Context<Self>) {
@@ -944,18 +906,6 @@ impl LibraryView {
         });
     }
 
-    fn resize(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let width = page::bleed_width(window, cx);
-        if (width - self.width).abs() < px(0.5) {
-            return;
-        }
-        self.width = width;
-
-        if self.mode() == Mode::List {
-            self.table(self.section).set_width(width, cx);
-        }
-    }
-
     /// Marks every table's rows as out of date after the library changed. See `invalidate`.
     fn rebuild(&mut self, cx: &mut Context<Self>) {
         self.invalidate([true; 4], cx);
@@ -990,12 +940,7 @@ impl LibraryView {
         }
         self.cards_dirty = true;
         self.table(section).rebuild(cx);
-        page::restore(
-            &self.settings.clone(),
-            self.table(section),
-            section.key(),
-            cx,
-        );
+        TableMemory::of(section.key()).restore(&self.settings, self.table(section), cx);
     }
 
     /// Whether the shown section is still loading its first rows, the one time the page draws
@@ -1008,7 +953,7 @@ impl LibraryView {
     /// window. Artists get round ones, like their cards.
     fn pending_cards(&self, window: &Window, cx: &App) -> AnyElement {
         let inset = cx.theme().metrics.inset;
-        let room = cells::content_width(window, page::reserved(inset), cx);
+        let room = Page::framed_width(window, cx);
         let layout = CardGrid::layout(room, window);
         let gap = deck_gap(window);
         let tile = Card::tile_height(layout.card, window, cx);
@@ -1017,10 +962,7 @@ impl LibraryView {
             .max(1.) as usize;
         let circle = self.section == Section::Artists;
 
-        Scroller::new("library-cards", &self.card_scrollbar)
-            .bottom_inset(crate::chrome::Chrome::track_bottom(cx))
-            .top_inset(crate::chrome::Chrome::sheet_corners(cx).top_right)
-            .map(|page| crate::chrome::Chrome::sides(Pixels::ZERO, window, cx).pad(page))
+        Page::new("library-cards", &self.card_scrollbar)
             .py(inset)
             .child(
                 div()
@@ -1043,7 +985,7 @@ impl LibraryView {
     fn cards(&mut self, window: &Window, cx: &App) -> AnyElement {
         let theme = *cx.theme();
         let inset = theme.metrics.inset;
-        let room = cells::content_width(window, page::reserved(inset), cx);
+        let room = Page::framed_width(window, cx);
         let layout = CardGrid::layout(room, window);
         let columns = layout.columns;
         let card = layout.card;
@@ -1109,10 +1051,7 @@ impl LibraryView {
         let tiles = self.album_tiles.clone();
         let playback = self.playback.clone();
 
-        Scroller::new("library-cards", &self.card_scrollbar)
-            .bottom_inset(crate::chrome::Chrome::track_bottom(cx))
-            .top_inset(crate::chrome::Chrome::sheet_corners(cx).top_right)
-            .map(|page| crate::chrome::Chrome::sides(Pixels::ZERO, window, cx).pad(page))
+        Page::new("library-cards", &self.card_scrollbar)
             .pt(lead)
             .pb(inset)
             .child(
@@ -1241,9 +1180,9 @@ impl LibraryView {
                 .when(playable, move |card| {
                     card.play(playing, move |_, _, cx| match current {
                         Some(_) => played.1.update(cx, |playback, cx| playback.toggle_play(cx)),
-                        None => page::play(&played.0, &played.1, display, cx),
+                        None => played.0.play(display, cx),
                     })
-                    .press(move |_, _, cx| page::play(&pressed.0, &pressed.1, display, cx))
+                    .press(move |_, _, cx| pressed.0.play(display, cx))
                 })
                 .into_any_element(),
         )
@@ -1346,24 +1285,11 @@ impl LibraryView {
 impl Render for LibraryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.freshen(cx);
-        self.resize(window, cx);
         self.album_tiles.borrow_mut().sweep();
 
         let theme = *cx.theme();
         let inset = theme.metrics.inset;
         let mode = self.mode();
-        let framed = page::framed(window, cx);
-        if mode == Mode::List {
-            self.table(self.section).claim(cx);
-            let bar = &self.scrollbar;
-            let viewport = match (self.section.listing(), framed) {
-                (true, true) => page::past_border(page::viewport(bar, inset, window, cx)),
-                (true, false) => page::viewport(bar, inset, window, cx),
-                (false, true) => page::past_border(Self::viewport(bar, inset, window, cx)),
-                (false, false) => Self::viewport(bar, Pixels::ZERO, window, cx),
-            };
-            self.table(self.section).set_viewport(viewport, cx);
-        }
 
         let context_menu = self.context_menu.clone().map(|(target, position)| {
             let menu = match target {
@@ -1395,27 +1321,25 @@ impl Render for LibraryView {
             _ if self.unconfigured(cx) => {
                 local::unconfigured("configure-local-folder", cx).into_any_element()
             }
-            (section, Mode::List) if section.listing() => {
-                Scroller::new("library-page", &self.scrollbar)
-                    .bottom_inset(crate::chrome::Chrome::track_bottom(cx))
-                    .top_inset(page::below_head(window, cx))
-                    .map(|page| crate::chrome::Chrome::sides(Pixels::ZERO, window, cx).pad(page))
-                    .pt(inset)
+            (section, Mode::List) => {
+                // Only the songs have a header, and a table that opens an unframed page meets
+                // its top edge
+                let header = section.listing();
+                let page = Page::new("library-page", &self.scrollbar)
+                    .when(header || Page::framed(window, cx), |page| page.pt(inset))
                     .pb(inset)
-                    .child(div().px(inset).child(self.header(cx)))
-                    .child(self.listed(framed, cx))
-                    .when_some(note, |this, note| this.child(note))
-                    .into_any_element()
-            }
-            (_, Mode::List) => Scroller::new("library-page", &self.scrollbar)
-                .bottom_inset(crate::chrome::Chrome::track_bottom(cx))
-                .top_inset(page::below_head(window, cx))
-                .map(|page| crate::chrome::Chrome::sides(Pixels::ZERO, window, cx).pad(page))
-                .when(framed, |this| this.pt(inset))
-                .pb(inset)
-                .child(self.listed(framed, cx))
+                    .when(header, |page| {
+                        page.child(div().px(inset).child(self.header(cx)))
+                    });
+                match section {
+                    Section::Songs => page.table(&self.songs),
+                    Section::Albums => page.table(&self.albums),
+                    Section::Playlists => page.table(&self.playlists),
+                    Section::Artists => page.table(&self.artists),
+                }
                 .when_some(note, |this, note| this.child(note))
-                .into_any_element(),
+                .into_any_element()
+            }
             (_, Mode::Grid) if note.is_none() && self.waiting(cx) => self.pending_cards(window, cx),
             (_, Mode::Grid) => match note {
                 Some(note) => crate::chrome::Chrome::sides(Pixels::ZERO, window, cx)
@@ -1486,9 +1410,6 @@ impl LibraryView {
     fn set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
         let section = self.section;
         self.views[section.slot()] = mode;
-        if mode == Mode::List {
-            self.table(section).set_width(self.width, cx);
-        }
 
         let settings = self.settings.clone();
         let key = section.key();
