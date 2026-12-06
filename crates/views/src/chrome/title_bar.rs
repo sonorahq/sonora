@@ -554,7 +554,7 @@ impl Render for TitleBar {
                     })
                     .child(div().flex_1())
                     .when(navigation, |this| {
-                        this.child(end).child(
+                        this.child(
                             div()
                                 .flex_none()
                                 .occlude()
@@ -579,7 +579,9 @@ impl Render for TitleBar {
                         .items_center()
                         .gap_1()
                         .pr_3()
-                        .when(navigation, |this| this.child(self.account(cx)))
+                        // The end slot stands right beside the account button, past the rule after
+                        // the current screen's controls, so it stays put as they come and go.
+                        .when(navigation, |this| this.child(end).child(self.account(cx)))
                         .when_some(sidebar_right, |this, open| {
                             this.child(self.lyrics_toggle(open, cx))
                         }),
