@@ -357,8 +357,11 @@ impl ItemMenu {
             true => Shelf::Local,
             false => Shelf::Streaming,
         };
+        let copy_name = (!many)
+            .then(|| copy_name_item("copy-track-name", MediaKind::Track, track.name.clone()));
         let link = track.id.as_ref().map(Shelved::track);
-        let copy = (!many).then(|| copy_link_item("copy-track-link", MediaKind::Track, link, cx));
+        let copy_link =
+            (!many).then(|| copy_link_item("copy-track-link", MediaKind::Track, link, cx));
         let queued: Vec<Track> = tracks
             .iter()
             .filter(|track| track.playable)
@@ -546,7 +549,8 @@ impl ItemMenu {
                 details
                     .into_iter()
                     .chain(edit)
-                    .chain(copy)
+                    .chain(copy_name)
+                    .chain(copy_link)
                     .chain(delete_files)
                     .collect(),
                 trailing.into_iter().collect(),
@@ -1074,12 +1078,15 @@ pub(crate) fn album_menu(
             .into_iter()
             .chain(collection_queue_items(from, playback, cx))
             .collect(),
-            vec![copy_link_item(
-                "copy-album-link",
-                MediaKind::Album,
-                Some(Shelved::item(&album_id)),
-                cx,
-            )],
+            vec![
+                copy_name_item("copy-album-name", MediaKind::Album, album.name),
+                copy_link_item(
+                    "copy-album-link",
+                    MediaKind::Album,
+                    Some(Shelved::item(&album_id)),
+                    cx,
+                ),
+            ],
         ],
     )
 }
@@ -1154,12 +1161,15 @@ pub(crate) fn artist_menu(
             ))
             .chain(collection_queue_items(queued_from, playback, cx))
             .collect(),
-            vec![copy_link_item(
-                "copy-artist-link",
-                MediaKind::Artist,
-                Some(Shelved::item(&artist_id)),
-                cx,
-            )],
+            vec![
+                copy_name_item("copy-artist-name", MediaKind::Artist, artist.name),
+                copy_link_item(
+                    "copy-artist-link",
+                    MediaKind::Artist,
+                    Some(Shelved::item(&artist_id)),
+                    cx,
+                ),
+            ],
         ],
     )
 }
@@ -1213,6 +1223,7 @@ pub(crate) fn playlist_menu(playlist: Playlist, playback: Entity<Playback>, cx: 
     );
     let copied = playlist.id.clone();
     let id = playlist.id.clone();
+    let name = playlist.name.clone();
     let public = playlist.public;
     let imported = playlist.id.is_local();
     let tiles = playlist_tiles(&playlist, cx);
@@ -1312,13 +1323,20 @@ pub(crate) fn playlist_menu(playlist: Playlist, playback: Entity<Playback>, cx: 
                 .collect(),
             actions,
             match imported {
-                true => Vec::new(),
-                false => vec![copy_link_item(
-                    "copy-playlist-link",
+                true => vec![copy_name_item(
+                    "copy-playlist-name",
                     MediaKind::Playlist,
-                    Some(Shelved::item(&copied)),
-                    cx,
+                    name,
                 )],
+                false => vec![
+                    copy_name_item("copy-playlist-name", MediaKind::Playlist, name),
+                    copy_link_item(
+                        "copy-playlist-link",
+                        MediaKind::Playlist,
+                        Some(Shelved::item(&copied)),
+                        cx,
+                    ),
+                ],
             },
         ],
     )
@@ -1427,7 +1445,10 @@ fn sparse_menu(pin: &Pin, playback: Entity<Playback>, cx: &App) -> Menu {
         vec![
             vec![open],
             transport_items(pin, playback, cx),
-            vec![copy_link_item("copy-pin-link", kind, copied, cx)],
+            vec![
+                copy_name_item("copy-pin-name", kind, pin.title.clone()),
+                copy_link_item("copy-pin-link", kind, copied, cx),
+            ],
         ],
     )
 }
@@ -1603,6 +1624,22 @@ fn copy_link_item(
         }),
         (Err(reason), None) => item.disabled().tooltip(reason),
     }
+}
+
+/// The Copy name item that puts the item's title on the clipboard.
+fn copy_name_item(id: &'static str, kind: MediaKind, name: String) -> MenuItem {
+    let (menu_key, toast_key) = match kind {
+        MediaKind::Track => ("menu-copy-track-title", "toast-track-title-copied"),
+        MediaKind::Album => ("menu-copy-album-title", "toast-album-title-copied"),
+        MediaKind::Artist => ("menu-copy-artist-name", "toast-artist-name-copied"),
+        MediaKind::Playlist => ("menu-copy-playlist-name", "toast-playlist-name-copied"),
+    };
+    MenuItem::new(id, i18n::lookup(menu_key, None))
+        .icon("icons/copy.svg")
+        .on_click(move |_, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(name.clone()));
+            Toasts::show(Outcome::Done, toast_key, cx);
+        })
 }
 
 /// Whether the signed-in provider's server makes a share link to `target` on request.

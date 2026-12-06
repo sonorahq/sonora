@@ -18,6 +18,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Create Plex smart playlists and edit the rules of the ones you already have from the playlists menu.
 - Song pages list who wrote, produced, mixed and mastered the song on Spotify, Apple Music, Deezer, Tidal, YouTube Music and Navidrome, and from the credit tags of local files.
 - Classical albums from Navidrome group their movements under the name of each work, such as a symphony or suite.
+- Copy the name of a song, album, artist or playlist from its context menu.
 
 ### Changed
 
