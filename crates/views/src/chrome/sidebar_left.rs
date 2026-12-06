@@ -340,7 +340,7 @@ impl SidebarLeft {
                 let tiles = panels::tiles(slot, variant, window, cx);
                 let base = div().id(SharedString::from(format!("sidebar-{}", slot.id())));
                 rows.push(
-                    panels::frame(slot, base, cx)
+                    panels::frame(slot, base, window, cx)
                         .children(tiles)
                         .into_any_element(),
                 );

@@ -14,8 +14,8 @@ use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Bounds, Context, DispatchPhase, Div, DragMoveEvent, ElementId, Entity, Global,
-    MouseButton, MouseUpEvent, Pixels, Point, Render, SharedString, Size, SpringConfig, Stateful,
-    Window, anchored, canvas, deferred, div, point, px, size, svg,
+    Hsla, MouseButton, MouseUpEvent, Pixels, Point, Render, SharedString, Size, SpringConfig,
+    Stateful, Window, anchored, canvas, deferred, div, point, px, size, svg,
 };
 use i18n::t;
 use input::{
@@ -53,8 +53,10 @@ const TILE_CAPTION: f32 = 0.62;
 const BADGE: Pixels = px(16.);
 const BADGE_ICON: Pixels = px(10.);
 const BADGE_OFFSET: Pixels = px(-4.);
-/// The width of the rule a separator draws.
+/// The width of the rule a separator draws, and how far in from the sidebar's edges it stops,
+/// in rems.
 const RULE: Pixels = px(1.);
+const RULE_INSET: f32 = 0.5;
 /// How faded a tile is while its item has nothing to show right now.
 const RESTING: f32 = 0.55;
 /// The hover group of a tile, which shows its badge.
@@ -101,6 +103,9 @@ struct Landing {
     at: [Sprung; 2],
     /// Where its tile stands in the window and as what, once the tile has drawn.
     to: Option<(Bounds<Pixels>, Shape)>,
+    /// How much of it still shows, for a separator, which fades into the rule it becomes
+    /// rather than turning into it.
+    fade: Option<Sprung>,
 }
 
 /// The room every slot keeps for a held item, shared with the holes that measure it.
@@ -293,9 +298,24 @@ impl Arranging {
     }
 
     /// Sends `item` flying from `pose` at `origin` in the window to wherever its tile draws next.
-    fn fly(item: Item, (pose, origin): (Pose, Point<Pixels>), cx: &App) {
+    /// A separator can stand in many places, so no tile of its own waits for it: it lands on
+    /// `rule`, the hole it was let go over, or fades where it is when it was let go off the bars.
+    fn fly(
+        item: Item,
+        (pose, origin): (Pose, Point<Pixels>),
+        rule: Option<(Bounds<Pixels>, Shape)>,
+        cx: &App,
+    ) {
         let Some(this) = Self::read(cx) else {
             return;
+        };
+        let (to, fade) = match (item.repeats(), rule) {
+            (false, _) => (None, None),
+            (true, Some(rule)) => (Some(rule), None),
+            (true, None) => (
+                Some((Bounds::new(origin, pose.size), Shape::Chip)),
+                Some(Sprung::at(1.)),
+            ),
         };
         *this.landing.borrow_mut() = Some(Landing {
             item,
@@ -304,7 +324,8 @@ impl Arranging {
                 Sprung::at(f32::from(origin.x)),
                 Sprung::at(f32::from(origin.y)),
             ],
-            to: None,
+            to,
+            fade,
         });
     }
 
@@ -486,10 +507,14 @@ impl Render for Lifted {
             Some(gap) => {
                 let room = gap.bounds.size;
                 // A held item keeps a card behind it, so it reads apart from the items it
-                // passes over.
+                // passes over. A separator is the bare rule it will be, which needs none.
+                let card = match self.item {
+                    Item::Separator => 0.,
+                    _ => 1.,
+                };
                 let pose = Pose {
-                    fill: 1.,
-                    lift: 1.,
+                    fill: card,
+                    lift: card,
                     ..gap.shape.pose(room, cx)
                 };
                 let x = match room.width > Pixels::ZERO {
@@ -531,13 +556,16 @@ impl Render for Lifted {
         }
         // It never leaves the top of the window, where a card held above the pointer would.
         top = top.max(-origin.y);
+        let at = origin + point(left, top);
         if let Some(arranging) = Arranging::read(cx) {
-            arranging.drawn.set(Some((pose, origin + point(left, top))));
+            arranging.drawn.set(Some((pose, at)));
         }
+        let (whole, part) = split(at, window);
         div().child(
-            lifted_figure(self.item, pose, cx)
-                .left(left)
-                .top(top)
+            lifted_figure(self.item, crisp(pose, window), cx)
+                .left(whole.x - origin.x)
+                .top(whole.y - origin.y)
+                .layer_translate(part)
                 .cursor_grabbing(),
         )
     }
@@ -833,8 +861,8 @@ pub(crate) fn rule(slot: Slot, cx: &App) -> Div {
             .items_center()
             .w_full()
             .h(theme.metrics.pad)
-            .px_2()
-            .child(div().w_full().h(RULE).bg(theme.sidebar_border)),
+            .px(gpui::rems(RULE_INSET))
+            .child(div().w_full().h(RULE).bg(theme.border)),
         false => div()
             .flex()
             .flex_none()
@@ -882,7 +910,7 @@ pub(crate) fn tidy(
 /// Wraps a slot while the bars are arranged: a dashed outline that takes a dragged item, named
 /// for screen readers as the list it is. While an item is in flight, only the slots that can
 /// take it keep their outline.
-pub(crate) fn frame(slot: Slot, base: Stateful<Div>, cx: &App) -> Stateful<Div> {
+pub(crate) fn frame(slot: Slot, base: Stateful<Div>, window: &Window, cx: &App) -> Stateful<Div> {
     let theme = *cx.theme();
     let open = Arranging::held(cx).is_none_or(|(item, _)| item.fits(slot));
     let end = spots(slot, cx)
@@ -894,7 +922,10 @@ pub(crate) fn frame(slot: Slot, base: Stateful<Div>, cx: &App) -> Stateful<Div> 
     // into their arranging look rather than jump.
     let shown = revealed(cx);
     let safe = theme.metrics.pad * SAFE;
-    let room = theme.metrics.pad / 2. * shown;
+    // Every size it eases through lands on a whole device pixel, so what it holds moves a
+    // pixel at a time rather than blurring between two.
+    let snap = |value: Pixels| window.pixel_snap(value);
+    let room = snap(theme.metrics.pad / 2. * shown);
     // Its corner follows the corners of the items inside it at the room it keeps around them.
     let radius = theme.radius + room;
     // The outline lies over the slot rather than around it, so it never moves what it frames.
@@ -917,11 +948,11 @@ pub(crate) fn frame(slot: Slot, base: Stateful<Div>, cx: &App) -> Stateful<Div> 
             true => this
                 .flex_col()
                 .w_full()
-                .min_h(theme.metrics.control * shown),
+                .min_h(snap(theme.metrics.control * shown)),
             false => this
                 .items_center()
-                .min_w(theme.metrics.control * 2. * shown)
-                .min_h(theme.metrics.control_small * shown),
+                .min_w(snap(theme.metrics.control * 2. * shown))
+                .min_h(snap(theme.metrics.control_small * shown)),
         })
         .gap(spacing(cx))
         .p(room)
@@ -1034,6 +1065,9 @@ fn tile(
     let name = i18n::lookup(label(item), None);
     let shape = Shape::of(variant);
     let measured = Rc::new(Cell::new(Bounds::default()));
+    // An item flying into its place hides its tile until it lands, without taking it out of
+    // reach, so it can be picked up again mid-flight.
+    let lands = landing(item, cx);
 
     let look = match item {
         Item::Separator => rule(slot, cx).into_any_element(),
@@ -1125,7 +1159,10 @@ fn tile(
         .on_click(move |_, _, cx| {
             let bounds = measured.get();
             Arranging::vacate(slot, rest, bounds, cx);
-            Arranging::fly(item, (shape.pose(bounds.size, cx), bounds.origin), cx);
+            if !item.repeats() {
+                let pose = shape.pose(bounds.size, cx);
+                Arranging::fly(item, (pose, bounds.origin), None, cx);
+            }
             remove(slot, index, cx);
         });
     let corner = div()
@@ -1142,7 +1179,7 @@ fn tile(
 
     let tile = div()
         .id(SharedString::from(format!("panel-tile-{key}")))
-        .when(landing(item, cx), |this| this.invisible())
+        .when(lands, |this| this.opacity(0.))
         .group(TILE_GROUP)
         .role(Role::ListItem)
         .aria_label(name)
@@ -1166,10 +1203,11 @@ fn tile(
         true => key,
         false => item.id().to_owned(),
     };
+    // While it lands its flight holds still, so it shows exactly where the item lands.
     Flight::new(ElementId::Name(format!("panel-flight-{id}").into()), tile)
         .unscaled()
+        .follows(!lands)
         .spring(Springs::REORDER)
-        .above()
         .reach(BADGE)
         .into_any_element()
 }
@@ -1252,15 +1290,18 @@ fn gap(
     });
     // The slot's spacing beside it shrinks with it, so a gap closing to nothing leaves the slot
     // the size it ends at.
-    let spacing = spacing(cx) * (open - 1.);
+    // Both land on whole device pixels, so the items after it step a pixel at a time, which
+    // their flights smooth over, rather than blur between two.
+    let snap = |value: Pixels| window.pixel_snap(value);
+    let spacing = snap(spacing(cx) * open) - spacing(cx);
     div()
         .id("panel-gap")
         .relative()
         .flex_none()
         .overflow_hidden()
         .map(|this| match slot.stacks() {
-            true => this.w_full().h(room.height * open).mt(spacing),
-            false => this.h(room.height).w(room.width * open).ml(spacing),
+            true => this.w_full().h(snap(room.height * open)).mt(spacing),
+            false => this.h(room.height).w(snap(room.width * open)).ml(spacing),
         })
         .children(look)
         .into_any_element()
@@ -1305,7 +1346,7 @@ pub(crate) fn figure(item: Item, pose: Pose, cx: &App) -> Div {
         .h(size.height)
         .overflow_hidden()
         .rounded(radius)
-        .bg(theme.secondary.opacity(fill))
+        .bg(card(cx).opacity(fill))
         .text_color(ink)
         .child(
             svg()
@@ -1314,9 +1355,33 @@ pub(crate) fn figure(item: Item, pose: Pose, cx: &App) -> Div {
                 .left(centre.x - side / 2.)
                 .top(centre.y - side / 2.)
                 .size(side)
-                .text_color(ink),
+                .text_color(ink)
+                .when(item == Item::Separator, |this| this.opacity(fill)),
         )
-        .when(beside > 0., |this| {
+        // A separator off its card is the rule it draws in a slot: level across a wide one,
+        // upright in a narrow one.
+        .when(item == Item::Separator && fill < 1., |this| {
+            let level = size.width >= size.height;
+            this.child(
+                div()
+                    .absolute()
+                    .map(|this| match level {
+                        true => this
+                            .left(gpui::rems(RULE_INSET))
+                            .right(gpui::rems(RULE_INSET))
+                            .top((size.height - RULE) / 2.)
+                            .h(RULE),
+                        false => this
+                            .top(size.height / 4.)
+                            .bottom(size.height / 4.)
+                            .left((size.width - RULE) / 2.)
+                            .w(RULE),
+                    })
+                    .bg(theme.border.opacity(1. - fill)),
+            )
+        })
+        // A separator is never named beside its icon, since off its card it is a bare rule.
+        .when(beside > 0. && item != Item::Separator, |this| {
             this.child(
                 div()
                     .absolute()
@@ -1349,6 +1414,18 @@ pub(crate) fn figure(item: Item, pose: Pose, cx: &App) -> Div {
         })
 }
 
+/// The colour of an item's card: the theme's secondary fill laid over its background, so a
+/// held card hides what it passes over even where the theme lets the window show through.
+fn card(cx: &App) -> Hsla {
+    let theme = cx.theme();
+    let solid = |colour: Hsla| Hsla { a: 1., ..colour };
+    ui::mix(
+        solid(theme.background),
+        solid(theme.secondary),
+        theme.secondary.a,
+    )
+}
+
 /// Whether the item from the customize page is the one being dragged now.
 pub(crate) fn lifted(item: Item, cx: &App) -> bool {
     Arranging::held(cx) == Some((item, None))
@@ -1368,12 +1445,13 @@ pub(crate) fn offered(item: Item, size: Size<Pixels>, base: Stateful<Div>) -> St
 
 /// Whether `item` is flying into its place now, which keeps its own tile hidden until it lands.
 pub(crate) fn landing(item: Item, cx: &App) -> bool {
-    Arranging::read(cx).is_some_and(|this| {
-        this.landing
-            .borrow()
-            .as_ref()
-            .is_some_and(|landing| landing.item == item)
-    })
+    !item.repeats()
+        && Arranging::read(cx).is_some_and(|this| {
+            this.landing
+                .borrow()
+                .as_ref()
+                .is_some_and(|landing| landing.item == item)
+        })
 }
 
 /// An empty element over the tile of `item`, drawn as `shape`, that tells the item flying there
@@ -1422,20 +1500,56 @@ pub(crate) fn flying(window: &Window, cx: &App) -> Option<AnyElement> {
             )
         }
     };
+    let fade = landing
+        .fade
+        .as_mut()
+        .map(|fade| fade.follow(0., LAND, MORPH_REST, window, cx));
     let landed = landing.to.is_some()
         && landing.morph.0.iter().all(Sprung::resting)
-        && landing.at.iter().all(Sprung::resting);
+        && landing.at.iter().all(Sprung::resting)
+        && landing.fade.is_none_or(|fade| fade.resting());
     let item = landing.item;
     if landed {
         *slot = None;
         return None;
     }
-    let figure = lifted_figure(item, pose, cx);
+    let (whole, part) = split(at, window);
+    let figure = lifted_figure(item, crisp(pose, window), cx)
+        .layer_translate(part)
+        .when_some(fade, |this, fade| this.opacity(fade));
     Some(
-        deferred(anchored().position(at).child(figure))
+        deferred(anchored().position(whole).child(figure))
             .with_priority(1)
             .into_any_element(),
     )
+}
+
+/// `at` split into the device pixel it starts on and the fraction past it. An element laid out
+/// on the whole pixel and moved by the fraction as one composited layer glides between pixels
+/// and rests exactly where a laid out element would.
+fn split(at: Point<Pixels>, window: &Window) -> (Point<Pixels>, Point<Pixels>) {
+    let whole = point(
+        window.pixel_snap(at.x.floor()),
+        window.pixel_snap(at.y.floor()),
+    );
+    (whole, at - whole)
+}
+
+/// `pose` with its size and the place of its icon on whole device pixels, so what it draws
+/// keeps its edges and its text where layout would put them.
+fn crisp(pose: Pose, window: &Window) -> Pose {
+    Pose {
+        size: size(
+            window.pixel_snap(pose.size.width),
+            window.pixel_snap(pose.size.height),
+        ),
+        icon: window.pixel_snap(pose.icon),
+        centre: point(
+            window.pixel_snap(pose.centre.x),
+            window.pixel_snap(pose.centre.y),
+        ),
+        ..pose
+    }
 }
 
 /// `item` drawn at `pose` the way it shows while it is held or flying: free of the pixel grid
@@ -1490,10 +1604,13 @@ fn release(cx: &mut App) {
     let Some((item, from, aim)) = Arranging::let_go(cx) else {
         return;
     };
-    if !item.repeats()
-        && let Some(drawn) = Arranging::read(cx).and_then(|this| this.drawn.get())
-    {
-        Arranging::fly(item, drawn, cx);
+    if let Some(drawn) = Arranging::read(cx).and_then(|this| this.drawn.get()) {
+        let rule = aim.and_then(|(slot, _)| {
+            let gaps = Arranging::gaps(cx)?;
+            let gap = gaps.borrow()[slot as usize]?;
+            Some((gap.bounds, gap.shape))
+        });
+        Arranging::fly(item, drawn, rule, cx);
     }
     let Some((slot, gap)) = aim else {
         Arranging::settle(None, cx);

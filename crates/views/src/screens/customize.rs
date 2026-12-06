@@ -17,8 +17,10 @@ use crate::chrome::panels::{
     self, Shape, figure, flying, landing, landing_spot, lifted, offered, tile_size,
 };
 
-/// The most tiles a row of the page holds.
+/// How many tiles a row of the page holds.
 const COLUMNS: usize = 5;
+/// How far down the page its tiles start, in insets.
+const TOP: f32 = 3.;
 /// The room between two tiles, as a share of the pad metric.
 const GAP: f32 = 1.5;
 
@@ -42,6 +44,7 @@ impl CustomizeView {
         let name = i18n::lookup(panels::label(item), None);
         let size = tile_size(cx);
         let held = lifted(item, cx) && !item.repeats();
+        let lands = landing(item, cx);
 
         let tile = figure(item, Shape::Tile.pose(size, cx), cx)
             .id(SharedString::from(format!("customize-{}", item.id())))
@@ -56,7 +59,7 @@ impl CustomizeView {
             .when(held, |this| this.invisible());
         let tile = offered(item, size, tile)
             .children(landing_spot(item, Shape::Tile, cx))
-            .when(landing(item, cx), |this| this.invisible());
+            .when(lands, |this| this.opacity(0.));
         // A held tile leaves its flight behind, so it does not slide while it is away.
         if held {
             return tile.into_any_element();
@@ -66,7 +69,7 @@ impl CustomizeView {
             tile,
         )
         .unscaled()
-        .above()
+        .follows(!lands)
         .spring(Springs::REORDER)
         .into_any_element()
     }
@@ -78,12 +81,10 @@ impl Render for CustomizeView {
         let theme = *cx.theme();
         let offers = self.settings.read(cx).panels().unplaced();
         let count = offers.len();
-        // The tiles fill as few rows as they can and split them evenly, so no row is left with
-        // one tile under a full one.
-        let rows = count.div_ceil(COLUMNS).max(1);
-        let columns = count.div_ceil(rows).max(1);
+        // The page keeps one width and its buttons one place whatever it holds, so taking a
+        // tile out only slides the tiles after it into its place.
         let gap = theme.metrics.pad * GAP;
-        let width = tile_size(cx).width * columns as f32 + gap * (columns - 1) as f32;
+        let width = tile_size(cx).width * COLUMNS as f32 + gap * (COLUMNS - 1) as f32;
         let tiles: Vec<AnyElement> = offers
             .into_iter()
             .enumerate()
@@ -98,38 +99,45 @@ impl Render for CustomizeView {
             .flex()
             .flex_col()
             .items_center()
-            .justify_center()
-            .gap(theme.metrics.inset)
             .p(theme.metrics.inset)
+            .pt(theme.metrics.inset * TOP)
             .pb(theme.metrics.inset + Chrome::bottom(cx))
             .child(
                 div()
-                    .id("customize-offers")
-                    .role(Role::List)
-                    .aria_label(t!("panels-offers"))
                     .flex()
-                    .flex_wrap()
-                    .gap(gap)
+                    .flex_col()
+                    .gap(theme.metrics.inset)
                     .w(width)
-                    .children(tiles),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
+                    .max_w_full()
                     .child(
-                        Button::new("customize-restore")
-                            .ghost()
-                            .icon("icons/undo-2.svg")
-                            .label(t!("panels-restore"))
-                            .on_click(|_, _, cx| panels::restore(cx)),
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_end()
+                            .gap_2()
+                            .child(
+                                Button::new("customize-restore")
+                                    .ghost()
+                                    .icon("icons/undo-2.svg")
+                                    .label(t!("panels-restore"))
+                                    .on_click(|_, _, cx| panels::restore(cx)),
+                            )
+                            .child(
+                                Button::new("customize-done")
+                                    .primary()
+                                    .label(t!("panels-done"))
+                                    .on_click(|_, _, cx| done(cx)),
+                            ),
                     )
                     .child(
-                        Button::new("customize-done")
-                            .primary()
-                            .label(t!("panels-done"))
-                            .on_click(|_, _, cx| done(cx)),
+                        div()
+                            .id("customize-offers")
+                            .role(Role::List)
+                            .aria_label(t!("panels-offers"))
+                            .flex()
+                            .flex_wrap()
+                            .gap(gap)
+                            .children(tiles),
                     ),
             )
             .children(flying(window, cx))

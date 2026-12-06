@@ -199,7 +199,7 @@ impl TitleBar {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
         if panels::tiled(cx) {
             let tiles = panels::tiles(slot, slot.variant(), window, cx);
-            return panels::frame(slot, base, cx)
+            return panels::frame(slot, base, window, cx)
                 .children(tiles)
                 .into_any_element();
         }

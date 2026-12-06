@@ -324,7 +324,7 @@ impl PlayerBar {
             .gap_1();
         if panels::tiled(cx) {
             let tiles = panels::tiles(Slot::Player, Variant::Compact, window, cx);
-            return panels::frame(Slot::Player, base, cx)
+            return panels::frame(Slot::Player, base, window, cx)
                 .children(tiles)
                 .into_any_element();
         }
