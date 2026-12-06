@@ -1,5 +1,6 @@
 pub mod auth;
 
+mod ai;
 mod albums;
 mod artists;
 mod client;
@@ -25,8 +26,8 @@ use async_trait::async_trait;
 
 use crate::playback::Factory;
 use music::features::{
-    CollectionRadio, DownloadGap, Downloads, Keeps, NewReleases, Pins, Playcounts, PlaylistCovers,
-    PlaylistFolders, PlaylistOrder, PlaylistVisibility, Qualities, Radio,
+    AiMarks, CollectionRadio, DownloadGap, Downloads, Keeps, NewReleases, Pins, Playcounts,
+    PlaylistCovers, PlaylistFolders, PlaylistOrder, PlaylistVisibility, Qualities, Radio,
 };
 use music::{Features, MusicApi as _, MusicProvider, PlaybackFactory, ProviderSession, Shape};
 
@@ -72,6 +73,7 @@ impl SpotifyProvider {
     async fn session(&self, session: session::Session) -> Result<ProviderSession> {
         let client = Arc::new(SpotifyClient::new(session.clone()));
         let profile = client.profile().await?;
+        let marks = Arc::new(ai::Marks::new(session.clone()));
         let playback = Arc::new(Factory::new(session));
         let features = Features::default()
             .with::<dyn Radio>(client.clone())
@@ -82,6 +84,7 @@ impl SpotifyProvider {
             .with::<dyn PlaylistOrder>(client.clone())
             .with::<dyn PlaylistVisibility>(client.clone())
             .with::<dyn PlaylistFolders>(client.clone())
+            .with::<dyn AiMarks>(marks)
             .fact(Playcounts)
             .fact(Keeps)
             .fact(Downloads)

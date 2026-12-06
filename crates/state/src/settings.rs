@@ -452,6 +452,8 @@ struct Values {
     normalisation: bool,
     gapless: bool,
     sponsorblock: bool,
+    /// Whether songs the streaming service marks as made by AI are taken out of the queue.
+    skip_ai_music: bool,
     /// Whether played tracks are kept, sealed, so playing one again downloads nothing.
     keep_tracks: bool,
     /// How many gigabytes the cache of played tracks may take. Downloads do not count.
@@ -858,6 +860,7 @@ impl Default for Values {
             normalisation: false,
             gapless: true,
             sponsorblock: false,
+            skip_ai_music: false,
             keep_tracks: true,
             offline_mode: false,
             cache_gb: crate::vault::CACHE_GB,
@@ -1347,6 +1350,10 @@ impl AppSettings {
 
     pub fn sponsorblock(&self) -> bool {
         self.values.sponsorblock
+    }
+
+    pub fn skip_ai_music(&self) -> bool {
+        self.values.skip_ai_music
     }
 
     pub fn keep_tracks(&self) -> bool {
@@ -2072,6 +2079,11 @@ impl AppSettings {
 
     pub fn set_sponsorblock(&mut self, enabled: bool, cx: &mut Context<Self>) {
         self.values.sponsorblock = enabled;
+        self.schedule_save(cx);
+    }
+
+    pub fn set_skip_ai_music(&mut self, skip: bool, cx: &mut Context<Self>) {
+        self.values.skip_ai_music = skip;
         self.schedule_save(cx);
     }
 

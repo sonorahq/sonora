@@ -251,6 +251,10 @@ pub struct TrackMeta {
     /// each work's tracks with its name. Left out of a stored row when unknown.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub work: Option<String>,
+    /// Whether the service marks the track as made by AI. Only Tidal says so with every listing,
+    /// and the other services answer through [`crate::features::AiMarks`].
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub ai: bool,
 }
 
 /// What a track with no [`TrackMeta`] reads as.
@@ -263,6 +267,7 @@ static NO_META: TrackMeta = TrackMeta {
     bpm: None,
     languages: Vec::new(),
     work: None,
+    ai: false,
 };
 
 impl TrackMeta {
@@ -1269,6 +1274,7 @@ mod tests {
                 bpm: Some(130.5),
                 languages: vec!["en".to_owned()],
                 work: None,
+                ai: false,
             }
             .into(),
         }
