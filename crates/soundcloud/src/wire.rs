@@ -541,20 +541,22 @@ fn credit(user: &Value) -> Option<ArtistRef> {
 }
 
 /// The artists a track credits, from the names its release lists, such as "Calvin Harris, Dua
-/// Lipa & Young Thug". A name that is the uploader's own links to their page. So does a lone name
-/// that is not, as on a re-upload or a label's upload, since that page is where the song lives,
-/// but as the uploader's channel, which search never offers as an artist under the credited name.
-/// The rest have no page SoundCloud names.
+/// Lipa & Young Thug". A name that is the uploader's own, as their username or the address of
+/// their profile spells it, links to their page. So does a lone name that is not, as on a
+/// re-upload or a label's upload, since that page is where the song lives, but as the uploader's
+/// channel, which search never offers as an artist under the credited name. The rest have no page
+/// SoundCloud names.
 fn credits(credited: &str, user: &Value) -> Vec<ArtistRef> {
     let uploader = credit(user);
+    let permalink = text(user, "permalink").unwrap_or_default();
     let names = artist_names(credited);
     let lone = names.len() == 1;
     let refs: Vec<ArtistRef> = names
         .into_iter()
         .map(|name| {
-            let own = uploader
-                .as_ref()
-                .is_some_and(|uploader| same_name(&uploader.name, &name));
+            let own = uploader.as_ref().is_some_and(|uploader| {
+                same_name(&uploader.name, &name) || same_name(permalink, &name)
+            });
             let id = uploader
                 .as_ref()
                 .filter(|_| own || lone)
