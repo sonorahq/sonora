@@ -40,14 +40,21 @@ pub(crate) fn track_details<V: 'static>(
     let title = match track {
         Some(track) => {
             let name = SharedString::from(track.name.clone());
+            // The title opens the song's album, or the song's own page when it came out on none,
+            // as most uploads to SoundCloud did.
+            let page = match (&track.album_id, track.provider_id()) {
+                (Some(album_id), _) => Some(Destination::Album(album_id.text().into())),
+                (None, Some(id)) => Some(Destination::Song(id.to_owned().into())),
+                (None, None) => None,
+            };
             div()
                 .id("now-playing-track")
                 .when_some(track.pin(), Pinnable::pin)
-                .map(|this| match track.album_id.clone() {
-                    Some(album_id) => this
+                .map(|this| match page {
+                    Some(page) => this
                         .aria_label(name.clone())
                         .hover(|style| style.underline())
-                        .link(Destination::Album(album_id.text().into())),
+                        .link(page),
                     None => this.role(Role::Label).aria_value(name.clone()),
                 })
                 .on_mouse_down(
