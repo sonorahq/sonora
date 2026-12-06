@@ -5,7 +5,7 @@ use gpui::{
     WeakEntity, Window, div, px,
 };
 use i18n::t;
-use state::{AppSettings, GenreDetails, Playback, Sonora};
+use state::{AppSettings, GenreDetails, Playback, Shelf, Sonora};
 use ui::{ActiveTheme as _, Mode, Popovers, Scrollbar, Scroller, Skeleton, Text, vacant};
 
 use crate::chrome::{Chrome, Tool, Toolbar, Tooled, tools};
@@ -99,7 +99,7 @@ impl GenreView {
     /// again is the retry, since a failed load leaves the page empty.
     fn failure(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let id = self.detail.read(cx).id()?.to_owned();
-        let reason = match trouble::unreachable(&id, cx) {
+        let reason = match trouble::unreachable(Shelf::of(&id), cx) {
             true => None,
             false => Some(self.detail.read(cx).error()?.to_owned()),
         };

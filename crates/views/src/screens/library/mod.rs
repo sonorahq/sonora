@@ -19,7 +19,7 @@ use gpui::{
 };
 use i18n::t;
 use music::features::SongArrival;
-use music::{Arrival, Shape, Track, TrackId};
+use music::{Arrival, ItemId, Shape, Track, TrackId};
 use router::{Destination, LibraryTab, navigate};
 use state::{
     Addition, AppSettings, DownloadsChanged, Library, LibraryPart, LibraryState, Network, Origin,
@@ -841,19 +841,25 @@ impl LibraryView {
         let Some(album) = album else {
             return;
         };
-        navigate(Destination::Album(album.id.into()), cx);
+        navigate(Destination::Album(album.id.text().into()), cx);
     }
 
     fn open_playlist(&mut self, display: usize, cx: &mut Context<Self>) {
-        let playlist = {
+        let opened = {
             let state = self.playlists.read(cx);
             let row = state.delegate().row(display);
-            state.delegate().source().at(row, cx)
+            let source = state.delegate().source();
+            match source.folder_at(row, cx) {
+                Some(folder) => Some(Destination::Folder(folder.id.text().into())),
+                None => source
+                    .at(row, cx)
+                    .map(|playlist| Destination::Playlist(playlist.id.text().into())),
+            }
         };
-        let Some(playlist) = playlist else {
+        let Some(opened) = opened else {
             return;
         };
-        navigate(Destination::Playlist(playlist.id.into()), cx);
+        navigate(opened, cx);
     }
 
     fn open_artist(&mut self, display: usize, cx: &mut Context<Self>) {
@@ -865,7 +871,7 @@ impl LibraryView {
         let Some(artist) = artist else {
             return;
         };
-        navigate(Destination::Artist(artist.id.into()), cx);
+        navigate(Destination::Artist(artist.id.text().into()), cx);
     }
 
     fn drop_albums(&mut self, cx: &mut Context<Self>) {
@@ -917,14 +923,14 @@ impl LibraryView {
 
     fn drop_playlists(&mut self, cx: &mut Context<Self>) {
         let rows = self.playlists.read(cx).delegate().picked();
-        let ids: Vec<String> = {
+        let ids: Vec<ItemId> = {
             let state = self.playlists.read(cx);
             let source = state.delegate().source();
             rows.iter()
                 .filter_map(|&row| source.at(row, cx))
                 .filter(|playlist| !playlist.owned)
                 .map(|playlist| playlist.id)
-                .collect()
+                .collect::<Vec<ItemId>>()
         };
         if ids.is_empty() {
             return;
@@ -1274,8 +1280,25 @@ impl LibraryView {
         card: Pixels,
         cx: &App,
     ) -> Option<AnyElement> {
-        let playlist = self.playlists.read(cx).delegate().source().at(row, cx)?;
         let total = self.playlists.read(cx).delegate().row_count();
+        if let Some(folder) = self
+            .playlists
+            .read(cx)
+            .delegate()
+            .source()
+            .folder_at(row, cx)
+        {
+            let id = SharedString::from(format!("library-folder-{}", folder.id));
+            return Some(
+                cards::folder_card(id, &folder, &self.playback, cx)
+                    .tile(card)
+                    .flat()
+                    .aria_position_in_set(display + 1)
+                    .aria_size_of_set(total)
+                    .into_any_element(),
+            );
+        }
+        let playlist = self.playlists.read(cx).delegate().source().at(row, cx)?;
         let local = self.playlists.read(cx).delegate().source().marks_local(cx)
             && Shelf::of(&playlist.id).local();
         let build = match Shelf::of(&playlist.id).local() {
@@ -1638,7 +1661,16 @@ fn deck_gap(window: &Window) -> Pixels {
 /// is folded once rather than in every comparison, and rows of equal text keep their order, as
 /// a comparison sort by `folded` does.
 fn sort_folded<T>(rows: &mut [usize], direction: Sort, items: Joined<'_, T>, pick: fn(&T) -> &str) {
-    let key = |row: &usize| text::fold(items.get(*row).map(pick).unwrap_or_default());
+    sort_folded_by(rows, direction, |row| items.get(*row).map(pick));
+}
+
+/// Sorts `rows` by the folded text `name` gives each, a row without one reading as empty.
+fn sort_folded_by<'a>(
+    rows: &mut [usize],
+    direction: Sort,
+    name: impl Fn(&usize) -> Option<&'a str>,
+) {
+    let key = |row: &usize| text::fold(name(row).unwrap_or_default());
     match direction {
         Sort::Ascending => rows.sort_by_cached_key(key),
         Sort::Descending => rows.sort_by_cached_key(|row| std::cmp::Reverse(key(row))),

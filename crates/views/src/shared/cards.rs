@@ -1,10 +1,12 @@
 use gpui::prelude::*;
 use gpui::{App, ElementId, Entity, FontWeight, SharedString, div};
 use i18n::t;
-use music::{Album, ArtistRef, Genre, GenreItem, Playlist, ReleaseType, SavedArtist, Track};
+use music::{
+    Album, ArtistRef, Genre, GenreItem, ItemId, Playlist, ReleaseType, SavedArtist, Track,
+};
 use router::{Destination, navigate};
-use state::{Origin, Playback, Sonora};
-use ui::{ActiveTheme as _, Card, InlineLinks, Pinnable, Text, Theme};
+use state::{Folder, Origin, Playback, Sonora};
+use ui::{ActiveTheme as _, Card, InlineLinks, Pin, PinKind, Pinnable, Text, Theme};
 
 use crate::shared::cells;
 use crate::shared::menus::{CardMenu, Item};
@@ -43,7 +45,7 @@ pub(crate) fn told_album_card(
     let cover = album.cover_large.clone().or_else(|| album.cover.clone());
     let origin = album_origin(album);
     let pin = album.pin();
-    let opened = SharedString::from(album.id.clone());
+    let opened = SharedString::from(album.id.text());
     let toggled = playback.clone();
     let warmed = playback.clone();
 
@@ -88,7 +90,7 @@ pub(crate) fn playlist_card(
     let origin = Origin::playlist(playlist.id.clone()).named(playlist.name.clone());
     let playing = playback.read(cx).engaged(&origin, cx);
     let pin = playlist.pin();
-    let opened = SharedString::from(playlist.id.clone());
+    let opened = SharedString::from(playlist.id.text());
     let toggled = playback.clone();
     let warmed = playback.clone();
 
@@ -118,9 +120,55 @@ pub(crate) fn playlist_card(
         .when_some(pin, Pinnable::pin)
 }
 
+/// A folder among the playlists it sits with. It wears the cover of a playlist inside it under
+/// a folder glyph, so it cannot pass for that playlist, and it opens rather than plays.
+pub(crate) fn folder_card(
+    id: impl Into<ElementId>,
+    folder: &Folder,
+    playback: &Entity<Playback>,
+    cx: &App,
+) -> Card {
+    let pin = folder_pin(folder, cx);
+    let opened = SharedString::from(folder.id.text());
+    let covered = pin.cover.is_some();
+
+    Card::new(id, SharedString::from(folder.name.clone()))
+        .aria_description(t!("kind-folder"))
+        .cover(pin.cover.clone())
+        .fallback(PinKind::Folder.icon())
+        .when(covered, |card| card.glyph(PinKind::Folder.icon()))
+        .weight(FontWeight::SEMIBOLD)
+        .underline()
+        .meta(holding(folder))
+        .press(move |_, _, cx| navigate(Destination::Folder(opened.clone()), cx))
+        .menu(CardMenu::opener(
+            Item::Folder(pin.clone()),
+            playback.clone(),
+        ))
+        .pin(pin)
+}
+
+/// The pin of a folder, wearing the cover its card shows.
+pub(crate) fn folder_pin(folder: &Folder, cx: &App) -> Pin {
+    let cover = Sonora::global(cx).library.read(cx).folder_cover(&folder.id);
+    Pin::new(PinKind::Folder, folder.id.to_string(), folder.name.clone()).cover(cover)
+}
+
+/// What sits directly inside a folder, as its card and page caption it.
+pub(crate) fn holding(folder: &Folder) -> SharedString {
+    let playlists = t!("count-playlists", count = folder.playlists());
+    match folder.folders() {
+        0 => playlists,
+        folders => SharedString::from(format!(
+            "{playlists} {BULLET} {}",
+            t!("count-folders", count = folders)
+        )),
+    }
+}
+
 /// The cover the library has for one of the listener's playlists, such as the mosaic it painted
 /// for one with no picture of its own, which a shelf on Home lists without any.
-fn library_cover(id: &str, cx: &App) -> Option<String> {
+fn library_cover(id: &ItemId, cx: &App) -> Option<String> {
     Sonora::global(cx)
         .library
         .read(cx)
@@ -225,7 +273,7 @@ pub(crate) fn item_card(
 }
 
 pub(crate) fn genre_card(id: impl Into<ElementId>, genre: &Genre) -> Card {
-    let opened = SharedString::from(genre.id.clone());
+    let opened = SharedString::from(genre.id.text());
 
     Card::new(id, SharedString::from(genre.name.clone()))
         .cover(genre.cover.clone())
@@ -495,7 +543,7 @@ pub(crate) fn artist_card(
     let origin = Origin::artist(artist.id.clone()).named(artist.name.clone());
     let playing = playback.read(cx).engaged(&origin, cx);
     let pin = artist.pin();
-    let opened = SharedString::from(artist.id.clone());
+    let opened = SharedString::from(artist.id.text());
     let toggled = playback.clone();
     let warmed = playback.clone();
 

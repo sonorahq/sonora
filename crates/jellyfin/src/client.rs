@@ -13,9 +13,9 @@ use music::escape;
 use music::features::{CollectionRadio, PlaylistCovers, PlaylistVisibility, Radio};
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Codec, CoverSize,
-    Encoding, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, MediaKind, MusicApi, Page,
-    Pages, Playlist, PlaylistDetail, RadioSeed, Report, SUGGESTIONS, SavedArtist, SignInFailure,
-    SignInProblem, Track, TrackId, Transcode, UserProfile, distinct_covers,
+    Encoding, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, ItemId, MediaKind, MusicApi,
+    Page, Pages, Playlist, PlaylistDetail, RadioSeed, Report, SUGGESTIONS, SavedArtist,
+    SignInFailure, SignInProblem, Track, TrackId, Transcode, UserProfile, distinct_covers,
 };
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE};
 use reqwest::{Method, StatusCode};
@@ -36,7 +36,7 @@ const SEARCH_OTHERS: usize = 30;
 /// The fields every listing asks for beyond what Jellyfin sends anyway.
 const FIELDS: &str = "ChildCount,DateCreated,Genres";
 /// The fields of a single track, which add who wrote it and what its file holds.
-const TRACK_FIELDS: &str = "ChildCount,DateCreated,Genres,People,MediaStreams";
+const TRACK_FIELDS: &str = "ChildCount,DateCreated,Genres,MediaStreams";
 /// The fields of an album page, which add the label.
 const ALBUM_FIELDS: &str = "ChildCount,DateCreated,Genres,Studios";
 /// The fields an artist page asks for, which add the biography.
@@ -606,7 +606,7 @@ impl JellyfinClient {
     /// Who may change a playlist: the owner and any user it is shared with for editing. A
     /// playlist the server will not say anything about is read-only to this account.
     async fn playlist_rights(&self, mut playlist: Playlist) -> Playlist {
-        let id = escape::component(&playlist.id);
+        let id = escape::component(playlist.id.as_str());
         let user = escape::component(&self.user_id);
         let (info_path, permission_path) = (
             format!("/Playlists/{id}"),
@@ -723,7 +723,10 @@ impl JellyfinClient {
     /// what the user plays most.
     async fn albums_of(&self, tracks: &[Track]) -> Vec<GenreItem> {
         let mut ids: Vec<&str> = Vec::new();
-        for id in tracks.iter().filter_map(|track| track.album_id.as_deref()) {
+        for id in tracks
+            .iter()
+            .filter_map(|track| track.album_id.as_ref().map(ItemId::as_str))
+        {
             if !ids.contains(&id) && ids.len() < HOME_SHELF {
                 ids.push(id);
             }
@@ -831,7 +834,7 @@ impl MusicApi for JellyfinClient {
             self.albums_by("ContributingArtistIds", artist_id),
         );
         let own = own?;
-        let mine: HashSet<String> = own.iter().map(|album| album.id.clone()).collect();
+        let mine: HashSet<ItemId> = own.iter().map(|album| album.id.clone()).collect();
         let appears_on = guest
             .unwrap_or_default()
             .into_iter()
@@ -886,7 +889,7 @@ impl MusicApi for JellyfinClient {
             .into_iter()
             .filter_map(|item| {
                 let artist = self.covers.artist(item);
-                Some((artist.id, artist.cover?))
+                Some((artist.id.to_string(), artist.cover?))
             })
             .collect())
     }
@@ -925,6 +928,11 @@ impl MusicApi for JellyfinClient {
     async fn track(&self, track_id: &str) -> Result<Track> {
         let item = self.item_with(track_id, TRACK_FIELDS, "song").await?;
         Ok(self.covers.track(item))
+    }
+
+    async fn credits(&self, track_id: &str) -> Result<Vec<music::Credit>> {
+        let item = self.item_with(track_id, "People", "song").await?;
+        Ok(wire::credits(&item))
     }
 
     /// Tells the server what plays, through the session reports every Jellyfin client sends.
@@ -1187,7 +1195,7 @@ impl MusicApi for JellyfinClient {
         if let (Err(error), Err(_)) = (&more_by, &similar_albums) {
             return Err(anyhow::anyhow!("{error:#}").context("cannot read any recommendations"));
         }
-        let mut seen = HashSet::from([album_id.to_owned()]);
+        let mut seen = HashSet::from([ItemId::provider(album_id)]);
         let also_like = more_by
             .unwrap_or_default()
             .into_iter()
@@ -1844,7 +1852,7 @@ mod tests {
         let artists = mock.client().all_artists().await.unwrap();
 
         assert_eq!(artists.len(), 2);
-        assert_eq!(artists[0].id, "a1");
+        assert_eq!(artists[0].id.as_str(), "a1");
         assert_eq!(artists[0].name, "Björk");
         assert_eq!(
             artists[0].cover.as_deref(),
@@ -1890,10 +1898,13 @@ mod tests {
 
         assert_eq!(albums.len(), 1);
         let album = &albums[0];
-        assert_eq!(album.id, "al1");
+        assert_eq!(album.id.as_str(), "al1");
         assert_eq!(album.name, "Homogenic");
         assert_eq!(album.artists, "Björk");
-        assert_eq!(album.artist_refs[0].id.as_deref(), Some("a1"));
+        assert_eq!(
+            album.artist_refs[0].id.as_ref().map(ItemId::as_str),
+            Some("a1")
+        );
         assert_eq!(album.year, 1997);
         assert_eq!(album.track_count, 10);
         assert!(
@@ -1927,7 +1938,7 @@ mod tests {
         assert_eq!(first.total, Some(total));
         assert_eq!(first.items.len(), LIBRARY_PAGE);
         assert_eq!(second.items.len(), 1);
-        assert_eq!(second.items[0].id, format!("al{LIBRARY_PAGE}"));
+        assert_eq!(second.items[0].id.as_str(), format!("al{LIBRARY_PAGE}"));
         assert!(pages.recv().await.is_none());
         let starts: Vec<String> = mock
             .seen()

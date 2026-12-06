@@ -188,7 +188,7 @@ impl MusicApi for YouTubeClient {
         let mut albums: Vec<Album> = albums.into_iter().map(wire::album).collect();
         albums.sort_by_key(|album| std::cmp::Reverse(album.release_date));
         let releases = stream::iter(albums)
-            .map(|album| async move { (self.album_tracks(&album.id).await, album.id) })
+            .map(|album| async move { (self.album_tracks(album.id.as_str()).await, album.id) })
             .buffered(ALBUM_READS)
             .collect::<Vec<_>>();
         let (ranked, releases) = tokio::join!(ranked, releases);
@@ -304,6 +304,18 @@ impl MusicApi for YouTubeClient {
             .and_then(|thumbnail| wire::cover(&collect_thumbnails(thumbnail)))
             .map(Into::into);
         Ok(track)
+    }
+
+    async fn credits(&self, track_id: &str) -> Result<Vec<music::Credit>> {
+        let response = self
+            .api
+            .execute(
+                "browse",
+                ytmusic::Client::Music,
+                serde_json::json!({ "browseId": crate::credits::browse_id(track_id) }),
+            )
+            .await?;
+        Ok(crate::credits::credits(&response))
     }
 
     /// Records the play in the account's YouTube Music history, which is what its Recap counts.
@@ -437,7 +449,7 @@ impl MusicApi for YouTubeClient {
             .into_iter()
             .chain(artist.singles)
             .map(wire::album)
-            .filter(|album| album.id != album_id)
+            .filter(|album| album.id.as_str() != album_id)
             .take(SUGGESTIONS)
             .collect();
         Ok(AlbumCatalogue {

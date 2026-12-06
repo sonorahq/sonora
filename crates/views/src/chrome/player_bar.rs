@@ -455,7 +455,7 @@ impl PlayerBar {
             .when_some(track.and_then(|track| track.pin()), Pinnable::pin)
             .when_some(
                 track.and_then(|track| track.album_id.clone()),
-                |this, album| this.link(Destination::Album(album.into())),
+                |this, album| this.link(Destination::Album(album.text().into())),
             )
             .when_some(album, |this, album| this.aria_label(album))
             .when(track.is_some(), |this| {

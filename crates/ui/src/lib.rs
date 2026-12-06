@@ -74,7 +74,7 @@ mod waves;
 pub use arrow_ring::ArrowRing;
 pub use artwork::{
     Artwork, Avatar, PREFETCH_REACH, Prefetch, artwork_usage, clear_artwork_cache, cover_palette,
-    prefetch, prefetching, set_artwork_variants,
+    marked, prefetch, prefetching, set_artwork_variants,
 };
 pub use badge::Badge;
 pub use button::{Button, SMALL_INSET};
@@ -117,7 +117,7 @@ pub use layout::{ALWAYS, GRAND, MIN_CONTENT, ROOMY, Room, SNUG, VAST, WIDE};
 pub use lazy::Lazy;
 pub use level_meter::LevelMeter;
 pub use linger::{Linger, lingers};
-pub use menu::{MENU_CONTEXT, Menu, MenuItem, MenuSearch, SubmenuState, close_menu};
+pub use menu::{MENU_CONTEXT, Menu, MenuItem, MenuPress, MenuSearch, SubmenuState, close_menu};
 pub use metrics::{LEADING, Metrics, Rounding, RowSize, Text, snapped, text_width, tucked};
 pub use modal::{Modal, corners};
 pub use motion::{
@@ -132,7 +132,7 @@ pub use otp::{OtpInput, OtpSlots};
 pub use palette::{CoverPalette, palette, tint};
 pub use panel::{Panel, Side};
 pub use picker::Picker;
-pub use pin::{DraggedPin, Pin, PinKind, Pinnable, Spot};
+pub use pin::{DragOrigin, DraggedPin, Pin, PinKind, Pinnable, Spot};
 pub use popover::{Popover, Popovers};
 pub use popup::Popup;
 pub use qr::Qr;

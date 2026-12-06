@@ -142,6 +142,10 @@ impl MusicProvider for JellyfinProvider {
         self.slug
     }
 
+    fn kind(&self) -> &'static str {
+        SLUG
+    }
+
     fn keeps_several(&self) -> bool {
         true
     }

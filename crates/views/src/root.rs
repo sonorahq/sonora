@@ -6,12 +6,13 @@ use input::{
     OpenSettings, Refresh, ShowMembers, ToggleFullscreen, ToggleLyrics, TogglePowerbar,
     ToggleQueue, ToggleWindowFullscreen, ZoomWindow,
 };
+use music::TrackId;
 use music::features::Playcounts;
 use router::{Destination, NavigationEvent, back, forward, navigate};
 use state::{
-    ArtistDetail, Detail, GenreDetails, Genres, HistoryState, Home, Io, Library, LibraryState,
-    Network, Playback, Profile, Queue, Reconnected, SYSTEM_FONT, Scan, Search, Session,
-    SessionState, Shelf, SideTab, SongDetail, Sonora,
+    ArtistDetail, Detail, FolderShuffle, GenreDetails, Genres, HistoryState, Home, Io, Library,
+    LibraryState, Network, Playback, Profile, Queue, Reconnected, SYSTEM_FONT, Scan, Search,
+    Session, SessionState, Shelf, SideTab, SongDetail, Sonora,
 };
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 use ui::WindowFrame;
@@ -32,6 +33,7 @@ use crate::shared::confirm::Confirm;
 use crate::shared::menus::CardMenu;
 use crate::shared::playlist_editor::PlaylistEditor;
 use crate::shared::powerbar::{Powerbar, PowerbarEvent};
+use crate::shared::shelved::routed;
 use crate::shared::smart_playlist::SmartPlaylistEditor;
 use crate::shared::soloist::SoloistSetup;
 use crate::shared::station_editor::StationEditor;
@@ -42,8 +44,8 @@ use crate::shared::widevine::WidevinePrompt;
 use crate::shells::Shell;
 use crate::shells::workspace::Workspace;
 use crate::{
-    Adaptive, ArtistView, DetailView, EqualizerView, FullscreenView, GenreView, HistoryView,
-    HomeView, LibraryView, LoginView, ReleasesView, SettingsView, SongView, UserView,
+    Adaptive, ArtistView, DetailView, EqualizerView, FolderView, FullscreenView, GenreView,
+    HistoryView, HomeView, LibraryView, LoginView, ReleasesView, SettingsView, SongView, UserView,
 };
 
 /// How much smaller than its size the fullscreen player starts as it opens, zooming up to fill
@@ -71,6 +73,7 @@ struct Screens {
     user_profile: Entity<Profile>,
     playlist: Option<Entity<DetailView>>,
     playlist_detail: Option<Entity<Detail>>,
+    folder: Option<Entity<FolderView>>,
     search: Entity<SearchView>,
     genres: Entity<Genres>,
     genre: Option<Entity<GenreView>>,
@@ -463,6 +466,7 @@ impl Root {
                 search,
                 genres,
                 genre: None,
+                folder: None,
                 genre_detail: None,
                 settings,
                 settings_header,
@@ -506,6 +510,30 @@ impl Root {
         self.screens.artist = Some(view.clone());
         self.screens.artist_detail = Some(detail.clone());
         (view, detail)
+    }
+
+    fn folder(&mut self, cx: &mut Context<Self>) -> Entity<FolderView> {
+        if let Some(view) = &self.screens.folder {
+            return view.clone();
+        }
+        let shuffle = cx.new(|cx| {
+            FolderShuffle::new(
+                self.session.clone(),
+                self.playback.clone(),
+                self.io.clone(),
+                cx,
+            )
+        });
+        let view = cx.new(|cx| {
+            FolderView::new(
+                Sonora::global(cx).library.clone(),
+                self.playback.clone(),
+                shuffle,
+                cx,
+            )
+        });
+        self.screens.folder = Some(view.clone());
+        view
     }
 
     fn genre(&mut self, cx: &mut Context<Self>) -> (Entity<GenreView>, Entity<GenreDetails>) {
@@ -814,6 +842,11 @@ impl Root {
                 let profile = self.screens.user_profile.clone();
                 Box::new(move |cx| profile.read(cx).is_loading())
             }
+            Destination::Folder(id) => {
+                let shelf = Shelf::of(&routed(id));
+                let library = library.clone();
+                Box::new(move |cx| library.read(cx).outlining(shelf, cx))
+            }
             Destination::Search
             | Destination::Settings(_)
             | Destination::Equalizer
@@ -848,13 +881,17 @@ impl Root {
                 if let Some(detail) = self.screens.album_detail.clone() {
                     detail.update(cx, |detail, cx| detail.refresh(cx));
                 }
-                library.update(cx, |library, cx| library.refresh(Shelf::of(&id), cx));
+                library.update(cx, |library, cx| {
+                    library.refresh(Shelf::of(&routed(&id)), cx)
+                });
             }
             Destination::Playlist(id) => {
                 if let Some(detail) = self.screens.playlist_detail.clone() {
                     detail.update(cx, |detail, cx| detail.refresh(cx));
                 }
-                library.update(cx, |library, cx| library.refresh(Shelf::of(&id), cx));
+                library.update(cx, |library, cx| {
+                    library.refresh(Shelf::of(&routed(&id)), cx)
+                });
             }
             Destination::Artist(_) => {
                 if let Some(detail) = self.screens.artist_detail.clone() {
@@ -874,6 +911,9 @@ impl Root {
                 .screens
                 .user_profile
                 .update(cx, |profile, cx| profile.refresh(cx)),
+            Destination::Folder(id) => library.update(cx, |library, cx| {
+                library.refresh(Shelf::of(&routed(&id)), cx)
+            }),
             Destination::Search
             | Destination::Settings(_)
             | Destination::Equalizer
@@ -1134,21 +1174,26 @@ impl Root {
             }
             Destination::Album(id) => {
                 let (album, detail) = self.album(cx);
-                detail.update(cx, |detail, cx| detail.open_album(&id, cx));
+                detail.update(cx, |detail, cx| detail.open_album(&routed(&id), cx));
                 toolbar = Some(album.read(cx).toolbar());
                 album.into()
             }
             Destination::Song(id) => {
-                self.screens
-                    .song_detail
-                    .update(cx, |detail, cx| detail.open(&id, cx));
+                self.screens.song_detail.update(cx, |detail, cx| {
+                    detail.open(&TrackId::from(id.as_ref()), cx)
+                });
                 self.screens.song.clone().into()
             }
             Destination::Playlist(id) => {
                 let (playlist, detail) = self.playlist(cx);
-                detail.update(cx, |detail, cx| detail.open_playlist(&id, cx));
+                detail.update(cx, |detail, cx| detail.open_playlist(&routed(&id), cx));
                 toolbar = Some(playlist.read(cx).toolbar());
                 playlist.into()
+            }
+            Destination::Folder(id) => {
+                let folder = self.folder(cx);
+                folder.update(cx, |folder, cx| folder.open(&id, cx));
+                folder.into()
             }
             Destination::User(id) => {
                 self.screens
@@ -1158,13 +1203,13 @@ impl Root {
             }
             Destination::Artist(id) => {
                 let (artist, detail) = self.artist(cx);
-                detail.update(cx, |artist, cx| artist.open(&id, cx));
+                detail.update(cx, |artist, cx| artist.open(&routed(&id), cx));
                 toolbar = Some(artist.read(cx).toolbar());
                 artist.into()
             }
             Destination::Genre(id) => {
                 let (genre, detail) = self.genre(cx);
-                detail.update(cx, |detail, cx| detail.open(&id, cx));
+                detail.update(cx, |detail, cx| detail.open(&routed(&id), cx));
                 toolbar = Some(genre.read(cx).toolbar());
                 genre.into()
             }

@@ -189,6 +189,7 @@ kind-song = Трек
 kind-artist = Виконавець
 kind-album = Альбом
 kind-playlist = Плейлист
+kind-folder = Папка
 
 # song languages
 language-ar = Арабська
@@ -219,6 +220,18 @@ count-tracks =
         [one] { $count } трек
         [few] { $count } треки
        *[other] { $count } треків
+    }
+count-playlists =
+    { $count ->
+        [one] { $count } плейлист
+        [few] { $count } плейлисти
+       *[other] { $count } плейлистів
+    }
+count-folders =
+    { $count ->
+        [one] { $count } папка
+        [few] { $count } папки
+       *[other] { $count } папок
     }
 
 # dates

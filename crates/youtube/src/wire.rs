@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use music::{
-    Album, AlbumDetail, Artist, ArtistProfile, ArtistRef, Playlist, PlaylistDetail, ReleaseType,
-    Track, TrackId, UserProfile,
+    Album, AlbumDetail, Artist, ArtistProfile, ArtistRef, ItemId, Playlist, PlaylistDetail,
+    ReleaseType, Track, TrackId, UserProfile,
 };
 
 /// The longer edge of a large cover, wide enough for the fullscreen player on a 2x display.
@@ -20,7 +20,7 @@ pub fn track(source: ytmusic::Track, index: u32) -> Track {
         .into_iter()
         .map(|artist| ArtistRef {
             name: artist.name,
-            id: artist.id,
+            id: artist.id.map(ItemId::provider),
             channel: artist.channel,
         })
         .collect();
@@ -38,7 +38,10 @@ pub fn track(source: ytmusic::Track, index: u32) -> Track {
             .into(),
         // YouTube Music names a song's own artists only
         album_artist: Default::default(),
-        album_id: source.album.and_then(|album| album.id).map(Into::into),
+        album_id: source
+            .album
+            .and_then(|album| album.id)
+            .map(ItemId::provider),
         cover: cover(&source.thumbnails).map(Into::into),
         duration: source.duration.unwrap_or(Duration::ZERO),
         added_at: None,
@@ -58,7 +61,7 @@ pub fn album(source: ytmusic::Album) -> Album {
         .collect::<Vec<_>>()
         .join(", ");
     Album {
-        id: source.browse_id,
+        id: ItemId::provider(source.browse_id),
         name: source.title,
         artists,
         artist_refs: source
@@ -66,7 +69,7 @@ pub fn album(source: ytmusic::Album) -> Album {
             .into_iter()
             .map(|artist| ArtistRef {
                 name: artist.name,
-                id: artist.id,
+                id: artist.id.map(ItemId::provider),
                 channel: artist.channel,
             })
             .collect(),
@@ -104,7 +107,7 @@ pub fn album_detail(source: ytmusic::AlbumDetail) -> AlbumDetail {
 pub fn playlist(source: ytmusic::Playlist, owned: bool, public: bool) -> Playlist {
     Playlist {
         revision: None,
-        id: source.id,
+        id: ItemId::provider(source.id),
         name: source.title,
         owner: source.author.unwrap_or_default(),
         owner_id: String::new(),

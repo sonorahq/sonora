@@ -9,7 +9,7 @@ use music::connect::{
     Request, Roster, Snapshot, Start,
 };
 use music::features::Radio;
-use music::{Contributor, Features, MusicApi, Track, TrackId};
+use music::{Contributor, Features, ItemId, MusicApi, Track, TrackId};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::queue::Reach;
@@ -1190,7 +1190,7 @@ impl Devices {
                 Event::LibraryChanged => library_changed = true,
                 Event::PlaylistListChanged => list_changed = true,
                 Event::PlaylistChanged { id, revision } => {
-                    playlists.insert(id, revision);
+                    playlists.insert(ItemId::provider(id), revision);
                 }
                 Event::Jam(mut jam) => {
                     if self.leaving && jam.is_none() {
@@ -1348,22 +1348,27 @@ impl Devices {
         let playing = state.track.as_ref().filter(|row| !row.queued)?;
         let (origin, name) = match state.context.as_ref()? {
             Collection::Album(id) => (
-                Origin::album(id),
+                Origin::album(ItemId::provider(id.as_str())),
                 self.listed
                     .get(&playing.id)
-                    .filter(|track| track.album_id.as_deref() == Some(id.as_str()))
+                    .filter(|track| {
+                        track.album_id.as_ref().map(ItemId::as_str) == Some(id.as_str())
+                    })
                     .map(|track| &*track.album),
             ),
             Collection::Playlist(id) => (
-                Origin::playlist(id),
+                Origin::playlist(ItemId::provider(id.as_str())),
                 self.library
                     .read(cx)
-                    .playlist(id)
+                    .playlist(&ItemId::provider(id.as_str()))
                     .map(|playlist| playlist.name.as_str()),
             ),
             Collection::Saved => (Origin::saved(), None),
-            Collection::Radio(id) => (Origin::radio(id), None),
-            Collection::CollectionRadio(seed, id) => (Origin::collection_radio(*seed, id), None),
+            Collection::Radio(id) => (Origin::radio(&TrackId::Provider(id.clone())), None),
+            Collection::CollectionRadio(seed, id) => (
+                Origin::collection_radio(*seed, ItemId::provider(id.as_str())),
+                None,
+            ),
         };
         Some(match name {
             Some(name) => origin.named(name),
@@ -1888,8 +1893,8 @@ pub(crate) fn lined_up(queue: &Queue) -> usize {
 /// no name for, such as an artist or a radio.
 pub(crate) fn collection_of(origin: &Origin) -> Option<Collection> {
     match origin.whence {
-        Whence::Album => Some(Collection::Album(origin.id.clone())),
-        Whence::Playlist => Some(Collection::Playlist(origin.id.clone())),
+        Whence::Album => Some(Collection::Album(origin.id.to_string())),
+        Whence::Playlist => Some(Collection::Playlist(origin.id.to_string())),
         Whence::Saved => Some(Collection::Saved),
         _ => None,
     }
@@ -1945,11 +1950,12 @@ async fn load(
     let (tracks, origin) = if restart {
         match &start.context {
             Some(Collection::Album(id)) => {
-                (client.album_tracks(id).await?, Some(Origin::album(id)))
+                let origin = Origin::album(ItemId::provider(id.as_str()));
+                (client.album_tracks(id).await?, Some(origin))
             }
             Some(Collection::Playlist(id)) => (
                 client.playlist_tracks(id).await?,
-                Some(Origin::playlist(id)),
+                Some(Origin::playlist(ItemId::provider(id.as_str()))),
             ),
             Some(Collection::Saved) => (client.saved_tracks().await?, Some(Origin::saved())),
             // a radio that was refused elsewhere plays here: its seed, then what the station brings
@@ -1964,11 +1970,12 @@ async fn load(
                 };
                 tracks.retain(|track| track.playable && track.provider_id() != Some(id));
                 tracks.insert(0, client.track(id).await?);
-                (tracks, Some(Origin::radio(id)))
+                (tracks, Some(Origin::radio(&TrackId::Provider(id.clone()))))
             }
             Some(Collection::CollectionRadio(seed, id)) => {
-                let origin = Origin::collection_radio(*seed, id);
-                let (tracks, _) = origin.load(&*client, &features).await?;
+                let origin = Origin::collection_radio(*seed, ItemId::provider(id.as_str()));
+                // the other device's playback carries on here as it was, so it is taken as chosen
+                let (tracks, _) = origin.load(&*client, &features, false).await?;
                 (tracks, Some(origin))
             }
             None => (Vec::new(), None),

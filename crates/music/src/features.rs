@@ -17,9 +17,9 @@ use async_trait::async_trait;
 use jiff::civil::Date;
 
 use crate::{
-    Arrival, ArtistCatalogue, ImportedPlaylist, MediaKind, MusicApi, Offer, PinOutcome, PinTarget,
-    PinTargetKind, RadioSeed, RadioStation, RuleVocabulary, SkipSegment, SmartPlaylist,
-    SmartPlaylistUpdate, SmartRules, StationDraft, Track, TrackTags,
+    Arrival, ArtistCatalogue, ImportedPlaylist, MediaKind, MusicApi, Offer, OutlineEntry,
+    PinOutcome, PinTarget, PinTargetKind, RadioSeed, RadioStation, RuleVocabulary, SkipSegment,
+    SmartPlaylist, SmartPlaylistUpdate, SmartRules, StationDraft, Track, TrackId, TrackTags,
 };
 
 /// A type that can sit in [`Features`]. Only the feature traits and facts of this module
@@ -113,17 +113,18 @@ pub trait NewReleases: Send + Sync {
 /// The provider keeps sidebar pins of its own. Without it a pin lives in Sonora's settings alone.
 #[async_trait]
 pub trait Pins: Send + Sync {
-    /// Changes the provider's own pin for `uri`, one of the uris `pin_targets` lists or
-    /// `pin_uri` builds.
-    async fn set_pinned(&self, uri: &str, pinned: bool) -> Result<PinOutcome>;
+    /// Changes the provider's own pin for the item of `kind` with the provider's `id`, listed by
+    /// `pin_targets` or not. An item the provider cannot pin answers `PinOutcome::Outside`, so
+    /// Sonora keeps the pin itself.
+    async fn set_pinned(&self, kind: PinTargetKind, id: &str, pinned: bool) -> Result<PinOutcome>;
 
     /// What the provider can pin, each saying whether it is pinned now. A provider may list
-    /// only its pinned items and answer `pin_uri` for the rest.
+    /// only its pinned items.
     async fn pin_targets(&self) -> Result<Vec<PinTarget>>;
 
-    /// The uri `set_pinned` takes for an item `pin_targets` does not list. `None` means only a
-    /// listed item can be pinned on the provider's side.
-    fn pin_uri(&self, kind: PinTargetKind, id: &str) -> Option<String>;
+    /// Whether the provider can pin the item of `kind` with the provider's `id`, so Sonora keeps
+    /// any other pin to itself without asking.
+    fn pins(&self, kind: PinTargetKind, id: &str) -> bool;
 }
 
 /// The listener can give an owned playlist a cover of their own and take it off again.
@@ -169,6 +170,14 @@ pub trait PlaylistOrder: Send + Sync {
 #[async_trait]
 pub trait PlaylistVisibility: Send + Sync {
     async fn set_playlist_public(&self, playlist_id: &str, public: bool) -> Result<()>;
+}
+
+/// The listener files playlists into folders, which may nest, as on Spotify.
+#[async_trait]
+pub trait PlaylistFolders: Send + Sync {
+    /// The library's folders and playlists as ids, in the provider's order. A playlist the
+    /// library lists but this leaves out sits at the top level.
+    async fn playlist_outline(&self) -> Result<Vec<OutlineEntry>>;
 }
 
 /// The listener can create a smart playlist and change an owned one's rules.
@@ -255,6 +264,15 @@ pub trait SkipSegments: Send + Sync {
     async fn skip_segments(&self, track_id: &str) -> Result<Vec<SkipSegment>>;
 }
 
+/// The service marks songs made by AI, so the queue can leave them out when the listener asks
+/// for that.
+#[async_trait]
+pub trait AiMarks: Send + Sync {
+    /// The ids of those `tracks` the service marks as made by AI. Every track is this
+    /// provider's. A track the service says nothing about counts as made by people.
+    async fn made_by_ai(&self, tracks: &[Track]) -> Result<Vec<TrackId>>;
+}
+
 /// Tracks carry a play count worth a column of its own.
 pub struct Playcounts;
 
@@ -296,6 +314,7 @@ impl Feature for dyn Pins {}
 impl Feature for dyn PlaylistCovers {}
 impl Feature for dyn PlaylistOrder {}
 impl Feature for dyn PlaylistVisibility {}
+impl Feature for dyn PlaylistFolders {}
 impl Feature for dyn SmartPlaylists {}
 impl Feature for dyn RadioStations {}
 impl Feature for dyn ServerShares {}
@@ -304,6 +323,7 @@ impl Feature for dyn TagEditing {}
 impl Feature for dyn FileDeletion {}
 impl Feature for dyn PlaylistFiles {}
 impl Feature for dyn SkipSegments {}
+impl Feature for dyn AiMarks {}
 impl Feature for Playcounts {}
 impl Feature for Transcodes {}
 impl Feature for Keeps {}

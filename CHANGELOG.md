@@ -16,11 +16,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On Deezer artist pages, your favorite songs include the ones the artist features on, and an Appears on row shows the releases they guest on.
 - Hover a title, artist or any other name cut short with an ellipsis to read it in full.
 - Create Plex smart playlists and edit the rules of the ones you already have from the playlists menu.
+- Song pages list who wrote, produced, mixed and mastered the song on Spotify, Apple Music, Deezer, Tidal, YouTube Music and Navidrome, and from the credit tags of local files.
 - Classical albums from Navidrome group their movements under the name of each work, such as a symphony or suite.
-- Cap how many frames a second Sonora draws under Settings → General, to spare the GPU on a high refresh rate display.
+- Playlist folders from Spotify, Apple Music and Tidal show in Your Library and the sidebar. A folder opens a page with the playlists and folders inside it and a Shuffle button for all of them.
+- Turn on Block AI music under Settings → Playback to keep songs marked as made by AI out of your queue and radio on Spotify, Deezer, Tidal, Apple Music and YouTube Music.
+- `"frame_cap"` under `appearance` in settings.json caps how many frames a second Sonora draws, to spare the GPU on a high refresh rate display: `light`, `medium` or `strong` for 90, 60 or 30.
 
 ### Changed
 
+- Throttle inactive window left settings, while `battery_saver` in settings.json keeps it.
 - Clearing the search in a song list scrolls back to the song you picked.
 
 ### Fixed
@@ -31,6 +35,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Background vocals in lyrics from Navidrome and other Subsonic servers keep the spaces between their words.
 - With Row height set to Compact, song lists show artists in their own column again instead of under the title, and their rows are as short as they used to be.
 - When songs of one album each have their own cover, your Discord status shows each song's cover instead of keeping the first one for the whole album.
+- With the Centered player bar, a song with many artists cuts their names short instead of running them over the buttons.
+- With Soloist 2.0, songs from a shuffled queue or from Liked Songs play again instead of stopping at 0:00.
+- Local MP3 and WAV files whose year tag holds a full date, such as 2020-05-01, show their year again, and the tag editor shows and saves the whole date instead of only the year.
+- When a Soloist update cannot start a song, Sonora starts it another way and goes back to the Soloist build you had before.
+- In the fullscreen player, songs dragged within the queue and files dragged in from another app land where you drop them again, even after the cursor rests for a moment.
+- Adding or removing several thousand songs in a local playlist is now instant instead of taking half a minute.
+- Favoriting or un-favoriting thousands of songs at once no longer freezes Sonora for a few seconds.
 
 ## [0.52.0] - 2026-12-05
 
@@ -48,6 +59,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A local artist's page lists the albums they appear on under "Appears on", such as a feature on someone else's album or a song on a compilation.
 - Songs Sonora plays from Spotify count on your Spotify account, and the albums and playlists they came from show up in its recently played, as they do from Spotify's own apps.
 - Drag an upcoming song out of Sonora's queue panel to remove it, with Undo available.
+- Listens sent to ListenBrainz carry the song's MusicBrainz ids and ISRC, so they link to the right recording instead of being matched by title.
 
 ### Changed
 

@@ -21,6 +21,7 @@ use ui::{
 use crate::chrome::Chrome;
 use crate::shared::hero::release_date_label;
 use crate::shared::menus::{CardMenu, Item};
+use crate::shared::shelved::routed;
 
 const PLAY: &str = "icons/play.svg";
 const PLAYING: &str = "icons/music-2.svg";
@@ -61,6 +62,8 @@ impl RenderOnce for Glyph {
 struct Thumb {
     row: usize,
     url: Option<String>,
+    /// The glyph shown without a picture, or the artwork's own placeholder.
+    fallback: Option<&'static str>,
 }
 
 impl RenderOnce for Thumb {
@@ -70,6 +73,7 @@ impl RenderOnce for Thumb {
         Artwork::new(self.url)
             .id(("artwork", self.row))
             .size(theme.metrics.table_thumb)
+            .when_some(self.fallback, Artwork::fallback)
     }
 }
 
@@ -121,7 +125,7 @@ pub(crate) fn index<F>(
                 false => faded,
             })
             .group_hover(ROW_GROUP, |style| style.invisible())
-            .child(number.unwrap_or_else(|| SharedString::from((cell.display + 1).to_string())))
+            .child(number.unwrap_or_else(|| SharedString::from((cell.place + 1).to_string())))
             .into_any_element(),
     };
 
@@ -299,35 +303,38 @@ pub(crate) fn artist_links(
 ) -> InlineLinks {
     InlineLinks::new(
         id,
-        artists
-            .iter()
-            .map(|artist| InlineLink::new(artist.name.clone(), artist.id.clone().map(Into::into))),
+        artists.iter().map(|artist| {
+            InlineLink::new(
+                artist.name.clone(),
+                artist.id.clone().map(|id| id.text().into()),
+            )
+        }),
         fallback,
         color,
     )
     .on_click(|id, cx| navigate(Destination::Artist(id), cx))
     .on_secondary(artist_menu_at)
     .pin_with(|link, cx| {
-        let id = link.value.as_deref()?;
+        let id = routed(link.value.as_deref()?);
         let library = Sonora::global(cx).library.read(cx);
-        let cover = library.artist(id).and_then(|artist| artist.cover.clone());
-        Some(Pin::new(PinKind::Artist, id, link.label.as_ref()).cover(cover))
+        let cover = library.artist(&id).and_then(|artist| artist.cover.clone());
+        Some(Pin::new(PinKind::Artist, id.to_string(), link.label.as_ref()).cover(cover))
     })
 }
 
 /// Opens an artist's menu where the pointer is, for a right click on the artist's name.
 fn artist_menu_at(link: &InlineLink, event: &MouseDownEvent, window: &mut Window, cx: &mut App) {
-    let Some(id) = link.value.as_deref() else {
+    let Some(id) = link.value.as_deref().map(routed) else {
         return;
     };
     let sonora = Sonora::global(cx);
     let artist = sonora
         .library
         .read(cx)
-        .artist(id)
+        .artist(&id)
         .cloned()
         .unwrap_or_else(|| SavedArtist {
-            id: id.to_owned(),
+            id,
             name: link.label.to_string(),
             ..SavedArtist::default()
         });
@@ -581,7 +588,26 @@ pub(crate) fn artists_under(
 
 pub(crate) fn artwork<F>(cell: &Cell<F>, url: Option<String>) -> AnyElement {
     cell.middle()
-        .child(Thumb { row: cell.row, url })
+        .child(Thumb {
+            row: cell.row,
+            url,
+            fallback: None,
+        })
+        .into_any_element()
+}
+
+/// The artwork cell of a row whose kind its placeholder should name, as a folder's does.
+pub(crate) fn artwork_or<F>(
+    cell: &Cell<F>,
+    url: Option<String>,
+    fallback: &'static str,
+) -> AnyElement {
+    cell.middle()
+        .child(Thumb {
+            row: cell.row,
+            url,
+            fallback: Some(fallback),
+        })
         .into_any_element()
 }
 

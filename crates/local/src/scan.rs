@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use std::time::{Duration, UNIX_EPOCH};
 
 use music::progress;
-use music::{Album, ReleaseType, SavedArtist, ScanDepth, ScanReport, Track, TrackId};
+use music::{Album, ItemId, ReleaseType, SavedArtist, ScanDepth, ScanReport, Track, TrackId};
 
 use super::index::{Changes, Index, Remembered};
 use super::remote;
@@ -217,7 +217,7 @@ fn scan_running(
         .collect();
     let existing_albums: HashSet<&str> = readings
         .iter()
-        .filter_map(|reading| reading.tagged.track.album_id.as_deref())
+        .filter_map(|reading| reading.tagged.track.album_id.as_ref().map(ItemId::as_str))
         .collect();
     let mut albums: HashMap<String, HashSet<String>> = HashMap::new();
     for (from_track, to_track) in &scanned.report.moved {
@@ -227,7 +227,7 @@ fn scan_running(
             (previous, by_id.get(&TrackId::from(to_track.as_str())))
             && let (Some(from), Some(to)) = (&previous.tagged.track.album_id, &current.album_id)
             && from != to
-            && !existing_albums.contains(&**from)
+            && !existing_albums.contains(from.as_str())
         {
             scanned
                 .report
@@ -564,7 +564,7 @@ fn group_albums(parsed: &[Tagged], looks: &[Look]) -> Vec<Album> {
     let mut groups: HashMap<&str, Vec<usize>> = HashMap::new();
 
     for (index, tagged) in parsed.iter().enumerate() {
-        let Some(id) = tagged.track.album_id.as_deref() else {
+        let Some(id) = tagged.track.album_id.as_ref().map(ItemId::as_str) else {
             continue;
         };
         if !groups.contains_key(id) {
@@ -625,7 +625,8 @@ fn group_albums(parsed: &[Tagged], looks: &[Look]) -> Vec<Album> {
 fn album_year(indices: &[usize], parsed: &[Tagged]) -> i32 {
     indices
         .iter()
-        .find_map(|&i| parsed[i].year)
+        .map(|&i| parsed[i].year)
+        .find(|year| *year > 0)
         .or_else(|| {
             parsed[indices[0]]
                 .track
@@ -644,8 +645,8 @@ fn group_artists(
     portraits: &HashMap<String, String>,
     albums: &[Album],
 ) -> Vec<SavedArtist> {
-    let mut order: Vec<String> = Vec::new();
-    let mut groups: HashMap<String, Vec<usize>> = HashMap::new();
+    let mut order: Vec<ItemId> = Vec::new();
+    let mut groups: HashMap<ItemId, Vec<usize>> = HashMap::new();
 
     for (index, tagged) in parsed.iter().enumerate() {
         let track = &tagged.track;
@@ -653,7 +654,7 @@ fn group_artists(
             let id = artist_ref
                 .id
                 .clone()
-                .unwrap_or_else(|| wire::artist_id(&artist_ref.name));
+                .unwrap_or_else(|| ItemId::local(wire::artist_id(&artist_ref.name)));
             if !groups.contains_key(&id) {
                 order.push(id.clone());
             }
@@ -665,7 +666,7 @@ fn group_artists(
     let mut credited: HashMap<&str, &Album> = HashMap::new();
     for album in albums {
         for artist in &album.artist_refs {
-            if let Some(id) = artist.id.as_deref() {
+            if let Some(id) = artist.id.as_ref().map(ItemId::as_str) {
                 credited.entry(id).or_insert(album);
             }
         }
@@ -677,11 +678,11 @@ fn group_artists(
             let indices = groups.get(&id)?;
             let name = indices.iter().find_map(|&i| {
                 parsed[i].track.artist_refs.iter().find_map(|artist_ref| {
-                    (artist_ref.id.as_deref() == Some(id.as_str())).then(|| artist_ref.name.clone())
+                    (artist_ref.id.as_ref() == Some(&id)).then(|| artist_ref.name.clone())
                 })
             })?;
             let cover = portraits
-                .get(&id)
+                .get(id.as_str())
                 .cloned()
                 .or_else(|| credited.get(id.as_str())?.cover.clone())
                 .or_else(|| {

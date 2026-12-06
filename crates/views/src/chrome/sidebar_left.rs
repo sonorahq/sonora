@@ -14,7 +14,7 @@ use gpui::{
 };
 use gpui::{Window, div, px};
 use input::OpenSearch;
-use music::{Shape, Track, TrackId};
+use music::{ItemId, Shape, Track};
 use router::{
     Destination, LibraryTab, NavEntry, Navigation, NavigationEvent, SettingsPage, navigate,
     open_settings,
@@ -652,7 +652,7 @@ impl SidebarLeft {
         let destination = Destination::from(&pin);
         // A station has no page of its own, so its row tunes in rather than opening one
         let station = (pin.kind == PinKind::Station).then(|| Track {
-            id: Some(TrackId::from(pin.id.as_str())),
+            id: Some(state::pinned_track(&pin)),
             name: pin.title.clone(),
             cover: pin.cover.as_deref().map(Into::into),
             playable: true,
@@ -671,11 +671,14 @@ impl SidebarLeft {
             _ => None,
         };
 
-        let origin = Origin::from(&pin);
-        let (tuned, playing) = match &station {
-            Some(track) => track_status(track, &self.playback, cx),
-            None => (false, self.playback.read(cx).engaged(&origin, cx)),
+        // a folder has no origin, so its row only opens
+        let origin = Origin::of_pin(&pin);
+        let (tuned, playing) = match (&station, &origin) {
+            (Some(track), _) => track_status(track, &self.playback, cx),
+            (None, Some(origin)) => (false, self.playback.read(cx).engaged(origin, cx)),
+            (None, None) => (false, false),
         };
+        let plays = station.is_some() || origin.is_some();
         let warmed = origin.clone();
         let live = station.is_some();
         let (started, pressed) = (station.clone(), station);
@@ -689,21 +692,29 @@ impl SidebarLeft {
             .when(pin.kind == PinKind::Liked, Card::accent)
             .when(live, Card::stops)
             .when(self.folded(), Card::glance)
-            .play(
-                playing,
-                cx.listener(move |this, _, _, cx| match &started {
-                    Some(track) if !tuned => tune_all(track, cx),
-                    Some(_) => this
-                        .playback
-                        .update(cx, |playback, cx| playback.toggle_play(cx)),
-                    None => this
-                        .playback
-                        .update(cx, |playback, cx| playback.toggle_origin(&origin, cx)),
-                }),
-            )
-            .warm({
+            .when(pin.kind == PinKind::Folder && pin.cover.is_some(), |card| {
+                card.glyph(pin.kind.icon())
+            })
+            .when(plays, |card| {
+                card.play(
+                    playing,
+                    cx.listener(move |this, _, _, cx| match (&started, &origin) {
+                        (Some(track), _) if !tuned => tune_all(track, cx),
+                        (Some(_), _) => this
+                            .playback
+                            .update(cx, |playback, cx| playback.toggle_play(cx)),
+                        (None, Some(origin)) => this
+                            .playback
+                            .update(cx, |playback, cx| playback.toggle_origin(origin, cx)),
+                        (None, None) => {}
+                    }),
+                )
+            })
+            .when_some(warmed, |card, warmed| {
                 let playback = self.playback.clone();
-                move |_, cx| playback.update(cx, |playback, cx| playback.warm_origin(&warmed, cx))
+                card.warm(move |_, cx| {
+                    playback.update(cx, |playback, cx| playback.warm_origin(&warmed, cx))
+                })
             })
             .tint(match active {
                 true => theme.foreground,
@@ -798,20 +809,21 @@ impl SidebarLeft {
     /// Whether `target` takes the dragged `song`: a playlist the listener may edit, on the same
     /// shelf as the song, since a provider adds only its own tracks.
     fn accepts(&self, song: &Pin, target: &Pin, cx: &App) -> bool {
+        let playlist = state::pinned_item(target);
         song.kind == PinKind::Song
             && target.kind == PinKind::Playlist
-            && Shelf::of(&song.id) == Shelf::of(&target.id)
-            && self.library.read(cx).is_editable(&target.id)
+            && Shelf::of_track(&state::pinned_track(song)) == Shelf::of(&playlist)
+            && self.library.read(cx).is_editable(&playlist)
     }
 
     /// Adds a dropped song to a playlist, and asks first when the playlist holds the song already.
     /// Shift held on the drop moves the song instead.
     fn add_into(&self, target: &Pin, song: &Pin, window: &mut Window, cx: &mut Context<Self>) {
         let library = self.library.read(cx);
-        let Some(playlist) = library.playlist(&target.id).cloned() else {
+        let Some(playlist) = library.playlist(&state::pinned_item(target)).cloned() else {
             return;
         };
-        let track = TrackId::from(song.id.as_str());
+        let track = state::pinned_track(song);
         let leaving = window
             .modifiers()
             .shift
@@ -836,14 +848,14 @@ impl SidebarLeft {
 
     /// What a moved song leaves. The favorites count only on a `Shape::Saved` shelf, since a
     /// catalog page lists every song.
-    fn leaves(&self, song: &Pin, target: &str, cx: &App) -> Option<Leaving> {
+    fn leaves(&self, song: &Pin, target: &ItemId, cx: &App) -> Option<Leaving> {
         let library = self.library.read(cx);
-        match leaving(song.origin.as_deref()?) {
+        match leaving(song.origin.as_ref()?)? {
             Leaving::Liked => {
                 (library.shape(Shelf::Streaming) == Shape::Saved).then_some(Leaving::Liked)
             }
             Leaving::Playlist(id) => {
-                (id != target && library.is_editable(&id)).then_some(Leaving::Playlist(id))
+                (id != *target && library.is_editable(&id)).then_some(Leaving::Playlist(id))
             }
         }
     }

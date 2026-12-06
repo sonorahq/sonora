@@ -6,8 +6,8 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use music::{
-    Album, ArtistRef, Genre, GenreItem, GenreSection, Playlist, ReleaseType, SavedArtist, Track,
-    TrackId, calendar,
+    Album, ArtistRef, Credit, Genre, GenreItem, GenreSection, ItemId, Playlist, ReleaseType,
+    SavedArtist, Track, TrackId, calendar,
 };
 use serde_json::Value;
 
@@ -92,6 +92,26 @@ pub fn decimal(value: &Value, key: &str) -> Option<f64> {
 /// The items of a paged answer. Favorites and playlist items come wrapped in an object with
 /// `item` beside `created` or `dateAdded`, and the wrapper is kept so the caller can read when
 /// the item was added.
+/// One row of a collection folder: a playlist by its uuid, or a folder by id and name.
+pub enum Filed {
+    Playlist(String),
+    Folder { id: String, name: String },
+}
+
+/// Reads one row of a `my-collection/playlists/folders` listing. A row of any other kind, such
+/// as a mix, is left out.
+pub fn filed(row: &Value) -> Option<Filed> {
+    let data = row.get("data")?;
+    match text(row, "itemType")? {
+        "FOLDER" => Some(Filed::Folder {
+            id: text(data, "id")?.to_owned(),
+            name: text(data, "name").unwrap_or_default().to_owned(),
+        }),
+        "PLAYLIST" => Some(Filed::Playlist(text(data, "uuid")?.to_owned())),
+        _ => None,
+    }
+}
+
 pub fn items(page: &Value) -> &[Value] {
     page.get("items")
         .and_then(Value::as_array)
@@ -142,6 +162,34 @@ pub fn thumbnail_at(url: &str, edge: u32) -> Option<String> {
     Some(format!("{TIDAL_IMAGES}{path}/{side}x{side}.jpg"))
 }
 
+/// A track's credits as `/tracks/{id}/credits` lists them: one group per role, such as
+/// `Producer` or `Mastering Engineer`, each naming its people by artist id.
+pub fn credits(answer: &Value) -> Vec<Credit> {
+    answer
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|group| {
+            let role = text(group, "type")
+                .map(Credit::role_name)
+                .unwrap_or_default();
+            group
+                .get("contributors")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(move |person| {
+                    Some(Credit {
+                        name: text(person, "name")?.to_owned(),
+                        role: role.clone(),
+                        id: person.get("id").and_then(id).map(ItemId::provider),
+                        section: None,
+                    })
+                })
+        })
+        .collect()
+}
+
 /// A track out of a bare or wrapped track object. Videos, which share playlists and mixes
 /// with tracks, are left out.
 pub fn track(wrapper: &Value) -> Option<Track> {
@@ -181,7 +229,7 @@ pub fn track(wrapper: &Value) -> Option<Track> {
         album: text(album, "title").unwrap_or_default().into(),
         // the album a Tidal track carries has no artists
         album_artist: Default::default(),
-        album_id: album.get("id").and_then(self::id).map(Into::into),
+        album_id: album.get("id").and_then(self::id).map(ItemId::provider),
         cover: image(text(album, "cover"), COVER).map(Into::into),
         duration: Duration::from_secs(number(value, "duration").unwrap_or(0)),
         added_at: added(wrapper),
@@ -196,6 +244,9 @@ pub fn track(wrapper: &Value) -> Option<Track> {
         ..Track::default()
     };
     track.mark_subtitle(&subtitle);
+    if value.get("ai").and_then(Value::as_bool) == Some(true) {
+        track.meta.edit(|meta| meta.ai = true);
+    }
     Some(track)
 }
 
@@ -213,7 +264,7 @@ pub fn album(wrapper: &Value) -> Option<Album> {
         .unwrap_or_default();
     let cover = text(value, "cover");
     Some(Album {
-        id,
+        id: ItemId::provider(id),
         name: text(value, "title")?.to_owned(),
         artists,
         artist_refs,
@@ -291,7 +342,7 @@ pub fn release_list(page: &Value) -> Vec<Release> {
 pub fn without(releases: Vec<Release>, album_id: &str) -> Vec<Release> {
     let Some(twin) = releases
         .iter()
-        .find(|release| release.album.id == album_id)
+        .find(|release| release.album.id.as_str() == album_id)
         .map(|release| release.twin.clone())
     else {
         return releases;
@@ -344,7 +395,7 @@ pub fn portrait(artist: &Value, size: u32) -> Option<String> {
 pub fn artist(wrapper: &Value) -> Option<SavedArtist> {
     let value = unwrap(wrapper);
     Some(SavedArtist {
-        id: value.get("id").and_then(id)?,
+        id: ItemId::provider(value.get("id").and_then(id)?),
         name: text(value, "name")?.to_owned(),
         cover: portrait(value, PORTRAIT),
         added_at: added(wrapper),
@@ -358,7 +409,7 @@ pub fn artist_list(page: &Value) -> Vec<SavedArtist> {
 /// A genre out of `/genres`. Its id is the path Tidal lists the genre's music under.
 pub fn genre(value: &Value) -> Option<Genre> {
     Some(Genre {
-        id: text(value, "path")?.to_owned(),
+        id: ItemId::provider(text(value, "path")?),
         name: text(value, "name")?.to_owned(),
         cover: text(value, "image").map(|uuid| {
             format!(
@@ -394,9 +445,13 @@ pub fn with_explore(listed: Vec<Genre>, links: Vec<Genre>) -> Vec<Genre> {
             .filter(|key| !key.is_empty())
             .collect()
     };
-    let (names, paths) = (keys(|genre| &genre.name), keys(|genre| &genre.id));
+    let (names, paths) = (keys(|genre| &genre.name), keys(|genre| genre.id.as_str()));
     let links = links.into_iter().filter(|link| {
-        let path = link.id.strip_prefix(PAGE).unwrap_or(&link.id);
+        let path = link
+            .id
+            .as_str()
+            .strip_prefix(PAGE)
+            .unwrap_or(link.id.as_str());
         let path = path.strip_prefix("genre_").unwrap_or(path);
         !names.contains(&folded(&link.name)) && !paths.contains(&folded(path))
     });
@@ -466,7 +521,7 @@ fn page_link(item: &Value) -> Option<Genre> {
         return None;
     }
     Some(Genre {
-        id: path.to_owned(),
+        id: ItemId::provider(path),
         name: text(item, "title")?.to_owned(),
         cover: None,
     })
@@ -505,7 +560,7 @@ pub fn playlist(wrapper: &Value, user_id: &str) -> Option<Playlist> {
             .or_else(|| image(text(value, "image"), SQUARE)),
         track_count: count(value, "numberOfTracks").unwrap_or(0),
         modified_at,
-        id,
+        id: ItemId::provider(id),
         read_only: false,
     })
 }
@@ -543,7 +598,7 @@ pub fn mix(value: &Value) -> Option<Playlist> {
         .map(str::to_owned);
     Some(Playlist {
         revision: None,
-        id: format!("{MIX}{id}"),
+        id: ItemId::provider(format!("{MIX}{id}")),
         name: title,
         // Tidal makes every mix. Its subtitles say so in a sentence, or describe the mix.
         owner: "TIDAL".to_owned(),
@@ -604,7 +659,7 @@ fn artists_of(value: &Value) -> (String, Vec<ArtistRef>) {
         .filter_map(|artist| {
             Some(ArtistRef {
                 name: text(artist, "name")?.to_owned(),
-                id: artist.get("id").and_then(id),
+                id: artist.get("id").and_then(id).map(ItemId::provider),
                 channel: false,
             })
         })
@@ -715,10 +770,10 @@ mod tests {
         assert_eq!(titles, ["Related", "New albums", "Tracks", "Chill"]);
         assert!(matches!(
             sections[0].items.as_slice(),
-            [GenreItem::Genre(link)] if link.id == "pages/explore_mood_focus" && link.name == "Focus"
+            [GenreItem::Genre(link)] if link.id.as_str() == "pages/explore_mood_focus" && link.name == "Focus"
         ));
         assert!(
-            matches!(sections[1].items.as_slice(), [GenreItem::Album(album)] if album.id == "7")
+            matches!(sections[1].items.as_slice(), [GenreItem::Album(album)] if album.id.as_str() == "7")
         );
         assert!(
             matches!(sections[2].items.as_slice(), [GenreItem::Track(track)] if track.playable)

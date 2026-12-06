@@ -11,6 +11,7 @@ use gpui::http_client::{AsyncBody, HttpClient};
 use gpui::{Context, Task};
 use image::imageops::FilterType;
 use image::{DynamicImage, ImageFormat, RgbaImage};
+use music::ItemId;
 use tokio::sync::Semaphore;
 
 pub(crate) const TILES: usize = 4;
@@ -34,10 +35,10 @@ static ON_DISK: Mutex<Option<Listing>> = Mutex::new(None);
 static WRITES: Mutex<()> = Mutex::new(());
 
 /// In-flight mosaic work keyed by the playlist it serves.
-pub(crate) type Tasks = HashMap<String, Rc<Task<()>>>;
+pub(crate) type Tasks = HashMap<ItemId, Rc<Task<()>>>;
 
 type Store<E> = fn(&mut E) -> &mut Tasks;
-type Paint<E> = fn(&mut E, String, u32, Vec<String>, &mut Context<E>);
+type Paint<E> = fn(&mut E, ItemId, u32, Vec<String>, &mut Context<E>);
 
 /// A listing of the mosaic folder, which holds while the folder's time stays `modified`.
 struct Listing {
@@ -54,8 +55,8 @@ pub(crate) struct Cache {
 }
 
 impl Cache {
-    pub(crate) fn cached(&self, id: &str, stamp: u32) -> Option<String> {
-        let name = name(id, stamp);
+    pub(crate) fn cached(&self, id: &ItemId, stamp: u32) -> Option<String> {
+        let name = name(id.as_str(), stamp);
         self.holds(&name).then(|| located(&self.folder.join(name)))
     }
 
@@ -137,7 +138,7 @@ fn unlisted(folder: &Path, held: &mut Option<Listing>, error: io::Error) -> Arc<
 pub(crate) fn fetch_covers<E: 'static>(
     io: &crate::Io,
     client: Arc<dyn music::MusicApi>,
-    wanted: Vec<(String, u32)>,
+    wanted: Vec<(ItemId, u32)>,
     throttle: Option<&'static Semaphore>,
     store: Store<E>,
     apply: Paint<E>,
@@ -146,8 +147,8 @@ pub(crate) fn fetch_covers<E: 'static>(
     if wanted.is_empty() {
         return HashMap::new();
     }
-    let ids: Vec<_> = wanted.iter().map(|(id, _)| id.clone()).collect();
-    let keys = ids.clone();
+    let ids: Vec<String> = wanted.iter().map(|(id, _)| id.to_string()).collect();
+    let keys = wanted.clone();
     let task = Rc::new_cyclic(|batch| {
         let batch = batch.clone();
         io.load(
@@ -188,17 +189,17 @@ pub(crate) fn fetch_covers<E: 'static>(
             cx,
         )
     });
-    keys.into_iter().map(|id| (id, task.clone())).collect()
+    keys.into_iter().map(|(id, _)| (id, task.clone())).collect()
 }
 
 /// Builds artwork for a playlist after its cover URLs arrive.
 pub(crate) fn paint<E: 'static>(
     io: &crate::Io,
-    id: String,
+    id: ItemId,
     stamp: u32,
     covers: Vec<String>,
     store: Store<E>,
-    apply: fn(&mut E, &str, String),
+    apply: fn(&mut E, &ItemId, String),
     cx: &mut Context<E>,
 ) -> Rc<Task<()>> {
     let http = cx.http_client();
@@ -206,7 +207,7 @@ pub(crate) fn paint<E: 'static>(
     Rc::new_cyclic(|task| {
         let task = task.clone();
         io.load(
-            async move { build(http, &built_for, stamp, covers).await },
+            async move { build(http, built_for.as_str(), stamp, covers).await },
             move |this, result, cx| {
                 let Some(task) = task.upgrade() else { return };
                 let pending = store(this);
@@ -384,13 +385,13 @@ mod tests {
         let changed = fs::metadata(folder.path()).unwrap().modified().unwrap();
         let mut held = None;
         let first = look(folder.path(), &mut held, changed);
-        assert!(first.cached("playlist", 4).is_some());
+        assert!(first.cached(&ItemId::provider("playlist"), 4).is_some());
 
         fs::remove_file(&mosaic).unwrap();
         let handle = fs::File::open(folder.path()).unwrap();
         handle.set_modified(changed).unwrap();
         let later = look(folder.path(), &mut held, changed + Duration::from_secs(60));
-        assert_eq!(later.cached("playlist", 4), None);
+        assert_eq!(later.cached(&ItemId::provider("playlist"), 4), None);
     }
 
     /// A folder that is there but cannot be listed still finds the mosaics in it.
@@ -404,7 +405,7 @@ mod tests {
         let mode = |mode| fs::set_permissions(folder.path(), fs::Permissions::from_mode(mode));
         mode(0o300).unwrap();
         let cache = look(folder.path(), &mut None, SystemTime::now());
-        let found = cache.cached("playlist", 4);
+        let found = cache.cached(&ItemId::provider("playlist"), 4);
         mode(0o700).unwrap();
         assert!(found.is_some());
     }

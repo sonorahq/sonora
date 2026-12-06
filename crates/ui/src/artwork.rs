@@ -29,6 +29,9 @@ use std::time::{Duration, Instant};
 const FILE_PREFIX: &str = "file://";
 
 const FALLBACK_ICON: &str = "icons/music.svg";
+/// How much of a veiled cover its glyph spans, and the least it may be.
+const VEIL_GLYPH_RATIO: f32 = 0.34;
+const VEIL_GLYPH_MIN: Pixels = px(12.);
 pub(crate) const ROUNDED: Pixels = px(4.);
 /// What the cache trims back to at the least. The budget grows to one screenful of the
 /// largest window a cover was drawn in, plus the `PREFETCH_REACH` laid out past both of its
@@ -1605,6 +1608,44 @@ fn blank(
                 .size(size.min(tall) * 0.46)
                 .text_color(glyph),
         )
+}
+
+/// Lays `icon` over `cover`, a square `size` wide, under the theme's overlay veil rounded to
+/// `corner`. It marks a cover that alone would pass for something else, as a folder wearing
+/// the cover of a playlist inside it does.
+pub fn marked(
+    cover: impl IntoElement,
+    size: Pixels,
+    corner: Pixels,
+    icon: impl Into<SharedString>,
+    cx: &App,
+) -> AnyElement {
+    let theme = cx.theme();
+    let glyph = px((size / px(1.) * VEIL_GLYPH_RATIO).round()).max(VEIL_GLYPH_MIN);
+
+    div()
+        .relative()
+        .flex_none()
+        .size(size)
+        .child(cover)
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(corner)
+                .bg(theme.overlay)
+                .child(
+                    svg()
+                        .path(icons::path(icon.into()))
+                        .size(glyph)
+                        .flex_none()
+                        .text_color(theme.overlay_foreground),
+                ),
+        )
+        .into_any_element()
 }
 
 #[cfg(test)]

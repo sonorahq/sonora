@@ -500,12 +500,13 @@ impl Soloist {
         }));
     }
 
-    /// Fetches the current build over one close to its end, without asking. The engine in use
-    /// keeps the build it started and the next one starts the new.
+    /// Fetches the current build over one close to its end, without asking, unless it is the
+    /// version Soloist went back from. The engine in use keeps the build it started and the next
+    /// one starts the new.
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let io = self.io.clone();
         self.task = Some(cx.spawn(async move |this, cx| {
-            let fetched = io.spawn(soloist::fetch()).await;
+            let fetched = io.spawn(soloist::refresh()).await;
             this.update(cx, |this, cx| {
                 this.task = None;
                 match fetched {

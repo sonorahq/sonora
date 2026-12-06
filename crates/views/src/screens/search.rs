@@ -770,11 +770,11 @@ impl SearchView {
             }
             Hit::Artist(artist) => {
                 if let Some(id) = artist.id {
-                    navigate(Destination::Artist(id.into()), cx);
+                    navigate(Destination::Artist(id.text().into()), cx);
                 }
             }
-            Hit::Album(album) => navigate(Destination::Album(album.id.into()), cx),
-            Hit::Playlist(list) => navigate(Destination::Playlist(list.id.into()), cx),
+            Hit::Album(album) => navigate(Destination::Album(album.id.text().into()), cx),
+            Hit::Playlist(list) => navigate(Destination::Playlist(list.id.text().into()), cx),
             Hit::Station(station) => {
                 let track = station.track();
                 match track.id == self.playback_status.0 {
@@ -1413,11 +1413,11 @@ fn pressed(
             }
             Hit::Artist(artist) => {
                 if let Some(id) = &artist.id {
-                    navigate(Destination::Artist(id.clone().into()), cx);
+                    navigate(Destination::Artist(id.text().into()), cx);
                 }
             }
-            Hit::Album(album) => navigate(Destination::Album(album.id.clone().into()), cx),
-            Hit::Playlist(list) => navigate(Destination::Playlist(list.id.clone().into()), cx),
+            Hit::Album(album) => navigate(Destination::Album(album.id.text().into()), cx),
+            Hit::Playlist(list) => navigate(Destination::Playlist(list.id.text().into()), cx),
             Hit::Station(station) => {
                 tune_all(&station.track(), cx);
                 this.leave_field(window, cx);
@@ -1575,8 +1575,7 @@ pub(crate) fn hit_card(hit: &Hit, place: usize, compact: bool, current: bool, cx
 /// Whether `hit` carries the local file badge. A local hit does unless the session plays local
 /// files alone, when every hit is local and the badge would tell nothing apart.
 fn marks_local(hit: &Hit, cx: &App) -> bool {
-    !Sonora::global(cx).session.read(cx).local_only()
-        && hit.id().is_some_and(|id| music::is_local_id(&id))
+    !Sonora::global(cx).session.read(cx).local_only() && hit.is_local()
 }
 
 /// The line under a hit's name, where every artist, owner and album links to its page.
@@ -1629,7 +1628,7 @@ fn subtitle(hit: &Hit, place: usize, compact: bool, theme: &Theme) -> AnyElement
                 format!("song-album-{place}"),
                 [InlineLink::new(
                     track.album.clone(),
-                    track.album_id.clone().map(Into::into),
+                    track.album_id.clone().map(|id| id.text().into()),
                 )],
                 track.album.clone(),
                 muted,

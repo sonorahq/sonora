@@ -47,6 +47,7 @@ async fn main() -> Result<()> {
         duration: track.duration,
         track: track.provider_id().map(|id| TrackKey {
             provider,
+            kind: provider,
             id: id.to_owned(),
         }),
     };

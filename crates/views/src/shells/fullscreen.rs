@@ -431,8 +431,12 @@ impl FullscreenView {
     }
 
     fn hover(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if !hovered(window) {
+        let dragging = cx.has_active_drag();
+        if !hovered(window) && !dragging {
             return;
+        }
+        if dragging && !self.awake {
+            cx.show_cursor();
         }
         let pad = cx.theme().metrics.pad;
         let seek = self.seek.hovered(event.position, pad);
@@ -452,7 +456,7 @@ impl FullscreenView {
         let travel = self
             .last_pos
             .map_or(f64::INFINITY, |last| (event.position - last).magnitude());
-        if travel < WAKE_TRAVEL {
+        if travel < WAKE_TRAVEL && !dragging {
             if !self.awake {
                 cx.hide_cursor();
             }
@@ -473,7 +477,8 @@ impl FullscreenView {
     /// while the pointer is over the window: one set when it left stays set, and a stale flag
     /// would keep the controls up for good. A Jam invite, a panel's track menu, an artist's menu
     /// or the Sessions menu drawn over the view holds it too, since the pointer over any of them
-    /// never reaches the view and the cursor would hide under it.
+    /// never reaches the view and the cursor would hide under it. A drag holds it as well, since
+    /// one reports no hover at all and the queue it may land on has to stay reachable.
     fn busy(&self, cx: &App) -> bool {
         let parked = self.volume.parked()
             || self.over_pill
@@ -487,6 +492,7 @@ impl FullscreenView {
             || self.volume.held
             || self.pending.is_some()
             || self.context_menu.is_some()
+            || cx.has_active_drag()
             || CardMenu::open(cx)
             || self.sessions.read(cx).open()
             || (self.panel.is_some() && self.aside.read(cx).menu_open())
@@ -539,8 +545,9 @@ impl FullscreenView {
     /// Follows the pointer in and out of the window, once a frame. A hover flag clears on an
     /// event the pointer has to be present for, so the ones still set when it left the window are
     /// dropped here instead. Crossing the window edge repaints on its own, so this is never late.
+    /// A drag reports no hover to check, so it holds the pointer here while one goes on.
     fn watch(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let inside = hovered(window) && !self.left;
+        let inside = (hovered(window) && !self.left) || cx.has_active_drag();
         if inside == self.inside {
             return;
         }
@@ -654,8 +661,8 @@ impl FullscreenView {
             None => (None, None, false, SharedString::default()),
         };
         let cover = self.cover.read(cx);
-        let cover_large = album.as_deref().and_then(|album| cover.large_for(album));
-        let cover_full = album.as_deref().and_then(|album| cover.full_for(album));
+        let cover_large = album.as_ref().and_then(|album| cover.large_for(album));
+        let cover_full = album.as_ref().and_then(|album| cover.full_for(album));
         let local = local_id || small.as_ref().is_some_and(|url| url.starts_with("file://"));
         // Only upgrade resolution for non-local tracks, since a local cover is always
         // the full resolution picture. The track's own embedded cover is prioritized
@@ -704,7 +711,7 @@ impl FullscreenView {
                 this.role(Role::Link)
                     .aria_label(named)
                     .cursor_pointer()
-                    .on_click(move |_, _, cx| open_album(&album, cx))
+                    .on_click(move |_, _, cx| open_album(album.as_str(), cx))
             })
             .child(
                 div()
@@ -883,7 +890,7 @@ impl FullscreenView {
                             .when_some(album, |this, album| {
                                 this.cursor_pointer()
                                     .hover(|style| style.underline())
-                                    .on_click(move |_, _, cx| open_album(&album, cx))
+                                    .on_click(move |_, _, cx| open_album(album.as_str(), cx))
                             })
                             .on_mouse_down(
                                 MouseButton::Right,
@@ -1028,7 +1035,7 @@ impl FullscreenView {
                     this.role(Role::Link)
                         .aria_label(named)
                         .cursor_pointer()
-                        .on_click(move |_, _, cx| open_album(&album, cx))
+                        .on_click(move |_, _, cx| open_album(album.as_str(), cx))
                 })
                 .child(self.strip_cover(track, side, self.landing || self.panel.is_none()))
                 .children(members::picked_by(cx).filter(|_| room > 0.).map(|added| {

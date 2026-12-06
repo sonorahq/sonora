@@ -1,5 +1,8 @@
+use std::any::Any;
 use std::cell::Cell;
+use std::fmt;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{Context, Pixels, Point, Render, SharedString, Window};
@@ -16,6 +19,8 @@ pub enum PinKind {
     Album,
     Artist,
     Playlist,
+    /// A folder of playlists. It opens, and nothing plays it.
+    Folder,
     Song,
     /// The listener's liked songs, which open the library's Songs page.
     Liked,
@@ -35,6 +40,7 @@ impl PinKind {
             Self::Album => "icons/disc-3.svg",
             Self::Artist => "icons/guitar.svg",
             Self::Playlist => "icons/list-music.svg",
+            Self::Folder => "icons/folder.svg",
             Self::Song => "icons/music.svg",
             Self::Liked => "icons/heart-filled.svg",
             Self::Station => "icons/radio.svg",
@@ -46,10 +52,43 @@ impl PinKind {
             Self::Album => "kind-album",
             Self::Artist => "kind-artist",
             Self::Playlist => "kind-playlist",
+            Self::Folder => "kind-folder",
             Self::Song => "kind-song",
             Self::Liked => "kind-playlist",
             Self::Station => "kind-station",
         }
+    }
+}
+
+/// Where a dragged row was picked up, as the crate that started the drag names it. ui carries it
+/// along and never looks inside, so that crate reads back the very value it put in.
+#[derive(Clone)]
+pub struct DragOrigin(Arc<dyn Any + Send + Sync>);
+
+impl DragOrigin {
+    pub fn new(origin: impl Any + Send + Sync) -> Self {
+        Self(Arc::new(origin))
+    }
+
+    /// The value put in, when it is a `T`.
+    pub fn get<T: Any>(&self) -> Option<&T> {
+        self.0.downcast_ref()
+    }
+}
+
+/// Two origins are the same when they are one value handed around, since ui cannot compare what
+/// it never looks inside.
+impl PartialEq for DragOrigin {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for DragOrigin {}
+
+impl fmt::Debug for DragOrigin {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("DragOrigin")
     }
 }
 
@@ -60,9 +99,9 @@ pub struct Pin {
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cover: Option<String>,
-    /// An opaque tag for where a dragged row was picked up, which ui never reads. Never stored.
+    /// Where a dragged row was picked up, which ui never reads. Never stored.
     #[serde(skip)]
-    pub origin: Option<String>,
+    pub origin: Option<DragOrigin>,
 }
 
 impl Pin {
@@ -91,7 +130,7 @@ impl Pin {
         self
     }
 
-    pub fn origin(mut self, origin: Option<String>) -> Self {
+    pub fn origin(mut self, origin: Option<DragOrigin>) -> Self {
         self.origin = origin;
         self
     }

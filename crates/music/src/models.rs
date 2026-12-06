@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ReleaseDate, TrackId};
+use crate::{ItemId, ReleaseDate, TrackId};
 
 /// A size of the same cover that a provider can name without fetching anything.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,19 +58,110 @@ impl Contributor {
 #[serde(default)]
 pub struct ArtistRef {
     pub name: String,
-    pub id: Option<String>,
+    pub id: Option<ItemId>,
     /// True when the credit is a plain video channel and not an artist page, as for fan uploads
     /// on YouTube. Search does not offer such a channel as an artist.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub channel: bool,
 }
 
+/// Someone credited on a track. A provider lists one credit per role, so a person who both
+/// wrote and produced a song appears twice, and the song page joins them.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Credit {
     pub name: String,
+    /// What they did, in English. The song page translates the roles of [`CreditSection::of`]
+    /// and shows any other as the provider wrote it. Empty for a [`CreditSection::Source`].
     pub role: String,
-    pub id: Option<String>,
+    pub id: Option<ItemId>,
+    /// The group the provider filed the credit under. `None` lets [`Credit::section`] tell it
+    /// from the role.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub section: Option<CreditSection>,
+}
+
+impl Credit {
+    /// Where the song page lists the credit.
+    pub fn section(&self) -> CreditSection {
+        self.section
+            .unwrap_or_else(|| CreditSection::of(&self.role))
+    }
+
+    /// A role as a provider spells it, trimmed and with its first letter raised, so
+    /// `music publisher` reads `Music publisher` the way every provider names a role.
+    pub fn role_name(raw: &str) -> String {
+        let mut chars = raw.trim().chars();
+        chars
+            .next()
+            .map(|first| first.to_uppercase().chain(chars).collect())
+            .unwrap_or_default()
+    }
+}
+
+/// The groups of a song's credits, in the order the song page shows them.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+pub enum CreditSection {
+    /// Who sings and plays on the recording.
+    #[default]
+    Performance,
+    /// Who wrote the music and the lyrics.
+    Writing,
+    /// Who produced, recorded, mixed and mastered it.
+    Production,
+    /// The labels and distributors that delivered the credits.
+    Source,
+}
+
+impl CreditSection {
+    /// The group of a role named in English, any case, as DDEX and the services name roles. A
+    /// role it does not know is a performance, as instruments and voices are.
+    pub fn of(role: &str) -> Self {
+        let role = role.to_ascii_lowercase();
+        let has = |words: &[&str]| words.iter().any(|word| role.contains(word));
+        if has(&[
+            "publisher",
+            "label",
+            "distribut",
+            "copyright",
+            "manufacturer",
+        ]) {
+            Self::Source
+        } else if has(&[
+            "composer",
+            "lyricist",
+            "writer",
+            "author",
+            "arranger",
+            "librettist",
+            "orchestrat",
+            "adapter",
+            "translator",
+        ]) {
+            Self::Writing
+        } else if has(&[
+            "produc",
+            "engineer",
+            "mixer",
+            "mixing",
+            "mastering",
+            "recording",
+            "programm",
+            "editor",
+            "editing",
+            "sound design",
+            "tonmeister",
+            "tape operator",
+            "recordist",
+            "studio personnel",
+        ]) {
+            Self::Production
+        } else {
+            Self::Performance
+        }
+    }
 }
 
 /// How much a local scan may take from what the previous one recorded. The variants run from
@@ -126,7 +217,7 @@ pub struct Track {
     /// Who the album is credited to, as the provider names it. Empty when the provider does not
     /// say, rather than the track's own artists.
     pub album_artist: Arc<str>,
-    pub album_id: Option<Arc<str>>,
+    pub album_id: Option<ItemId>,
     pub cover: Option<Arc<str>>,
     pub duration: Duration,
     pub added_at: Option<i64>,
@@ -156,11 +247,14 @@ pub struct TrackMeta {
     pub moods: Vec<String>,
     pub bpm: Option<f32>,
     pub languages: Vec<String>,
-    pub credits: Vec<Credit>,
     /// The classical work the track is a movement of, such as a symphony, so an album can head
     /// each work's tracks with its name. Left out of a stored row when unknown.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub work: Option<String>,
+    /// Whether the service marks the track as made by AI. Only Tidal says so with every listing,
+    /// and the other services answer through [`crate::features::AiMarks`].
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub ai: bool,
 }
 
 /// What a track with no [`TrackMeta`] reads as.
@@ -172,8 +266,8 @@ static NO_META: TrackMeta = TrackMeta {
     moods: Vec::new(),
     bpm: None,
     languages: Vec::new(),
-    credits: Vec::new(),
     work: None,
+    ai: false,
 };
 
 impl TrackMeta {
@@ -297,9 +391,11 @@ pub fn share_text<'a>(tracks: impl IntoIterator<Item = &'a mut Track>) {
             &mut track.album,
             &mut track.album_artist,
         ];
-        let optional = [&mut track.album_id, &mut track.cover];
-        for field in fields.into_iter().chain(optional.into_iter().flatten()) {
+        for field in fields.into_iter().chain(track.cover.as_mut()) {
             share(&mut text, field);
+        }
+        if let Some(album) = track.album_id.as_mut() {
+            album.share_text(|id| share(&mut text, id));
         }
         share(&mut artists, &mut track.artist_refs);
     }
@@ -366,7 +462,7 @@ pub struct StationDraft {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Playlist {
-    pub id: String,
+    pub id: ItemId,
     pub name: String,
     pub owner: String,
     pub owner_id: String,
@@ -392,6 +488,23 @@ impl Playlist {
     pub fn takes_tracks(&self) -> bool {
         (self.owned || self.collaborative) && !self.read_only
     }
+}
+
+/// One row of a library's playlist outline: a playlist by id, or a folder with the rows inside it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OutlineEntry {
+    Playlist(ItemId),
+    Folder(PlaylistFolder),
+}
+
+/// A folder the listener files playlists into. It has no page on the provider and nothing plays
+/// it on its own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlaylistFolder {
+    pub id: ItemId,
+    pub name: String,
+    /// What sits directly inside, in the provider's order.
+    pub entries: Vec<OutlineEntry>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -444,7 +557,7 @@ impl ReleaseType {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Album {
-    pub id: String,
+    pub id: ItemId,
     pub name: String,
     pub artists: String,
     pub artist_refs: Vec<ArtistRef>,
@@ -564,7 +677,7 @@ impl AlbumCatalogue {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Genre {
-    pub id: String,
+    pub id: ItemId,
     pub name: String,
     pub cover: Option<String>,
 }
@@ -700,7 +813,9 @@ pub struct TrackTags {
     pub track_total: String,
     pub disc_number: String,
     pub disc_total: String,
-    pub year: String,
+    /// The release date as the file holds it, a bare year such as `2004` or a full date such as
+    /// `2004-05-12`.
+    pub date: String,
     pub genre: String,
     pub composer: String,
     pub publisher: String,
@@ -745,7 +860,7 @@ pub struct ArtistProfile {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SavedArtist {
-    pub id: String,
+    pub id: ItemId,
     pub name: String,
     pub cover: Option<String>,
     pub added_at: Option<i64>,
@@ -963,8 +1078,11 @@ pub struct LyricsWord {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// A track as the lyrics sources ask a provider about it: the slug of the account it belongs to,
+/// the provider that account is one of, and the track's id there.
 pub struct TrackKey {
     pub provider: &'static str,
+    pub kind: &'static str,
     pub id: String,
 }
 
@@ -986,9 +1104,7 @@ impl LyricsQuery {
     /// The track and the slug of the account it belongs to, when that account is one of
     /// `provider`'s.
     pub fn key_for(&self, provider: &str) -> Option<&TrackKey> {
-        self.track
-            .as_ref()
-            .filter(|track| crate::credentials::kind(track.provider) == provider)
+        self.track.as_ref().filter(|track| track.kind == provider)
     }
 }
 
@@ -1005,11 +1121,12 @@ pub struct LyricsHit {
     pub writers: Vec<String>,
 }
 
-/// Something the provider keeps sidebar pins for, with whether it is pinned now. The uri is
-/// the provider's own and is what `MusicApi::set_pinned` takes.
+/// Something the provider keeps sidebar pins for, with whether it is pinned now. Its kind and id
+/// are what `Pins::set_pinned` takes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PinTarget {
-    pub uri: String,
+    /// The playlist, album or artist pinned. The liked songs have no id and keep an empty one.
+    pub id: ItemId,
     pub name: String,
     pub subtitle: String,
     pub cover: Option<String>,
@@ -1017,7 +1134,7 @@ pub struct PinTarget {
     pub pinned: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PinTargetKind {
     Playlist,
     Album,
@@ -1123,7 +1240,7 @@ mod tests {
             artist_refs: Arc::from([
                 ArtistRef {
                     name: "New Order".to_owned(),
-                    id: Some("0yNLKJebCb8Aueb54LYya3".to_owned()),
+                    id: Some(ItemId::provider("0yNLKJebCb8Aueb54LYya3")),
                     channel: false,
                 },
                 ArtistRef {
@@ -1134,7 +1251,7 @@ mod tests {
             ]),
             album: "Power, Corruption & Lies".into(),
             album_artist: "New Order".into(),
-            album_id: Some("2Gq5U3rDvaJfvKpUnHfJ5d".into()),
+            album_id: Some(ItemId::provider("2Gq5U3rDvaJfvKpUnHfJ5d")),
             cover: Some("https://i.scdn.co/image/ab67616d00001e02cover".into()),
             duration: Duration::from_millis(447_500),
             added_at: Some(1_700_000_000),
@@ -1156,19 +1273,8 @@ mod tests {
                 moods: vec!["Energetic".to_owned()],
                 bpm: Some(130.5),
                 languages: vec!["en".to_owned()],
-                credits: vec![
-                    Credit {
-                        name: "New Order".to_owned(),
-                        role: "Main artist".to_owned(),
-                        id: Some("0yNLKJebCb8Aueb54LYya3".to_owned()),
-                    },
-                    Credit {
-                        name: "Stephen Morris".to_owned(),
-                        role: "Composer".to_owned(),
-                        id: None,
-                    },
-                ],
                 work: None,
+                ai: false,
             }
             .into(),
         }
@@ -1179,10 +1285,10 @@ mod tests {
         let [default, full, station] = V0_52_0.map(|stored| {
             let track: Track = serde_json::from_str(stored).unwrap();
             let written = serde_json::to_value(&track).unwrap();
-            assert_eq!(
-                written,
-                serde_json::from_str::<serde_json::Value>(stored).unwrap()
-            );
+            let mut expected = serde_json::from_str::<serde_json::Value>(stored).unwrap();
+            // credits moved to `MusicApi::credits`, so a row that still holds them reads as before
+            expected.as_object_mut().unwrap().remove("credits");
+            assert_eq!(written, expected);
             track
         });
         assert_eq!(default, Track::default());
@@ -1248,7 +1354,7 @@ mod tests {
             artists: "New Order".into(),
             artist_refs: Arc::from([ArtistRef {
                 name: "New Order".to_owned(),
-                id: Some("0yNLKJebCb8Aueb54LYya3".to_owned()),
+                id: Some(ItemId::provider("0yNLKJebCb8Aueb54LYya3")),
                 channel: false,
             }]),
             album: album.into(),

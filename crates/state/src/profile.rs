@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui::{Context, Entity, Task};
-use music::{Playlist, UserDetail};
+use music::{ItemId, Playlist, UserDetail};
 use tokio::task::AbortHandle;
 
 use crate::{Io, Session, SessionEvent, join, mosaic};
@@ -127,7 +127,7 @@ impl Profile {
         self.open(&id, cx);
     }
 
-    fn adopt_mosaics(&mut self) -> Vec<(String, u32)> {
+    fn adopt_mosaics(&mut self) -> Vec<(ItemId, u32)> {
         let Some(user) = self.user.as_mut() else {
             return Vec::new();
         };
@@ -173,7 +173,7 @@ impl Profile {
 
     fn paint_mosaic(
         &mut self,
-        id: String,
+        id: ItemId,
         stamp: u32,
         covers: Vec<String>,
         cx: &mut Context<Self>,
@@ -195,14 +195,14 @@ impl Profile {
         self.mosaics.insert(id, task);
     }
 
-    fn set_playlist_cover(&mut self, id: &str, cover: String) {
+    fn set_playlist_cover(&mut self, id: &ItemId, cover: String) {
         let Some(user) = self.user.as_mut() else {
             return;
         };
         if let Some(playlist) = Arc::make_mut(user)
             .playlists
             .iter_mut()
-            .find(|playlist| playlist.id == id)
+            .find(|playlist| playlist.id == *id)
         {
             playlist.cover = Some(cover);
         }

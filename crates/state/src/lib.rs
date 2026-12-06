@@ -1,3 +1,4 @@
+mod ai_filter;
 mod artist;
 mod autostart;
 mod catalog;
@@ -10,6 +11,7 @@ mod discord;
 mod downloads;
 mod drm;
 mod equalizer;
+mod folder;
 mod genre;
 mod history;
 mod home;
@@ -21,6 +23,7 @@ mod lyrics;
 mod mosaic;
 mod network;
 mod on_air;
+mod outline;
 mod outputs;
 mod overload;
 mod pins;
@@ -52,6 +55,7 @@ mod vault;
 mod wake;
 mod window_shape;
 
+pub use ai_filter::AiFilter;
 pub use artist::{ArtistDetail, ArtistDetailEvent};
 pub use autostart::Autostart;
 pub use contributors::{Contributor, Contributors};
@@ -64,6 +68,7 @@ pub use downloads::{
 };
 pub use drm::{CdmState, Drm};
 pub use equalizer::{DeviceRule, Equalizer, RuleDevice, Sound};
+pub use folder::FolderShuffle;
 pub use genre::{GenreDetails, Genres};
 pub use history::{History, HistoryState};
 pub use home::Home;
@@ -78,9 +83,10 @@ pub use logic::live::ListenMode;
 pub use lyrics::{Lyrics, LyricsState};
 pub use music::connect::{Elsewhere, Repeat};
 pub use network::{Network, Reconnected};
+pub use outline::{Filed, Folder, Outline};
 pub use outputs::Outputs;
 pub use overload::OutputLevel;
-pub use pins::{PinSort, Pins, station_pin};
+pub use pins::{PinSort, Pins, pinned_item, pinned_track, station_pin};
 pub use playback::{
     Origin, Playback, PlaybackState, PositionTick, Sleep, Unreachable, VOLUME_STEP, Whence,
 };
@@ -297,6 +303,9 @@ pub struct Sonora {
     pub playback: Entity<Playback>,
     pub portraits: Entity<Portraits>,
     pub sponsorblock: Entity<SponsorBlock>,
+    /// Takes songs marked as made by AI out of the queue. Nothing reads it; it is held so that
+    /// it keeps watching the queue.
+    pub ai_filter: Entity<AiFilter>,
     /// The window that mints YouTube's proof-of-origin token. Nothing reads it; it is held so
     /// that it keeps ticking.
     pub potoken: Entity<potoken::PoToken>,
@@ -378,6 +387,16 @@ pub fn init(
     let sponsorblock = cx.new(|cx| {
         sponsorblock::SponsorBlock::new(
             playback.clone(),
+            session.clone(),
+            settings.clone(),
+            &network,
+            cx,
+        )
+    });
+    let ai_filter = cx.new(|cx| {
+        AiFilter::new(
+            playback.clone(),
+            queue.clone(),
             session.clone(),
             settings.clone(),
             &network,
@@ -499,6 +518,7 @@ pub fn init(
 
     cx.set_global(Sonora {
         sponsorblock,
+        ai_filter,
         session,
         control,
         cover,

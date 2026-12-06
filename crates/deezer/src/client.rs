@@ -15,7 +15,7 @@ use music::cover::{self, CoverLimits};
 use music::features::{CollectionRadio, PlaylistCovers, Radio};
 use music::{
     AccountChoice, Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile,
-    ArtistRef, Encoding, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, MediaKind,
+    ArtistRef, Encoding, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, ItemId, MediaKind,
     MusicApi, Offer, Page, Pages, Playlist, PlaylistDetail, Quality, RadioSeed, ReleaseDate,
     SUGGESTIONS, SavedArtist, Track, UpcomingRelease, UserProfile, distinct_covers, escape,
 };
@@ -36,6 +36,8 @@ const ARL_LOGIN: &str = "https://auth.deezer.com/login/arl?jo=p&rto=c&i=c";
 const PICTURE_UPLOAD: &str = "https://upload.deezer.com/v2/playlist/picture";
 /// Deezer's GraphQL endpoint, which the web app edits a playlist's picture through.
 const PIPE: &str = "https://pipe.deezer.com/api";
+/// How many albums one AI mark query asks about.
+const AI_MARK_BATCH: usize = 50;
 /// The web app redraws every playlist picture as a 1200 pixel JPEG before it uploads one.
 const COVER_LIMITS: CoverLimits = CoverLimits {
     side: 1200,
@@ -530,21 +532,9 @@ impl DeezerClient {
 
     /// Runs one GraphQL mutation on `pipe.deezer.com` and fails on any error it reports.
     async fn pipe(&self, jwt: &str, query: &str, input: Value) -> Result<Value> {
-        let answer: Value = self
-            .inner
-            .http
-            .post(PIPE)
-            .bearer_auth(jwt)
-            .header("Origin", "https://www.deezer.com")
-            .json(&json!({ "query": query, "variables": { "input": input } }))
-            .send()
-            .await
-            .context("cannot reach deezer's pipe")?
-            .error_for_status()
-            .context("deezer's pipe refused the request")?
-            .json()
-            .await
-            .context("deezer's pipe answered no json")?;
+        let answer = self
+            .pipe_answer(jwt, query, json!({ "input": input }))
+            .await?;
         if let Some(errors) = answer["errors"]
             .as_array()
             .filter(|errors| !errors.is_empty())
@@ -552,6 +542,74 @@ impl DeezerClient {
             bail!("deezer's pipe reported {errors:?}");
         }
         Ok(answer)
+    }
+
+    /// Sends one GraphQL request to `pipe.deezer.com` and answers the whole reply, errors
+    /// included, since a query over many albums still answers for the ones Deezer knows.
+    async fn pipe_answer(&self, jwt: &str, query: &str, variables: Value) -> Result<Value> {
+        self.inner
+            .http
+            .post(PIPE)
+            .bearer_auth(jwt)
+            .header("Origin", "https://www.deezer.com")
+            .json(&json!({ "query": query, "variables": variables }))
+            .send()
+            .await
+            .context("cannot reach deezer's pipe")?
+            .error_for_status()
+            .context("deezer's pipe refused the request")?
+            .json()
+            .await
+            .context("deezer's pipe answered no json")
+    }
+
+    /// Which of `album_ids` Deezer marks as holding songs made by AI, the mark its web player
+    /// shows as "AI-generated content". An album Deezer does not answer for is left out.
+    pub(crate) async fn albums_made_by_ai(
+        &self,
+        album_ids: &[&str],
+    ) -> Result<HashMap<String, bool>> {
+        let ids: Vec<&str> = album_ids
+            .iter()
+            .copied()
+            .filter(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()))
+            .collect();
+        let mut marks = HashMap::with_capacity(ids.len());
+        if ids.is_empty() {
+            return Ok(marks);
+        }
+        let jwt = self.jwt().await?;
+        let mut failed = None;
+        for batch in ids.chunks(AI_MARK_BATCH) {
+            let fields: String = batch
+                .iter()
+                .enumerate()
+                .map(|(index, id)| {
+                    format!("a{index}: album(albumId: \"{id}\") {{ hasIdentifiedAIContent }} ")
+                })
+                .collect();
+            let answer = self
+                .pipe_answer(&jwt, &format!("query {{ {fields}}}"), json!({}))
+                .await?;
+            let answered = marks.len();
+            for (index, id) in batch.iter().enumerate() {
+                if let Some(mark) =
+                    answer["data"][format!("a{index}")]["hasIdentifiedAIContent"].as_bool()
+                {
+                    marks.insert((*id).to_owned(), mark);
+                }
+            }
+            // Deezer reports an album it does not know as an error of its own, so errors and no
+            // album answered at all mean the query itself failed
+            if marks.len() == answered && answer["errors"].as_array().is_some_and(|e| !e.is_empty())
+            {
+                failed = Some(answer["errors"].clone());
+            }
+        }
+        match failed {
+            Some(errors) if marks.is_empty() => bail!("deezer's pipe answered no album: {errors}"),
+            _ => Ok(marks),
+        }
     }
 
     /// A gateway call with the current api token. One retry with a refreshed token when the
@@ -866,7 +924,7 @@ impl DeezerClient {
             .unwrap_or_default()
             .iter()
             .filter_map(wire::album)
-            .filter(|album| album.id != album_id)
+            .filter(|album| album.id.as_str() != album_id)
             .take(SUGGESTIONS)
             .collect())
     }
@@ -888,7 +946,7 @@ impl DeezerClient {
             .iter()
             .filter_map(|artist| {
                 Some(SavedArtist {
-                    id: artist.get("id").and_then(wire::id)?,
+                    id: ItemId::provider(artist.get("id").and_then(wire::id)?),
                     name: wire::plain(artist, &["name"])?,
                     cover: artist
                         .get("picture_big")
@@ -931,9 +989,9 @@ impl DeezerClient {
         let mut flows = lock(&self.inner.flows);
         for item in sections.iter().flat_map(|section| &section.items) {
             if let GenreItem::Playlist(playlist) = item
-                && playlist.id.starts_with(wire::FLOW)
+                && playlist.id.as_str().starts_with(wire::FLOW)
             {
-                flows.insert(playlist.id.clone(), playlist.clone());
+                flows.insert(playlist.id.to_string(), playlist.clone());
             }
         }
         drop(flows);
@@ -1178,7 +1236,7 @@ impl MusicApi for DeezerClient {
         let detail = detail.context("cannot load the artist")?;
         let own = ArtistRef {
             name: wire::plain(&detail, &["name"]).unwrap_or_default(),
-            id: Some(artist_id.to_owned()),
+            id: Some(ItemId::provider(artist_id)),
             channel: false,
         };
         let albums: Vec<Album> = albums
@@ -1202,7 +1260,7 @@ impl MusicApi for DeezerClient {
         });
         let upcoming_release = match upcoming {
             Some(album) => self
-                .release_at(&album.id, album.release_date)
+                .release_at(album.id.as_str(), album.release_date)
                 .await
                 .map(|release_at| UpcomingRelease {
                     album: album.clone(),
@@ -1454,6 +1512,14 @@ impl MusicApi for DeezerClient {
         wire::track(&data).with_context(|| format!("cannot read the deezer track {track_id}"))
     }
 
+    async fn credits(&self, track_id: &str) -> Result<Vec<music::Credit>> {
+        let data = self.track_data(track_id).await?;
+        let artists = wire::track(&data)
+            .map(|track| track.artist_refs)
+            .unwrap_or_default();
+        Ok(wire::credits(&data, &artists))
+    }
+
     async fn playlists(&self) -> Result<Vec<Playlist>> {
         let user_id = self.user_id().await;
         Ok(self
@@ -1634,7 +1700,7 @@ impl MusicApi for DeezerClient {
                 .ok()
                 .and_then(|detail| wire::plain(&detail, &["name"]))
                 .unwrap_or_default(),
-            id: Some(artist_id.to_owned()),
+            id: Some(ItemId::provider(artist_id)),
             channel: false,
         };
         // Nothing read at all is an error rather than an empty rail, so the catalog does not
@@ -1663,11 +1729,11 @@ impl MusicApi for DeezerClient {
                 if liked.len() >= SUGGESTIONS {
                     break;
                 }
-                match self.more_from_artist(album_id, &artist.id).await {
+                match self.more_from_artist(album_id, artist.id.as_str()).await {
                     Ok(releases) => {
                         let theirs = ArtistRef {
                             name: artist.name.clone(),
-                            id: Some(artist.id.clone()),
+                            id: Some(ItemId::provider(artist.id.to_string())),
                             channel: false,
                         };
                         for album in releases.into_iter().take(SIMILAR_RELEASES) {

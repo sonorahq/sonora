@@ -6,17 +6,19 @@ use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use music::connect::{Connect, Pairing};
 use music::features::{
-    CollectionRadio, NewReleases, Pins, PlaylistCovers, PlaylistOrder, PlaylistVisibility, Radio,
+    CollectionRadio, NewReleases, Pins, PlaylistCovers, PlaylistFolders, PlaylistOrder,
+    PlaylistVisibility, Radio,
 };
 use music::{MediaKind, MusicApi, Stream, escape};
 
 use crate::{
-    albums, artists, collection, connect::sequence, playlists, profiles, search, streams, wire,
+    albums, artists, collection, connect::sequence, folders, playlists, profiles, search, streams,
+    wire,
 };
 use music::{
-    Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, CoverSize, Genre,
-    GenreDetail, HomeFeed, Playlist, PlaylistDetail, RadioSeed, SavedArtist, Track, UserDetail,
-    UserProfile,
+    Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, CoverSize, Credit,
+    Genre, GenreDetail, HomeFeed, OutlineEntry, Playlist, PlaylistDetail, RadioSeed, SavedArtist,
+    Track, UserDetail, UserProfile,
 };
 
 pub struct SpotifyClient {
@@ -136,6 +138,11 @@ impl MusicApi for SpotifyClient {
             .await?
             .remove(&uri)
             .context("track metadata is missing")
+    }
+
+    async fn credits(&self, track_id: &str) -> Result<Vec<Credit>> {
+        let found = self.session.api().track_credits(track_id).await?;
+        Ok(crate::credits::credits(found))
     }
 
     async fn tracks_by_id(&self, ids: &[String]) -> Result<HashMap<String, Track>> {
@@ -389,6 +396,13 @@ impl PlaylistVisibility for SpotifyClient {
 }
 
 #[async_trait]
+impl PlaylistFolders for SpotifyClient {
+    async fn playlist_outline(&self) -> Result<Vec<OutlineEntry>> {
+        folders::outline(&self.session).await
+    }
+}
+
+#[async_trait]
 impl PlaylistCovers for SpotifyClient {
     async fn edit_playlist_appearance(
         &self,
@@ -414,8 +428,16 @@ impl PlaylistOrder for SpotifyClient {
 
 #[async_trait]
 impl Pins for SpotifyClient {
-    async fn set_pinned(&self, uri: &str, pinned: bool) -> Result<music::PinOutcome> {
-        collection::set_pinned(&self.session, uri, pinned).await?;
+    async fn set_pinned(
+        &self,
+        kind: music::PinTargetKind,
+        id: &str,
+        pinned: bool,
+    ) -> Result<music::PinOutcome> {
+        let Some(uri) = collection::pin_uri(kind, id) else {
+            return Ok(music::PinOutcome::Outside);
+        };
+        collection::set_pinned(&self.session, &uri, pinned).await?;
         Ok(music::PinOutcome::Updated)
     }
 
@@ -423,7 +445,7 @@ impl Pins for SpotifyClient {
         collection::pins(&self.session).await
     }
 
-    fn pin_uri(&self, kind: music::PinTargetKind, id: &str) -> Option<String> {
-        collection::pin_uri(kind, id)
+    fn pins(&self, kind: music::PinTargetKind, id: &str) -> bool {
+        collection::pin_uri(kind, id).is_some()
     }
 }

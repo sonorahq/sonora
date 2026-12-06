@@ -46,6 +46,8 @@ pub enum Naming {
 /// A particular occurrence of a provider track in the queue, stable as it moves through playback.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct QueuedTrack {
+    /// The provider's own id. The queue report leaves files and stations out, so no other id
+    /// reaches a provider here.
     pub id: String,
     pub uid: String,
     pub queued: bool,
@@ -167,7 +169,8 @@ pub enum Command {
     Shuffle(bool),
     Repeat(Repeat),
     /// Adds a track to the end of the hand-made queue, with the id of whoever queued it when
-    /// the provider says who that is. Sent to another device, `added_by` is left out.
+    /// the provider says who that is. Sent to another device, `added_by` is left out. The id is
+    /// the provider's own, since a file or a station never goes to another device.
     Enqueue {
         id: String,
         added_by: Option<String>,

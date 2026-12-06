@@ -3,6 +3,7 @@
 //! as kept tracks, covers and links. Each provider is a crate of its own on top of this
 //! one, so `state` and `views` depend on the contract and never on a provider.
 
+pub mod ai_lists;
 pub mod calendar;
 pub mod connect;
 pub mod cover;
@@ -10,6 +11,7 @@ pub mod credentials;
 pub mod drm;
 pub mod escape;
 pub mod features;
+mod item_id;
 pub mod link;
 mod models;
 pub mod order;
@@ -19,6 +21,7 @@ mod redact;
 pub mod smart;
 pub mod stations;
 pub mod tls;
+pub use item_id::ItemId;
 mod track_id;
 pub use track_id::TrackId;
 pub mod trouble;
@@ -38,12 +41,12 @@ pub use features::{Feature, Features};
 pub use models::SearchPart;
 pub use models::{
     Album, AlbumCatalogue, AlbumDetail, Arrival, Artist, ArtistCatalogue, ArtistProfile, ArtistRef,
-    Contributor, CoverSize, Credit, Found, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed,
-    ImportedPlaylist, Lyrics, LyricsHit, LyricsLane, LyricsLine, LyricsQuery, LyricsWord, Meta,
-    PinOutcome, PinTarget, PinTargetKind, Playlist, PlaylistDetail, RadioStation, ReleaseType,
-    RomanizedText, SavedArtist, ScanDepth, ScanReport, SkipSegment, StationDraft, Track, TrackKey,
-    TrackMeta, TrackTags, UpcomingRelease, UserDetail, UserProfile, Voice, WritingSystem,
-    share_text,
+    Contributor, CoverSize, Credit, CreditSection, Found, Genre, GenreDetail, GenreItem,
+    GenreSection, HomeFeed, ImportedPlaylist, Lyrics, LyricsHit, LyricsLane, LyricsLine,
+    LyricsQuery, LyricsWord, Meta, OutlineEntry, PinOutcome, PinTarget, PinTargetKind, Playlist,
+    PlaylistDetail, PlaylistFolder, RadioStation, ReleaseType, RomanizedText, SavedArtist,
+    ScanDepth, ScanReport, SkipSegment, StationDraft, Track, TrackKey, TrackMeta, TrackTags,
+    UpcomingRelease, UserDetail, UserProfile, Voice, WritingSystem, share_text,
 };
 pub use redact::redact;
 pub use smart::{
@@ -72,20 +75,6 @@ pub const SUGGESTIONS: usize = 10;
 
 /// The duration tolerance for recognizing the same recording across releases.
 const SAME_SONG: Duration = Duration::from_secs(5);
-
-/// Whether `id` names something of the music folder: a file, or an album, artist, playlist or
-/// genre built from its tags.
-pub fn is_local_id(id: &str) -> bool {
-    [
-        LOCAL_TRACK_PREFIX,
-        LOCAL_ALBUM_PREFIX,
-        LOCAL_ARTIST_PREFIX,
-        LOCAL_PLAYLIST_PREFIX,
-        LOCAL_GENRE_PREFIX,
-    ]
-    .iter()
-    .any(|prefix| id.starts_with(prefix))
-}
 
 pub fn distinct_covers<'a>(
     tracks: impl IntoIterator<Item = &'a Track>,
@@ -275,6 +264,12 @@ pub trait MusicApi: Send + Sync {
 
     async fn track(&self, track_id: &str) -> Result<Track>;
 
+    /// Everyone the provider credits on a track: performers, writers, producers and engineers,
+    /// then the labels it names as sources. Only the song page asks. A provider that knows
+    /// nobody beyond the track's artists answers an empty list, and the page credits the artists
+    /// by itself.
+    async fn credits(&self, track_id: &str) -> Result<Vec<Credit>>;
+
     /// Resolves a group of track IDs, omitting unavailable rows.
     async fn tracks_by_id(&self, ids: &[String]) -> Result<HashMap<String, Track>> {
         use futures::StreamExt as _;
@@ -349,6 +344,21 @@ pub trait MusicApi: Send + Sync {
         Ok(())
     }
     async fn remove_track_from_playlist(&self, playlist_id: &str, track_id: &str) -> Result<()>;
+
+    /// Removes tracks from a playlist, every copy of a named track going with it. A provider
+    /// that takes many at once does it in one write. The default removes them one by one and
+    /// stops at the first that fails, leaving the ones before it out.
+    async fn remove_tracks_from_playlist(
+        &self,
+        playlist_id: &str,
+        track_ids: &[String],
+    ) -> Result<()> {
+        for track_id in track_ids {
+            self.remove_track_from_playlist(playlist_id, track_id)
+                .await?;
+        }
+        Ok(())
+    }
 
     async fn saved_albums(&self) -> Result<Vec<Album>>;
 
@@ -1275,8 +1285,14 @@ pub struct Libraries {
 pub trait MusicProvider: Send + Sync {
     fn name(&self) -> &'static str;
     /// The slug this account goes by in settings, caches and downloads. A provider's further
-    /// accounts carry a suffix that [`credentials::kind`] strips.
+    /// accounts carry a suffix after the provider's own slug.
     fn slug(&self) -> &'static str;
+
+    /// The provider this account is one of, the same slug for each of its accounts. Only a
+    /// provider that keeps several accounts tells it apart from [`MusicProvider::slug`].
+    fn kind(&self) -> &'static str {
+        self.slug()
+    }
 
     /// Whether the user can keep more than one account of this provider, one per server, and
     /// switch between them.
@@ -1454,7 +1470,7 @@ pub fn artist_songs(tracks: Vec<Track>, artist_id: &str) -> Vec<Track> {
             let named = track
                 .artist_refs
                 .iter()
-                .filter_map(|artist| artist.id.as_deref());
+                .filter_map(|artist| artist.id.as_ref().map(ItemId::as_str));
             named.clone().next().is_none() || named.into_iter().any(|id| id == artist_id)
         })
         .filter(|track| {

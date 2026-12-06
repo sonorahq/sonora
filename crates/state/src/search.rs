@@ -8,8 +8,8 @@ use anyhow::Result;
 use gpui::{App, Context, Entity, Task};
 use music::link::{self, Linked};
 use music::{
-    Album, ArtistRef, Found, MusicApi, Playlist, RadioStation, SavedArtist, SearchPart, Track,
-    TrackId,
+    Album, ArtistRef, Found, ItemId, MusicApi, Playlist, RadioStation, SavedArtist, SearchPart,
+    Track, TrackId,
 };
 use serde::{Deserialize, Serialize};
 use tokio::task::AbortHandle;
@@ -55,14 +55,14 @@ impl Kind {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ArtistHit {
     pub name: String,
-    pub id: Option<String>,
+    pub id: Option<ItemId>,
     pub cover: Option<String>,
     pub saved: usize,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AlbumHit {
-    pub id: String,
+    pub id: ItemId,
     pub name: String,
     pub artists: String,
     pub artist_refs: Vec<ArtistRef>,
@@ -72,7 +72,7 @@ pub struct AlbumHit {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PlaylistHit {
-    pub id: String,
+    pub id: ItemId,
     pub name: String,
     pub owner: String,
     pub cover: Option<String>,
@@ -106,10 +106,21 @@ impl Hit {
     pub fn id(&self) -> Option<Cow<'_, str>> {
         match self {
             Hit::Song(track) => track.id.as_ref().map(|id| Cow::Owned(id.to_string())),
-            Hit::Artist(artist) => artist.id.as_deref().map(Cow::Borrowed),
-            Hit::Album(album) => Some(Cow::Borrowed(&album.id)),
-            Hit::Playlist(list) => Some(Cow::Borrowed(&list.id)),
+            Hit::Artist(artist) => artist.id.as_ref().map(|id| Cow::Borrowed(id.as_str())),
+            Hit::Album(album) => Some(Cow::Borrowed(album.id.as_str())),
+            Hit::Playlist(list) => Some(Cow::Borrowed(list.id.as_str())),
             Hit::Station(_) => None,
+        }
+    }
+
+    /// Whether the hit is something of the music folder.
+    pub fn is_local(&self) -> bool {
+        match self {
+            Hit::Song(track) => track.id.as_ref().is_some_and(TrackId::is_local),
+            Hit::Artist(artist) => artist.id.as_ref().is_some_and(ItemId::is_local),
+            Hit::Album(album) => album.id.is_local(),
+            Hit::Playlist(list) => list.id.is_local(),
+            Hit::Station(_) => false,
         }
     }
 
@@ -130,10 +141,15 @@ impl Hit {
     /// without an id is not kept.
     pub fn remember(&self, cx: &mut App) {
         let sonora = Sonora::global(cx);
-        let Some(slug) = self
-            .id()
-            .and_then(|id| sonora.session.read(cx).slug_for(&id))
-        else {
+        let session = sonora.session.read(cx);
+        let slug = match self {
+            Hit::Song(track) => track.id.as_ref().and_then(|id| session.track_slug(id)),
+            Hit::Artist(artist) => artist.id.as_ref().and_then(|id| session.slug_for(id)),
+            Hit::Album(album) => session.slug_for(&album.id),
+            Hit::Playlist(list) => session.slug_for(&list.id),
+            Hit::Station(_) => None,
+        };
+        let Some(slug) = slug else {
             return;
         };
         let hit = self.clone();
@@ -614,7 +630,7 @@ impl Search {
     /// Fetches the portraits of the artist hits that have none, each from the client of the
     /// shelf its id belongs to, since a provider refuses a batch holding another's ids.
     fn fetch_portraits(&mut self, cx: &mut Context<Self>) {
-        let wanted: Vec<String> = self
+        let wanted: Vec<ItemId> = self
             .hits
             .iter()
             .filter_map(|hit| match hit {
@@ -622,7 +638,7 @@ impl Search {
                 Hit::Artist(_) => None,
                 Hit::Song(_) | Hit::Album(_) | Hit::Playlist(_) | Hit::Station(_) => None,
             })
-            .filter(|id| !self.portraits.urls.contains_key(id))
+            .filter(|id| !self.portraits.urls.contains_key(id.as_str()))
             .collect();
 
         if wanted.is_empty() {
@@ -636,7 +652,7 @@ impl Search {
                 let ids: Vec<String> = wanted
                     .iter()
                     .filter(|id| Shelf::of(id) == shelf)
-                    .cloned()
+                    .map(ItemId::to_string)
                     .collect();
                 let client = session.client_of(shelf).filter(|_| !ids.is_empty())?;
                 Some((client, ids))
@@ -731,7 +747,7 @@ async fn linked_hit(client: &dyn MusicApi, linked: Linked) -> Result<Hit> {
             let artist = client.artist(&id).await?;
             Ok(Hit::Artist(ArtistHit {
                 name: artist.name,
-                id: Some(id),
+                id: Some(ItemId::provider(id)),
                 cover: artist.cover_large,
                 saved: 0,
             }))
@@ -916,7 +932,7 @@ fn songs(
 
 /// An album as one of the lists `albums_of` draws from holds it, borrowed until it makes the cut.
 struct AlbumRow<'a> {
-    id: &'a str,
+    id: &'a ItemId,
     name: &'a str,
     artists: &'a str,
     artist_refs: &'a [ArtistRef],
@@ -929,7 +945,7 @@ struct AlbumRow<'a> {
 impl AlbumRow<'_> {
     fn hit(&self) -> Hit {
         Hit::Album(AlbumHit {
-            id: self.id.to_owned(),
+            id: self.id.clone(),
             name: self.name.to_owned(),
             artists: self.artists.to_owned(),
             artist_refs: self.artist_refs.to_vec(),
@@ -973,7 +989,7 @@ fn albums_of(
         });
     let derived = sources(library, &catalog.tracks).filter_map(|(track, rank)| {
         Some(AlbumRow {
-            id: track.album_id.as_deref()?,
+            id: track.album_id.as_ref()?,
             name: &track.album,
             artists: &track.artists,
             artist_refs: &track.artist_refs,
@@ -985,7 +1001,7 @@ fn albums_of(
     });
 
     let mut scored = Vec::new();
-    let mut seen: HashSet<&str> = HashSet::new();
+    let mut seen: HashSet<&ItemId> = HashSet::new();
     for row in saved.chain(found).chain(derived) {
         // an album already listed stays as it was first found, however this row fits
         if !seen.is_empty() && seen.contains(row.id) {
@@ -1029,9 +1045,9 @@ fn playlists_of(
         .map(move |(at, playlist)| (playlist, Some(placed(at, total))));
 
     let mut scored = Vec::new();
-    let mut seen: HashSet<&str> = HashSet::new();
+    let mut seen: HashSet<&ItemId> = HashSet::new();
     for (playlist, rank) in saved.chain(found) {
-        if !seen.is_empty() && seen.contains(playlist.id.as_str()) {
+        if !seen.is_empty() && seen.contains(&playlist.id) {
             continue;
         }
         let fields = [
@@ -1094,7 +1110,7 @@ fn stations_of(stations: &[&RadioStation], query: &Query, folded: &mut Folded) -
 /// makes the cut.
 struct Tally<'a> {
     name: &'a str,
-    id: Option<&'a str>,
+    id: Option<&'a ItemId>,
     cover: Option<&'a str>,
     saved: usize,
 }
@@ -1103,7 +1119,7 @@ impl Tally<'_> {
     fn hit(&self) -> Hit {
         Hit::Artist(ArtistHit {
             name: self.name.to_owned(),
-            id: self.id.map(str::to_owned),
+            id: self.id.cloned(),
             cover: self.cover.map(str::to_owned),
             saved: self.saved,
         })
@@ -1117,7 +1133,7 @@ impl Tally<'_> {
 struct Tallies<'a> {
     rows: Vec<Scored<Tally<'a>>>,
     /// The earliest tally holding each id.
-    by_id: HashMap<&'a str, usize>,
+    by_id: HashMap<&'a ItemId, usize>,
     /// The tally of each name that has no id yet. There is at most one, since a credit without
     /// an id joins it.
     nameless: HashMap<&'a str, usize>,
@@ -1129,11 +1145,11 @@ impl<'a> Tallies<'a> {
     /// The first tally the credit belongs to. Credits with the same id share one, and a credit
     /// without an id joins one of the same name, except that a local artist keeps apart from a
     /// streaming one of the same name.
-    fn find(&self, name: &str, id: Option<&str>) -> Option<usize> {
+    fn find(&self, name: &str, id: Option<&ItemId>) -> Option<usize> {
         let [first, second] = match id {
             Some(id) => [
                 self.by_id.get(id),
-                self.nameless.get(name).filter(|_| !music::is_local_id(id)),
+                self.nameless.get(name).filter(|_| !id.is_local()),
             ],
             None => [self.streaming.get(name), self.nameless.get(name)],
         };
@@ -1144,7 +1160,7 @@ impl<'a> Tallies<'a> {
     fn record(
         &mut self,
         name: &'a str,
-        id: Option<&'a str>,
+        id: Option<&'a ItemId>,
         cover: Option<&'a str>,
         score: u32,
         popularity: u32,
@@ -1187,10 +1203,10 @@ impl<'a> Tallies<'a> {
     }
 
     /// Files the tally at `at` under the id it now holds.
-    fn identified(&mut self, name: &'a str, id: &'a str, at: usize) {
+    fn identified(&mut self, name: &'a str, id: &'a ItemId, at: usize) {
         let earliest = self.by_id.entry(id).or_insert(at);
         *earliest = (*earliest).min(at);
-        if !music::is_local_id(id) {
+        if !id.is_local() {
             let earliest = self.streaming.entry(name).or_insert(at);
             *earliest = (*earliest).min(at);
         }
@@ -1218,7 +1234,7 @@ fn artists(
         let Some(score) = favored(named(&found.name, query, folded), rank).max(rank) else {
             continue;
         };
-        let id = Some(found.id.as_str());
+        let id = Some(&found.id);
         let cover = face(found.cover.as_ref(), id);
         tallies.record(&found.name, id, cover, score, 0, 0);
     }
@@ -1229,7 +1245,7 @@ fn artists(
             else {
                 continue;
             };
-            let id = artist.id.as_deref();
+            let id = artist.id.as_ref();
             let mine = usize::from(rank.is_none());
             tallies.record(
                 &artist.name,
@@ -1246,7 +1262,7 @@ fn artists(
             let Some(score) = favored(named(&artist.name, query, folded), None) else {
                 continue;
             };
-            let id = artist.id.as_deref();
+            let id = artist.id.as_ref();
             tallies.record(&artist.name, id, face(None, id), score, 0, 0);
         }
     }
@@ -1261,10 +1277,10 @@ fn artists(
 /// An empty address counts as none.
 fn pictured<'a>(
     face: Option<&'a String>,
-    id: Option<&str>,
+    id: Option<&ItemId>,
     portraits: &'a HashMap<String, String>,
 ) -> Option<&'a str> {
-    face.or_else(|| id.and_then(|id| portraits.get(id)))
+    face.or_else(|| id.and_then(|id| portraits.get(id.as_str())))
         .filter(|url| !url.is_empty())
         .map(String::as_str)
 }
@@ -1471,7 +1487,7 @@ mod tests {
                 })
                 .collect(),
             album: album.into(),
-            album_id: Some(album.into()),
+            album_id: Some(ItemId::provider(album)),
             ..Default::default()
         }
     }
@@ -1599,15 +1615,15 @@ mod tests {
     #[test]
     fn artists_with_the_same_name_keep_separate_ids() {
         let mut first = track("One", "Echo", "First");
-        Arc::make_mut(&mut first.artist_refs)[0].id = Some("artist-one".to_owned());
+        Arc::make_mut(&mut first.artist_refs)[0].id = Some(ItemId::provider("artist-one"));
         let mut second = track("Two", "Echo", "Second");
-        Arc::make_mut(&mut second.artist_refs)[0].id = Some("artist-two".to_owned());
+        Arc::make_mut(&mut second.artist_refs)[0].id = Some(ItemId::provider("artist-two"));
 
         let hits = rank(&[], &[], &[first, second], "echo");
         let ids: Vec<_> = hits
             .iter()
             .filter_map(|hit| match hit {
-                Hit::Artist(artist) => artist.id.as_deref(),
+                Hit::Artist(artist) => artist.id.as_ref().map(ItemId::as_str),
                 _ => None,
             })
             .collect();
@@ -1619,7 +1635,7 @@ mod tests {
     #[test]
     fn artist_pictures_come_from_portraits() {
         let mut portrait = track("One", "Echo", "First");
-        Arc::make_mut(&mut portrait.artist_refs)[0].id = Some("artist-one".to_owned());
+        Arc::make_mut(&mut portrait.artist_refs)[0].id = Some(ItemId::provider("artist-one"));
         portrait.cover = Some("https://album-cover".into());
 
         let portraits = HashMap::from([("artist-one".to_owned(), "https://portrait".to_owned())]);
@@ -1641,7 +1657,7 @@ mod tests {
 
     fn local_album(id: &str, name: &str, artists: &str) -> Album {
         Album {
-            id: id.to_owned(),
+            id: ItemId::local(id),
             name: name.to_owned(),
             artists: artists.to_owned(),
             ..Default::default()
@@ -1660,7 +1676,7 @@ mod tests {
         let albums = [local_album("album-a", "A Night at the Opera", "Queen")];
         let hits = matching(&[], &albums, &[], "night opera", Kind::Album, 1);
         assert_eq!(count(&hits, Kind::Album), 1);
-        assert!(matches!(&hits[0], Hit::Album(album) if album.id == "album-a"));
+        assert!(matches!(&hits[0], Hit::Album(album) if album.id.as_str() == "album-a"));
     }
 
     #[test]
