@@ -14,7 +14,7 @@ const POPOVER_FILL: f32 = 0.82;
 /// menu's, since a bar sits over the page for good and its text has to read over whatever
 /// scrolls by. The saturation lets the colours under the fill come through as a glow, so the
 /// bar still reads as glass.
-const BAR_FILL: f32 = 0.7;
+pub const BAR_FILL: f32 = 0.7;
 const BAR_BLUR: Pixels = px(18.);
 const BAR_SATURATION: f32 = 1.8;
 
