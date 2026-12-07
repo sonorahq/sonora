@@ -41,7 +41,7 @@ pub use features::{Feature, Features};
 pub use models::SearchPart;
 pub use models::{
     Album, AlbumCatalogue, AlbumDetail, Arrival, Artist, ArtistCatalogue, ArtistProfile, ArtistRef,
-    Contributor, CoverSize, Credit, CreditSection, Found, Genre, GenreDetail, GenreItem,
+    Contributor, CoverSize, Credit, CreditSection, Filed, Found, Genre, GenreDetail, GenreItem,
     GenreSection, HomeFeed, ImportedPlaylist, Lyrics, LyricsHit, LyricsLane, LyricsLine,
     LyricsQuery, LyricsWord, Meta, OutlineEntry, PinOutcome, PinTarget, PinTargetKind, Playlist,
     PlaylistDetail, PlaylistFolder, RadioStation, ReleaseType, RomanizedText, SavedArtist,

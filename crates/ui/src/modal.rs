@@ -80,9 +80,13 @@ impl ModalFocus {
         self.take(&handle, window, cx);
     }
 
-    /// Saves the current focus and focuses `target` at once, for callers outside render.
+    /// Saves the current focus and focuses `target` at once, for callers outside render. A
+    /// dialog already open keeps the focus it saved when it opened, so one that turns into
+    /// another still hands focus back to where the listener started.
     pub fn take(&mut self, target: &FocusHandle, window: &mut Window, cx: &mut App) {
-        self.restore = window.focused(cx);
+        if !self.shown {
+            self.restore = window.focused(cx);
+        }
         window.focus(target, cx);
         self.shown = true;
     }
