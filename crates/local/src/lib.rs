@@ -132,11 +132,51 @@ impl MusicProvider for LocalProvider {
     }
 
     fn track_from_path(&self, path: &Path) -> Option<Track> {
-        let mut track = wire::track_from_file(path, None, None, &self.cache_dir)?.track;
+        let tagged = wire::track_from_file(path, None, None, &self.cache_dir)?;
+        if !tagged.readable || !tagged.track.playable {
+            return None;
+        }
+        let mut track = tagged.track;
         if track.cover.is_none() {
             track.cover = wire::art_beside(path).map(Into::into);
         }
         Some(track)
+    }
+
+    fn files_from_folder(&self, path: &Path) -> Option<Vec<PathBuf>> {
+        if !path.is_dir() {
+            return None;
+        }
+        let listing = match std::fs::read_dir(path) {
+            Ok(listing) => listing,
+            Err(error) => {
+                log::warn!("local: cannot read folder {}: {error}", path.display());
+                return None;
+            }
+        };
+        let mut files: Vec<PathBuf> = listing
+            .flatten()
+            .filter_map(|entry| {
+                let path = entry.path();
+                match scan::is_folder(&entry, &path) {
+                    true => None,
+                    false if scan::is_audio_file(&path) => Some(path),
+                    false => None,
+                }
+            })
+            .collect();
+        files.sort();
+        Some(files)
+    }
+
+    fn files_from_playlist(&self, path: &Path) -> Option<Vec<PathBuf>> {
+        let extension = path.extension()?.to_str()?;
+        if !extension.eq_ignore_ascii_case("m3u") && !extension.eq_ignore_ascii_case("m3u8") {
+            return None;
+        }
+        let bytes = std::fs::read(path).ok()?;
+        let beside = path.parent().unwrap_or_else(|| Path::new(""));
+        Some(m3u::read(&bytes, beside))
     }
 
     fn listening_to(&self) -> &'static str {
