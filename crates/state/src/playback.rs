@@ -1720,6 +1720,9 @@ impl Playback {
             return sent.then_some(placed);
         }
         let (tracks, _) = self.voiced(tracks, 0, origin.as_ref(), cx);
+        if self.mixes(&tracks, cx) {
+            return None;
+        }
         // a queued DJ set plays in order too, so repeat cannot hold it on one song
         if playing
             && origin
@@ -1727,9 +1730,6 @@ impl Playback {
                 .is_some_and(|origin| self.dj_of(origin, cx).is_some())
         {
             self.play_in_order(cx);
-        }
-        if self.mixes(&tracks, cx) {
-            return None;
         }
         if !playing {
             self.begin(tracks, 0, origin, cx);
@@ -2263,17 +2263,17 @@ impl Playback {
             return false;
         }
         let (tracks, index) = self.voiced(tracks, index, origin.as_ref(), cx);
-        if origin
-            .as_ref()
-            .is_some_and(|origin| self.dj_of(origin, cx).is_some())
-        {
-            self.play_in_order(cx);
-        }
         let selected = tracks.get(index);
         // A track that cannot play here leaves the queue and whatever plays as they were.
         if let Some(reason) = selected.and_then(|track| self.unreachable_reason(track, cx)) {
             Self::unreachable(reason, Start::Pick, cx);
             return false;
+        }
+        if origin
+            .as_ref()
+            .is_some_and(|origin| self.dj_of(origin, cx).is_some())
+        {
+            self.play_in_order(cx);
         }
         let name = selected
             .map(|track| track.name.clone())
@@ -3322,8 +3322,9 @@ impl Playback {
         self.halt(cx);
     }
 
-    /// Pauses whatever plays, the DJ's spoken links included, for the sleep timer.
-    fn halt(&mut self, cx: &mut Context<Self>) {
+    /// Pauses whatever plays, the DJ's spoken links included, for the sleep timer and for
+    /// another device taking playback over.
+    pub(crate) fn halt(&mut self, cx: &mut Context<Self>) {
         if self.steer_playing(false, cx) {
             return;
         }
@@ -4684,7 +4685,15 @@ impl Playback {
         // gives way to the song it led to
         if self.dj_speaking(cx) {
             log::warn!("playback: skipping a DJ link that cannot play: {problem}");
-            return self.next(cx);
+            if self.song_after_speech(cx).is_some() {
+                return self.next(cx);
+            }
+            // nothing follows the link, so the queue ends here
+            self.halt(cx);
+            self.track = None;
+            self.state = PlaybackState::Idle;
+            self.finish_queue(cx);
+            return cx.notify();
         }
         log::error!("playback: {problem}");
         self.state = PlaybackState::Failed(problem);
