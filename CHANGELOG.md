@@ -28,6 +28,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - Clearing the search in a song list scrolls back to the song you picked.
+- Local artist pages and the More by row of local albums list releases newest first instead of by name.
 - New Releases is no longer in the sidebar by default. Add it back from Customize panels.
 
 ### Fixed
