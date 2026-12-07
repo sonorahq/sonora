@@ -573,8 +573,11 @@ impl Releases {
                     true => ReleasesState::Failed,
                     false => ReleasesState::Ready,
                 };
+                // Answers stored by an earlier read are as old as that read, so the newest
+                // releases are no fresher than the oldest of them.
+                let read = this.oldest.unwrap_or_else(now);
                 let newest = (this.state == ReleasesState::Ready).then(|| {
-                    this.latest_saved = Some(now());
+                    this.latest_saved = Some(read);
                     this.latest = Rc::new(
                         this.releases
                             .iter()
@@ -583,15 +586,19 @@ impl Releases {
                             .map(|release| release.album.clone())
                             .collect(),
                     );
-                    this.latest.clone()
+                    (this.latest.clone(), read)
                 });
                 cx.notify();
                 newest
             });
-            if let (Ok(Some(newest)), Some(account)) = (newest, listener) {
+            if let (Ok(Some((newest, read))), Some(account)) = (newest, listener) {
                 let albums = newest.as_ref().clone();
                 let key = newest_key(slug, &account);
-                io.spawn_blocking(move || keep_newest(&newest_cache, &key, albums, started))
+                let stored = Newest {
+                    saved: read,
+                    albums,
+                };
+                io.spawn_blocking(move || keep_newest(&newest_cache, &key, stored, started))
                     .await
                     .ok();
             }
@@ -671,11 +678,7 @@ fn newest(cache: &storage::Cache, slug: &str, account: &str) -> Option<Newest> {
 
 /// Stores the newest releases of the feed read from `started` on under `key`, unless a later
 /// read stored its own already. This blocks on sqlite.
-fn keep_newest(cache: &storage::Cache, key: &str, albums: Vec<Album>, started: i64) {
-    let stored = Newest {
-        saved: now(),
-        albums,
-    };
+fn keep_newest(cache: &storage::Cache, key: &str, stored: Newest, started: i64) {
     let written = serde_json::to_string(&stored)
         .map_err(anyhow::Error::from)
         .and_then(|value| cache.write_newer(key, &value, started));
@@ -690,8 +693,8 @@ fn newest_key(slug: &str, account: &str) -> String {
     format!("releases-newest-v2/{slug}/{account}")
 }
 
-/// The id of the signed-in account, which the newest releases are stored under.
-fn account(session: &Session) -> Option<String> {
+/// The id of the signed-in account, which what is stored for one listener is kept under.
+pub(crate) fn account(session: &Session) -> Option<String> {
     match session.state() {
         SessionState::SignedIn(profile) => Some(profile.id.clone()),
         _ => None,
