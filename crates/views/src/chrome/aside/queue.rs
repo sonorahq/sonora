@@ -116,22 +116,23 @@ impl QueuePanel {
                 this.track_menu.reset(cx);
                 this.context_menu = None;
             }
-            this.redraw(cx);
+            this.panel.redraw(cx);
         })
         .detach();
-        cx.observe(&playback, |this, _, cx| this.redraw(cx))
+        cx.observe(&playback, |this, _, cx| this.panel.redraw(cx))
             .detach();
         let chrome = Chrome::entity(cx);
-        cx.observe(&chrome, |this, _, cx| this.redraw(cx)).detach();
+        cx.observe(&chrome, |this, _, cx| this.panel.redraw(cx))
+            .detach();
         let library = Sonora::global(cx).library.clone();
         cx.observe(&library, |this, _, cx| {
             if this.context_menu.is_some() {
-                this.redraw(cx);
+                this.panel.redraw(cx);
             }
         })
         .detach();
         let settings = Sonora::global(cx).settings.clone();
-        cx.observe(&settings, |this, _, cx| this.redraw(cx))
+        cx.observe(&settings, |this, _, cx| this.panel.redraw(cx))
             .detach();
 
         let me = cx.entity_id();
@@ -154,13 +155,6 @@ impl QueuePanel {
             anchor: true,
             queue_pin: None,
             panel,
-        }
-    }
-
-    /// Draws the queue again for something it shows, but only while it is drawn anywhere.
-    fn redraw(&mut self, cx: &mut Context<Self>) {
-        if self.panel.visible {
-            cx.notify();
         }
     }
 
@@ -324,20 +318,13 @@ impl QueuePanel {
         (place, total): (usize, usize),
         cx: &Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        let RowLook {
-            playing,
-            drop_line,
-            queued,
-            remote,
-            recommended,
-        } = look;
+        let remote = look.remote;
         let theme = *cx.theme();
         let queue_index = position.upcoming().filter(|_| !remote);
         let uid = listing.uid(position, cx);
         let remote_pick = listing.remote_pick(position, cx);
         let play_uid = uid.clone();
         let press_pick = remote_pick.clone();
-        let can_pick_remote = remote_pick.is_some();
         let press_uid = uid.clone();
         let current = position == QueuePosition::Current;
         let title = match position {
@@ -359,7 +346,7 @@ impl QueuePanel {
             .meta
             .added_by
             .as_deref()
-            .filter(|added| queued && !added.name.is_empty() && added.name != added.id);
+            .filter(|added| look.queued && !added.name.is_empty() && added.name != added.id);
         let mut about = match added {
             Some(added) => format!(
                 "{}, {}",
@@ -368,7 +355,7 @@ impl QueuePanel {
             ),
             None => track.artists.to_string(),
         };
-        if recommended {
+        if look.recommended {
             about = format!("{about}, {}", t!("queue-recommended"));
         }
         let about = SharedString::from(about);
@@ -402,11 +389,11 @@ impl QueuePanel {
         })
         .tint(title)
         .when(track.explicit, Card::explicit)
-        .when(recommended, Card::recommended)
+        .when(look.recommended, Card::recommended)
         .when(station, |card| card.fallback("icons/radio.svg").stops())
-        .when(!remote || current || can_pick_remote, |card| {
+        .when(!remote || current || remote_pick.is_some(), |card| {
             card.play(
-                playing,
+                look.playing,
                 cx.listener(move |this, _, _, cx| {
                     this.playback
                         .update(cx, |playback, cx| match (remote, play_uid.as_deref()) {
@@ -494,7 +481,9 @@ impl QueuePanel {
             .relative()
             .min_w_0()
             .child(card)
-            .when_some(drop_line, |this, edge| this.child(drop_marker(edge, cx)))
+            .when_some(look.drop_line, |this, edge| {
+                this.child(drop_marker(edge, cx))
+            })
     }
 
     fn menu(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
@@ -755,7 +744,7 @@ impl Render for QueuePanel {
         }
 
         let controls = (!remote).then(|| self.controls(&sections, cx));
-        let panel = div()
+        div()
             .flex()
             .flex_col()
             .size_full()
@@ -827,17 +816,14 @@ impl Render for QueuePanel {
                                     .bottom_inset(self.panel.bottom(cx))
                                     .bar_bottom(self.panel.bar_clearance)
                                     .when(effects(), |this| {
-                                        let under = match self.panel.titled {
-                                            true => Pixels::ZERO,
-                                            false => px(FADE * 0.5),
-                                        };
                                         // Beside a floating island the rows fade out at the foot
                                         // as the page does. The fullscreen queue keeps its own.
-                                        let island =
-                                            self.panel.titled && PlayerBar::floating(window, cx);
-                                        let under = match island {
-                                            true => under.max(cx.theme().metrics.inset),
-                                            false => under,
+                                        let under = match self.panel.titled {
+                                            true if PlayerBar::floating(window, cx) => {
+                                                cx.theme().metrics.inset
+                                            }
+                                            true => Pixels::ZERO,
+                                            false => px(FADE * 0.5),
                                         };
                                         let scrolled =
                                             -self.scroll.0.borrow().base_handle.offset().y
@@ -862,8 +848,8 @@ impl Render for QueuePanel {
                         this.children(self.recall(window, cx))
                     }),
             )
-            .children(self.menu(cx));
-        panel.child(self.panel.remeasure.finish())
+            .children(self.menu(cx))
+            .child(self.panel.remeasure.finish())
     }
 }
 

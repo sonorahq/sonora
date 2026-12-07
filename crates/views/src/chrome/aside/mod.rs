@@ -85,14 +85,13 @@ impl Aside {
     ) -> Self {
         let queue_frame = PanelFrame::new(titled, tab == SideTab::Queue);
         let sheet_frame = PanelFrame::new(titled, tab == SideTab::Lyrics);
-        let sheet = cx.new(|cx| LyricsSheet::new(&queue, playback.clone(), sheet_frame, cx));
 
         Self {
             tab,
             titled,
             shown: true,
+            sheet: cx.new(|cx| LyricsSheet::new(&queue, playback.clone(), sheet_frame, cx)),
             queue: cx.new(|cx| QueuePanel::new(queue, playback, queue_frame, cx)),
-            sheet,
         }
     }
 
@@ -110,16 +109,7 @@ impl Aside {
     /// Ends the panel's scrollbars `clearance` above its bottom, so they stop short of a control
     /// floating over its foot. The rows and verses keep their place.
     pub(crate) fn set_bar_clearance(&mut self, clearance: Pixels, cx: &mut Context<Self>) {
-        self.queue.update(cx, |queue, cx| {
-            if queue.panel.set_bar_clearance(clearance) {
-                cx.notify();
-            }
-        });
-        self.sheet.update(cx, |sheet, cx| {
-            if sheet.panel.set_bar_clearance(clearance) {
-                cx.notify();
-            }
-        });
+        self.reframe(cx, |frame, _| frame.set_bar_clearance(clearance));
     }
 
     /// Whether a track menu is open over the panel, which keeps the fullscreen chrome awake.
@@ -167,13 +157,19 @@ impl Aside {
     /// shown panel is.
     fn show_tab(&mut self, cx: &mut Context<Self>) {
         let (shown, tab) = (self.shown, self.tab);
+        self.reframe(cx, |frame, of| frame.set_visible(shown && tab == of));
+    }
+
+    /// Changes the frames of the queue and the sheet, each with its own tab, and draws again
+    /// every panel whose frame `change` says it moved.
+    fn reframe(&self, cx: &mut Context<Self>, change: impl Fn(&mut PanelFrame, SideTab) -> bool) {
         self.queue.update(cx, |queue, cx| {
-            if queue.panel.set_visible(shown && tab == SideTab::Queue) {
+            if change(&mut queue.panel, SideTab::Queue) {
                 cx.notify();
             }
         });
         self.sheet.update(cx, |sheet, cx| {
-            if sheet.panel.set_visible(shown && tab == SideTab::Lyrics) {
+            if change(&mut sheet.panel, SideTab::Lyrics) {
                 cx.notify();
             }
         });
@@ -201,6 +197,13 @@ impl PanelFrame {
             self.remeasure.asked.set(0);
         }
         visible
+    }
+
+    /// Draws the panel again for something it shows, but only while it is drawn anywhere.
+    fn redraw<T: 'static>(&self, cx: &mut Context<T>) {
+        if self.visible {
+            cx.notify();
+        }
     }
 
     /// Ends the panel's scrollbar `clearance` above its bottom, and answers whether that moved it.
@@ -232,10 +235,8 @@ impl PanelFrame {
 }
 
 impl Remeasure {
-    /// Ends a render: clears the count of frames asked for once the render measured everything,
-    /// and gives the element over the whole panel that, once its frame is laid out with room
-    /// for the panel, asks for one more frame to measure what the render could not. It asks at
-    /// most `REMEASURE` frames in a row, and none for a panel laid out with no room at all.
+    /// Ends a render with the element over the whole panel that asks for one more frame, once
+    /// laid out with room, to measure what the render could not, at most `REMEASURE` in a row.
     fn finish(self: &Rc<Self>) -> impl IntoElement {
         if !self.wanted.get() {
             self.asked.set(0);
