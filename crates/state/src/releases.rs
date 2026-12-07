@@ -68,10 +68,23 @@ pub struct NewRelease {
     pub day: ReleaseDate,
 }
 
-/// The releases that came out on one day, as indices into the feed.
+/// The stretch of time a group of the feed's releases came out in, seen from today. Weeks
+/// start on Monday.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ReleasePeriod {
+    ThisWeek,
+    LastWeek,
+    /// A calendar month before last week, or the part of the current month before it.
+    Month {
+        year: i16,
+        month: i8,
+    },
+}
+
+/// The releases that came out in one period, as indices into the feed.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ReleaseDay {
-    pub day: ReleaseDate,
+pub struct ReleaseGroup {
+    pub period: ReleasePeriod,
     pub releases: Vec<usize>,
 }
 
@@ -759,23 +772,45 @@ fn history(today: Date, months: i32) -> RangeInclusive<Date> {
     today.saturating_sub(Span::new().months(months))..=today
 }
 
-/// The releases of the given kinds, grouped by the day they came out, newest day first. The
-/// feed is already sorted, so a day's releases sit next to each other.
-pub fn days(releases: &[NewRelease], kinds: &HashSet<ReleaseKind>) -> Vec<ReleaseDay> {
-    let mut days: Vec<ReleaseDay> = Vec::new();
+/// The releases of the given kinds, grouped by the period they came out in, newest first.
+pub fn groups(releases: &[NewRelease], kinds: &HashSet<ReleaseKind>) -> Vec<ReleaseGroup> {
+    grouped(releases, kinds, today())
+}
+
+/// `groups` as seen from `today`. The feed is already sorted newest first, so a period's
+/// releases sit next to each other.
+fn grouped(
+    releases: &[NewRelease],
+    kinds: &HashSet<ReleaseKind>,
+    today: Date,
+) -> Vec<ReleaseGroup> {
+    let monday = today.saturating_sub(Span::new().days(today.weekday().to_monday_zero_offset()));
+    let last_monday = monday.saturating_sub(Span::new().weeks(1));
+    let mut groups: Vec<ReleaseGroup> = Vec::new();
     for (index, release) in releases.iter().enumerate() {
         if !kinds.contains(&release.kind) {
             continue;
         }
-        match days.last_mut() {
-            Some(last) if last.day == release.day => last.releases.push(index),
-            _ => days.push(ReleaseDay {
-                day: release.day,
+        let Some(day) = release.day.full_day() else {
+            continue;
+        };
+        let period = match day {
+            day if day >= monday => ReleasePeriod::ThisWeek,
+            day if day >= last_monday => ReleasePeriod::LastWeek,
+            day => ReleasePeriod::Month {
+                year: day.year(),
+                month: day.month(),
+            },
+        };
+        match groups.last_mut() {
+            Some(last) if last.period == period => last.releases.push(index),
+            _ => groups.push(ReleaseGroup {
+                period,
                 releases: vec![index],
             }),
         }
     }
-    days
+    groups
 }
 
 /// Merges the releases in the date window and reports whether any precede it. An artist's own
@@ -1160,54 +1195,75 @@ mod tests {
     }
 
     #[test]
-    fn days_group_neighbours_and_skip_filtered_kinds() {
+    fn groups_split_at_monday_and_by_month_before_last_week() {
         let gathered = [(
             artist("a"),
             ArtistCatalogue {
                 albums: vec![
-                    album("one", "One", "2024-05-17", ReleaseType::Album),
-                    album("two", "Two", "2024-05-17", ReleaseType::Single),
-                    album("three", "Three", "2024-05-10", ReleaseType::Compilation),
-                    album("four", "Four", "2024-05-01", ReleaseType::Single),
+                    album("sunday", "Sunday", "2024-11-17", ReleaseType::Single),
+                    album("monday", "Monday", "2024-11-11", ReleaseType::Album),
+                    album("friday", "Friday", "2024-11-08", ReleaseType::Single),
+                    album(
+                        "sunday-before",
+                        "Sunday before",
+                        "2024-11-03",
+                        ReleaseType::Album,
+                    ),
+                    album("first", "First", "2024-11-01", ReleaseType::Compilation),
+                    album("october", "October", "2024-10-25", ReleaseType::Single),
                 ],
                 ..Default::default()
             },
         )];
         let (releases, _) = merge(gathered.iter(), Date::MIN..=Date::MAX);
+        // 2024-11-17 is a Sunday, so this week began on the 11th and last week on the 4th.
+        let today = date(2024, 11, 17);
+        let shape = |kinds: &HashSet<ReleaseKind>| {
+            grouped(&releases, kinds, today)
+                .into_iter()
+                .map(|group| {
+                    let ids: Vec<_> = group
+                        .releases
+                        .iter()
+                        .map(|&index| releases[index].album.id.as_str().to_owned())
+                        .collect();
+                    (group.period, ids)
+                })
+                .collect::<Vec<_>>()
+        };
+        let november = ReleasePeriod::Month {
+            year: 2024,
+            month: 11,
+        };
+        let october = ReleasePeriod::Month {
+            year: 2024,
+            month: 10,
+        };
 
         let all: HashSet<_> = ReleaseKind::ALL.into_iter().collect();
-        let grouped = days(&releases, &all);
-        let shape: Vec<_> = grouped
-            .iter()
-            .map(|day| (day.day.to_string(), day.releases.len()))
-            .collect();
         assert_eq!(
-            shape,
+            shape(&all),
             [
-                ("2024-05-17".to_owned(), 2),
-                ("2024-05-10".to_owned(), 1),
-                ("2024-05-01".to_owned(), 1)
+                (
+                    ReleasePeriod::ThisWeek,
+                    vec!["sunday".to_owned(), "monday".to_owned()]
+                ),
+                (ReleasePeriod::LastWeek, vec!["friday".to_owned()]),
+                (
+                    november,
+                    vec!["sunday-before".to_owned(), "first".to_owned()]
+                ),
+                (october, vec!["october".to_owned()]),
             ]
         );
 
         let singles: HashSet<_> = [ReleaseKind::Single].into_iter().collect();
-        let grouped = days(&releases, &singles);
-        let shape: Vec<_> = grouped
-            .iter()
-            .map(|day| {
-                let names: Vec<_> = day
-                    .releases
-                    .iter()
-                    .map(|&index| releases[index].album.id.as_str())
-                    .collect();
-                (day.day.to_string(), names)
-            })
-            .collect();
         assert_eq!(
-            shape,
+            shape(&singles),
             [
-                ("2024-05-17".to_owned(), vec!["two"]),
-                ("2024-05-01".to_owned(), vec!["four"])
+                (ReleasePeriod::ThisWeek, vec!["sunday".to_owned()]),
+                (ReleasePeriod::LastWeek, vec!["friday".to_owned()]),
+                (october, vec!["october".to_owned()]),
             ]
         );
     }

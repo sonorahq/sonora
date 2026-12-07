@@ -212,6 +212,23 @@ releases-no-artists = Folge Künstlern, um ihre Neuerscheinungen hier zu sehen.
 releases-filtered = Keine Veröffentlichungen dieser Arten.
 releases-not-loaded = Die Neuerscheinungen konnten nicht geladen werden.
 releases-load-more = Mehr laden
+releases-this-week = Diese Woche
+releases-last-week = Letzte Woche
+releases-month = { $month ->
+    [1] Januar
+    [2] Februar
+    [3] März
+    [4] April
+    [5] Mai
+    [6] Juni
+    [7] Juli
+    [8] August
+    [9] September
+    [10] Oktober
+    [11] November
+   *[12] Dezember
+}
+releases-month-year = { releases-month } { $year }
 releases-unsupported = Dieser Dienst unterstützt Neuerscheinungen noch nicht.
 releases-guest = Neuerscheinungen gibt es im Gastmodus nicht. Ohne angemeldetes Konto sieht Sonora nicht, welchen Künstlern du folgst.
 releases-offline = Verbinde dich wieder, um die Neuerscheinungen fertig zu laden.

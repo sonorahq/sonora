@@ -100,7 +100,8 @@ pub use queue::{
 };
 pub use radio_stations::{Keeper, Listed, RadioStations};
 pub use releases::{
-    NewRelease, ReleaseDay, ReleaseKind, Releases, ReleasesState, days as release_days,
+    NewRelease, ReleaseGroup, ReleaseKind, ReleasePeriod, Releases, ReleasesState,
+    groups as release_groups,
 };
 pub use remote::{Remote, attach as attach_remote};
 pub use requirements::{Requirement, Requirements};
