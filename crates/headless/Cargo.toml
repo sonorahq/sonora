@@ -9,6 +9,11 @@ anyhow.workspace = true
 logic.workspace = true
 music.workspace = true
 
+[dev-dependencies]
+dirs.workspace = true
+local.workspace = true
+storage.workspace = true
+tokio = { workspace = true, features = ["io-std"] }
 
 [lints]
 workspace = true

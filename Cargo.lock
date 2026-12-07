@@ -3158,8 +3158,12 @@ name = "headless"
 version = "0.52.0"
 dependencies = [
  "anyhow",
+ "dirs 7.0.0",
+ "local",
  "logic",
  "music",
+ "storage",
+ "tokio",
 ]
 
 [[package]]
