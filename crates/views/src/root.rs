@@ -884,7 +884,7 @@ impl Root {
             }
             Destination::Upcoming => {
                 let upcoming = Sonora::global(cx).upcoming.clone();
-                upcoming.update(cx, |hub, cx| hub.reload(cx));
+                upcoming.update(cx, |hub, cx| hub.refresh(cx));
             }
             Destination::Radio => self.screens.radio.update(cx, |radio, cx| radio.reload(cx)),
             Destination::Library(_) => {

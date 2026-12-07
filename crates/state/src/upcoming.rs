@@ -53,8 +53,18 @@ impl Upcoming {
         self.task.is_some()
     }
 
-    /// Requests a fresh hub without replacing a load that is already in flight.
+    /// Fetches the hub while keeping existing cards visible during navigation or reconnection.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
+        self.load(false, cx);
+    }
+
+    /// Shows the loading state once an explicit refresh starts.
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.load(true, cx);
+    }
+
+    /// Starts one load at a time, keeping the previous result if the hub cannot load.
+    fn load(&mut self, clear: bool, cx: &mut Context<Self>) {
         self.opened = true;
         if self.is_loading() || !self.available(cx) || Network::lost(cx) {
             cx.notify();
@@ -68,13 +78,16 @@ impl Upcoming {
         else {
             return;
         };
+        if clear {
+            self.result = None;
+        }
         self.task = Some(Io::global(cx).load(
             async move { provider.upcoming_releases().await },
             |this, result, cx| {
                 this.task = None;
                 this.result = Some(result.map_err(|error| {
                     log::warn!("upcoming releases: {error:#}");
-                    format!("{error:#}")
+                    crate::blamed(&error, cx)
                 }));
                 cx.notify();
             },

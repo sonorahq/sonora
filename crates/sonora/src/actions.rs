@@ -84,7 +84,7 @@ pub fn register(lingers: bool, cx: &mut App) {
             }
             Destination::Upcoming => {
                 let upcoming = Sonora::global(cx).upcoming.clone();
-                upcoming.update(cx, |hub, cx| hub.reload(cx));
+                upcoming.update(cx, |hub, cx| hub.refresh(cx));
             }
             at if !at.refreshes() => {}
             at => {

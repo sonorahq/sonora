@@ -1,8 +1,10 @@
+use std::time::Duration;
+
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Context, ElementId, Entity, FontWeight, Render, ScrollHandle, SharedString,
-    Window, div,
+    Task, Window, div,
 };
 use i18n::t;
 use jiff::Timestamp;
@@ -26,6 +28,7 @@ const ICON: &str = "icons/clock.svg";
 pub(crate) struct UpcomingView {
     hub: Entity<Upcoming>,
     scrollbar: Entity<Scrollbar>,
+    expiry: Option<(Timestamp, Task<()>)>,
 }
 
 impl UpcomingView {
@@ -39,14 +42,38 @@ impl UpcomingView {
         Self {
             hub,
             scrollbar: cx.new(|_| Scrollbar::new(ScrollHandle::new()).watching(id)),
+            expiry: None,
         }
     }
 
-    fn body(&self, layout: CardLayout, cx: &mut Context<Self>) -> AnyElement {
+    /// Schedules only the next expiry and replaces its timer if the feed changes.
+    fn watch_expiry(&mut self, now: Timestamp, cx: &Context<Self>) {
+        let next = match self.hub.read(cx).result() {
+            Some(Ok(sections)) => next_release(sections, now),
+            _ => None,
+        };
+        if self.expiry.as_ref().map(|(at, _)| *at) == next {
+            return;
+        }
+        self.expiry = next.and_then(|at| {
+            let wait = Duration::try_from(now.duration_until(at)).ok()?;
+            let task = cx.spawn(async move |entity, cx| {
+                cx.background_executor().timer(wait).await;
+                entity
+                    .update(cx, |this, cx| {
+                        this.expiry = None;
+                        cx.notify();
+                    })
+                    .ok();
+            });
+            Some((at, task))
+        });
+    }
+
+    fn body(&self, layout: CardLayout, now: i64, cx: &mut Context<Self>) -> AnyElement {
         let hub = self.hub.read(cx);
         let note = match hub.result() {
             Some(Ok(sections)) => {
-                let now = Timestamp::now().as_second();
                 let sections: Vec<_> = sections
                     .iter()
                     .filter_map(|shelf| section(shelf, layout, now, cx))
@@ -96,6 +123,8 @@ impl UpcomingView {
 
 impl Render for UpcomingView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let now = Timestamp::now();
+        self.watch_expiry(now, cx);
         let inset = cx.theme().metrics.inset;
         let layout = CardGrid::layout(Page::content_width(window, inset * 2., cx), window);
         Page::new("upcoming-page", &self.scrollbar)
@@ -111,9 +140,20 @@ impl Render for UpcomingView {
                             .fallback(ICON)
                             .accent(),
                     )
-                    .child(self.body(layout, cx)),
+                    .child(self.body(layout, now.as_second(), cx)),
             )
     }
+}
+
+/// The first future release across every shelf, using the same cutoff as the cards.
+fn next_release(sections: &[UpcomingSection], now: Timestamp) -> Option<Timestamp> {
+    let next = sections
+        .iter()
+        .flat_map(|section| &section.albums)
+        .map(|album| album.release.release_at)
+        .filter(|&release_at| release_at > now.as_second())
+        .min()?;
+    Timestamp::from_second(next).ok()
 }
 
 /// Draws a section's cards in provider order, with stable ids scoped to the section.
@@ -234,4 +274,35 @@ fn card(
             )
         })
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use music::{Album, UpcomingRelease};
+
+    #[test]
+    fn watches_the_earliest_unreleased_album_across_shelves() {
+        let shelf = |kind, times: &[i64]| UpcomingSection {
+            kind,
+            albums: times
+                .iter()
+                .map(|&release_at| UpcomingAlbum {
+                    release: UpcomingRelease {
+                        album: Album::default(),
+                        release_at,
+                    },
+                    presave_count: None,
+                })
+                .collect(),
+        };
+        let shelves = [
+            shelf(UpcomingKind::ForYou, &[110, 90, 100]),
+            shelf(UpcomingKind::TopPreadded, &[115, 105]),
+        ];
+        let next = |second| next_release(&shelves, Timestamp::from_second(second).unwrap());
+        assert_eq!(next(100).map(Timestamp::as_second), Some(105));
+        assert_eq!(next(105).map(Timestamp::as_second), Some(110));
+        assert_eq!(next(115), None);
+    }
 }
