@@ -109,6 +109,15 @@ impl Pins {
                 this.mirrored.retain(|_, held| !held.same(&pin));
                 this.changed(cx);
             }
+            LibraryEvent::FolderGone(id) => {
+                let pin = Pin::new(PinKind::Folder, id.to_string(), "");
+                if let Some(slug) = this.session.read(cx).slug_for(id) {
+                    this.settings
+                        .update(cx, |settings, cx| settings.unpin(slug, &pin, cx));
+                }
+                this.mirrored.retain(|_, held| !held.same(&pin));
+                this.changed(cx);
+            }
             LibraryEvent::PlaylistBack(id) => {
                 if let Some(parted) = this.parted.remove(id) {
                     this.restore(parted, cx);

@@ -20,13 +20,14 @@ use async_trait::async_trait;
 use engine::Loudness;
 use futures::stream::{self, StreamExt as _, TryStreamExt as _};
 use music::features::{
-    EditableLibrary, NewReleases, Pins, PlaylistFolders, PlaylistOrder, PlaylistVisibility, Radio,
+    EditableLibrary, FolderEdits, NewReleases, Pins, PlaylistFolders, PlaylistOrder,
+    PlaylistVisibility, Radio,
 };
 use music::{
-    Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Found, Genre,
-    GenreDetail, GenreItem, GenreSection, HomeFeed, ItemId, MediaKind, MusicApi, OutlineEntry,
-    Page, Pages, PinOutcome, PinTarget, PinTargetKind, Playlist, PlaylistDetail, PlaylistFolder,
-    SavedArtist, Track, UserProfile, escape,
+    Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Filed, Found,
+    Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, ItemId, MediaKind, MusicApi,
+    OutlineEntry, Page, Pages, PinOutcome, PinTarget, PinTargetKind, Playlist, PlaylistDetail,
+    PlaylistFolder, SavedArtist, Track, UserProfile, escape,
 };
 use serde::de::IgnoredAny;
 use serde_json::Value;
@@ -2597,6 +2598,74 @@ impl PlaylistFolders for AppleClient {
     }
 }
 
+#[async_trait]
+impl FolderEdits for AppleClient {
+    async fn create_folder(&self, name: &str, parent: Option<&ItemId>) -> Result<ItemId> {
+        let mut body = serde_json::json!({ "attributes": { "name": name } });
+        if let Some(parent) = parent {
+            body["relationships"] = serde_json::json!({ "parent": folder_link(parent.as_str()) });
+        }
+        let answered = self
+            .post("/me/library/playlist-folders", &[], Some(body))
+            .await
+            .context("cannot create the folder")?;
+        wire::answer::<IgnoredAny>(&answered)
+            .data
+            .first()
+            .and_then(|row| row.id.as_str())
+            .map(ItemId::provider)
+            .context("apple music named no new folder")
+    }
+
+    async fn rename_folder(&self, folder: &ItemId, name: &str) -> Result<()> {
+        self.patch(
+            &format!(
+                "/me/library/playlist-folders/{}",
+                escape::component(folder.as_str())
+            ),
+            serde_json::json!({ "attributes": { "name": name } }),
+        )
+        .await
+        .context("cannot rename the folder")
+    }
+
+    async fn delete_folder(&self, folder: &ItemId) -> Result<()> {
+        self.delete(
+            &format!(
+                "/me/library/playlist-folders/{}",
+                escape::component(folder.as_str())
+            ),
+            &[],
+        )
+        .await
+        .context("cannot delete the folder")
+    }
+
+    /// Points the entry's parent at `folder`, the one write Apple takes for it. The folder
+    /// listings show the move only minutes later.
+    async fn move_to_folder(&self, entry: &Filed, folder: Option<&ItemId>) -> Result<()> {
+        let kind = match entry {
+            Filed::Playlist(_) => "playlists",
+            Filed::Folder(_) => "playlist-folders",
+        };
+        let path = format!(
+            "/me/library/{kind}/{}/parent",
+            escape::component(entry.id().as_str())
+        );
+        let folder = folder.map_or(PLAYLISTS_ROOT, ItemId::as_str);
+        self.send(reqwest::Method::PUT, &path, &[], Some(folder_link(folder)))
+            .await
+            .context("cannot move into the folder")
+            .map(|_| ())
+    }
+
+    /// A playlist just added from the catalog keeps its catalog id until the library is read
+    /// again, and Apple files only library ids.
+    fn files(&self, entry: &Filed) -> bool {
+        Self::is_mine(entry.id().as_str())
+    }
+}
+
 impl AppleClient {
     /// What sits directly in the library folder `id`, each folder read in turn with what it
     /// holds. Read past the listing cache, so a folder changed in the Music app shows on the
@@ -2852,6 +2921,11 @@ fn log_left_out(title: &str, rows: &[Resource], shown: impl Fn(&str) -> bool) {
     if !left_out.is_empty() {
         log::debug!("apple: home shelf {title:?} leaves out {left_out:?}");
     }
+}
+
+/// The relationship body that names the library folder `id`.
+fn folder_link(id: &str) -> Value {
+    serde_json::json!({ "data": [{ "id": id, "type": FOLDER_KIND }] })
 }
 
 #[cfg(test)]
