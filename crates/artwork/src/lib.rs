@@ -23,6 +23,9 @@ const MUSICBRAINZ_RESULTS: &str = "5";
 /// The lowest score MusicBrainz may give a release group for its art to be trusted.
 const MUSICBRAINZ_SCORE: u32 = 90;
 const COVER_ART: &str = "https://coverartarchive.org";
+/// How long the Cover Art Archive may take to answer before the search by name goes on
+/// without it.
+const COVER_ART_TIMEOUT: Duration = Duration::from_secs(10);
 /// Sonora's own cover server, which keeps an upload for three hours and takes it the way Uguu
 /// does, so any Uguu instance can stand in for it.
 const OFFICIAL_SERVER: &str = "https://covers.sonorahq.org/upload";
@@ -200,7 +203,7 @@ impl ArtworkSearch {
         let mut failure = None;
         for source in Source::ALL {
             let found = match source {
-                Source::Tagged if query.musicbrainz.is_empty() => continue,
+                Source::Tagged if !has_mbid(&query.musicbrainz) => continue,
                 Source::Tagged => self.tagged(&query.musicbrainz).await,
                 Source::Deezer => self.deezer(query).await,
                 Source::Itunes => self.itunes(query).await,
@@ -357,6 +360,7 @@ impl ArtworkSearch {
         let response = self
             .http
             .head(cover)
+            .timeout(COVER_ART_TIMEOUT)
             .header(reqwest::header::USER_AGENT, AGENT)
             .send()
             .await
@@ -552,6 +556,11 @@ fn searchable(text: &str) -> String {
     kept.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Whether the tags name a release or release group the archive can be asked about.
+fn has_mbid(release: &MusicBrainzRelease) -> bool {
+    is_mbid(&release.release) || is_mbid(&release.group)
+}
+
 /// Whether `id` is shaped like a MusicBrainz id, a lowercase or uppercase UUID, so text from a
 /// file's tags never reaches a url unchecked.
 fn is_mbid(id: &str) -> bool {
@@ -630,5 +639,10 @@ mod tests {
         assert!(!is_mbid(""));
         assert!(!is_mbid("f5093c06-23e3-404f-aeaa-40f72885ee3a/../x"));
         assert!(!is_mbid("f5093c06x23e3-404f-aeaa-40f72885ee3a"));
+        let release = MusicBrainzRelease {
+            release: "not-an-id".to_owned(),
+            group: String::new(),
+        };
+        assert!(!has_mbid(&release));
     }
 }
