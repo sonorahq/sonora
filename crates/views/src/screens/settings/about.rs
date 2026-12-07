@@ -207,11 +207,7 @@ impl SettingsView {
         )
         .flex_none();
 
-        Row::new(
-            t!("settings-update-channel"),
-            choices.name(t!("settings-update-channel")),
-        )
-        .into_any_element()
+        Row::tabs(t!("settings-update-channel"), choices).into_any_element()
     }
 
     /// The row that opens a copy of the current log file in whatever the system reads text

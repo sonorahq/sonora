@@ -49,12 +49,25 @@ const SETTLED: f32 = 0.5;
 
 /// The current track, its `Playback::control` and its queue origin. A screen keeps the last
 /// status and redraws only when it changes, including a move between collections of the same song.
-pub(crate) type PlaybackStatus = (Option<TrackId>, Option<bool>, Option<Origin>);
+#[derive(PartialEq)]
+pub(crate) struct PlaybackStatus(pub Option<TrackId>, pub Option<bool>, pub Option<Origin>);
+
+impl PlaybackStatus {
+    /// Keeps the latest status and reports whether a screen needs to refresh.
+    pub(crate) fn changed(&mut self, playback: &Entity<Playback>, cx: &App) -> bool {
+        let current = playback_status(playback, cx);
+        if *self == current {
+            return false;
+        }
+        *self = current;
+        true
+    }
+}
 
 pub(crate) fn playback_status(playback: &Entity<Playback>, cx: &App) -> PlaybackStatus {
     let playback = playback.read(cx);
     let (track, playing) = track_playback(playback, cx);
-    (track, playing, playback.shown_origin(cx))
+    PlaybackStatus(track, playing, playback.shown_origin(cx))
 }
 
 fn track_playback(playback: &Playback, cx: &App) -> (Option<TrackId>, Option<bool>) {

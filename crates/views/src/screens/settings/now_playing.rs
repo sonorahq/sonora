@@ -108,10 +108,7 @@ impl SettingsView {
                     }))
             }));
 
-        let row = Row::new(
-            t!("settings-visualizer"),
-            picker.name(t!("settings-visualizer")).into_any_element(),
-        );
+        let row = Row::picker(t!("settings-visualizer"), picker);
         match self.local_only(cx) {
             Some(note) => row.warning(note),
             None => row,
@@ -142,11 +139,7 @@ impl SettingsView {
                 }))
         }));
 
-        Row::new(
-            t!("settings-visualizer-screens"),
-            picker.name(t!("settings-visualizer-screens")),
-        )
-        .into_any_element()
+        Row::picker(t!("settings-visualizer-screens"), picker).into_any_element()
     }
 
     pub(super) fn visualizer_absolute_row(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -181,11 +174,7 @@ impl SettingsView {
                     }))
             }));
 
-        Row::new(
-            t!("settings-fullscreen-controls-autohide"),
-            picker.name(t!("settings-fullscreen-controls-autohide")),
-        )
-        .into_any_element()
+        Row::picker(t!("settings-fullscreen-controls-autohide"), picker).into_any_element()
     }
 
     pub(super) fn os_fullscreen_row(&self, cx: &mut Context<Self>) -> AnyElement {

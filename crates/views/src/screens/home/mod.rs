@@ -76,9 +76,7 @@ impl HomeView {
 
         let current_playback = playback_status(&playback, cx);
         cx.observe(&playback, |this, playback, cx| {
-            let current = playback_status(&playback, cx);
-            if this.playback_status != current {
-                this.playback_status = current;
+            if this.playback_status.changed(&playback, cx) {
                 cx.notify();
             }
         })

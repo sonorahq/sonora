@@ -526,11 +526,7 @@ impl SettingsView {
         )
         .flex_none();
 
-        Row::new(
-            t!("settings-row-size"),
-            choices.name(t!("settings-row-size")),
-        )
-        .into_any_element()
+        Row::tabs(t!("settings-row-size"), choices).into_any_element()
     }
 
     /// The way into the customize page, where the bars are arranged.
@@ -617,12 +613,9 @@ impl SettingsView {
         .flex_none()
         .when(!shown, |bar| bar.opacity(0.4));
 
-        super::Row::new(
-            t!("settings-controls-side"),
-            sides.name(t!("settings-controls-side")).into_any_element(),
-        )
-        .disabled(!shown)
-        .into_any_element()
+        super::Row::tabs(t!("settings-controls-side"), sides)
+            .disabled(!shown)
+            .into_any_element()
     }
 
     pub(super) fn motion_row(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -641,7 +634,7 @@ impl SettingsView {
         )
         .flex_none();
 
-        Row::new(t!("settings-motion"), choices.name(t!("settings-motion"))).into_any_element()
+        Row::tabs(t!("settings-motion"), choices).into_any_element()
     }
 
     pub(super) fn pace_row(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -660,7 +653,7 @@ impl SettingsView {
         )
         .flex_none();
 
-        Row::new(t!("settings-pace"), choices.name(t!("settings-pace"))).into_any_element()
+        Row::tabs(t!("settings-pace"), choices).into_any_element()
     }
 }
 

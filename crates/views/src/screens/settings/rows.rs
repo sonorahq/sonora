@@ -7,7 +7,7 @@ use gpui::{
     point, px,
 };
 use i18n::t;
-use ui::{ActiveTheme as _, Button, Label, OptionCard, Room, SpokenLabel, Switch};
+use ui::{ActiveTheme as _, Button, Label, OptionCard, Picker, Room, SpokenLabel, Switch, TabBar};
 
 use super::SettingsView;
 
@@ -48,6 +48,16 @@ impl Row {
     pub(crate) fn switch(title: SharedString, switch: Switch) -> Self {
         let switch = switch.name(title.clone());
         Self::new(title, switch)
+    }
+
+    /// A picker named for the setting it changes.
+    pub(crate) fn picker(title: SharedString, picker: Picker) -> Self {
+        Self::new(title.clone(), picker.name(title))
+    }
+
+    /// A segmented choice named for the setting it changes.
+    pub(crate) fn tabs(title: SharedString, tabs: TabBar) -> Self {
+        Self::new(title.clone(), tabs.name(title))
     }
 
     /// Lets the control give up width before the label does, for a text field that still works

@@ -80,11 +80,7 @@ impl SettingsView {
                 }))
         }));
 
-        Row::new(
-            t!("settings-spotify-connect-name"),
-            picker.name(t!("settings-spotify-connect-name")),
-        )
-        .into_any_element()
+        Row::picker(t!("settings-spotify-connect-name"), picker).into_any_element()
     }
 
     pub(super) fn spotify_connect_custom_row(&self, cx: &App) -> AnyElement {

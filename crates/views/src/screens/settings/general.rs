@@ -48,7 +48,7 @@ impl SettingsView {
                     }))
             }));
 
-        Row::new(t!("settings-startup"), picker.name(t!("settings-startup"))).into_any_element()
+        Row::picker(t!("settings-startup"), picker).into_any_element()
     }
 
     pub(super) fn provider_row(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -130,11 +130,7 @@ impl SettingsView {
             ));
         }
 
-        Row::new(
-            t!("settings-provider"),
-            picker.name(t!("settings-provider")),
-        )
-        .into_any_element()
+        Row::picker(t!("settings-provider"), picker).into_any_element()
     }
 
     pub(super) fn language_row(&self, cx: &mut Context<Self>) -> AnyElement {

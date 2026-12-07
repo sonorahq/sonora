@@ -274,11 +274,7 @@ impl SettingsView {
         )
         .flex_none();
 
-        Row::new(
-            t!("settings-stream-format"),
-            formats.name(t!("settings-stream-format")),
-        )
-        .into_any_element()
+        Row::tabs(t!("settings-stream-format"), formats).into_any_element()
     }
 
     pub(super) fn stream_bitrate_row(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -319,11 +315,7 @@ impl SettingsView {
                 }),
         );
 
-        Row::new(
-            t!("settings-stream-bitrate"),
-            picker.name(t!("settings-stream-bitrate")),
-        )
-        .into_any_element()
+        Row::picker(t!("settings-stream-bitrate"), picker).into_any_element()
     }
 
     pub(super) fn stay_awake_row(&self, cx: &mut Context<Self>) -> AnyElement {
