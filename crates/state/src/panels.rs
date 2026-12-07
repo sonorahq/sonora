@@ -196,7 +196,7 @@ impl Default for Panels {
             slots: [
                 vec![Back, Forward, Refresh],
                 Vec::new(),
-                vec![Home, Search, Releases, History],
+                vec![Home, Search, History],
                 vec![Songs, Albums, Artists, Playlists, Radio],
                 vec![Sessions, Lyrics, Queue],
             ],
@@ -362,7 +362,7 @@ fn usual(item: Item) -> Slot {
     match Panels::default().find(item) {
         Some((slot, _)) => slot,
         None => match item {
-            Item::Settings | Item::Equalizer => Slot::Sidebar,
+            Item::Releases | Item::Settings | Item::Equalizer => Slot::Sidebar,
             Item::Members => Slot::Player,
             _ => Slot::TitleEnd,
         },
