@@ -4,17 +4,17 @@ use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FontWeight, MouseButton,
-    MouseDownEvent, Pixels, Rems, SharedString, Stateful, Window, div, px, relative, rems,
+    MouseDownEvent, Pixels, Rems, SharedString, Window, div, px, relative, rems,
 };
 use i18n::t;
 use music::{Album, Track, TrackId};
 use state::{Origin, Playback};
 use ui::{
-    ActiveTheme as _, Artwork, Badge, Button, Flight, LEADING, MenuItem, Perch, Pin, Pinnable as _,
-    Skeleton, TableState, Tails as _, Text, Theme, Tipped as _, spoken,
+    ActiveTheme as _, Artwork, Badge, Button, Flight, LEADING, Label, MenuItem, Perch, Pin,
+    Pinnable as _, Skeleton, TableState, Tails as _, Text, Theme, Tipped as _,
 };
 
-use crate::shared::tracks::{self, TrackSource};
+use crate::shared::tracks::{TrackSource, TrackTable as _};
 
 /// How wide the skeleton bars of a pending hero reach, for the title, the meta line and the
 /// row of actions.
@@ -121,7 +121,8 @@ impl RenderOnce for HeroMetaStrip {
 
         for (index, item) in self.items.into_iter().enumerate() {
             let item = match item {
-                MetaItem::Text(text) => spoken(("hero-meta", index), text)
+                MetaItem::Text(text) => Label::new(text)
+                    .spoken(("hero-meta", index))
                     .flex_none()
                     .into_any_element(),
                 MetaItem::Element(item) => item,
@@ -152,7 +153,7 @@ impl Listing {
     fn can_start(&self, cx: &App) -> bool {
         match self {
             Self::Owned(tracks) => tracks.iter().any(|track| track.playable),
-            Self::Listed(table) => tracks::first_playable(table, cx).is_some(),
+            Self::Listed(table) => table.first_playable(cx).is_some(),
             Self::Origin(origin) => origin.is_some(),
         }
     }
@@ -160,7 +161,7 @@ impl Listing {
     fn holds(&self, id: &TrackId, cx: &App) -> bool {
         match self {
             Self::Owned(tracks) => tracks.iter().any(|track| track.id.as_ref() == Some(id)),
-            Self::Listed(table) => tracks::holds(table, id, cx),
+            Self::Listed(table) => table.holds(id, cx),
             Self::Origin(_) => false,
         }
     }
@@ -168,7 +169,7 @@ impl Listing {
     fn whence(&self, cx: &App) -> Option<Origin> {
         match self {
             Self::Owned(_) => None,
-            Self::Listed(table) => tracks::whence(table, cx),
+            Self::Listed(table) => table.whence(cx),
             Self::Origin(origin) => origin.clone(),
         }
     }
@@ -186,7 +187,7 @@ impl Listing {
                 return;
             }
             Self::Owned(tracks) => tracks.clone(),
-            Self::Listed(table) => tracks::ordered(table, cx),
+            Self::Listed(table) => table.ordered(cx),
         };
         let from = self.whence(cx);
         match shuffle {
@@ -509,14 +510,29 @@ impl RenderOnce for PageHero {
         let starter = drag_start.clone();
         let cover_click: Option<Rc<CoverHandler>> = self.cover_click.map(Rc::from);
 
+        let row = div()
+            .id(self.id.clone())
+            .flex()
+            .flex_none()
+            .items_end()
+            .gap(COVER_GAP)
+            .pb_6();
+        let column = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .h(art)
+            .justify_end()
+            .gap_2()
+            .line_height(relative(LEADING))
+            .children(
+                self.eyebrow
+                    .map(|eyebrow| Label::new(eyebrow).eyebrow().spoken("hero-eyebrow")),
+            );
+
         if self.pending {
-            return div()
-                .id(self.id)
-                .flex()
-                .flex_none()
-                .items_end()
-                .gap(COVER_GAP)
-                .pb_6()
+            return row
                 .child(
                     Skeleton::new()
                         .flex_none()
@@ -525,16 +541,7 @@ impl RenderOnce for PageHero {
                         .when(self.circle, |skeleton| skeleton.rounded_full()),
                 )
                 .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .h(art)
-                        .justify_end()
-                        .gap_2()
-                        .line_height(relative(LEADING))
-                        .children(self.eyebrow.map(|eyebrow| eyebrow_label(eyebrow, cx)))
+                    column
                         .child(
                             skeleton_line(theme.text(Text::Display)).child(
                                 Skeleton::new()
@@ -554,14 +561,7 @@ impl RenderOnce for PageHero {
                 );
         }
 
-        div()
-            .id(self.id.clone())
-            .when_some(self.pin, |hero, pin| hero.pin(pin))
-            .flex()
-            .flex_none()
-            .items_end()
-            .gap(COVER_GAP)
-            .pb_6()
+        row.when_some(self.pin, |hero, pin| hero.pin(pin))
             .child({
                 let preview = self.cover_preview;
                 let artwork = |url| {
@@ -627,16 +627,7 @@ impl RenderOnce for PageHero {
                 }
             })
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .h(art)
-                    .justify_end()
-                    .gap_2()
-                    .line_height(relative(LEADING))
-                    .children(self.eyebrow.map(|eyebrow| eyebrow_label(eyebrow, cx)))
+                column
                     .child(
                         div()
                             .flex()
@@ -677,20 +668,6 @@ impl RenderOnce for PageHero {
                     .children(self.actions.map(|actions| div().pt_1().child(actions))),
             )
     }
-}
-
-/// The kind of page above the hero title, which screen readers reach as a label.
-fn eyebrow_label(label: SharedString, cx: &App) -> Stateful<Div> {
-    let theme = cx.theme();
-
-    div()
-        .id("hero-eyebrow")
-        .role(Role::Label)
-        .aria_value(label.clone())
-        .text_size(theme.text(Text::Small))
-        .text_color(theme.muted_foreground)
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(label)
 }
 
 /// A row as tall as one line of text at `size`, so the skeleton bar inside it takes the room of

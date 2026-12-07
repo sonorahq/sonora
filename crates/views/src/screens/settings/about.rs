@@ -6,12 +6,13 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, img, px};
 use i18n::t;
 use state::{Channel, Contributor, Contributors, UpdateState};
-use ui::{ActiveTheme as _, Avatar, Button, Glowing as _, Switch, Text};
+use ui::{ActiveTheme as _, Avatar, Button, Glowing as _, Label, Switch, Text};
 
-use super::rows::{Row, outward, segmented};
-use super::{Group, SettingsView, Slot, beside, group_label};
-use crate::shared::cells::relative_stamp;
+use super::rows::Row;
+use super::{Beside, Group, SettingsView, Slot};
 use crate::shared::confirm::Confirm;
+use crate::shared::format::relative_stamp;
+use crate::shared::row_button::RowButton as _;
 
 /// How large the app icon stands, in covers.
 const MARK_TILE: f32 = 0.5;
@@ -168,37 +169,33 @@ impl SettingsView {
     pub(super) fn updates_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let on = self.settings.read(cx).check_updates();
 
-        self.row(
+        Row::switch(
             t!("settings-auto-check"),
-            Switch::new("check-updates", on)
-                .name(t!("settings-auto-check"))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.settings
-                        .update(cx, |settings, cx| settings.set_check_updates(!on, cx));
-                }))
-                .into_any_element(),
+            Switch::new("check-updates", on).on_click(cx.listener(move |this, _, _, cx| {
+                this.settings
+                    .update(cx, |settings, cx| settings.set_check_updates(!on, cx));
+            })),
         )
+        .into_any_element()
     }
 
     pub(super) fn auto_update_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let on = self.settings.read(cx).auto_update();
 
-        self.row(
+        Row::switch(
             t!("settings-auto-update"),
-            Switch::new("auto-update", on)
-                .name(t!("settings-auto-update"))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.settings
-                        .update(cx, |settings, cx| settings.set_auto_update(!on, cx));
-                }))
-                .into_any_element(),
+            Switch::new("auto-update", on).on_click(cx.listener(move |this, _, _, cx| {
+                this.settings
+                    .update(cx, |settings, cx| settings.set_auto_update(!on, cx));
+            })),
         )
+        .into_any_element()
     }
 
     pub(super) fn channel_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let current = self.settings.read(cx).update_channel();
 
-        let choices = segmented(
+        let choices = ui::TabBar::segmented(
             "update-channel",
             Channel::ALL.map(|channel| (channel, channel.label())),
             current,
@@ -207,14 +204,10 @@ impl SettingsView {
                 this.settings
                     .update(cx, |settings, cx| settings.set_update_channel(channel, cx));
             }),
-        );
-
-        self.row(
-            t!("settings-update-channel"),
-            choices
-                .name(t!("settings-update-channel"))
-                .into_any_element(),
         )
+        .flex_none();
+
+        Row::tabs(t!("settings-update-channel"), choices).into_any_element()
     }
 
     /// The row that opens a copy of the current log file in whatever the system reads text
@@ -222,7 +215,9 @@ impl SettingsView {
     pub(super) fn log_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let path = state::log_file();
 
-        outward("open-log", t!("settings-log-open"), None, cx)
+        Button::new("open-log")
+            .label(t!("settings-log-open"))
+            .outward(cx)
             .disabled(path.is_none())
             .on_click(move |_, _, _| {
                 let Some(path) = &path else { return };
@@ -237,18 +232,18 @@ impl SettingsView {
     }
 
     pub(super) fn license_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        outward(
-            "license",
-            t!("settings-license"),
-            Some(t!("settings-license-short")),
-            cx,
-        )
-        .on_click(|_, _, cx| cx.open_url(LICENSE_URL))
-        .into_any_element()
+        Button::new("license")
+            .label(t!("settings-license"))
+            .detail(t!("settings-license-short"))
+            .outward(cx)
+            .on_click(|_, _, cx| cx.open_url(LICENSE_URL))
+            .into_any_element()
     }
 
     pub(super) fn source_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        outward("source", t!("settings-source"), None, cx)
+        Button::new("source")
+            .label(t!("settings-source"))
+            .outward(cx)
             .on_click(|_, _, cx| cx.open_url(SOURCE_URL))
             .into_any_element()
     }
@@ -265,14 +260,9 @@ impl SettingsView {
             .gap_5()
             .child(img(APP_ICON).size(tile).flex_none())
             .child(
-                div()
-                    .id("settings-about-name")
-                    .role(gpui::accesskit::Role::Heading)
-                    .aria_level(2)
-                    .aria_label(t!("common-sonora"))
-                    .text_size(theme.text(Text::Title))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(t!("common-sonora")),
+                Label::new(t!("common-sonora"))
+                    .title()
+                    .heading("settings-about-name", 2),
             )
     }
 
@@ -292,12 +282,16 @@ impl SettingsView {
     /// their login that asks before opening their GitHub profile. Their roles are left to screen
     /// readers, which hear them as each link's description. Everyone else who contributed is
     /// counted under them once GitHub has named them, which the first showing asks it for.
-    pub(super) fn team(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn team(&self, cx: &mut Context<Self>) -> impl IntoElement {
         self.contributors
             .update(cx, |contributors, cx| contributors.want(cx));
         let others = others(self.contributors.read(cx), cx);
         let theme = *cx.theme();
-        let heading = group_label("settings-team".into(), t!("settings-team"), cx);
+        let heading = Label::new(t!("settings-team"))
+            .eyebrow()
+            .flex_1()
+            .min_w_0()
+            .heading("settings-team", 2);
 
         let members = div()
             .grid()
@@ -332,10 +326,7 @@ impl SettingsView {
                     )
                     .glowed(theme.secondary_hover)
             }));
-        beside(
-            Some(heading.into_any_element()),
-            true,
-            false,
+        Beside::new(
             div()
                 .flex()
                 .flex_col()
@@ -355,9 +346,9 @@ impl SettingsView {
                             .on_click(|_, _, cx| Confirm::website(AI_URL, cx)),
                     ),
                 ),
-            window,
-            cx,
         )
+        .label(heading)
+        .indent(true)
     }
 }
 

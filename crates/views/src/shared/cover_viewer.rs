@@ -15,6 +15,7 @@ use gpui::{
     WeakEntity, Window, anchored, canvas, deferred, div, point, px, rems, size,
 };
 use input::{COVER_VIEWER_CONTEXT, ToggleFullscreen, ZoomIn, ZoomOut, ZoomReset};
+use ui::FocusAfterFrame as _;
 use ui::{
     ActiveTheme as _, Artwork, Button, Dismiss, Flight, Motion, Shield, Springs, Sprung, Zoom,
     css_ease_out, snapped,
@@ -290,7 +291,7 @@ impl CoverViewer {
         self.open = None;
         self.grab = false;
         if let (Some(window), Some(focus)) = (window, self.restore.take()) {
-            ui::focus_after_frame(&focus, window, cx);
+            focus.focus_after_frame(window, cx);
         }
         self.restore = None;
         cx.notify();
@@ -432,7 +433,7 @@ impl Render for CoverViewer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.grab {
             self.restore = window.focused(cx);
-            ui::focus_after_frame(&self.focus, window, cx);
+            self.focus.focus_after_frame(window, cx);
             self.grab = false;
         }
         let Some(closing) = self.open.as_ref().map(|open| open.closing) else {

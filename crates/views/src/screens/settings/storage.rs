@@ -3,11 +3,12 @@ use gpui::{AnyElement, App, Context, SharedString, div};
 use i18n::t;
 use music::features::{Keeps, PlainDownloads};
 use state::{Network, Shelf, Sonora};
-use ui::{ActiveTheme as _, Button, Switch};
+use ui::{ActiveTheme as _, Button, Label, Switch};
 
-use super::rows::outward;
+use super::Row;
 use super::{Group, SettingsView, Slot};
 use crate::shared::confirm::{Confirm, Kind};
+use crate::shared::row_button::RowButton as _;
 
 /// The bytes in a gigabyte, the unit the cache limit is set in.
 const GIGABYTE: u64 = 1 << 30;
@@ -49,7 +50,11 @@ impl SettingsView {
             .flex()
             .items_center()
             .gap_3()
-            .child(ui::spoken("cache-used", size(used)).text_color(theme.muted_foreground))
+            .child(
+                Label::new(size(used))
+                    .spoken("cache-used")
+                    .text_color(theme.muted_foreground),
+            )
             .child(
                 Button::new("clear-cache")
                     .label(t!("settings-cache-clear"))
@@ -61,22 +66,20 @@ impl SettingsView {
                             .update(cx, |playback, cx| playback.clear_cache(cx));
                     })),
             );
-        self.row(t!("settings-space-used"), control.into_any_element())
+        Row::new(t!("settings-space-used"), control).into_any_element()
     }
 
     /// Offline mode, which keeps Sonora to what was downloaded until it is turned off again.
     pub(super) fn offline_mode_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let on = Network::offline(cx);
-        self.row(
+        Row::switch(
             t!("settings-offline-mode"),
-            Switch::new("offline-mode", on)
-                .name(t!("settings-offline-mode"))
-                .on_click(move |_, _, cx| {
-                    let network = Network::global(cx);
-                    network.update(cx, |network, cx| network.set_offline(!on, cx));
-                })
-                .into_any_element(),
+            Switch::new("offline-mode", on).on_click(move |_, _, cx| {
+                let network = Network::global(cx);
+                network.update(cx, |network, cx| network.set_offline(!on, cx));
+            }),
         )
+        .into_any_element()
     }
 
     /// The row that opens the folder the active provider's downloads are saved in as plain
@@ -90,7 +93,9 @@ impl SettingsView {
             .map(music::credentials::kind);
         let vault = self.playback.read(cx).vault().clone();
 
-        outward("open-downloads", t!("settings-downloads-open"), None, cx)
+        Button::new("open-downloads")
+            .label(t!("settings-downloads-open"))
+            .outward(cx)
             .disabled(provider.is_none())
             .on_click(move |_, _, _| {
                 let Some(provider) = provider else { return };
@@ -116,7 +121,11 @@ impl SettingsView {
             .flex()
             .items_center()
             .gap_3()
-            .child(ui::spoken("downloads-used", size(used)).text_color(theme.muted_foreground))
+            .child(
+                Label::new(size(used))
+                    .spoken("downloads-used")
+                    .text_color(theme.muted_foreground),
+            )
             .child(
                 Button::new("remove-downloads")
                     .label(t!("settings-downloads-remove"))
@@ -134,7 +143,7 @@ impl SettingsView {
                         );
                     }),
             );
-        self.row(t!("settings-space-used"), control.into_any_element())
+        Row::new(t!("settings-space-used"), control).into_any_element()
     }
 }
 

@@ -9,17 +9,19 @@ use music::{Credit, CreditSection, ItemId, Lyrics, Track};
 use router::{Destination, Link as _};
 use state::{LyricsState, Outcome, Playback, Shelf, SongDetail, SongPageChanged, Sonora, Toasts};
 use ui::{
-    ActiveTheme as _, Avatar, Button, Fact, Glowing as _, InfoCard, Initials, Popup, Scrollbar,
-    Scroller, Skeleton, Tails as _, Text, clock,
+    ActiveTheme as _, Avatar, Button, Fact, Glowing as _, InfoCard, Initials, Label, Popup,
+    Scrollbar, Skeleton, Tails as _, Text, clock,
 };
 
 use crate::shared::about::{AboutArtist, about_modal};
-use crate::shared::cells;
+use crate::shared::artist_links::ArtistLinks as _;
 use crate::shared::cover_viewer::CoverViewer;
+use crate::shared::format;
 use crate::shared::hero::{
     HeroMetaStrip, HeroPlayButton, PageHero, copyright_notice, release_date_label,
 };
 use crate::shared::menus::ItemMenu;
+use crate::shared::page::Page;
 use crate::shared::pins::Pinned as _;
 use crate::shared::shelved::Shelved;
 use crate::shared::trouble;
@@ -143,7 +145,7 @@ impl SongView {
         let cover = self.cover(track, cx);
         let release = self.release_label(track, cx);
 
-        let mut meta = HeroMetaStrip::new().item(cells::artist_links(
+        let mut meta = HeroMetaStrip::new().item(ui::InlineLinks::artists(
             "song-artists",
             &track.artist_refs,
             track.artists.clone(),
@@ -289,7 +291,7 @@ impl SongView {
             .detail
             .read(cx)
             .playcount()
-            .map(cells::count)
+            .map(format::count)
             .unwrap_or_else(|| t!("common-not-available"));
         let facts = [
             (
@@ -389,13 +391,10 @@ impl SongView {
             if sectioned && previous != Some(credit.section) {
                 let label = i18n::lookup(section_key(credit.section), None);
                 children.push(
-                    div()
-                        .id(("song-credit-section", credit.section as usize))
-                        .role(Role::Heading)
-                        .aria_level(3)
-                        .aria_label(label.clone())
+                    Label::new(label)
+                        .eyebrow()
+                        .heading(("song-credit-section", credit.section as usize), 3)
                         .when(previous.is_some(), |this| this.pt_2())
-                        .child(ui::eyebrow(label, cx))
                         .into_any_element(),
                 );
             }
@@ -715,13 +714,9 @@ impl Render for SongView {
             .relative()
             .size_full()
             .child(
-                Scroller::new("song-page", &self.scrollbar)
+                Page::new("song-page", &self.scrollbar)
                     .hold()
-                    .bottom_inset(crate::chrome::Chrome::track_bottom(cx))
-                    .top_inset(crate::chrome::Chrome::sheet_corners(cx).top_right)
-                    .map(|page| {
-                        crate::chrome::Chrome::sides(theme.metrics.inset, window, cx).pad(page)
-                    })
+                    .side(theme.metrics.inset)
                     .py(theme.metrics.inset)
                     .when(loading && track.is_none(), |this| {
                         this.child(self.loading(cx))
@@ -764,7 +759,8 @@ impl Render for SongView {
                                 }),
                                 |this, copyright| {
                                     this.child(
-                                        ui::spoken("song-copyright", copyright_notice(&copyright))
+                                        Label::new(copyright_notice(&copyright))
+                                            .spoken("song-copyright")
                                             .pt_5()
                                             .min_w_0()
                                             .text_size(theme.text(Text::Tiny))
