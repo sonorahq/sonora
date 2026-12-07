@@ -410,10 +410,12 @@ impl Home {
     /// editors' picks among them unless the provider has a shelf of its own that opens their
     /// page. With the page in view a shelf already drawn stays where it is with the cards it
     /// has, and one that only arrives now goes to the end, so nothing moves under the
-    /// listener's eyes. Out of sight each goes to its place near the top.
+    /// listener's eyes, and one whose cards are gone stays as it was drawn. Out of sight each
+    /// goes to its place near the top. While the feed is still on its way and has brought no
+    /// shelf yet, the added ones wait for it rather than be pushed aside when it lands.
     fn compose(&mut self) {
         let mut page = self.sections.as_ref().clone();
-        if page.is_empty() {
+        if page.is_empty() && (self.feeding || self.recent.is_empty()) {
             self.page = Rc::new(page);
             return;
         }
@@ -430,19 +432,25 @@ impl Home {
             more: Some(SectionLink::Releases),
         });
 
-        for added in releases.into_iter().chain(self.editors.clone()) {
-            if page.iter().any(|section| section.more == added.more) {
+        let added = [
+            (SectionLink::Releases, releases),
+            (SectionLink::Picks, self.editors.clone()),
+        ];
+        for (link, added) in added {
+            let link = Some(link);
+            if page.iter().any(|section| section.more == link) {
                 continue;
             }
             let drawn = self
                 .page
                 .iter()
-                .position(|section| section.more == added.more)
+                .position(|section| section.more == link)
                 .filter(|_| held);
-            match drawn {
-                Some(at) => page.insert(at.min(page.len()), self.page[at].clone()),
-                None if held => page.push(added),
-                None => {
+            match (drawn, added) {
+                (Some(at), _) => page.insert(at.min(page.len()), self.page[at].clone()),
+                (None, None) => {}
+                (None, Some(added)) if held => page.push(added),
+                (None, Some(added)) => {
                     // The editors' picks follow the new releases, whichever of the two put
                     // that shelf on the page.
                     let at = page
@@ -500,6 +508,7 @@ impl Home {
     /// since a provider's home is the kind of call that fails for a moment and then works.
     fn fed(&mut self, cx: &mut Context<Self>) {
         self.feeding = false;
+        self.compose();
         self.mix(cx);
         if self.sections.is_empty() && self.recent.is_empty() {
             if let Some(&after) = RETRIES.get(self.failures) {
@@ -514,7 +523,8 @@ impl Home {
         }
         // A feed with no shelf of new releases of its own gets one from the followed artists'
         // feed, which is then read again once it is half a day old.
-        let lacking = !self.sections.is_empty()
+        let arrived = !self.sections.is_empty() || !self.recent.is_empty();
+        let lacking = arrived
             && !self
                 .sections
                 .iter()
