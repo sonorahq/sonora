@@ -128,6 +128,9 @@ async fn main() -> Result<()> {
     let mut paused = false;
     let mut played = 0usize;
     let mut unavailable = 0usize;
+    // Set once any track actually reaches the output. An `Ended` event is no proxy for it: a
+    // track the user skips with `n` played without ever ending.
+    let mut started = false;
     let mut failure = None;
 
     println!("commands: p pause/resume · n next · b back · q quit");
@@ -178,9 +181,9 @@ async fn main() -> Result<()> {
                         );
                         if !step(&mut order, player.as_ref())? {
                             println!("queue finished");
-                            // A queue that only ever answered "unavailable" never played
-                            // anything, which a smoke test has to report as a failure.
-                            if played == 0 {
+                            // A queue that ended without a single track reaching the output
+                            // never played anything, which a smoke test reports as a failure.
+                            if !started {
                                 failure = Some(anyhow::anyhow!(
                                     "no track could be played: {unavailable} unavailable"
                                 ));
@@ -198,6 +201,10 @@ async fn main() -> Result<()> {
                         println!("playback cannot go on: {event:?}");
                         failure = Some(anyhow::anyhow!("playback cannot go on: {event:?}"));
                         break;
+                    }
+                    PlaybackEvent::Playing { .. } => {
+                        started = true;
+                        println!("{event:?}");
                     }
                     event => println!("{event:?}"),
                 }
