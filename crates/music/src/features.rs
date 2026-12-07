@@ -285,7 +285,7 @@ pub trait Dj: Send + Sync {
     /// Whether `track` is one of the DJ's spoken links rather than a song.
     fn speaks(&self, track: &TrackId) -> bool;
 
-    /// The spoken links the DJ says before `song`, in order, in the set loaded last. The set
+    /// The spoken links the DJ says before `song`, in order, in any set loaded. A set
     /// lists songs alone, and the player puts these back in front of them.
     fn lead_in(&self, song: &TrackId) -> Vec<Track>;
 }

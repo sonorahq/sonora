@@ -4,6 +4,8 @@ mod navigation;
 pub use link::Link;
 pub use navigation::{Navigation, NavigationEvent};
 
+use std::rc::Rc;
+
 use gpui::{App, AppContext as _, Entity, Global, SharedString};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -467,9 +469,24 @@ struct Router(Entity<Navigation>);
 
 impl Global for Router {}
 
+/// Answers a destination in place of opening it, and says whether it did.
+type Answer = Rc<dyn Fn(&Destination, &mut App) -> bool>;
+
+/// What answers destinations that are acted on rather than shown.
+#[derive(Clone)]
+struct Answers(Answer);
+
+impl Global for Answers {}
+
 pub fn init(start: Destination, cx: &mut App) {
     let navigation = cx.new(|_| Navigation::new(start));
     cx.set_global(Router(navigation));
+}
+
+/// Lets `answer` take a destination in place of opening it, such as a playlist that can only
+/// be played. It returns whether it took it, and a destination it leaves opens as usual.
+pub fn answer(answer: impl Fn(&Destination, &mut App) -> bool + 'static, cx: &mut App) {
+    cx.set_global(Answers(Rc::new(answer)));
 }
 
 pub fn trail(cx: &App) -> Entity<Navigation> {
@@ -477,6 +494,11 @@ pub fn trail(cx: &App) -> Entity<Navigation> {
 }
 
 pub fn navigate(destination: Destination, cx: &mut App) {
+    if let Some(Answers(answer)) = cx.try_global::<Answers>().cloned()
+        && answer(&destination, cx)
+    {
+        return;
+    }
     trail(cx).update(cx, |navigation, cx| navigation.go(destination, cx));
 }
 

@@ -103,6 +103,8 @@ pub(crate) fn volume_slider<V: VolumeHost>(
     let theme = *cx.theme();
     let level = playback.read(cx).shown_volume(cx);
     let muted = playback.read(cx).muted(cx);
+    // The volume stays where it is while the DJ talks
+    let speaking = playback.read(cx).dj_speaking(cx);
     // Hover and drag alike show the current level over the thumb, not the level under the
     // pointer the way the seek bar shows a time.
     let bubble = (over.is_some() || held).then(|| (level, percent(level)));
@@ -118,6 +120,7 @@ pub(crate) fn volume_slider<V: VolumeHost>(
         .on_scroll(cx.listener(turn_volume))
         .child(
             mute_button(level, cx)
+                .disabled(speaking)
                 .tooltip_above(match muted {
                     true => "player-unmute",
                     false => "player-mute",
@@ -128,7 +131,7 @@ pub(crate) fn volume_slider<V: VolumeHost>(
             div()
                 .w(width)
                 .flex_none()
-                .child(volume_scrubber(slider, level, bubble, cx)),
+                .child(volume_scrubber(slider, level, bubble, cx).enabled(!speaking)),
         )
 }
 
@@ -146,6 +149,8 @@ pub(crate) fn rising_volume<V: VolumeHost>(
     let zone = px(ZONE);
     let level = playback.read(cx).shown_volume(cx);
     let muted = playback.read(cx).muted(cx);
+    // The volume stays where it is while the DJ talks
+    let speaking = playback.read(cx).dj_speaking(cx);
     let open = volume.open();
     let span = theme.metrics.control_small + zone * 2.;
     let reach = Scrubber::bubble_reach(VOLUME_BUBBLE_LIFT, cx);
@@ -167,6 +172,7 @@ pub(crate) fn rising_volume<V: VolumeHost>(
                 }))
                 .child(
                     mute_button(level, cx)
+                        .disabled(speaking)
                         .when(frosted, Button::frosted)
                         // No tooltip: it would sit over the slider rising from the same spot,
                         // so the button carries its name for screen readers alone.
@@ -206,10 +212,11 @@ pub(crate) fn rising_volume<V: VolumeHost>(
                     cx.notify();
                 }))
                 .child(
-                    div()
-                        .h(px(VOLUME_RISE))
-                        .flex()
-                        .child(volume_scrubber(&volume.slider, level, bubble, cx).vertical()),
+                    div().h(px(VOLUME_RISE)).flex().child(
+                        volume_scrubber(&volume.slider, level, bubble, cx)
+                            .vertical()
+                            .enabled(!speaking),
+                    ),
                 );
 
             this.child(deferred(
@@ -254,7 +261,6 @@ fn mute_button<V: VolumeHost>(level: f32, cx: &mut Context<V>) -> Button {
         .small()
         .icon(volume_icon(level))
         .snapping()
-        .disabled(dj_speaking(cx))
         .on_click(cx.listener(|this: &mut V, _, _, cx| {
             this.playback()
                 .update(cx, |playback, cx| playback.toggle_muted(cx));
@@ -270,7 +276,6 @@ fn volume_scrubber<V: VolumeHost>(
     let theme = *cx.theme();
     let empty = theme.muted_foreground.opacity(0.3);
     Scrubber::new(slider, level)
-        .enabled(!dj_speaking(cx))
         .name(t!("equalizer-status-volume"))
         .value(percent(level))
         .colors(theme.progress_bar, empty, theme.foreground)
@@ -299,10 +304,4 @@ fn volume_icon(level: f32) -> &'static str {
         level if level < 0.5 => "icons/volume-1.svg",
         _ => "icons/volume-2.svg",
     }
-}
-
-/// Whether the DJ is talking, which leaves the volume where it is until it is done.
-fn dj_speaking<V: VolumeHost>(cx: &Context<V>) -> bool {
-    let host = cx.entity();
-    host.read(cx).playback().read(cx).dj_speaking(cx)
 }

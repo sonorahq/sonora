@@ -105,21 +105,24 @@ impl RenderOnce for Transport {
         let (playback, big) = (&self.playback, self.big);
         let frosted = big && ambient::shown(cx);
         // While the DJ talks the listener can only skip ahead or ask it for something else
-        let speaking = playback.read(cx).dj_speaking(cx);
+        let (speaking, plays_dj) = (
+            playback.read(cx).dj_speaking(cx),
+            playback.read(cx).plays_dj(cx),
+        );
+        // and the DJ plays its set in its own order, never shuffled or repeated
+        let ordered = |button: Button| button.when(plays_dj, |button| button.disabled(true));
         let held = |button: Button| button.when(speaking, |button| button.disabled(true));
 
         div()
             .flex()
             .items_center()
             .gap_2()
-            .child(held(shuffle(playback, frosted, cx)))
+            .child(ordered(shuffle(playback, frosted, cx)))
             .child(held(previous(playback, frosted, cx)))
             .child(toggle(playback, big, frosted, cx))
             .child(next(playback, frosted, cx))
-            .child(held(repeat(playback, frosted, cx)))
-            .when(playback.read(cx).plays_dj(cx), |row| {
-                row.child(dj_section(playback, frosted))
-            })
+            .child(ordered(repeat(playback, frosted, cx)))
+            .when(plays_dj, |row| row.child(dj_section(playback, frosted)))
     }
 }
 

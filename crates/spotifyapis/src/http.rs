@@ -394,7 +394,7 @@ pub(crate) async fn redirect(
     let body: Bytes = message.encode_to_vec().into();
     let response = request(|client| {
         client
-            .post(url)
+            .post(url.clone())
             .bearer_auth(&token)
             .headers(protobuf_post_headers(PROTOBUF, header::HeaderMap::new()))
             .body(body)
@@ -411,5 +411,8 @@ pub(crate) async fn redirect(
         .context("Spotify sent a redirect without a location")?
         .to_str()
         .context("cannot read Spotify's redirect")?;
-    Ok(location.to_owned())
+    let location = url
+        .join(location)
+        .context("cannot read Spotify's redirect")?;
+    Ok(location.into())
 }

@@ -22,7 +22,7 @@ pub struct Session(Arc<Inner>);
 struct DjSets {
     openers: HashSet<String>,
     speech: HashMap<String, Bytes>,
-    /// The spoken links said before each song of the set loaded last, by the song's id.
+    /// The spoken links said before each song of every set loaded, by the song's id.
     lead_ins: HashMap<String, Vec<music::Track>>,
 }
 
@@ -99,7 +99,7 @@ impl Session {
             == Some(revision)
     }
 
-    /// Adds what a DJ set just loaded says: the tracks that open a section, the media id of
+    /// Keeps what a DJ set just loaded says: the tracks that open its sections, the media id of
     /// each spoken link by the id it plays under, and the links said before each of its songs.
     pub(super) fn remember_dj(
         &self,
@@ -108,12 +108,12 @@ impl Session {
         lead_ins: HashMap<String, Vec<music::Track>>,
     ) {
         let mut sets = self.dj();
-        sets.openers.extend(openers);
+        sets.openers = openers;
         sets.speech.extend(speech);
-        sets.lead_ins = lead_ins;
+        sets.lead_ins.extend(lead_ins);
     }
 
-    /// The spoken links the DJ set loaded last says before the song `id`.
+    /// The spoken links a DJ set loaded says before the song `id`.
     pub(super) fn dj_lead_in(&self, id: &str) -> Vec<music::Track> {
         self.dj().lead_ins.get(id).cloned().unwrap_or_default()
     }

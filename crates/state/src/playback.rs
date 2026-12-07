@@ -1024,26 +1024,18 @@ impl Playback {
 
     /// The active queue for every consumer, selected once from local or remote playback.
     pub fn shown_queue(&self, cx: &App) -> crate::QueueView {
-        let steering = self.steering(cx);
-        let local = steering.is_none();
         let mut view = crate::QueueView::new(
             self.queue.clone(),
-            steering,
+            self.steering(cx),
             matches!(self.state(), PlaybackState::Playing),
             cx,
         );
-        // The DJ's spoken links stay out of the list until one plays, the way its own app
-        // shows them
-        if local && let Some(dj) = self.dj(cx) {
-            let queue = self.queue.read(cx);
-            let speaks = |track: &Track| track.id.as_ref().is_some_and(|id| dj.speaks(id));
-            let past: Vec<bool> = queue.past().map(speaks).collect();
-            let upcoming: Vec<bool> = queue.upcoming().map(speaks).collect();
-            view.sections = view.sections.without(|position| match position {
-                crate::QueuePosition::Past(at) => past.get(at).copied().unwrap_or(false),
-                crate::QueuePosition::Current => false,
-                crate::QueuePosition::Upcoming(at) => upcoming.get(at).copied().unwrap_or(false),
-            });
+        // The DJ keeps what it plays next to itself, as its own app does, so only what plays
+        // now shows
+        if self.dj(cx).is_some() {
+            view.sections = view
+                .sections
+                .without(|position| position != crate::QueuePosition::Current);
         }
         view
     }
@@ -2254,6 +2246,12 @@ impl Playback {
             return false;
         }
         let (tracks, index) = self.voiced(tracks, index, origin.as_ref(), cx);
+        if origin
+            .as_ref()
+            .is_some_and(|origin| self.dj_of(origin, cx).is_some())
+        {
+            self.play_in_order(cx);
+        }
         let selected = tracks.get(index);
         // A track that cannot play here leaves the queue and whatever plays as they were.
         if let Some(reason) = selected.and_then(|track| self.unreachable_reason(track, cx)) {
@@ -2338,6 +2336,12 @@ impl Playback {
         self.dj_of(&self.shown_origin(cx)?, cx)
     }
 
+    /// Whether `origin` is played rather than browsed, as the provider's DJ is: it has no list
+    /// of its own to show, only what plays now.
+    pub fn only_plays(&self, origin: &Origin, cx: &App) -> bool {
+        self.dj_of(origin, cx).is_some()
+    }
+
     /// The provider's DJ when `origin` is it.
     fn dj_of(&self, origin: &Origin, cx: &App) -> Option<Arc<dyn Dj>> {
         if origin.whence != Whence::Playlist {
@@ -2353,7 +2357,7 @@ impl Playback {
     /// cannot pause, seek, go back or change the sound, only skip ahead or ask for another
     /// section.
     pub fn dj_speaking(&self, cx: &App) -> bool {
-        if self.steering(cx).is_some() {
+        if !self.wants_playing() || self.steering(cx).is_some() {
             return false;
         }
         let Some(id) = self.track.as_ref().and_then(|track| track.id.as_ref()) else {
@@ -2372,6 +2376,16 @@ impl Playback {
             .read(cx)
             .upcoming()
             .position(|track| track.id.as_ref().is_some_and(|id| !dj.speaks(id)))
+    }
+
+    /// Turns shuffle and repeat off, since the DJ plays its set in the order it speaks it.
+    fn play_in_order(&mut self, cx: &mut Context<Self>) {
+        self.queue
+            .update(cx, |queue, cx| queue.set_shuffle(false, cx));
+        self.repeat = Repeat::Off;
+        if let Some(engine) = &self.engine {
+            engine.repeat(Repeat::Off);
+        }
     }
 
     /// Whether the shown queue plays from the provider's DJ, which can move on to another
@@ -2727,7 +2741,7 @@ impl Playback {
 
     /// Switches the repeat mode and remembers it in settings.
     pub fn set_repeat(&mut self, repeat: Repeat, cx: &mut Context<Self>) {
-        if self.dj_speaking(cx) {
+        if self.plays_dj(cx) {
             return;
         }
         if self.steer(|_| Command::Repeat(repeat), cx) {
@@ -2798,7 +2812,7 @@ impl Playback {
 
     /// Turns shuffle on or off, on the other device when one has playback.
     pub fn set_shuffle(&mut self, on: bool, cx: &mut Context<Self>) {
-        if self.dj_speaking(cx) {
+        if self.plays_dj(cx) {
             return;
         }
         if self.steer(|_| Command::Shuffle(on), cx) {
@@ -3275,6 +3289,11 @@ impl Playback {
         if self.dj_speaking(cx) {
             return;
         }
+        self.halt(cx);
+    }
+
+    /// Pauses whatever plays, the DJ's spoken links included, for the sleep timer.
+    fn halt(&mut self, cx: &mut Context<Self>) {
         if self.steer_playing(false, cx) {
             return;
         }
@@ -3322,7 +3341,7 @@ impl Playback {
                     if this.wants_playing() {
                         Toasts::show(Outcome::Info, "toast-sleep-ended", cx);
                     }
-                    this.pause(cx);
+                    this.halt(cx);
                     cx.notify();
                 })
                 .ok();

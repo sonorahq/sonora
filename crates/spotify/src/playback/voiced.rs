@@ -28,7 +28,8 @@ pub(super) struct Voiced {
 /// as Soloist pausing while the DJ talks.
 pub(super) struct VoicedEvents {
     songs: Box<dyn PlaybackEvents>,
-    voice: Box<dyn PlaybackEvents>,
+    /// The voice engine's events, until its stream closes, which leaves the songs going on.
+    voice: Option<Box<dyn PlaybackEvents>>,
     speaking: Arc<AtomicBool>,
 }
 
@@ -41,7 +42,7 @@ impl Voiced {
         let speaking = Arc::new(AtomicBool::new(false));
         let events = VoicedEvents {
             songs: song_events,
-            voice: voice_events,
+            voice: Some(voice_events),
             speaking: speaking.clone(),
         };
         let player = Self {
@@ -178,13 +179,38 @@ impl Player for Voiced {
 impl PlaybackEvents for VoicedEvents {
     async fn next(&mut self) -> Option<PlaybackEvent> {
         loop {
-            let (event, spoken) = match select(self.songs.next(), self.voice.next()).await {
-                Either::Left((event, _)) => (event?, false),
-                Either::Right((event, _)) => (event?, true),
+            let heard = match &mut self.voice {
+                Some(voice) => match select(self.songs.next(), voice.next()).await {
+                    Either::Left((event, _)) => Heard::Song(event?),
+                    Either::Right((Some(event), _)) => Heard::Voice(event),
+                    Either::Right((None, _)) => Heard::VoiceGone,
+                },
+                None => Heard::Song(self.songs.next().await?),
             };
-            if spoken == self.speaking.load(Ordering::Relaxed) {
+            let (event, spoken) = match heard {
+                Heard::Song(event) => (event, false),
+                Heard::Voice(event) => (event, true),
+                Heard::VoiceGone => {
+                    self.voice = None;
+                    continue;
+                }
+            };
+            // A lost output and a command from another app concern the whole player, whichever
+            // of the two engines plays
+            let shared = matches!(
+                event,
+                PlaybackEvent::OutputChanged { .. } | PlaybackEvent::Commanded(_)
+            );
+            if shared || spoken == self.speaking.load(Ordering::Relaxed) {
                 return Some(event);
             }
         }
     }
+}
+
+/// What the paired engines last said, or that the voice engine has stopped speaking for good.
+enum Heard {
+    Song(PlaybackEvent),
+    Voice(PlaybackEvent),
+    VoiceGone,
 }
