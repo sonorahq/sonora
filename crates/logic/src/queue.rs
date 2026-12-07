@@ -1474,6 +1474,7 @@ fn connect_entry<O>(entry: &Entry<O>) -> Option<QueuedTrack> {
         queued: entry.kind == QueueKind::Queued,
         suggested: entry.kind == QueueKind::Suggested,
         recommended: entry.recommended,
+        opens_section: false,
         added_by: entry
             .track
             .meta

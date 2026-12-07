@@ -76,8 +76,30 @@ impl QueueSections {
     }
 
     pub fn current_index(&self) -> Option<usize> {
-        self.current
-            .then_some(self.past + usize::from(self.past > 0) + 1)
+        self.slots
+            .iter()
+            .position(|slot| *slot == QueueSlot::Track(QueuePosition::Current))
+    }
+
+    /// These sections without the songs `hidden` picks out, and without any heading left over
+    /// them with none. The counts still cover every song, so positions keep addressing the order.
+    pub fn without(&self, hidden: impl Fn(QueuePosition) -> bool) -> Self {
+        let mut slots = Vec::with_capacity(self.slots.len());
+        let mut heading = None;
+        for slot in self.slots.iter().copied() {
+            match slot {
+                QueueSlot::Header(_) => heading = Some(slot),
+                QueueSlot::Track(position) if hidden(position) => {}
+                QueueSlot::Track(_) => {
+                    slots.extend(heading.take());
+                    slots.push(slot);
+                }
+            }
+        }
+        Self {
+            slots: slots.into(),
+            ..self.clone()
+        }
     }
 
     pub fn slot(&self, index: usize) -> Option<QueueSlot> {
@@ -89,5 +111,34 @@ impl QueueSections {
             return None;
         };
         self.kinds.get(index).copied()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hiding_songs_drops_their_empty_heading() {
+        let sections = QueueSections::new(1, true, [QueueKind::Queued, QueueKind::Context])
+            .without(|position| {
+                matches!(
+                    position,
+                    QueuePosition::Past(0) | QueuePosition::Upcoming(0)
+                )
+            });
+        let slots: Vec<_> = (0..sections.len())
+            .filter_map(|at| sections.slot(at))
+            .collect();
+        assert_eq!(
+            slots,
+            [
+                QueueSlot::Header("queue-now-playing"),
+                QueueSlot::Track(QueuePosition::Current),
+                QueueSlot::Header(QueueKind::Context.heading()),
+                QueueSlot::Track(QueuePosition::Upcoming(1)),
+            ]
+        );
+        assert_eq!(sections.current_index(), Some(1));
     }
 }

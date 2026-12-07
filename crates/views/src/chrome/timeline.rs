@@ -184,7 +184,9 @@ impl Timeline {
             },
             total: total.as_secs(),
             fill: (at * travel * self.scale).round() as i64,
-            seekable: playback.has_shown_track(cx) && !playback.shown_listen_mode(cx).live(),
+            seekable: playback.has_shown_track(cx)
+                && !playback.shown_listen_mode(cx).live()
+                && !playback.dj_speaking(cx),
             time_left,
         }
     }
@@ -226,7 +228,7 @@ impl Render for Timeline {
 
         let playback = self.playback.read(cx);
         let streaming = playback.shown_listen_mode(cx).live();
-        let seekable = playback.has_shown_track(cx) && !streaming;
+        let seekable = playback.has_shown_track(cx) && !streaming && !playback.dj_speaking(cx);
         let (elapsed, total) = playback.shown_time(cx);
         // A station has no length for the line to fill, and how long it has played says nothing,
         // so the line stays empty and the elapsed clock blank while it keeps its width

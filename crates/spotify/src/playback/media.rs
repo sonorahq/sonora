@@ -34,6 +34,8 @@ const MEDIA_COUNTER: [u8; 16] = [
     0x72, 0xe0, 0x67, 0xfb, 0xdd, 0xcb, 0xcf, 0x77, 0xeb, 0xe8, 0xbc, 0x64, 0x3f, 0x63, 0x0d, 0x93,
 ];
 
+/// No Spotify file format: the clear MP3 the DJ's voice comes as, which has no Vorbis header.
+const SPEECH: i32 = -1;
 /// Maximum CDN range size.
 const MAX_RANGE: u64 = 2 * 1024 * 1024;
 const MAX_DOWNLOAD: u64 = 256 * 1024 * 1024;
@@ -179,6 +181,11 @@ impl Fetch for Audio {
 
     async fn load(&self, track: &TrackId, ask: Ask) -> Result<Loaded> {
         let id = track.require_provider()?;
+        if let Some(session) = &self.session
+            && let Some(media) = session.dj_speech(id)
+        {
+            return speech(session, media).await;
+        }
         if let Some(shelf) = &self.shelf {
             shelf.settle().await;
             if self.session.is_none() || shelf.holds(id) {
@@ -692,6 +699,35 @@ async fn resolve_media(session: &Session, id: &str, quality: Quality) -> Result<
             file_id,
             key: None,
         },
+    })
+}
+
+/// Fetches the DJ's voice for a spoken link: a clear MP3 Spotify synthesises on request.
+async fn speech(session: &Session, media: Bytes) -> Result<Loaded> {
+    let url = session
+        .api()
+        .speech_url(media)
+        .await
+        .map_err(sign_in_error)
+        .context("cannot get the Spotify DJ's voice")?;
+    let http = spotifyapis::media_client()?;
+    let response = Resuming::open(Address::new("spotify", http.clone(), url)).await?;
+    let total = response.total();
+    let unlocked = Unlocked {
+        cipher: None,
+        _fetching: None,
+    };
+    let stream = Stream::pulling(Recording::through(response), total, unlocked)
+        .primed()
+        .await?;
+    Ok(Loaded {
+        duration: None,
+        loudness: None,
+        encoding: None,
+        arriving: Some(stream),
+        reach: None,
+        format: SPEECH,
+        deferred: None,
     })
 }
 

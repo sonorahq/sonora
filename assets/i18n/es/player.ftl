@@ -25,6 +25,7 @@ player-mute = Silenciar
 player-unmute = Activar el sonido
 player-previous = Pista anterior
 player-next = Pista siguiente
+player-dj-section = Disfruta de otras propuestas de tu DJ
 player-fullscreen = Sonando ahora
 player-fullscreen-leave = Salir de Sonando ahora
 player-time-left = -{ $time }

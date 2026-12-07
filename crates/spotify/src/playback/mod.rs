@@ -1,4 +1,5 @@
 mod media;
+mod voiced;
 
 pub(super) use media::offline;
 
@@ -12,6 +13,7 @@ use music::{Encoding, Offer, PlaybackConfig, PlaybackEvents, PlaybackFactory, Pl
 
 use super::connect;
 use super::session::Session;
+use voiced::Voiced;
 
 /// Initial interval for adaptive Spotify download pacing.
 pub(crate) const DOWNLOAD_GAP: Duration = Duration::from_secs(2);
@@ -49,6 +51,13 @@ impl Factory {
     fn soloist(&self) -> bool {
         soloist::ready_for(self.session.username())
     }
+
+    fn audio(&self, shelf: Option<music::vault::Shelf>) -> media::Audio {
+        media::Audio {
+            shelf,
+            session: Some(self.session.clone()),
+        }
+    }
 }
 
 impl PlaybackFactory for Factory {
@@ -58,13 +67,13 @@ impl PlaybackFactory for Factory {
                 session: self.session.clone(),
                 runtime: self.runtime.clone(),
             });
-            return soloist::start(self.session.username(), &config, bridge);
+            let songs = soloist::start(self.session.username(), &config, bridge);
+            // the DJ's voice is no song Soloist can take, so Sonora's engine speaks it
+            let voice = engine::start(self.audio(None), config);
+            return Voiced::pair(songs, voice, self.session.clone());
         }
-        let audio = media::Audio {
-            shelf: config.vault.as_ref().map(|vault| vault.shelf("spotify")),
-            session: Some(self.session.clone()),
-        };
-        engine::start(audio, config)
+        let shelf = config.vault.as_ref().map(|vault| vault.shelf("spotify"));
+        engine::start(self.audio(shelf), config)
     }
 
     fn qualities(&self) -> Option<&'static [Offer]> {

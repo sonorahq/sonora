@@ -170,16 +170,22 @@ pub(crate) fn like(track: Option<&music::Track>, playback: &Entity<Playback>, cx
 /// the flat player bar, the blur would show nothing.
 pub(crate) fn transport(playback: &Entity<Playback>, big: bool, cx: &App) -> impl IntoElement {
     let frosted = big && ambient::shown(cx);
+    // While the DJ talks the listener can only skip ahead or ask it for something else
+    let speaking = playback.read(cx).dj_speaking(cx);
+    let held = |button: Button| button.when(speaking, |button| button.disabled(true));
 
     div()
         .flex()
         .items_center()
         .gap_2()
-        .child(shuffle(playback, frosted, cx))
-        .child(previous(playback, frosted, cx))
+        .child(held(shuffle(playback, frosted, cx)))
+        .child(held(previous(playback, frosted, cx)))
         .child(toggle(playback, big, frosted, cx))
         .child(next(playback, frosted, cx))
-        .child(repeat(playback, frosted, cx))
+        .child(held(repeat(playback, frosted, cx)))
+        .when(playback.read(cx).plays_dj(cx), |row| {
+            row.child(dj_section(playback, frosted))
+        })
 }
 
 pub(crate) fn toggle(playback: &Entity<Playback>, big: bool, frosted: bool, cx: &App) -> Button {
@@ -206,7 +212,7 @@ pub(crate) fn toggle(playback: &Entity<Playback>, big: bool, frosted: bool, cx: 
         .when(!big, Button::small)
         .icon(icon)
         .tooltip_above(tooltip)
-        .disabled(idle)
+        .disabled(idle || held.dj_speaking(cx))
         .on_click(move |_, _, cx| {
             playback.update(cx, |playback, cx| playback.toggle_play(cx));
         })
@@ -312,6 +318,21 @@ fn next(playback: &Entity<Playback>, frosted: bool, cx: &App) -> Button {
         .disabled(!enabled)
         .on_click(move |_, _, cx| {
             playback.update(cx, |playback, cx| playback.next(cx));
+        })
+}
+
+/// Asks the DJ for something else, which moves on to its next section.
+fn dj_section(playback: &Entity<Playback>, frosted: bool) -> Button {
+    let playback = playback.clone();
+
+    Button::new("dj-section")
+        .ghost()
+        .when(frosted, Button::frosted)
+        .small()
+        .icon("icons/sparkles.svg")
+        .tooltip_above("player-dj-section")
+        .on_click(move |_, _, cx| {
+            playback.update(cx, |playback, cx| playback.next_dj_section(cx));
         })
 }
 

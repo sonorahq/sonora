@@ -104,6 +104,7 @@ pub(crate) fn volume_slider<V: VolumeHost>(
     let empty = theme.muted_foreground.opacity(0.3);
     let level = playback.read(cx).shown_volume(cx);
     let muted = playback.read(cx).muted(cx);
+    let speaking = playback.read(cx).dj_speaking(cx);
     // Hover and drag alike show the current level over the thumb, not the level under the
     // pointer the way the seek bar shows a time.
     let bubble = (over.is_some() || held).then(|| (level, percent(level)));
@@ -128,6 +129,7 @@ pub(crate) fn volume_slider<V: VolumeHost>(
                     false => "player-mute",
                 })
                 .tint(theme.muted_foreground)
+                .disabled(speaking)
                 .on_click(cx.listener(move |this: &mut V, _, _, cx| {
                     this.playback()
                         .update(cx, |playback, cx| playback.toggle_muted(cx));
@@ -136,6 +138,7 @@ pub(crate) fn volume_slider<V: VolumeHost>(
         .child(
             div().w(width).flex_none().child(
                 Scrubber::new(slider, level)
+                    .enabled(!speaking)
                     .name(t!("equalizer-status-volume"))
                     .value(percent(level))
                     .colors(theme.progress_bar, empty, theme.foreground)
@@ -173,6 +176,7 @@ pub(crate) fn rising_volume<V: VolumeHost>(
     let level = playback.read(cx).shown_volume(cx);
     let muted = playback.read(cx).muted(cx);
     let empty = theme.muted_foreground.opacity(0.3);
+    let speaking = playback.read(cx).dj_speaking(cx);
     let open = volume.open();
     let span = theme.metrics.control_small + zone * 2.;
     let reach = Scrubber::bubble_reach(VOLUME_BUBBLE_LIFT, cx);
@@ -209,6 +213,7 @@ pub(crate) fn rising_volume<V: VolumeHost>(
                             true => theme.foreground,
                             false => theme.muted_foreground,
                         })
+                        .disabled(speaking)
                         .on_click(cx.listener(move |this: &mut V, _, _, cx| {
                             this.playback()
                                 .update(cx, |playback, cx| playback.toggle_muted(cx));
@@ -244,6 +249,7 @@ pub(crate) fn rising_volume<V: VolumeHost>(
                     div().h(px(VOLUME_RISE)).flex().child(
                         Scrubber::new(&volume.slider, level)
                             .vertical()
+                            .enabled(!speaking)
                             .name(t!("equalizer-status-volume"))
                             .value(percent(level))
                             .colors(theme.progress_bar, empty, theme.foreground)
