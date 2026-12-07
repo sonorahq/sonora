@@ -615,20 +615,6 @@ impl Glow {
     }
 }
 
-/// Follows the pointer over `element` and answers how lit it is. See `Glowing::glow_level`.
-fn lit<E: StatefulInteractiveElement>(
-    element: E,
-    id: &ElementId,
-    on: bool,
-    hover: f32,
-    window: &mut Window,
-    cx: &mut App,
-) -> (E, f32) {
-    let glow = Glow::keyed(id, window, cx);
-    let level = glow.update(cx, |glow, cx| glow.peaked(on, hover, window, cx));
-    (hearing(element, glow, None), level)
-}
-
 /// The colour a highlight shows at `level`, on its way from `rest` to `fill`. `None` means the
 /// element keeps what it has. A highlight over nothing fades by its own opacity.
 pub fn glow_fill(rest: Option<Hsla>, fill: Hsla, level: f32) -> Option<Hsla> {
@@ -681,7 +667,9 @@ pub trait Glowing: StatefulInteractiveElement + Styled + Sized {
         window: &mut Window,
         cx: &mut App,
     ) -> (Self, f32) {
-        lit(self, id, on, hover, window, cx)
+        let glow = Glow::keyed(id, window, cx);
+        let level = glow.update(cx, |glow, cx| glow.peaked(on, hover, window, cx));
+        (hearing(self, glow, None), level)
     }
 
     /// Fills the element with `fill` under the pointer at once, and lets the fill fade back to
@@ -733,7 +721,90 @@ pub trait Pressing: InteractiveElement + Styled + ParentElement + Sized {
     /// press moves the edges alike. Call this after the element's mouse handlers and keep `id`
     /// stable across frames.
     fn pressing(self, id: &ElementId, depth: f32, window: &mut Window, cx: &mut App) -> Self {
-        pressed(self, id, depth, window, cx)
+        let key = ElementId::NamedChild(Arc::new(id.clone()), "press".into());
+        let held = window.use_keyed_state(key, cx, |window, cx| {
+            let activation = cx.observe_window_activation(window, |held: &mut Held, window, cx| {
+                if !window.is_window_active() && (held.down || held.landing) {
+                    held.down = false;
+                    held.landing = false;
+                    cx.notify();
+                }
+            });
+            Held {
+                down: false,
+                landing: false,
+                scale: Sprung::at(1.),
+                length: Rc::default(),
+                _activation: activation,
+            }
+        });
+        let length = held.read(cx).length.clone();
+        let depth = sized_depth(depth, length.get());
+        let scale = held.update(cx, |held, cx| {
+            if cx.has_active_drag() {
+                held.down = false;
+                held.landing = false;
+            }
+            let (target, config) = match held.down || held.landing {
+                true => (depth, Springs::PRESS),
+                false => (1., Springs::RELEASE),
+            };
+            let scale = held.scale.follow(target, config, SCALE_REST, window, cx);
+            if held.landing && 1. - scale >= (1. - depth) * PRESS_LANDED {
+                held.landing = false;
+                // the scale may have come to rest at the bottom, where nothing asks for the frame
+                // that starts it back up
+                if !held.down {
+                    window.request_animation_frame();
+                }
+            }
+            scale
+        });
+        let release = |held: &Entity<Held>, cx: &mut App| {
+            if held.read(cx).down {
+                held.update(cx, |held, cx| {
+                    held.down = false;
+                    cx.notify();
+                });
+            }
+        };
+        let (down, up, out, moved, exited) =
+            (held.clone(), held.clone(), held.clone(), held.clone(), held);
+
+        let element = match (scale - 1.).abs() > SCALE_REST {
+            true => self.layer_scale(scale),
+            false => self,
+        };
+        element
+            .child(
+                canvas(
+                    move |bounds, _, _| length.set(bounds.size.width.max(bounds.size.height)),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+            )
+            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                down.update(cx, |held, cx| {
+                    held.down = true;
+                    held.landing = true;
+                    // a press that lands on the spring-back of the last one starts from where the
+                    // scale stands, without the speed that was carrying it back up
+                    let at = held.scale.position();
+                    held.scale.jump(at);
+                    cx.notify();
+                });
+            })
+            .on_mouse_up(MouseButton::Left, move |_, _, cx| release(&up, cx))
+            .on_mouse_up_out(MouseButton::Left, move |_, _, cx| release(&out, cx))
+            .on_mouse_move(move |event, _, cx| {
+                if event.pressed_button != Some(MouseButton::Left) {
+                    release(&moved, cx);
+                }
+            })
+            .on_mouse_exit(move |_, _, cx| release(&exited, cx))
     }
 }
 
@@ -917,100 +988,6 @@ struct Held {
     /// The longer side of the element as last laid out, which sizes the press.
     length: Rc<Cell<Pixels>>,
     _activation: gpui::Subscription,
-}
-
-/// Animates a paint-only press. See `Pressing::pressing`.
-fn pressed<E: InteractiveElement + Styled + ParentElement>(
-    element: E,
-    id: &ElementId,
-    depth: f32,
-    window: &mut Window,
-    cx: &mut App,
-) -> E {
-    let key = ElementId::NamedChild(Arc::new(id.clone()), "press".into());
-    let held = window.use_keyed_state(key, cx, |window, cx| {
-        let activation = cx.observe_window_activation(window, |held: &mut Held, window, cx| {
-            if !window.is_window_active() && (held.down || held.landing) {
-                held.down = false;
-                held.landing = false;
-                cx.notify();
-            }
-        });
-        Held {
-            down: false,
-            landing: false,
-            scale: Sprung::at(1.),
-            length: Rc::default(),
-            _activation: activation,
-        }
-    });
-    let length = held.read(cx).length.clone();
-    let depth = sized_depth(depth, length.get());
-    let scale = held.update(cx, |held, cx| {
-        if cx.has_active_drag() {
-            held.down = false;
-            held.landing = false;
-        }
-        let (target, config) = match held.down || held.landing {
-            true => (depth, Springs::PRESS),
-            false => (1., Springs::RELEASE),
-        };
-        let scale = held.scale.follow(target, config, SCALE_REST, window, cx);
-        if held.landing && 1. - scale >= (1. - depth) * PRESS_LANDED {
-            held.landing = false;
-            // the scale may have come to rest at the bottom, where nothing asks for the frame
-            // that starts it back up
-            if !held.down {
-                window.request_animation_frame();
-            }
-        }
-        scale
-    });
-    let release = |held: &Entity<Held>, cx: &mut App| {
-        if held.read(cx).down {
-            held.update(cx, |held, cx| {
-                held.down = false;
-                cx.notify();
-            });
-        }
-    };
-    let (down, up, out, moved, exited) =
-        (held.clone(), held.clone(), held.clone(), held.clone(), held);
-
-    let element = match (scale - 1.).abs() > SCALE_REST {
-        true => element.layer_scale(scale),
-        false => element,
-    };
-    element
-        .child(
-            canvas(
-                move |bounds, _, _| length.set(bounds.size.width.max(bounds.size.height)),
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full(),
-        )
-        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-            down.update(cx, |held, cx| {
-                held.down = true;
-                held.landing = true;
-                // a press that lands on the spring-back of the last one starts from where the
-                // scale stands, without the speed that was carrying it back up
-                let at = held.scale.position();
-                held.scale.jump(at);
-                cx.notify();
-            });
-        })
-        .on_mouse_up(MouseButton::Left, move |_, _, cx| release(&up, cx))
-        .on_mouse_up_out(MouseButton::Left, move |_, _, cx| release(&out, cx))
-        .on_mouse_move(move |event, _, cx| {
-            if event.pressed_button != Some(MouseButton::Left) {
-                release(&moved, cx);
-            }
-        })
-        .on_mouse_exit(move |_, _, cx| release(&exited, cx))
 }
 
 pub(crate) struct Movement {

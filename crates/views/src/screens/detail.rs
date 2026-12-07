@@ -28,7 +28,6 @@ use crate::shared::trouble;
 
 use crate::chrome::tools::{self, Sliders};
 use crate::chrome::{Chrome, Searchable, Tool, Toolbar, Tooled};
-use crate::shared::album_grid::CardGrid;
 use crate::shared::blend::Joined;
 use crate::shared::cards;
 use crate::shared::countdown;
@@ -254,11 +253,9 @@ impl DetailView {
 
         let current_playback = playback_status(&playback, cx);
         cx.observe(&playback, |this, playback, cx| {
-            let current = playback_status(&playback, cx);
-            if this.playback_status == current {
+            if !this.playback_status.changed(&playback, cx) {
                 return;
             }
-            this.playback_status = current;
             this.table.update(cx, |table, cx| table.refresh(cx));
             cx.notify();
         })
@@ -394,8 +391,8 @@ impl DetailView {
         }
         self.sorted = Some(key.clone());
 
-        let sorting = self.settings.read(cx).sorting(&key);
-        self.table.clone().set_sorting(sorting.flatten(), cx);
+        let sorting = TableMemory::of(&key).sorting(&self.settings, cx);
+        self.table.clone().set_sorting(sorting, cx);
     }
 
     fn persist(&mut self, cx: &mut Context<Self>) {
@@ -716,9 +713,8 @@ impl DetailView {
     /// The recommendation rails under the table, on album pages only: related releases,
     /// then similar artists, each shown while its list holds something. While nothing of
     /// either is up yet, a pending releases rail stands in for both.
-    fn recommended(&self, window: &Window, cx: &mut App) -> Vec<AnyElement> {
+    fn recommended(&self, cx: &mut App) -> Vec<AnyElement> {
         let width = self.width - cx.theme().metrics.inset * 2.;
-        let card = CardGrid::layout(width, window).card;
         let detail = self.detail.read(cx);
         let Some(album) = detail.album() else {
             return Vec::new();
@@ -737,28 +733,19 @@ impl DetailView {
             };
         }
 
-        let subject = SharedString::from(album.id.text());
+        let subject = &album.id;
         let mut rails = Vec::new();
         if albums > 0 {
             let opened = self.me.clone();
             rails.push(
                 CardRail::new("detail-also-like", 0, title, width)
-                    .subject(subject.clone())
+                    .subject(subject)
                     .cards(albums, move |position, _, cx| {
-                        let Some(view) = opened.upgrade() else {
-                            return div().into_any_element();
-                        };
+                        let view = opened.upgrade()?;
                         let held = view.read(cx);
-                        let Some(album) = held.detail.read(cx).also_like().get(position) else {
-                            return div().into_any_element();
-                        };
+                        let album = held.detail.read(cx).also_like().get(position)?;
                         let id = SharedString::from(format!("detail-also-like-{}", album.id));
-                        cards::album_card(id, album, &held.playback, cx)
-                            .tile(card)
-                            .flat()
-                            .aria_position_in_set(position + 1)
-                            .aria_size_of_set(albums)
-                            .into_any_element()
+                        Some(cards::album_card(id, album, &held.playback, cx))
                     })
                     .into_any_element(),
             );
@@ -769,20 +756,11 @@ impl DetailView {
                 CardRail::new("detail-similar", 1, t!("album-similar-artists"), width)
                     .subject(subject)
                     .cards(artists, move |position, _, cx| {
-                        let Some(view) = opened.upgrade() else {
-                            return div().into_any_element();
-                        };
+                        let view = opened.upgrade()?;
                         let held = view.read(cx);
-                        let Some(artist) = held.detail.read(cx).similar().get(position) else {
-                            return div().into_any_element();
-                        };
+                        let artist = held.detail.read(cx).similar().get(position)?;
                         let id = SharedString::from(format!("detail-similar-{}", artist.id));
-                        cards::artist_card(id, artist, &held.playback, cx)
-                            .tile(card)
-                            .flat()
-                            .aria_position_in_set(position + 1)
-                            .aria_size_of_set(artists)
-                            .into_any_element()
+                        Some(cards::artist_card(id, artist, &held.playback, cx))
                     })
                     .into_any_element(),
             );
@@ -866,7 +844,7 @@ impl Render for DetailView {
             )
         });
 
-        let rails = self.recommended(window, cx);
+        let rails = self.recommended(cx);
         let release_at = self
             .detail
             .read(cx)

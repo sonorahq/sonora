@@ -35,13 +35,39 @@ pub(crate) fn clock_ems(total: Duration, time_left: bool) -> f32 {
     }
 }
 
-/// The clock on the right of a seek bar. The player bar and the fullscreen player both use it,
-/// so they count down the same way. With `time_left` it reads the time still to play with a
-/// minus sign, and `spoken` holds what a screen reader says for it. Otherwise it reads the
-/// track's length and has no spoken form.
+/// The right seek clock, with a spoken countdown when showing time left.
+#[derive(Default)]
 pub(crate) struct EndClock {
     pub(crate) text: SharedString,
     pub(crate) spoken: Option<SharedString>,
+}
+
+/// The progress and clocks a seek bar shows, with radio time left blank.
+#[derive(Default)]
+pub(crate) struct SeekTime {
+    pub(crate) progress: f32,
+    pub(crate) elapsed: SharedString,
+    pub(crate) end: EndClock,
+}
+
+impl SeekTime {
+    /// Formats playback time for render, using a pending drag in place of playback progress.
+    pub(crate) fn of(
+        elapsed: Duration,
+        total: Duration,
+        pending: Option<f32>,
+        live: bool,
+        time_left: bool,
+    ) -> Self {
+        match live {
+            true => Self::default(),
+            false => Self {
+                progress: pending.unwrap_or_else(|| fraction(elapsed, total)),
+                elapsed: clock(elapsed),
+                end: EndClock::of(elapsed, total, time_left),
+            },
+        }
+    }
 }
 
 impl EndClock {

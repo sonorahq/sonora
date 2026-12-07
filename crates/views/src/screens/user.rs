@@ -121,13 +121,10 @@ impl UserView {
                     .heading("user-playlists-heading", 2)
             })
             .when(empty, |this| {
-                let label = t!("user-playlists-empty");
                 this.child(
-                    div()
-                        .id("user-playlists-empty")
-                        .role(Role::Status)
-                        .aria_label(label.clone())
-                        .child(Label::new(label).vacant()),
+                    Label::new(t!("user-playlists-empty"))
+                        .vacant()
+                        .status("user-playlists-empty"),
                 )
             })
             .when(!empty, |this| {

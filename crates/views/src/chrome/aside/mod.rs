@@ -8,9 +8,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 
 use gpui::accesskit::Role;
-use gpui::{
-    AnyElement, App, Context, Div, Entity, Pixels, Render, SharedString, Window, canvas, div, px,
-};
+use gpui::{AnyElement, App, Context, Div, Entity, Pixels, Render, Window, canvas, div, px};
 use i18n::t;
 use state::{Playback, Queue, SideTab};
 use ui::{ActiveTheme as _, Label, snapped};
@@ -40,6 +38,21 @@ pub(crate) struct Aside {
     sheet: Entity<LyricsSheet>,
 }
 
+/// Where and whether a panel is drawn, which the queue and the lyrics sheet each hold. Its
+/// setters answer whether the panel has to draw again.
+struct PanelFrame {
+    /// Whether the panel stands in the workspace with its title, rather than in the fullscreen
+    /// player.
+    titled: bool,
+    /// How far above the panel's bottom its scrollbar ends, clear of the fullscreen corner.
+    bar_clearance: Pixels,
+    /// Whether the panel is drawn anywhere. A hidden one leaves what it shows alone, and draws
+    /// once as it shows again to catch up with it.
+    visible: bool,
+    /// What the render could not measure, which the layout of its frame asks another frame for.
+    remeasure: Rc<Remeasure>,
+}
+
 /// What a render of a panel found it could not measure yet, which the layout of the same frame
 /// answers by asking for one more, a few times in a row at most.
 #[derive(Default)]
@@ -54,36 +67,32 @@ struct Remeasure {
 /// title and the controls keep clear of the corner button.
 #[derive(IntoElement)]
 struct PanelHeader {
-    title: SharedString,
+    /// The Fluent key of the title, resolved only when the title is drawn.
+    title: &'static str,
     titled: bool,
     controls: Option<AnyElement>,
 }
 
 impl Aside {
+    /// A panel on `tab`, with its title in the workspace when `titled`, or without one in the
+    /// fullscreen player.
     pub(crate) fn new(
         queue: Entity<Queue>,
         playback: Entity<Playback>,
         tab: SideTab,
+        titled: bool,
         cx: &mut Context<Self>,
     ) -> Self {
-        let queue_shown = tab == SideTab::Queue;
-        let sheet_shown = tab == SideTab::Lyrics;
-        let sheet = cx.new(|cx| LyricsSheet::new(&queue, playback.clone(), sheet_shown, cx));
+        let queue_frame = PanelFrame::new(titled, tab == SideTab::Queue);
+        let sheet_frame = PanelFrame::new(titled, tab == SideTab::Lyrics);
 
         Self {
             tab,
-            titled: true,
+            titled,
             shown: true,
-            queue: cx.new(|cx| QueuePanel::new(queue, playback, queue_shown, cx)),
-            sheet,
+            sheet: cx.new(|cx| LyricsSheet::new(&queue, playback.clone(), sheet_frame, cx)),
+            queue: cx.new(|cx| QueuePanel::new(queue, playback, queue_frame, cx)),
         }
-    }
-
-    /// Takes the title away, for the panel the fullscreen player shows.
-    pub(crate) fn strip(&mut self, cx: &mut Context<Self>) {
-        self.titled = false;
-        self.queue.update(cx, |queue, _| queue.strip());
-        self.sheet.update(cx, |sheet, _| sheet.strip());
     }
 
     /// Says whether the panel is drawn anywhere. A hidden one stops redrawing as the position,
@@ -100,10 +109,7 @@ impl Aside {
     /// Ends the panel's scrollbars `clearance` above its bottom, so they stop short of a control
     /// floating over its foot. The rows and verses keep their place.
     pub(crate) fn set_bar_clearance(&mut self, clearance: Pixels, cx: &mut Context<Self>) {
-        self.queue
-            .update(cx, |queue, cx| queue.set_bar_clearance(clearance, cx));
-        self.sheet
-            .update(cx, |sheet, cx| sheet.set_bar_clearance(clearance, cx));
+        self.reframe(cx, |frame, _| frame.set_bar_clearance(clearance));
     }
 
     /// Whether a track menu is open over the panel, which keeps the fullscreen chrome awake.
@@ -136,14 +142,14 @@ impl Aside {
         self.queue.update(cx, |queue, cx| queue.dismiss(cx));
     }
 
-    /// The floating follow and return buttons of a fullscreen aside, which leaves them out of
-    /// its own render. The fullscreen player draws them over the panel itself, so they stay
-    /// above the visualizer it lays over the panel's text.
-    pub(crate) fn perches(&self, window: &Window, cx: &mut Context<Self>) -> Vec<Div> {
+    /// The floating follow or return button of a fullscreen aside, which leaves it out of its
+    /// own render. The fullscreen player draws it over the panel itself, so it stays above the
+    /// visualizer it lays over the panel's text.
+    pub(crate) fn perch(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         match self.tab {
-            SideTab::Queue => self.queue.update(cx, |queue, cx| queue.perches(window, cx)),
-            SideTab::Lyrics => self.sheet.update(cx, |sheet, cx| sheet.perches(cx)),
-            SideTab::Members => Vec::new(),
+            SideTab::Queue => self.queue.read(cx).recall(window, cx),
+            SideTab::Lyrics => self.sheet.update(cx, |sheet, cx| sheet.follow(cx)),
+            SideTab::Members => None,
         }
     }
 
@@ -151,20 +157,86 @@ impl Aside {
     /// shown panel is.
     fn show_tab(&mut self, cx: &mut Context<Self>) {
         let (shown, tab) = (self.shown, self.tab);
+        self.reframe(cx, |frame, of| frame.set_visible(shown && tab == of));
+    }
+
+    /// Changes the frames of the queue and the sheet, each with its own tab, and draws again
+    /// every panel whose frame `change` says it moved.
+    fn reframe(&self, cx: &mut Context<Self>, change: impl Fn(&mut PanelFrame, SideTab) -> bool) {
         self.queue.update(cx, |queue, cx| {
-            queue.set_visible(shown && tab == SideTab::Queue, cx)
+            if change(&mut queue.panel, SideTab::Queue) {
+                cx.notify();
+            }
         });
         self.sheet.update(cx, |sheet, cx| {
-            sheet.set_visible(shown && tab == SideTab::Lyrics, cx)
+            if change(&mut sheet.panel, SideTab::Lyrics) {
+                cx.notify();
+            }
         });
     }
 }
 
+impl PanelFrame {
+    fn new(titled: bool, visible: bool) -> Self {
+        Self {
+            titled,
+            bar_clearance: Pixels::ZERO,
+            visible,
+            remeasure: Rc::default(),
+        }
+    }
+
+    /// Says whether the panel is drawn anywhere, and answers true as it shows again, when it has
+    /// to draw to catch up.
+    fn set_visible(&mut self, visible: bool) -> bool {
+        if self.visible == visible {
+            return false;
+        }
+        self.visible = visible;
+        if visible {
+            self.remeasure.asked.set(0);
+        }
+        visible
+    }
+
+    /// Draws the panel again for something it shows, but only while it is drawn anywhere.
+    fn redraw<T: 'static>(&self, cx: &mut Context<T>) {
+        if self.visible {
+            cx.notify();
+        }
+    }
+
+    /// Ends the panel's scrollbar `clearance` above its bottom, and answers whether that moved it.
+    fn set_bar_clearance(&mut self, clearance: Pixels) -> bool {
+        if self.bar_clearance == clearance {
+            return false;
+        }
+        self.bar_clearance = clearance;
+        true
+    }
+
+    /// Places a floating control the way every sidebar does in the workspace, or above the
+    /// fullscreen transport.
+    fn raise_perch(&self, perch: Div, cx: &App) -> Div {
+        match self.titled {
+            true => Chrome::sidebar_perch(perch, cx),
+            false => perch.bottom_16(),
+        }
+    }
+
+    /// How far the panel's content runs under the player bar. Only workspace asides sit behind
+    /// it, while fullscreen keeps its own clearance.
+    fn bottom(&self, cx: &App) -> Pixels {
+        match self.titled {
+            true => Chrome::bottom(cx),
+            false => Pixels::ZERO,
+        }
+    }
+}
+
 impl Remeasure {
-    /// Ends a render: clears the count of frames asked for once the render measured everything,
-    /// and gives the element over the whole panel that, once its frame is laid out with room
-    /// for the panel, asks for one more frame to measure what the render could not. It asks at
-    /// most `REMEASURE` frames in a row, and none for a panel laid out with no room at all.
+    /// Ends a render with the element over the whole panel that asks for one more frame, once
+    /// laid out with room, to measure what the render could not, at most `REMEASURE` in a row.
     fn finish(self: &Rc<Self>) -> impl IntoElement {
         if !self.wanted.get() {
             self.asked.set(0);
@@ -186,12 +258,18 @@ impl Remeasure {
 }
 
 impl PanelHeader {
-    fn new(title: SharedString, titled: bool) -> Self {
+    fn new(title: &'static str) -> Self {
         Self {
             title,
-            titled,
+            titled: true,
             controls: None,
         }
+    }
+
+    /// Leaves the title out unless `titled`, for the panel the fullscreen player shows.
+    fn titled(mut self, titled: bool) -> Self {
+        self.titled = titled;
+        self
     }
 
     fn controls(mut self, controls: impl IntoElement) -> Self {
@@ -215,7 +293,7 @@ impl RenderOnce for PanelHeader {
             .pl_4()
             .pr_2()
             .when(self.titled, |this| {
-                this.child(Label::new(self.title).eyebrow())
+                this.child(Label::new(i18n::lookup(self.title, None)).eyebrow())
             })
             .when(!self.titled, |this| {
                 this.justify_end().pr(theme.metrics.control + px(8.))
@@ -243,26 +321,8 @@ impl Render for Aside {
                 SideTab::Queue => this.child(self.queue.clone()),
                 SideTab::Lyrics => this.child(self.sheet.clone()),
                 SideTab::Members => this.when(self.titled, |this| {
-                    this.child(PanelHeader::new(t!("members-title"), true))
+                    this.child(PanelHeader::new("members-title"))
                 }),
             })
-    }
-}
-
-/// Places a floating control the way every sidebar does in the workspace, or above the
-/// fullscreen transport.
-fn raise_perch(titled: bool, perch: Div, cx: &App) -> Div {
-    match titled {
-        true => Chrome::sidebar_perch(perch, cx),
-        false => perch.bottom_16(),
-    }
-}
-
-/// How far a panel's content runs under the player bar. Only workspace asides sit behind it,
-/// while fullscreen keeps its own clearance.
-fn bottom(titled: bool, cx: &App) -> Pixels {
-    match titled {
-        true => Chrome::bottom(cx),
-        false => Pixels::ZERO,
     }
 }

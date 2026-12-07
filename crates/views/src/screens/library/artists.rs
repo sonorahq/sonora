@@ -121,17 +121,6 @@ impl ArtistSource {
         self.reach.marks_local(self.artists(cx).mixed())
     }
 
-    fn index_cell(&self, cell: &Cell<ArtistField>, artist: &SavedArtist, cx: &App) -> AnyElement {
-        let origin = Origin::artist(artist.id.clone()).named(artist.name.clone());
-        let playing = self.playback.read(cx).playing_from(&origin, cx);
-        IndexCell::new(cell)
-            .playing(playing)
-            .toggles(&self.playback, move |playback, cx| {
-                playback.play_origin(origin.clone(), cx)
-            })
-            .into_any_element()
-    }
-
     pub(super) fn at(&self, row: usize, cx: &App) -> Option<SavedArtist> {
         self.artists(cx).get(row).cloned()
     }
@@ -316,7 +305,13 @@ impl TableSource for ArtistSource {
         };
 
         if cell.field == ArtistField::Index {
-            return self.index_cell(&cell, artist, cx);
+            return IndexCell::new(&cell)
+                .origin(
+                    Origin::artist(artist.id.clone()).named(artist.name.clone()),
+                    &self.playback,
+                    cx,
+                )
+                .into_any_element();
         }
 
         match cell.field {
@@ -324,14 +319,14 @@ impl TableSource for ArtistSource {
                 .face()
                 .into_any_element(),
             ArtistField::Name => TextCell::new(&cell, artist.name.clone())
-                .color(theme.foreground)
+                .text_color(theme.foreground)
                 .local(self.marks_local(cx) && Shelf::of(&artist.id).local())
                 .into_any_element(),
             ArtistField::AddedAt => TextCell::new(&cell, format::stamp(artist.added_at))
-                .color(muted)
+                .text_color(muted)
                 .into_any_element(),
             ArtistField::LikedAt => TextCell::new(&cell, format::stamp(self.liked_at(artist, cx)))
-                .color(muted)
+                .text_color(muted)
                 .into_any_element(),
             ArtistField::Index | ArtistField::Random => cell.frame().into_any_element(),
         }

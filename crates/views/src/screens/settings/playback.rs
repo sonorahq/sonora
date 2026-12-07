@@ -130,10 +130,9 @@ impl SettingsView {
         let on = self.playback.read(cx).keep_tracks();
         let unavailable = self.soloist_plays(cx);
 
-        Row::new(
+        Row::switch(
             t!("settings-keep-tracks"),
             Switch::new("keep-tracks", on)
-                .name(t!("settings-keep-tracks"))
                 .disabled(unavailable)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.playback
@@ -275,11 +274,7 @@ impl SettingsView {
         )
         .flex_none();
 
-        Row::new(
-            t!("settings-stream-format"),
-            formats.name(t!("settings-stream-format")),
-        )
-        .into_any_element()
+        Row::tabs(t!("settings-stream-format"), formats).into_any_element()
     }
 
     pub(super) fn stream_bitrate_row(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -320,11 +315,7 @@ impl SettingsView {
                 }),
         );
 
-        Row::new(
-            t!("settings-stream-bitrate"),
-            picker.name(t!("settings-stream-bitrate")),
-        )
-        .into_any_element()
+        Row::picker(t!("settings-stream-bitrate"), picker).into_any_element()
     }
 
     pub(super) fn stay_awake_row(&self, cx: &mut Context<Self>) -> AnyElement {

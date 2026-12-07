@@ -1756,11 +1756,10 @@ impl SettingsView {
         if hits.is_empty() {
             let empty = t!("search-no-matches");
             return div().child(
-                div()
-                    .id("settings-results-empty")
-                    .role(Role::Label)
-                    .aria_value(empty.clone())
-                    .child(Vacancy::new(empty).icon("icons/search.svg").py_6()),
+                Vacancy::new(empty)
+                    .icon("icons/search.svg")
+                    .py_6()
+                    .spoken("settings-results-empty"),
             );
         }
         let row = snapped(theme.metrics.list_row, window);

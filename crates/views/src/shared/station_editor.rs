@@ -1,12 +1,11 @@
 use gpui::prelude::*;
 use gpui::{
-    App, Context, Entity, FocusHandle, Global, PathPromptOptions, Render, Task, Window, div,
+    App, Context, Entity, Focusable as _, Global, PathPromptOptions, Render, Task, Window, div,
 };
 use i18n::t;
 use music::StationDraft;
 use state::{Listed, Sonora};
-use ui::{ActiveTheme as _, Artwork, Button, Modal};
-use ui::{Dismiss, FORM_CONTEXT, Field, Form, Input, Submit};
+use ui::{ActiveTheme as _, Artwork, Button, Field, Form, Input, Modal, ModalFocus};
 
 use crate::shared::station_menu::import;
 
@@ -29,8 +28,7 @@ pub(crate) struct StationEditor {
     /// Whether Save was pressed with a field left wrong, so the fields say what is wrong.
     tried: bool,
     picking: Option<Task<()>>,
-    focus: FocusHandle,
-    restore: Option<FocusHandle>,
+    focus: ModalFocus,
 }
 
 struct Installed(Entity<StationEditor>);
@@ -57,8 +55,7 @@ impl StationEditor {
                     cover,
                     tried: false,
                     picking: None,
-                    focus: cx.focus_handle(),
-                    restore: None,
+                    focus: ModalFocus::new(cx),
                 }
             });
             cx.set_global(Installed(editor));
@@ -77,7 +74,6 @@ impl StationEditor {
             _ => None,
         };
         let station = station.unwrap_or_default();
-        self.restore = window.focused(cx);
         self.tried = false;
         self.picking = None;
         for (input, text) in [
@@ -89,8 +85,11 @@ impl StationEditor {
             input.update(cx, |input, cx| input.set_text(text, cx));
         }
         match edit {
-            StationEdit::Delete(_) => window.focus(&self.focus, cx),
-            _ => self.name.update(cx, |input, cx| input.focus(window, cx)),
+            StationEdit::Delete(_) => self.focus.take_own(window, cx),
+            _ => {
+                let target = self.name.read(cx).focus_handle(cx);
+                self.focus.take(&target, window, cx);
+            }
         }
         self.edit = Some(edit);
         cx.notify();
@@ -99,9 +98,7 @@ impl StationEditor {
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.edit = None;
         self.picking = None;
-        if let Some(focus) = self.restore.take() {
-            window.focus(&focus, cx);
-        }
+        self.focus.release(window, cx);
         cx.notify();
     }
 
@@ -249,62 +246,49 @@ impl Render for StationEditor {
             StationEdit::Create | StationEdit::Change(_) => None,
         };
 
-        div()
-            .absolute()
-            .inset_0()
-            .key_context(FORM_CONTEXT)
-            .track_focus(&self.focus)
-            .on_action(cx.listener(|this, _: &Dismiss, window, cx| {
-                cx.stop_propagation();
-                this.close(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &Submit, window, cx| {
-                cx.stop_propagation();
-                this.apply(window, cx);
-            }))
-            .child(
-                Modal::new("station-editor", title)
-                    .w(theme.metrics.cover * 3.6)
-                    .when_some(detail, Modal::detail)
-                    .when(!deleting, |modal| modal.child(self.form(cx)))
-                    // A list of stations comes in from a file rather than one at a time, on a
-                    // row of its own as the playlist dialog offers its imports
-                    .when(matches!(edit, StationEdit::Create), |modal| {
-                        modal.child(
-                            div().flex().child(
-                                Button::new("import-stations-file")
-                                    .outline()
-                                    .small()
-                                    .icon("icons/file-music.svg")
-                                    .label(t!("menu-import-stations"))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.close(window, cx);
-                                        import(cx);
-                                    })),
-                            ),
-                        )
-                    })
-                    .action(
-                        Button::new("cancel-station-edit")
-                            .ghost()
-                            .label(t!("common-cancel"))
-                            .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
-                    )
-                    .action(
-                        Button::new("apply-station-edit")
-                            .when_else(
-                                deleting,
-                                |button| button.destructive(),
-                                |button| button.primary(),
-                            )
-                            .label(match deleting {
-                                true => t!("common-delete"),
-                                false => t!("common-save"),
-                            })
-                            .on_click(cx.listener(|this, _, window, cx| this.apply(window, cx))),
-                    )
-                    .on_dismiss(cx.listener(|this, _, window, cx| this.close(window, cx))),
+        Modal::new("station-editor", title)
+            .focus(self.focus.handle())
+            .w(theme.metrics.cover * 3.6)
+            .when_some(detail, Modal::detail)
+            .when(!deleting, |modal| modal.child(self.form(cx)))
+            // A list of stations comes in from a file rather than one at a time, on a
+            // row of its own as the playlist dialog offers its imports
+            .when(matches!(edit, StationEdit::Create), |modal| {
+                modal.child(
+                    div().flex().child(
+                        Button::new("import-stations-file")
+                            .outline()
+                            .small()
+                            .icon("icons/file-music.svg")
+                            .label(t!("menu-import-stations"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.close(window, cx);
+                                import(cx);
+                            })),
+                    ),
+                )
+            })
+            .action(
+                Button::new("cancel-station-edit")
+                    .ghost()
+                    .label(t!("common-cancel"))
+                    .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
             )
+            .action(
+                Button::new("apply-station-edit")
+                    .when_else(
+                        deleting,
+                        |button| button.destructive(),
+                        |button| button.primary(),
+                    )
+                    .label(match deleting {
+                        true => t!("common-delete"),
+                        false => t!("common-save"),
+                    })
+                    .on_click(cx.listener(|this, _, window, cx| this.apply(window, cx))),
+            )
+            .on_dismiss(cx.listener(|this, _, window, cx| this.close(window, cx)))
+            .on_submit(cx.listener(|this, _, window, cx| this.apply(window, cx)))
             .into_any_element()
     }
 }

@@ -1,13 +1,10 @@
-use std::collections::HashMap;
-
 use gpui::{App, Entity};
 
 use state::{AppSettings, FilterValue};
-use ui::{Filter, FilterChange, Listing};
+use ui::{Filter, FilterChange, Listing, Sorting, TableDelegate, TableSource};
 
-/// Where a table's column layout, sort and filters are kept in `AppSettings`. The layout lives
-/// under `layout` and the sort and filters under `sort`, which tells apart tables that share
-/// columns but sort on their own, like the detail page's playlists and albums.
+/// Settings keys for a table's layout and its sort and filters.
+/// Separate keys let albums and playlists share columns while sorting independently.
 #[derive(Clone, Copy)]
 pub(crate) struct TableMemory<'a> {
     pub layout: &'a str,
@@ -23,7 +20,28 @@ impl<'a> TableMemory<'a> {
         }
     }
 
-    /// Saves the table's layout, sort and filters as they stand now.
+    /// Gives a table being built its stored layout and sort. A table with no sort stored keeps
+    /// the one it was built with.
+    pub(crate) fn recall<S: TableSource>(
+        self,
+        settings: &Entity<AppSettings>,
+        delegate: &mut TableDelegate<S>,
+        cx: &App,
+    ) {
+        let settings = settings.read(cx);
+        delegate.set_layout(settings.table(self.layout), cx);
+        if let Some(sorting) = settings.sorting(self.sort) {
+            delegate.set_sorting(sorting, cx);
+        }
+    }
+
+    /// The stored sort, `None` for a table left unsorted or with no sort stored.
+    pub(crate) fn sorting(self, settings: &Entity<AppSettings>, cx: &App) -> Option<Sorting> {
+        settings.read(cx).sorting(self.sort).flatten()
+    }
+
+    /// Saves layout, sort and filters, retaining stored axes absent while rows load.
+    /// A whole axis removes its stored filter.
     pub(crate) fn store(self, settings: &Entity<AppSettings>, table: &dyn Listing, cx: &mut App) {
         let layout = table.layout(cx);
         let sorting = table.sorting(cx);
@@ -32,15 +50,32 @@ impl<'a> TableMemory<'a> {
         settings.update(cx, |settings, cx| {
             settings.set_table(self.layout, layout, cx);
             settings.set_sorting(self.sort, sorting, cx);
-            let filters = merged(axes, settings.filters(self.sort).unwrap_or_default());
+            let mut filters = settings.filters(self.sort).unwrap_or_default();
+            for axis in axes {
+                match axis {
+                    Filter::Range(axis) if axis.whole() => {
+                        filters.remove(axis.key);
+                    }
+                    Filter::Range(axis) => {
+                        filters.insert(
+                            axis.key.to_owned(),
+                            FilterValue::Range(axis.value.0, axis.value.1),
+                        );
+                    }
+                    Filter::Flag(axis) if axis.on => {
+                        filters.insert(axis.key.to_owned(), FilterValue::Flag(true));
+                    }
+                    Filter::Flag(axis) => {
+                        filters.remove(axis.key);
+                    }
+                }
+            }
             settings.set_filters(self.sort, filters, cx);
         });
     }
 
-    /// Applies the stored filters the table has not narrowed itself yet. Ranges clamp to the
-    /// current bounds, so a span saved before its rows arrived still lands, while one the
-    /// library outgrew stays whole instead of filtering everything out. Stored keys the table no
-    /// longer names are ignored.
+    /// Restores known filters, clamping ranges to current bounds.
+    /// A range covering all current rows stays unfiltered as the library grows.
     pub(crate) fn restore(self, settings: &Entity<AppSettings>, table: &dyn Listing, cx: &mut App) {
         let Some(stored) = settings.read(cx).filters(self.sort) else {
             return;
@@ -70,34 +105,4 @@ impl<'a> TableMemory<'a> {
             }
         }
     }
-}
-
-/// Merges the current axes into the stored ones: a narrowed axis upserts its key, a whole one
-/// drops it, and an axis the table does not name right now leaves storage alone. That last
-/// rule is what keeps a saved year span alive while its rows are still loading, and resetting
-/// a table clears its entry on the next store.
-fn merged(
-    axes: Vec<Filter>,
-    mut stored: HashMap<String, FilterValue>,
-) -> HashMap<String, FilterValue> {
-    for axis in axes {
-        match axis {
-            Filter::Range(axis) if axis.whole() => {
-                stored.remove(axis.key);
-            }
-            Filter::Range(axis) => {
-                stored.insert(
-                    axis.key.to_owned(),
-                    FilterValue::Range(axis.value.0, axis.value.1),
-                );
-            }
-            Filter::Flag(axis) if axis.on => {
-                stored.insert(axis.key.to_owned(), FilterValue::Flag(true));
-            }
-            Filter::Flag(axis) => {
-                stored.remove(axis.key);
-            }
-        }
-    }
-    stored
 }

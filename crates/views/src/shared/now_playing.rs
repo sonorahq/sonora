@@ -79,7 +79,7 @@ pub(crate) fn track_details<V: 'static>(
         .when(explicit, |this| {
             this.child(div().flex_none().child(Badge::explicit()))
         })
-        .child(LikeButton::new(track, playback));
+        .child(LikeButton::new(track, playback, cx));
     let headline = match centered {
         true => {
             // Equal clearance on both sides keeps the title itself centered. Actions sit

@@ -1,18 +1,19 @@
 use std::cell::RefCell;
 use std::panic::Location;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Context, Div, ElementId, Entity, HighlightStyle, Hsla, MouseButton, Pixels,
-    SharedString, Stateful, Task, Window, div, px, relative, rems, svg,
+    SharedString, Stateful, StyleRefinement, Task, Window, div, px, relative, rems, svg,
 };
 use i18n::t;
 use music::{ArtistRef, Contributor};
 use router::{Destination, Link as _};
-use state::{Playback, Sonora};
+use state::{Origin, Playback, Sonora};
 use ui::{
     ActiveTheme as _, Artwork, Avatar, Badge, Cell, ClippedText, InlineLinks, Pinnable, ROW_GROUP,
     STACKED_LEADING, Tails as _, Text, Theme, clock,
@@ -154,6 +155,16 @@ impl IndexCell {
         self.toggle = Some((playback.clone(), Box::new(start)));
         self
     }
+
+    /// Makes the row the head of `origin`, marked while playback runs from there and starting
+    /// it when pressed.
+    pub(crate) fn origin(self, origin: Origin, playback: &Entity<Playback>, cx: &App) -> Self {
+        let playing = playback.read(cx).playing_from(&origin, cx);
+        self.playing(playing)
+            .toggles(playback, move |playback, cx| {
+                playback.play_origin(origin.clone(), cx)
+            })
+    }
 }
 
 impl RenderOnce for IndexCell {
@@ -291,8 +302,8 @@ pub(crate) struct LinkCell {
     id: &'static str,
     value: SharedString,
     to: Destination,
-    color: Option<Hsla>,
     menu: Option<Item>,
+    credit: Option<Arc<Contributor>>,
 }
 
 impl LinkCell {
@@ -309,19 +320,26 @@ impl LinkCell {
             id,
             value: value.into(),
             to,
-            color: None,
             menu: None,
+            credit: None,
         }
-    }
-
-    pub(crate) fn color(mut self, color: Hsla) -> Self {
-        self.color = Some(color);
-        self
     }
 
     pub(crate) fn menu(mut self, item: Item) -> Self {
         self.menu = Some(item);
         self
+    }
+
+    /// Puts the face of whoever added the row before the text, linked to their page.
+    pub(crate) fn credit(mut self, added: Arc<Contributor>) -> Self {
+        self.credit = Some(added);
+        self
+    }
+}
+
+impl Styled for LinkCell {
+    fn style(&mut self) -> &mut StyleRefinement {
+        self.base.style()
     }
 }
 
@@ -349,9 +367,11 @@ impl RenderOnce for LinkCell {
             .child(ClippedText::new("text", value).quiet(self.tipped));
 
         self.base
-            .when_some(self.color, |this, color| this.text_color(color))
             .flex()
             .items_center()
+            .when_some(self.credit, |this, added| {
+                this.gap_2().child(portrait(&added, self.row))
+            })
             .child(text)
     }
 }
@@ -400,10 +420,9 @@ pub(crate) struct TextCell {
     tipped: bool,
     id: ElementId,
     value: SharedString,
-    color: Option<Hsla>,
     tabular: bool,
     local: bool,
-    credit: Option<Contributor>,
+    credit: Option<Arc<Contributor>>,
 }
 
 impl TextCell {
@@ -415,7 +434,6 @@ impl TextCell {
             tipped: cell.tipped,
             id: Location::caller().into(),
             value: value.into(),
-            color: None,
             tabular: false,
             local: false,
             credit: None,
@@ -430,11 +448,6 @@ impl TextCell {
         length
     }
 
-    pub(crate) fn color(mut self, color: Hsla) -> Self {
-        self.color = Some(color);
-        self
-    }
-
     /// Follows the text with the badge of a local file, on a library page that mixes both
     /// shelves.
     pub(crate) fn local(mut self, local: bool) -> Self {
@@ -443,9 +456,15 @@ impl TextCell {
     }
 
     /// Puts the face of whoever added the row before the text, linked to their page.
-    pub(crate) fn credit(mut self, added: Option<&Contributor>) -> Self {
-        self.credit = added.cloned();
+    pub(crate) fn credit(mut self, added: Arc<Contributor>) -> Self {
+        self.credit = Some(added);
         self
+    }
+}
+
+impl Styled for TextCell {
+    fn style(&mut self) -> &mut StyleRefinement {
+        self.base.style()
     }
 }
 
@@ -457,14 +476,11 @@ impl RenderOnce for TextCell {
             tipped,
             id,
             value,
-            color,
             tabular,
             local,
             credit,
         } = self;
-        let base = base
-            .when_some(color, |this, color| this.text_color(color))
-            .when(tabular, |this| this.font_features(ui::tabular()));
+        let base = base.when(tabular, |this| this.font_features(ui::tabular()));
         match (credit, local) {
             (Some(added), _) => base
                 .flex()
@@ -518,10 +534,7 @@ impl RenderOnce for LocalBadge {
 /// column under the title.
 #[derive(IntoElement)]
 pub(crate) struct TitleCell {
-    frame: Div,
-    middle: Div,
-    row: usize,
-    tipped: bool,
+    cell: Cell<()>,
     value: SharedString,
     subtitle: Option<(usize, HighlightStyle)>,
     color: Option<Hsla>,
@@ -534,10 +547,7 @@ pub(crate) struct TitleCell {
 impl TitleCell {
     pub(crate) fn new<F>(cell: &Cell<F>, value: impl Into<SharedString>) -> Self {
         Self {
-            frame: cell.frame(),
-            middle: cell.middle(),
-            row: cell.row,
-            tipped: cell.tipped,
+            cell: cell.bare(),
             value: value.into(),
             subtitle: None,
             color: None,
@@ -586,10 +596,11 @@ impl TitleCell {
 
 impl RenderOnce for TitleCell {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let row = self.cell.row;
         let value = self.value;
-        let shown = ClippedText::new("text", value.clone()).quiet(self.tipped);
+        let shown = ClippedText::new("text", value.clone()).quiet(self.cell.tipped);
         let text = div()
-            .id(("track-title", self.row))
+            .id(("track-title", row))
             .role(Role::Paragraph)
             .aria_label(value.clone())
             .min_w_0()
@@ -612,10 +623,10 @@ impl RenderOnce for TitleCell {
                 .h(rems(STACKED_LEADING))
                 .line_height(relative(STACKED_LEADING)),
             false => self
-                .frame
+                .cell
+                .frame()
                 .when_some(color, |this, color| this.text_color(color)),
         };
-        let row = self.row;
         let top = top
             .flex()
             .items_center()
@@ -637,7 +648,8 @@ impl RenderOnce for TitleCell {
         let Some(under) = self.under else {
             return top.into_any_element();
         };
-        self.middle
+        self.cell
+            .middle()
             .flex_col()
             .items_start()
             .justify_center()
@@ -731,56 +743,6 @@ impl RenderOnce for ArtworkCell {
                 fallback: self.fallback,
             }),
         })
-    }
-}
-
-/// Who added a row, by face and name, each linked to their page.
-#[derive(IntoElement)]
-pub(crate) struct AddedByCell {
-    base: Div,
-    row: usize,
-    tipped: bool,
-    added: Contributor,
-    color: Option<Hsla>,
-}
-
-impl AddedByCell {
-    pub(crate) fn new<F>(cell: &Cell<F>, added: &Contributor) -> Self {
-        Self {
-            base: cell.frame(),
-            row: cell.row,
-            tipped: cell.tipped,
-            added: added.clone(),
-            color: None,
-        }
-    }
-
-    pub(crate) fn color(mut self, color: Hsla) -> Self {
-        self.color = Some(color);
-        self
-    }
-}
-
-impl RenderOnce for AddedByCell {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let added = self.added;
-        self.base
-            .when_some(self.color, |this, color| this.text_color(color))
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(portrait(&added, self.row))
-            .child(
-                div()
-                    .id(("added-name", self.row))
-                    .role(Role::Link)
-                    .aria_label(SharedString::from(added.name.clone()))
-                    .min_w_0()
-                    .truncate()
-                    .hover(|style| style.underline())
-                    .link(Destination::User(added.id.clone().into()))
-                    .child(ClippedText::new("text", added.name.clone()).quiet(self.tipped)),
-            )
     }
 }
 

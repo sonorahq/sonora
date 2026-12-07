@@ -7,7 +7,7 @@ use crate::shared::hero::release_date_label;
 pub(crate) fn stamp(seconds: Option<i64>) -> SharedString {
     seconds
         .and_then(|seconds| jiff::Timestamp::new(seconds, 0).ok())
-        .and_then(|stamp| music::ReleaseDate::parse(&stamp.strftime("%Y-%m-%d").to_string()))
+        .and_then(|stamp| release_day(stamp.to_zoned_datetime(jiff::tz::TimeZone::UTC).date()))
         .map(release_date_label)
         .unwrap_or_default()
 }
@@ -33,12 +33,18 @@ pub(crate) fn relative_stamp(seconds: Option<i64>) -> SharedString {
             t!("date-yesterday", time = &time)
         }
         _ => {
-            let stamp = played.strftime("%Y-%m-%d").to_string();
-            let date =
-                music::ReleaseDate::parse(&stamp).map_or_else(|| stamp.into(), release_date_label);
+            let date = release_day(played.date()).map_or_else(
+                || played.strftime("%Y-%m-%d").to_string().into(),
+                release_date_label,
+            );
             t!("date-time", date = &date, time = &time)
         }
     }
+}
+
+/// A fraction as a whole percentage, in the words of the active language.
+pub(crate) fn percent(fraction: f32) -> SharedString {
+    t!("unit-percent", value = (fraction * 100.).round() as i64)
 }
 
 /// A count with its thousands grouped by the locale's separator.
@@ -55,6 +61,11 @@ pub(crate) fn count(value: u64) -> SharedString {
         grouped.push_str(std::str::from_utf8(chunk).unwrap_or_default());
     }
     SharedString::from(grouped)
+}
+
+/// A calendar day as the release date it spells.
+fn release_day(date: jiff::civil::Date) -> Option<music::ReleaseDate> {
+    music::ReleaseDate::from_parts(date.year().into(), date.month().into(), date.day().into())
 }
 
 #[cfg(test)]

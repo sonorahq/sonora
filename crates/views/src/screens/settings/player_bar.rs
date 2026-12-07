@@ -57,17 +57,15 @@ impl SettingsView {
         let settings = self.settings.read(cx);
         let on = settings.player_bar_island_page();
         let island = settings.player_bar_island() != PlayerBarIsland::Off;
-        Row::new(
+        Row::switch(
             t!("settings-player-bar-island-page"),
             Switch::new("player-bar-island-page", on)
-                .name(t!("settings-player-bar-island-page"))
                 .disabled(!island)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.settings.update(cx, |settings, cx| {
                         settings.set_player_bar_island_page(!on, cx);
                     });
-                }))
-                .into_any_element(),
+                })),
         )
         .detail(match island {
             true => t!("settings-player-bar-island-page-detail"),
@@ -78,16 +76,13 @@ impl SettingsView {
 
     pub(super) fn player_bar_time_left_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let on = self.settings.read(cx).player_bar_time_left();
-        Row::new(
+        Row::switch(
             t!("settings-player-bar-time-left"),
-            Switch::new("player-bar-time-left", on)
-                .name(t!("settings-player-bar-time-left"))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.settings.update(cx, |settings, cx| {
-                        settings.set_player_bar_time_left(!on, cx);
-                    });
-                }))
-                .into_any_element(),
+            Switch::new("player-bar-time-left", on).on_click(cx.listener(move |this, _, _, cx| {
+                this.settings.update(cx, |settings, cx| {
+                    settings.set_player_bar_time_left(!on, cx);
+                });
+            })),
         )
         .detail(t!("settings-player-bar-time-left-detail"))
         .into_any_element()
@@ -139,17 +134,15 @@ impl SettingsView {
         let settings = self.settings.read(cx);
         let on = settings.player_bar_transparent();
         let blur = settings.blur();
-        Row::new(
+        Row::switch(
             t!("settings-player-bar-transparent"),
             Switch::new("player-bar-transparent", on && blur)
-                .name(t!("settings-player-bar-transparent"))
                 .disabled(!blur)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.settings.update(cx, |settings, cx| {
                         settings.set_player_bar_transparent(!on, cx);
                     });
-                }))
-                .into_any_element(),
+                })),
         )
         .detail(match blur {
             true => t!("settings-player-bar-transparent-detail"),

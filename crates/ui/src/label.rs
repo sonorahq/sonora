@@ -39,7 +39,7 @@ pub trait Faint: Styled + Sized {
 impl<T: Styled> Faint for T {}
 
 /// A line of text in one of the app's looks. Caller styles go over the look's own. Screen
-/// readers reach it once `spoken` or `heading` gives it an id.
+/// readers reach it once `spoken`, `heading` or `status` gives it an id.
 #[derive(IntoElement)]
 pub struct Label {
     text: SharedString,
@@ -60,6 +60,7 @@ pub struct SpokenLabel {
     said: Option<SharedString>,
 }
 
+/// The text size, weight and spacing a label draws with.
 #[derive(Clone, Copy, Default, PartialEq)]
 enum Look {
     #[default]
@@ -76,6 +77,8 @@ enum Voice {
     Label,
     /// A heading at this level, one for a page title and two for a section.
     Heading(usize),
+    /// A status, which screen readers announce as it appears and changes.
+    Status,
 }
 
 impl Label {
@@ -113,9 +116,8 @@ impl Label {
         self
     }
 
-    /// Keeps the width of the widest of `widths`, centred in tabular digits, so the buttons
-    /// either side of a stepper stay put as the value changes. `widths` should hold every value
-    /// the label can show, or at least the longest ones. Only the text reaches screen readers.
+    /// Reserves the widest text, centred with tabular digits, to keep stepper buttons still.
+    /// Supply every possible value or the longest ones, which remain hidden from screen readers.
     pub fn steady(mut self, widths: impl IntoIterator<Item = SharedString>) -> Self {
         self.widths = widths.into_iter().collect();
         self
@@ -126,11 +128,14 @@ impl Label {
         self.voiced(id, Voice::Label)
     }
 
-    /// Lets screen readers reach the text under `id` and list it among the page's headings at
-    /// `level`, one for a page title and two for a section. Screen readers read it as written
-    /// rather than in the capitals an eyebrow is drawn in.
+    /// Announces the text as a heading at `level`, one for a page and two for a section.
     pub fn heading(self, id: impl Into<ElementId>, level: usize) -> SpokenLabel {
         self.voiced(id, Voice::Heading(level))
+    }
+
+    /// Announces the text as a status when it appears or changes.
+    pub fn status(self, id: impl Into<ElementId>) -> SpokenLabel {
+        self.voiced(id, Voice::Status)
     }
 
     fn voiced(self, id: impl Into<ElementId>, voice: Voice) -> SpokenLabel {
@@ -227,6 +232,7 @@ impl RenderOnce for SpokenLabel {
         match self.voice {
             Voice::Label => label.role(Role::Label).aria_value(said),
             Voice::Heading(level) => label.role(Role::Heading).aria_level(level).aria_label(said),
+            Voice::Status => label.role(Role::Status).aria_label(said),
         }
     }
 }

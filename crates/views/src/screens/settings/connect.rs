@@ -47,10 +47,9 @@ impl SettingsView {
             () if youtube(cx) => t!("settings-youtube-cast"),
             () => t!("settings-spotify-connect"),
         };
-        Row::new(
-            label.clone(),
+        Row::switch(
+            label,
             Switch::new("spotify-connect", on && !unavailable)
-                .name(label)
                 .disabled(unavailable)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.settings
@@ -81,11 +80,7 @@ impl SettingsView {
                 }))
         }));
 
-        Row::new(
-            t!("settings-spotify-connect-name"),
-            picker.name(t!("settings-spotify-connect-name")),
-        )
-        .into_any_element()
+        Row::picker(t!("settings-spotify-connect-name"), picker).into_any_element()
     }
 
     pub(super) fn spotify_connect_custom_row(&self, cx: &App) -> AnyElement {

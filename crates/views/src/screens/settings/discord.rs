@@ -6,8 +6,8 @@ use state::{Outcome, Sonora, Toasts};
 use ui::{ActiveTheme as _, Button, Field, Form, Picker, Switch};
 
 use super::Row;
-use super::rows::SettingsButton as _;
 use super::{Group, SettingsView, Slot};
+use crate::shared::row_button::RowButton as _;
 
 impl SettingsView {
     /// The Discord page: the status drawn as Discord shows it, changed by clicking its parts,
@@ -127,7 +127,7 @@ impl SettingsView {
             |id: &'static str, icon: &'static str, key: &'static str, on: bool, cx: &App| {
                 Button::new(id)
                     .icon(icon)
-                    .chip(i18n::lookup(key, None), i18n::lookup(key, None), on, cx)
+                    .chip(i18n::lookup(key, None), None, on, cx)
                     .tooltip(format!("{key}-detail"))
             };
         let shown = [

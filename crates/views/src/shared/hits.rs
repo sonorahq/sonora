@@ -10,9 +10,10 @@ use state::{Hit, Kind, Origin, Playback, Sonora};
 use ui::{ActiveTheme as _, Card, InlineLink, InlineLinks, Pinnable, Text, Theme, clock, tabular};
 
 use crate::shared::artist_links::ArtistLinks as _;
-use crate::shared::cards::{self, track_status};
+use crate::shared::cards;
 use crate::shared::pins::Pinned as _;
 use crate::shared::station_menu::tune_all;
+use crate::shared::tracks::playback_status;
 
 const BULLET: SharedString = SharedString::new_static("·");
 
@@ -66,37 +67,148 @@ pub(crate) trait KindName {
 
 impl HitCard for Hit {
     fn card(&self, place: usize, compact: bool, current: bool, cx: &App) -> Card {
-        card_of(self, place, compact, current, cx)
+        let theme = cx.theme();
+        let local = self.marks_local(cx);
+        let meta = subtitle(self, place, compact, theme);
+        let card = match self {
+            Hit::Song(track) => Card::new(("song", place), track.name.clone())
+                .cover(track.cover.as_deref().map(str::to_owned))
+                .fallback("icons/music.svg")
+                .when(current, |card| card.tint(theme.primary))
+                .when(track.explicit, |card| card.explicit())
+                .trailing(
+                    div()
+                        .flex_none()
+                        .whitespace_nowrap()
+                        .text_size(theme.text(Text::Small))
+                        .text_color(theme.muted_foreground)
+                        .font_features(tabular())
+                        .child(clock(track.duration)),
+                ),
+            Hit::Artist(artist) => Card::new(("artist", place), artist.name.clone())
+                .cover(artist.cover.clone())
+                .fallback(ui::PinKind::Artist.icon())
+                .circle()
+                .underline(),
+            Hit::Album(album) => Card::new(("album", place), album.name.clone())
+                .cover(album.cover.clone())
+                .fallback("icons/disc-3.svg")
+                .underline(),
+            Hit::Playlist(list) => Card::new(("playlist", place), list.name.clone())
+                .cover(list.cover.clone())
+                .fallback("icons/list.svg")
+                .underline(),
+            Hit::Station(station) => Card::new(("station", place), station.name.clone())
+                .cover(station.cover.clone())
+                .fallback("icons/radio.svg")
+                .stops()
+                .when(current, |card| card.tint(theme.primary)),
+        };
+
+        cards::marked_local(card, local)
+            .meta(meta)
+            .when_some(self.pin(), Pinnable::pin)
+            .when(compact, Card::tucked)
+            // The mixed list tags each row with its kind, which the card's name leaves out.
+            .when(compact, |card| card.aria_description(self.kind().noun()))
     }
 
     fn meta(&self, compact: bool) -> SharedString {
-        meta_of(self, compact)
+        match self {
+            Hit::Song(track) => SharedString::from(track.artists.clone()),
+            Hit::Album(album) => SharedString::from(album.artists.clone()),
+            Hit::Artist(artist) => match compact {
+                true => Kind::Artist.noun(),
+                false => match artist.saved {
+                    0 => Kind::Artist.noun(),
+                    count => t!("search-saved", count = count),
+                },
+            },
+            Hit::Playlist(list) => match list.owner.is_empty() {
+                true => Kind::Playlist.noun(),
+                false => SharedString::from(list.owner.clone()),
+            },
+            Hit::Station(station) => match (station.caption(), compact) {
+                (None, _) => Kind::Station.noun(),
+                (Some(caption), true) => format!("{} {caption}", Kind::Station.tag()).into(),
+                (Some(caption), false) => SharedString::from(caption.to_owned()),
+            },
+        }
     }
 
     fn marks_local(&self, cx: &App) -> bool {
-        marks_local_badge(self, cx)
+        !Sonora::global(cx).session.read(cx).local_only() && self.is_local()
     }
 }
 
 impl HitActions for Hit {
     fn enter(&self, playback: &Entity<Playback>, cx: &mut App) {
-        enter_hit(self, playback, cx)
+        self.remember(cx);
+        match self {
+            Hit::Song(track) => playback.update(cx, |playback, cx| playback.play_radio(track, cx)),
+            Hit::Station(station) => tune_all(&station.track(), cx),
+            _ => self.open_page(cx),
+        }
     }
 
     fn toggle(&self, playback: &Entity<Playback>, cx: &mut App) {
-        toggle_hit(self, playback, cx)
+        self.remember(cx);
+        let current = self
+            .plays()
+            .is_some_and(|id| Some(id) == playback_status(playback, cx).0);
+        match self {
+            Hit::Song(track) => playback.update(cx, |playback, cx| match current {
+                true => playback.toggle_play(cx),
+                false => playback.play_radio(track, cx),
+            }),
+            Hit::Station(station) => match current {
+                true => playback.update(cx, |playback, cx| playback.toggle_play(cx)),
+                false => tune_all(&station.track(), cx),
+            },
+            Hit::Artist(_) | Hit::Album(_) | Hit::Playlist(_) => {
+                if let Some(origin) = self.origin() {
+                    playback.update(cx, |playback, cx| playback.toggle_origin(&origin, cx));
+                }
+            }
+        }
     }
 
     fn open_page(&self, cx: &mut App) {
-        open_page_of(self, cx)
+        let destination = match self {
+            Hit::Song(track) => track
+                .id
+                .as_ref()
+                .map(|id| Destination::Song(id.to_string().into())),
+            Hit::Artist(artist) => artist
+                .id
+                .as_ref()
+                .map(|id| Destination::Artist(id.text().into())),
+            Hit::Album(album) => Some(Destination::Album(album.id.text().into())),
+            Hit::Playlist(list) => Some(Destination::Playlist(list.id.text().into())),
+            Hit::Station(_) => Some(Destination::Radio),
+        };
+        if let Some(destination) = destination {
+            navigate(destination, cx);
+        }
     }
 
     fn plays(&self) -> Option<TrackId> {
-        plays_of(self)
+        match self {
+            Hit::Song(track) => track.id.clone(),
+            Hit::Station(station) => station.track().id,
+            Hit::Artist(_) | Hit::Album(_) | Hit::Playlist(_) => None,
+        }
     }
 
     fn origin(&self) -> Option<Origin> {
-        origin_of(self)
+        match self {
+            Hit::Song(_) | Hit::Station(_) => None,
+            Hit::Artist(artist) => {
+                Some(Origin::artist(artist.id.clone()?).named(artist.name.clone()))
+            }
+            Hit::Album(album) => Some(Origin::album(album.id.clone()).named(album.name.clone())),
+            Hit::Playlist(list) => Some(Origin::playlist(list.id.clone()).named(list.name.clone())),
+        }
     }
 }
 
@@ -115,57 +227,6 @@ impl KindName for Kind {
         let noun = self.noun();
         t!("search-tag", kind = &noun)
     }
-}
-
-fn card_of(hit: &Hit, place: usize, compact: bool, current: bool, cx: &App) -> Card {
-    let theme = cx.theme();
-    let local = marks_local_badge(hit, cx);
-    let meta = subtitle(hit, place, compact, theme);
-    let card = match hit {
-        Hit::Song(track) => Card::new(("song", place), track.name.clone())
-            .cover(track.cover.as_deref().map(str::to_owned))
-            .fallback("icons/music.svg")
-            .when(current, |card| card.tint(theme.primary))
-            .when(track.explicit, |card| card.explicit())
-            .trailing(
-                div()
-                    .flex_none()
-                    .whitespace_nowrap()
-                    .text_size(theme.text(Text::Small))
-                    .text_color(theme.muted_foreground)
-                    .font_features(tabular())
-                    .child(clock(track.duration)),
-            ),
-        Hit::Artist(artist) => Card::new(("artist", place), artist.name.clone())
-            .cover(artist.cover.clone())
-            .fallback(ui::PinKind::Artist.icon())
-            .circle()
-            .underline(),
-        Hit::Album(album) => Card::new(("album", place), album.name.clone())
-            .cover(album.cover.clone())
-            .fallback("icons/disc-3.svg")
-            .underline(),
-        Hit::Playlist(list) => Card::new(("playlist", place), list.name.clone())
-            .cover(list.cover.clone())
-            .fallback("icons/list.svg")
-            .underline(),
-        Hit::Station(station) => Card::new(("station", place), station.name.clone())
-            .cover(station.cover.clone())
-            .fallback("icons/radio.svg")
-            .stops()
-            .when(current, |card| card.tint(theme.primary)),
-    };
-
-    cards::marked_local(card, local)
-        .meta(meta)
-        .when_some(hit.pin(), Pinnable::pin)
-        .when(compact, Card::tucked)
-        // The mixed list tags each row with its kind, which the card's name leaves out.
-        .when(compact, |card| card.aria_description(hit.kind().noun()))
-}
-
-fn marks_local_badge(hit: &Hit, cx: &App) -> bool {
-    !Sonora::global(cx).session.read(cx).local_only() && hit.is_local()
 }
 
 /// The line under a hit's name, where every artist, owner and album links to its page.
@@ -203,7 +264,7 @@ fn subtitle(hit: &Hit, place: usize, compact: bool, theme: &Theme) -> AnyElement
             list.owner.clone().into(),
         ),
         Hit::Artist(_) | Hit::Playlist(_) | Hit::Station(_) => {
-            return ui::ClippedText::new("meta", meta_of(hit, compact)).into_any_element();
+            return ui::ClippedText::new("meta", hit.meta(compact)).into_any_element();
         }
     };
 
@@ -239,106 +300,4 @@ fn subtitle(hit: &Hit, place: usize, compact: bool, theme: &Theme) -> AnyElement
             this.child(div().flex_none().child(BULLET)).child(album)
         })
         .into_any_element()
-}
-
-fn meta_of(hit: &Hit, compact: bool) -> SharedString {
-    match hit {
-        Hit::Song(track) => SharedString::from(track.artists.clone()),
-        Hit::Album(album) => SharedString::from(album.artists.clone()),
-        Hit::Artist(artist) => match compact {
-            true => Kind::Artist.noun(),
-            false => held(artist.saved),
-        },
-        Hit::Playlist(list) => match list.owner.is_empty() {
-            true => Kind::Playlist.noun(),
-            false => SharedString::from(list.owner.clone()),
-        },
-        Hit::Station(station) => match (station.caption(), compact) {
-            (None, _) => Kind::Station.noun(),
-            (Some(caption), true) => format!("{} {caption}", Kind::Station.tag()).into(),
-            (Some(caption), false) => SharedString::from(caption.to_owned()),
-        },
-    }
-}
-
-fn held(saved: usize) -> SharedString {
-    match saved {
-        0 => Kind::Artist.noun(),
-        count => t!("search-saved", count = count),
-    }
-}
-
-fn open_page_of(hit: &Hit, cx: &mut App) {
-    match hit {
-        Hit::Song(track) => {
-            if let Some(id) = &track.id {
-                navigate(Destination::Song(SharedString::from(id.to_string())), cx);
-            }
-        }
-        Hit::Artist(artist) => {
-            if let Some(id) = &artist.id {
-                navigate(Destination::Artist(SharedString::from(id.text())), cx);
-            }
-        }
-        Hit::Album(album) => {
-            navigate(Destination::Album(SharedString::from(album.id.text())), cx);
-        }
-        Hit::Playlist(list) => {
-            navigate(
-                Destination::Playlist(SharedString::from(list.id.text())),
-                cx,
-            );
-        }
-        Hit::Station(_) => navigate(Destination::Radio, cx),
-    }
-}
-
-fn plays_of(hit: &Hit) -> Option<TrackId> {
-    match hit {
-        Hit::Song(track) => track.id.clone(),
-        Hit::Station(station) => station.track().id,
-        Hit::Artist(_) | Hit::Album(_) | Hit::Playlist(_) => None,
-    }
-}
-
-fn origin_of(hit: &Hit) -> Option<Origin> {
-    match hit {
-        Hit::Song(_) | Hit::Station(_) => None,
-        Hit::Artist(artist) => Some(Origin::artist(artist.id.clone()?).named(artist.name.clone())),
-        Hit::Album(album) => Some(Origin::album(album.id.clone()).named(album.name.clone())),
-        Hit::Playlist(list) => Some(Origin::playlist(list.id.clone()).named(list.name.clone())),
-    }
-}
-
-fn enter_hit(hit: &Hit, playback: &Entity<Playback>, cx: &mut App) {
-    hit.remember(cx);
-    match hit {
-        Hit::Song(track) => playback.update(cx, |playback, cx| playback.play_radio(track, cx)),
-        Hit::Station(station) => tune_all(&station.track(), cx),
-        _ => open_page_of(hit, cx),
-    }
-}
-
-fn toggle_hit(hit: &Hit, playback: &Entity<Playback>, cx: &mut App) {
-    hit.remember(cx);
-    if let Hit::Station(station) = hit {
-        let track = station.track();
-        match track_status(&track, playback, cx).0 {
-            true => playback.update(cx, |playback, cx| playback.toggle_play(cx)),
-            false => tune_all(&track, cx),
-        }
-        return;
-    }
-    playback.update(cx, |playback, cx| match (hit, origin_of(hit)) {
-        (Hit::Song(track), _) => {
-            let current = track.id.is_some()
-                && playback.track().and_then(|playing| playing.id.as_ref()) == track.id.as_ref();
-            match current {
-                true => playback.toggle_play(cx),
-                false => playback.play_radio(track, cx),
-            }
-        }
-        (_, Some(origin)) => playback.toggle_origin(&origin, cx),
-        (_, None) => {}
-    });
 }

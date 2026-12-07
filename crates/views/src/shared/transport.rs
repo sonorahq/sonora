@@ -1,7 +1,6 @@
 use gpui::accesskit::Toggled;
 use gpui::prelude::*;
 use gpui::{App, Entity, Window, div};
-use music::TrackId;
 use state::{ListenMode, Playback, Repeat, Sonora};
 use ui::{ActiveTheme as _, Button, Side};
 
@@ -10,7 +9,9 @@ use crate::shared::ambient;
 /// The heart that shows whether `track` is saved. A click toggles the track shown at click time.
 #[derive(IntoElement)]
 pub(crate) struct LikeButton {
-    id: Option<TrackId>,
+    /// Whether the track has an id the library could hold.
+    known: bool,
+    saved: bool,
     /// Whether the track is a radio station, which is kept on the Radio page and never in a
     /// library.
     station: bool,
@@ -28,9 +29,12 @@ pub(crate) struct Transport {
 }
 
 impl LikeButton {
-    pub(crate) fn new(track: Option<&music::Track>, playback: &Entity<Playback>) -> Self {
+    pub(crate) fn new(track: Option<&music::Track>, playback: &Entity<Playback>, cx: &App) -> Self {
+        let id = track.and_then(|track| track.id.as_ref());
+        let library = Sonora::global(cx).library.read(cx);
         Self {
-            id: track.and_then(|track| track.id.clone()),
+            known: id.is_some(),
+            saved: id.is_some_and(|id| library.saved(id)),
             station: ListenMode::of(track).live(),
             playback: playback.clone(),
             frosted: false,
@@ -49,8 +53,7 @@ impl RenderOnce for LikeButton {
         let theme = *cx.theme();
         let library = Sonora::global(cx).library.clone();
         let playback = self.playback;
-        let id = self.id.as_ref();
-        let saved = id.is_some_and(|id| library.read(cx).saved(id));
+        let saved = self.saved;
         // a station's heart keeps its room so the controls beside it stay where they are
         let station = self.station;
 
@@ -71,7 +74,7 @@ impl RenderOnce for LikeButton {
                 false => theme.muted_foreground,
             })
             .when(self.frosted, Button::frosted)
-            .disabled(id.is_none() || station)
+            .disabled(!self.known || station)
             .when(station, |button| button.invisible())
             .on_click(move |_, _, cx| {
                 // `track` always returns the local track, which is not the currently played track

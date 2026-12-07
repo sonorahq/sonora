@@ -6,8 +6,8 @@ use router::{Destination, SettingsPage, navigate};
 use state::{Listed, Sonora};
 use ui::{ActiveTheme as _, Artwork, Button, Label, Text};
 
-use super::rows::SettingsButton as _;
 use super::{Group, SettingsView, Slot};
+use crate::shared::row_button::RowButton as _;
 use crate::shared::station_editor::{StationEdit, StationEditor};
 use crate::shared::station_menu::{export, import};
 

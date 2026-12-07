@@ -181,17 +181,6 @@ impl AlbumSource {
         self.reach.marks_local(self.albums(cx).mixed())
     }
 
-    fn index_cell(&self, cell: &Cell<AlbumField>, album: &Album, cx: &App) -> AnyElement {
-        let origin = Origin::album(album.id.clone()).named(album.name.clone());
-        let playing = self.playback.read(cx).playing_from(&origin, cx);
-        IndexCell::new(cell)
-            .playing(playing)
-            .toggles(&self.playback, move |playback, cx| {
-                playback.play_origin(origin.clone(), cx)
-            })
-            .into_any_element()
-    }
-
     pub(super) fn at(&self, row: usize, cx: &App) -> Option<Album> {
         self.albums(cx).get(row).cloned()
     }
@@ -474,13 +463,19 @@ impl TableSource for AlbumSource {
         };
 
         if cell.field == AlbumField::Index {
-            return self.index_cell(&cell, album, cx);
+            return IndexCell::new(&cell)
+                .origin(
+                    Origin::album(album.id.clone()).named(album.name.clone()),
+                    &self.playback,
+                    cx,
+                )
+                .into_any_element();
         }
 
         match cell.field {
             AlbumField::Cover => ArtworkCell::new(&cell, album.cover.clone()).into_any_element(),
             AlbumField::Name => TextCell::new(&cell, album.name.clone())
-                .color(theme.foreground)
+                .text_color(theme.foreground)
                 .local(self.marks_local(cx) && Shelf::of(&album.id).local())
                 .into_any_element(),
             AlbumField::Artists => {
@@ -488,16 +483,16 @@ impl TableSource for AlbumSource {
                     .into_any_element()
             }
             AlbumField::Year => TextCell::new(&cell, year(album))
-                .color(muted)
+                .text_color(muted)
                 .into_any_element(),
             AlbumField::TrackCount => TextCell::new(&cell, format!("{}", album.track_count))
-                .color(muted)
+                .text_color(muted)
                 .into_any_element(),
             AlbumField::AddedAt => TextCell::new(&cell, format::stamp(album.added_at))
-                .color(muted)
+                .text_color(muted)
                 .into_any_element(),
             AlbumField::LikedAt => TextCell::new(&cell, format::stamp(self.liked_at(album, cx)))
-                .color(muted)
+                .text_color(muted)
                 .into_any_element(),
             AlbumField::Index | AlbumField::Random => cell.frame().into_any_element(),
         }

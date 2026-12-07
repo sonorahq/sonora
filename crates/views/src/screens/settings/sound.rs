@@ -2,9 +2,9 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, Context, MouseButton, Pixels, SharedString, div, px, svg};
 use i18n::t;
 use router::{Destination, navigate};
-use state::Outputs;
 use ui::{ActiveTheme as _, Button, Glowing as _, Label, Picker, Switch, Text};
 
+use super::rows::Stepper;
 use super::{Group, Row, SettingsView, Slot};
 use crate::shared::equalizer::sound_picker;
 
@@ -114,19 +114,28 @@ impl SettingsView {
         let rate = Label::new(rate)
             .steady(rates.iter().copied().map(khz))
             .spoken("sample-rate-value");
-        let stepper = current
-            .filter(|_| rates.len() > 1 && !following)
-            .map(|current| {
-                output_stepper(
-                    "sample-rate",
-                    ("settings-sample-rate-lower", "settings-sample-rate-higher"),
-                    current,
-                    &rates,
-                    locked,
-                    Outputs::set_rate,
-                    cx,
+        let rate = match current.filter(|_| rates.len() > 1 && !following) {
+            Some(current) => {
+                let (lower, higher) = steps(current, &rates, locked);
+                Stepper::new(
+                    rate,
+                    [
+                        ("sample-rate-lower", t!("settings-sample-rate-lower"), lower),
+                        (
+                            "sample-rate-higher",
+                            t!("settings-sample-rate-higher"),
+                            higher,
+                        ),
+                    ],
                 )
-            });
+                .on_step(cx.listener(|this, rate: &u32, _, cx| {
+                    this.outputs
+                        .update(cx, |outputs, cx| outputs.set_rate(*rate, cx));
+                }))
+                .into_any_element()
+            }
+            None => rate.into_any_element(),
+        };
 
         Row::new(
             t!("settings-sample-rate"),
@@ -134,10 +143,7 @@ impl SettingsView {
                 .flex()
                 .items_center()
                 .gap_2()
-                .map(|row| match stepper {
-                    Some((lower, higher)) => row.child(lower).child(rate).child(higher),
-                    None => row.child(rate),
-                })
+                .child(rate)
                 .when_some(settings_uri, |row, uri| {
                     row.child(
                         Button::new("sample-rate-change")
@@ -165,16 +171,14 @@ impl SettingsView {
             false => t!("settings-match-rate-direct-only"),
         };
 
-        Row::new(
+        Row::switch(
             t!("settings-match-rate"),
             Switch::new("match-rate", on)
-                .name(t!("settings-match-rate"))
                 .disabled(!available || locked)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.outputs
                         .update(cx, |outputs, cx| outputs.set_match_rate(!on, cx));
-                }))
-                .into_any_element(),
+                })),
         )
         .detail(detail)
         .disabled(!available)
@@ -202,28 +206,28 @@ impl SettingsView {
                     .map(|frames| SharedString::from(frames.to_string())),
             )
             .spoken("buffer-value");
-        let stepper = current.filter(|_| buffers.len() > 1).map(|current| {
-            output_stepper(
-                "buffer",
-                ("settings-buffer-smaller", "settings-buffer-larger"),
-                current,
-                &buffers,
-                locked,
-                Outputs::set_buffer,
-                cx,
-            )
-        });
+        let buffer = match current.filter(|_| buffers.len() > 1) {
+            Some(current) => {
+                let (lower, higher) = steps(current, &buffers, locked);
+                Stepper::new(
+                    buffer,
+                    [
+                        ("buffer-lower", t!("settings-buffer-smaller"), lower),
+                        ("buffer-higher", t!("settings-buffer-larger"), higher),
+                    ],
+                )
+                .on_step(cx.listener(|this, frames: &u32, _, cx| {
+                    this.outputs
+                        .update(cx, |outputs, cx| outputs.set_buffer(*frames, cx));
+                }))
+                .into_any_element()
+            }
+            None => buffer.into_any_element(),
+        };
 
         Row::new(
             t!("settings-buffer"),
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .map(|row| match stepper {
-                    Some((lower, higher)) => row.child(lower).child(buffer).child(higher),
-                    None => row.child(buffer),
-                }),
+            div().flex().items_center().gap_2().child(buffer),
         )
         .into_any_element()
     }
@@ -293,40 +297,17 @@ impl SettingsView {
     }
 }
 
-/// The minus and plus buttons beside an output setting's value, which `apply` the next lower or
-/// higher of `options` than `current`. A button with nothing further that way is disabled, and
-/// both are while `locked`. `names` holds the Fluent keys screen readers name the two buttons by.
-pub(super) fn output_stepper(
-    id: &'static str,
-    names: (&'static str, &'static str),
-    current: u32,
-    options: &[u32],
-    locked: bool,
-    apply: fn(&mut Outputs, u32, &mut Context<Outputs>),
-    cx: &mut Context<SettingsView>,
-) -> (Button, Button) {
+/// The next lower and the next higher of `options` than `current`, which the minus and plus
+/// beside an output setting's value step to. Neither steps anywhere while `locked`.
+fn steps(current: u32, options: &[u32], locked: bool) -> (Option<u32>, Option<u32>) {
     let lower = options
         .iter()
         .rev()
         .find(|&&option| option < current)
         .copied();
     let higher = options.iter().find(|&&option| option > current).copied();
-    let step =
-        |suffix: &'static str, label: &'static str, name: &'static str, next: Option<u32>| {
-            Button::new(SharedString::from(format!("{id}-{suffix}")))
-                .label(label)
-                .name(i18n::lookup(name, None))
-                .small()
-                .outline()
-                .disabled(locked || next.is_none())
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let Some(next) = next else { return };
-                    this.outputs
-                        .update(cx, |outputs, cx| apply(outputs, next, cx));
-                }))
-        };
-    (
-        step("lower", "\u{2212}", names.0, lower),
-        step("higher", "+", names.1, higher),
-    )
+    match locked {
+        true => (None, None),
+        false => (lower, higher),
+    }
 }

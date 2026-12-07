@@ -113,7 +113,7 @@ pub use level_meter::LevelMeter;
 pub use linger::{Linger, lingers};
 pub use menu::{MENU_CONTEXT, Menu, MenuItem, MenuPress, MenuSearch, SubmenuState};
 pub use metrics::{LEADING, Metrics, Rounding, RowSize, Text, snapped, text_width, tucked};
-pub use modal::{Modal, corners};
+pub use modal::{Modal, ModalFocus, corners};
 pub use motion::{
     Entrance, Fading, Glow, Glowed, Glowing, HoverFade, Motion, Motioned, PRESS_SCALE,
     PRESS_SCALE_CARD, Pace, Pressing, Rising, Saver, Springs, Sprung, Stillness, Veiled, css_ease,
@@ -131,7 +131,7 @@ pub use popover::{Popover, Popovers};
 pub use popup::Popup;
 pub use qr::Qr;
 pub use radio::Radio;
-pub use rail::Rail;
+pub use rail::{Rail, RailScroll};
 pub use response_graph::{
     GraphEdit, ResponseAxes, ResponseGraph, ResponseGraphState, ResponseNode, ResponsePoint,
 };

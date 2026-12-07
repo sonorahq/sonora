@@ -10,7 +10,6 @@ use gpui::{
 use i18n::t;
 use input::{SEARCH_CONTEXT, SearchQueue};
 use music::{Album, Playlist, SavedArtist, Track};
-use router::{Destination, navigate};
 use state::{
     AlbumHit, ArtistHit, Genres, Hit, Kind, Listed, Network, Playback, PlaylistHit, Search, Sonora,
 };
@@ -30,7 +29,7 @@ use crate::shared::menus::{Item, ItemMenu};
 use crate::shared::page::Page;
 use crate::shared::pins::Pinned as _;
 use crate::shared::shelves;
-use crate::shared::station_menu::{station_menu, tune_all};
+use crate::shared::station_menu::station_menu;
 use crate::shared::trouble;
 
 const RAIL: Pixels = gpui::px(12.);
@@ -225,9 +224,7 @@ impl SearchView {
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
         let current_playback = playback_status(&playback, cx);
         cx.observe(&playback, |this, playback, cx| {
-            let current = playback_status(&playback, cx);
-            if this.playback_status != current {
-                this.playback_status = current;
+            if this.playback_status.changed(&playback, cx) {
                 cx.notify();
             }
         })
@@ -771,34 +768,15 @@ impl SearchView {
         self.close_panel(cx);
     }
 
-    /// What choosing a hit does: a song plays its radio and a station tunes in, or either pauses
-    /// and resumes when it is the one playing, and anything else opens its page. Either way the hit moves to the top of the
-    /// search history.
+    /// What choosing a hit does: a song or station pauses and resumes when it is the one
+    /// loaded and starts otherwise, and anything else opens its page. Either way the hit moves
+    /// to the top of the search history.
     fn open_hit(&mut self, hit: Hit, cx: &mut Context<Self>) {
-        hit.remember(cx);
         match hit {
-            Hit::Song(track) => {
-                let current = track.id.is_some() && track.id == self.playback_status.0;
-                self.playback.update(cx, |playback, cx| match current {
-                    true => playback.toggle_play(cx),
-                    false => playback.play_radio(&track, cx),
-                });
-            }
-            Hit::Artist(artist) => {
-                if let Some(id) = artist.id {
-                    navigate(Destination::Artist(id.text().into()), cx);
-                }
-            }
-            Hit::Album(album) => navigate(Destination::Album(album.id.text().into()), cx),
-            Hit::Playlist(list) => navigate(Destination::Playlist(list.id.text().into()), cx),
-            Hit::Station(station) => {
-                let track = station.track();
-                match track.id == self.playback_status.0 {
-                    true => self
-                        .playback
-                        .update(cx, |playback, cx| playback.toggle_play(cx)),
-                    false => tune_all(&track, cx),
-                }
+            Hit::Song(_) | Hit::Station(_) => hit.toggle(&self.playback, cx),
+            Hit::Artist(_) | Hit::Album(_) | Hit::Playlist(_) => {
+                hit.remember(cx);
+                hit.open_page(cx);
             }
         }
     }
@@ -924,69 +902,26 @@ impl SearchView {
 
     /// Whether `hit` is the song or station loaded in the player now, playing or paused.
     fn current(&self, hit: &Hit) -> bool {
-        let id = match hit {
-            Hit::Song(track) => track.id.clone(),
-            Hit::Station(station) => station.track().id,
-            Hit::Artist(_) | Hit::Album(_) | Hit::Playlist(_) => None,
-        };
-        id.is_some() && id == self.playback_status.0
+        hit.plays()
+            .is_some_and(|id| Some(id) == self.playback_status.0)
     }
 
     /// The play button of a hit. Playing from it files the hit in the search history, as opening
     /// it would, and hands the keyboard to the page.
     fn transport(&self, hit: &Hit, me: &WeakEntity<Self>, cx: &App) -> Option<(bool, Play)> {
-        let me = me.clone();
-        let chosen = hit.clone();
-        let origin = match hit {
-            Hit::Station(station) => {
-                let track = station.track();
-                let current = self.current(hit);
-                let playing = current && self.playback_status.1 == Some(true);
-                let play: Play = Box::new(move |_, window, cx| {
-                    me.update(cx, |this, cx| {
-                        match current {
-                            true => this
-                                .playback
-                                .update(cx, |playback, cx| playback.toggle_play(cx)),
-                            false => tune_all(&track, cx),
-                        }
-                        this.leave_field(window, cx);
-                    })
-                    .ok();
-                });
-                return Some((playing, play));
+        let playing = match hit {
+            Hit::Song(_) | Hit::Station(_) => {
+                self.current(hit) && self.playback_status.1 == Some(true)
             }
-            Hit::Song(track) => {
-                let current = track.id.is_some() && track.id == self.playback_status.0;
-                let playing = current && self.playback_status.1 == Some(true);
-                let track = track.clone();
-                let play: Play = Box::new(move |_, window, cx| {
-                    chosen.remember(cx);
-                    me.update(cx, |this, cx| {
-                        this.playback.update(cx, |playback, cx| match current {
-                            true => playback.toggle_play(cx),
-                            false => playback.play_radio(&track, cx),
-                        });
-                        this.leave_field(window, cx);
-                    })
-                    .ok();
-                });
-                return Some((playing, play));
-            }
-            Hit::Artist(artist) => {
-                state::Origin::artist(artist.id.clone()?).named(artist.name.clone())
-            }
-            Hit::Album(album) => state::Origin::album(album.id.clone()).named(album.name.clone()),
-            Hit::Playlist(list) => {
-                state::Origin::playlist(list.id.clone()).named(list.name.clone())
+            Hit::Artist(_) | Hit::Album(_) | Hit::Playlist(_) => {
+                self.playback.read(cx).engaged(&hit.origin()?, cx)
             }
         };
-        let playing = self.playback.read(cx).engaged(&origin, cx);
+        let me = me.clone();
+        let hit = hit.clone();
         let play: Play = Box::new(move |_, window, cx| {
-            chosen.remember(cx);
             me.update(cx, |this, cx| {
-                this.playback
-                    .update(cx, |playback, cx| playback.toggle_origin(&origin, cx));
+                hit.toggle(&this.playback, cx);
                 this.leave_field(window, cx);
             })
             .ok();
@@ -1263,13 +1198,10 @@ impl SearchView {
         let seats = self.seats(only, cx);
         let combined = only == Kind::ALL;
         if seats.is_empty() {
-            let title = t!("search-no-matches");
-            let empty = div()
-                .id(SharedString::from(format!("{id}-empty")))
-                .role(Role::Status)
-                .aria_label(title.clone())
+            let empty = Label::new(t!("search-no-matches"))
+                .vacant()
                 .flex_none()
-                .child(Label::new(title).vacant());
+                .status(SharedString::from(format!("{id}-empty")));
             return match lead {
                 Some(lead) => div()
                     .flex()

@@ -11,7 +11,7 @@ use gpui::{
 use crate::artwork::cover_palette;
 use crate::artwork::{Artwork, Avatar};
 use crate::button::Button;
-use crate::glass::{GLASS_BLUR, blurring};
+use crate::glass::{Glass, blurring};
 use crate::label::{TAILS, Tails as _};
 use crate::metrics::{Text, snapped};
 use crate::motion::{
@@ -536,7 +536,7 @@ impl RenderOnce for Card {
                                     .rounded_full()
                                     .fill(play_fill.background.opacity(PLAY_FILL), play_fill.hover)
                                     .tint(play_fill.foreground)
-                                    .when(blurring(cx), |button| button.backdrop_blur(GLASS_BLUR))
+                                    .when(blurring(cx), Glass::frost)
                                     .shadow_sm()
                                     .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                         cx.stop_propagation()

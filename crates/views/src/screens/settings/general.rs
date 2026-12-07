@@ -1,11 +1,12 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, SharedString, div};
+use gpui::{AnyElement, Context, SharedString};
 use i18n::{Language, t};
 use router::Screen;
 use state::Source;
-use ui::{Button, Label, MenuItem, Picker, Saver, Switch};
+use ui::{Label, MenuItem, Picker, Saver, Switch};
 
 use super::Row;
+use super::rows::Stepper;
 use super::{Group, LANGUAGES, SettingsView, Slot};
 use crate::shared::popups::matches_query;
 
@@ -47,7 +48,7 @@ impl SettingsView {
                     }))
             }));
 
-        Row::new(t!("settings-startup"), picker.name(t!("settings-startup"))).into_any_element()
+        Row::picker(t!("settings-startup"), picker).into_any_element()
     }
 
     pub(super) fn provider_row(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -129,11 +130,7 @@ impl SettingsView {
             ));
         }
 
-        Row::new(
-            t!("settings-provider"),
-            picker.name(t!("settings-provider")),
-        )
-        .into_any_element()
+        Row::picker(t!("settings-provider"), picker).into_any_element()
     }
 
     pub(super) fn language_row(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -208,43 +205,23 @@ impl SettingsView {
             .checked_sub(1)
             .and_then(|place| Saver::ALL.get(place))
             .copied();
-        let step =
-            |id: &'static str, label: &'static str, name: &'static str, next: Option<Saver>| {
-                Button::new(id)
-                    .label(label)
-                    .name(i18n::lookup(name, None))
-                    .small()
-                    .outline()
-                    .disabled(next.is_none())
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let Some(next) = next else { return };
-                        this.settings
-                            .update(cx, |settings, cx| settings.set_saver(next, cx));
-                        cx.notify();
-                    }))
-            };
+        let stepper = Stepper::new(
+            Label::new(current.label())
+                .steady(Saver::ALL.map(Saver::label))
+                .spoken("settings-saver-value"),
+            [
+                ("saver-lower", t!("settings-saver-lower"), lower),
+                ("saver-higher", t!("settings-saver-higher"), higher),
+            ],
+        )
+        .group("settings-saver-stepper", t!("settings-saver"))
+        .on_step(cx.listener(|this, saver: &Saver, _, cx| {
+            this.settings
+                .update(cx, |settings, cx| settings.set_saver(*saver, cx));
+            cx.notify();
+        }));
 
-        let stepper = div()
-            .id("settings-saver-stepper")
-            .role(gpui::accesskit::Role::Group)
-            .aria_label(t!("settings-saver"))
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(step(
-                "saver-lower",
-                "\u{2212}",
-                "settings-saver-lower",
-                lower,
-            ))
-            .child(
-                Label::new(current.label())
-                    .steady(Saver::ALL.map(Saver::label))
-                    .spoken("settings-saver-value"),
-            )
-            .child(step("saver-higher", "+", "settings-saver-higher", higher));
-
-        super::Row::new(t!("settings-saver"), stepper.into_any_element())
+        Row::new(t!("settings-saver"), stepper)
             .detail(t!("settings-saver-detail"))
             .into_any_element()
     }

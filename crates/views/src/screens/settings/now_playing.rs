@@ -4,8 +4,8 @@ use i18n::t;
 use state::{FullscreenControlsAutohide, SideTab};
 use ui::{Button, MenuItem, Picker, Switch, VisualizerStyle};
 
-use super::rows::SettingsButton as _;
 use super::{Group, Row, SettingsView, Slot};
+use crate::shared::row_button::RowButton as _;
 
 /// The views of the fullscreen player the visualizer can be drawn in, with the id each one's
 /// menu item goes by and the key of its name. `None` is the cover alone.
@@ -56,7 +56,7 @@ impl SettingsView {
             .icon("icons/palette.svg")
             .chip(
                 t!("settings-ambient-short"),
-                t!("settings-ambient"),
+                Some(t!("settings-ambient")),
                 ambient,
                 cx,
             )
@@ -69,7 +69,7 @@ impl SettingsView {
             .icon("icons/loader-circle.svg")
             .chip(
                 t!("settings-ambient-motion-short"),
-                t!("settings-ambient-motion"),
+                Some(t!("settings-ambient-motion")),
                 motion && ambient,
                 cx,
             )
@@ -108,10 +108,7 @@ impl SettingsView {
                     }))
             }));
 
-        let row = Row::new(
-            t!("settings-visualizer"),
-            picker.name(t!("settings-visualizer")).into_any_element(),
-        );
+        let row = Row::picker(t!("settings-visualizer"), picker);
         match self.local_only(cx) {
             Some(note) => row.warning(note),
             None => row,
@@ -142,11 +139,7 @@ impl SettingsView {
                 }))
         }));
 
-        Row::new(
-            t!("settings-visualizer-screens"),
-            picker.name(t!("settings-visualizer-screens")),
-        )
-        .into_any_element()
+        Row::picker(t!("settings-visualizer-screens"), picker).into_any_element()
     }
 
     pub(super) fn visualizer_absolute_row(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -181,11 +174,7 @@ impl SettingsView {
                     }))
             }));
 
-        Row::new(
-            t!("settings-fullscreen-controls-autohide"),
-            picker.name(t!("settings-fullscreen-controls-autohide")),
-        )
-        .into_any_element()
+        Row::picker(t!("settings-fullscreen-controls-autohide"), picker).into_any_element()
     }
 
     pub(super) fn os_fullscreen_row(&self, cx: &mut Context<Self>) -> AnyElement {

@@ -1,4 +1,3 @@
-use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Context, Entity, Render, ScrollHandle, SharedString, Window, div};
 use i18n::t;
@@ -182,13 +181,7 @@ impl Render for HistoryView {
             .child(div().px(inset).child(self.header(cx)))
             .table(&self.table)
             .when_some(note, |this, note| {
-                this.child(
-                    div()
-                        .id("history-empty")
-                        .role(Role::Status)
-                        .aria_label(note.clone())
-                        .child(Label::new(note).vacant()),
-                )
+                this.child(Label::new(note).vacant().status("history-empty"))
             });
 
         div()
