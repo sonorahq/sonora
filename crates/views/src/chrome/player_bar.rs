@@ -339,7 +339,7 @@ impl PlayerBar {
                 (item, element)
             })
             .collect();
-        base.children(panels::tidy(Slot::Player, drawn, cx))
+        base.children(panels::lay_out(Slot::Player, drawn, cx))
             .into_any_element()
     }
 

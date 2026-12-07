@@ -1320,31 +1320,20 @@ pub(crate) fn rule(slot: Slot, cx: &App) -> Div {
 }
 
 /// Lays out what a slot draws when it is not being arranged: the controls that have something
-/// to show, and the separators that stand between two of them. A separator at either end or next
-/// to another is dropped. `drawn` holds each item with its control, `None` for one that draws
-/// nothing now.
-pub(crate) fn tidy(
+/// to show, and every separator where it stands, even at an end or beside another. `drawn`
+/// holds each item with its control, `None` for one that draws nothing now.
+pub(crate) fn lay_out(
     slot: Slot,
     drawn: Vec<(Item, Option<AnyElement>)>,
     cx: &App,
 ) -> Vec<AnyElement> {
-    let mut out: Vec<AnyElement> = Vec::new();
-    let mut ruled = false;
-    let mut any = false;
-    for (item, element) in drawn {
-        match (item, element) {
-            (Item::Separator, _) => ruled = any,
-            (_, Some(element)) => {
-                if std::mem::take(&mut ruled) {
-                    out.push(rule(slot, cx).into_any_element());
-                }
-                any = true;
-                out.push(element);
-            }
-            (_, None) => {}
-        }
-    }
-    out
+    drawn
+        .into_iter()
+        .filter_map(|(item, element)| match item {
+            Item::Separator => Some(rule(slot, cx).into_any_element()),
+            _ => element,
+        })
+        .collect()
 }
 
 /// Wraps a slot while the bars are arranged: a faint ground right under its items that takes a
@@ -1534,40 +1523,6 @@ pub(crate) fn shown(slot: Slot, cx: &App) -> usize {
     spots(slot, cx).len()
 }
 
-/// `spots` without the separators `tidy` would leave out: one before the first item, after the
-/// last, or right after another.
-fn tidy_spots(spots: Vec<Spot>) -> Vec<Spot> {
-    let rule = |spot: &Spot| {
-        matches!(
-            spot,
-            Spot::Item {
-                item: Item::Separator,
-                ..
-            }
-        )
-    };
-    let mut kept: Vec<Spot> = Vec::new();
-    let mut ruled: Option<Spot> = None;
-    let mut any = false;
-    for spot in spots {
-        match rule(&spot) {
-            true => {
-                if any && ruled.is_none() {
-                    ruled = Some(spot);
-                }
-            }
-            false => {
-                if let Some(rule) = ruled.take() {
-                    kept.push(rule);
-                }
-                any = any || matches!(spot, Spot::Item { .. });
-                kept.push(spot);
-            }
-        }
-    }
-    kept
-}
-
 /// The tiles of `slot` while the bars are arranged, with the hole the held item would fill.
 pub(crate) fn tiles(slot: Slot, variant: Variant, window: &Window, cx: &App) -> Vec<AnyElement> {
     // As the bars ease out of arranging, the items with nothing to show leave first, so the
@@ -1580,12 +1535,6 @@ pub(crate) fn tiles(slot: Slot, variant: Variant, window: &Window, cx: &App) -> 
             Spot::Gap(_) => true,
         })
         .collect();
-    // The bar keeps a separator only between two items, so one at an end or beside another
-    // goes as it eases out too.
-    let spots = match leaving {
-        true => tidy_spots(spots),
-        false => spots,
-    };
     let count = spots.len();
     if let Some(this) = Arranging::read(cx) {
         // Treat a tile still landing in place like the gap it replaced so release never trips a
@@ -3111,8 +3060,16 @@ fn release(window: &Window, cx: &mut App) {
     edit(cx, |panels| panels.place(item, from, slot, gap));
 }
 
-fn remove(slot: Slot, index: usize, cx: &mut App) {
+/// Takes the item at `index` out of `slot`.
+pub(crate) fn remove(slot: Slot, index: usize, cx: &mut App) {
     edit(cx, |panels| panels.remove(slot, index));
+}
+
+/// Puts a separator into `slot` at `index`.
+pub(crate) fn add_separator(slot: Slot, index: usize, cx: &mut App) {
+    edit(cx, |panels| {
+        panels.place(Item::Separator, None, slot, index)
+    });
 }
 
 /// Puts the bars back the way a first run has them.

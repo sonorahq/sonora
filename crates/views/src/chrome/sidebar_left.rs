@@ -362,7 +362,7 @@ impl SidebarLeft {
                 .into_iter()
                 .map(|item| (item, panels::control(item, slot, variant, window, cx)))
                 .collect();
-            panels::tidy(slot, drawn, cx)
+            panels::lay_out(slot, drawn, cx)
         };
         let top = draw(Slot::Sidebar, cx);
         let library = draw(Slot::Library, cx);
