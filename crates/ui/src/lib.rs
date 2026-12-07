@@ -69,6 +69,7 @@ mod vacancy;
 mod veil;
 mod view;
 mod visualizer;
+mod wave_plot;
 mod waves;
 
 pub use arrow_ring::ArrowRing;
@@ -180,4 +181,8 @@ pub use vacancy::Vacancy;
 pub use veil::{VeilEdge, VeilRamp, effects, veil};
 pub use view::Mode;
 pub use visualizer::{Levels, Visualizer, VisualizerStyle};
+pub use wave_plot::{
+    NextBar, NextBeat, PreviousBar, PreviousBeat, WAVE_PLOT_CONTEXT, WaveEdit, WaveLane, WavePlot,
+    WavePlotState,
+};
 pub use waves::Waves;

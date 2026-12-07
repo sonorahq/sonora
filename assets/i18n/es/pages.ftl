@@ -144,6 +144,26 @@ playlist-mix-preset-wave = Onda
 playlist-mix-preset-dissolve = Disolución
 playlist-mix-preset-surge = Impulso
 playlist-mix-preset-afterglow = Halo
+playlist-transition-edit = Editar transición
+playlist-transition-edit-preset = Editar transición ({ $preset })
+playlist-transition-expand = Ampliar el editor de transición
+playlist-transition-collapse = Volver al panel lateral
+playlist-transition-close = Cerrar el editor de transición
+playlist-transition-outgoing = Pista saliente
+playlist-transition-incoming = Pista entrante
+playlist-transition-wave = Entrada de la pista entrante en milisegundos
+playlist-transition-bpm = { $bpm } BPM
+playlist-transition-bars = { $count ->
+    [one] { $count } compás
+   *[other] { $count } compases
+}
+playlist-transition-bar-choice = { $count }
+playlist-transition-preset = Preajuste
+playlist-transition-beatmatch = Beatmatching
+playlist-transition-try = Probar
+playlist-transition-loading = Cargando el análisis de las pistas…
+playlist-transition-load-failed = No se pudo cargar el análisis de la transición.
+playlist-transition-save-failed = No se pudo guardar la transición. Recarga la playlist si ha cambiado.
 
 # user profile page
 user-eyebrow = Perfil

@@ -1,3 +1,5 @@
+mod transition_editor;
+
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,6 +19,7 @@ use crate::{
     Io, Library, LibraryEvent, Network, Outcome, Session, SessionEvent, SessionState, Shelf,
     Sonora, Toasts, join, mosaic,
 };
+pub use transition_editor::TransitionEditor;
 
 /// How long a released album waits before asking again while its provider still holds tracks
 /// back.
@@ -108,6 +111,7 @@ pub struct Detail {
     continuation: Option<String>,
     playlist_revision: Option<Vec<u8>>,
     playlist_mix: Option<PlaylistMix>,
+    transition_editor: Option<TransitionEditor>,
     mix_task: Option<Task<()>>,
     mix_request: Option<AbortHandle>,
     also_like: Vec<Album>,
@@ -274,6 +278,7 @@ impl Detail {
             continuation: None,
             playlist_revision: None,
             playlist_mix: None,
+            transition_editor: None,
             mix_task: None,
             mix_request: None,
             also_like: Vec::new(),
@@ -966,6 +971,7 @@ impl Detail {
     fn clear(&mut self) {
         self.task = None;
         self.clear_mix();
+        self.transition_editor = None;
         self.fill = None;
         if let Some(request) = self.request.take() {
             request.abort();

@@ -18,6 +18,7 @@ mod title_bar;
 mod toasts;
 mod toolbar;
 pub(crate) mod tools;
+mod transition_editor;
 
 pub(crate) use aside::{Aside, VerseLook, verse, verse_gap, verse_sizes};
 pub(crate) use jam::{JamCode, JamInvite, JamJoin};
@@ -38,6 +39,7 @@ pub use title_bar::traffic_lights;
 pub(crate) use title_bar::{Busy, TitleBar, TitleBarEvent, TitleBarOptions};
 pub use toasts::ToastStack;
 pub(crate) use toolbar::{Searchable, Tool, Toolbar, Tooled};
+pub(crate) use transition_editor::TransitionEditorView;
 
 use gpui::accesskit::Role;
 use gpui::prelude::*;

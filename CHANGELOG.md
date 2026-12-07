@@ -9,6 +9,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Create and edit the transitions of a mixed Spotify playlist.
 - Mixed Spotify playlists now play with their transitions.
 - See which Spotify playlists have Mix enabled and which transitions go between their songs.
 - Copy a cover's image address from the full-size cover view.

@@ -153,6 +153,26 @@ playlist-mix-preset-wave = Wave
 playlist-mix-preset-dissolve = Dissolve
 playlist-mix-preset-surge = Surge
 playlist-mix-preset-afterglow = Afterglow
+playlist-transition-edit = Edit transition
+playlist-transition-edit-preset = Edit transition ({ $preset })
+playlist-transition-expand = Expand transition editor
+playlist-transition-collapse = Return editor to sidebar
+playlist-transition-close = Close transition editor
+playlist-transition-outgoing = Outgoing track
+playlist-transition-incoming = Incoming track
+playlist-transition-wave = Incoming track offset in milliseconds
+playlist-transition-bpm = { $bpm } BPM
+playlist-transition-bars = { $count ->
+    [one] { $count } bar
+   *[other] { $count } bars
+}
+playlist-transition-bar-choice = { $count }
+playlist-transition-preset = Preset
+playlist-transition-beatmatch = Beatmatching
+playlist-transition-try = Try
+playlist-transition-loading = Loading track analysis…
+playlist-transition-load-failed = Couldn't load the transition analysis.
+playlist-transition-save-failed = Couldn't save the transition. Reload the playlist if it changed.
 
 # user profile page
 user-eyebrow = Profile

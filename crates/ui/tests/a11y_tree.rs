@@ -41,7 +41,7 @@ use gpui::{
 use ui::{
     Button, Card, Checkbox, DraggedPin, Field, Form, Glowing as _, Hint, Input, OptionCard,
     OtpInput, Pin, PinKind, Pinnable as _, Radio, RangeScrubber, RangeState, Scrubber,
-    ScrubberState, Spot, Theme, Toast,
+    ScrubberState, Spot, Theme, Toast, WavePlot, WavePlotState,
 };
 
 /// Formats what the frame builder would put in the tree for `element`.
@@ -139,6 +139,27 @@ async fn button_advertises_role_and_name(cx: &mut TestAppContext) {
     assert!(
         lines.iter().any(|line| line.contains("Play")),
         "button exposes no accessible name, screen readers announce nothing: {lines:?}"
+    );
+}
+
+#[gpui::test]
+async fn wave_plot_exposes_its_offset_as_an_adjustable_value(cx: &mut TestAppContext) {
+    let lines = open_probe(cx, |window, cx| {
+        let state = WavePlotState::new(cx);
+        let element = WavePlot::new("transition-wave", &state, "Incoming track offset")
+            .at(8_570, 20_000)
+            .on_edit(|_, _, _| {})
+            .render(window, cx)
+            .into_element();
+        snapshot("wave-plot", &element)
+    });
+    assert!(
+        lines.iter().any(|line| line.contains("role=Slider")
+            && line.contains("transition-wave")
+            && line.contains("name=Some(\"Incoming track offset\")")
+            && line.contains("value=Some(8570.0)")
+            && line.contains("step=true")),
+        "{lines:?}"
     );
 }
 

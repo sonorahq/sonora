@@ -1,9 +1,9 @@
 use gpui::prelude::*;
 use gpui::{App, Context, Entity, Pixels, Render, StyleRefinement, Window, div, px};
-use state::{AppSettings, Playback, Queue, SideTab, Sonora};
+use state::{AppSettings, Detail, Playback, Queue, SideTab, Sonora};
 use ui::{ActiveTheme as _, Entrance, MIN_CONTENT, Panel, Room, Side, entering, veiled};
 
-use crate::chrome::{Aside, Members};
+use crate::chrome::{Aside, Members, TransitionEditorView};
 
 const MIN_WIDTH: Pixels = px(240.);
 const MAX_WIDTH: Pixels = px(560.);
@@ -17,6 +17,7 @@ fn fills_content(width: Pixels) -> bool {
 pub(crate) struct SidebarRight {
     aside: Entity<Aside>,
     members: Entity<Members>,
+    transition: Option<Entity<TransitionEditorView>>,
     settings: Entity<AppSettings>,
     width: Pixels,
     open: bool,
@@ -68,6 +69,7 @@ impl SidebarRight {
         Self {
             aside,
             members,
+            transition: None,
             settings,
             width,
             open,
@@ -80,6 +82,35 @@ impl SidebarRight {
 
     pub(crate) fn is_open(&self) -> bool {
         self.open
+    }
+
+    /// The editor is a temporary sidebar mode, keeping the listener's selected tab underneath.
+    pub(crate) fn edit_playlist_transitions(
+        &mut self,
+        detail: Entity<Detail>,
+        cx: &mut Context<Self>,
+    ) {
+        let editor = cx.new(|cx| TransitionEditorView::new(detail, cx));
+        cx.observe(&editor, |_, _, cx| cx.notify()).detach();
+        self.transition = Some(editor);
+        cx.notify();
+    }
+
+    /// Lets the workspace put the editor on its sheet when expanded or the sidebar won't fit.
+    pub(crate) fn expanded_transition(
+        &self,
+        window: &Window,
+        cx: &App,
+    ) -> Option<Entity<TransitionEditorView>> {
+        let editor = self.transition.as_ref()?;
+        let view = editor.read(cx);
+        (view.opened(cx) && (view.expanded(cx) || !Self::available(window))).then(|| editor.clone())
+    }
+
+    fn editing(&self, cx: &App) -> bool {
+        self.transition
+            .as_ref()
+            .is_some_and(|editor| editor.read(cx).opened(cx))
     }
 
     pub(crate) fn slides(&self) -> usize {
@@ -107,8 +138,11 @@ impl SidebarRight {
         false
     }
 
-    pub(crate) fn occupied_width(&self, window: &Window) -> Pixels {
-        match self.open && Self::available(window) {
+    pub(crate) fn occupied_width(&self, window: &Window, cx: &App) -> Pixels {
+        match (self.open || self.editing(cx))
+            && Self::available(window)
+            && self.expanded_transition(window, cx).is_none()
+        {
             false => Pixels::ZERO,
             true => self.width,
         }
@@ -117,8 +151,8 @@ impl SidebarRight {
     /// The width the left sidebar has to leave free for this one. It counts an open sidebar
     /// even while the window is too narrow to show it, so the left sidebar collapses first and
     /// stays collapsed when this one hides in turn.
-    pub(crate) fn reserved_width(&self) -> Pixels {
-        match self.open {
+    pub(crate) fn reserved_width(&self, window: &Window, cx: &App) -> Pixels {
+        match (self.open || self.editing(cx)) && self.expanded_transition(window, cx).is_none() {
             false => Pixels::ZERO,
             true => self.width,
         }
@@ -217,7 +251,9 @@ impl SidebarRight {
 
 impl Render for SidebarRight {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if !(self.open && Self::available(window)) && !self.lingering {
+        if self.expanded_transition(window, cx).is_some()
+            || (!(self.open || self.editing(cx)) || !Self::available(window)) && !self.lingering
+        {
             return div().into_any_element();
         }
 
@@ -228,8 +264,9 @@ impl Render for SidebarRight {
         // since a cached view replays the opacity it was first painted with.
         let hidden = self.hidden(window, cx);
         let dissolving = theme.transparent && hidden > 0.;
-        let tab = match self.tab {
-            SideTab::Members => self.members.clone().into_any_element(),
+        let tab = match &self.transition {
+            Some(editor) if editor.read(cx).opened(cx) => editor.clone().into_any_element(),
+            _ if self.tab == SideTab::Members => self.members.clone().into_any_element(),
             _ if dissolving => self.aside.clone().into_any_element(),
             _ => self
                 .aside

@@ -1266,6 +1266,36 @@ impl TableSource for TrackSource {
     fn heading_is_badge(&self, _cx: &App) -> bool {
         self.playlist.is_some()
     }
+
+    fn heading_control(&self, section: u32, cx: &App) -> Option<AnyElement> {
+        let playlist = self.playlist.as_ref()?;
+        let detail = playlist.read(cx);
+        if !detail.can_edit_transition(section, cx) {
+            return None;
+        }
+        let transition = detail.mix_transition(section)?;
+        let preset = transition_label(transition);
+        let label = match transition {
+            Transition::Custom { .. } => t!("playlist-mix-custom"),
+            _ => preset.clone(),
+        };
+        let playlist = playlist.clone();
+        Some(
+            Button::new(("edit-transition", section as usize))
+                .label(label)
+                .name(t!(
+                    "playlist-transition-edit-preset",
+                    preset = preset.to_string()
+                ))
+                .tooltip("playlist-transition-edit")
+                .secondary()
+                .small()
+                .on_click(move |_, _, cx| {
+                    playlist.update(cx, |detail, cx| detail.open_transition(section, cx));
+                })
+                .into_any_element(),
+        )
+    }
 }
 
 /// Resolves the transition chip's text in the current locale.

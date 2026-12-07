@@ -62,7 +62,7 @@ pub use autostart::Autostart;
 pub use contributors::{Contributor, Contributors};
 pub use control::Control;
 pub use cover::Cover;
-pub use detail::{Collection, Detail, DetailEvent, Header, Reorder};
+pub use detail::{Collection, Detail, DetailEvent, Header, Reorder, TransitionEditor};
 pub use devices::Devices;
 pub use downloads::{
     Active, Downloads, DownloadsChanged, Pending, Progress, Remaining, Subject, downloaded,

@@ -611,6 +611,9 @@ impl Root {
         });
         self.screens.playlist = Some(view.clone());
         self.screens.playlist_detail = Some(detail.clone());
+        self.shells.workspace.update(cx, |workspace, cx| {
+            workspace.edit_playlist_transitions(detail.clone(), cx)
+        });
         (view, detail)
     }
 
@@ -1113,6 +1116,11 @@ impl Root {
 
     fn show(&mut self, destination: Destination, cx: &mut Context<Self>) {
         clear_listing(cx);
+        if !matches!(destination, Destination::Playlist(_))
+            && let Some(detail) = &self.screens.playlist_detail
+        {
+            detail.update(cx, Detail::close_transition);
+        }
         let opening = matches!(destination, Destination::Fullscreen);
         if opening != matches!(self.view, RootView::Fullscreen) {
             self.os_follow = Some(opening);

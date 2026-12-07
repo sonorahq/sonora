@@ -246,6 +246,11 @@ pub trait TableSource: 'static {
         false
     }
 
+    /// An interactive replacement for the heading label, when its section offers an action.
+    fn heading_control(&self, _section: u32, _cx: &App) -> Option<AnyElement> {
+        None
+    }
+
     fn compare(&self, _field: Self::Field, a: usize, b: usize, _cx: &App) -> Ordering {
         a.cmp(&b)
     }
@@ -2324,6 +2329,7 @@ impl<S: TableSource> TableState<S> {
         let section = self.delegate.headings[ix].section;
         let label = self.delegate.source.heading(section, cx);
         let badge = self.delegate.source.heading_is_badge(cx);
+        let control = self.delegate.source.heading_control(section, cx);
         let glyph = self.delegate.source.heading_icon(section, cx).map(|icon| {
             svg()
                 .path(icons::path(icon))
@@ -2347,12 +2353,14 @@ impl<S: TableSource> TableState<S> {
         };
         div()
             .id(id)
-            .role(match badge {
-                true => gpui::accesskit::Role::Label,
-                false => gpui::accesskit::Role::Heading,
+            .when(control.is_none(), |this| {
+                this.role(match badge {
+                    true => gpui::accesskit::Role::Label,
+                    false => gpui::accesskit::Role::Heading,
+                })
+                .aria_label(label.clone())
+                .when(badge, |this| this.aria_value(label.clone()))
             })
-            .aria_label(label.clone())
-            .when(badge, |this| this.aria_value(label.clone()))
             .absolute()
             .top(head + row_height * slot as f32)
             .left_0()
@@ -2387,9 +2395,10 @@ impl<S: TableSource> TableState<S> {
                     .items_center()
                     .gap_2()
                     .children(inline_glyph)
-                    .child(div().min_w_0().truncate().map(|this| match badge {
-                        true => this.child(Badge::text(label)),
-                        false => this.child(ClippedText::new("label", label)),
+                    .child(div().min_w_0().map(|this| match (control, badge) {
+                        (Some(control), _) => this.child(control),
+                        (None, true) => this.truncate().child(Badge::text(label)),
+                        (None, false) => this.truncate().child(ClippedText::new("label", label)),
                     })),
             )
             .into_any_element()
