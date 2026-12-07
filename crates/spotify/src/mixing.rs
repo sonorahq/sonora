@@ -68,7 +68,7 @@ fn transitions(items: &[Item]) -> BTreeMap<u32, Transition> {
         .collect()
 }
 
-fn attribute<'a>(attributes: &'a [FormatListAttribute], key: &str) -> Option<&'a str> {
+pub(super) fn attribute<'a>(attributes: &'a [FormatListAttribute], key: &str) -> Option<&'a str> {
     attributes
         .iter()
         .find(|attribute| attribute.key.as_deref() == Some(key))?

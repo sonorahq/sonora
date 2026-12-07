@@ -59,6 +59,40 @@ pub struct Item {
     pub attributes: Option<ItemAttributes>,
 }
 
+/// Signals sent to a playlist, such as a new transition between two of its items.
+#[derive(prost::Message)]
+pub struct ListSignals {
+    #[prost(bytes = "bytes", optional, tag = "1")]
+    pub base_revision: Option<Bytes>,
+    #[prost(message, repeated, tag = "2")]
+    pub emitted_signals: Vec<Signal>,
+    // bool want_content_on_error = 3;
+}
+
+/// One signal, named by its identifier, with the item it is about and its own payload.
+#[derive(prost::Message)]
+pub struct Signal {
+    #[prost(string, tag = "1")]
+    pub identifier: String,
+    #[prost(bytes = "vec", tag = "2")]
+    pub data: Vec<u8>,
+    #[prost(bytes = "vec", tag = "3")]
+    pub client_payload: Vec<u8>,
+    // string instance_id = 4;
+}
+
+/// What a signal is about, encoded into `Signal::data`.
+#[derive(prost::Message)]
+pub struct SignalData {
+    #[prost(string, tag = "1")]
+    pub lens_identifier: String,
+    #[prost(string, tag = "2")]
+    pub uri: String,
+    #[prost(bytes = "vec", tag = "3")]
+    pub item_id: Vec<u8>,
+    // bytes additional_data = 4;
+}
+
 #[derive(prost::Message)]
 pub struct FormatListAttribute {
     #[prost(string, optional, tag = "1")]
@@ -125,8 +159,8 @@ pub struct ItemAttributes {
     pub public: Option<bool>,
     #[prost(message, repeated, tag = "11")]
     pub format_attributes: Vec<FormatListAttribute>,
-    // #[prost(bytes, optional, tag = "12")]
-    // pub item_id: Option<Vec<u8>>,
+    #[prost(bytes = "vec", optional, tag = "12")]
+    pub item_id: Option<Vec<u8>>,
     // #[prost(message, optional, tag = "13")]
     // pub source_lens: Option<Lens>,
     // #[prost(message, repeated, tag = "14")]
@@ -436,6 +470,19 @@ impl Session {
         let mut headers = http::proto_headers(http::PROTOBUF);
         headers.insert("spotify-apply-lenses", HeaderValue::from_static("mix"));
         http::get(self, &path, headers).await
+    }
+
+    /// Sends signals to a playlist and returns Spotify's raw answer.
+    pub async fn playlist_signals(
+        &self,
+        id: &str,
+        signals: &ListSignals,
+        connection_id: &str,
+    ) -> Result<Bytes> {
+        let path = format!("{}/{}/signals", PLAYLIST_ENDPOINT, component(id));
+        let mut headers = dealer_headers(connection_id)?;
+        headers.insert("spotify-apply-lenses", HeaderValue::from_static("mix"));
+        http::post_proto(self, &path, http::PROTOBUF, headers, signals).await
     }
 
     /// Creates a playlist from the supplied changes.

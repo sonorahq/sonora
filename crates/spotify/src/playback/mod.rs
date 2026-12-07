@@ -1,6 +1,7 @@
 mod media;
 
 pub(super) use media::offline;
+pub(super) use media::playable_id;
 
 use std::sync::Arc;
 use std::time::Duration;

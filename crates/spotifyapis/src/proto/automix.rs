@@ -7,9 +7,11 @@ pub struct Transition {
     pub overlap: Option<Overlap>,
     #[prost(message, optional, tag = "2")]
     pub preset: Option<Preset>,
-    // bool is_overlap_override = 3;
+    #[prost(bool, tag = "3")]
+    pub is_overlap_override: bool,
     // bool is_preset_id_override = 4;
-    // int32 beatmatch_preference = 5;
+    #[prost(int32, tag = "5")]
+    pub beatmatch_preference: i32,
 }
 
 /// Where Spotify blends the outgoing and incoming items and how it aligns their beats.
@@ -77,6 +79,21 @@ pub struct Preset {
     // message jogwheel_style_override = 15;
     // message looping_style_override = 16;
     // message looping_out_blocks_override;
+}
+
+/// The client payload of a `set-transition` signal: the new recipe and the one it replaces,
+/// each a base64 `Transition`.
+#[derive(prost::Message)]
+pub struct TransitionSignal {
+    #[prost(string, tag = "1")]
+    pub transition: String,
+    #[prost(bool, tag = "2")]
+    pub completed: bool,
+    #[prost(string, optional, tag = "3")]
+    pub auto: Option<String>,
+    #[prost(string, optional, tag = "4")]
+    pub user_defined: Option<String>,
+    // string user_defined_uri = 5;
 }
 
 #[cfg(test)]

@@ -16,7 +16,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 use jiff::civil::Date;
 
-use crate::mixing::PlaylistMix;
+use crate::mixing::{PlaylistMix, TransitionAnalysis, TransitionDraft, TransitionPair};
 use crate::{
     Arrival, ArtistCatalogue, ImportedPlaylist, MediaKind, MusicApi, Offer, OutlineEntry,
     PinOutcome, PinTarget, PinTargetKind, RadioSeed, RadioStation, RuleVocabulary, SkipSegment,
@@ -174,6 +174,25 @@ pub trait PlaylistMixing: Send + Sync {
     async fn playlist_mix(&self, playlist_id: &str) -> Result<PlaylistMix>;
 }
 
+/// Reads analysis and writes one transition on playlists the listener can edit.
+#[async_trait]
+pub trait TransitionEditing: Send + Sync {
+    /// Loads the analysis and the current recipe for an adjacent pair.
+    async fn analysis(&self, playlist: &str, pair: &TransitionPair) -> Result<TransitionAnalysis>;
+
+    /// Replaces the pair's transition and returns the verified playlist revision.
+    async fn set_transition(
+        &self,
+        playlist: &str,
+        pair: &TransitionPair,
+        analysis: &TransitionAnalysis,
+        draft: TransitionDraft,
+    ) -> Result<Vec<u8>>;
+
+    /// Removes the custom recipe and returns the verified playlist revision.
+    async fn reset_transition(&self, playlist: &str, pair: &TransitionPair) -> Result<Vec<u8>>;
+}
+
 /// A playlist can be made public or private.
 #[async_trait]
 pub trait PlaylistVisibility: Send + Sync {
@@ -323,6 +342,7 @@ impl Feature for dyn PlaylistCovers {}
 impl Feature for dyn PlaylistOrder {}
 impl Feature for dyn PlaylistMixing {}
 impl Feature for dyn PlaylistVisibility {}
+impl Feature for dyn TransitionEditing {}
 impl Feature for dyn PlaylistFolders {}
 impl Feature for dyn SmartPlaylists {}
 impl Feature for dyn RadioStations {}
