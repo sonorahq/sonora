@@ -13,7 +13,7 @@ music.workspace = true
 dirs.workspace = true
 local.workspace = true
 storage.workspace = true
-tokio = { workspace = true, features = ["io-std"] }
+tokio.workspace = true
 
 [lints]
 workspace = true

@@ -21,7 +21,6 @@ use anyhow::{Context as _, Result, bail};
 use headless::logic::queue::Order;
 use headless::music::{self, PlaybackEvent, SignIn, Track};
 use headless::{Engine, Session, flat_config};
-use tokio::io::AsyncBufReadExt as _;
 
 /// How often a `Position` event is worth a line; the engine reports every half second.
 const POSITION_EVERY: Duration = Duration::from_secs(5);
@@ -103,8 +102,26 @@ async fn main() -> Result<()> {
     announce(&current);
     cue(player.as_ref(), &current)?;
 
-    let stdin = tokio::io::BufReader::new(tokio::io::stdin());
-    let mut lines = stdin.lines();
+    // Tokio's stdin reads on a blocking thread that cannot be cancelled, so a pending read
+    // would keep the runtime alive after the queue ends. A plain stdin thread dies with the
+    // process instead; its lines arrive here through a channel.
+    let (command_sender, mut lines) = tokio::sync::mpsc::unbounded_channel();
+    std::thread::spawn(move || {
+        let stdin = std::io::stdin();
+        let mut line = String::new();
+        loop {
+            line.clear();
+            match stdin.read_line(&mut line) {
+                Ok(0) => break,
+                Ok(_) if command_sender.send(line.trim_end().to_owned()).is_ok() => {}
+                Ok(_) => break,
+                Err(error) => {
+                    eprintln!("cannot read stdin: {error}");
+                    break;
+                }
+            }
+        }
+    });
     let mut commands_open = true;
     let mut mark = Duration::ZERO;
     let mut paused = false;
@@ -162,9 +179,9 @@ async fn main() -> Result<()> {
                     event => println!("{event:?}"),
                 }
             }
-            line = lines.next_line(), if commands_open => {
+            line = lines.recv(), if commands_open => {
                 match line {
-                    Ok(Some(line)) => match line.trim() {
+                    Some(line) => match line.trim() {
                         "p" => {
                             paused = !paused;
                             match paused {
@@ -193,11 +210,7 @@ async fn main() -> Result<()> {
                         "" => {}
                         other => println!("unknown command '{other}' — the keys are p, n, b, q"),
                     },
-                    Ok(None) => commands_open = false,
-                    Err(error) => {
-                        eprintln!("cannot read stdin: {error}");
-                        commands_open = false;
-                    }
+                    None => commands_open = false,
                 }
             }
         }
