@@ -172,6 +172,16 @@ impl Card {
         )
     }
 
+    /// How much taller a tile stands with an eyebrow over its title: the eyebrow's line and the
+    /// gap under it.
+    pub fn eyebrow_height(window: &Window, cx: &App) -> Pixels {
+        let small = cx.theme().text(Text::Small);
+        snapped(
+            px((small / px(1.) * STACKED_LEADING).round()) + window.rem_size() * 0.25,
+            window,
+        )
+    }
+
     /// How tall and wide a glance card stands: its cover with half the usual room round it.
     pub fn glance_size(window: &Window, cx: &App) -> Pixels {
         let theme = cx.theme();

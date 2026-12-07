@@ -1918,7 +1918,11 @@ impl MusicApi for DeezerClient {
             bail!("{genre_id} is not a deezer channel");
         }
         let (name, sections) = self.shelves(genre_id).await?;
-        Ok(GenreDetail { name, sections })
+        Ok(GenreDetail {
+            name,
+            featured: Vec::new(),
+            sections,
+        })
     }
 }
 

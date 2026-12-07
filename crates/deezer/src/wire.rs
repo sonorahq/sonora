@@ -558,7 +558,11 @@ pub fn sections(page: &Value, user_id: &str, fallback: &str) -> Vec<GenreSection
             let title = plain(section, &["title"])
                 .filter(|title| !title.is_empty())
                 .unwrap_or_else(|| fallback.to_owned());
-            (!items.is_empty()).then_some(GenreSection { title, items })
+            (!items.is_empty()).then_some(GenreSection {
+                title,
+                items,
+                more: None,
+            })
         })
         .collect()
 }

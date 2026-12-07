@@ -1357,6 +1357,7 @@ impl MusicApi for JellyfinClient {
             (!items.is_empty()).then(|| GenreSection {
                 title: title.to_owned(),
                 items,
+                more: None,
             })
         };
         let latest = latest
@@ -1442,9 +1443,17 @@ impl MusicApi for JellyfinClient {
         ]
         .into_iter()
         .filter(|(_, items)| !items.is_empty())
-        .map(|(title, items)| GenreSection { title, items })
+        .map(|(title, items)| GenreSection {
+            title,
+            items,
+            more: None,
+        })
         .collect();
-        Ok(GenreDetail { name, sections })
+        Ok(GenreDetail {
+            name,
+            featured: Vec::new(),
+            sections,
+        })
     }
 
     /// The genre's own picture when it has one, else the cover of its most played album.

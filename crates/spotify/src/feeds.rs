@@ -21,6 +21,9 @@ const SPOKEN_WORD_DIRECTORIES: [&str; 2] = [
     "spotify:genre:0JQ5DArNBzkmxXHCqFLx3q", // Audiobooks
 ];
 const MADE_FOR_YOU: &str = "0JQ5DAt0tbjZptfcdMSKl3";
+/// The Browse hub of new releases: the editors' playlists of new music, then their pick of new
+/// albums. It is what Editors' Picks opens.
+pub(super) const NEW_RELEASES: &str = "0JQ5DAqbMKFz6FAsUtgAab";
 const ITEMS_PER_SHELF: usize = 10;
 const LIKED_SONGS_ART: &str = "https://misc.scdn.co/liked-songs/liked-songs-";
 
@@ -123,11 +126,13 @@ pub(super) async fn page(
                     .iter()
                     .map(|uri| GenreItem::Playlist(playlists[uri].clone()))
                     .collect(),
+                more: None,
             })
             .collect();
         if !ready.is_empty() {
             let _ = preview.try_send(GenreDetail {
                 name: name.clone(),
+                featured: Vec::new(),
                 sections: ready,
             });
         }
@@ -147,6 +152,7 @@ pub(super) async fn page(
     };
     Ok(GenreDetail {
         name,
+        featured: Vec::new(),
         sections: shelf_cards(sections, &cards),
     })
 }
@@ -198,7 +204,11 @@ fn shelf_cards(
         .into_iter()
         .filter_map(|(title, uris)| {
             let items = resolve_cards(uris, cards);
-            (!items.is_empty()).then_some(GenreSection { title, items })
+            (!items.is_empty()).then_some(GenreSection {
+                title,
+                items,
+                more: None,
+            })
         })
         .collect()
 }

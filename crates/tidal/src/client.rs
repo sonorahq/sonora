@@ -1103,7 +1103,11 @@ impl TidalClient {
                     })
                     .collect();
                 let title = wire::text(module, "title")?.to_owned();
-                (!items.is_empty()).then_some(GenreSection { title, items })
+                (!items.is_empty()).then_some(GenreSection {
+                    title,
+                    items,
+                    more: None,
+                })
             })
             .collect();
         Ok(HomeFeed {
@@ -1762,6 +1766,7 @@ impl MusicApi for TidalClient {
         let user_id = self.user_id().await;
         Ok(GenreDetail {
             name: wire::text(&about, "name").unwrap_or(genre_id).to_owned(),
+            featured: Vec::new(),
             sections: genre_sections(genre_id, playlists, albums, tracks, &user_id),
         })
     }
@@ -2046,6 +2051,7 @@ impl TidalClient {
         let user_id = self.user_id().await;
         Ok(GenreDetail {
             name: wire::text(&page, "title").unwrap_or(page_id).to_owned(),
+            featured: Vec::new(),
             sections: wire::page_sections(&page, &user_id),
         })
     }
@@ -2100,6 +2106,7 @@ fn genre_sections(
             (!items.is_empty()).then(|| GenreSection {
                 title: title.to_owned(),
                 items,
+                more: None,
             })
         })
         .collect()

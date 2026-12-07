@@ -480,6 +480,7 @@ pub fn page_sections(page: &Value, user_id: &str) -> Vec<GenreSection> {
             (!cards.is_empty()).then_some(GenreSection {
                 title,
                 items: cards,
+                more: None,
             })
         })
         .collect()

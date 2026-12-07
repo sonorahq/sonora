@@ -144,6 +144,7 @@ fn stand_in(playlists: Vec<ytmusic::Playlist>, account: &str) -> Option<GenreSec
     (!items.is_empty()).then(|| GenreSection {
         title: FROM_LIBRARY.to_owned(),
         items,
+        more: None,
     })
 }
 
@@ -193,6 +194,7 @@ pub(crate) async fn genre(api: &YtMusic, params: &str) -> Result<GenreDetail> {
         name: answer
             .run_text(&["header", "musicHeaderRenderer", "title"])
             .unwrap_or_default(),
+        featured: Vec::new(),
         sections: parse::find_renderers(&answer, "musicCarouselShelfRenderer")
             .into_iter()
             .filter_map(section)
@@ -204,7 +206,11 @@ fn section(shelf: &Value) -> Option<GenreSection> {
     let title = shelf_title(shelf).unwrap_or_default();
     let items = items(shelf);
 
-    (!items.is_empty()).then_some(GenreSection { title, items })
+    (!items.is_empty()).then_some(GenreSection {
+        title,
+        items,
+        more: None,
+    })
 }
 
 /// The songs and videos of a shelf, for a row that plays rather than browses.
