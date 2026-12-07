@@ -164,13 +164,22 @@ impl Shelves {
             }
             Mode::List => {
                 let lanes = lanes(width);
-                let rows = section.items.len().min(lanes * ROWS).div_ceil(lanes);
+                let rows = self.listed(section, lanes).div_ceil(lanes);
                 let row = snapped(theme.metrics.list_row, window);
                 row * rows as f32 + LANE_GAP * rows.saturating_sub(1) as f32
             }
         };
 
         head + body
+    }
+
+    /// How many of a section's items its list shows across `lanes` columns: the first `ROWS`
+    /// rows of a shelf, or all of them where shelves are shown whole.
+    fn listed(&self, section: &GenreSection, lanes: usize) -> usize {
+        match self.whole {
+            true => section.items.len(),
+            false => section.items.len().min(lanes * ROWS),
+        }
     }
 
     /// Lays out a section as inset columns without horizontal scrolling.
@@ -183,7 +192,7 @@ impl Shelves {
         cx: &App,
     ) -> AnyElement {
         let lanes = lanes(width);
-        let total = section.items.len().min(lanes * ROWS);
+        let total = self.listed(section, lanes);
         let cards = section
             .items
             .iter()
