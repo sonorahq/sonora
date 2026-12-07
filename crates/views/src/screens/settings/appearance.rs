@@ -4,16 +4,15 @@ use gpui::{
     AnyElement, App, Context, Div, Hsla, Pixels, SharedString, Window, div, px, relative, svg,
 };
 use i18n::t;
-use router::NavEntry;
+use router::{Destination, navigate};
 use state::SYSTEM_FONT;
 use ui::{
     ActiveTheme as _, Button, Look, MAX_FONT, MAX_TRANSPARENCY, MIN_FONT, MenuItem, OptionCard,
     Pace, Picker, Rounding, RowSize, Scrubber, Stillness, Switch, Theme, ThemeKind,
 };
 
-use super::rows::{Announced as _, chip, chips, grid, outward, segmented};
+use super::rows::{Announced as _, chip, chips, drill, grid, outward, segmented};
 use super::{Group, SettingsView, Slot, TYPEFACES};
-use crate::shared::nav::{entry_offered, entry_shown, set_entry_shown};
 use crate::shared::popups::matches_query;
 
 /// The website's gallery of themes people made, whose install buttons hand a theme to Sonora.
@@ -29,7 +28,6 @@ const TYPEFACE_BATCH: usize = 3;
 /// How tall the line between the text size and the typeface stands, as a share of a small
 /// control.
 const SEPARATOR: f32 = 0.7;
-const ENTRIES: &str = "entries";
 const ROW_SIZE: &str = "row-size";
 
 impl SettingsView {
@@ -47,7 +45,7 @@ impl SettingsView {
                 Slot::RowSize,
                 Slot::Motion,
                 Slot::Pace,
-                Slot::Entries,
+                Slot::Panels,
             ]),
             Group::new("settings-group-window").rows(
                 [Slot::Opacity, Slot::Blur]
@@ -545,32 +543,11 @@ impl SettingsView {
         )
     }
 
-    pub(super) fn entries_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let picker = Picker::new(ENTRIES, &self.popovers, t!("settings-entries-pick"))
-            .width(Picker::REGULAR)
-            .sticky()
-            .items(NavEntry::ALL.into_iter().filter_map(|entry| {
-                if !entry_offered(entry, cx) {
-                    return None;
-                }
-                let shown = entry_shown(entry, self.settings.read(cx));
-
-                Some(
-                    MenuItem::new(entry.id(), i18n::lookup(entry.key(), None))
-                        .selected(shown)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.settings.update(cx, |settings, cx| {
-                                set_entry_shown(entry, !shown, settings, cx)
-                            });
-                            cx.notify();
-                        })),
-                )
-            }));
-
-        self.row(
-            t!("settings-entries"),
-            picker.name(t!("settings-entries")).into_any_element(),
-        )
+    /// The way into the customize page, where the bars are arranged.
+    pub(super) fn panels_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        drill("customize-panels", t!("panels-customize"), None, cx)
+            .on_click(|_, _, cx| navigate(Destination::Customize, cx))
+            .into_any_element()
     }
 
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]

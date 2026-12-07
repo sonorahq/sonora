@@ -81,6 +81,7 @@ pub struct Flight {
     above: bool,
     scales: bool,
     present: f32,
+    shift: Point<Pixels>,
     spring: SpringConfig,
     transfer_spring: Option<SpringConfig>,
 }
@@ -92,6 +93,9 @@ struct Course {
     drawn: Option<Bounds<Pixels>>,
     /// The window size last frame: a window that resizes moves everything, and nothing flies.
     viewport: Size<Pixels>,
+    /// The external paint-only shift applied last frame, so a flight started mid-shift leaves
+    /// from where the element painted rather than its layout alone.
+    shifted: Point<Pixels>,
     x: Sprung,
     y: Sprung,
     scale: Sprung,
@@ -138,6 +142,7 @@ impl Flight {
             above: false,
             scales: true,
             present: 1.,
+            shift: Point::default(),
             spring: Springs::FLIGHT,
             transfer_spring: None,
         }
@@ -218,6 +223,13 @@ impl Flight {
         self
     }
 
+    /// Adds a paint-only offset inside the flight's own composited layer, so an element riding an
+    /// adjacent subpixel layout animation glides without nesting a second layer.
+    pub fn shift(mut self, shift: Point<Pixels>) -> Self {
+        self.shift = shift;
+        self
+    }
+
     pub fn spring(mut self, spring: SpringConfig) -> Self {
         self.spring = spring;
         self
@@ -275,7 +287,7 @@ impl Element for Flight {
             .and_then(|name| cx.try_global::<Sightings>()?.0.get(name).copied())
             .filter(|(_, seen)| !recent || seen.elapsed() < RECENT)
             .map(|(bounds, _)| bounds);
-        let (spring, scales, follows) = (self.spring, self.scales, self.follows);
+        let (spring, scales, follows, shift) = (self.spring, self.scales, self.follows, self.shift);
         let transfer_spring = self.transfer_spring.unwrap_or(spring);
         let heading = self
             .heads_to
@@ -289,6 +301,7 @@ impl Element for Flight {
                     spring: transfer_spring,
                     drawn: None,
                     viewport,
+                    shifted: Point::default(),
                     x: Sprung::at(0.),
                     y: Sprung::at(0.),
                     scale: Sprung::at(1.),
@@ -299,12 +312,12 @@ impl Element for Flight {
                     Some(last) if follows && course.viewport == viewport && moved(last, bounds) => {
                         let flying =
                             !course.x.resting() || !course.y.resting() || !course.scale.resting();
-                        course
-                            .x
-                            .shift(f32::from(last.center().x - bounds.center().x));
-                        course
-                            .y
-                            .shift(f32::from(last.center().y - bounds.center().y));
+                        course.x.shift(f32::from(
+                            (last.center().x + course.shifted.x) - (bounds.center().x + shift.x),
+                        ));
+                        course.y.shift(f32::from(
+                            (last.center().y + course.shifted.y) - (bounds.center().y + shift.y),
+                        ));
                         if scales && bounds.size.width > Pixels::ZERO {
                             let ratio = last.size.width / bounds.size.width;
                             course
@@ -340,6 +353,7 @@ impl Element for Flight {
                 }
                 course.drawn = Some(bounds);
                 course.viewport = viewport;
+                course.shifted = shift;
                 // Home is its own layout, unless it is leaving for where another stands.
                 if heading.is_some() {
                     course.spring = transfer_spring;
@@ -375,14 +389,15 @@ impl Element for Flight {
         if let Some(report) = &self.zoom {
             report.set(zoom);
         }
-        self.pose.set((offset, scale * self.present));
+        let total = offset + shift;
+        self.pose.set((total, scale * self.present));
         if let Some(name) = &self.seen_as {
             cx.default_global::<Sightings>()
                 .0
-                .insert(name.clone(), (posed(bounds, offset, scale), Instant::now()));
+                .insert(name.clone(), (posed(bounds, total, scale), Instant::now()));
         }
 
-        let flying = offset != Point::default() || scale != 1.;
+        let flying = total != Point::default() || scale != 1.;
         let mut inner = self.inner.take().expect("a flight prepaints once");
         if flying && self.above {
             let element_offset = window.element_offset();

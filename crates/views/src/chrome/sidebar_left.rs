@@ -13,65 +13,22 @@ use gpui::{
     Pixels, Point, Render, ScrollHandle, SharedString, svg,
 };
 use gpui::{Window, div, px};
-use input::OpenSearch;
 use music::{ItemId, Shape, Track};
-use router::{
-    Destination, LibraryTab, NavEntry, Navigation, NavigationEvent, SettingsPage, navigate,
-    open_settings,
+use router::{Destination, Navigation, NavigationEvent, navigate};
+use state::{
+    AppSettings, Leaving, Library, Origin, PinSort, Pins, Playback, Shelf, Slot, Sonora, Variant,
 };
-use state::{AppSettings, Leaving, Library, Origin, PinSort, Pins, Playback, Shelf, Sonora};
 
+use crate::chrome::panels;
 use crate::shared::cards::track_status;
 use crate::shared::menus::{ItemMenu, item_menu};
-use crate::shared::nav::{any_stations, entry_offered, entry_present, nav_icon, nav_row};
+use crate::shared::nav::nav_icon;
 use crate::shared::pins::leaving;
 use crate::shared::playlist_editor::{Edit, PlaylistEditor};
 use crate::shared::station_menu::tune_all;
 
 /// The one drag list the pinned section keeps, so a pin dropped anywhere in it lands in order.
 const PINS: &str = "sidebar-pins";
-
-/// The sidebar's navigation rows in order: the entry that can hide each, its icon and where it goes.
-/// New Releases, Recents and Settings sit under Search, and the four library rows after them each
-/// open one page of the merged streaming and local library. Settings lives in the account menu of
-/// the title bar and shows here only when added. It opens on the settings page last visited
-/// rather than on the one named here. Radio closes the library group.
-pub(crate) const NAV: [(NavEntry, &str, Destination); 10] = [
-    (NavEntry::Home, "icons/house.svg", Destination::Home),
-    (NavEntry::Search, "icons/search.svg", Destination::Search),
-    (NavEntry::Releases, "icons/bell.svg", Destination::Releases),
-    (
-        NavEntry::History,
-        "icons/rotate-ccw-clock.svg",
-        Destination::History,
-    ),
-    (
-        NavEntry::Settings,
-        "icons/settings.svg",
-        Destination::Settings(SettingsPage::Providers),
-    ),
-    (
-        NavEntry::Songs,
-        LibraryTab::Songs.icon(),
-        Destination::Library(LibraryTab::Songs),
-    ),
-    (
-        NavEntry::Albums,
-        LibraryTab::Albums.icon(),
-        Destination::Library(LibraryTab::Albums),
-    ),
-    (
-        NavEntry::Artists,
-        LibraryTab::Artists.icon(),
-        Destination::Library(LibraryTab::Artists),
-    ),
-    (
-        NavEntry::Playlists,
-        LibraryTab::Playlists.icon(),
-        Destination::Library(LibraryTab::Playlists),
-    ),
-    (NavEntry::Radio, "icons/radio.svg", Destination::Radio),
-];
 
 const MIN_WIDTH: Pixels = px(160.);
 const MAX_WIDTH: Pixels = px(400.);
@@ -98,6 +55,8 @@ pub(crate) struct SidebarLeft {
     open: bool,
     /// Whether the listener folded the sidebar down to the rail.
     rail: bool,
+    /// Whether the bars are being arranged, which opens the sidebar so items can go into it.
+    arranging: bool,
     rail_width: Pixels,
     /// Whether the window leaves too little room for the full width, so only the rail fits.
     narrow: bool,
@@ -157,7 +116,11 @@ impl SidebarLeft {
         let trail = router::trail(cx);
 
         cx.observe(&settings, |_, _, cx| cx.notify()).detach();
-        cx.observe(&trail, |_, _, cx| cx.notify()).detach();
+        cx.observe(&trail, |this, _, cx| {
+            this.arranging = panels::arranging(cx);
+            cx.notify();
+        })
+        .detach();
         cx.subscribe(&trail, |this, _, _: &NavigationEvent, cx| {
             this.dismiss(cx);
             cx.notify();
@@ -170,6 +133,7 @@ impl SidebarLeft {
             width,
             open,
             rail,
+            arranging: panels::arranging(cx),
             rail_width: Pixels::ZERO,
             narrow: false,
             forced: None,
@@ -209,7 +173,8 @@ impl SidebarLeft {
     }
 
     pub fn is_open(&self) -> bool {
-        self.forced.unwrap_or(self.open && !self.cramped)
+        self.forced
+            .unwrap_or((self.open || self.arranging) && !self.cramped)
     }
 
     pub fn overlays(&self) -> bool {
@@ -354,44 +319,63 @@ impl SidebarLeft {
         cx.refresh_windows();
     }
 
-    /// The navigation entries the listener has not hidden, on the rail and in the full sidebar alike.
-    fn navigation(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let stations = any_stations(cx);
-        let shown = |range: std::ops::Range<usize>, cx: &App| -> Vec<usize> {
-            range
-                .filter(|index| {
-                    let entry = NAV[*index].0;
-                    entry_offered(entry, cx)
-                        && entry_present(entry, self.settings.read(cx), stations)
-                })
-                .collect()
+    /// The sidebar's two slots of navigation rows, on the rail and in the full sidebar alike: the
+    /// rows on top, then the library's under a heading, or a rule on the rail. While the bars are
+    /// arranged both slots show as tiles, empty or not.
+    fn navigation(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let folded = self.folded();
+        let variant = match folded {
+            true => Variant::Compact,
+            false => Variant::Full,
         };
-        let top = shown(0..5, cx);
-        let library = shown(5..NAV.len(), cx);
         let mut rows = Vec::new();
-        if self.folded() {
-            for (group, indices) in [top, library]
-                .into_iter()
-                .filter(|indices| !indices.is_empty())
-                .enumerate()
-            {
-                if group > 0 {
-                    rows.push(self.divider(cx));
+        if panels::tiled(cx) {
+            for slot in [Slot::Sidebar, Slot::Library] {
+                if slot == Slot::Library {
+                    let above = panels::carry(Slot::Sidebar, cx);
+                    let heading = match folded {
+                        true => self.divider(cx),
+                        false => self.section("sidebar-library", cx),
+                    };
+                    rows.push(match above != Pixels::ZERO {
+                        true => div()
+                            .w_full()
+                            .layer_translate(gpui::point(Pixels::ZERO, above))
+                            .child(heading)
+                            .into_any_element(),
+                        false => heading,
+                    });
                 }
-                for index in indices {
-                    rows.push(self.nav(index, cx));
-                }
+                let tiles = panels::tiles(slot, variant, window, cx);
+                let base = div().id(SharedString::from(format!("sidebar-{}", slot.id())));
+                rows.push(
+                    panels::frame(slot, base, window, cx)
+                        .children(tiles)
+                        .into_any_element(),
+                );
             }
+            rows.push(self.gap(cx));
             return rows;
         }
-        for index in top {
-            rows.push(self.nav(index, cx));
+        let draw = |slot: Slot, cx: &App| {
+            let drawn = panels::items(slot, cx)
+                .into_iter()
+                .map(|item| (item, panels::control(item, slot, variant, window, cx)))
+                .collect();
+            panels::lay_out(slot, drawn, cx)
+        };
+        let top = draw(Slot::Sidebar, cx);
+        let library = draw(Slot::Library, cx);
+        let (some_top, some_library) = (!top.is_empty(), !library.is_empty());
+        rows.extend(top);
+        match folded {
+            true if some_top && some_library => rows.push(self.divider(cx)),
+            true => {}
+            false if some_library => rows.push(self.section("sidebar-library", cx)),
+            false => {}
         }
-        if !library.is_empty() {
-            rows.push(self.section("sidebar-library", cx));
-            for index in library {
-                rows.push(self.nav(index, cx));
-            }
+        rows.extend(library);
+        if some_library && !folded {
             rows.push(self.gap(cx));
         }
         rows
@@ -432,10 +416,6 @@ impl SidebarLeft {
 
     /// The pinned section: its header, and its entries once it is expanded.
     fn pins(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        if !self.settings.read(cx).nav_shown(NavEntry::Pins.id()) {
-            return Vec::new();
-        }
-
         let header = self.pins_header(cx);
         if !self.pinned_open {
             return vec![header];
@@ -777,35 +757,6 @@ impl SidebarLeft {
             .into_any_element()
     }
 
-    /// One navigation entry, which navigates and is lit while its page is current.
-    fn nav(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
-        let theme = *cx.theme();
-        let accent = theme.sidebar_accent;
-        let (entry, icon, destination) = NAV[index].clone();
-        let key = entry.key();
-        let current = self.trail.read(cx).current();
-        let active = destination.same_section(&current);
-        let tint = match active {
-            true => theme.foreground,
-            false => theme.muted_foreground,
-        };
-        let row = match self.folded() {
-            true => nav_icon(index, key, icon, tint, accent),
-            false => nav_row(index, key, tint, accent).icon(icon),
-        };
-
-        row.lit(active, accent)
-            .when(active, |button| button.aria_selected(true))
-            .on_click(
-                move |_, window, cx| match (entry, destination.in_settings()) {
-                    (NavEntry::Search, _) => window.dispatch_action(Box::new(OpenSearch), cx),
-                    (_, true) => open_settings(cx),
-                    (_, false) => navigate(destination.clone(), cx),
-                },
-            )
-            .into_any_element()
-    }
-
     /// Whether `target` takes the dragged `song`: a playlist the listener may edit, on the same
     /// shelf as the song, since a provider adds only its own tracks.
     fn accepts(&self, song: &Pin, target: &Pin, cx: &App) -> bool {
@@ -886,8 +837,23 @@ impl Render for SidebarLeft {
         }
         let closing = self.closing;
 
-        let mut rows = self.navigation(cx);
-        rows.extend(self.pins(window, cx));
+        panels::animate(window, cx);
+        let mut rows = self.navigation(window, cx);
+        let pins = self.pins(window, cx);
+        let pins_shift = panels::carry(Slot::Sidebar, cx) + panels::carry(Slot::Library, cx);
+        match pins_shift != Pixels::ZERO {
+            true => rows.push(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(panels::spacing(window))
+                    .w_full()
+                    .layer_translate(gpui::point(Pixels::ZERO, pins_shift))
+                    .children(pins)
+                    .into_any_element(),
+            ),
+            false => rows.extend(pins),
+        }
 
         let overlaid = self.overlays();
         let rail = self.folded();
@@ -977,7 +943,7 @@ impl Render for SidebarLeft {
                                     .role(Role::Navigation)
                                     .flex()
                                     .flex_col()
-                                    .gap_1()
+                                    .gap(panels::spacing(window))
                                     .w_full()
                                     // The first row keeps a little clear of the title bar.
                                     .pt(theme.metrics.pad)

@@ -26,6 +26,7 @@ mod on_air;
 mod outline;
 mod outputs;
 mod overload;
+mod panels;
 mod pins;
 mod playback;
 mod portraits;
@@ -86,6 +87,7 @@ pub use network::{Network, Reconnected};
 pub use outline::{Filed, Folder, Outline};
 pub use outputs::Outputs;
 pub use overload::OutputLevel;
+pub use panels::{Item, Panels, Slot, Variant};
 pub use pins::{PinSort, Pins, pinned_item, pinned_track, station_pin};
 pub use playback::{
     Origin, Playback, PlaybackState, PositionTick, Sleep, Unreachable, VOLUME_STEP, Whence,

@@ -77,6 +77,23 @@ nav-sidebar-right = Show or hide lyrics and queue
 nav-pinned = Pinned
 nav-unpin = Unpin
 nav-pin-hint = Drop here to pin
+
+# customizing the bars
+panels-customize = Customize panels
+panels-title = Customize panels
+panels-offers = Items to add
+panels-remove = Remove { $name }
+panels-restore = Reset
+panels-done = Done
+panels-separator = Separator
+toolbar-menu = Toolbar
+toolbar-sidebar = Sidebar
+toolbar-sidebar-right = Lyrics and queue
+panels-slot-title-start = Title bar, start
+panels-slot-title-end = Title bar, end
+panels-slot-sidebar = Sidebar
+panels-slot-library = Sidebar library
+panels-slot-player = Player bar
 library-liked-songs = Favorites
 library-no-songs = No favorites yet
 library-no-albums = No saved albums yet
