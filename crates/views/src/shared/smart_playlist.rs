@@ -197,6 +197,25 @@ fn blank_condition() -> Rule {
     })
 }
 
+/// Points `condition` at `field` and reshapes its operator and operand to what the field takes.
+fn fit_field(condition: &mut Condition, field: &str, vocabulary: &RuleVocabulary) {
+    condition.field = field.to_owned();
+    // A field the provider tests with other operators starts from its first one.
+    if !vocabulary.allows(field, condition.operator)
+        && let Some(&first) = (vocabulary.operators)(field).first()
+    {
+        condition.value = fresh_operand(first, field);
+        condition.operator = first;
+    }
+    // A boolean field tested with `is` takes the truth toggle's operand.
+    if field_kind(field) == FieldKind::Boolean
+        && matches!(condition.operator, Operator::Is | Operator::IsNot)
+        && !matches!(condition.value, Operand::Boolean(_))
+    {
+        condition.value = Operand::Boolean(true);
+    }
+}
+
 /// An ordinary playlist that had no rules starts from one blank condition. While that
 /// condition stays untouched a save keeps the manual tracks, even when only the sort, order
 /// or limit changed, since those alone would turn the playlist into one that matches nothing.
@@ -466,14 +485,20 @@ impl SmartPlaylistEditor {
                 continue;
             }
             let key = key_of(&path);
-            if let Some(name) = self.names.get(&key) {
+            if let Some(name) = self.names.get(&key).cloned() {
                 let typed = name.read(cx).text().trim().to_owned();
                 if strict {
                     sound &= !typed.is_empty();
                     name.update(cx, |input, cx| input.set_invalid(typed.is_empty(), cx));
                 }
-                if let Some(condition) = condition_at_mut(rules, &path) {
-                    condition.field = typed;
+                if let Some(condition) = condition_at_mut(rules, &path)
+                    && condition.field != typed
+                {
+                    fit_field(condition, &typed, &self.vocabulary);
+                }
+                // A name that spells a listed field hands the row back to the picker.
+                if self.vocabulary.fields.contains(&typed.as_str()) {
+                    self.names.remove(&key);
                 }
             }
             let Some(inputs) = self.values.get(&key) else {
@@ -591,21 +616,7 @@ impl SmartPlaylistEditor {
         if let Some(rules) = &mut self.rules
             && let Some(condition) = condition_at_mut(rules, &path)
         {
-            condition.field = field.to_owned();
-            // A field the provider tests with other operators starts from its first one.
-            if !self.vocabulary.allows(field, condition.operator)
-                && let Some(&first) = (self.vocabulary.operators)(field).first()
-            {
-                condition.value = fresh_operand(first, field);
-                condition.operator = first;
-            }
-            // A boolean field tested with `is` takes the truth toggle's operand.
-            if field_kind(field) == FieldKind::Boolean
-                && matches!(condition.operator, Operator::Is | Operator::IsNot)
-                && !matches!(condition.value, Operand::Boolean(_))
-            {
-                condition.value = Operand::Boolean(true);
-            }
+            fit_field(condition, field, &self.vocabulary);
         }
         self.rebuild();
         cx.notify();
@@ -714,6 +725,7 @@ impl SmartPlaylistEditor {
             return;
         }
         if !self.collect_values(true, None, cx) {
+            cx.notify();
             return;
         }
         let Some(rules) = &self.rules else {
@@ -721,6 +733,7 @@ impl SmartPlaylistEditor {
         };
         let problems = rules.problems();
         if !problems.is_empty() {
+            cx.notify();
             return;
         }
         let sort = self.sort.read(cx).text().trim().to_owned();
