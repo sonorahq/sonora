@@ -790,9 +790,18 @@ impl Lyrics {
             };
             let mut cached = cached;
             if let Some(found) = cached.as_mut() {
-                let (held, id) = (found.clone(), id.clone());
+                let (held, id, query) = (found.clone(), id.clone(), query.clone());
                 // the copy shown below has to carry the stamp, so its ranking is kept with it
-                if let Ok(stamp) = this.update(cx, |this, _| this.hold(id, held)) {
+                let stamp = this.update(cx, |this, cx| {
+                    let stamp = this.hold(id.clone(), held);
+                    // An answer read ahead of its song is ranked for the screen at once, so a
+                    // skip to it finds it ready while a source is still being asked.
+                    if this.following.as_ref() != Some(&id) {
+                        this.prepare(&id, &query, cx);
+                    }
+                    stamp
+                });
+                if let Ok(stamp) = stamp {
                     found.stamp = stamp;
                 }
             }
@@ -885,8 +894,8 @@ impl Lyrics {
                                     && !answered.contains(&hit.source)
                             });
                         let stamp = this.keep(id.clone(), key, cached, &hits, answered, cx);
-                        if let Some(stamp) = stamp.filter(|_| reusable) {
-                            this.remember(
+                        match stamp {
+                            Some(stamp) if reusable => this.remember(
                                 &id,
                                 stamp,
                                 Arc::new(Shown {
@@ -894,7 +903,14 @@ impl Lyrics {
                                     instrumental,
                                     ranking: ranking.as_ref().clone(),
                                 }),
-                            );
+                            ),
+                            // An answer a source left out of is still ranked for the screen
+                            // with everything held, and that source is asked again when it
+                            // shows.
+                            Some(_) if !this.reads_file(&id, cx) => {
+                                this.prepare(&id, &ranking.query, cx);
+                            }
+                            _ => {}
                         }
                         if current {
                             this.settle(
