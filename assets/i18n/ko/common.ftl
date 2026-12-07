@@ -76,7 +76,7 @@ nav-sidebar = 사이드바 표시/숨기기
 nav-sidebar-right = 가사 및 재생 목록 표시/숨기기
 nav-pinned = 고정됨
 nav-unpin = 고정 해제
-nav-pin-hint = 고정하려면 여기에 놓으십시오.
+nav-pin-hint = 고정하려면 여기에 놓으세요.
 
 # customizing the bars
 panels-customize = 패널 사용자 지정
