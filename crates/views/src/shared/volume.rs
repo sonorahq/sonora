@@ -1,15 +1,13 @@
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    Context, Entity, MouseUpEvent, Pixels, ScrollEvent, SharedString, Window, deferred, div, px,
-    relative,
+    Context, Entity, MouseUpEvent, Pixels, ScrollEvent, Window, deferred, div, px, relative,
 };
 use i18n::t;
 use state::Playback;
-use ui::{
-    ActiveTheme as _, Button, Fading as _, GLASS_BLUR, GLASS_FILL, Rising as _, Scrubber,
-    ScrubberState,
-};
+use ui::{ActiveTheme as _, Button, GLASS_FILL, Glass as _, Rising as _, Scrubber, ScrubberState};
+
+use crate::shared::format::percent;
 
 /// How far one wheel notch or arrow press turns the volume.
 const NOTCH: f32 = state::VOLUME_STEP;
@@ -286,16 +284,7 @@ pub(crate) fn rising_volume<V: VolumeHost>(
                     .child(
                         div()
                             .relative()
-                            .when(hazy, |this| {
-                                this.child(
-                                    div()
-                                        .absolute()
-                                        .inset_0()
-                                        .rounded(theme.radius)
-                                        .backdrop_blur(GLASS_BLUR)
-                                        .fading("volume-frost"),
-                                )
-                            })
+                            .when(hazy, |this| this.frost_under(theme.radius, "volume-frost"))
                             // The rise composites what it carries as one layer the size of
                             // its bounds, so the wrapper reaches out as far as the level
                             // bubble can, and gives the room back with its margins.
@@ -319,9 +308,4 @@ fn volume_icon(level: f32) -> &'static str {
         level if level < 0.5 => "icons/volume-1.svg",
         _ => "icons/volume-2.svg",
     }
-}
-
-/// A volume or size as a whole percentage, in the words of the active language.
-fn percent(fraction: f32) -> SharedString {
-    t!("unit-percent", value = (fraction * 100.).round())
 }

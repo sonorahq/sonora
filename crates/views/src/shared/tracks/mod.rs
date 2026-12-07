@@ -10,8 +10,7 @@ use std::rc::Rc;
 use ui::{ActiveTheme as _, Filter, FilterChange, FlagAxis, RangeAxis, Unit};
 
 use crate::shared::cells::{
-    AddedByCell, ArtistsCell, ArtistsUnder, ArtworkCell, IndexCell, LinkCell, LocalBadge, TextCell,
-    TitleCell,
+    ArtistsCell, ArtistsUnder, ArtworkCell, IndexCell, LinkCell, LocalBadge, TextCell, TitleCell,
 };
 use crate::shared::format;
 use crate::shared::menus::{Item, ItemMenu, TrackColumns};
@@ -637,7 +636,7 @@ impl TrackSource {
     ) -> AnyElement {
         let Some(id) = track.album_id.clone() else {
             return TextCell::new(cell, track.album.clone())
-                .color(color)
+                .text_color(color)
                 .into_any_element();
         };
         let album = Sonora::global(cx)
@@ -659,7 +658,7 @@ impl TrackSource {
             track.album.clone(),
             Destination::Album(id.text().into()),
         )
-        .color(color)
+        .text_color(color)
         .menu(Item::Album(album))
         .into_any_element()
     }
@@ -1137,34 +1136,40 @@ impl TableSource for TrackSource {
             TrackField::Artists => self.artist_cell(&cell, track, detail),
             TrackField::Album => self.album_cell(&cell, track, detail, cx),
             TrackField::Genre => TextCell::new(&cell, track.genres.join(", "))
-                .color(detail)
+                .text_color(detail)
                 .into_any_element(),
             TrackField::AddedAt => {
                 TextCell::new(&cell, format::stamp(self.provider.added_at(track, cx)))
-                    .color(detail)
-                    .credit(track.meta.added_by.as_deref())
+                    .text_color(detail)
+                    .when_some(track.meta.added_by.clone(), TextCell::credit)
                     .into_any_element()
             }
             TrackField::LikedAt => TextCell::new(&cell, format::stamp(self.liked_at(track, cx)))
-                .color(detail)
+                .text_color(detail)
                 .into_any_element(),
-            TrackField::AddedBy => match track.meta.added_by.as_deref() {
-                Some(added) => AddedByCell::new(&cell, added)
-                    .color(detail)
-                    .into_any_element(),
+            TrackField::AddedBy => match track.meta.added_by.clone() {
+                Some(added) => LinkCell::new(
+                    &cell,
+                    "added-name",
+                    added.name.clone(),
+                    Destination::User(added.id.clone().into()),
+                )
+                .text_color(detail)
+                .credit(added)
+                .into_any_element(),
                 None => cell.frame().into_any_element(),
             },
             TrackField::PlayedAt => TextCell::new(&cell, format::relative_stamp(track.added_at))
-                .color(detail)
+                .text_color(detail)
                 .into_any_element(),
             TrackField::Plays => TextCell::new(
                 &cell,
                 track.meta.playcount.map(format::count).unwrap_or_default(),
             )
-            .color(detail)
+            .text_color(detail)
             .into_any_element(),
             TrackField::Duration => TextCell::length(&cell, track.duration)
-                .color(detail)
+                .text_color(detail)
                 .into_any_element(),
             TrackField::Index | TrackField::Random => cell.frame().into_any_element(),
         }

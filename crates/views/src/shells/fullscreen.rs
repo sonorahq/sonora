@@ -825,7 +825,7 @@ impl FullscreenView {
                         .flex()
                         .flex_none()
                         .opacity(1. - hide)
-                        .child(LikeButton::new(track, &self.playback).frosted(frosted)),
+                        .child(LikeButton::new(track, &self.playback, cx).frosted(frosted)),
                 )
         };
 

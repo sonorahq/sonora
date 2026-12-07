@@ -1,6 +1,7 @@
 use gpui::prelude::*;
-use gpui::{App, Hsla, Pixels, px};
+use gpui::{App, ElementId, Hsla, Pixels, div, px};
 
+use crate::motion::Fading as _;
 use crate::theme::ActiveTheme as _;
 
 /// How much of the popover colour a glass control keeps over what it blurs.
@@ -79,6 +80,23 @@ pub trait Glass: Styled + Sized {
     /// first, since this one has no theme to read.
     fn frost(self) -> Self {
         self.backdrop_blur(GLASS_BLUR)
+    }
+
+    /// Lays a glass blur rounded by `radius` under the element's later children, fading in as
+    /// `id` the way an entrance does. A surface whose entrance is a paint filter frosts this way,
+    /// since the renderer drops a backdrop inside a filtered layer. The element must be relative.
+    fn frost_under(self, radius: Pixels, id: impl Into<ElementId>) -> Self
+    where
+        Self: ParentElement,
+    {
+        self.child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(radius)
+                .frost()
+                .fading(id),
+        )
     }
 }
 

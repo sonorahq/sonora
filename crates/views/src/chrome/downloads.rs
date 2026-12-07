@@ -12,8 +12,8 @@ use music::ItemId;
 use router::{Destination, navigate};
 use state::{Active, Collection, Downloads, Pending, Sonora, Subject};
 use ui::{
-    ActiveTheme as _, ArrowRing, Artwork, Button, Faint as _, Glowing as _, Menu, Picker, Popovers,
-    Scrollbar, Scroller, Text, Theme,
+    ActiveTheme as _, ArrowRing, Artwork, Button, Faint as _, Glowing as _, Label, Menu, Picker,
+    Popovers, Scrollbar, Scroller, Text, Theme,
 };
 
 /// How tall the list of running downloads grows before it scrolls.
@@ -122,7 +122,7 @@ impl DownloadsButton {
         };
         match row {
             Row::Songs => base("download-heading-songs".into())
-                .child(div().faint(cx).child(t!("nav-songs")))
+                .child(Label::new(t!("nav-songs")).eyebrow())
                 .into_any_element(),
             Row::Set {
                 kind,

@@ -19,9 +19,9 @@ use state::{
     QueueView, Shelf, Sonora, Whence,
 };
 use ui::{
-    ActiveTheme as _, Avatar, Button, Card, ClippedText, DraggedPin, Edge, Faint as _,
-    Glowing as _, Initials, Label, PREFETCH_REACH, Perch, Pinnable as _, Popup, Scrollbar,
-    Scroller, Spot, Tails as _, Text, drop_gap, drop_marker, prefetch, snapped,
+    ActiveTheme as _, Avatar, Button, Card, ClippedText, DraggedPin, Edge, Glowing as _, Initials,
+    Label, PREFETCH_REACH, Perch, Pinnable as _, Popup, Scrollbar, Scroller, Spot, Tails as _,
+    Text, drop_gap, drop_marker, prefetch, snapped,
 };
 
 use crate::chrome::{Chrome, PlayerBar, section_label};
@@ -676,11 +676,7 @@ impl QueuePanel {
                                         .text_color(cx.theme().muted_foreground)
                                         .child(BULLET),
                                 )
-                                .child(
-                                    div()
-                                        .faint(cx)
-                                        .child(Label::new(t!("queue-from")).spoken("queue-from")),
-                                )
+                                .child(Label::new(t!("queue-from")).eyebrow().spoken("queue-from"))
                                 .child(source_link(name, place, cx))
                                 .into_any_element(),
                             _ => label.into_any_element(),

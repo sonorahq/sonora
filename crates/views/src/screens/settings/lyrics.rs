@@ -12,6 +12,8 @@ use ui::{
     Switch, drop_gap, drop_marker, grip, tabular,
 };
 
+use crate::shared::format::percent;
+
 use super::Row;
 use super::rows::SettingsButton as _;
 use super::{Group, SettingsView, Slot};
@@ -479,9 +481,4 @@ pub(super) fn source_name(provider: &str) -> SharedString {
         _ => return SharedString::from(provider.to_owned()),
     };
     i18n::lookup(key, None)
-}
-
-/// A lyrics scale as the percentage its stepper shows.
-fn percent(scale: f32) -> SharedString {
-    t!("unit-percent", value = (scale * 100.).round() as i64)
 }

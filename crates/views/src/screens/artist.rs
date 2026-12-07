@@ -937,14 +937,8 @@ impl ArtistView {
 
     /// The recommendation rail under the releases: what the artist guests on. A rail
     /// still on its way reads as skeletons only while nothing of it is up.
-    fn recommended(&self, window: &Window, cx: &mut App) -> Vec<AnyElement> {
-        let subject = self
-            .artist_id
-            .as_ref()
-            .map(|id| SharedString::from(id.text()))
-            .unwrap_or_default();
+    fn recommended(&self, cx: &mut App) -> Vec<AnyElement> {
         let inset = cx.theme().metrics.inset;
-        let card = CardGrid::layout(self.width.get(), window).card;
         let detail = self.detail.read(cx);
         let filling = detail.is_filling();
         let appears = detail.appears_on().len();
@@ -969,23 +963,13 @@ impl ArtistView {
                         t!("artist-appears-on"),
                         self.width.get(),
                     )
-                    .subject(subject)
+                    .subject(&self.artist_id)
                     .cards(appears, move |index, _, cx| {
-                        let Some(view) = opened.upgrade() else {
-                            return div().into_any_element();
-                        };
+                        let view = opened.upgrade()?;
                         let held = view.read(cx);
-                        let detail = held.detail.read(cx);
-                        let Some(album) = detail.appears_on().get(index) else {
-                            return div().into_any_element();
-                        };
+                        let album = held.detail.read(cx).appears_on().get(index)?;
                         let id = SharedString::from(format!("artist-appears-{}", album.id));
-                        cards::album_card(id, album, &held.playback, cx)
-                            .tile(card)
-                            .flat()
-                            .aria_position_in_set(index + 1)
-                            .aria_size_of_set(appears)
-                            .into_any_element()
+                        Some(cards::album_card(id, album, &held.playback, cx))
                     })
                     .into_any_element(),
                 )
@@ -1393,7 +1377,7 @@ impl Render for ArtistView {
         let upcoming = self.upcoming_release(cx);
         let grid = self.releases(window, cx);
         let about = self.about(cx);
-        let rails = self.recommended(window, cx);
+        let rails = self.recommended(cx);
         let page = Scroller::new("artist-page", &self.scrollbar)
             .bottom_inset(crate::chrome::Chrome::track_bottom(cx))
             .top_inset(crate::chrome::Chrome::sheet_corners(cx).top_right)

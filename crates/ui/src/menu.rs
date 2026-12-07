@@ -13,12 +13,12 @@ use gpui::{
 
 use crate::Artwork;
 use crate::form::Submit;
-use crate::glass::{GLASS_BLUR, blurring, popover_fill};
+use crate::glass::{Glass as _, blurring, popover_fill};
 use crate::input::{FocusAfterFrame as _, FocusFallback, Input};
 use crate::label::Tails as _;
 use crate::linger::Linger;
 use crate::metrics::snapped;
-use crate::motion::{Fading as _, Glow, PRESS_SCALE, Pressing as _, Rising as _, glow_fill};
+use crate::motion::{Glow, PRESS_SCALE, Pressing as _, Rising as _, glow_fill};
 use crate::scrollbar::Scrollbar;
 use crate::scroller::MiddleScrolling as _;
 use crate::separator::Separator;
@@ -1393,14 +1393,7 @@ impl RenderOnce for Menu {
             div()
                 .relative()
                 .when(frosting, |this| {
-                    this.child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .rounded(theme.radius)
-                            .backdrop_blur(GLASS_BLUR)
-                            .fading("menu-frost"),
-                    )
+                    this.frost_under(theme.radius, "menu-frost")
                 })
                 .child(rising),
         )

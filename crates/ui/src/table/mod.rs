@@ -141,6 +141,23 @@ impl<F> Cell<F> {
         self.box_of(div()).flex().items_center()
     }
 
+    /// The same cell without its field, for an element that picks its frame only as it renders.
+    pub fn bare(&self) -> Cell<()> {
+        Cell {
+            field: (),
+            width: self.width,
+            height: self.height,
+            align: self.align,
+            display: self.display,
+            row: self.row,
+            carries: self.carries.as_ref().map(|_| ()),
+            tipped: self.tipped,
+            stacked: self.stacked,
+            sectioned: self.sectioned,
+            place: self.place,
+        }
+    }
+
     fn box_of(&self, base: Div) -> Div {
         base.w(self.width + PADDING * 2.)
             .flex_none()
