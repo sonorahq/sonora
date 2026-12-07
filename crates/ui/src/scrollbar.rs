@@ -789,6 +789,7 @@ impl Render for Scrollbar {
         let started = target.clone();
         let owner = cx.entity_id();
         let bar = cx.weak_entity();
+        let tick_bar = bar.clone();
         let hover_guard = self.hover_guard.clone();
         let anchor = self.middle_scroll.map(|middle| middle.origin);
         let marker = theme.metrics.control;
@@ -862,60 +863,6 @@ impl Render for Scrollbar {
                     this.moved(offset, cx);
                 }),
             )
-            .when_some(current, |this, (position, top)| {
-                let jump_to_marker =
-                    move |bar: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-                        bar.stirred();
-                        bar.aim(
-                            -(position - viewport / 2.).clamp(Pixels::ZERO, hidden),
-                            window,
-                        );
-                        cx.notify();
-                    };
-                this.child(deferred(
-                    div()
-                        .id("scrollbar-current-row")
-                        .absolute()
-                        .top(top)
-                        .right(REACH)
-                        .w(TICK_HIT_WIDTH)
-                        .h(TICK_HIT)
-                        .flex()
-                        .items_center()
-                        .justify_end()
-                        .pr((self.edge_inset - TICK_OVERHANG).max(Pixels::ZERO))
-                        .group(TICK_GROUP)
-                        .child(
-                            div()
-                                .w(BAR + TICK_OVERHANG * 2.)
-                                .h(TICK)
-                                .rounded(TICK / 2.)
-                                .bg(theme.primary)
-                                .group_hover(TICK_GROUP, move |style| {
-                                    style.bg(theme.primary_hover)
-                                }),
-                        )
-                        .cursor_pointer()
-                        .role(gpui::accesskit::Role::Button)
-                        .aria_label(i18n::lookup("queue-now-playing", None))
-                        .tip("queue-now-playing", Perch::Below)
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                                window.prevent_default();
-                                cx.stop_propagation();
-                                jump_to_marker(this, window, cx);
-                            }),
-                        )
-                        .on_a11y_action(gpui::accesskit::Action::Click, {
-                            let bar = bar.clone();
-                            move |_, window, cx| {
-                                bar.update(cx, |this, cx| jump_to_marker(this, window, cx))
-                                    .ok();
-                            }
-                        }),
-                ))
-            })
             .child(
                 div()
                     .id(("scrollbar-thumb", cx.entity_id()))
@@ -983,6 +930,60 @@ impl Render for Scrollbar {
                         .ok();
                     }),
             )
+            .when_some(current, |this, (position, top)| {
+                let jump_to_marker =
+                    move |bar: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                        bar.stirred();
+                        bar.aim(
+                            -(position - viewport / 2.).clamp(Pixels::ZERO, hidden),
+                            window,
+                        );
+                        cx.notify();
+                    };
+                this.child(
+                    div()
+                        .id("scrollbar-current-row")
+                        .absolute()
+                        .top(top)
+                        .right(REACH)
+                        .w(TICK_HIT_WIDTH)
+                        .h(TICK_HIT)
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .pr((self.edge_inset - TICK_OVERHANG).max(Pixels::ZERO))
+                        .group(TICK_GROUP)
+                        .child(
+                            div()
+                                .w(BAR + TICK_OVERHANG * 2.)
+                                .h(TICK)
+                                .rounded(TICK / 2.)
+                                .bg(theme.primary)
+                                .group_hover(TICK_GROUP, move |style| {
+                                    style.bg(theme.primary_hover)
+                                }),
+                        )
+                        .cursor_pointer()
+                        .role(gpui::accesskit::Role::Button)
+                        .aria_label(i18n::lookup("queue-now-playing", None))
+                        .tip("queue-now-playing", Perch::Below)
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                                window.prevent_default();
+                                cx.stop_propagation();
+                                jump_to_marker(this, window, cx);
+                            }),
+                        )
+                        .on_a11y_action(gpui::accesskit::Action::Click, {
+                            let bar = tick_bar.clone();
+                            move |_, window, cx| {
+                                bar.update(cx, |this, cx| jump_to_marker(this, window, cx))
+                                    .ok();
+                            }
+                        }),
+                )
+            })
             .children(mark)
             .into_any_element()
     }
