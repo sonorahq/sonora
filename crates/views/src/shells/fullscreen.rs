@@ -21,8 +21,8 @@ use state::{
 };
 use ui::{
     ActiveTheme as _, Artwork, Badge, Button, Flight, Label, Motion, Motioned as _, Popup, Room,
-    Scrollbar, Scrubber, ScrubberState, Springs, Sprung, TabBar, Text, Visualizer, Zoom, clock,
-    entering, snapped,
+    Scrollbar, Scrubber, ScrubberState, Springs, Sprung, TabBar, Text, Veiled as _, Visualizer,
+    Zoom, clock, snapped,
 };
 
 use crate::chrome::{
@@ -1982,7 +1982,7 @@ impl Render for FullscreenView {
                         .map(|this| glide(this, shift, bleed, window))
                         // A split column carries the pill in its dock, and its cover
                         // holds still while the panel beside it enters.
-                        .when(!split, |this| entering(this, switching))
+                        .when(!split, |this| this.entering(switching))
                         .child(self.artwork(side, raster_side, cover_scale, narrow, cx))
                         // The title and artist travel with the cover when a panel
                         // comes or goes. Below `Room::Wide` the bar along the bottom carries
@@ -2045,17 +2045,20 @@ impl Render for FullscreenView {
                         })
                         // The panel replays while the player renders around it. A switch fades it,
                         // and a cached view would replay the opacity it was cached under.
-                        .child(entering(
-                            div().size_full().min_h_0().child(match switching > 0. {
-                                true => self.aside.clone().into_any_element(),
-                                false => self
-                                    .aside
-                                    .clone()
-                                    .cached(StyleRefinement::default().size_full())
-                                    .into_any_element(),
-                            }),
-                            switching,
-                        ))
+                        .child(
+                            div()
+                                .size_full()
+                                .min_h_0()
+                                .child(match switching > 0. {
+                                    true => self.aside.clone().into_any_element(),
+                                    false => self
+                                        .aside
+                                        .clone()
+                                        .cached(StyleRefinement::default().size_full())
+                                        .into_any_element(),
+                                })
+                                .entering(switching),
+                        )
                         .into_any_element()
                 });
                 let row = div()
@@ -2098,16 +2101,16 @@ impl Render for FullscreenView {
             .when(!perches.is_empty(), |this| {
                 let at = self.panel_bounds.get();
                 let origin = at.origin - self.root_origin.get();
-                this.child(entering(
+                this.child(
                     div()
                         .absolute()
                         .left(origin.x)
                         .top(origin.y)
                         .w(at.size.width)
                         .h(at.size.height)
-                        .children(perches),
-                    switching,
-                ))
+                        .children(perches)
+                        .entering(switching),
+                )
             })
             .map(|this| match narrow {
                 // The bar along the bottom spans the window edge to edge the way the player

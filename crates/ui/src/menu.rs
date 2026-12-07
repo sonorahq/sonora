@@ -14,13 +14,13 @@ use gpui::{
 use crate::Artwork;
 use crate::form::Submit;
 use crate::glass::{GLASS_BLUR, blurring, popover_fill};
-use crate::input::Input;
+use crate::input::{FocusAfterFrame as _, FocusFallback, Input};
 use crate::label::Tails as _;
 use crate::linger::Linger;
 use crate::metrics::snapped;
-use crate::motion::{Fading as _, Glow, PRESS_SCALE, Rising as _, glow_fill, pressing};
+use crate::motion::{Fading as _, Glow, PRESS_SCALE, Pressing as _, Rising as _, glow_fill};
 use crate::scrollbar::Scrollbar;
-use crate::scroller::middle_scroll;
+use crate::scroller::MiddleScrolling as _;
 use crate::separator::Separator;
 use crate::shield::Shield;
 use crate::table::{SelectNext, SelectPrevious};
@@ -323,9 +323,9 @@ impl MenuSearch {
         }
         match (restore, later) {
             (Some(focus), false) => window.focus(&focus, cx),
-            (Some(focus), true) => crate::focus_after_frame(&focus, window, cx),
-            (None, false) => crate::release_focus(window, cx),
-            (None, true) => window.defer(cx, crate::release_focus),
+            (Some(focus), true) => focus.focus_after_frame(window, cx),
+            (None, false) => FocusFallback::release(window, cx),
+            (None, true) => window.defer(cx, FocusFallback::release),
         }
     }
 
@@ -1190,7 +1190,9 @@ impl RenderOnce for Menu {
                 });
             // A row that can be picked shrinks under the pointer the way a button does.
             match pressable {
-                true => pressing(row, &row_id, PRESS_SCALE, row_window, row_cx).into_any_element(),
+                true => row
+                    .pressing(&row_id, PRESS_SCALE, row_window, row_cx)
+                    .into_any_element(),
                 false => row.into_any_element(),
             }
         });
@@ -1201,7 +1203,8 @@ impl RenderOnce for Menu {
                 scrollbar.read(cx).sync();
                 let gliding = scrollbar.clone();
 
-                middle_scroll(div(), scrollbar)
+                div()
+                    .middle_scroll(scrollbar)
                     .id("menu-scroll-content")
                     .flex()
                     .flex_1()
@@ -1459,17 +1462,6 @@ impl RenderOnce for Menu {
         } else {
             menu.into_any_element()
         }
-    }
-}
-
-/// Closes the open menu the way Escape would. A control drawn inside a menu calls it before it
-/// opens a dialog, so the menu does not stay on screen over the dialog.
-pub fn close_menu(window: &mut Window, cx: &mut App) {
-    let close = cx
-        .try_global::<Escape>()
-        .and_then(|escape| escape.0.borrow_mut().take());
-    if let Some(close) = close {
-        close(&(), window, cx);
     }
 }
 

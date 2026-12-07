@@ -4,6 +4,7 @@ use gpui::{App, Context, Entity, FocusHandle, Global, Render, SharedString, Wind
 use i18n::t;
 use music::{Track, TrackTags};
 use state::{Io, Sonora, TagState, Tags};
+use ui::FocusAfterFrame as _;
 use ui::{
     ActiveTheme as _, Button, Dismiss, FORM_CONTEXT, Form, Input, Modal, NextField, Submit, TabBar,
     Text,
@@ -430,7 +431,7 @@ impl Render for TagEditor {
         let tags = self.tags.read(cx);
         let Some(track) = tags.track().cloned() else {
             if let Some(focus) = self.restore.take() {
-                ui::focus_after_frame(&focus, window, cx);
+                focus.focus_after_frame(window, cx);
             }
             return div().into_any_element();
         };

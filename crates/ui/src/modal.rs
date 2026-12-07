@@ -16,7 +16,7 @@ use crate::menu::{ESCAPE_KEY, menu_open};
 use crate::metrics::{Rounding, Text, snapped};
 use crate::motion::Rising as _;
 use crate::scrollbar::Scrollbar;
-use crate::scroller::middle_scroll;
+use crate::scroller::MiddleScrolling as _;
 use crate::shield::Shield;
 use crate::theme::ActiveTheme as _;
 
@@ -339,7 +339,8 @@ impl RenderOnce for Modal {
                                 .min_h_0()
                                 .overflow_hidden()
                                 .child(
-                                    middle_scroll(div(), &scroller)
+                                    div()
+                                        .middle_scroll(&scroller)
                                         .id(body_id.clone())
                                         .flex()
                                         .flex_col()

@@ -17,6 +17,7 @@ use state::{
     AppSettings, Contributors, Drm, Equalizer, Io, Outputs, Playback, Scan, Scrobbling, Session,
     SessionState, Sleep, Soloist, Sonora, Updates,
 };
+use ui::FocusAfterFrame as _;
 use ui::{
     Activate, ActiveTheme as _, Card, Cascade, Deck, Dismiss, Dropdown, Input, Label, Lazy,
     Popovers, Room, Scrollbar, ScrubberState, SelectNext, SelectPrevious, Spin, Submit, Unfold,
@@ -1995,7 +1996,7 @@ impl Render for SettingsView {
             || self.library_picker;
         match (dialog, self.grabbed) {
             (true, false) => {
-                ui::focus_after_frame(&self.focus, window, cx);
+                self.focus.focus_after_frame(window, cx);
                 self.grabbed = true;
             }
             (false, true) => self.grabbed = false,

@@ -16,7 +16,9 @@ use state::{
     AppSettings, Item, Playback, PlayerBarIsland, PlayerBarLayout, Queue, QueuePosition, Slot,
     Sonora, Variant,
 };
-use ui::{Artwork, Button, Flight, Pinnable, Popup, Room, Scrollbar, ScrubberState, Sprung};
+use ui::{
+    Artwork, Button, Flight, Glass as _, Pinnable, Popup, Room, Scrollbar, ScrubberState, Sprung,
+};
 
 use crate::chrome::Chrome;
 use crate::chrome::panels;
@@ -824,7 +826,7 @@ impl PlayerBar {
         })
         .when_else(
             transparent,
-            |this| ui::bar_surface(this, cx).text_color(theme.popover_foreground),
+            |this| this.bar_surface(cx).text_color(theme.popover_foreground),
             |this| match island {
                 true => this.bg(theme.popover).text_color(theme.popover_foreground),
                 false => this.bg(theme.sidebar),

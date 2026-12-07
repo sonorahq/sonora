@@ -7,6 +7,7 @@ use gpui::prelude::*;
 use gpui::{Context, Entity, FocusHandle, Pixels, Render, Window, div, px};
 use i18n::t;
 use state::{Links, Sonora};
+use ui::FocusAfterFrame as _;
 use ui::{
     ActiveTheme as _, Button, Dismiss, FORM_CONTEXT, Look, Modal, Submit, Text, Theme, ThemeKind,
 };
@@ -87,7 +88,7 @@ impl Render for ThemeInvite {
         };
         if !self.shown {
             self.restore = window.focused(cx);
-            ui::focus_after_frame(&self.focus, window, cx);
+            self.focus.focus_after_frame(window, cx);
             self.shown = true;
         }
 

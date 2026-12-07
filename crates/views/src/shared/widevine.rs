@@ -6,6 +6,7 @@ use gpui::prelude::*;
 use gpui::{Context, Entity, FocusHandle, Render, Window, div};
 use i18n::t;
 use state::{CdmState, Drm, Sonora};
+use ui::FocusAfterFrame as _;
 use ui::{ActiveTheme as _, Button, Dismiss, FORM_CONTEXT, Modal, Submit, Text};
 
 pub(crate) struct WidevinePrompt {
@@ -66,7 +67,7 @@ impl Render for WidevinePrompt {
         }
         if !self.shown {
             self.restore = window.focused(cx);
-            ui::focus_after_frame(&self.focus, window, cx);
+            self.focus.focus_after_frame(window, cx);
             self.shown = true;
         }
 

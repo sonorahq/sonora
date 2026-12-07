@@ -4,6 +4,7 @@ use i18n::t;
 use music::TrackId;
 use music::features::FileDeletion;
 use state::{Io, Outcome, Shelf, Sonora, Toasts, equalizer_profile_label};
+use ui::FocusAfterFrame as _;
 use ui::{Button, Dismiss, FORM_CONTEXT, Modal, Submit};
 
 /// An action that asks first, either because it cannot be taken back or because it leaves the
@@ -210,7 +211,7 @@ impl Render for Confirm {
         };
         if self.grab {
             self.restore = window.focused(cx);
-            ui::focus_after_frame(&self.focus, window, cx);
+            self.focus.focus_after_frame(window, cx);
             self.grab = false;
         }
 
