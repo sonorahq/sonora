@@ -1,0 +1,232 @@
+use gpui::accesskit::Role;
+use gpui::prelude::*;
+use gpui::{
+    AnyElement, App, Context, ElementId, Entity, FontWeight, Render, ScrollHandle, SharedString,
+    Window, div,
+};
+use i18n::t;
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
+use music::features::{UpcomingAlbum, UpcomingKind, UpcomingSection};
+use router::{Destination, navigate};
+use state::{Network, Upcoming};
+use ui::{ActiveTheme as _, Card, Label, Scrollbar, Text, Vacancy};
+
+use crate::chrome::Chrome;
+use crate::shared::album_grid::{CardGrid, CardLayout};
+use crate::shared::cards::spoken_caption;
+use crate::shared::format;
+use crate::shared::hero::{PageHero, release_date_label};
+use crate::shared::page::Page;
+use crate::shared::trouble;
+
+const ICON: &str = "icons/clock.svg";
+
+/// The streaming provider's shelves of forthcoming albums.
+pub(crate) struct UpcomingView {
+    hub: Entity<Upcoming>,
+    scrollbar: Entity<Scrollbar>,
+}
+
+impl UpcomingView {
+    pub(crate) fn new(hub: Entity<Upcoming>, cx: &mut Context<Self>) -> Self {
+        cx.observe(&hub, |_, _, cx| cx.notify()).detach();
+        let chrome = Chrome::entity(cx);
+        cx.observe(&chrome, |_, _, cx| cx.notify()).detach();
+        cx.observe(&Network::global(cx), |_, _, cx| cx.notify())
+            .detach();
+        let id = cx.entity_id();
+        Self {
+            hub,
+            scrollbar: cx.new(|_| Scrollbar::new(ScrollHandle::new()).watching(id)),
+        }
+    }
+
+    fn body(&self, layout: CardLayout, cx: &mut Context<Self>) -> AnyElement {
+        let hub = self.hub.read(cx);
+        let note = match hub.result() {
+            Some(Ok(sections)) => {
+                let now = Timestamp::now().as_second();
+                let sections: Vec<_> = sections
+                    .iter()
+                    .filter_map(|shelf| section(shelf, layout, now, cx))
+                    .collect();
+                if !sections.is_empty() {
+                    return div()
+                        .flex()
+                        .flex_col()
+                        .gap_8()
+                        .children(sections)
+                        .into_any_element();
+                }
+                t!("upcoming-empty")
+            }
+            _ if hub.is_loading() => {
+                return Label::new(t!("upcoming-loading"))
+                    .vacant()
+                    .status("upcoming-loading")
+                    .into_any_element();
+            }
+            Some(Err(error)) => {
+                let error = error.clone();
+                return self.failed(Some(&error), cx).into_any_element();
+            }
+            None if Network::lost(cx) => {
+                return self.failed(None, cx).into_any_element();
+            }
+            None => t!("upcoming-unavailable"),
+        };
+        Vacancy::new(note)
+            .spoken("upcoming-empty")
+            .icon(ICON)
+            .py_6()
+            .into_any_element()
+    }
+
+    fn failed(&self, reason: Option<&str>, cx: &mut Context<Self>) -> Vacancy {
+        trouble::lost(
+            "upcoming-retry",
+            t!("upcoming-failed"),
+            reason,
+            cx.listener(|this, _, _, cx| this.hub.update(cx, |hub, cx| hub.reload(cx))),
+            cx,
+        )
+    }
+}
+
+impl Render for UpcomingView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let inset = cx.theme().metrics.inset;
+        let layout = CardGrid::layout(Page::content_width(window, inset * 2., cx), window);
+        Page::new("upcoming-page", &self.scrollbar)
+            .side(inset)
+            .py(inset)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_6()
+                    .child(
+                        PageHero::new("upcoming-hero", t!("nav-upcoming"))
+                            .fallback(ICON)
+                            .accent(),
+                    )
+                    .child(self.body(layout, cx)),
+            )
+    }
+}
+
+/// Draws a section's cards in provider order, with stable ids scoped to the section.
+fn section(
+    section: &UpcomingSection,
+    layout: CardLayout,
+    now: i64,
+    cx: &App,
+) -> Option<AnyElement> {
+    let albums: Vec<_> = section
+        .albums
+        .iter()
+        .filter(|album| album.release.release_at > now)
+        .collect();
+    if albums.is_empty() {
+        return None;
+    }
+    let (id, title) = match section.kind {
+        UpcomingKind::ForYou => ("upcoming-for-you", t!("upcoming-for-you")),
+        UpcomingKind::TopPresaved => ("upcoming-top", t!("upcoming-top")),
+    };
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                Label::new(title.clone())
+                    .title()
+                    .heading((ElementId::from(id), "heading"), 2),
+            )
+            .child(
+                div()
+                    .id(id)
+                    .role(Role::List)
+                    .aria_label(title)
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .children(
+                        albums
+                            .chunks(layout.columns)
+                            .enumerate()
+                            .map(|(row, cards)| {
+                                CardGrid::new(layout).children(cards.iter().enumerate().map(
+                                    |(column, album)| {
+                                        card(
+                                            album,
+                                            layout,
+                                            row * layout.columns + column,
+                                            albums.len(),
+                                            cx,
+                                        )
+                                    },
+                                ))
+                            }),
+                    ),
+            )
+            .into_any_element(),
+    )
+}
+
+/// A countdown card opens the regular album page, which handles playback and saving.
+fn card(
+    entry: &UpcomingAlbum,
+    layout: CardLayout,
+    position: usize,
+    total: usize,
+    cx: &App,
+) -> AnyElement {
+    let album = &entry.release.album;
+    let id = SharedString::from(album.id.text());
+    let date = Timestamp::from_second(entry.release.release_at)
+        .ok()
+        .and_then(|at| format::release_day(TimeZone::system().to_datetime(at).date()))
+        .map(release_date_label);
+    let presaves = entry.presave_count.map(|count| {
+        let formatted = format::count(count);
+        t!("upcoming-presaves", count = count, formatted = &formatted)
+    });
+    let artist = SharedString::from(album.artists.clone());
+    let description = spoken_caption(
+        [Some(artist.clone()), date.clone(), presaves.clone()]
+            .into_iter()
+            .flatten(),
+    );
+    div()
+        .flex()
+        .flex_col()
+        .child(
+            Card::new(
+                (ElementId::from("upcoming-album"), id.clone()),
+                album.name.clone(),
+            )
+            .description(description)
+            .cover(album.cover.clone())
+            .tile(layout.card)
+            .flat()
+            .weight(FontWeight::SEMIBOLD)
+            .when_some(date, Card::eyebrow)
+            .when(!artist.is_empty(), |card| card.meta(artist))
+            .aria_position_in_set(position + 1)
+            .aria_size_of_set(total)
+            .press(move |_, _, cx| navigate(Destination::Album(id.clone()), cx)),
+        )
+        .when_some(presaves, |this, count| {
+            this.child(
+                div()
+                    .truncate()
+                    .text_size(cx.theme().text(Text::Small))
+                    .text_color(cx.theme().muted_foreground)
+                    .child(count),
+            )
+        })
+        .into_any_element()
+}

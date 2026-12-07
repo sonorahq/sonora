@@ -64,7 +64,7 @@ pub(crate) fn count(value: u64) -> SharedString {
 }
 
 /// A calendar day as the release date it spells.
-fn release_day(date: jiff::civil::Date) -> Option<music::ReleaseDate> {
+pub(crate) fn release_day(date: jiff::civil::Date) -> Option<music::ReleaseDate> {
     music::ReleaseDate::from_parts(date.year().into(), date.month().into(), date.day().into())
 }
 

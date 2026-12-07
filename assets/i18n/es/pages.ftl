@@ -263,6 +263,19 @@ tags-publisher = Editora
 tags-isrc = ISRC
 tags-comment = Comentario
 
+# Próximos lanzamientos
+upcoming-for-you = Para ti
+upcoming-top = Más preguardados
+upcoming-loading = Cargando próximos lanzamientos…
+upcoming-empty = No hay próximos lanzamientos para mostrar.
+upcoming-failed = No se pudieron cargar los próximos lanzamientos.
+upcoming-unavailable = Los próximos lanzamientos no están disponibles para esta cuenta.
+upcoming-presaves =
+    { $count ->
+        [one] { $formatted } preguardado
+       *[other] { $formatted } preguardados
+    }
+
 # Nuevos lanzamientos
 releases-eyebrow = De los artistas que sigues
 releases-checking = Consultando { $done } de { $total } artistas

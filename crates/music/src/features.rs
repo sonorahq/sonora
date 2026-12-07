@@ -20,7 +20,7 @@ use crate::{
     Arrival, ArtistCatalogue, Filed, ImportedPlaylist, ItemId, MediaKind, MusicApi, Offer,
     OutlineEntry, PinOutcome, PinTarget, PinTargetKind, RadioSeed, RadioStation, RuleVocabulary,
     SkipSegment, SmartPlaylist, SmartPlaylistUpdate, SmartRules, StationDraft, Track, TrackId,
-    TrackTags,
+    TrackTags, UpcomingRelease,
 };
 
 /// A type that can sit in [`Features`]. Only the feature traits and facts of this module
@@ -109,6 +109,34 @@ pub trait NewReleases: Send + Sync {
         since: Date,
         appearances: bool,
     ) -> Result<Vec<Result<(ArtistCatalogue, bool)>>>;
+}
+
+/// The provider has a hub for albums before their release date.
+#[async_trait]
+pub trait UpcomingReleases: Send + Sync {
+    /// Reads the provider's shelves of forthcoming albums.
+    async fn upcoming_releases(&self) -> Result<Vec<UpcomingSection>>;
+}
+
+/// Why the provider lists the albums in a section.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UpcomingKind {
+    ForYou,
+    TopPresaved,
+}
+
+/// An ordered section of upcoming releases.
+#[derive(Clone, Debug)]
+pub struct UpcomingSection {
+    pub kind: UpcomingKind,
+    pub albums: Vec<UpcomingAlbum>,
+}
+
+/// A forthcoming album and its number of pre-saves, when the provider shares it.
+#[derive(Clone, Debug)]
+pub struct UpcomingAlbum {
+    pub release: UpcomingRelease,
+    pub presave_count: Option<u64>,
 }
 
 /// The provider keeps sidebar pins of its own. Without it a pin lives in Sonora's settings alone.
@@ -359,6 +387,7 @@ pub enum ServiceIds {
 impl Feature for dyn Radio {}
 impl Feature for dyn CollectionRadio {}
 impl Feature for dyn NewReleases {}
+impl Feature for dyn UpcomingReleases {}
 impl Feature for dyn Pins {}
 impl Feature for dyn PlaylistCovers {}
 impl Feature for dyn PlaylistOrder {}

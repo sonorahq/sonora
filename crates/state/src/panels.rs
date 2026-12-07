@@ -34,6 +34,7 @@ pub enum Variant {
 pub enum Item {
     Home,
     Search,
+    Upcoming,
     Releases,
     History,
     Settings,
@@ -115,9 +116,10 @@ impl Slot {
 }
 
 impl Item {
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 22] = [
         Self::Home,
         Self::Search,
+        Self::Upcoming,
         Self::Releases,
         Self::History,
         Self::Settings,
@@ -145,6 +147,7 @@ impl Item {
         match self {
             Self::Home => "home",
             Self::Search => "search",
+            Self::Upcoming => "upcoming",
             Self::Releases => "releases",
             Self::History => "history",
             Self::Settings => "settings",
@@ -198,7 +201,7 @@ impl Default for Panels {
             slots: [
                 vec![Back, Forward, Refresh],
                 Vec::new(),
-                vec![Home, Search, History],
+                vec![Home, Search, Upcoming, History],
                 vec![Songs, Albums, Artists, Playlists, Radio],
                 vec![Sessions, Lyrics, Queue],
             ],
@@ -368,5 +371,22 @@ fn usual(item: Item) -> Slot {
             Item::Members => Slot::Player,
             _ => Slot::TitleEnd,
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_releases_follows_upcoming_when_added_to_the_sidebar() {
+        let mut panels = Panels::default();
+        assert_eq!(panels.show(Item::Releases), Some(Slot::Sidebar));
+        let sidebar = panels.slot(Slot::Sidebar);
+        assert!(
+            sidebar
+                .windows(2)
+                .any(|pair| pair == [Item::Upcoming, Item::Releases])
+        );
     }
 }

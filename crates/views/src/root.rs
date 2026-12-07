@@ -29,6 +29,7 @@ use crate::screens::customize::{self, CustomizeView};
 use crate::screens::radio::RadioView;
 use crate::screens::search::SearchView;
 use crate::screens::settings::SettingsHeader;
+use crate::screens::upcoming::UpcomingView;
 use crate::shared::ambient::{self, Ambient};
 use crate::shared::confirm::Confirm;
 use crate::shared::menus::CardMenu;
@@ -62,6 +63,7 @@ struct Screens {
     home: Entity<HomeView>,
     history: Entity<HistoryView>,
     releases: Entity<ReleasesView>,
+    upcoming: Entity<UpcomingView>,
     customize: Entity<CustomizeView>,
     library: Entity<LibraryView>,
     radio: Entity<RadioView>,
@@ -292,6 +294,8 @@ impl Root {
         let history = cx.new(|cx| HistoryView::new(history, playback.clone(), window, cx));
         let releases = Sonora::global(cx).releases.clone();
         let releases = cx.new(|cx| ReleasesView::new(releases, playback.clone(), cx));
+        let hub = Sonora::global(cx).upcoming.clone();
+        let upcoming = cx.new(|cx| UpcomingView::new(hub, cx));
         let radio = cx.new(|cx| RadioView::new(playback.clone(), window, cx));
         let customize = cx.new(CustomizeView::new);
 
@@ -454,6 +458,7 @@ impl Root {
                 home,
                 history,
                 releases,
+                upcoming,
                 customize,
                 library: library_view,
                 radio,
@@ -813,6 +818,10 @@ impl Root {
                 let releases = Sonora::global(cx).releases.clone();
                 Box::new(move |cx| releases.read(cx).is_loading())
             }
+            Destination::Upcoming => {
+                let upcoming = Sonora::global(cx).upcoming.clone();
+                Box::new(move |cx| upcoming.read(cx).is_loading())
+            }
             Destination::Radio => {
                 let radio = self.screens.radio.clone();
                 Box::new(move |cx| radio.read(cx).is_loading(cx))
@@ -872,6 +881,10 @@ impl Root {
             Destination::Releases => {
                 let releases = Sonora::global(cx).releases.clone();
                 releases.update(cx, |releases, cx| releases.reload(cx));
+            }
+            Destination::Upcoming => {
+                let upcoming = Sonora::global(cx).upcoming.clone();
+                upcoming.update(cx, |hub, cx| hub.reload(cx));
             }
             Destination::Radio => self.screens.radio.update(cx, |radio, cx| radio.reload(cx)),
             Destination::Library(_) => {
@@ -1168,6 +1181,11 @@ impl Root {
                 let releases = self.screens.releases.clone();
                 releases.update(cx, |releases, cx| releases.refresh(cx));
                 releases.into()
+            }
+            Destination::Upcoming => {
+                let upcoming = Sonora::global(cx).upcoming.clone();
+                upcoming.update(cx, |hub, cx| hub.reload(cx));
+                self.screens.upcoming.clone().into()
             }
             Destination::Radio => {
                 let radio = self.screens.radio.clone();
