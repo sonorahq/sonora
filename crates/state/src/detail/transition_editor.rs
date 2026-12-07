@@ -131,7 +131,17 @@ impl Detail {
             return;
         };
         let (outgoing, expanded) = (editor.pair.outgoing, editor.expanded);
-        let pending = editor.draft.filter(|draft| Some(*draft) != editor.saved);
+        let songs = editor.tracks.clone().map(|track| track.id);
+        // A draft belongs to its two songs, not to the position a reorder gives others.
+        let pending = editor
+            .draft
+            .filter(|draft| Some(*draft) != editor.saved)
+            .filter(|_| {
+                self.transition_target(outgoing)
+                    .is_some_and(|(_, _, index)| {
+                        self.tracks[index].id == songs[0] && self.tracks[index + 1].id == songs[1]
+                    })
+            });
         self.transition_editor = None;
         if self.can_edit_transition(outgoing, cx) {
             self.analyze_transition(outgoing, expanded, pending, cx);
@@ -196,7 +206,8 @@ impl Detail {
             saved: None,
             draft: None,
             expanded,
-            saving: false,
+            // An editor reopened during a save waits for that save before its own.
+            saving: self.transition_save.is_some(),
             busy: Some(busy),
             request: Some(abort),
         });
@@ -299,6 +310,7 @@ impl Detail {
     pub fn save_transition(&mut self, cx: &mut Context<Self>) {
         let Some(editor) = self.transition_editor().filter(|editor| {
             editor.can_save()
+                && self.transition_save.is_none()
                 && self.transition_current()
                 && self.can_edit_transition(editor.pair.outgoing, cx)
         }) else {
@@ -313,6 +325,7 @@ impl Detail {
             return;
         };
         let pair = editor.pair.clone();
+        let saved_pair = pair.clone();
         let request = Io::global(cx).spawn({
             let id = id.clone();
             async move {
@@ -331,18 +344,25 @@ impl Detail {
             let result = join(request).await;
             this.update(cx, |this, cx| {
                 this.transition_save = None;
+                let shown = this.id() == Some(&id);
                 let editor = this
                     .transition_editor
                     .as_mut()
-                    .filter(|editor| editor.saving);
+                    .filter(|editor| shown && editor.saving);
                 if let Some(editor) = editor {
                     editor.saving = false;
+                    // An editor reopened during the save only waits for it; the reload reads
+                    // what it wrote.
+                    let same = editor.pair.outgoing == saved_pair.outgoing
+                        && editor.pair.revision == saved_pair.revision;
                     match &result {
+                        _ if !same => {}
                         // Only a custom recipe is known as saved; Automatic is Spotify's to
                         // choose, so the reload's new revision reads it again.
                         Ok(revision) if draft.preset != DraftPreset::Auto => {
                             editor.pair.revision.clone_from(revision);
                             editor.saved = Some(draft);
+                            editor.draft = Some(draft);
                         }
                         Ok(_) => editor.draft = editor.saved,
                         // A failed save keeps the draft, and a write that landed before its
@@ -354,7 +374,10 @@ impl Detail {
                     log::warn!("detail: cannot save the transition: {error:#}");
                     Toasts::show(Outcome::Failed, "playlist-transition-save-failed", cx);
                 }
-                this.load(Collection::Playlist, id, true, cx);
+                // A page that moved to another playlist meanwhile keeps showing that one.
+                if shown {
+                    this.load(Collection::Playlist, id, true, cx);
+                }
                 cx.notify();
             })
             .ok();
