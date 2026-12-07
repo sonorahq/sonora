@@ -1,22 +1,19 @@
 use gpui::accesskit::Role;
+use gpui::div;
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Context, Entity, Pixels, Render, ScrollHandle, SharedString, Window};
-use gpui::{div, px};
+use gpui::{AnyElement, App, Context, Entity, Render, ScrollHandle, SharedString, Window};
 use i18n::t;
 use music::{ItemId, Playlist};
 use router::{Destination, navigate};
 use state::{Filed, Folder, FolderShuffle, Library, Playback, Shelf};
-use ui::{ActiveTheme as _, Button, PinKind, Scrollbar, Scroller, Vacancy};
+use ui::{ActiveTheme as _, Button, PinKind, Scrollbar, Steady, Vacancy};
 
 use crate::chrome::Chrome;
 use crate::shared::album_grid::CardGrid;
 use crate::shared::cards;
-use crate::shared::cells;
 use crate::shared::hero::{HeroMetaStrip, PageHero};
+use crate::shared::page::Page;
 use crate::shared::shelved::routed;
-
-/// How far a width has to move before the grid is packed again.
-const STEADY: Pixels = px(0.5);
 
 /// One folder of playlists: the folders and playlists directly inside it as cards, and a
 /// Shuffle over everything below it. The folder comes from the library's outline, so the page
@@ -27,7 +24,7 @@ pub(crate) struct FolderView {
     shuffle: Entity<FolderShuffle>,
     scrollbar: Entity<Scrollbar>,
     id: Option<ItemId>,
-    width: Pixels,
+    width: Steady,
 }
 
 impl FolderView {
@@ -50,7 +47,7 @@ impl FolderView {
             shuffle,
             scrollbar: cx.new(|_| Scrollbar::new(ScrollHandle::new()).watching(id)),
             id: None,
-            width: Pixels::ZERO,
+            width: Steady::default(),
         }
     }
 
@@ -146,7 +143,7 @@ impl FolderView {
             })
             .collect();
         let total = folders.len() + playlists.len();
-        let grid = CardGrid::layout(self.width, window);
+        let grid = CardGrid::layout(self.width.get(), window);
 
         let mut cards = Vec::with_capacity(total);
         for inner in folders {
@@ -185,10 +182,8 @@ impl FolderView {
 impl Render for FolderView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pad = cx.theme().metrics.inset;
-        let room = cells::content_width(window, pad * 2., cx);
-        if (room - self.width).abs() >= STEADY {
-            self.width = room;
-        }
+        let room = Page::content_width(window, pad * 2., cx);
+        self.width.follow(room);
 
         let shelf = self.id.as_ref().map(Shelf::of);
         let arriving = shelf.is_some_and(|shelf| self.library.read(cx).outlining(shelf, cx));
@@ -212,10 +207,7 @@ impl Render for FolderView {
             Some(folder) => vec![self.header(folder, cx), self.cards(folder, window, cx)],
         };
 
-        // The radio page's frame: centred in the page margin and clear of the player bar
-        Scroller::new("folder-page", &self.scrollbar)
-            .bottom_inset(Chrome::track_bottom(cx))
-            .map(|page| Chrome::sides(Pixels::ZERO, window, cx).pad(page))
+        Page::new("folder-page", &self.scrollbar)
             .py(pad)
             .child(div().px(pad).flex().flex_col().gap_6().children(body))
     }

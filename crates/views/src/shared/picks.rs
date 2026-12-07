@@ -1,21 +1,18 @@
 use std::rc::Rc;
 
-use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Entity, MouseDownEvent, Pixels, SharedString, Window, div};
 use music::{GenreItem, Track};
 use state::Playback;
-use ui::{ActiveTheme as _, Button, Card, heading, snapped, vacant};
+use ui::{ActiveTheme as _, Card, Label, snapped};
 
 use crate::shared::cards;
-use crate::shared::shelves::heading_line;
+use crate::shared::shelves::{PagedHead, PagingClick};
 use crate::shared::track_card::{ContextHandler, StartHandler, TrackCard};
 
 const ROWS: usize = 5;
 const MAX_COLUMNS: usize = 3;
 const MIN_COLUMN_WIDTH: Pixels = gpui::px(280.);
-
-type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 pub(crate) fn column_count(width: Pixels) -> usize {
     ((width / MIN_COLUMN_WIDTH).floor().max(1.) as usize).min(MAX_COLUMNS)
@@ -71,8 +68,8 @@ pub(crate) struct Picks {
     page: usize,
     detailed: bool,
     loading: bool,
-    on_previous: Option<ClickHandler>,
-    on_next: Option<ClickHandler>,
+    on_previous: Option<PagingClick>,
+    on_next: Option<PagingClick>,
     on_context_menu: Option<ContextHandler>,
     on_start: Option<StartHandler>,
 }
@@ -152,7 +149,7 @@ impl Picks {
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        self.on_previous = Some(Rc::new(handler));
+        self.on_previous = Some(Box::new(handler));
         self
     }
 
@@ -160,7 +157,7 @@ impl Picks {
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        self.on_next = Some(Rc::new(handler));
+        self.on_next = Some(Box::new(handler));
         self
     }
 
@@ -199,63 +196,19 @@ impl RenderOnce for Picks {
             .flex()
             .flex_col()
             .child(
-                div()
-                    .flex()
-                    .items_end()
-                    .justify_between()
-                    .gap_4()
+                PagedHead::new(id, i18n::lookup(self.title, None))
                     .pb_3()
-                    .child({
-                        let title = i18n::lookup(self.title, None);
-                        heading(title.clone(), cx)
-                            .id(SharedString::from(format!("{id}-heading")))
-                            .role(Role::Heading)
-                            .aria_level(2)
-                            .aria_label(title)
-                    })
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            // As tall as the title's line and at the bottom of the header with
-                            // it, so the arrows centre on the title.
-                            .h(heading_line(window, cx))
-                            .child(
-                                Button::new(SharedString::from(format!("{id}-previous")))
-                                    .small()
-                                    .outline()
-                                    .icon("icons/chevron-left.svg")
-                                    .tooltip("common-previous")
-                                    .disabled(empty || page == 0)
-                                    .when_some(on_previous, |button, handler| {
-                                        button.on_click(move |event, window, cx| {
-                                            handler(event, window, cx)
-                                        })
-                                    }),
-                            )
-                            .child(
-                                Button::new(SharedString::from(format!("{id}-next")))
-                                    .small()
-                                    .outline()
-                                    .icon("icons/chevron-right.svg")
-                                    .tooltip("common-next")
-                                    .disabled(empty || page + 1 >= shape.pages)
-                                    .when_some(on_next, |button, handler| {
-                                        button.on_click(move |event, window, cx| {
-                                            handler(event, window, cx)
-                                        })
-                                    }),
-                            ),
+                    .arrows(
+                        (empty || page == 0, on_previous),
+                        (empty || page + 1 >= shape.pages, on_next),
                     ),
             )
             .when(barren, |this| {
                 let vacancy = i18n::lookup(self.vacancy, None);
                 this.child(
-                    vacant(vacancy.clone(), cx)
-                        .id(SharedString::from(format!("{id}-vacancy")))
-                        .role(Role::Label)
-                        .aria_value(vacancy),
+                    Label::new(vacancy)
+                        .vacant()
+                        .spoken(SharedString::from(format!("{id}-vacancy"))),
                 )
             })
             .when(!barren, |this| {

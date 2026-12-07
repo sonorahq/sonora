@@ -28,7 +28,8 @@ use async_trait::async_trait;
 use crate::playback::Factory;
 use music::features::{
     AiMarks, CollectionRadio, Dj, DownloadGap, Downloads, Keeps, NewReleases, Pins, Playcounts,
-    PlaylistCovers, PlaylistFolders, PlaylistOrder, PlaylistVisibility, Qualities, Radio,
+    PlaylistCovers, PlaylistFolders, PlaylistOrder, PlaylistVisibility, PublicService, Qualities,
+    Radio, ServiceIds,
 };
 use music::{Features, MusicApi as _, MusicProvider, PlaybackFactory, ProviderSession, Shape};
 
@@ -92,7 +93,11 @@ impl SpotifyProvider {
             .fact(Keeps)
             .fact(Downloads)
             .fact(DownloadGap(playback::DOWNLOAD_GAP))
-            .fact(Qualities(playback::QUALITIES));
+            .fact(Qualities(playback::QUALITIES))
+            .fact(PublicService {
+                domain: "spotify.com",
+                ids: ServiceIds::Spotify,
+            });
         Ok(ProviderSession {
             profile,
             api: client,

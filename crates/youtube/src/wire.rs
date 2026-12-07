@@ -8,7 +8,9 @@ use music::{
 /// The longer edge of a large cover, wide enough for the fullscreen player on a 2x display.
 const COVER_LARGE: u32 = 1200;
 
-pub fn track(source: ytmusic::Track, index: u32) -> Track {
+/// A song as YouTube Music lists it. Only an album listing knows the song's place, so the track
+/// and disc numbers stay unknown here and [`album_detail`] sets them.
+pub fn track(source: ytmusic::Track) -> Track {
     let artists = source
         .artists
         .iter()
@@ -47,8 +49,6 @@ pub fn track(source: ytmusic::Track, index: u32) -> Track {
         added_at: None,
         popularity: 0,
         explicit: source.explicit,
-        track_number: index + 1,
-        disc_number: 1,
         ..Track::default()
     }
 }
@@ -94,7 +94,9 @@ pub fn album_detail(source: ytmusic::AlbumDetail) -> AlbumDetail {
         .enumerate()
         .map(|(index, item)| Track {
             release_date,
-            ..track(item, index as u32)
+            track_number: index as u32 + 1,
+            disc_number: 1,
+            ..track(item)
         })
         .collect();
     AlbumDetail {
@@ -125,12 +127,7 @@ pub fn playlist(source: ytmusic::Playlist, owned: bool, public: bool) -> Playlis
 pub fn playlist_detail(source: ytmusic::PlaylistDetail) -> PlaylistDetail {
     let owned = source.playlist.owned;
     let public = source.public;
-    let tracks = source
-        .tracks
-        .into_iter()
-        .enumerate()
-        .map(|(index, item)| track(item, index as u32))
-        .collect();
+    let tracks = source.tracks.into_iter().map(track).collect();
     PlaylistDetail {
         playlist: playlist(source.playlist, owned, public),
         tracks,
@@ -139,22 +136,12 @@ pub fn playlist_detail(source: ytmusic::PlaylistDetail) -> PlaylistDetail {
 }
 
 pub fn playlist_page(source: ytmusic::PlaylistPage) -> (Vec<Track>, Option<String>) {
-    let tracks = source
-        .tracks
-        .into_iter()
-        .enumerate()
-        .map(|(index, item)| track(item, index as u32))
-        .collect();
+    let tracks = source.tracks.into_iter().map(track).collect();
     (tracks, source.continuation)
 }
 
 pub fn artist(source: ytmusic::Artist) -> Artist {
-    let top_tracks = source
-        .top_tracks
-        .into_iter()
-        .enumerate()
-        .map(|(index, item)| track(item, index as u32))
-        .collect();
+    let top_tracks = source.top_tracks.into_iter().map(track).collect();
     let albums = source
         .albums
         .into_iter()

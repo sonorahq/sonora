@@ -19,6 +19,7 @@ use ui::{
 use crate::chrome::SidebarRight;
 use crate::chrome::downloads::DownloadsButton;
 use crate::chrome::panels;
+use crate::shared::marks::ProviderMark;
 use i18n::t;
 use input::Refresh;
 use router::{Destination, Navigation, Screen, SettingsPage, navigate, open_settings};
@@ -370,7 +371,7 @@ impl TitleBar {
             else {
                 services.extend(group.into_iter().map(|info| {
                     switch_item(&session, info.slug, info.name.into(), info.active)
-                        .icon(crate::shared::provider_logo(info.slug))
+                        .icon(ProviderMark::of(info.slug).logo())
                 }));
                 continue;
             };
@@ -393,7 +394,7 @@ impl TitleBar {
                 .map(|_| MenuItem::separator(SharedString::from(format!("account-{kind}-rule"))));
             services.push(
                 MenuItem::new(SharedString::from(format!("account-{kind}-group")), name)
-                    .icon(crate::shared::provider_logo(kind))
+                    .icon(ProviderMark::of(kind).logo())
                     .selected(active)
                     .submenu(
                         Menu::new(SharedString::from(format!("account-{kind}-menu")))

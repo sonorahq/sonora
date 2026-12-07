@@ -116,29 +116,120 @@ impl QueueSections {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{QueueKind, QueuePosition, QueueSections as Sections, QueueSlot as Slot};
+
+    fn slots(sections: Sections) -> Vec<Slot> {
+        (0..sections.len())
+            .filter_map(|i| sections.slot(i))
+            .collect()
+    }
+
+    #[test]
+    fn lays_out_every_section() {
+        let sections = Sections::new(
+            2,
+            true,
+            [
+                QueueKind::Context,
+                QueueKind::Queued,
+                QueueKind::Context,
+                QueueKind::Suggested,
+            ],
+        );
+
+        assert_eq!(sections.current_index(), Some(4));
+        assert_eq!(
+            slots(sections),
+            [
+                Slot::Header("queue-history"),
+                Slot::Track(QueuePosition::Past(0)),
+                Slot::Track(QueuePosition::Past(1)),
+                Slot::Header("queue-now-playing"),
+                Slot::Track(QueuePosition::Current),
+                Slot::Header("queue-up-next"),
+                Slot::Track(QueuePosition::Upcoming(0)),
+                Slot::Header("queue-next-in-queue"),
+                Slot::Track(QueuePosition::Upcoming(1)),
+                Slot::Header("queue-up-next"),
+                Slot::Track(QueuePosition::Upcoming(2)),
+                Slot::Header("queue-similar"),
+                Slot::Track(QueuePosition::Upcoming(3)),
+            ]
+        );
+    }
+
+    #[test]
+    fn suggests_similar_tracks_without_anything_up_next() {
+        let sections = Sections::new(0, true, [QueueKind::Suggested]);
+
+        assert_eq!(
+            slots(sections),
+            [
+                Slot::Header("queue-now-playing"),
+                Slot::Track(QueuePosition::Current),
+                Slot::Header("queue-similar"),
+                Slot::Track(QueuePosition::Upcoming(0)),
+            ]
+        );
+    }
+
+    #[test]
+    fn drops_headers_for_empty_sections() {
+        let sections = Sections::new(0, true, [QueueKind::Context]);
+
+        assert_eq!(sections.current_index(), Some(1));
+        assert_eq!(
+            slots(sections),
+            [
+                Slot::Header("queue-now-playing"),
+                Slot::Track(QueuePosition::Current),
+                Slot::Header("queue-up-next"),
+                Slot::Track(QueuePosition::Upcoming(0)),
+            ]
+        );
+    }
+
+    #[test]
+    fn lays_out_history_without_a_current_track() {
+        let sections = Sections::new(1, false, []);
+
+        assert_eq!(sections.current_index(), None);
+        assert_eq!(
+            slots(sections),
+            [
+                Slot::Header("queue-history"),
+                Slot::Track(QueuePosition::Past(0))
+            ]
+        );
+    }
+
+    #[test]
+    fn an_empty_queue_has_no_rows() {
+        let sections = Sections::new(0, false, []);
+
+        assert_eq!(sections.len(), 0);
+        assert_eq!(sections.current_index(), None);
+    }
 
     #[test]
     fn hiding_songs_drops_their_empty_heading() {
-        let sections = QueueSections::new(1, true, [QueueKind::Queued, QueueKind::Context])
-            .without(|position| {
+        let sections =
+            Sections::new(1, true, [QueueKind::Queued, QueueKind::Context]).without(|position| {
                 matches!(
                     position,
                     QueuePosition::Past(0) | QueuePosition::Upcoming(0)
                 )
             });
-        let slots: Vec<_> = (0..sections.len())
-            .filter_map(|at| sections.slot(at))
-            .collect();
+
+        assert_eq!(sections.current_index(), Some(1));
         assert_eq!(
-            slots,
+            slots(sections),
             [
-                QueueSlot::Header("queue-now-playing"),
-                QueueSlot::Track(QueuePosition::Current),
-                QueueSlot::Header(QueueKind::Context.heading()),
-                QueueSlot::Track(QueuePosition::Upcoming(1)),
+                Slot::Header("queue-now-playing"),
+                Slot::Track(QueuePosition::Current),
+                Slot::Header("queue-up-next"),
+                Slot::Track(QueuePosition::Upcoming(1)),
             ]
         );
-        assert_eq!(sections.current_index(), Some(1));
     }
 }

@@ -3,7 +3,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, Context, Entity, FontWeight, Render, SharedString, Window, div, svg};
 use i18n::t;
 use state::{Change, Equalizer, FLOAT_BITS, OutputLevel, Signal};
-use ui::{ActiveTheme as _, Button, LevelMeter, Perch, Text, Tipped as _};
+use ui::{ActiveTheme as _, Button, Label, LevelMeter, Perch, Text, Tipped as _};
 
 use super::rows::figure;
 
@@ -206,13 +206,11 @@ impl Render for OutputMeter {
                         .text_color(theme.danger),
                 )
                 .child(
-                    ui::spoken(
-                        "equalizer-overload",
-                        match warning.db < SLIGHT_OVERLOAD {
-                            true => t!("equalizer-overload-slight"),
-                            false => t!("equalizer-overload", db = figure(warning.db, 1)),
-                        },
-                    )
+                    Label::new(match warning.db < SLIGHT_OVERLOAD {
+                        true => t!("equalizer-overload-slight"),
+                        false => t!("equalizer-overload", db = figure(warning.db, 1)),
+                    })
+                    .spoken("equalizer-overload")
                     .min_w_0()
                     .truncate()
                     .font_weight(FontWeight::MEDIUM)
@@ -233,6 +231,25 @@ impl Render for OutputMeter {
                 })
             })
             .children(status)
+    }
+}
+
+impl Alter {
+    /// The short label of the change.
+    fn label(self) -> SharedString {
+        match self {
+            Self::Direct => t!("equalizer-status-direct"),
+            Self::Rounded(from) => t!("equalizer-status-bits", from = from, to = FLOAT_BITS),
+            Self::Normalized => t!("equalizer-status-normalized"),
+            Self::Resampled(from, to) => {
+                t!("equalizer-status-rate", from = khz(from), to = khz(to))
+            }
+            Self::Equalized => t!("equalizer-status-equalized"),
+            Self::Volume => t!("equalizer-status-volume"),
+            Self::Remixed(from, to) => t!("equalizer-status-channels", from = from, to = to),
+            Self::Requantized(Some(from), to) => t!("equalizer-status-bits", from = from, to = to),
+            Self::Requantized(None, to) => t!("equalizer-status-float", to = to),
+        }
     }
 }
 
@@ -266,7 +283,7 @@ fn spell(status: &Status) -> Said {
             ),
         },
         Status::Altered(changes) => {
-            let labels: Vec<SharedString> = changes.iter().copied().map(label).collect();
+            let labels: Vec<SharedString> = changes.iter().copied().map(Alter::label).collect();
             let mut text = labels
                 .iter()
                 .take(INLINE)
@@ -296,22 +313,6 @@ fn status(signal: &Signal) -> Status {
             server: path.server_rate(),
         },
         false => Status::Altered(changes.into_iter().map(Alter::from).collect()),
-    }
-}
-
-fn label(alter: Alter) -> SharedString {
-    match alter {
-        Alter::Direct => t!("equalizer-status-direct"),
-        Alter::Rounded(from) => t!("equalizer-status-bits", from = from, to = FLOAT_BITS),
-        Alter::Normalized => t!("equalizer-status-normalized"),
-        Alter::Resampled(from, to) => {
-            t!("equalizer-status-rate", from = khz(from), to = khz(to))
-        }
-        Alter::Equalized => t!("equalizer-status-equalized"),
-        Alter::Volume => t!("equalizer-status-volume"),
-        Alter::Remixed(from, to) => t!("equalizer-status-channels", from = from, to = to),
-        Alter::Requantized(Some(from), to) => t!("equalizer-status-bits", from = from, to = to),
-        Alter::Requantized(None, to) => t!("equalizer-status-float", to = to),
     }
 }
 

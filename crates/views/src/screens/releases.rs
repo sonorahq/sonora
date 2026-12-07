@@ -5,23 +5,21 @@ use gpui::accesskit::{Role, Toggled};
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Context, Entity, FontWeight, Pixels, Render, ScrollHandle, SharedString,
-    Window, div, px,
+    Window, div,
 };
 use i18n::t;
 use state::{
     NewRelease, Playback, ReleaseDay, ReleaseKind, Releases, ReleasesState, Sonora, release_days,
 };
-use ui::{ActiveTheme as _, Button, Card, Deck, Scrollbar, Scroller, Text, Vacancy, snapped};
+use ui::{ActiveTheme as _, Button, Card, Deck, Label, Scrollbar, Steady, Text, Vacancy, snapped};
 
 use crate::chrome::Chrome;
 use crate::shared::album_grid::CardGrid;
 use crate::shared::cards;
-use crate::shared::cells;
 use crate::shared::hero::{HeroMetaStrip, PageHero, release_date_label};
+use crate::shared::page::Page;
 use crate::shared::trouble;
 
-/// How far a width has to move before the grid is packed again.
-const STEADY: Pixels = px(0.5);
 /// How many rows of placeholder cards stand in for the feed while nothing has landed.
 const PENDING_ROWS: usize = 2;
 
@@ -41,7 +39,7 @@ pub(crate) struct ReleasesView {
     /// The kinds the feed shows. Appearances start hidden, since a busy guest would bury the
     /// artists' own releases.
     kinds: HashSet<ReleaseKind>,
-    width: Pixels,
+    width: Steady,
 }
 
 impl ReleasesView {
@@ -67,7 +65,7 @@ impl ReleasesView {
             ]
             .into_iter()
             .collect(),
-            width: Pixels::ZERO,
+            width: Steady::default(),
         }
     }
 
@@ -186,7 +184,7 @@ impl ReleasesView {
 
     /// Placeholder cards for a feed that has nothing to show yet.
     fn pending(&self, window: &Window) -> AnyElement {
-        let grid = CardGrid::layout(self.width, window);
+        let grid = CardGrid::layout(self.width.get(), window);
         div()
             .flex()
             .flex_col()
@@ -211,7 +209,7 @@ impl ReleasesView {
         window: &Window,
         cx: &App,
     ) -> AnyElement {
-        let grid = CardGrid::layout(self.width, window);
+        let grid = CardGrid::layout(self.width.get(), window);
         let columns = grid.columns.max(1);
         let card = grid.card;
         let tile = Card::tile_height(card, window, cx);
@@ -275,10 +273,8 @@ impl ReleasesView {
 impl Render for ReleasesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pad = cx.theme().metrics.inset;
-        let room = cells::content_width(window, pad * 2., cx);
-        if (room - self.width).abs() >= STEADY {
-            self.width = room;
-        }
+        let room = Page::content_width(window, pad * 2., cx);
+        self.width.follow(room);
 
         let feed = self.releases.read(cx);
         let releases = feed.releases();
@@ -295,9 +291,9 @@ impl Render for ReleasesView {
         };
         let note = self.note(shown, cx);
 
-        Scroller::new("releases-page", &self.scrollbar)
-            .bottom_inset(Chrome::bottom(cx))
-            .p(pad)
+        Page::new("releases-page", &self.scrollbar)
+            .side(pad)
+            .py(pad)
             .child(
                 div()
                     .flex()
@@ -326,18 +322,13 @@ impl Render for ReleasesView {
 /// The heading over one day's releases, its date spelled out.
 fn day_heading(day: music::ReleaseDate, cx: &App) -> AnyElement {
     let theme = cx.theme();
-    let label = release_date_label(day);
-    div()
-        .id(SharedString::from(format!("releases-day-{day}")))
-        .role(Role::Heading)
-        .aria_level(2)
-        .aria_label(label.clone())
+    Label::new(release_date_label(day))
+        .heading(SharedString::from(format!("releases-day-{day}")), 2)
         .size_full()
         .flex()
         .items_end()
         .text_size(theme.text(Text::Title))
         .font_weight(FontWeight::BOLD)
-        .child(label)
         .into_any_element()
 }
 
