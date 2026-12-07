@@ -333,20 +333,32 @@ enum Spot {
 impl Arranging {
     fn entity(cx: &mut App) -> Entity<Self> {
         if cx.try_global::<Installed>().is_none() {
-            let arranging = cx.new(|_| Self {
-                aim: None,
-                held: None,
-                gaps: Rc::default(),
-                opening: RefCell::default(),
-                carry: Cell::new([Pixels::ZERO; Slot::ALL.len()]),
-                drawn: Cell::new(None),
-                momentum: Cell::new(None),
-                landing: Rc::default(),
-                lift: RefCell::new(None),
-                outlines: RefCell::new([Sprung::at(1.); Slot::ALL.len()]),
-                aimed: RefCell::new([Sprung::at(0.); Slot::ALL.len()]),
-                orders: RefCell::default(),
-                reordered: Cell::new([true; Slot::ALL.len()]),
+            let arranging = cx.new(|cx| {
+                // A drag the page closed under never lets go through it, so leaving the page
+                // drops whatever is held.
+                cx.observe(&router::trail(cx), |this: &mut Self, _, cx| {
+                    if !arranging(cx) {
+                        this.held = None;
+                        this.aim = None;
+                        this.lift.borrow_mut().take();
+                    }
+                })
+                .detach();
+                Self {
+                    aim: None,
+                    held: None,
+                    gaps: Rc::default(),
+                    opening: RefCell::default(),
+                    carry: Cell::new([Pixels::ZERO; Slot::ALL.len()]),
+                    drawn: Cell::new(None),
+                    momentum: Cell::new(None),
+                    landing: Rc::default(),
+                    lift: RefCell::new(None),
+                    outlines: RefCell::new([Sprung::at(1.); Slot::ALL.len()]),
+                    aimed: RefCell::new([Sprung::at(0.); Slot::ALL.len()]),
+                    orders: RefCell::default(),
+                    reordered: Cell::new([true; Slot::ALL.len()]),
+                }
             });
             cx.set_global(Installed(arranging));
         }
@@ -953,12 +965,7 @@ pub(crate) fn install(cx: &mut App) {
         cx.set_global(Reveal(RefCell::new(Sprung::at(0.))));
     }
     // A removal before any drag still closes its gap and flies its item, which both live here.
-    // A drag the page closed under never let go, so the page opens holding nothing.
-    Arranging::entity(cx).update(cx, |this, _| {
-        this.held = None;
-        this.aim = None;
-        this.lift.borrow_mut().take();
-    });
+    Arranging::entity(cx);
 }
 
 /// How far the bars show their arranging look, from 0 to 1: their slots' outlines and the room
@@ -2846,8 +2853,8 @@ pub(crate) fn catcher() -> impl IntoElement {
     canvas(
         |_, _, _| {},
         |_, _, window, _| {
-            window.on_mouse_event(|event: &MouseUpEvent, phase, window, cx| {
-                if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+            window.on_mouse_event(|_: &MouseUpEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture {
                     release(window, cx);
                 }
             });
