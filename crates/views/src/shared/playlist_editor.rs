@@ -4,8 +4,8 @@ use gpui::{
     Task, Window, div,
 };
 use i18n::t;
-use music::features::PlaylistCovers;
-use music::{Playlist, TrackId};
+use music::features::{FolderEdits, PlaylistCovers};
+use music::{Filed, ItemId, Playlist, TrackId};
 use state::{Addition, CoverEdit, Leaving, Outcome, Shelf, Sonora, Toasts, cover_problem};
 use ui::{
     ActiveTheme as _, Artwork, Button, Field, Form, Input, Modal, ModalFocus, PinKind, TabBar,
@@ -25,6 +25,77 @@ pub(crate) enum Edit {
         track: TrackId,
         leaving: Option<Leaving>,
     },
+    /// A new playlist folder on `shelf`, inside `parent` or at the top level, with `filing`
+    /// moved into it once it is made.
+    CreateFolder {
+        shelf: Shelf,
+        parent: Option<ItemId>,
+        filing: Option<Filed>,
+    },
+    RenameFolder {
+        id: ItemId,
+        name: String,
+    },
+    DeleteFolder {
+        id: ItemId,
+        name: String,
+    },
+}
+
+impl Edit {
+    fn title(&self) -> SharedString {
+        match self {
+            Self::Create { .. } => t!("playlist-create-title"),
+            Self::Details(_) => t!("playlist-edit-title"),
+            Self::Delete(_) => t!("playlist-delete-title"),
+            Self::Again { .. } => t!("playlist-again-title"),
+            Self::CreateFolder { .. } => t!("folder-create-title"),
+            Self::RenameFolder { .. } => t!("folder-rename-title"),
+            Self::DeleteFolder { .. } => t!("folder-delete-title"),
+        }
+    }
+
+    /// The question under the title of a dialog that only asks to go ahead.
+    fn detail(&self) -> Option<SharedString> {
+        match self {
+            Self::Delete(playlist) => Some(t!("confirm-delete-named", name = &playlist.name)),
+            Self::Again { playlist, .. } => {
+                Some(t!("playlist-again-confirm", name = &playlist.name))
+            }
+            Self::DeleteFolder { name, .. } => Some(t!("folder-delete-confirm", name = name)),
+            _ => None,
+        }
+    }
+
+    /// The name the field starts with and the Fluent key of its hint.
+    fn name(&self) -> (String, &'static str) {
+        match self {
+            Self::Details(playlist) => (playlist.name.clone(), "playlist-name-placeholder"),
+            Self::CreateFolder { .. } => (String::new(), "folder-name-placeholder"),
+            Self::RenameFolder { name, .. } => (name.clone(), "folder-name-placeholder"),
+            _ => (String::new(), "playlist-name-placeholder"),
+        }
+    }
+
+    /// Whether the dialog only asks to go ahead, with no field to fill.
+    fn plain(&self) -> bool {
+        matches!(
+            self,
+            Self::Delete(_) | Self::Again { .. } | Self::DeleteFolder { .. }
+        )
+    }
+
+    fn deletes(&self) -> bool {
+        matches!(self, Self::Delete(_) | Self::DeleteFolder { .. })
+    }
+
+    fn confirm(&self) -> SharedString {
+        match self {
+            Self::Again { .. } => t!("playlist-again-add"),
+            _ if self.deletes() => t!("common-delete"),
+            _ => t!("common-save"),
+        }
+    }
 }
 
 pub(crate) struct PlaylistEditor {
@@ -61,14 +132,14 @@ impl PlaylistEditor {
     }
 
     fn show(&mut self, edit: Edit, window: &mut Window, cx: &mut Context<Self>) {
-        let name = match &edit {
-            Edit::Details(playlist) => playlist.name.clone(),
-            _ => String::new(),
-        };
+        let (name, hint) = edit.name();
         self.cover = CoverEdit::Keep;
         self.picking = None;
-        self.name.update(cx, |input, cx| input.set_text(name, cx));
-        match plain(&edit) {
+        self.name.update(cx, |input, cx| {
+            input.set_text(name, cx);
+            input.set_hint(hint, cx);
+        });
+        match edit.plain() {
             true => self.focus.take_own(window, cx),
             false => {
                 let target = self.name.read(cx).focus_handle(cx);
@@ -181,14 +252,23 @@ impl PlaylistEditor {
                 Some(leaving) => library.move_to_playlist(playlist.id, track, leaving, cx),
                 None => library.add_to_playlist(playlist.id, track, cx),
             }),
+            Edit::CreateFolder {
+                shelf,
+                parent,
+                filing,
+            } if !name.is_empty() => library.update(cx, |library, cx| {
+                library.create_folder(shelf, name, parent, filing, cx);
+            }),
+            Edit::RenameFolder { id, name: was } if !name.is_empty() && name != was => {
+                library.update(cx, |library, cx| library.rename_folder(id, name, cx))
+            }
+            Edit::DeleteFolder { id, .. } => {
+                library.update(cx, |library, cx| library.delete_folder(id, cx))
+            }
             _ => {}
         }
         cx.notify();
     }
-}
-
-fn plain(edit: &Edit) -> bool {
-    matches!(edit, Edit::Delete(_) | Edit::Again { .. })
 }
 
 impl PlaylistEditor {
@@ -229,47 +309,62 @@ impl PlaylistEditor {
         Some(div().flex().child(bar))
     }
 
-    /// The other ways to start a blank new playlist, from a playlist file or from a folder of
-    /// music. Both land on the local shelf, so they show only once a music folder is there and,
-    /// when the dialog offers a choice of shelf, only while the local one is chosen. They take a
+    /// What else the dialog for a blank new playlist offers. The local shelf takes a playlist
+    /// from a playlist file or from a folder of music, once a music folder is there and, when the
+    /// dialog offers a choice of shelf, only while the local one is chosen. A streaming shelf
+    /// whose provider files playlists into folders takes a new folder instead. The buttons take a
     /// row of their own that wraps, so a long translation never squeezes the title.
     fn imports(&self, edit: &Edit, choosing: bool, cx: &mut Context<Self>) -> Option<Div> {
         let Edit::Create { addition, shelf } = edit else {
             return None;
         };
-        let configured = !Sonora::global(cx).session.read(cx).local_paths().is_empty();
-        if !addition.is_empty() || !configured || (choosing && *shelf != Shelf::Local) {
+        if !addition.is_empty() {
             return None;
         }
-        let import = |id: &'static str, icon: &'static str, label, run: fn(&mut App)| {
-            Button::new(id)
-                .outline()
-                .small()
-                .icon(icon)
-                .label(label)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.close(window, cx);
-                    run(cx);
-                }))
+        let shelf = *shelf;
+        let session = Sonora::global(cx).session.read(cx);
+        let importable = !session.local_paths().is_empty() && (!choosing || shelf.local());
+        let filing = session.features_of(shelf).has::<dyn FolderEdits>();
+        let button = |id, icon, label| Button::new(id).outline().small().icon(icon).label(label);
+        let import = |id, icon, label, run: fn(&mut App)| {
+            button(id, icon, label).on_click(cx.listener(move |this, _, window, cx| {
+                this.close(window, cx);
+                run(cx);
+            }))
         };
-        Some(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_2()
-                .child(import(
+        let offered = match (importable, filing) {
+            (true, _) => vec![
+                import(
                     "import-playlist",
                     "icons/file-music.svg",
                     t!("menu-import-playlist"),
                     crate::shared::local::import_playlist,
-                ))
-                .child(import(
+                ),
+                import(
                     "playlist-from-folder",
                     "icons/folder-open.svg",
                     t!("menu-playlist-from-folder"),
                     crate::shared::local::playlist_from_folder,
-                )),
-        )
+                ),
+            ],
+            (false, true) => vec![
+                button(
+                    "create-folder",
+                    "icons/folder-plus.svg",
+                    t!("menu-new-folder"),
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let edit = Edit::CreateFolder {
+                        shelf,
+                        parent: None,
+                        filing: None,
+                    };
+                    this.show(edit, window, cx);
+                })),
+            ],
+            (false, false) => return None,
+        };
+        Some(div().flex().flex_wrap().gap_2().children(offered))
     }
 
     fn details(&self, playlist: &Playlist, cx: &mut Context<Self>) -> impl IntoElement {
@@ -339,32 +434,17 @@ impl Render for PlaylistEditor {
             return div().into_any_element();
         };
         let theme = *cx.theme();
-        let deleting = matches!(edit, Edit::Delete(_));
-        let asking = plain(&edit);
-        let title = match &edit {
-            Edit::Create { .. } => t!("playlist-create-title"),
-            Edit::Details(_) => t!("playlist-edit-title"),
-            Edit::Delete(_) => t!("playlist-delete-title"),
-            Edit::Again { .. } => t!("playlist-again-title"),
-        };
         let shelves = self.shelves(&edit, cx);
         let imports = self.imports(&edit, shelves.is_some(), cx);
-        let detail = match &edit {
-            Edit::Delete(playlist) => Some(t!("confirm-delete-named", name = &playlist.name)),
-            Edit::Again { playlist, .. } => {
-                Some(t!("playlist-again-confirm", name = &playlist.name))
-            }
-            _ => None,
-        };
 
-        Modal::new("playlist-editor", title)
+        Modal::new("playlist-editor", edit.title())
             .focus(self.focus.handle())
             .w(theme.metrics.cover * 2.8)
-            .when_some(detail, Modal::detail)
+            .when_some(edit.detail(), Modal::detail)
             .when_some(shelves, Modal::child)
             .map(|modal| match &edit {
                 Edit::Details(playlist) => modal.child(self.details(playlist, cx)),
-                _ if asking => modal,
+                _ if edit.plain() => modal,
                 _ => modal.child(self.name_form(cx)),
             })
             .when_some(imports, Modal::child)
@@ -377,15 +457,11 @@ impl Render for PlaylistEditor {
             .action(
                 Button::new("apply-playlist-edit")
                     .when_else(
-                        deleting,
+                        edit.deletes(),
                         |button| button.destructive(),
                         |button| button.primary(),
                     )
-                    .label(match &edit {
-                        Edit::Delete(_) => t!("common-delete"),
-                        Edit::Again { .. } => t!("playlist-again-add"),
-                        _ => t!("common-save"),
-                    })
+                    .label(edit.confirm())
                     .on_click(cx.listener(|this, _, window, cx| this.apply(window, cx))),
             )
             .on_dismiss(cx.listener(|this, _, window, cx| this.close(window, cx)))

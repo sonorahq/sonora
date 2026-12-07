@@ -18,7 +18,7 @@ use crate::shared::blend::{self, Joined, Reach};
 use crate::shared::cards::{folder_pin, holding};
 use crate::shared::cells::{ArtworkCell, DATE, IndexCell, LinkCell, NUMBER, TRAILING, TextCell};
 use crate::shared::format;
-use crate::shared::menus::{folder_menu, playlist_menu};
+use crate::shared::menus::{Item, ItemMenu};
 use crate::shared::pins::Pinned as _;
 use crate::shared::text::{folded, holds};
 
@@ -91,13 +91,20 @@ pub(super) struct PlaylistSource {
     downloaded: bool,
     /// The shelf the Local only or Streaming only filter keeps the playlists to.
     reach: Reach,
+    /// The state of the row menu's Move to folder submenu.
+    menu: ItemMenu,
 }
 
 impl PlaylistSource {
-    pub(super) fn shelved(library: Entity<Library>, playback: Entity<Playback>) -> Self {
+    pub(super) fn shelved(
+        library: Entity<Library>,
+        playback: Entity<Playback>,
+        menu: ItemMenu,
+    ) -> Self {
         Self {
             library,
             playback,
+            menu,
             owned: false,
             tracks_span: None,
             downloaded: false,
@@ -411,10 +418,15 @@ impl TableSource for PlaylistSource {
 
     fn context_menu(&self, rows: &[usize], _visible: &[PlaylistField], cx: &App) -> Option<Menu> {
         let row = *rows.first()?;
-        if let Some(folder) = self.folder(row, cx) {
-            return Some(folder_menu(&folder_pin(folder, cx), cx));
-        }
-        Some(playlist_menu(self.at(row, cx)?, self.playback.clone(), cx))
+        let item = match self.folder(row, cx) {
+            Some(folder) => Item::Folder(folder_pin(folder, cx)),
+            None => Item::Playlist(self.at(row, cx)?),
+        };
+        Some(item.menu(&self.menu, self.playback.clone(), false, cx))
+    }
+
+    fn context_menu_will_open(&self, _rows: &[usize], cx: &App) {
+        self.menu.reset(cx);
     }
 
     fn cell(&self, cell: Cell<PlaylistField>, cx: &mut App) -> AnyElement {

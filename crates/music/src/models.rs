@@ -507,6 +507,21 @@ pub struct PlaylistFolder {
     pub entries: Vec<OutlineEntry>,
 }
 
+/// Something that sits in a playlist folder or at the top level beside the folders, by id.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Filed {
+    Playlist(ItemId),
+    Folder(ItemId),
+}
+
+impl Filed {
+    pub fn id(&self) -> &ItemId {
+        match self {
+            Self::Playlist(id) | Self::Folder(id) => id,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ReleaseType {
     #[default]

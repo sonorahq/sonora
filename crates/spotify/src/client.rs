@@ -6,7 +6,7 @@ use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use music::connect::{Connect, Pairing};
 use music::features::{
-    CollectionRadio, EditorsPicks, NewReleases, Pins, PlaylistCovers, PlaylistFolders,
+    CollectionRadio, EditorsPicks, FolderEdits, NewReleases, Pins, PlaylistCovers, PlaylistFolders,
     PlaylistOrder, PlaylistVisibility, Radio,
 };
 use music::{MediaKind, MusicApi, Stream, escape};
@@ -17,8 +17,8 @@ use crate::{
 };
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, CoverSize, Credit,
-    Genre, GenreDetail, HomeFeed, OutlineEntry, Playlist, PlaylistDetail, RadioSeed, SavedArtist,
-    Track, UserDetail, UserProfile,
+    Filed, Genre, GenreDetail, HomeFeed, ItemId, OutlineEntry, Playlist, PlaylistDetail, RadioSeed,
+    SavedArtist, Track, UserDetail, UserProfile,
 };
 
 pub struct SpotifyClient {
@@ -411,6 +411,40 @@ impl PlaylistVisibility for SpotifyClient {
 impl PlaylistFolders for SpotifyClient {
     async fn playlist_outline(&self) -> Result<Vec<OutlineEntry>> {
         folders::outline(&self.session).await
+    }
+}
+
+#[async_trait]
+impl FolderEdits for SpotifyClient {
+    async fn create_folder(&self, name: &str, parent: Option<&ItemId>) -> Result<ItemId> {
+        let id = folders::fresh_id();
+        let change = folders::Change::Create {
+            id: &id,
+            name,
+            parent: parent.map(ItemId::as_str),
+        };
+        folders::edit(&self.session, change).await?;
+        Ok(ItemId::provider(id))
+    }
+
+    async fn rename_folder(&self, folder: &ItemId, name: &str) -> Result<()> {
+        let change = folders::Change::Rename {
+            id: folder.as_str(),
+            name,
+        };
+        folders::edit(&self.session, change).await
+    }
+
+    async fn delete_folder(&self, folder: &ItemId) -> Result<()> {
+        folders::edit(&self.session, folders::Change::Delete(folder.as_str())).await
+    }
+
+    async fn move_to_folder(&self, entry: &Filed, folder: Option<&ItemId>) -> Result<()> {
+        let change = folders::Change::Move {
+            entry,
+            folder: folder.map(ItemId::as_str),
+        };
+        folders::edit(&self.session, change).await
     }
 }
 

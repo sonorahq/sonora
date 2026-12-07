@@ -18,11 +18,12 @@ use futures::stream::{self, StreamExt as _};
 use md5::{Digest as _, Md5};
 use music::cover::{self, CoverLimits};
 use music::features::{
-    CollectionRadio, PlaylistCovers, PlaylistFolders, PlaylistOrder, PlaylistVisibility, Radio,
+    CollectionRadio, FolderEdits, PlaylistCovers, PlaylistFolders, PlaylistOrder,
+    PlaylistVisibility, Radio,
 };
 use music::{
-    Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Encoding, Genre,
-    GenreDetail, GenreItem, GenreSection, HomeFeed, ItemId, MediaKind, MusicApi, Offer,
+    Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Encoding, Filed,
+    Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, ItemId, MediaKind, MusicApi, Offer,
     OutlineEntry, Page, Pages, Playlist, PlaylistDetail, PlaylistFolder, Quality, RadioSeed,
     SUGGESTIONS, SavedArtist, SignInFailure, SignInProblem, Track, UserProfile, distinct_covers,
     escape,
@@ -1837,7 +1838,86 @@ impl PlaylistFolders for TidalClient {
     }
 }
 
+#[async_trait]
+impl FolderEdits for TidalClient {
+    /// Tidal makes a folder at the top level whatever parent it is told, so one meant for a
+    /// folder is moved there after. A move that fails takes the new, still empty folder away
+    /// again, so a retry leaves no stray copy behind.
+    async fn create_folder(&self, name: &str, parent: Option<&ItemId>) -> Result<ItemId> {
+        let created: Value = self
+            .folder_write(
+                "create-folder",
+                &[("name", name), ("folderId", ROOT_FOLDER), ("trns", "")],
+            )
+            .await
+            .context("cannot create the folder")?
+            .json()
+            .await
+            .context("cannot read the created folder")?;
+        let id = created
+            .get("data")
+            .and_then(|data| wire::text(data, "id"))
+            .map(ItemId::provider)
+            .context("the created folder came back with no id")?;
+        if let Some(parent) = parent
+            && let Err(error) = self
+                .move_to_folder(&Filed::Folder(id.clone()), Some(parent))
+                .await
+        {
+            if let Err(undo) = self.delete_folder(&id).await {
+                log::warn!("tidal: cannot take away the folder left at the top: {undo:#}");
+            }
+            return Err(error);
+        }
+        Ok(id)
+    }
+
+    async fn rename_folder(&self, folder: &ItemId, name: &str) -> Result<()> {
+        self.folder_write("rename", &[("trn", &folder_trn(folder)), ("name", name)])
+            .await
+            .context("cannot rename the folder")
+            .map(|_| ())
+    }
+
+    async fn delete_folder(&self, folder: &ItemId) -> Result<()> {
+        self.folder_write("remove", &[("trns", &folder_trn(folder))])
+            .await
+            .context("cannot delete the folder")
+            .map(|_| ())
+    }
+
+    async fn move_to_folder(&self, entry: &Filed, folder: Option<&ItemId>) -> Result<()> {
+        let trn = trn(entry)?;
+        let folder = folder.map_or(ROOT_FOLDER, ItemId::as_str);
+        self.folder_write("move", &[("folderId", folder), ("trns", &trn)])
+            .await
+            .context("cannot move into the folder")
+            .map(|_| ())
+    }
+
+    fn files(&self, entry: &Filed) -> bool {
+        trn(entry).is_ok()
+    }
+}
+
 impl TidalClient {
+    /// One change to the collection's folders, which Tidal takes as a `PUT` with its arguments
+    /// in the query.
+    async fn folder_write(
+        &self,
+        action: &str,
+        query: &[(&str, &str)],
+    ) -> Result<reqwest::Response> {
+        self.call(
+            Method::PUT,
+            &format!("{V2}/my-collection/playlists/folders/{action}"),
+            query,
+            Payload::Empty,
+            None,
+        )
+        .await
+    }
+
     /// What sits directly in the collection folder `id`, a cursor at a time, each folder read
     /// in turn with what it holds.
     fn folder_entries<'a>(
@@ -2113,6 +2193,22 @@ fn encoding(answer: &Value, codec: &str) -> Option<Encoding> {
         return Some(Encoding::Aac { kbps });
     }
     Some(Encoding::Other)
+}
+
+/// The name Tidal's folder calls give a playlist or folder. A mix lists beside the playlists
+/// but never goes into a folder.
+fn trn(entry: &Filed) -> Result<String> {
+    match entry {
+        Filed::Playlist(id) if id.as_str().starts_with(wire::MIX) => {
+            bail!("a mix cannot go into a folder")
+        }
+        Filed::Playlist(id) => Ok(format!("trn:playlist:{}", id.as_str())),
+        Filed::Folder(id) => Ok(folder_trn(id)),
+    }
+}
+
+fn folder_trn(folder: &ItemId) -> String {
+    format!("trn:folder:{}", folder.as_str())
 }
 
 #[cfg(test)]

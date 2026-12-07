@@ -1,9 +1,11 @@
 # track menu
 menu-new-playlist = Новый плейлист
+menu-new-folder = Новая папка
 menu-import-playlist = Импорт плейлиста…
 menu-playlist-from-folder = Плейлист из папки…
 menu-no-playlists = Нет плейлистов
 menu-search-playlists = Поиск плейлиста
+menu-search-folders = Поиск папки
 menu-save-library = Медиатека
 menu-add-to-library = В избранное
 menu-remove-from-library = Убрать из избранного
@@ -25,6 +27,8 @@ menu-go-to-album = Перейти к альбому
 menu-go-to-artist = Перейти к исполнителю
 menu-go-to-playlist = Перейти к плейлисту
 menu-go-to-folder = Перейти к папке
+menu-move-to-folder = Переместить в папку
+menu-folder-top = Без папки
 menu-view-details = Подробнее
 menu-copy-link = Копировать ссылку
 menu-select-all = Выделить всё
@@ -123,6 +127,11 @@ playlist-cover-not-a-picture = Это не картинка в JPEG, PNG или 
 
 # cover viewer
 playlist-delete-title = Удалить плейлист
+folder-name-placeholder = Название папки
+folder-create-title = Создать папку
+folder-rename-title = Переименовать папку
+folder-delete-title = Удалить папку
+folder-delete-confirm = Удалить «{ $name }»? Плейлисты из неё останутся в медиатеке.
 playlist-again-title = Добавить ещё раз?
 playlist-again-confirm = Этот трек уже есть в «{ $name }». Добавить копию?
 playlist-again-add = Добавить ещё раз
