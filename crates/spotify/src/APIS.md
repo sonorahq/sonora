@@ -13,6 +13,7 @@ Relative HTTP paths use Spotify’s regional API host. Search and Lyrics send `a
 | Playlist cover upload | `POST image-upload.spotify.com/v4/playlist` | Sends a JPEG and receives an upload token. |
 | Connect player commands | `POST /connect-state/v1/player/command/from/{from}/to/{to}` | Sends playback and queue commands as gzipped JSON. Forward queue jumps name the target in `skip_next`. History jumps use `play` with the selected track and its context when available. |
 | Connect transfer | `POST /connect-state/v1/connect/transfer/from/{from}/to/{to}` | Moves playback between devices. |
+| Recent searches | `POST api-partner.spotify.com/pathfinder/v2/query` · `saveRecentSearches`, `removeRecentSearches` | Adds a picked search result to the account's recent searches, or takes one out. The playlist service answers 400 to changes of that list, so Sonora uses the persisted GraphQL mutations Spotify's own apps send. |
 
 History jumps require a collection and an occurrence ID. Manually queued
 history entries lack a collection that can address their occurrence.
@@ -40,6 +41,7 @@ commands it sends to other devices and reads the queue Spotify reports.
 | Library pins | `POST /collection/v2/delta` · `ylpin` | Reads pin changes of the last 89 days, since a paging read can lag behind a pin made through another region. |
 | Saved music and pins | `POST /collection/v2/write` | Updates saved music and pins. |
 | Playlists | `POST /playlist/spotify.list.v1.ListReadService/GetLists` | Reads playlist details, dated entries and contributors, library pages, and Browse sections. Also batches summaries. |
+| Recent searches | `POST /playlist/spotify.list.v1.ListReadService/GetLists` · `spotify:list:recent-searches:default` | Reads the account's recent searches, 30 picked results with the time each was picked. |
 | Playlists | `POST /playlist/v2/playlist` | Creates a playlist. |
 | Playlists | `POST /playlist/v2/playlist/{id}/changes` | Applies edits. Appends batch tracks without reading a revision. Name and cover can change together. |
 | Playlist cover registration | `POST /playlist/v2/playlist/{id}/register-image` | Registers the uploaded image and returns its picture ID. |

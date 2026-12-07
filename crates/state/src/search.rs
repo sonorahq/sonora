@@ -137,8 +137,8 @@ impl Hit {
         format!("{kind}:{}", self.id().unwrap_or(Cow::Borrowed(name)))
     }
 
-    /// Files the hit at the top of the search history of the provider it belongs to. A hit
-    /// without an id is not kept.
+    /// Files the hit at the top of the search history of the provider it belongs to, and in
+    /// the provider's own history when it keeps one. A hit without an id is not kept.
     pub fn remember(&self, cx: &mut App) {
         let sonora = Sonora::global(cx);
         let session = sonora.session.read(cx);
@@ -153,19 +153,24 @@ impl Hit {
             return;
         };
         let hit = self.clone();
+        let history = sonora.search_history.clone();
         sonora
             .settings
             .clone()
             .update(cx, |settings, cx| settings.remember_pick(slug, hit, cx));
+        history.update(cx, |history, cx| history.remember(self, cx));
     }
 
-    /// Drops the hit from the search history.
+    /// Drops the hit from the search history, the provider's own included.
     pub fn forget(&self, cx: &mut App) {
         let key = self.key();
-        Sonora::global(cx)
+        let sonora = Sonora::global(cx);
+        let history = sonora.search_history.clone();
+        sonora
             .settings
             .clone()
             .update(cx, |settings, cx| settings.forget_pick(&key, cx));
+        history.update(cx, |history, cx| history.forget(self, cx));
     }
 
     /// What the listener chose out of searches on the providers signed in now, newest first.

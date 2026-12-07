@@ -699,6 +699,23 @@ pub struct GenreSection {
     pub items: Vec<GenreItem>,
 }
 
+/// What kind of item an entry of a provider's search history names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SearchedKind {
+    Song,
+    Album,
+    Artist,
+    Playlist,
+}
+
+/// One entry of a provider's search history: the item the listener picked, and when, in
+/// milliseconds since the epoch, if the provider says.
+#[derive(Clone, Debug)]
+pub struct Searched {
+    pub item: GenreItem,
+    pub at: Option<i64>,
+}
+
 /// One completed category from a provider search.
 pub enum SearchPart {
     Tracks(Vec<Track>),

@@ -18,8 +18,9 @@ use jiff::civil::Date;
 
 use crate::{
     Arrival, ArtistCatalogue, ImportedPlaylist, MediaKind, MusicApi, Offer, OutlineEntry,
-    PinOutcome, PinTarget, PinTargetKind, RadioSeed, RadioStation, RuleVocabulary, SkipSegment,
-    SmartPlaylist, SmartPlaylistUpdate, SmartRules, StationDraft, Track, TrackId, TrackTags,
+    PinOutcome, PinTarget, PinTargetKind, RadioSeed, RadioStation, RuleVocabulary, Searched,
+    SearchedKind, SkipSegment, SmartPlaylist, SmartPlaylistUpdate, SmartRules, StationDraft, Track,
+    TrackId, TrackTags,
 };
 
 /// A type that can sit in [`Features`]. Only the feature traits and facts of this module
@@ -273,6 +274,21 @@ pub trait AiMarks: Send + Sync {
     async fn made_by_ai(&self, tracks: &[Track]) -> Result<Vec<TrackId>>;
 }
 
+/// The service keeps what the listener picks out of searches on its own servers, so the list
+/// is the same in Sonora and in the service's own apps.
+#[async_trait]
+pub trait SearchHistory: Send + Sync {
+    /// The picked items, newest first.
+    async fn searched(&self) -> Result<Vec<Searched>>;
+
+    /// Files the item of `kind` with the provider's `id` at the top of the history, moving it
+    /// there when it is listed already.
+    async fn remember_searched(&self, kind: SearchedKind, id: &str) -> Result<()>;
+
+    /// Takes the item of `kind` with the provider's `id` out of the history.
+    async fn forget_searched(&self, kind: SearchedKind, id: &str) -> Result<()>;
+}
+
 /// Tracks carry a play count worth a column of its own.
 pub struct Playcounts;
 
@@ -324,6 +340,7 @@ impl Feature for dyn FileDeletion {}
 impl Feature for dyn PlaylistFiles {}
 impl Feature for dyn SkipSegments {}
 impl Feature for dyn AiMarks {}
+impl Feature for dyn SearchHistory {}
 impl Feature for Playcounts {}
 impl Feature for Transcodes {}
 impl Feature for Keeps {}

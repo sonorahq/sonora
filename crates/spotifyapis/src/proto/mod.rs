@@ -18,6 +18,7 @@ pub mod extended_metadata;
 pub mod list_read_service;
 pub(crate) mod login5;
 pub mod playlist_v2;
+pub mod recent_searches;
 pub mod searchview;
 pub mod sequence_proxy;
 pub mod social_connect;

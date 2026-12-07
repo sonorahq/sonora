@@ -40,6 +40,7 @@ mod requirements;
 mod scan;
 mod scrobble;
 mod search;
+mod search_history;
 mod session;
 mod settings;
 mod sheets;
@@ -107,6 +108,7 @@ pub use requirements::{Requirement, Requirements};
 pub use scan::Scan;
 pub use scrobble::{ScrobbleRow, ScrobbleState, Scrobbling};
 pub use search::{AlbumHit, ArtistHit, Hit, Kind, PlaylistHit, Search};
+pub use search_history::SearchHistory;
 pub use session::{Failure, ProviderInfo, Session, SessionEvent, SessionState, Source};
 pub use settings::{
     AppSettings, ConnectName, DiscordBadge, DiscordName, FilterValue, FullscreenControlsAutohide,
@@ -319,6 +321,8 @@ pub struct Sonora {
     pub requirements: Entity<Requirements>,
     pub scan: Entity<Scan>,
     pub scrobbling: Entity<Scrobbling>,
+    /// Keeps the search history in step with the one the streaming provider keeps.
+    pub search_history: Entity<SearchHistory>,
     pub settings: Entity<AppSettings>,
     pub signal: Entity<Signal>,
     pub updates: Entity<Updates>,
@@ -470,6 +474,8 @@ pub fn init(
         cx.new(|cx| RadioStations::new(session.clone(), database.clone(), io.clone(), cx));
     let usage = cx.new(|cx| Usage::new(session.clone(), database, io.clone(), cx));
     let pins = cx.new(|cx| Pins::new(settings.clone(), library.clone(), session.clone(), cx));
+    let search_history =
+        cx.new(|cx| SearchHistory::new(session.clone(), settings.clone(), io.clone(), cx));
     let potoken = potoken::attach(cx);
     let signal = cx.new(|cx| Signal::new(playback.clone(), outputs.clone(), equalizer.clone(), cx));
     let wake = cx.new(|cx| Wake::new(settings.clone(), playback.clone(), io.clone(), cx));
@@ -546,6 +552,7 @@ pub fn init(
         requirements,
         scan,
         scrobbling,
+        search_history,
         settings,
         signal,
         updates,

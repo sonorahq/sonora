@@ -435,11 +435,14 @@ struct Held {
     pin: Pin,
 }
 
-/// A search result the listener chose, with the provider it belongs to.
+/// A search result the listener chose, with the provider it belongs to and when, in
+/// milliseconds since the epoch. Picks kept before the time was stored read as zero.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Picked {
     slug: String,
     hit: Hit,
+    #[serde(default)]
+    at: i64,
 }
 
 /// Everything `settings.json` holds. Preferences a user sets on purpose, safe to edit by hand.
@@ -2717,9 +2720,17 @@ impl AppSettings {
             Picked {
                 slug: slug.to_owned(),
                 hit,
+                at: jiff::Timestamp::now().as_millisecond(),
             },
         );
         picks.truncate(PICKS);
+        self.save_state_quietly(cx);
+    }
+
+    /// Replaces the search history of `slug` with what the provider keeps, `entries` with the
+    /// time each was picked. Like `remember_pick`, it wakes no observers.
+    pub fn mirror_picks(&mut self, slug: &str, entries: Vec<(Hit, i64)>, cx: &mut Context<Self>) {
+        mirror(&mut self.state.picks, slug, entries);
         self.save_state_quietly(cx);
     }
 
@@ -3861,11 +3872,63 @@ fn place_lyrics_provider(
     true
 }
 
+/// Swaps the picks of `slug` for `entries` and orders the whole history newest first, so the
+/// picks of another provider keep their place between them. Equal times keep their order, and
+/// whatever falls past the cap is dropped.
+fn mirror(picks: &mut Vec<Picked>, slug: &str, entries: Vec<(Hit, i64)>) {
+    picks.retain(|picked| picked.slug != slug);
+    picks.extend(entries.into_iter().map(|(hit, at)| Picked {
+        slug: slug.to_owned(),
+        hit,
+        at,
+    }));
+    picks.sort_by_key(|picked| std::cmp::Reverse(picked.at));
+    picks.truncate(PICKS);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::queue::Stub;
     use ui::PinKind;
+
+    fn playlist_hit(id: &str) -> Hit {
+        Hit::Playlist(crate::PlaylistHit {
+            id: music::ItemId::provider(id),
+            name: id.to_owned(),
+            owner: String::new(),
+            cover: None,
+        })
+    }
+
+    #[test]
+    fn a_provider_history_replaces_its_own_picks_and_interleaves_with_others_by_time() {
+        let picked = |slug: &str, id: &str, at| Picked {
+            slug: slug.to_owned(),
+            hit: playlist_hit(id),
+            at,
+        };
+        let mut picks = vec![
+            picked("spotify", "gone", 50),
+            picked("local", "folder", 30),
+            picked("local", "older", 0),
+        ];
+        let entries = vec![(playlist_hit("new"), 40), (playlist_hit("old"), 10)];
+        mirror(&mut picks, "spotify", entries);
+        let order: Vec<_> = picks
+            .iter()
+            .map(|picked| (picked.slug.as_str(), picked.hit.key()))
+            .collect();
+        assert_eq!(
+            order,
+            [
+                ("spotify", "playlist:new".to_owned()),
+                ("local", "playlist:folder".to_owned()),
+                ("spotify", "playlist:old".to_owned()),
+                ("local", "playlist:older".to_owned()),
+            ]
+        );
+    }
 
     #[test]
     fn taskbar_progress_defaults_on_and_loads_off_from_settings_json_after_a_restart() {
