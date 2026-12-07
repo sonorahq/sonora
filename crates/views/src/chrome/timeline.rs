@@ -13,7 +13,7 @@ use state::{AppSettings, Playback, Sonora};
 use ui::{Label, Scrubber, ScrubberState, clock, tabular};
 
 use crate::chrome::player_bar::LINE_DROP;
-use crate::shared::transport::{clock_ems, end_clock, fraction, moved};
+use crate::shared::seek::{EndClock, clock_ems, fraction, moved};
 
 /// How thick the slim seek line draws at rest and wide open, as multiples of the usual track.
 const ISLAND_THIN: f32 = 0.6;
@@ -266,7 +266,7 @@ impl Render for Timeline {
         let closing = |align_end: bool| match time_left {
             _ if streaming => clock_label("player-duration", SharedString::default(), align_end),
             true => {
-                let end = end_clock(elapsed, total, time_left);
+                let end = EndClock::of(elapsed, total, time_left);
                 clock_label("player-time-left", end.text, align_end)
                     .when_some(end.spoken, |this, spoken| this.said(spoken))
             }

@@ -26,7 +26,9 @@ use crate::chrome::{jam, members};
 use crate::shared::menus::ItemMenu;
 use crate::shared::now_playing::track_details;
 use crate::shared::pins::Pinned as _;
-use crate::shared::transport::{COVER_FLIGHT, CoverAway, CoverRoom, ShellSwap, moved, transport};
+use crate::shared::seek::moved;
+use crate::shared::shell_swap::{COVER_FLIGHT, CoverAway, CoverRoom, ShellSwap};
+use crate::shared::transport::Transport;
 use crate::shared::volume::{RisingVolume, VolumeHost, rising_volume, volume_slider};
 
 const SEEK_MAX: f32 = 560.;
@@ -1121,7 +1123,7 @@ impl Render for PlayerBar {
                         .items_center()
                         .gap_3()
                         .child(self.artwork(window, cx))
-                        .child(transport(&self.playback, false, cx)),
+                        .child(Transport::new(&self.playback)),
                 )
                 .child(
                     div()
@@ -1179,11 +1181,7 @@ impl Render for PlayerBar {
                 let shown = self.playback.read(cx).shown_track(cx);
                 base.items_center()
                     .gap(rems(MINIMAL_GAP))
-                    .child(
-                        div()
-                            .flex_none()
-                            .child(transport(&self.playback, false, cx)),
-                    )
+                    .child(div().flex_none().child(Transport::new(&self.playback)))
                     .child(
                         // The seek bar runs under the cover and the title both. Opening
                         // it fades them out and puts its clocks in their place.
@@ -1239,7 +1237,7 @@ impl Render for PlayerBar {
                     transport: div()
                         .flex()
                         .items_center()
-                        .child(transport(&self.playback, false, cx))
+                        .child(Transport::new(&self.playback))
                         .into_any_element(),
                     seek: seek.into_any_element(),
                     tools: Some(buttons.into_any_element()),

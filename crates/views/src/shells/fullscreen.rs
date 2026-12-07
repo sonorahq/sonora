@@ -31,10 +31,9 @@ use crate::chrome::{
 use crate::shared::artist_links::ArtistLinks as _;
 use crate::shared::menus::{CardMenu, ItemMenu};
 use crate::shared::now_playing::track_details;
-use crate::shared::transport::{
-    Backdrops, COVER_FLIGHT, CoverFade, CoverRoom, ShellSwap, clock_ems, end_clock, fraction, like,
-    moved, transport,
-};
+use crate::shared::seek::{EndClock, clock_ems, fraction, moved};
+use crate::shared::shell_swap::{Backdrops, COVER_FLIGHT, CoverFade, CoverRoom, ShellSwap};
+use crate::shared::transport::{LikeButton, Transport};
 use crate::shared::visualizer::VisualizerDrive;
 use crate::shared::volume::{
     RisingVolume, VOLUME_BUBBLE_LIFT, VOLUME_RISE, VolumeHost, rising_volume, volume_slider,
@@ -268,7 +267,7 @@ impl FullscreenView {
         let aside = cx.new(|cx| Aside::new(queue.clone(), playback.clone(), shown, cx));
         // The player opens hidden, and its panel with it.
         aside.update(cx, |aside, cx| {
-            aside.strip();
+            aside.strip(cx);
             aside.set_shown(false, cx);
         });
         let me = cx.entity_id();
@@ -496,7 +495,7 @@ impl FullscreenView {
             || cx.has_active_drag()
             || CardMenu::open(cx)
             || self.sessions.read(cx).open()
-            || (self.panel.is_some() && self.aside.read(cx).menu_open())
+            || (self.panel.is_some() && self.aside.read(cx).menu_open(cx))
             || Sonora::global(cx).devices.read(cx).invite().is_some()
     }
 
@@ -815,7 +814,7 @@ impl FullscreenView {
         let shadow = TEXT_SHADOW.map(|blur| {
             TextShadow::new(theme.background.opacity(TEXT_SHADOW_STRENGTH)).blur(px(blur))
         });
-        let trailing = |track: Option<&music::Track>, cx: &App| {
+        let trailing = |track: Option<&music::Track>| {
             div()
                 .flex()
                 .flex_none()
@@ -829,7 +828,7 @@ impl FullscreenView {
                         .flex()
                         .flex_none()
                         .opacity(1. - hide)
-                        .child(like(track, &self.playback, cx).when(frosted, Button::frosted)),
+                        .child(LikeButton::new(track, &self.playback).frosted(frosted)),
                 )
         };
 
@@ -874,7 +873,7 @@ impl FullscreenView {
                             .flex_1()
                             .justify_end()
                             .invisible()
-                            .child(trailing(None, cx)),
+                            .child(trailing(None)),
                     )
                     .child(
                         div()
@@ -907,7 +906,7 @@ impl FullscreenView {
                             .when(shadowed, |this| this.text_shadow(shadow))
                             .child(ui::ClippedText::new("text", title)),
                     )
-                    .child(div().flex().flex_1().child(trailing(track, cx))),
+                    .child(div().flex().flex_1().child(trailing(track))),
             )
             .when_some(track, |this, track| {
                 this.child(
@@ -1115,7 +1114,7 @@ impl FullscreenView {
                 this.over_transport = *hovering;
                 cx.notify();
             }))
-            .child(transport(&self.playback, big, cx))
+            .child(Transport::new(&self.playback).big(big))
     }
 
     fn seek(&self, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -1137,7 +1136,7 @@ impl FullscreenView {
             false => clock(elapsed),
         };
         let time_left = self.settings.read(cx).player_bar_time_left();
-        let mut end = end_clock(elapsed, total, time_left);
+        let mut end = EndClock::of(elapsed, total, time_left);
         if streaming {
             end.text = SharedString::default();
             end.spoken = None;
@@ -1220,7 +1219,7 @@ impl FullscreenView {
             snapped((label - clock_width(text, size, window) / 2.) * 2., window)
         };
         let start = slot(clock(elapsed));
-        let end = slot(end_clock(elapsed, total, time_left).text);
+        let end = slot(EndClock::of(elapsed, total, time_left).text);
 
         let stack = div()
             .flex()
