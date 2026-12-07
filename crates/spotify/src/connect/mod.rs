@@ -16,7 +16,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use anyhow::Context as _;
 use http::StatusCode;
 
-use crate::{auth::sign_in_error, session::Session, wire};
+use crate::{auth::sign_in_error, dj::INTRODUCES_SECTION, session::Session, wire};
 use futures::future::BoxFuture;
 use sha1::{Digest as _, Sha1};
 use spotifyapis::dealer::{self, Command as Wire, Dealer, Message, PlayCommand, Reply, Request};
@@ -1856,12 +1856,21 @@ fn track_id(uri: &str) -> Option<String> {
     uri_id(uri).map(str::to_owned)
 }
 
-/// Reads the queue entries Spotify shows, with contributor attribution when available.
+/// Reads the queue entries Spotify shows, with contributor attribution when available. The DJ's
+/// spoken links are left out, and the song after one that introduces a section opens it.
 fn listed(tracks: &[ProvidedTrack], limit: usize) -> Vec<QueuedTrack> {
+    let mut opening = false;
     tracks
         .iter()
-        .filter(|track| !track.is_hidden())
-        .filter_map(listed_track)
+        .filter_map(|track| {
+            opening |= track
+                .metadata
+                .get(INTRODUCES_SECTION)
+                .is_some_and(|value| value == "true");
+            let mut entry = listed_track(track).filter(|_| !track.is_hidden())?;
+            entry.opens_section = std::mem::take(&mut opening);
+            Some(entry)
+        })
         .take(limit)
         .collect()
 }
@@ -1875,6 +1884,7 @@ fn listed_track(track: &ProvidedTrack) -> Option<QueuedTrack> {
         suggested: track.provider == "autoplay",
         added_by: track.added_by().map(str::to_owned),
         recommended: track.provider == RECOMMENDED,
+        opens_section: false,
     })
 }
 

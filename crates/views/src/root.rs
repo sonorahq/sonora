@@ -269,6 +269,23 @@ impl Root {
 
         let login = cx.new(|cx| LoginView::new(session.clone(), cx));
 
+        // A playlist that only plays, as Spotify's DJ does, starts or pauses where others open
+        let player = playback.clone();
+        router::answer(
+            move |destination, cx| {
+                let Destination::Playlist(id) = destination else {
+                    return false;
+                };
+                let origin = state::Origin::playlist(routed(id));
+                if !player.read(cx).only_plays(&origin, cx) {
+                    return false;
+                }
+                player.update(cx, |playback, cx| playback.toggle_origin(&origin, cx));
+                true
+            },
+            cx,
+        );
+
         let navigation = router::trail(cx);
 
         cx.subscribe(&navigation, |this, _, event, cx| {

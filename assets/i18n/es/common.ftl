@@ -187,6 +187,7 @@ kind-song = Canción
 kind-artist = Artista
 kind-album = Álbum
 kind-playlist = Lista de reproducción
+card-start-listening = Haz clic para empezar a escuchar
 
 # song languages
 language-ar = Árabe

@@ -25,6 +25,7 @@ player-mute = Mute
 player-unmute = Unmute
 player-previous = Previous track
 player-next = Next track
+player-dj-section = Hear something else from your DJ
 player-previous-station = Previous station
 player-next-station = Next station
 player-fullscreen = Now playing

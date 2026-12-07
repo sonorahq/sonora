@@ -184,7 +184,9 @@ impl Timeline {
             },
             total: total.as_secs(),
             fill: (at * travel * self.scale).round() as i64,
-            seekable: playback.has_shown_track(cx) && !playback.shown_listen_mode(cx).live(),
+            seekable: playback.has_shown_track(cx)
+                && !playback.shown_listen_mode(cx).live()
+                && !playback.dj_speaking(cx),
             time_left,
         }
     }
@@ -226,7 +228,7 @@ impl Render for Timeline {
 
         let playback = self.playback.read(cx);
         let streaming = playback.shown_listen_mode(cx).live();
-        let seekable = playback.has_shown_track(cx) && !streaming;
+        let seekable = playback.has_shown_track(cx) && !streaming && !playback.dj_speaking(cx);
         let (elapsed, total) = playback.shown_time(cx);
         let time_left = self.settings.read(cx).player_bar_time_left();
         let time = SeekTime::of(elapsed, total, self.pending, streaming, time_left);

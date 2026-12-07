@@ -9,6 +9,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Play Spotify's DJ from Home, Made For You or your pins, with its voice between songs, and press the sparkles button in the player bar to hear something else from your DJ.
 - Copy a cover's image address from the full-size cover view.
 - Rearrange the title bar, sidebar and player bar: right-click the title bar and pick Customize panels, then drag buttons between the bars, back onto the page to remove them, or in from the page to add new ones like Equalizer, Quick search and Members.
 - Turn on Open at login in Settings → General to have Sonora start when you log in to your computer.

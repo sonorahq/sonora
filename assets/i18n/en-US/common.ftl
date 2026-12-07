@@ -208,6 +208,7 @@ kind-song = Song
 kind-artist = Artist
 kind-album = Album
 kind-playlist = Playlist
+card-start-listening = Click to start listening
 kind-folder = Folder
 kind-station = Radio station
 

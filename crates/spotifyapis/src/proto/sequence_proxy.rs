@@ -24,11 +24,22 @@ struct ContextRequest {
     pub client: Option<Client>,
 }
 
-/// Identifies a context by its Spotify URI.
-#[derive(prost::Message)]
+/// Identifies a context by its Spotify URI, with the state Spotify returned for it.
+#[derive(Clone, prost::Message)]
 struct Query {
     #[prost(string, tag = "1")]
     pub context_id: String,
+    #[prost(message, optional, tag = "3")]
+    pub state: Option<QueryState>,
+}
+
+/// The opaque state a stateful context such as the DJ hands back with its first page. Its
+/// pages resolve only when it comes back with them, since it names the listening session.
+#[derive(Clone, prost::Message)]
+struct QueryState {
+    /// An encoded `ContextState`, kept as Spotify sent it.
+    #[prost(bytes = "bytes", optional, tag = "1")]
+    pub state: Option<Bytes>,
 }
 
 /// Client identity sent with a context request.
@@ -60,6 +71,13 @@ struct ContextResult {
     pub error: Option<Bytes>,
     #[prost(message, optional, tag = "2")]
     pub context: Option<Context>,
+    /// An encoded `ContextState`, which page requests for this context echo.
+    #[prost(bytes = "bytes", optional, tag = "4")]
+    pub state: Option<Bytes>,
+    /// Children Spotify resolved ahead, keyed by their occurrence id, such as the DJ's spoken
+    /// links.
+    #[prost(map = "string, message", tag = "6")]
+    pub preloaded: HashMap<String, ContextResult>,
 }
 
 /// The inline or paginated sequence for a context.
@@ -77,6 +95,29 @@ struct Context {
     pub paged_sequence: Option<PagedSequence>,
     #[prost(message, optional, tag = "9")]
     pub chain_sequence: Option<ChainSequence>,
+    #[prost(message, optional, tag = "10")]
+    pub timeline: Option<Timeline>,
+}
+
+/// The media a child plays, span by span.
+#[derive(PartialEq, prost::Message)]
+struct Timeline {
+    #[prost(message, repeated, tag = "1")]
+    pub spans: Vec<Timespan>,
+}
+
+/// One stretch of a timeline. Only generated audio, the speech Spotify synthesises, is read.
+#[derive(PartialEq, prost::Message)]
+struct Timespan {
+    #[prost(message, optional, tag = "12")]
+    pub generated_audio: Option<GeneratedAudio>,
+}
+
+/// Audio Spotify generates on request, named by an opaque media id.
+#[derive(PartialEq, prost::Message)]
+struct GeneratedAudio {
+    #[prost(bytes = "bytes", tag = "4")]
+    pub media_id: Bytes,
 }
 
 /// An ordered list of occurrences in the context.
@@ -164,12 +205,17 @@ struct PageResult {
     pub children: Vec<Child>,
     #[prost(bytes = "bytes", tag = "4")]
     pub next_page_id: Bytes,
+    #[prost(map = "string, message", tag = "5")]
+    pub preloaded: HashMap<String, ContextResult>,
 }
 
 /// Ordered context rows and whether Spotify reached the end of the sequence.
 pub struct ResolvedSequence {
     pub tracks: Vec<ContextTrack>,
     pub complete: bool,
+    /// The media ids of the spoken links among `tracks`, keyed by their occurrence id, which
+    /// [`Session::speech_url`] turns into audio.
+    pub speech: HashMap<String, Bytes>,
     known_prefix: usize,
 }
 
@@ -204,6 +250,7 @@ impl ResolvedSequence {
             complete,
             tracks: pages.into_iter().flat_map(|page| page.tracks).collect(),
             known_prefix,
+            speech: HashMap::new(),
         }
     }
 
@@ -217,7 +264,7 @@ impl Session {
     /// Resolves a playback context and follows its pages up to the safety limit.
     pub async fn resolve_sequence(&self, uri: &str, device_id: &str) -> Result<ResolvedSequence> {
         let request = ContextRequest {
-            queries: vec![query(uri)],
+            queries: vec![query(uri, None)],
             client: Some(sequence_client(device_id)),
         };
         let mut response: ContextResponse = http::read_rpc(self, RESOLVE_CONTEXT, &request).await?;
@@ -227,6 +274,8 @@ impl Session {
             .context("missing Spotify context result")?;
         anyhow::ensure!(result.error.is_none(), "Spotify could not resolve context");
         let context = result.context.context("missing Spotify context")?;
+        let query = query(uri, result.state);
+        let mut speech: HashMap<_, _> = spoken(result.preloaded).collect();
 
         let (children, complete) = if let Some(sequence) = context.sequence {
             (sequence.children, true)
@@ -239,11 +288,12 @@ impl Session {
                 .filter(|page| page.children.is_empty() && !page.page_id.is_empty())
                 .map(|page| page.page_id.clone())
                 .collect();
-            let mut resolved = resolve_pages(self, uri, device_id, page_ids).await?;
+            let mut resolved = resolve_pages(self, &query, device_id, page_ids).await?;
             let mut children = Vec::new();
             for page in sequence.pages.into_iter().take(MAX_PAGES) {
                 if page.children.is_empty() && !page.page_id.is_empty() {
                     let result = resolved.next().context("missing Spotify page result")??;
+                    speech.extend(spoken(result.preloaded));
                     children.extend(result.children);
                 } else {
                     children.extend(page.children);
@@ -251,7 +301,7 @@ impl Session {
             }
             (children, complete)
         } else if let Some(sequence) = context.chain_sequence {
-            read_chain(self, uri, device_id, sequence).await?
+            read_chain(self, &query, device_id, sequence, &mut speech).await?
         } else {
             anyhow::bail!("Spotify context has no sequence");
         };
@@ -272,6 +322,7 @@ impl Session {
                 .collect(),
             complete,
             known_prefix,
+            speech,
         })
     }
 }
@@ -279,9 +330,10 @@ impl Session {
 /// Follows the page IDs supplied by Spotify until the chain ends or the page limit is reached.
 async fn read_chain(
     session: &Session,
-    uri: &str,
+    context: &Query,
     device_id: &str,
     sequence: ChainSequence,
+    speech: &mut HashMap<String, Bytes>,
 ) -> Result<(Vec<Child>, bool)> {
     let mut children = Vec::new();
     let mut next = sequence.next_page_id;
@@ -293,7 +345,8 @@ async fn read_chain(
         }
         children = page.children;
         if children.is_empty() && !page.page_id.is_empty() {
-            let page = resolve_page(session, uri, device_id, page.page_id).await?;
+            let page = resolve_page(session, context, device_id, page.page_id).await?;
+            speech.extend(spoken(page.preloaded));
             children = page.children;
             if !page.next_page_id.is_empty() {
                 next = page.next_page_id;
@@ -307,7 +360,8 @@ async fn read_chain(
             break;
         }
         anyhow::ensure!(seen.insert(next.clone()), "Spotify repeated a context page");
-        let page = resolve_page(session, uri, device_id, next).await?;
+        let page = resolve_page(session, context, device_id, next).await?;
+        speech.extend(spoken(page.preloaded));
         children.extend(page.children);
         next = page.next_page_id;
     }
@@ -316,11 +370,11 @@ async fn read_chain(
 
 async fn resolve_page(
     session: &Session,
-    uri: &str,
+    context: &Query,
     device_id: &str,
     page_id: Bytes,
 ) -> Result<PageResult> {
-    resolve_pages(session, uri, device_id, vec![page_id])
+    resolve_pages(session, context, device_id, vec![page_id])
         .await?
         .next()
         .context("missing Spotify page result")?
@@ -329,7 +383,7 @@ async fn resolve_page(
 /// Resolves already-known page IDs together and restores the order of the corresponding queries.
 async fn resolve_pages(
     session: &Session,
-    uri: &str,
+    context: &Query,
     device_id: &str,
     page_ids: Vec<Bytes>,
 ) -> Result<impl Iterator<Item = Result<PageResult>>> {
@@ -339,7 +393,7 @@ async fn resolve_pages(
             .into_iter()
             .map(|page_id| PageQuery {
                 page_id,
-                context_query: Some(query(uri)),
+                context_query: Some(context.clone()),
             })
             .collect(),
         client: Some(sequence_client(device_id)),
@@ -362,9 +416,24 @@ async fn resolve_pages(
     }))
 }
 
-fn query(uri: &str) -> Query {
+/// The media ids of the spoken links among `preloaded`, keyed by their occurrence id.
+fn spoken(preloaded: HashMap<String, ContextResult>) -> impl Iterator<Item = (String, Bytes)> {
+    preloaded.into_iter().filter_map(|(uid, result)| {
+        let media = result
+            .context?
+            .timeline?
+            .spans
+            .into_iter()
+            .find_map(|span| span.generated_audio)?
+            .media_id;
+        (!media.is_empty()).then_some((uid, media))
+    })
+}
+
+fn query(uri: &str, state: Option<Bytes>) -> Query {
     Query {
         context_id: uri.to_owned(),
+        state: state.map(|state| QueryState { state: Some(state) }),
     }
 }
 

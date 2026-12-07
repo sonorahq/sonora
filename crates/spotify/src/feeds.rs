@@ -2,7 +2,9 @@ use std::collections::{HashMap, HashSet};
 
 use anyhow::{Context as _, Result, ensure};
 
-use super::{albums, artists, auth::sign_in_error, collection, playlists, session::Session, wire};
+use super::{
+    albums, artists, auth::sign_in_error, collection, dj, playlists, session::Session, wire,
+};
 use music::{Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, ItemId, Playlist};
 use spotifyapis::proto::{
     casita::{Heading, Shelf},
@@ -175,6 +177,14 @@ async fn page_sections(
     for mut shelf in playlists::browse_sections(session, section_uris, true).await? {
         page.playlists.extend(std::mem::take(&mut shelf.playlists));
         page.sections.push(section(shelf, media_limit));
+    }
+    // Spotify's own Made For You leads with the DJ, which its browse page leaves out
+    let dj = format!("spotify:playlist:{}", dj::PLAYLIST);
+    if id == MADE_FOR_YOU
+        && let Some((_, uris)) = page.sections.first_mut()
+        && !uris.contains(&dj)
+    {
+        uris.insert(0, dj);
     }
     Ok(page)
 }

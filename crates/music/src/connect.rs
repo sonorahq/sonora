@@ -57,6 +57,8 @@ pub struct QueuedTrack {
     pub added_by: Option<String>,
     /// Whether the provider mixed this track in as a recommendation, as smart shuffle does.
     pub recommended: bool,
+    /// Whether the track opens a section of a DJ set, the first song after the DJ introduces one.
+    pub opens_section: bool,
 }
 
 impl QueuedTrack {
@@ -68,6 +70,7 @@ impl QueuedTrack {
             uid: String::new(),
             added_by: None,
             recommended: false,
+            opens_section: false,
         }
     }
 }

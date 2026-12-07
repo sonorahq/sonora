@@ -377,3 +377,42 @@ fn initialize_tls() {
         let _ = rustls::crypto::ring::default_provider().install_default();
     }
 }
+
+/// Posts a protobuf message to an endpoint that answers with a redirect, and returns where it
+/// points rather than following it.
+pub(crate) async fn redirect(
+    session: &Session,
+    path: &str,
+    message: &impl prost::Message,
+) -> Result<String> {
+    let (hosts, token) = tokio::try_join!(session.api_urls(), session.access_token())?;
+    let url = hosts[0].join(path)?;
+    anyhow::ensure!(
+        url.origin() == hosts[0].origin(),
+        "invalid Spotify API path"
+    );
+    let body: Bytes = message.encode_to_vec().into();
+    let response = request(|client| {
+        client
+            .post(url.clone())
+            .bearer_auth(&token)
+            .headers(protobuf_post_headers(PROTOBUF, header::HeaderMap::new()))
+            .body(body)
+    })
+    .await?;
+    anyhow::ensure!(
+        response.status().is_redirection(),
+        "Spotify returned {}",
+        response.status()
+    );
+    let location = response
+        .headers()
+        .get(header::LOCATION)
+        .context("Spotify sent a redirect without a location")?
+        .to_str()
+        .context("cannot read Spotify's redirect")?;
+    let location = url
+        .join(location)
+        .context("cannot read Spotify's redirect")?;
+    Ok(location.into())
+}

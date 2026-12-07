@@ -660,7 +660,7 @@ impl Devices {
                         preserve_queue: true,
                         restart: true,
                     };
-                    self.here(cx, |playback, cx| playback.pause(cx));
+                    self.here(cx, |playback, cx| playback.halt(cx));
                     link.send(Request::Control(device.to_owned(), Command::Start(start)));
                 }
             }
@@ -1316,7 +1316,7 @@ impl Devices {
             && (self.mode == Mode::Observe || self.playback.read(cx).local_active())
         {
             self.claimed = false;
-            self.here(cx, |playback, cx| playback.pause(cx));
+            self.here(cx, |playback, cx| playback.halt(cx));
         }
         // what failed to read is asked for again once the other device plays something else
         if moved {
@@ -1505,7 +1505,7 @@ impl Devices {
                 self.changing = None;
                 self.filling = None;
                 self.claimed = false;
-                self.here(cx, |playback, cx| playback.pause(cx));
+                self.here(cx, |playback, cx| playback.halt(cx));
                 self.publish(cx);
             }
         }
@@ -1680,12 +1680,14 @@ impl Devices {
                                 if let Some(shuffle) = state.shuffle {
                                     queue.update(cx, |queue, cx| queue.set_shuffle(shuffle, cx));
                                 }
+                                playback.start_at(tracks, index, origin, state.live_position(), cx);
+                                // repeat follows the start, so it is weighed against what now
+                                // plays rather than what played before
                                 if let Some(repeat) = state.repeat {
                                     playback.set_repeat(repeat, cx);
                                 }
-                                playback.start_at(tracks, index, origin, state.live_position(), cx);
                                 if !state.playing {
-                                    playback.pause(cx);
+                                    playback.halt(cx);
                                 }
                             });
                         }
