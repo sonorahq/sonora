@@ -22,6 +22,7 @@ menu-start-radio = 라디오 시작
 menu-go-to-album = 앨범으로 이동
 menu-go-to-artist = 아티스트로 이동
 menu-go-to-playlist = 플레이리스트로 이동
+menu-go-to-folder = 폴더로 이동
 menu-view-details = 상세 정보 보기
 menu-copy-link = 링크 복사
 menu-select-all = 전체 선택
@@ -77,6 +78,9 @@ smart-rules-remove-group = 이 그룹 제거
 smart-rules-remove-condition = 이 규칙 제거
 smart-rules-empty-group = 아직 규칙이 없습니다.
 smart-rules-field = 필드
+smart-rules-custom-field = 사용자 지정 필드
+smart-rules-custom-field-pick = 사용자 지정 필드…
+smart-rules-custom-field-placeholder = 태그 이름
 smart-rules-operator = 연산자
 smart-rules-value-placeholder = 값
 smart-rules-range-and = ~
@@ -153,6 +157,7 @@ cover-view = 커버 보기
 cover-zoom-in = 확대
 cover-zoom-out = 축소
 cover-zoom-fit = 창에 맞추기
+cover-copy-address = 이미지 주소 복사
 
 # confirm
 confirm-delete-track-files-title = 트랙 파일을 삭제하시겠습니까?

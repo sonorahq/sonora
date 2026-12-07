@@ -72,6 +72,10 @@ login-offline-use = 오프라인으로 계속하기
 
 # album and playlist pages
 
+# playlist folder page
+folder-empty = 이 폴더는 비어 있습니다.
+folder-missing = 이 폴더는 더 이상 라이브러리에 없습니다.
+
 # artist page
 artist-eyebrow = 아티스트
 artist-monthly-listeners = { $count ->
@@ -185,6 +189,37 @@ song-disc-track = 디스크 { $disc }, 트랙 { $track }
 song-track = 트랙 { $track }
 song-credits = 크레딧
 song-performed-by = 아티스트
+song-credits-performance = 연주 및 보컬
+song-credits-writing = 작곡 및 작사
+song-credits-production = 프로듀싱 및 엔지니어링
+song-credits-sources = 출처
+song-role-main-artist = 메인 아티스트
+song-role-featured-artist = 피처링 아티스트
+song-role-performer = 연주자
+song-role-remixer = 리믹서
+song-role-actor = 배우
+song-role-conductor = 지휘자
+song-role-orchestra = 오케스트라
+song-role-composer = 작곡가
+song-role-lyricist = 작사가
+song-role-writer = 작가
+song-role-arranger = 편곡가
+song-role-producer = 프로듀서
+song-role-co-producer = 공동 프로듀서
+song-role-mixing-engineer = 믹싱 엔지니어
+song-role-mastering-engineer = 마스터링 엔지니어
+song-role-recording-engineer = 레코딩 엔지니어
+song-role-engineer = 엔지니어
+song-role-publisher = 퍼블리셔
+song-role-assistant-engineer = 어시스턴트 엔지니어
+song-role-executive-producer = 총괄 프로듀서
+song-role-vocalist = 보컬
+song-role-background-vocalist = 백그라운드 보컬
+song-role-programmer = 프로그래밍
+song-role-soloist = 솔리스트
+song-role-choir = 합창단
+song-role-chorus-master = 합창 지휘자
+song-role-concertmaster = 악장
 song-details = 장르 및 상세 정보
 song-genres = 장르
 song-tempo = 템포
