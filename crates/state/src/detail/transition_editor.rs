@@ -348,12 +348,15 @@ impl Detail {
                 let editor = this
                     .transition_editor
                     .as_mut()
-                    .filter(|editor| shown && editor.saving);
+                    .filter(|editor| editor.saving);
                 if let Some(editor) = editor {
                     editor.saving = false;
-                    // An editor reopened during the save only waits for it; the reload reads
-                    // what it wrote.
-                    let same = editor.pair.outgoing == saved_pair.outgoing
+                    // An editor reopened during the save, on any playlist, only waits for it.
+                    // One still reading its pair keeps the old revision, so once its analysis
+                    // lands the reload's newer revision has it read again.
+                    let same = shown
+                        && editor.busy.is_none()
+                        && editor.pair.outgoing == saved_pair.outgoing
                         && editor.pair.revision == saved_pair.revision;
                     match &result {
                         _ if !same => {}
