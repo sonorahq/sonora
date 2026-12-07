@@ -494,7 +494,11 @@ impl SmartPlaylistEditor {
                 if let Some(condition) = condition_at_mut(rules, &path)
                     && condition.field != typed
                 {
+                    let before = condition.value.clone();
                     fit_field(condition, &typed, &self.vocabulary);
+                    // A name that reshapes the operand, such as a boolean field taking the
+                    // truth toggle, holds the save back once so the row shows that control.
+                    sound &= !strict || condition.value == before;
                 }
                 // A name that spells a listed field hands the row back to the picker.
                 if self.vocabulary.fields.contains(&typed.as_str()) {
