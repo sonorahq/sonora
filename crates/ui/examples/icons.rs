@@ -6,7 +6,7 @@ use gpui::{
     WindowBounds, WindowOptions, div, px, size, svg,
 };
 use ui::{
-    ActiveTheme as _, Look, Rounding, RowSize, Scrollbar, Scroller, Text, Theme, ThemeKind, eyebrow,
+    ActiveTheme as _, Label, Look, Rounding, RowSize, Scrollbar, Scroller, Text, Theme, ThemeKind,
 };
 
 const INTER: &[u8] = include_bytes!(concat!(
@@ -42,7 +42,12 @@ impl Gallery {
             .gap_4()
             .border_b_1()
             .border_color(theme.table_row_border)
-            .child(div().w(NAME).flex_none().child(eyebrow("icon", cx)))
+            .child(
+                div()
+                    .w(NAME)
+                    .flex_none()
+                    .child(Label::new("icon").eyebrow()),
+            )
             .children(icons::packs().map(|pack| {
                 div()
                     .w(CELL)

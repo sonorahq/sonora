@@ -9,7 +9,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::prelude::*;
-use gpui::{App, Context, Div, EdgesRefinement, Entity, Pixels, SharedString, Task, Window, div};
+use gpui::{
+    AnyElement, App, Context, EdgesRefinement, Entity, Pixels, SharedString, Task, Window, div,
+};
 use i18n::t;
 use state::Sonora;
 use ui::ActiveTheme as _;
@@ -234,45 +236,61 @@ impl Tick {
 /// rectangle, so a ring in the page colour, reaching a little past the frame, hides whatever
 /// `content` paints into the corners outside the rounding. The ring paints over the frame's
 /// neighbours by `CORNER_REACH` of the radius, which only ever lands on empty page.
-pub(super) fn framed(content: impl IntoElement, cx: &App) -> Div {
-    let theme = cx.theme();
-    // a ring whose inner edge is the frame's rounded outline covers each corner once its outer
-    // corner, rounded by the radius plus the reach, starts past the frame's own corner
-    let reach = theme.radius * CORNER_REACH;
-    let mut ring = div()
-        .absolute()
-        .top(-reach)
-        .left(-reach)
-        .right(-reach)
-        .bottom(-reach)
-        .rounded(theme.radius + reach)
-        .border_color(theme.background);
-    ring.style().border_widths = EdgesRefinement {
-        top: Some(reach.into()),
-        right: Some(reach.into()),
-        bottom: Some(reach.into()),
-        left: Some(reach.into()),
-    };
+#[derive(IntoElement)]
+pub(super) struct PreviewFrame {
+    content: AnyElement,
+}
 
-    div()
-        .relative()
-        .w_full()
-        .child(
-            div()
-                .w_full()
-                .overflow_hidden()
-                .rounded(theme.radius)
-                .child(content),
-        )
-        .when(reach > Pixels::ZERO, |this| this.child(ring))
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .rounded(theme.radius)
-                .border_1()
-                .border_color(theme.border),
-        )
+impl PreviewFrame {
+    pub(super) fn new(content: impl IntoElement) -> Self {
+        Self {
+            content: content.into_any_element(),
+        }
+    }
+}
+
+impl RenderOnce for PreviewFrame {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let content = self.content;
+        let theme = cx.theme();
+        // a ring whose inner edge is the frame's rounded outline covers each corner once its outer
+        // corner, rounded by the radius plus the reach, starts past the frame's own corner
+        let reach = theme.radius * CORNER_REACH;
+        let mut ring = div()
+            .absolute()
+            .top(-reach)
+            .left(-reach)
+            .right(-reach)
+            .bottom(-reach)
+            .rounded(theme.radius + reach)
+            .border_color(theme.background);
+        ring.style().border_widths = EdgesRefinement {
+            top: Some(reach.into()),
+            right: Some(reach.into()),
+            bottom: Some(reach.into()),
+            left: Some(reach.into()),
+        };
+
+        div()
+            .relative()
+            .w_full()
+            .child(
+                div()
+                    .w_full()
+                    .overflow_hidden()
+                    .rounded(theme.radius)
+                    .child(content),
+            )
+            .when(reach > Pixels::ZERO, |this| this.child(ring))
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(theme.radius)
+                    .border_1()
+                    .border_color(theme.border),
+            )
+    }
 }
 
 /// A fresh random number from the standard library's own seeding.

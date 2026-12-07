@@ -13,11 +13,11 @@ use gpui::{
 use i18n::t;
 use music::{Encoding, Normalisation};
 use state::{Following, SignalPath};
-use ui::{ActiveTheme as _, Text, tabular};
+use ui::{ActiveTheme as _, Label, Text, tabular};
 
 use crate::screens::settings::SettingsView;
 use crate::shared::equalizer::sound_name;
-use crate::shared::{provider_brand, provider_logo};
+use crate::shared::marks::ProviderMark;
 
 /// How large a step's icon draws, and the chevron between two steps.
 const ICON: Pixels = px(16.);
@@ -113,8 +113,8 @@ pub(in crate::screens::settings) fn preview(
 
     let mut steps = Vec::new();
     steps.push(Step {
-        icon: slug.map_or("icons/music.svg", provider_logo),
-        tint: slug.map(|slug| provider_brand(slug, cx)),
+        icon: slug.map_or("icons/music.svg", |slug| ProviderMark::of(slug).logo()),
+        tint: slug.map(|slug| ProviderMark::of(slug).brand(cx)),
         label: name.map_or_else(|| t!("settings-signal-source"), SharedString::from),
         detail: Some(track.as_ref().map_or_else(
             || t!("settings-output-idle"),
@@ -227,10 +227,10 @@ pub(in crate::screens::settings) fn preview(
                                 .size(theme.text(Text::Tiny))
                                 .text_color(theme.primary),
                         )
-                        .child(ui::spoken(
-                            "signal-bit-perfect",
-                            t!("equalizer-status-bit-perfect"),
-                        )),
+                        .child(
+                            Label::new(t!("equalizer-status-bit-perfect"))
+                                .spoken("signal-bit-perfect"),
+                        ),
                 )
             })
             .into_any_element(),

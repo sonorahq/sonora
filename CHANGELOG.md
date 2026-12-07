@@ -9,6 +9,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Copy a cover's image address from the full-size cover view.
+- Rearrange the title bar, sidebar and player bar: right-click the title bar and pick Customize panels, then drag buttons between the bars, back onto the page to remove them, or in from the page to add new ones like Equalizer, Quick search and Members.
 - Turn on Open at login in Settings → General to have Sonora start when you log in to your computer.
 - Pick the small picture on your Discord status: the service the song came from, the artist's picture or Sonora's icon. Click the badge on the status preview under Settings → Discord to choose.
 - Long song lists mark the playing song on the scrollbar while it is off screen, and clicking the mark scrolls to it.
@@ -20,12 +22,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Classical albums from Navidrome group their movements under the name of each work, such as a symphony or suite.
 - Playlist folders from Spotify, Apple Music and Tidal show in Your Library and the sidebar. A folder opens a page with the playlists and folders inside it and a Shuffle button for all of them.
 - Turn on Block AI music under Settings → Playback to keep songs marked as made by AI out of your queue and radio on Spotify, Deezer, Tidal, Apple Music and YouTube Music.
+- Reorder the songs of your own YouTube Music playlists by dragging them.
+- Navidrome smart playlists can match on mood, composer, grouping, release type and record label, and Custom field lets a rule test any other tag your server reads.
 - `"frame_cap"` under `appearance` in settings.json caps how many frames a second Sonora draws from the next start, to spare the GPU on a high refresh rate display, such as `"frame_cap": 120`.
 
 ### Changed
 
 - Throttle inactive window left settings. `battery_saver` in settings.json keeps it and now takes a frame rate, such as `"battery_saver": 30`.
 - Clearing the search in a song list scrolls back to the song you picked.
+- New Releases is no longer in the sidebar by default. Add it back from Customize panels.
 
 ### Fixed
 
@@ -35,6 +40,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Background vocals in lyrics from Navidrome and other Subsonic servers keep the spaces between their words.
 - With Row height set to Compact, song lists show artists in their own column again instead of under the title, and their rows are as short as they used to be.
 - When songs of one album each have their own cover, your Discord status shows each song's cover instead of keeping the first one for the whole album.
+- Local albums whose files have no track number tag play in the order of the numbers their file names start with, such as `11 - Title.flac`, instead of alphabetically. Click Rescan next to your local folders in Settings to reorder albums you already have.
 - With the Centered player bar, a song with many artists cuts their names short instead of running them over the buttons.
 - With Soloist 2.0, songs from a shuffled queue or from Liked Songs play again instead of stopping at 0:00.
 - Local MP3 and WAV files whose year tag holds a full date, such as 2020-05-01, show their year again, and the tag editor shows and saves the whole date instead of only the year.

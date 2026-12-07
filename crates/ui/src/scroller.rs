@@ -5,10 +5,10 @@ use gpui::{
 };
 
 use crate::button::Button;
-use crate::glass::{blurring, glass};
+use crate::glass::{Glass as _, blurring};
 use crate::glide::mark_scrolling;
 use crate::hold::{Hold, held};
-use crate::scrollbar::{Scrollbar, activate_middle_scroll, cancel_middle_scroll};
+use crate::scrollbar::{MiddleScroll, Scrollbar};
 use crate::theme::ActiveTheme as _;
 use crate::veil::effects;
 
@@ -264,7 +264,8 @@ impl RenderOnce for Scroller {
         let presentation = bar.read(cx).presentation();
         let gliding = bar.clone();
 
-        let mut surface = middle_scroll(base, &bar)
+        let mut surface = base
+            .middle_scroll(&bar)
             .id(id)
             .size_full()
             .when(owns_scroll, |surface| {
@@ -334,17 +335,22 @@ impl RenderOnce for Scroller {
     }
 }
 
-/// Adds browser-style middle-button auto-scrolling to a scrollable surface. A middle click
-/// turns the mode on until the next press of any button. A middle press that is held and
-/// dragged scrolls only while held, and `Root` ends it on the release. A middle press that a
-/// child handles itself, such as a text field pasting on Linux, does not start it. A middle
-/// press never moves focus or shows a pressed style on the children it passes through.
-pub fn middle_scroll(surface: Div, bar: &Entity<Scrollbar>) -> Div {
-    surface
-        .capture_any_mouse_down(|event, window, cx| {
+/// Browser-style middle-button auto-scrolling on a scrollable surface.
+pub trait MiddleScrolling: Sized {
+    /// Adds browser-style middle-button auto-scrolling to a scrollable surface. A middle click
+    /// turns the mode on until the next press of any button. A middle press that is held and
+    /// dragged scrolls only while held, and `Root` ends it on the release. A middle press that a
+    /// child handles itself, such as a text field pasting on Linux, does not start it. A middle
+    /// press never moves focus or shows a pressed style on the children it passes through.
+    fn middle_scroll(self, bar: &Entity<Scrollbar>) -> Self;
+}
+
+impl MiddleScrolling for Div {
+    fn middle_scroll(self, bar: &Entity<Scrollbar>) -> Self {
+        self.capture_any_mouse_down(|event, window, cx| {
             if event.button == MouseButton::Middle {
                 window.prevent_default();
-            } else if cancel_middle_scroll(cx) {
+            } else if MiddleScroll::cancel(cx) {
                 window.refresh();
                 cx.stop_propagation();
             }
@@ -356,9 +362,9 @@ pub fn middle_scroll(surface: Div, bar: &Entity<Scrollbar>) -> Div {
                     bar.middle_scroll_start(event.position, window, cx)
                 });
                 if started {
-                    activate_middle_scroll(&gliding, cx);
+                    MiddleScroll::activate(&gliding, cx);
                 } else {
-                    cancel_middle_scroll(cx);
+                    MiddleScroll::cancel(cx);
                 }
                 window.refresh();
                 cx.stop_propagation();
@@ -372,6 +378,7 @@ pub fn middle_scroll(surface: Div, bar: &Entity<Scrollbar>) -> Div {
                 });
             }
         })
+    }
 }
 
 /// The shape every control that floats over a scrolling region takes: a round bordered pill,
@@ -380,7 +387,7 @@ pub fn middle_scroll(surface: Div, bar: &Entity<Scrollbar>) -> Div {
 pub fn perched(button: Button, cx: &App) -> Div {
     let theme = *cx.theme();
     let button = match blurring(cx) {
-        true => glass(button, cx),
+        true => button.glass(cx),
         false => button.bg(theme.popover),
     };
 

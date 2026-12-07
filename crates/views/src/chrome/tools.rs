@@ -5,8 +5,8 @@ use crate::chrome::Tool;
 use gpui::prelude::*;
 use gpui::{App, div};
 use ui::{
-    ActiveTheme as _, Button, Filter, FilterChange, MenuItem, Mode, Picker, Popovers,
-    RangeScrubber, RangeState, Sort, SortAxis, Text, eyebrow,
+    ActiveTheme as _, Button, Filter, FilterChange, Label, MenuItem, Mode, Picker, Popovers,
+    RangeScrubber, RangeState, Sort, SortAxis, Text,
 };
 
 const FILTERS: &str = "filters";
@@ -96,16 +96,14 @@ pub(crate) fn filters(
                             .items_center()
                             .justify_between()
                             .gap_2()
-                            .child(eyebrow(axis.label.clone(), cx))
+                            .child(Label::new(axis.label.clone()).eyebrow())
                             .child(
-                                ui::spoken(
-                                    gpui::SharedString::from(format!("{key}-range")),
-                                    format!(
-                                        "{} - {}",
-                                        unit.say(axis.value.0),
-                                        unit.say(axis.value.1)
-                                    ),
-                                )
+                                Label::new(format!(
+                                    "{} - {}",
+                                    unit.say(axis.value.0),
+                                    unit.say(axis.value.1)
+                                ))
+                                .spoken(gpui::SharedString::from(format!("{key}-range")))
                                 .text_size(theme.text(Text::Small))
                                 .text_color(theme.muted_foreground),
                             ),

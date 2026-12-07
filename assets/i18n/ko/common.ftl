@@ -75,7 +75,24 @@ nav-sidebar = 사이드바 표시/숨기기
 nav-sidebar-right = 가사 및 재생 목록 표시/숨기기
 nav-pinned = 고정됨
 nav-unpin = 고정 해제
-nav-pin-hint = 고정하려면 여기에 놓으십시오.
+nav-pin-hint = 고정하려면 여기에 놓으세요.
+
+# customizing the bars
+panels-customize = 패널 사용자 지정
+panels-title = 패널 사용자 지정
+panels-offers = 추가할 항목
+panels-remove = { $name } 제거
+panels-restore = 초기화
+panels-done = 완료
+panels-separator = 구분선
+toolbar-menu = 도구 모음
+toolbar-sidebar = 사이드바
+toolbar-sidebar-right = 가사 및 재생 목록
+panels-slot-title-start = 제목 표시줄(시작)
+panels-slot-title-end = 제목 표시줄(끝)
+panels-slot-sidebar = 사이드바
+panels-slot-library = 사이드바 라이브러리
+panels-slot-player = 플레이어 바
 library-liked-songs = 즐겨찾기
 library-no-songs = 즐겨찾기한 곡이 아직 없습니다.
 library-no-albums = 저장된 앨범이 아직 없습니다.
@@ -191,6 +208,7 @@ kind-song = 곡
 kind-artist = 아티스트
 kind-album = 앨범
 kind-playlist = 플레이리스트
+kind-folder = 폴더
 kind-station = 라디오 방송국
 
 # song languages
@@ -230,6 +248,16 @@ count-stations =
     { $count ->
         [one] 방송국 { $count }개
        *[other] 방송국 { $count }개
+    }
+count-playlists =
+    { $count ->
+        [one] 플레이리스트 { $count }개
+       *[other] 플레이리스트 { $count }개
+    }
+count-folders =
+    { $count ->
+        [one] 폴더 { $count }개
+       *[other] 폴더 { $count }개
     }
 
 # dates

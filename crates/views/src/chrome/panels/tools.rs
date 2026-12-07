@@ -1,0 +1,430 @@
+//! What each panel item is and does. Every [`Item`] has one [`Tool`], so a new item is a new
+//! implementation here and one line in [`tool`], and the bars, the customize page and the drag
+//! that arranges them ask the tool rather than knowing the item.
+
+use gpui::{App, Window};
+use input::{OpenSearch, ShowMembers, ToggleFullscreen, ToggleLyrics, TogglePowerbar, ToggleQueue};
+use router::{Destination, LibraryTab, NavEntry, SettingsPage, navigate, open_settings};
+use state::{Item, SideTab, Sonora};
+
+use crate::chrome::SidebarRight;
+use crate::shared::nav::{any_stations, entry_offered};
+
+/// One kind of item a bar can hold. A page item only names its page and the rest follows from
+/// it, while an item that does something else says what a press does and when it is lit.
+pub(crate) trait Tool {
+    /// The Fluent key naming the item.
+    fn label(&self) -> &'static str;
+
+    /// The icon standing for the item.
+    fn icon(&self) -> &'static str;
+
+    /// The page the item opens, if it opens one.
+    fn route(&self) -> Option<Destination> {
+        None
+    }
+
+    /// Whether the item has anything to show now. One without it stays in its slot but draws
+    /// nothing outside the customize page.
+    fn present(&self, _window: &Window, _cx: &App) -> bool {
+        true
+    }
+
+    /// Whether what the item opens is on show, or `None` for an item that opens nothing to
+    /// light it by.
+    fn on(&self, cx: &App) -> Option<bool> {
+        let destination = self.route()?;
+        Some(destination.same_section(&router::trail(cx).read(cx).current()))
+    }
+
+    /// Whether a lit item takes the selected look along a bar, rather than only full ink.
+    fn selects(&self) -> bool {
+        true
+    }
+
+    /// Whether a press does anything now.
+    fn enabled(&self, _cx: &App) -> bool {
+        true
+    }
+
+    /// Whether the bars draw the working item through [`Tool::press`]. A separator is a rule,
+    /// and an item with state of its own is drawn by its bar.
+    fn pressable(&self) -> bool {
+        true
+    }
+
+    /// What a press does. A page item opens its page.
+    fn press(&self, _window: &mut Window, cx: &mut App) {
+        if let Some(destination) = self.route() {
+            navigate(destination, cx);
+        }
+    }
+}
+
+/// The tool of `item`.
+pub(crate) fn tool(item: Item) -> &'static dyn Tool {
+    match item {
+        Item::Home => &Home,
+        Item::Search => &Search,
+        Item::Releases => &Releases,
+        Item::History => &History,
+        Item::Settings => &Settings,
+        Item::Songs => &Library(LibraryTab::Songs),
+        Item::Albums => &Library(LibraryTab::Albums),
+        Item::Artists => &Library(LibraryTab::Artists),
+        Item::Playlists => &Library(LibraryTab::Playlists),
+        Item::Radio => &Radio,
+        Item::Equalizer => &Equalizer,
+        Item::Back => &Back,
+        Item::Forward => &Forward,
+        Item::Refresh => &Refresh,
+        Item::Fullscreen => &Fullscreen,
+        Item::Lyrics => &Side(SideTab::Lyrics),
+        Item::Queue => &Side(SideTab::Queue),
+        Item::Members => &Side(SideTab::Members),
+        Item::Sessions => &Sessions,
+        Item::QuickSearch => &QuickSearch,
+        Item::Separator => &Separator,
+    }
+}
+
+struct Home;
+
+impl Tool for Home {
+    fn label(&self) -> &'static str {
+        NavEntry::Home.key()
+    }
+
+    fn icon(&self) -> &'static str {
+        "icons/house.svg"
+    }
+
+    fn route(&self) -> Option<Destination> {
+        Some(Destination::Home)
+    }
+}
+
+/// The search page, which opens with its field focused.
+struct Search;
+
+impl Tool for Search {
+    fn label(&self) -> &'static str {
+        NavEntry::Search.key()
+    }
+
+    fn icon(&self) -> &'static str {
+        "icons/search.svg"
+    }
+
+    fn route(&self) -> Option<Destination> {
+        Some(Destination::Search)
+    }
+
+    fn press(&self, window: &mut Window, cx: &mut App) {
+        window.dispatch_action(Box::new(OpenSearch), cx);
+    }
+}
+
+/// New releases, shown only with a provider that lists them.
+struct Releases;
+
+impl Tool for Releases {
+    fn label(&self) -> &'static str {
+        NavEntry::Releases.key()
+    }
+
+    fn icon(&self) -> &'static str {
+        "icons/bell.svg"
+    }
+
+    fn route(&self) -> Option<Destination> {
+        Some(Destination::Releases)
+    }
+
+    fn present(&self, _window: &Window, cx: &App) -> bool {
+        entry_offered(NavEntry::Releases, cx)
+    }
+}
+
+struct History;
+
+impl Tool for History {
+    fn label(&self) -> &'static str {
+        NavEntry::History.key()
+    }
+
+    fn icon(&self) -> &'static str {
+        "icons/rotate-ccw-clock.svg"
+    }
+
+    fn route(&self) -> Option<Destination> {
+        Some(Destination::History)
+    }
+}
+
+/// Settings, which opens on the page last visited rather than on the one it is lit by.
+struct Settings;
+
+impl Tool for Settings {
+    fn label(&self) -> &'static str {
+        NavEntry::Settings.key()
+    }
+
+    fn icon(&self) -> &'static str {
+        "icons/settings.svg"
+    }
+
+    fn route(&self) -> Option<Destination> {
+        Some(Destination::Settings(SettingsPage::Providers))
+    }
+
+    fn press(&self, _window: &mut Window, cx: &mut App) {
+        open_settings(cx);
+    }
+}
+
+/// One tab of the library.
+struct Library(LibraryTab);
+
+impl Tool for Library {
+    fn label(&self) -> &'static str {
+        match self.0 {
+            LibraryTab::Songs => NavEntry::Songs.key(),
+            LibraryTab::Albums => NavEntry::Albums.key(),
+            LibraryTab::Artists => NavEntry::Artists.key(),
+            LibraryTab::Playlists => NavEntry::Playlists.key(),
+        }
+    }
+
+    fn icon(&self) -> &'static str {
+        self.0.icon()
+    }
+
+    fn route(&self) -> Option<Destination> {
+        Some(Destination::Library(self.0))
+    }
+}
+
+/// Radio, shown only once there is a station to play.
+struct Radio;
+
+impl Tool for Radio {
+    fn label(&self) -> &'static str {
+        NavEntry::Radio.key()
+    }
+
+    fn icon(&self) -> &'static str {
+        "icons/radio.svg"
+    }
+
+    fn route(&self) -> Option<Destination> {
+        Some(Destination::Radio)
+    }
+
+    fn present(&self, _window: &Window, cx: &App) -> bool {
+        any_stations(cx)
+    }
+}
+
+struct Equalizer;
+
+impl Tool for Equalizer {
+    fn label(&self) -> &'static str {
+        "settings-equalizer"
+    }
+
+    fn icon(&self) -> &'static str {
+        "icons/sliders-horizontal.svg"
+    }
+
+    fn route(&self) -> Option<Destination> {
+        Some(Destination::Equalizer)
+    }
+
+    /// Lit on the equalizer alone, since it counts as part of Settings for every other item.
+    fn on(&self, cx: &App) -> Option<bool> {
+        Some(router::trail(cx).read(cx).current() == Destination::Equalizer)
+    }
+}
+
+struct Back;
+
+impl Tool for Back {
+    fn label(&self) -> &'static str {
+        "nav-back"
+    }
+
+    fn icon(&self) -> &'static str {
+        "icons/chevron-left.svg"
+    }
+
+    fn enabled(&self, cx: &App) -> bool {
+        router::trail(cx).read(cx).can_go_back()
+    }
+
+    fn press(&self, _window: &mut Window, cx: &mut App) {
+        router::back(cx);
+    }
+}
+
+struct Forward;
+
+impl Tool for Forward {
+    fn label(&self) -> &'static str {
+        "nav-forward"
+    }
+
+    fn icon(&self) -> &'static str {
+        "icons/chevron-right.svg"
+    }
+
+    fn enabled(&self, cx: &App) -> bool {
+        router::trail(cx).read(cx).can_go_forward()
+    }
+
+    fn press(&self, _window: &mut Window, cx: &mut App) {
+        router::forward(cx);
+    }
+}
+
+/// Reloads the current page. The title bar draws it, since it turns while the page reloads.
+struct Refresh;
+
+impl Tool for Refresh {
+    fn label(&self) -> &'static str {
+        "app-refresh"
+    }
+
+    fn icon(&self) -> &'static str {
+        "icons/refresh-cw.svg"
+    }
+
+    fn pressable(&self) -> bool {
+        false
+    }
+}
+
+struct Fullscreen;
+
+impl Tool for Fullscreen {
+    fn label(&self) -> &'static str {
+        "player-fullscreen"
+    }
+
+    fn icon(&self) -> &'static str {
+        "icons/maximize.svg"
+    }
+
+    fn press(&self, window: &mut Window, cx: &mut App) {
+        window.dispatch_action(Box::new(ToggleFullscreen), cx);
+    }
+}
+
+/// A tab of the right panel, shown only while the window has room for the panel.
+struct Side(SideTab);
+
+impl Tool for Side {
+    fn label(&self) -> &'static str {
+        match self.0 {
+            SideTab::Lyrics => "lyrics-title",
+            SideTab::Queue => "queue-title",
+            SideTab::Members => "members-title",
+        }
+    }
+
+    fn icon(&self) -> &'static str {
+        match self.0 {
+            SideTab::Lyrics => "icons/mic-vocal.svg",
+            SideTab::Queue => "icons/list-music.svg",
+            SideTab::Members => "icons/users-round-collaboration.svg",
+        }
+    }
+
+    fn present(&self, window: &Window, cx: &App) -> bool {
+        SidebarRight::available(window)
+            && (self.0 != SideTab::Lyrics || Sonora::global(cx).settings.read(cx).lyrics_enabled())
+    }
+
+    fn on(&self, cx: &App) -> Option<bool> {
+        let settings = Sonora::global(cx).settings.read(cx);
+        Some(settings.sidebar_right_open() && settings.sidebar_right_tab() == self.0)
+    }
+
+    fn press(&self, window: &mut Window, cx: &mut App) {
+        match self.0 {
+            SideTab::Lyrics => window.dispatch_action(Box::new(ToggleLyrics), cx),
+            SideTab::Queue => window.dispatch_action(Box::new(ToggleQueue), cx),
+            SideTab::Members => window.dispatch_action(Box::new(ShowMembers), cx),
+        }
+    }
+}
+
+/// The Sessions picker, which the player bar draws itself. It shows once there is something to
+/// connect to, and is lit while a session, a Jam or playback elsewhere is on.
+struct Sessions;
+
+impl Tool for Sessions {
+    fn label(&self) -> &'static str {
+        "player-sessions"
+    }
+
+    fn icon(&self) -> &'static str {
+        "icons/monitor-speaker.svg"
+    }
+
+    fn present(&self, _window: &Window, cx: &App) -> bool {
+        let sonora = Sonora::global(cx);
+        sonora.devices.read(cx).available() || sonora.listening.read(cx).available(cx)
+    }
+
+    fn on(&self, cx: &App) -> Option<bool> {
+        let sonora = Sonora::global(cx);
+        let devices = sonora.devices.read(cx);
+        let connect = devices.available();
+        Some(
+            sonora.listening.read(cx).room().is_some()
+                || (connect && (devices.jam().is_some() || devices.elsewhere().is_some())),
+        )
+    }
+
+    fn selects(&self) -> bool {
+        false
+    }
+
+    fn pressable(&self) -> bool {
+        false
+    }
+}
+
+struct QuickSearch;
+
+impl Tool for QuickSearch {
+    fn label(&self) -> &'static str {
+        "powerbar-title"
+    }
+
+    fn icon(&self) -> &'static str {
+        "icons/rectangle-ellipsis.svg"
+    }
+
+    fn press(&self, window: &mut Window, cx: &mut App) {
+        window.dispatch_action(Box::new(TogglePowerbar), cx);
+    }
+}
+
+/// A rule between two items, which a slot draws as a line rather than a button.
+struct Separator;
+
+impl Tool for Separator {
+    fn label(&self) -> &'static str {
+        "panels-separator"
+    }
+
+    fn icon(&self) -> &'static str {
+        "icons/minus.svg"
+    }
+
+    fn pressable(&self) -> bool {
+        false
+    }
+}

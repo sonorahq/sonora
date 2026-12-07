@@ -10,17 +10,18 @@ use std::time::Instant;
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    App, Context, DispatchPhase, FocusHandle, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, Rems, Render, ScrollEvent, SharedString, Size, WeakEntity, Window,
-    anchored, canvas, deferred, div, point, px, rems, size,
+    App, ClipboardItem, Context, DispatchPhase, FocusHandle, Hsla, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, Rems, Render, ScrollEvent, SharedString, Size,
+    WeakEntity, Window, anchored, canvas, deferred, div, point, px, rems, size,
 };
 use input::{COVER_VIEWER_CONTEXT, ToggleFullscreen, ZoomIn, ZoomOut, ZoomReset};
+use ui::FocusAfterFrame as _;
 use ui::{
     ActiveTheme as _, Artwork, Button, Dismiss, Flight, Motion, Shield, Springs, Sprung, Zoom,
     css_ease_out, snapped,
 };
 
-use state::{SessionEvent, Shelf, Sonora};
+use state::{Outcome, SessionEvent, Shelf, Sonora, Toasts};
 
 use crate::chrome::Timeline;
 use crate::shared::hero::{COVER_FLIGHT, PageHero};
@@ -290,7 +291,7 @@ impl CoverViewer {
         self.open = None;
         self.grab = false;
         if let (Some(window), Some(focus)) = (window, self.restore.take()) {
-            ui::focus_after_frame(&focus, window, cx);
+            focus.focus_after_frame(window, cx);
         }
         self.restore = None;
         cx.notify();
@@ -432,7 +433,7 @@ impl Render for CoverViewer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.grab {
             self.restore = window.focused(cx);
-            ui::focus_after_frame(&self.focus, window, cx);
+            self.focus.focus_after_frame(window, cx);
             self.grab = false;
         }
         let Some(closing) = self.open.as_ref().map(|open| open.closing) else {
@@ -520,6 +521,9 @@ impl Render for CoverViewer {
         // fade in over it as each one is decoded for the viewer's size.
         let large = open.large.clone();
         let full = open.full.clone();
+        // The best copy's web address, for the copy button. A local cover has none to share.
+        let address = Some(full.as_ref().unwrap_or(&large).to_string())
+            .filter(|url| url.starts_with("http://") || url.starts_with("https://"));
         let large_in = fade_in(
             &mut open.large_at,
             Artwork::decoded(&large, sample, window, cx),
@@ -635,6 +639,17 @@ impl Render for CoverViewer {
                                 this.zoom_to(1., None, window, cx)
                             })),
                     )
+                    .when_some(address, |this, address| {
+                        this.child(
+                            button("cover-copy-address", "icons/copy.svg", "cover-copy-address")
+                                .on_click(move |_, _, cx| {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(
+                                        address.clone(),
+                                    ));
+                                    Toasts::show(Outcome::Done, "toast-link-copied", cx);
+                                }),
+                        )
+                    })
                     .child(
                         button("cover-close", "icons/x.svg", "common-dismiss")
                             .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),

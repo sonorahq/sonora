@@ -79,6 +79,9 @@ smart-rules-remove-group = Remove this group
 smart-rules-remove-condition = Remove this rule
 smart-rules-empty-group = No rules here yet
 smart-rules-field = Field
+smart-rules-custom-field = Custom field
+smart-rules-custom-field-pick = Custom field…
+smart-rules-custom-field-placeholder = Tag name
 smart-rules-operator = Operator
 smart-rules-value-placeholder = Value
 smart-rules-range-and = and
@@ -155,6 +158,7 @@ cover-view = View cover
 cover-zoom-in = Zoom in
 cover-zoom-out = Zoom out
 cover-zoom-fit = Fit to window
+cover-copy-address = Copy image address
 
 # confirm
 confirm-delete-track-files-title = Delete track files?
