@@ -7,6 +7,8 @@
 //! pointer as a small card with its icon, and the items of the slot under it step aside to
 //! leave a hole where it would land.
 
+mod tools;
+
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -20,15 +22,12 @@ use gpui::{
     Stateful, Style, Window, canvas, deferred, div, point, px, size, svg,
 };
 use i18n::t;
-use input::{
-    OpenSearch, Refresh, ShowMembers, ToggleFullscreen, ToggleLyrics, TogglePowerbar, ToggleQueue,
-};
-use router::{Destination, LibraryTab, NavEntry, navigate, open_settings};
-use state::{Item, SideTab, Slot, Sonora, Variant};
+use router::Destination;
+use state::{Item, Slot, Sonora, Variant};
 use ui::{ActiveTheme as _, Button, Flight, Springs, Sprung, Text};
 
-use crate::chrome::SidebarRight;
-use crate::shared::nav::{any_stations, entry_offered, nav_icon, nav_row};
+use self::tools::tool;
+use crate::shared::nav::{nav_icon, nav_row};
 
 /// How quickly a grabbed item shrinks into the card it is held as.
 const SHRINK: SpringConfig = ui::spring(0.38, 0.);
@@ -1028,93 +1027,17 @@ pub(crate) fn items(slot: Slot, cx: &App) -> Vec<Item> {
 
 /// The Fluent key naming `item`.
 pub(crate) fn label(item: Item) -> &'static str {
-    match item {
-        Item::Home => NavEntry::Home.key(),
-        Item::Search => NavEntry::Search.key(),
-        Item::Releases => NavEntry::Releases.key(),
-        Item::History => NavEntry::History.key(),
-        Item::Settings => NavEntry::Settings.key(),
-        Item::Songs => NavEntry::Songs.key(),
-        Item::Albums => NavEntry::Albums.key(),
-        Item::Artists => NavEntry::Artists.key(),
-        Item::Playlists => NavEntry::Playlists.key(),
-        Item::Radio => NavEntry::Radio.key(),
-        Item::Equalizer => "settings-equalizer",
-        Item::Back => "nav-back",
-        Item::Forward => "nav-forward",
-        Item::Refresh => "app-refresh",
-        Item::Fullscreen => "player-fullscreen",
-        Item::Lyrics => "lyrics-title",
-        Item::Queue => "queue-title",
-        Item::Members => "members-title",
-        Item::Sessions => "player-sessions",
-        Item::QuickSearch => "powerbar-title",
-        Item::Separator => "panels-separator",
-    }
+    tool(item).label()
 }
 
 /// The icon standing for `item`.
-pub(crate) fn icon(item: Item) -> &'static str {
-    match item {
-        Item::Home => "icons/house.svg",
-        Item::Search => "icons/search.svg",
-        Item::Releases => "icons/bell.svg",
-        Item::History => "icons/rotate-ccw-clock.svg",
-        Item::Settings => "icons/settings.svg",
-        Item::Songs => LibraryTab::Songs.icon(),
-        Item::Albums => LibraryTab::Albums.icon(),
-        Item::Artists => LibraryTab::Artists.icon(),
-        Item::Playlists => LibraryTab::Playlists.icon(),
-        Item::Radio => "icons/radio.svg",
-        Item::Equalizer => "icons/sliders-horizontal.svg",
-        Item::Back => "icons/chevron-left.svg",
-        Item::Forward => "icons/chevron-right.svg",
-        Item::Refresh => "icons/refresh-cw.svg",
-        Item::Fullscreen => "icons/maximize.svg",
-        Item::Lyrics => "icons/mic-vocal.svg",
-        Item::Queue => "icons/list-music.svg",
-        Item::Members => "icons/users-round-collaboration.svg",
-        Item::Sessions => "icons/monitor-speaker.svg",
-        Item::QuickSearch => "icons/rectangle-ellipsis.svg",
-        Item::Separator => "icons/minus.svg",
-    }
+fn icon(item: Item) -> &'static str {
+    tool(item).icon()
 }
 
-/// The page a navigation item opens. Settings opens on the page last visited rather than on the
-/// one named here.
-pub(crate) fn route(item: Item) -> Option<Destination> {
-    Some(match item {
-        Item::Home => Destination::Home,
-        Item::Search => Destination::Search,
-        Item::Releases => Destination::Releases,
-        Item::History => Destination::History,
-        Item::Settings => Destination::Settings(router::SettingsPage::Providers),
-        Item::Songs => Destination::Library(LibraryTab::Songs),
-        Item::Albums => Destination::Library(LibraryTab::Albums),
-        Item::Artists => Destination::Library(LibraryTab::Artists),
-        Item::Playlists => Destination::Library(LibraryTab::Playlists),
-        Item::Radio => Destination::Radio,
-        Item::Equalizer => Destination::Equalizer,
-        _ => return None,
-    })
-}
-
-/// Whether `item` has anything to show now. New Releases needs a provider that lists them, Radio
-/// a station, the right panel's buttons the room for the panel, Lyrics lyrics turned on, and
-/// Sessions something to connect to.
+/// Whether `item` has anything to show now.
 pub(crate) fn present(item: Item, window: &Window, cx: &App) -> bool {
-    let settings = Sonora::global(cx).settings.read(cx);
-    match item {
-        Item::Releases => entry_offered(NavEntry::Releases, cx),
-        Item::Radio => any_stations(cx),
-        Item::Lyrics => SidebarRight::available(window) && settings.lyrics_enabled(),
-        Item::Queue | Item::Members => SidebarRight::available(window),
-        Item::Sessions => {
-            Sonora::global(cx).devices.read(cx).available()
-                || Sonora::global(cx).listening.read(cx).available(cx)
-        }
-        _ => true,
-    }
+    tool(item).present(window, cx)
 }
 
 /// The button `item` draws in `slot` as `variant`, before it is given anything to do: a row or
@@ -1154,9 +1077,8 @@ pub(crate) fn face(item: Item, slot: Slot, variant: Variant, id: SharedString, c
     }
 }
 
-/// The working button of `item` in `slot`, or `None` while it has nothing to show. Refresh and
-/// Sessions carry state of their own, so their bars draw them, and so does a separator, which
-/// `rule` draws.
+/// The working button of `item` in `slot`, or `None` while it has nothing to show or its tool
+/// is not pressed through it: a separator, which `rule` draws, or an item its bar draws itself.
 pub(crate) fn control(
     item: Item,
     slot: Slot,
@@ -1167,98 +1089,25 @@ pub(crate) fn control(
     if !present(item, window, cx) {
         return None;
     }
+    let tool = tool(item);
+    if !tool.pressable() {
+        return None;
+    }
     let id = SharedString::from(format!("{}-{}", slot.id(), item.id()));
-    let button = face(item, slot, variant, id, cx);
-    let light = |button: Button| lit(item, slot, button, cx);
-    let button =
-        match item {
-            Item::Separator | Item::Sessions => return None,
-            Item::Back | Item::Forward => {
-                let navigation = router::trail(cx).read(cx);
-                let back = item == Item::Back;
-                let can = match back {
-                    true => navigation.can_go_back(),
-                    false => navigation.can_go_forward(),
-                };
-                button.disabled(!can).on_click(move |_, _, cx| match back {
-                    true => router::back(cx),
-                    false => router::forward(cx),
-                })
-            }
-            Item::Refresh => {
-                button.on_click(|_, window, cx| window.dispatch_action(Box::new(Refresh), cx))
-            }
-            Item::Fullscreen => button
-                .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleFullscreen), cx)),
-            Item::QuickSearch => button
-                .on_click(|_, window, cx| window.dispatch_action(Box::new(TogglePowerbar), cx)),
-            Item::Lyrics | Item::Queue | Item::Members => {
-                let side = match item {
-                    Item::Lyrics => SideTab::Lyrics,
-                    Item::Queue => SideTab::Queue,
-                    _ => SideTab::Members,
-                };
-                light(button).on_click(move |_, window, cx| {
-                    let action: Box<dyn gpui::Action> = match side {
-                        SideTab::Lyrics => Box::new(ToggleLyrics),
-                        SideTab::Queue => Box::new(ToggleQueue),
-                        SideTab::Members => Box::new(ShowMembers),
-                    };
-                    window.dispatch_action(action, cx);
-                })
-            }
-            item => {
-                let destination = route(item)?;
-                light(button).on_click(move |_, window, cx| match item {
-                    Item::Search => window.dispatch_action(Box::new(OpenSearch), cx),
-                    Item::Settings => open_settings(cx),
-                    _ => navigate(destination.clone(), cx),
-                })
-            }
-        };
+    let button = lit(item, slot, face(item, slot, variant, id, cx), cx)
+        .disabled(!tool.enabled(cx))
+        .on_click(move |_, window, cx| tool.press(window, cx));
     Some(button.into_any_element())
 }
 
-/// Whether the page or panel `item` opens is on show, or `None` for an item that opens neither.
+/// Whether what `item` opens is on show, or `None` for an item that opens nothing to light it by.
 fn on(item: Item, cx: &App) -> Option<bool> {
-    let settings = Sonora::global(cx).settings.read(cx);
-    let side = match item {
-        Item::Lyrics => Some(SideTab::Lyrics),
-        Item::Queue => Some(SideTab::Queue),
-        Item::Members => Some(SideTab::Members),
-        _ => None,
-    };
-    match (side, route(item)) {
-        (Some(side), _) => {
-            Some(settings.sidebar_right_open() && settings.sidebar_right_tab() == side)
-        }
-        (None, Some(destination)) => {
-            Some(destination.same_section(&router::trail(cx).read(cx).current()))
-        }
-        (None, None) => None,
-    }
-}
-
-/// Whether the Sessions picker marks an active session, Jam or remote playback, matching
-/// `SessionsButton`.
-fn sessions_busy(cx: &App) -> bool {
-    let sonora = Sonora::global(cx);
-    let devices = sonora.devices.read(cx);
-    let connect = devices.available();
-    let listening = sonora.listening.read(cx);
-    listening.room().is_some()
-        || (connect && (devices.jam().is_some() || devices.elsewhere().is_some()))
+    tool(item).on(cx)
 }
 
 /// How far `item` draws in full ink in `slot` rather than muted, just as its button there does:
 /// in full when it is on show or along a bar with nothing to show, and muted otherwise.
 fn ink(item: Item, slot: Slot, cx: &App) -> f32 {
-    if item == Item::Sessions {
-        return match sessions_busy(cx) && !slot.stacks() {
-            true => 1.,
-            false => 0.,
-        };
-    }
     match (on(item, cx), slot.stacks()) {
         (Some(true), _) | (None, false) => 1.,
         _ => 0.,
@@ -1270,18 +1119,14 @@ fn ink(item: Item, slot: Slot, cx: &App) -> f32 {
 /// same, so the bars do not change as they ease out of arranging.
 fn lit(item: Item, slot: Slot, button: Button, cx: &App) -> Button {
     let theme = *cx.theme();
-    if item == Item::Sessions && !slot.stacks() {
-        return button.tint(match sessions_busy(cx) {
-            true => theme.foreground,
-            false => theme.muted_foreground,
-        });
-    }
-    let Some(on) = on(item, cx) else {
+    let tool = tool(item);
+    let Some(on) = tool.on(cx) else {
         return button;
     };
-    let button = match slot.stacks() {
-        true => button.lit(on, theme.sidebar_accent),
-        false => button.selected(on),
+    let button = match (slot.stacks(), tool.selects()) {
+        (true, _) => button.lit(on, theme.sidebar_accent),
+        (false, true) => button.selected(on),
+        (false, false) => button,
     };
     button
         .tint(match on {
