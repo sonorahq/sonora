@@ -15,8 +15,8 @@ use std::sync::Arc;
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use music::features::{
-    AiMarks, CollectionRadio, Downloads, Keeps, PlaylistCovers, PublicService, Qualities, Radio,
-    ServiceIds,
+    AiMarks, CollectionRadio, Downloads, Keeps, PlaylistCovers, PlaylistOrder, PublicService,
+    Qualities, Radio, ServiceIds,
 };
 use music::{
     AccountChoice, AccountChoices, AccountKind, Features, InputSource, MusicApi as _,
@@ -112,6 +112,7 @@ fn session(client: DeezerClient, profile: music::UserProfile) -> ProviderSession
             .with::<dyn Radio>(api.clone())
             .with::<dyn CollectionRadio>(api.clone())
             .with::<dyn PlaylistCovers>(api.clone())
+            .with::<dyn PlaylistOrder>(api.clone())
             .with::<dyn AiMarks>(marks)
             .fact(Keeps)
             .fact(Downloads)

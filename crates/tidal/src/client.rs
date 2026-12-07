@@ -18,7 +18,7 @@ use futures::stream::{self, StreamExt as _};
 use md5::{Digest as _, Md5};
 use music::cover::{self, CoverLimits};
 use music::features::{
-    CollectionRadio, PlaylistCovers, PlaylistFolders, PlaylistVisibility, Radio,
+    CollectionRadio, PlaylistCovers, PlaylistFolders, PlaylistOrder, PlaylistVisibility, Radio,
 };
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Encoding, Genre,
@@ -116,6 +116,9 @@ const ARTWORK_POLLS: u32 = 25;
 const ARTWORK_POLL: Duration = Duration::from_millis(800);
 const EDIT_ATTEMPTS: u32 = 3;
 const EDIT_SETTLE: Duration = Duration::from_secs(1);
+/// How many times a reorder reads the playlist back, `EDIT_SETTLE` apart, before it takes the
+/// move for dropped.
+const MOVE_READS: u32 = 4;
 /// How many tracks one write adds to a playlist, so a long addition goes in a few pieces
 /// rather than one request Tidal may refuse.
 const ADD_CHUNK: usize = 100;
@@ -631,6 +634,110 @@ impl TidalClient {
             }
         }
         bail!("tidal took too long to process the artwork")
+    }
+
+    /// Moves rows one at a time, each named by its row id and placed in front of another row, or
+    /// at the end, then reads the playlist until it shows the new order. Tidal answers a move that
+    /// follows another within a second or so and then drops it, so a listing that never shows the
+    /// move is reported as [`Stale`] for the edit to send it again, as is a listing that is not
+    /// what the listener saw. Once `wrote` is set, a listing holding the same songs in another
+    /// order counts as what the earlier attempt left, and the moves start from there.
+    async fn move_items(
+        &self,
+        playlist_id: &str,
+        seen: &[String],
+        wanted: &[String],
+        wrote: &AtomicBool,
+    ) -> Result<()> {
+        let rows = self.playlist_rows(playlist_id).await?;
+        let shown: Vec<usize> = (0..rows.len())
+            .filter(|&row| rows[row].1 == "tracks")
+            .collect();
+        let listed: Vec<Option<&str>> = shown.iter().map(|&row| rows[row].0.as_deref()).collect();
+        let resumed: Vec<String>;
+        let from = match music::order::confirm(&listed, seen) {
+            Ok(()) => seen,
+            Err(_) if wrote.load(Ordering::Relaxed) => {
+                resumed = listed
+                    .iter()
+                    .map(|id| id.unwrap_or_default().to_owned())
+                    .collect();
+                &resumed
+            }
+            Err(error) => return Err(error.context(Stale)),
+        };
+        let steps = music::order::moves(from, wanted)?;
+        let mut order: Vec<usize> = (0..rows.len()).collect();
+        for placement in music::order::placements(rows.len(), &shown, &steps)? {
+            let (id, kind, row) = &rows[order[placement.from]];
+            let (Some(id), Some(row)) = (id, row) else {
+                bail!("tidal listed a playlist row with no id");
+            };
+            let mut body = json!({
+                "data": [{ "id": id, "type": kind, "meta": { "itemId": row } }],
+            });
+            if let Some(&successor) = order.get(placement.before) {
+                let Some(successor) = &rows[successor].2 else {
+                    bail!("tidal listed a playlist row with no id");
+                };
+                body["meta"] = json!({ "positionBefore": successor });
+            }
+            self.call(
+                Method::PATCH,
+                &format!(
+                    "{OPENAPI}/playlists/{}/relationships/items",
+                    escape::component(playlist_id)
+                ),
+                &[],
+                Payload::Json(&body),
+                None,
+            )
+            .await?;
+            wrote.store(true, Ordering::Relaxed);
+            music::order::move_item(&mut order, placement.from, placement.to());
+        }
+        let moved: Vec<Option<&str>> = order.iter().map(|&row| rows[row].0.as_deref()).collect();
+        for read in 0..MOVE_READS {
+            if read > 0 {
+                tokio::time::sleep(EDIT_SETTLE).await;
+            }
+            let now = self.playlist_rows(playlist_id).await?;
+            let now: Vec<Option<&str>> = now.iter().map(|(id, _, _)| id.as_deref()).collect();
+            if now == moved {
+                return Ok(());
+            }
+        }
+        Err(Stale).context("tidal does not show the new order")
+    }
+
+    /// The rows of a playlist in order: the id of what each holds, `tracks` or `videos`, and the
+    /// row's own id.
+    async fn playlist_rows(
+        &self,
+        playlist_id: &str,
+    ) -> Result<Vec<(Option<String>, &'static str, Option<String>)>> {
+        let path = format!("/playlists/{}/items", escape::component(playlist_id));
+        self.all(&path, &[], PAGE, |page| {
+            wire::items(page)
+                .iter()
+                .map(|item| {
+                    let wrapped = item.get("type").and_then(Value::as_str);
+                    let item = wire::unwrap(item);
+                    let held = item.get("type").and_then(Value::as_str);
+                    let kind = match (wrapped, held) {
+                        (Some("video"), _) | (_, Some("Music Video")) => "videos",
+                        _ => "tracks",
+                    };
+                    (
+                        item.get("id").and_then(wire::id),
+                        kind,
+                        wire::text(item, "itemUuid").map(str::to_owned),
+                    )
+                })
+                .collect()
+        })
+        .await
+        .context("cannot read the playlist")
     }
 
     /// Takes every copy of a track out of a playlist, naming each by the id of its row rather
@@ -1801,6 +1908,22 @@ impl PlaylistCovers for TidalClient {
             self.rename_playlist(playlist_id, name).await?;
         }
         Ok(music::features::current_cover(self, playlist_id).await)
+    }
+}
+
+#[async_trait]
+impl PlaylistOrder for TidalClient {
+    async fn reorder_playlist(
+        &self,
+        playlist_id: &str,
+        seen: &[String],
+        wanted: &[String],
+    ) -> Result<()> {
+        music::order::moves(seen, wanted)?;
+        let wrote = AtomicBool::new(false);
+        self.edit_playlist(|| self.move_items(playlist_id, seen, wanted, &wrote))
+            .await
+            .context("cannot reorder the playlist")
     }
 }
 
