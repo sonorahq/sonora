@@ -1680,10 +1680,12 @@ impl Devices {
                                 if let Some(shuffle) = state.shuffle {
                                     queue.update(cx, |queue, cx| queue.set_shuffle(shuffle, cx));
                                 }
+                                playback.start_at(tracks, index, origin, state.live_position(), cx);
+                                // repeat follows the start, so it is weighed against what now
+                                // plays rather than what played before
                                 if let Some(repeat) = state.repeat {
                                     playback.set_repeat(repeat, cx);
                                 }
-                                playback.start_at(tracks, index, origin, state.live_position(), cx);
                                 if !state.playing {
                                     playback.halt(cx);
                                 }
