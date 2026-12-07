@@ -17,9 +17,10 @@ use async_trait::async_trait;
 use jiff::civil::Date;
 
 use crate::{
-    Arrival, ArtistCatalogue, ImportedPlaylist, MediaKind, MusicApi, Offer, OutlineEntry,
-    PinOutcome, PinTarget, PinTargetKind, RadioSeed, RadioStation, RuleVocabulary, SkipSegment,
-    SmartPlaylist, SmartPlaylistUpdate, SmartRules, StationDraft, Track, TrackId, TrackTags,
+    Arrival, ArtistCatalogue, Filed, ImportedPlaylist, ItemId, MediaKind, MusicApi, Offer,
+    OutlineEntry, PinOutcome, PinTarget, PinTargetKind, RadioSeed, RadioStation, RuleVocabulary,
+    SkipSegment, SmartPlaylist, SmartPlaylistUpdate, SmartRules, StationDraft, Track, TrackId,
+    TrackTags,
 };
 
 /// A type that can sit in [`Features`]. Only the feature traits and facts of this module
@@ -178,6 +179,32 @@ pub trait PlaylistFolders: Send + Sync {
     /// The library's folders and playlists as ids, in the provider's order. A playlist the
     /// library lists but this leaves out sits at the top level.
     async fn playlist_outline(&self) -> Result<Vec<OutlineEntry>>;
+}
+
+/// The listener makes, renames and deletes playlist folders and moves playlists and folders
+/// between them. Every change is made on the account at once.
+#[async_trait]
+pub trait FolderEdits: Send + Sync {
+    /// Makes an empty folder called `name` inside `parent`, or at the top level, and answers
+    /// its id.
+    async fn create_folder(&self, name: &str, parent: Option<&ItemId>) -> Result<ItemId>;
+
+    async fn rename_folder(&self, folder: &ItemId, name: &str) -> Result<()>;
+
+    /// Deletes `folder`. A provider may delete whatever still sits inside along with it, so the
+    /// caller moves that out first.
+    async fn delete_folder(&self, folder: &ItemId) -> Result<()>;
+
+    /// Moves `entry` to the end of `folder`, or to the top level when `folder` is `None`. A
+    /// folder never moves into itself or a folder inside it, which the caller rules out.
+    async fn move_to_folder(&self, entry: &Filed, folder: Option<&ItemId>) -> Result<()>;
+
+    /// Whether `entry` can go into a folder at all. Most can, but a provider may list things
+    /// beside its playlists that it never files, such as a Tidal mix.
+    fn files(&self, entry: &Filed) -> bool {
+        let _ = entry;
+        true
+    }
 }
 
 /// The listener can create a smart playlist and change an owned one's rules.
@@ -357,6 +384,7 @@ impl Feature for dyn PlaylistCovers {}
 impl Feature for dyn PlaylistOrder {}
 impl Feature for dyn PlaylistVisibility {}
 impl Feature for dyn PlaylistFolders {}
+impl Feature for dyn FolderEdits {}
 impl Feature for dyn SmartPlaylists {}
 impl Feature for dyn RadioStations {}
 impl Feature for dyn ServerShares {}

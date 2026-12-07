@@ -67,6 +67,16 @@ impl Build {
         Some(left.as_secs() / DAY.as_secs())
     }
 
+    /// Whether the build takes `--audio-device`, which Soloist added in 1.4. An unreadable version
+    /// counts as too old, since an unknown flag stops Soloist from starting.
+    pub(crate) fn takes_audio_device(&self) -> bool {
+        let mut parts = self.version.split('.').map(str::parse::<u32>);
+        match (parts.next(), parts.next()) {
+            (Some(Ok(major)), Some(Ok(minor))) => (major, minor) >= (1, 4),
+            _ => false,
+        }
+    }
+
     /// Whether the build is old enough to replace.
     pub fn stale(&self) -> bool {
         self.age().is_some_and(|age| age >= KEEP)
@@ -417,4 +427,24 @@ fn complaint(stderr: &[u8]) -> String {
 /// Platform executable name.
 fn program() -> String {
     format!("soloist{}", std::env::consts::EXE_SUFFIX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read;
+
+    #[test]
+    fn audio_device_needs_soloist_1_4() {
+        let takes = |line: &str| read(line).takes_audio_device();
+        assert!(!takes(
+            "soloist 1.3.10.2 build 1790000000 (20260920) (linux/x86_64)"
+        ));
+        assert!(takes(
+            "soloist 1.4.0.33 build 1796213020 (20261202) (linux/x86_64)"
+        ));
+        assert!(takes(
+            "soloist 2.0.0.7 build 1796623275 (20261207) (linux/x86_64)"
+        ));
+        assert!(!takes("soloist"));
+    }
 }

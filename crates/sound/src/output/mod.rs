@@ -223,6 +223,15 @@ pub struct Failure {
     pub saved: bool,
 }
 
+/// How a program that plays on its own, such as Soloist, is pointed at one of Sonora's devices.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Route {
+    /// A sound server's sink by name, which a PulseAudio client takes from `PULSE_SINK`.
+    Sink(String),
+    /// A Core Audio device UID on macOS or a WASAPI endpoint id on Windows.
+    Device(String),
+}
+
 /// A desktop sound server, which ALSA reaches only through the plugin its package installs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Server {
@@ -1151,6 +1160,25 @@ pub fn choose_device(id: Option<String>) {
     announce_device_changes();
 }
 
+/// How another program reaches the device chosen in settings, or `None` while Sonora follows the
+/// system's default, the device is not connected or nothing outside can share it. Asks the
+/// system, so call it off the UI thread.
+pub fn chosen_route() -> Option<Route> {
+    let id = DeviceSelection::lock().chosen.clone()?;
+    let route = route(&id)?;
+    find_device(&host(), &id)?;
+    Some(route)
+}
+
+/// How another program reaches the device with `id`, or `None` when it cannot share it: a device
+/// played on directly, or a sound card's own ALSA device.
+pub fn route(id: &str) -> Option<Route> {
+    if is_direct(id) {
+        return None;
+    }
+    route_of(id.parse().ok()?)
+}
+
 /// Whether this system can switch a device to the rate of each track, which is where the rate a
 /// stream opens at reaches the hardware: Linux, macOS, and Windows in exclusive mode. A sound
 /// server and Windows in shared mode set the rate themselves.
@@ -1754,6 +1782,20 @@ fn system_default(host: &cpal::Host) -> Option<String> {
         .and_then(|device| cpal_ident(&device))
 }
 
+/// How another program reaches the shared device `id`. Only a sound server's sink is shared on
+/// Linux.
+#[cfg(target_os = "linux")]
+fn route_of(id: cpal::DeviceId) -> Option<Route> {
+    (id.host() == cpal::HostId::PulseAudio).then(|| Route::Sink(id.id().to_owned()))
+}
+
+/// How another program reaches the shared device `id`, which cpal names by the same Core Audio
+/// UID or WASAPI endpoint id as the system does.
+#[cfg(not(target_os = "linux"))]
+fn route_of(id: cpal::DeviceId) -> Option<Route> {
+    Some(Route::Device(id.id().to_owned()))
+}
+
 /// The device saved as `id`, looked up on `host`, or on Linux on the ALSA host for a sound card's
 /// own device. `None` when it is not connected or `id` names nothing here.
 fn find_device(host: &cpal::Host, id: &str) -> Option<cpal::Device> {
@@ -1991,4 +2033,20 @@ fn is_busy(error: &anyhow::Error) -> bool {
     error
         .downcast_ref::<cpal::Error>()
         .is_some_and(|error| error.kind() == cpal::ErrorKind::DeviceBusy)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::{Route, route};
+
+    #[test]
+    fn only_a_sound_server_sink_routes_on_linux() {
+        assert_eq!(
+            route("pulseaudio:alsa_output.usb-headset.analog-stereo"),
+            Some(Route::Sink("alsa_output.usb-headset.analog-stereo".into()))
+        );
+        assert_eq!(route("alsa:hw:CARD=PCH,DEV=0"), None);
+        assert_eq!(route("alsa:default"), None);
+        assert_eq!(route("not a device"), None);
+    }
 }

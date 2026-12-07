@@ -612,7 +612,7 @@ async fn edit_snapshot(session: &Session, playlist_id: &str) -> Result<Snapshot>
 }
 
 /// Keeps each list slot aligned with its index in the returned revision.
-async fn projected_snapshot(session: &Session, uri: String) -> Result<Snapshot> {
+pub(super) async fn projected_snapshot(session: &Session, uri: String) -> Result<Snapshot> {
     let (entity, revision) = session
         .api()
         .get_list(
@@ -665,7 +665,7 @@ async fn edit_rootlist_entry(
     .await
 }
 
-async fn rootlist_edit(session: &Session, body: &ListChanges) -> Result<()> {
+pub(super) async fn rootlist_edit(session: &Session, body: &ListChanges) -> Result<()> {
     session
         .api()
         .edit_rootlist(body, &session.connection_id())
@@ -709,9 +709,9 @@ fn position(content: &Snapshot, uri: &str) -> Option<i32> {
 const BATCH: usize = 100;
 
 /// An ordered playlist snapshot with the revision used to submit an edit.
-struct Snapshot {
-    items: Vec<String>,
-    revision: Bytes,
+pub(super) struct Snapshot {
+    pub(super) items: Vec<String>,
+    pub(super) revision: Bytes,
 }
 
 const ITEM_FIELDS: ListProjection<'static> = ListProjection {
