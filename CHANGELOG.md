@@ -22,6 +22,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Playlist folders from Spotify, Apple Music and Tidal show in Your Library and the sidebar. A folder opens a page with the playlists and folders inside it and a Shuffle button for all of them.
 - Turn on Block AI music under Settings → Playback to keep songs marked as made by AI out of your queue and radio on Spotify, Deezer, Tidal, Apple Music and YouTube Music.
 - Reorder the songs of your own YouTube Music playlists by dragging them.
+- Navidrome smart playlists can match on mood, composer, grouping, release type and record label, and Custom field lets a rule test any other tag your server reads.
 
 ### Changed
 

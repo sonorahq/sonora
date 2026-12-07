@@ -18,6 +18,7 @@ pub const VOCABULARY: RuleVocabulary = RuleVocabulary {
     fields: NAMES,
     operators,
     converts: false,
+    custom_fields: false,
 };
 
 /// What a smart playlist lists. Plex builds an audio one from tracks only.

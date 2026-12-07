@@ -80,6 +80,9 @@ pub(crate) struct SmartPlaylistEditor {
     /// Each condition row's value fields by path key, remade from the tree after a
     /// structural change.
     values: HashMap<String, RowInputs>,
+    /// The typed field name of each condition row whose field is off the provider's list, by
+    /// path key, remade with `values`.
+    names: HashMap<String, Entity<Input>>,
     sort: Entity<Input>,
     limit: Entity<Input>,
     /// The sort direction once set: `Some(true)` ascends, `Some(false)` descends, and `None`
@@ -100,6 +103,8 @@ impl Global for Installed {}
 /// The room the rule list keeps around its rows, so the scroll area does not cut off the ring
 /// a focused field wears outside its edge.
 const RING_ROOM: Pixels = px(4.);
+/// The width of a condition's text fields, its typed field name included.
+const FIELD_WIDTH: Pixels = px(140.);
 const FIELD_PICKER: &str = "smart-rules-field";
 const OPERATOR_PICKER: &str = "smart-rules-operator";
 
@@ -303,6 +308,7 @@ impl SmartPlaylistEditor {
                     failed: None,
                     picking: None,
                     values: HashMap::new(),
+                    names: HashMap::new(),
                     sort: cx.new(|cx| Input::new("smart-rules-sort-placeholder", cx).compact()),
                     limit: cx.new(|cx| Input::new("smart-rules-limit-placeholder", cx).compact()),
                     order_asc: None,
@@ -329,6 +335,7 @@ impl SmartPlaylistEditor {
         self.saving = false;
         self.picking = None;
         self.values.clear();
+        self.names.clear();
         self.failed = None;
         self.had_rules = false;
         self.synced = false;
@@ -403,6 +410,7 @@ impl SmartPlaylistEditor {
                     )
                 });
                 self.values.clear();
+                self.names.clear();
                 self.rules = Some(rules);
             }
             Err(problem) => self.failed = Some(problem),
@@ -432,6 +440,7 @@ impl SmartPlaylistEditor {
         self.failed = None;
         self.picking = None;
         self.values.clear();
+        self.names.clear();
         self.restore = None;
         cx.notify();
     }
@@ -457,6 +466,16 @@ impl SmartPlaylistEditor {
                 continue;
             }
             let key = key_of(&path);
+            if let Some(name) = self.names.get(&key) {
+                let typed = name.read(cx).text().trim().to_lowercase();
+                if strict && typed.is_empty() {
+                    sound = false;
+                    name.update(cx, |input, cx| input.set_invalid(true, cx));
+                }
+                if let Some(condition) = condition_at_mut(rules, &path) {
+                    condition.field = typed;
+                }
+            }
             let Some(inputs) = self.values.get(&key) else {
                 continue;
             };
@@ -499,6 +518,7 @@ impl SmartPlaylistEditor {
     /// Remakes the rows' text fields from the tree, after the tree's shape changed.
     fn rebuild(&mut self) {
         self.values.clear();
+        self.names.clear();
         self.picking = None;
     }
 
@@ -589,6 +609,55 @@ impl SmartPlaylistEditor {
         }
         self.rebuild();
         cx.notify();
+    }
+
+    /// Turns a condition onto a field typed by hand and focuses its name. A condition already
+    /// on an unlisted field keeps the name it has.
+    fn choose_custom_field(
+        &mut self,
+        path: Vec<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let typed = |this: &Self| {
+            this.rules
+                .as_ref()
+                .and_then(|rules| condition_at(rules, &path))
+                .is_some_and(|condition| this.is_typed(&condition.field))
+        };
+        match typed(self) {
+            true => {
+                self.picking = None;
+                cx.notify();
+            }
+            false => self.set_field(path.clone(), "", cx),
+        }
+        // A value that does not parse keeps the old field, and the row stays as it was.
+        if !typed(self) {
+            return;
+        }
+        let name = self.name_input(&key_of(&path), "", cx);
+        name.update(cx, |input, cx| input.focus(window, cx));
+    }
+
+    /// Whether a condition on `field` names it by hand, off the provider's list.
+    fn is_typed(&self, field: &str) -> bool {
+        self.vocabulary.custom_fields && !self.vocabulary.fields.contains(&field)
+    }
+
+    /// The typed field name of the row `key`, made with `field` as its text on first use.
+    fn name_input(&mut self, key: &str, field: &str, cx: &mut Context<Self>) -> Entity<Input> {
+        self.names
+            .entry(key.to_owned())
+            .or_insert_with(|| {
+                cx.new(|cx| {
+                    let mut input =
+                        Input::new("smart-rules-custom-field-placeholder", cx).compact();
+                    input.set_text(field.to_owned(), cx);
+                    input
+                })
+            })
+            .clone()
     }
 
     fn set_operator(&mut self, path: Vec<usize>, operator: Operator, cx: &mut Context<Self>) {
@@ -834,11 +903,16 @@ impl Render for SmartPlaylistEditor {
                             .icon("icons/info.svg"),
                         );
                     }
-                    // An empty group already says so in place and holds Save back, so the list
-                    // leaves it out.
+                    // An empty group already says so in place and holds Save back, and so does an
+                    // empty typed field name, so the list leaves both out.
+                    let typed_names = self.vocabulary.custom_fields;
                     for problem in problems
                         .into_iter()
-                        .filter(|problem| !matches!(problem.problem, Problem::EmptyGroup))
+                        .filter(|problem| match problem.problem {
+                            Problem::EmptyGroup => false,
+                            Problem::MissingField => !typed_names,
+                            _ => true,
+                        })
                     {
                         column = column.child(div().text_sm().text_color(theme.danger).child(
                             format!("{}: {}", problem.path, problem_text(&problem.problem)),
@@ -953,6 +1027,11 @@ impl SmartPlaylistEditor {
             else {
                 continue;
             };
+            if self.is_typed(&field)
+                && let Some(name) = self.names.get(&key)
+            {
+                order.push(name.read(cx).focus_handle(cx));
+            }
             let Some(inputs) = self.values.get(&key) else {
                 continue;
             };
@@ -1186,11 +1265,19 @@ impl SmartPlaylistEditor {
         let indent = path.len().saturating_sub(1);
         let view = cx.entity().downgrade();
 
+        // A field off the provider's list is one typed by hand, shown as a name field beside
+        // the picker when the provider takes such fields.
+        let custom = self.is_typed(&field);
+        let field_label: SharedString = match custom {
+            true => t!("smart-rules-custom-field"),
+            false => field.clone().into(),
+        };
+
         // The field picker, or the button that opens it. Only one row's picker renders at a
         // time, so the two static keys never collide.
         let field_control = match &self.picking {
             Some(Pick::Field(open)) if *open == key => {
-                let items = self.vocabulary.fields.iter().map(|&name| {
+                let listed = self.vocabulary.fields.iter().map(|&name| {
                     let path = path.clone();
                     let view = view.clone();
                     MenuItem::new(
@@ -1203,7 +1290,23 @@ impl SmartPlaylistEditor {
                             .ok();
                     })
                 });
-                Picker::new(FIELD_PICKER, &self.popovers, field.clone())
+                let typed = self.vocabulary.custom_fields.then(|| {
+                    let path = path.clone();
+                    let view = view.clone();
+                    [
+                        MenuItem::separator("smart-field-custom-separator"),
+                        MenuItem::new("smart-field-custom", t!("smart-rules-custom-field-pick"))
+                            .checked(custom)
+                            .on_click(move |_, window, cx| {
+                                view.update(cx, |this, cx| {
+                                    this.choose_custom_field(path.clone(), window, cx)
+                                })
+                                .ok();
+                            }),
+                    ]
+                });
+                let items = listed.chain(typed.into_iter().flatten());
+                Picker::new(FIELD_PICKER, &self.popovers, field_label)
                     .name(t!("smart-rules-field"))
                     .ghost()
                     .w(Picker::REGULAR)
@@ -1215,7 +1318,7 @@ impl SmartPlaylistEditor {
             ))))
             .ghost()
             .small()
-            .label(field.clone())
+            .label(field_label)
             .tooltip("smart-rules-field")
             .on_click({
                 let key = key.clone();
@@ -1310,7 +1413,7 @@ impl SmartPlaylistEditor {
                     }),
                 });
                 let mut fields = div().flex().items_center().gap_1();
-                fields = fields.child(div().w(px(140.)).child(inputs.low.clone()));
+                fields = fields.child(div().w(FIELD_WIDTH).child(inputs.low.clone()));
                 if shape == OperandShape::Range {
                     fields = fields.child(
                         div()
@@ -1318,7 +1421,7 @@ impl SmartPlaylistEditor {
                             .text_color(theme.muted_foreground)
                             .child(t!("smart-rules-range-and")),
                     );
-                    fields = fields.child(div().w(px(140.)).child(inputs.high.clone()));
+                    fields = fields.child(div().w(FIELD_WIDTH).child(inputs.high.clone()));
                 }
                 fields.into_any_element()
             }
@@ -1330,6 +1433,10 @@ impl SmartPlaylistEditor {
             .gap_2()
             .pl(px(indent as f32 * 18.))
             .child(field_control)
+            .when_some(
+                custom.then(|| self.name_input(&key, &field, cx)),
+                |row, name| row.child(div().w(FIELD_WIDTH).child(name)),
+            )
             .child(operator_control)
             .child(value_control)
             .child(div().flex_1())
