@@ -80,6 +80,11 @@ const BADGE_GROUP: &str = "panel-badge";
 const OUTLINE: f32 = 0.35;
 /// How strongly the ground under a slot that can take an item tints its background.
 const GROUND: f32 = 0.05;
+/// How strong the dotted edge of a slot that can take an item is.
+const EDGE: f32 = 0.35;
+/// How far a slot's edge lies outside its ground, so a held row as wide as the slot leaves it
+/// in sight.
+const EDGE_REACH: Pixels = px(1.);
 /// The card a held item shrinks into, as a share of a control's height.
 const CHIP: f32 = 1.5;
 /// Where the pointer holds that card, as shares of its width and height.
@@ -1411,9 +1416,36 @@ pub(crate) fn frame(slot: Slot, base: Stateful<Div>, window: &Window, cx: &App) 
                 .pixel_snap_x(false),
         })
         .rounded(radius)
-        .bg(theme.foreground.opacity(GROUND * shown * outlined))
-        .border_1()
-        .border_color(theme.primary.opacity(OUTLINE * shown * outlined * aimed));
+        .bg(theme.foreground.opacity(GROUND * shown * outlined));
+    // Its edge is dotted while the slot can take the held item and turns solid in the accent
+    // while the item would land in it.
+    let edge = |colour: Hsla| {
+        div()
+            .absolute()
+            .top(-EDGE_REACH)
+            .bottom(-EDGE_REACH)
+            .left(-EDGE_REACH)
+            .right(-EDGE_REACH)
+            .when(smooth_edge, |this| match slot.stacks() {
+                true => this.pixel_snap(false),
+                false => this.pixel_snap_x(false),
+            })
+            .rounded(radius + EDGE_REACH)
+            .border_1()
+            .border_color(colour)
+    };
+    let outline = outline
+        .child(
+            edge(
+                theme
+                    .muted_foreground
+                    .opacity(EDGE * shown * outlined * (1. - aimed)),
+            )
+            .border_dashed(),
+        )
+        .child(edge(
+            theme.primary.opacity(OUTLINE * shown * outlined * aimed),
+        ));
     // An empty slot is already as large as one item, so the first one dropped in fills it
     // without the slot growing.
     let one = |side: Pixels| snap(side * shown);
