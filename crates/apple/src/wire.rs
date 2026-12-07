@@ -157,6 +157,26 @@ pub struct Resource<'a> {
     pub relationships: Relationships<'a>,
     #[serde(deserialize_with = "loose")]
     pub views: Views<'a>,
+    /// What Apple notes about a recommendation group for its own metrics.
+    #[serde(deserialize_with = "loose")]
+    pub meta: RowMeta<'a>,
+}
+
+/// The `meta` of a row. Only a recommendation group's is read.
+#[derive(Default, Deserialize)]
+#[serde(default, bound(deserialize = "'de: 'a"))]
+pub struct RowMeta<'a> {
+    #[serde(deserialize_with = "loose")]
+    pub metrics: Metrics<'a>,
+}
+
+/// The metrics Apple sends with a recommendation group.
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase", bound(deserialize = "'de: 'a"))]
+pub struct Metrics<'a> {
+    /// Which kind of shelf the group is, as a number in text, such as `"9"` for the new
+    /// releases picked for the listener. It stays the same in every storefront and language.
+    pub module_type: Leaf<'a>,
 }
 
 /// The attributes of every kind of resource read here, in one shape.
@@ -402,6 +422,8 @@ macro_rules! objects {
 objects!(
     Outline,
     Meta,
+    RowMeta,
+    Metrics,
     Search,
     Charts,
     Seeded,

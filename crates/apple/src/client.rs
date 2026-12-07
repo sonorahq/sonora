@@ -132,6 +132,9 @@ const LISTEN_NOW_TYPES: &str = "activities,albums,apple-curators,artists,concert
      social-profiles,social-upsells,songs,stations,tv-episodes,tv-shows,uploaded-audios,\
      uploaded-videos";
 
+/// The module type of the Listen Now group of new releases Apple picks for the listener.
+const NEW_RELEASES_MODULE: &str = "9";
+
 /// How many rows a Listen Now shelf in full is asked for, which is what the web player asks.
 const SEE_ALL_LIMIT: &str = "100";
 
@@ -1324,9 +1327,9 @@ impl AppleClient {
     }
 
     /// A Listen Now shelf in full, the page the web player opens from the shelf's heading.
-    /// Apple answers with the group's rows, or for a group such as the new releases with
-    /// smaller groups of them: the ones Apple titles, this week's and last week's, become
-    /// shelves of their own, and the untitled ones after them one shelf of everything earlier.
+    /// Apple answers with the group's rows, or for a group it splits by week with smaller
+    /// groups of them: the ones Apple titles become shelves of their own, and the untitled ones
+    /// after them one shelf of everything earlier.
     async fn listen_now_shelf(&self, shelf: &str) -> Result<GenreDetail> {
         let path = format!(
             "/me/recommendations/{}/view/see-all",
@@ -2428,7 +2431,7 @@ impl MusicApi for AppleClient {
             let answered: wire::Answer = wire::answer(&body);
             let mut sections = Vec::new();
             let mut recents = Vec::new();
-            for group in &answered.data {
+            for group in answered.data.iter().filter(|group| !is_new_releases(group)) {
                 let title = group_title(group).unwrap_or("For you").to_owned();
                 log_left_out(&title, group.relationships.contents.rows(), |kind| {
                     matches!(
@@ -3037,6 +3040,13 @@ fn past_mixes(sections: &[GenreSection]) -> usize {
             })
         })
         .map_or(0, |at| at + 1)
+}
+
+/// Whether a recommendation group is Apple's own pick of new releases for the listener. Home
+/// leaves it out, since Sonora's New Releases shelf of the followed artists stands in its place
+/// with every provider.
+fn is_new_releases(group: &Resource) -> bool {
+    group.meta.metrics.module_type.as_str() == Some(NEW_RELEASES_MODULE)
 }
 
 /// Whether a recommendation group is the account's recently played one, which the live
