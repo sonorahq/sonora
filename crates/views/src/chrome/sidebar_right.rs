@@ -46,7 +46,7 @@ impl SidebarRight {
             SideTab::Members => SideTab::Queue,
             tab => tab,
         };
-        let aside = cx.new(|cx| Aside::new(queue, playback, shown, cx));
+        let aside = cx.new(|cx| Aside::new(queue, playback, shown, true, cx));
         let members = cx.new(Members::new);
         cx.observe(&settings, |this, settings, cx| {
             if this.tab != SideTab::Lyrics || settings.read(cx).lyrics_enabled() {

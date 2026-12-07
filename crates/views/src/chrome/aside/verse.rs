@@ -8,7 +8,7 @@ use gpui::prelude::*;
 
 use gpui::{
     Bounds, Div, FontWeight, Pixels, Point, ScrollHandle, SharedString, Size, SpringConfig,
-    TextShadow, Window, div, ease_in_out, px, relative, svg,
+    TextShadow, Window, div, ease_in_out, px, relative, size, svg,
 };
 use i18n::t;
 use music::Voice;
@@ -19,14 +19,97 @@ use unicode_bidi::{BidiClass, Direction};
 use crate::shared::{effects, quiet};
 
 use super::sheet::{
-    ACTIVE_VERSE_GROWTH, AHEAD, BASELINE, BLUR, CreditLines, FULLSCREEN_VERSE_GROWTH, GLOW,
-    GLOW_BLUR, GLOW_BLUR_LEAST, GLOW_FADE, GLOW_LONG, GLOW_LONGEST, GLOW_MOST, GLOW_SEE,
-    GLOW_SHORT, HAZE, HAZE_LEAST, HAZE_STEP, INSTRUMENTAL_BREAK, LAG_STAGGER, LANDING,
-    LANE_GAP_REM, LANE_SLACK, LETTER_RISE, LYRICS_FRAME, LYRICS_FRAME_MOST, PACE_HEADROOM,
-    PACE_LAG, PACE_LEAST, PAST, PIN, REVEAL, RISE_LEAST, SIZE_STEP, SLICE_BLEED, SWELL, SWELL_GROW,
-    SWELL_LONG, SWELL_ROOM, SWELL_SETTLE, SWELL_SHORT, SWELL_SPREAD, SWELL_WAVE, Sung, VEIL,
-    VERSE_GAP, VERSE_PADDING, VERSE_SIDE_PADDING, VerseLook,
+    AHEAD, BLUR, CreditLines, HAZE_LEAST, INSTRUMENTAL_BREAK, PAST, PIN, Sung, VEIL, VERSE_PADDING,
+    VERSE_SIDE_PADDING, VerseLook,
 };
+
+const HAZE: f32 = 0.45;
+/// How wide the soft edge of the karaoke fill is, relative to the verse size.
+const REVEAL: f32 = 1.2;
+const ACTIVE_VERSE_GROWTH: Pixels = px(2.);
+const FULLSCREEN_VERSE_GROWTH: Pixels = px(3.);
+/// Space between phrases, relative to the resting verse size.
+const VERSE_GAP: f32 = 0.6;
+// The largest window fullscreen lyrics keep their own size in. A larger one grows them by its
+// share of this one, so a verse keeps its size relative to the window.
+const LYRICS_FRAME: Size<Pixels> = size(px(1152.), px(648.));
+// the most a large window grows fullscreen lyrics by
+const LYRICS_FRAME_MOST: f32 = 2.;
+// The first row's physical spring. Rows farther along the viewport keep the same damping ratio but
+// use a lower natural frequency, producing the cascading iMessage-like settle.
+const LAG_STAGGER: f32 = 0.35;
+/// The step a row's blur is rounded to. Neighbouring rows that land on the same step share one
+/// offscreen layer in the renderer, where each distinct blur costs a layer of its own.
+const HAZE_STEP: Pixels = px(0.25);
+const LANDING: f32 = 0.2;
+/// How far a sung letter of a karaoke verse stands above its line, relative to the verse size.
+const LETTER_RISE: f32 = 0.07;
+/// The shortest time, in seconds, a word takes to rise. A word starts its rise the moment the
+/// sweep reaches it, and a syllable held longer than this stretches its rise to match.
+const RISE_LEAST: f32 = 1.1;
+/// A syllable held this long, in seconds, starts to glow, and one held `GLOW_LONG` glows fully.
+/// The strength grows evenly in between.
+const GLOW_SHORT: f32 = 0.6;
+const GLOW_LONG: f32 = 1.2;
+/// How strong the glow of a syllable held `GLOW_LONG` is.
+const GLOW: f32 = 0.25;
+/// How soft that glow is, relative to the verse size.
+const GLOW_BLUR: f32 = 0.14;
+/// The softest the glow gets however small the verse is, so the side panel's smaller text still
+/// shows a halo past the edges of its letters.
+const GLOW_BLUR_LEAST: Pixels = px(4.);
+/// A syllable held this long, in seconds, brightens over the first half of its hold up to
+/// `GLOW_MOST`.
+const GLOW_LONGEST: f32 = 2.2;
+const GLOW_MOST: f32 = 0.35;
+/// How see-through a glowing letter turns at `GLOW_MOST`, so its glow shows through it the way
+/// it does in Apple Music while its outline stays sharp.
+const GLOW_SEE: f32 = 0.12;
+/// The finest step, in pixels, the font size of a swollen letter or of a verse growing into the
+/// lead moves by. Each step is drawn as text of its own, so a coarser step keeps fewer glyphs in
+/// the atlas.
+const SIZE_STEP: f32 = 0.125;
+/// How long, in seconds, a glow takes to fade out once its syllable ends. A short syllable takes
+/// at most a third of its length.
+const GLOW_FADE: f32 = 0.4;
+/// A syllable held this long, in seconds, starts to swell, and one held `SWELL_LONG` swells
+/// fully. Shorter syllables keep their size.
+const SWELL_SHORT: f32 = 1.5;
+const SWELL_LONG: f32 = 2.5;
+/// How much larger a fully swollen letter grows.
+const SWELL: f32 = 0.1;
+/// How far, relative to the verse size, a swollen word inside its row may reach past either of
+/// its ends, so a long word grows less and never closes the space to its neighbours.
+const SWELL_ROOM: f32 = 0.1;
+/// How far below the middle of its line a letter's baseline sits, relative to the verse size. A
+/// swollen letter grows up from its baseline.
+const BASELINE: f32 = 0.35;
+/// How long, in seconds, a swollen letter takes to settle back once its syllable ends.
+const SWELL_SETTLE: f32 = 0.7;
+/// How much of its syllable a swollen letter takes to grow.
+const SWELL_GROW: f32 = 0.5;
+/// How far into its syllable the last letter starts to grow, after the first. The letters'
+/// growth overlaps so much that neighbours only ever differ a little in size.
+const SWELL_SPREAD: f32 = 0.35;
+/// How long, in seconds, the last letter of a swollen syllable waits after the first before it
+/// settles back.
+const SWELL_WAVE: f32 = 0.15;
+/// How much faster than its song's usual pace the karaoke fill may run. A word timed faster
+/// than this, often by a slip in the timings, is spread into the words after it instead of
+/// flashing past.
+const PACE_HEADROOM: f32 = 2.;
+/// The pace limit never drops below this many letters a second, so a slow ballad still fills a
+/// quick word at a natural speed.
+const PACE_LEAST: f32 = 10.;
+/// The furthest the fill may fall behind the singing while it keeps to the pace limit. A word
+/// that would need more runs faster instead.
+const PACE_LAG: std::time::Duration = std::time::Duration::from_millis(400);
+/// How far past the ends of a karaoke row its outer slices reach, relative to the verse size, so
+/// a glyph hanging over the start or end of the row is never clipped.
+const SLICE_BLEED: f32 = 0.5;
+// what a lane row actually takes, plus the gaps between lanes
+const LANE_GAP_REM: f32 = 0.25;
+const LANE_SLACK: f32 = 0.25;
 
 /// Rows that `lyrics_wrap_rows` already broke, one line each. They never wrap again, because at
 /// some window sizes gpui finds a row that measured as fitting a hair too wide and would push its
@@ -155,7 +238,7 @@ pub(crate) fn verse_gap(verse: Pixels) -> Pixels {
 }
 
 // a lane with no measured plan of its own, split on the spot
-pub(super) fn loose_plan(line: &str, words: &[music::LyricsWord]) -> Wrapped {
+fn loose_plan(line: &str, words: &[music::LyricsWord]) -> Wrapped {
     let parts = karaoke_parts(line, words);
     let fragments = parts
         .iter()
@@ -331,41 +414,41 @@ pub(super) fn karaoke_lane(
 /// How the letters of a karaoke row move at the current position, asked per word on screen by
 /// its first and last spoken syllable, so a word made of several syllables rises, glows and
 /// swells once over the whole time it is sung.
-pub(super) struct Letters<'a> {
+struct Letters<'a> {
     /// How far a word has risen, from 0 on the line to 1.
-    pub(super) rise: &'a dyn Fn(usize, usize) -> f32,
+    rise: &'a dyn Fn(usize, usize) -> f32,
     /// The opacity of a word's glow, 0 where it does not glow.
-    pub(super) glow: &'a dyn Fn(usize, usize) -> f32,
+    glow: &'a dyn Fn(usize, usize) -> f32,
     /// How much larger the `letter`th of a word's `letters` is drawn than its own size, 0 where
     /// it is not swollen.
-    pub(super) swell: &'a dyn Fn(usize, usize, usize, usize) -> f32,
+    swell: &'a dyn Fn(usize, usize, usize, usize) -> f32,
     /// Whether a word is held long enough to swell at all.
-    pub(super) swells: &'a dyn Fn(usize, usize) -> bool,
+    swells: &'a dyn Fn(usize, usize) -> bool,
     /// The spoken unit a fragment of the row belongs to, which every other question is asked by.
-    pub(super) unit: &'a dyn Fn(usize) -> usize,
+    unit: &'a dyn Fn(usize) -> usize,
 }
 
 /// One letter of a karaoke row and how it stands at the current position.
 #[derive(Clone, Copy)]
-pub(super) struct Mark {
+struct Mark {
     /// Which word on screen it belongs to, counted along the row.
-    pub(super) word: usize,
+    word: usize,
     /// Where the letter starts along the row.
-    pub(super) start: Pixels,
+    start: Pixels,
     /// Where the next letter starts, or the row ends.
-    pub(super) end: Pixels,
+    end: Pixels,
     /// The point of its word on screen it swells away from: the word's start when the word ends
     /// the row, so it grows into the free room after it, and the word's middle otherwise.
-    pub(super) anchor: Pixels,
+    anchor: Pixels,
     /// How far it has risen, from 0 to 1.
-    pub(super) share: f32,
+    share: f32,
     /// The opacity of its word's glow.
-    pub(super) glow: f32,
+    glow: f32,
     /// How much larger it is drawn than its own size.
-    pub(super) grown: f32,
+    grown: f32,
     /// Whether its word swells, which keeps its row drawn letter by letter the whole time its
     /// verse is sung, so the row never changes how it is drawn in the middle of a syllable.
-    pub(super) big: bool,
+    big: bool,
 }
 
 /// One measured row of a karaoke verse whose words rise one after another as the sweep reaches
@@ -374,7 +457,7 @@ pub(super) struct Mark {
 /// without cutting into its neighbours, and the sweep is laid over each letter from the same
 /// front so its soft edge runs across them unbroken. A row whose letters all stand together is
 /// drawn whole by `paint`.
-pub(super) fn risen_row(
+fn risen_row(
     plan: &Wrapped,
     row: usize,
     reveal: Reveal,
@@ -603,7 +686,7 @@ pub(super) fn risen_row(
 /// so the rise keeps its fraction and its text is drawn at a quarter pixel rather than stepping
 /// a whole one or softening in a layer. `above` is how far the element already reaches above its
 /// place.
-pub(super) fn risen(word: Div, rise: Pixels, above: Pixels) -> Div {
+fn risen(word: Div, rise: Pixels, above: Pixels) -> Div {
     match rise > px(0.) {
         true => word.top(-above - rise),
         false => word,
@@ -613,7 +696,7 @@ pub(super) fn risen(word: Div, rise: Pixels, above: Pixels) -> Div {
 /// Raises an element in the flow by `rise`, in a wrapper that keeps its place on the pixel grid
 /// and lets the element inside move between pixels. An element at rest stays on the grid unless
 /// `off_grid` asks it to be drawn the way it is when it moves.
-pub(super) fn raised(word: Div, rise: Pixels, off_grid: bool) -> Div {
+fn raised(word: Div, rise: Pixels, off_grid: bool) -> Div {
     match rise > px(0.) || off_grid {
         true => div().pixel_snap(false).child(risen(word, rise, px(0.))),
         false => word,
@@ -635,7 +718,7 @@ pub(super) fn letter_rise(verse: Pixels, scale: f32) -> Pixels {
 /// sung. A word written without spaces and timed as one syllable, like a line of Japanese sung
 /// as a single word, is sung a character at a time, so each of its fragments becomes a unit of
 /// its own over an even share of the word's time. Any other word is one unit.
-pub(super) fn spoken_units(
+fn spoken_units(
     plan: &Wrapped,
     windows: &[(std::time::Duration, std::time::Duration)],
 ) -> (Vec<usize>, Vec<(std::time::Duration, std::time::Duration)>) {
@@ -676,7 +759,7 @@ pub(super) fn spoken_units(
     (units, moments)
 }
 
-pub(super) fn rising(
+fn rising(
     start: std::time::Duration,
     end: std::time::Duration,
     position: std::time::Duration,
@@ -692,7 +775,7 @@ pub(super) fn rising(
 /// it starts. The glow holds through the word, keeps brightening through its first half when the
 /// hold passes `GLOW_LONG`, and fades out once the word ends. Each letter shows only as much of it
 /// as the fill has reached, so the glow spreads across the word with the fill.
-pub(super) fn glowing(
+fn glowing(
     start: std::time::Duration,
     end: std::time::Duration,
     held: std::time::Duration,
@@ -718,7 +801,7 @@ pub(super) fn glowing(
 /// syllable held past `SWELL_SHORT` swells. The letters start to grow one after another over the
 /// first part of the word and are full grown well before it ends, then settle back one after
 /// another once it has.
-pub(super) fn swelling(
+fn swelling(
     start: std::time::Duration,
     end: std::time::Duration,
     held: std::time::Duration,
@@ -749,19 +832,19 @@ pub(super) fn swelling(
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Reveal {
-    pub(super) shown: bool,
-    pub(super) width: Option<Pixels>,
-    pub(super) share: f32,
+struct Reveal {
+    shown: bool,
+    width: Option<Pixels>,
+    share: f32,
     /// How wide the soft edge at the far end of the fill is.
-    pub(super) soft: Pixels,
+    soft: Pixels,
 }
 
 /// How far the karaoke fill has reached across one row at `position`. The fill follows one
 /// smooth curve through the start and end of every word in the row, so its speed changes
 /// gradually from word to word and eases in and out around rests rather than surging at the
 /// start of each word. `fit` scales the measured row to the size the verse is drawn at.
-pub(super) fn revealed(
+fn revealed(
     plan: &Wrapped,
     row: usize,
     windows: &[(std::time::Duration, std::time::Duration)],
@@ -830,7 +913,7 @@ pub(super) fn revealed(
 /// rising. It never overshoots a key, eases in from the first and out to the last, and holds
 /// still along a stretch where the value does not change. Before the first key it is 0 and after
 /// the last it is the last value.
-pub(super) fn monotone(keys: &[(f32, f32)], at: f32) -> f32 {
+fn monotone(keys: &[(f32, f32)], at: f32) -> f32 {
     let (Some(&(first, _)), Some(&(end, last))) = (keys.first(), keys.last()) else {
         return 0.;
     };
@@ -1001,7 +1084,7 @@ pub(super) fn romanized_lyrics_lane(text: String, size: Pixels, theme: &ui::Them
         .child(SharedString::from(text))
 }
 
-pub(super) fn karaoke_window(
+fn karaoke_window(
     line_start: std::time::Duration,
     words: &[music::LyricsWord],
     index: usize,
@@ -1024,7 +1107,7 @@ pub(super) fn karaoke_window(
 }
 
 /// How many letters of a word the fill runs through, leaving out the spaces around it.
-pub(super) fn letters_in(word: &music::LyricsWord) -> usize {
+fn letters_in(word: &music::LyricsWord) -> usize {
     word.text.trim().chars().count().max(1)
 }
 
@@ -1053,7 +1136,7 @@ pub(super) fn pace_limit(lines: &[music::LyricsLine]) -> f32 {
 /// The fill windows of a line's words, retimed so the fill never runs faster than `pace` letters
 /// a second. A word too quick for it ends later, pushing the words after it along until a rest
 /// lets the fill catch up, and the fill never falls more than `PACE_LAG` behind the singing.
-pub(super) fn paced(
+fn paced(
     windows: Vec<(std::time::Duration, std::time::Duration)>,
     words: &[music::LyricsWord],
     pace: f32,
@@ -1076,14 +1159,14 @@ pub(super) fn paced(
 }
 
 #[cfg(test)]
-pub(super) fn karaoke_fragments(line: &str, words: &[music::LyricsWord]) -> Vec<String> {
+fn karaoke_fragments(line: &str, words: &[music::LyricsWord]) -> Vec<String> {
     karaoke_parts(line, words)
         .into_iter()
         .map(|(text, _)| text)
         .collect()
 }
 
-pub(super) fn karaoke_parts(line: &str, words: &[music::LyricsWord]) -> Vec<(String, usize)> {
+fn karaoke_parts(line: &str, words: &[music::LyricsWord]) -> Vec<(String, usize)> {
     let mut starts = Vec::with_capacity(words.len());
     let mut cursor = 0;
     for word in words {
@@ -1117,7 +1200,7 @@ pub(super) fn karaoke_parts(line: &str, words: &[music::LyricsWord]) -> Vec<(Str
         .collect()
 }
 
-pub(super) fn spaced_words(words: &[music::LyricsWord]) -> Vec<(String, usize)> {
+fn spaced_words(words: &[music::LyricsWord]) -> Vec<(String, usize)> {
     words
         .iter()
         .enumerate()
@@ -1136,7 +1219,7 @@ pub(super) fn spaced_words(words: &[music::LyricsWord]) -> Vec<(String, usize)> 
         .collect()
 }
 
-pub(super) fn needs_space(left: &str, right: &str) -> bool {
+fn needs_space(left: &str, right: &str) -> bool {
     let Some(last) = left.chars().next_back() else {
         return false;
     };
@@ -1199,7 +1282,7 @@ pub(super) fn lyrics_parts(
     }
 }
 
-pub(super) fn plain_lyrics_fragments(line: &str) -> Vec<String> {
+fn plain_lyrics_fragments(line: &str) -> Vec<String> {
     let mut fragments = Vec::new();
     let mut start = 0;
     let mut spacing = false;
@@ -1388,7 +1471,7 @@ pub(super) fn lyrics_wrap_rows(
 }
 
 // a fragment's own slice of the word it belongs to
-pub(super) fn word_spans(spoken: &[usize], widths: &[Pixels]) -> Vec<(Pixels, Pixels)> {
+fn word_spans(spoken: &[usize], widths: &[Pixels]) -> Vec<(Pixels, Pixels)> {
     let words = spoken.iter().copied().max().map_or(0, |last| last + 1);
     let mut wholes = vec![px(0.); words];
     for (index, word) in spoken.iter().enumerate() {
@@ -1406,7 +1489,7 @@ pub(super) fn word_spans(spoken: &[usize], widths: &[Pixels]) -> Vec<(Pixels, Pi
         .collect()
 }
 
-pub(super) fn separable(left: &str, right: &str) -> bool {
+fn separable(left: &str, right: &str) -> bool {
     // spacing ends a row
     if right.starts_with(char::is_whitespace) {
         return false;
@@ -1423,7 +1506,7 @@ pub(super) fn separable(left: &str, right: &str) -> bool {
 
 /// Whether a row may end between two fragments because `left` ends in a hyphen joining it to
 /// `right`. Letter rise keeps such syllables together, so only wrapping asks this.
-pub(super) fn hyphen_joins(left: &str, right: &str) -> bool {
+fn hyphen_joins(left: &str, right: &str) -> bool {
     let mut ending = left.chars().rev();
     match (ending.next(), right.chars().next()) {
         (Some(hyphen), Some(after)) => hyphen_break(ending.next(), hyphen, after),
@@ -1433,13 +1516,13 @@ pub(super) fn hyphen_joins(left: &str, right: &str) -> bool {
 
 /// Whether a row may end after `hyphen` when it joins two words, as in `La-la-la` or
 /// `twenty-one`. A leading dash or one before a digit stays with what follows.
-pub(super) fn hyphen_break(before: Option<char>, hyphen: char, after: char) -> bool {
+fn hyphen_break(before: Option<char>, hyphen: char, after: char) -> bool {
     matches!(hyphen, '-' | '\u{2010}')
         && before.is_some_and(char::is_alphanumeric)
         && after.is_alphabetic()
 }
 
-pub(super) fn wide(letter: char) -> bool {
+fn wide(letter: char) -> bool {
     matches!(letter,
         '\u{2E80}'..='\u{303E}'
         | '\u{3041}'..='\u{33FF}'
@@ -1452,7 +1535,7 @@ pub(super) fn wide(letter: char) -> bool {
     )
 }
 
-pub(super) fn parts(left: char, right: char) -> bool {
+fn parts(left: char, right: char) -> bool {
     if !wide(left) || !wide(right) {
         return false;
     }
@@ -1484,11 +1567,7 @@ pub(super) fn parts(left: char, right: char) -> bool {
     ) && !matches!(left, '「' | '『' | '（' | '【' | '〈' | '《' | '〔')
 }
 
-pub(super) fn wrap_fragment_widths(
-    widths: &[Pixels],
-    breaks: &[bool],
-    width: Pixels,
-) -> Vec<Range<usize>> {
+fn wrap_fragment_widths(widths: &[Pixels], breaks: &[bool], width: Pixels) -> Vec<Range<usize>> {
     let mut rows = Vec::new();
     let mut start = 0;
     let mut used = px(0.);
@@ -1568,7 +1647,7 @@ pub(super) fn lyric_row_count(lines: &[music::LyricsLine]) -> usize {
             .count()
 }
 
-pub(super) fn line_row(lines: &[music::LyricsLine], index: usize) -> usize {
+fn line_row(lines: &[music::LyricsLine], index: usize) -> usize {
     index
         + (0..=index)
             .filter(|line| instrumental_gap_before(lines, *line) >= INSTRUMENTAL_BREAK)
@@ -1620,7 +1699,7 @@ pub(super) fn lanes_room(
     leading * (rows as f32 + LANE_SLACK) + gaps
 }
 
-pub(super) fn wrapped_rows(text: &str, size: Pixels, width: Pixels, window: &mut Window) -> usize {
+fn wrapped_rows(text: &str, size: Pixels, width: Pixels, window: &mut Window) -> usize {
     let parts = lyrics_parts(text, None);
     lyrics_wrap_rows(&parts, size, width, window).map_or(1, |wrapped| wrapped.rows.len().max(1))
 }
@@ -1652,6 +1731,28 @@ pub(super) fn adrift(
         .into_any_element()
 }
 
+/// The bounds the sheet's scroll handle holds for its rows, which read as none at all while they
+/// still describe the sheet shown before this one.
+#[derive(Clone, Copy)]
+pub(super) struct LaidRows<'a> {
+    scroll: &'a ScrollHandle,
+    stale: bool,
+}
+
+impl<'a> LaidRows<'a> {
+    pub(super) fn new(scroll: &'a ScrollHandle, stale: bool) -> Self {
+        Self { scroll, stale }
+    }
+
+    /// Where layout put `row` last frame, or `None` before this sheet's rows have been laid out.
+    pub(super) fn row(&self, row: usize) -> Option<Bounds<Pixels>> {
+        match self.stale {
+            true => None,
+            false => self.scroll.bounds_for_item(row),
+        }
+    }
+}
+
 pub(super) struct Place {
     pub(super) top: Pixels,
     pub(super) height: Pixels,
@@ -1661,17 +1762,17 @@ pub(super) struct Place {
 
 // shift is drawn, not laid out
 pub(super) fn viewport_place(
-    scroll: &ScrollHandle,
+    rows: LaidRows,
     row: usize,
     view: Bounds<Pixels>,
     shift: Pixels,
 ) -> Option<Place> {
     let height = view.size.height;
-    let item = scroll.bounds_for_item(row)?;
+    let item = rows.row(row)?;
     if height <= px(0.) {
         return None;
     }
-    let top = item.origin.y - view.origin.y + scroll.offset().y + shift;
+    let top = item.origin.y - view.origin.y + rows.scroll.offset().y + shift;
     let travel = top - height * PIN;
     let reach = height
         * match travel >= px(0.) {
@@ -1687,7 +1788,7 @@ pub(super) fn viewport_place(
 }
 
 pub(super) fn viewport_haze(
-    scroll: &ScrollHandle,
+    rows: LaidRows,
     row: usize,
     view: Bounds<Pixels>,
     margin: Pixels,
@@ -1695,12 +1796,12 @@ pub(super) fn viewport_haze(
 ) -> f32 {
     // A row not laid out yet is hazed in full, so it comes in hazed rather than sharp for a
     // frame before its haze lands.
-    let Some(place) = viewport_place(scroll, row, view, drift) else {
+    let Some(place) = viewport_place(rows, row, view, drift) else {
         return 1.;
     };
     // `view` may stop above a translucent bar, and the rows under it still show through
     if place.top + place.height + margin < px(0.)
-        || place.top - margin > scroll.bounds().size.height
+        || place.top - margin > rows.scroll.bounds().size.height
     {
         return 0.;
     }
@@ -1727,12 +1828,12 @@ pub(super) fn lag_spring(along: f32) -> SpringConfig {
 
 // incoming rows last
 pub(super) fn viewport_along(
-    scroll: &ScrollHandle,
+    rows: LaidRows,
     row: usize,
     view: Bounds<Pixels>,
     downward: bool,
 ) -> f32 {
-    let Some(place) = viewport_place(scroll, row, view, px(0.)) else {
+    let Some(place) = viewport_place(rows, row, view, px(0.)) else {
         return 0.;
     };
     match downward {
@@ -1762,7 +1863,7 @@ pub(super) fn own_sung_end(line: &music::LyricsLine) -> Option<std::time::Durati
 
 /// How long a line keeps its karaoke after its own words end: a paced fill may finish up to
 /// `PACE_LAG` late, and a swollen letter settles after that, before the line is drawn plain.
-pub(super) fn karaoke_tail() -> std::time::Duration {
+fn karaoke_tail() -> std::time::Duration {
     (PACE_LAG + std::time::Duration::from_secs_f32(SWELL_SETTLE + SWELL_WAVE))
         .max(Motion::Control.span())
 }
@@ -1777,7 +1878,7 @@ pub(super) fn primary_karaoke_visible(
             && own_sung_end(line).is_some_and(|end| position < end + karaoke_tail()))
 }
 
-pub(super) fn primary_karaoke_fade(
+fn primary_karaoke_fade(
     line: &music::LyricsLine,
     line_active: bool,
     position: std::time::Duration,
@@ -1868,7 +1969,7 @@ pub(super) fn reads_right_to_left(lyrics: &music::Lyrics) -> bool {
 }
 
 /// Whether `text` starts right to left, going by its first letter that has a direction.
-pub(super) fn right_to_left(text: &str) -> bool {
+fn right_to_left(text: &str) -> bool {
     unicode_bidi::get_base_direction(text) == Direction::Rtl
 }
 

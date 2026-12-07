@@ -264,12 +264,9 @@ impl FullscreenView {
             true => SideTab::Lyrics,
             false => SideTab::Queue,
         });
-        let aside = cx.new(|cx| Aside::new(queue.clone(), playback.clone(), shown, cx));
+        let aside = cx.new(|cx| Aside::new(queue.clone(), playback.clone(), shown, false, cx));
         // The player opens hidden, and its panel with it.
-        aside.update(cx, |aside, cx| {
-            aside.strip(cx);
-            aside.set_shown(false, cx);
-        });
+        aside.update(cx, |aside, cx| aside.set_shown(false, cx));
         let me = cx.entity_id();
         let playlist_scrollbar = cx.new(|_| Scrollbar::inset().watching(me));
 
@@ -1887,9 +1884,9 @@ impl Render for FullscreenView {
         };
         self.aside
             .update(cx, |aside, cx| aside.set_bar_clearance(clearance, cx));
-        let perches = match self.panel.is_some() {
-            true => self.aside.update(cx, |aside, cx| aside.perches(window, cx)),
-            false => Vec::new(),
+        let perch = match self.panel.is_some() {
+            true => self.aside.update(cx, |aside, cx| aside.perch(window, cx)),
+            false => None,
         };
 
         div()
@@ -2096,9 +2093,9 @@ impl Render for FullscreenView {
                         .child(self.aside.clone()),
                 )
             })
-            // The panel's floating buttons stand over it here, above the visualizer and the band
-            // over it, which would otherwise cover and blur them.
-            .when(!perches.is_empty(), |this| {
+            // The panel's floating button stands over it here, above the visualizer and the band
+            // over it, which would otherwise cover and blur it.
+            .when_some(perch, |this, perch| {
                 let at = self.panel_bounds.get();
                 let origin = at.origin - self.root_origin.get();
                 this.child(
@@ -2108,7 +2105,7 @@ impl Render for FullscreenView {
                         .top(origin.y)
                         .w(at.size.width)
                         .h(at.size.height)
-                        .children(perches)
+                        .child(perch)
                         .entering(switching),
                 )
             })
