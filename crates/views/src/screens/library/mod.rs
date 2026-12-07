@@ -316,7 +316,9 @@ impl LibraryView {
             TableState::new(delegate, cx).follow(&scrollbar, cx)
         });
         let playlists = cx.new(|cx| {
-            let source = PlaylistSource::shelved(library.clone(), playback.clone());
+            let playlist_scrollbar = cx.new(|_| Scrollbar::inset().watching(id));
+            let menu = ItemMenu::new(playlist_scrollbar, cx);
+            let source = PlaylistSource::shelved(library.clone(), playback.clone(), menu);
             let mut delegate = TableDelegate::new(source, width, cx)
                 .with_column_menu(&PINNED)
                 .with_sort(PlaylistField::Modified, RECENT, cx);
