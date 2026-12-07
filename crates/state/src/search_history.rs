@@ -21,6 +21,8 @@ pub struct SearchHistory {
     io: Io,
     load: Option<Task<()>>,
     loaded_at: Option<Instant>,
+    /// Whether a screen has asked for the history, so a sign-in that lands later reads it.
+    wanted: bool,
     /// The last change sent to the provider. Each change waits for the one before it, so the
     /// provider sees them in the order they were made.
     write: Option<Task<()>>,
@@ -38,13 +40,16 @@ impl SearchHistory {
         io: Io,
         cx: &mut Context<Self>,
     ) -> Self {
-        cx.subscribe(&session, |this, _, event, _| match event {
+        cx.subscribe(&session, |this, _, event, cx| match event {
             SessionEvent::SignedIn | SessionEvent::SignedOut => {
                 this.load = None;
                 this.write = None;
                 this.loaded_at = None;
                 this.sent = 0;
                 this.answered = 0;
+                if matches!(event, SessionEvent::SignedIn) && this.wanted {
+                    this.refresh(cx);
+                }
             }
             SessionEvent::Reconnected | SessionEvent::WentOffline | SessionEvent::LocalChanged => {}
         })
@@ -55,6 +60,7 @@ impl SearchHistory {
             io,
             load: None,
             loaded_at: None,
+            wanted: false,
             write: None,
             sent: 0,
             answered: 0,
@@ -64,6 +70,7 @@ impl SearchHistory {
     /// Reads the provider's history again unless a read or a change is under way or a read
     /// landed within the last minute. The entity notifies once the picks are replaced.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.wanted = true;
         if self.load.is_some()
             || self.answered != self.sent
             || self.loaded_at.is_some_and(|at| at.elapsed() < FRESH)

@@ -10,7 +10,7 @@ use crate::feeds;
 use crate::session::Session;
 
 /// The account's recent searches, which Spotify's own apps show under the empty search field.
-/// Entries Sonora cannot draw, such as podcasts, genres and profiles, are left out.
+/// Entries the catalogue batch cannot read, such as podcasts and profiles, are left out.
 pub struct RecentSearches {
     session: Session,
 }

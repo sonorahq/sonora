@@ -9,7 +9,7 @@ use i18n::t;
 use input::{POWERBAR_CONTEXT, PowerbarDetails, PowerbarQueue};
 use music::TrackId;
 use router::{Destination, navigate};
-use state::{Hit, Origin, Playback, Search};
+use state::{Hit, Origin, Playback, Search, Sonora};
 use ui::{
     ActiveTheme as _, Button, Card, Cascade, Dismiss, Input, Kbd, Scrollbar, Scroller, SelectNext,
     SelectPrevious, Spinner, Sprung, Submit, Text, Unfold, blurring, corners, effects, eyebrow,
@@ -139,6 +139,12 @@ impl Powerbar {
                 })
                 .detach();
 
+                let history = Sonora::global(cx).search_history.clone();
+                cx.observe(&history, |this: &mut Powerbar, _, cx| {
+                    this.rebuild_items(cx);
+                })
+                .detach();
+
                 cx.observe(&playback, |this: &mut Powerbar, playback, cx| {
                     let current = playback_status(&playback, cx);
                     if this.playback_status != current {
@@ -214,6 +220,10 @@ impl Powerbar {
             input.focus(window, cx);
         });
         self.search.update(cx, |search, cx| search.ask("", cx));
+        Sonora::global(cx)
+            .search_history
+            .clone()
+            .update(cx, |history, cx| history.refresh(cx));
         cx.notify();
     }
 
