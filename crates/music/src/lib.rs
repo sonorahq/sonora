@@ -923,6 +923,12 @@ pub trait Player: Send + Sync {
         false
     }
 
+    /// Whether the player sounds through a program of its own that takes the chosen output
+    /// device only as it starts. The caller rebuilds such a player when that device comes or goes.
+    fn takes_device_at_start(&self) -> bool {
+        false
+    }
+
     fn spectrum(&self) -> Option<Spectrum> {
         None
     }
