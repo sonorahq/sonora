@@ -839,6 +839,17 @@ impl SmartPlaylistEditor {
     }
 }
 
+/// One condition of the rules as its row shows it.
+struct ConditionRow {
+    path: Vec<usize>,
+    key: String,
+    field: String,
+    operator: Operator,
+    low: String,
+    high: String,
+    truth: Option<bool>,
+}
+
 /// What a row needs to render, lifted out of the tree so the inputs map can be borrowed
 /// alongside it.
 enum RowData {
@@ -849,15 +860,7 @@ enum RowData {
         root: bool,
         empty: bool,
     },
-    Condition {
-        path: Vec<usize>,
-        key: String,
-        field: String,
-        operator: Operator,
-        low: String,
-        high: String,
-        truth: Option<bool>,
-    },
+    Condition(ConditionRow),
     Unknown {
         path: Vec<usize>,
         key: String,
@@ -1034,13 +1037,13 @@ impl SmartPlaylistEditor {
             return order;
         }
         for row in self.row_data() {
-            let RowData::Condition {
+            let RowData::Condition(ConditionRow {
                 key,
                 field,
                 operator,
                 truth,
                 ..
-            } = row
+            }) = row
             else {
                 continue;
             };
@@ -1106,7 +1109,7 @@ impl SmartPlaylistEditor {
                         Operand::Boolean(truth) => Some(*truth),
                         _ => None,
                     };
-                    Some(RowData::Condition {
+                    Some(RowData::Condition(ConditionRow {
                         key: key_of(&path),
                         path,
                         field: condition.field.clone(),
@@ -1114,7 +1117,7 @@ impl SmartPlaylistEditor {
                         low,
                         high,
                         truth,
-                    })
+                    }))
                 }
                 Row::Unknown { path, text } => Some(RowData::Unknown {
                     key: key_of(&path),
@@ -1219,15 +1222,7 @@ impl SmartPlaylistEditor {
                 }
                 column.into_any_element()
             }
-            RowData::Condition {
-                path,
-                key,
-                field,
-                operator,
-                low,
-                high,
-                truth,
-            } => self.condition_row(path, key, field, operator, low, high, truth, cx),
+            RowData::Condition(row) => self.condition_row(row, cx),
             RowData::Unknown { path, key, text } => {
                 let indent = path.len().saturating_sub(1);
                 let mut row = div()
@@ -1266,18 +1261,16 @@ impl SmartPlaylistEditor {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn condition_row(
-        &mut self,
-        path: Vec<usize>,
-        key: String,
-        field: String,
-        operator: Operator,
-        low: String,
-        high: String,
-        truth: Option<bool>,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
+    fn condition_row(&mut self, row: ConditionRow, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let ConditionRow {
+            path,
+            key,
+            field,
+            operator,
+            low,
+            high,
+            truth,
+        } = row;
         let theme = *cx.theme();
         let indent = path.len().saturating_sub(1);
         let view = cx.entity().downgrade();

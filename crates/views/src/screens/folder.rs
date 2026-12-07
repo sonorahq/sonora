@@ -11,7 +11,6 @@ use ui::{ActiveTheme as _, Button, PinKind, Scrollbar, Steady, Vacancy};
 use crate::chrome::Chrome;
 use crate::shared::album_grid::CardGrid;
 use crate::shared::cards;
-use crate::shared::cells;
 use crate::shared::hero::{HeroMetaStrip, PageHero};
 use crate::shared::page::Page;
 use crate::shared::shelved::routed;
@@ -183,7 +182,7 @@ impl FolderView {
 impl Render for FolderView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pad = cx.theme().metrics.inset;
-        let room = cells::content_width(window, pad * 2., cx);
+        let room = Page::content_width(window, pad * 2., cx);
         self.width.follow(room);
 
         let shelf = self.id.as_ref().map(Shelf::of);

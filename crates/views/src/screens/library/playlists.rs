@@ -1,6 +1,7 @@
 use std::cmp::Ordering;
 use ui::{ActiveTheme as _, Filter, FilterChange, FlagAxis, RangeAxis, Unit};
 
+use gpui::prelude::*;
 use gpui::{AnyElement, App, Entity, TextAlign};
 use i18n::t;
 use music::ItemId;
@@ -15,7 +16,8 @@ use ui::{Cell, ColumnSpec, Menu, Pin, PinKind, Sort, TableSource, Width};
 
 use crate::shared::blend::{self, Joined, Reach};
 use crate::shared::cards::{folder_pin, holding};
-use crate::shared::cells::{self, DATE, NUMBER, TRAILING};
+use crate::shared::cells::{ArtworkCell, DATE, IndexCell, LinkCell, NUMBER, TRAILING, TextCell};
+use crate::shared::format;
 use crate::shared::menus::{folder_menu, playlist_menu};
 use crate::shared::pins::Pinned as _;
 use crate::shared::text::{folded, holds};
@@ -111,11 +113,12 @@ impl PlaylistSource {
     fn index_cell(&self, cell: &Cell<PlaylistField>, playlist: &Playlist, cx: &App) -> AnyElement {
         let origin = Origin::playlist(playlist.id.clone()).named(playlist.name.clone());
         let playing = self.playback.read(cx).playing_from(&origin, cx);
-        let press = cells::toggle(&self.playback, playing, move |playback, cx| {
-            playback.play_origin(origin.clone(), cx)
-        });
-
-        cells::index(cell, playing, true, None, None, press, cx)
+        IndexCell::new(cell)
+            .playing(playing)
+            .toggles(&self.playback, move |playback, cx| {
+                playback.play_origin(origin.clone(), cx)
+            })
+            .into_any_element()
     }
 
     pub(super) fn at(&self, row: usize, cx: &App) -> Option<Playlist> {
@@ -222,12 +225,18 @@ impl PlaylistSource {
         match cell.field {
             PlaylistField::Cover => {
                 let cover = self.library.read(cx).folder_cover(&folder.id);
-                cells::artwork_or(&cell, cover, PinKind::Folder.icon())
+                ArtworkCell::new(&cell, cover)
+                    .fallback(PinKind::Folder.icon())
+                    .into_any_element()
             }
-            PlaylistField::Name => cells::dim(&cell, folder.name.clone(), theme.foreground),
-            PlaylistField::Owner => cells::dim(&cell, holding(folder), theme.muted_foreground),
+            PlaylistField::Name => TextCell::new(&cell, folder.name.clone())
+                .color(theme.foreground)
+                .into_any_element(),
+            PlaylistField::Owner => TextCell::new(&cell, holding(folder))
+                .color(theme.muted_foreground)
+                .into_any_element(),
             PlaylistField::Index | PlaylistField::TrackCount | PlaylistField::Modified => {
-                cells::blank(&cell)
+                cell.frame().into_any_element()
             }
         }
     }
@@ -427,7 +436,7 @@ impl TableSource for PlaylistSource {
             return self.folder_cell(cell, folder, cx);
         }
         let Some(playlist) = self.playlist(cell.row, cx) else {
-            return cells::blank(&cell);
+            return cell.frame().into_any_element();
         };
 
         if cell.field == PlaylistField::Index {
@@ -435,30 +444,36 @@ impl TableSource for PlaylistSource {
         }
 
         match cell.field {
-            PlaylistField::Cover => cells::artwork(&cell, playlist.cover.clone()),
-            PlaylistField::Name => cells::name(
-                &cell,
-                playlist.name.clone(),
-                theme.foreground,
-                self.marks_local(cx) && Shelf::of(&playlist.id).local(),
-            ),
+            PlaylistField::Cover => {
+                ArtworkCell::new(&cell, playlist.cover.clone()).into_any_element()
+            }
+            PlaylistField::Name => TextCell::new(&cell, playlist.name.clone())
+                .color(theme.foreground)
+                .local(self.marks_local(cx) && Shelf::of(&playlist.id).local())
+                .into_any_element(),
             PlaylistField::Owner => match playlist.owner_id.is_empty() {
-                true => cells::dim(&cell, playlist.owner.clone(), muted),
-                false => cells::link(
+                true => TextCell::new(&cell, playlist.owner.clone())
+                    .color(muted)
+                    .into_any_element(),
+                false => LinkCell::new(
                     &cell,
                     "playlist-owner",
                     playlist.owner.clone(),
-                    muted,
                     Destination::User(playlist.owner_id.clone().into()),
-                    None,
-                ),
+                )
+                .color(muted)
+                .into_any_element(),
             },
             PlaylistField::TrackCount => match playlist.track_count == 0 && !playlist.owned {
-                true => cells::blank(&cell),
-                false => cells::dim(&cell, format!("{}", playlist.track_count), muted),
+                true => cell.frame().into_any_element(),
+                false => TextCell::new(&cell, format!("{}", playlist.track_count))
+                    .color(muted)
+                    .into_any_element(),
             },
-            PlaylistField::Modified => cells::dim(&cell, cells::stamp(playlist.modified_at), muted),
-            PlaylistField::Index => cells::blank(&cell),
+            PlaylistField::Modified => TextCell::new(&cell, format::stamp(playlist.modified_at))
+                .color(muted)
+                .into_any_element(),
+            PlaylistField::Index => cell.frame().into_any_element(),
         }
     }
 }

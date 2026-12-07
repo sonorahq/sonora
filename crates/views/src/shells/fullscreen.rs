@@ -28,6 +28,7 @@ use ui::{
 use crate::chrome::{
     Aside, BarParts, COVER_GAP, PlayerBar, SessionsButton, TitleBarOptions, Volume, jam, members,
 };
+use crate::shared::artist_links::ArtistLinks as _;
 use crate::shared::menus::{CardMenu, ItemMenu};
 use crate::shared::now_playing::track_details;
 use crate::shared::transport::{
@@ -911,7 +912,7 @@ impl FullscreenView {
             .when_some(track, |this, track| {
                 this.child(
                     div().flex().w_full().min_w_0().justify_center().child(
-                        shared::cells::artist_links(
+                        ui::InlineLinks::artists(
                             "fullscreen-artists",
                             &track.artist_refs,
                             track.artists.clone(),

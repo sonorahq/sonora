@@ -10,8 +10,8 @@ use ui::{ActiveTheme as _, Avatar, Button, Glowing as _, Label, Switch, Text};
 
 use super::rows::{Row, outward, segmented};
 use super::{Group, SettingsView, Slot, beside, group_label};
-use crate::shared::cells::relative_stamp;
 use crate::shared::confirm::Confirm;
+use crate::shared::format::relative_stamp;
 
 /// How large the app icon stands, in covers.
 const MARK_TILE: f32 = 0.5;
