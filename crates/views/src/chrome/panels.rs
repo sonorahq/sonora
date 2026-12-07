@@ -3060,16 +3060,8 @@ fn release(window: &Window, cx: &mut App) {
     edit(cx, |panels| panels.place(item, from, slot, gap));
 }
 
-/// Takes the item at `index` out of `slot`.
-pub(crate) fn remove(slot: Slot, index: usize, cx: &mut App) {
+fn remove(slot: Slot, index: usize, cx: &mut App) {
     edit(cx, |panels| panels.remove(slot, index));
-}
-
-/// Puts a separator into `slot` at `index`.
-pub(crate) fn add_separator(slot: Slot, index: usize, cx: &mut App) {
-    edit(cx, |panels| {
-        panels.place(Item::Separator, None, slot, index)
-    });
 }
 
 /// Puts the bars back the way a first run has them.

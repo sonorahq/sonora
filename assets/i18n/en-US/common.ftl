@@ -86,7 +86,6 @@ panels-remove = Remove { $name }
 panels-restore = Reset
 panels-done = Done
 panels-separator = Separator
-panels-add-separator = Add separator after
 toolbar-menu = Toolbar
 toolbar-sidebar = Sidebar
 toolbar-sidebar-right = Lyrics and queue

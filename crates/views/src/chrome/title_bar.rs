@@ -106,17 +106,8 @@ pub(crate) struct TitleBar {
     /// The account menu's submenu for each provider with several accounts, by the provider's
     /// slug, kept between frames so an open one stays open.
     providers: HashMap<&'static str, SubmenuState>,
-    /// The menu a right click on the bar opened, where it opened and over which of the bar's
-    /// items, if any.
-    context_menu: Option<(Option<Aimed>, Point<Pixels>)>,
-}
-
-/// An item of the bar a right click landed on: its slot, its index there and what it is.
-#[derive(Clone, Copy)]
-struct Aimed {
-    slot: Slot,
-    index: usize,
-    item: Item,
+    /// Where a right click on the bar opened its menu.
+    context_menu: Option<Point<Pixels>>,
 }
 
 impl EventEmitter<TitleBarEvent> for TitleBar {}
@@ -218,29 +209,11 @@ impl TitleBar {
         }
         let drawn = panels::items(slot, cx)
             .into_iter()
-            .enumerate()
-            .map(|(index, item)| {
+            .map(|item| {
                 let element = match item {
                     Item::Refresh => self.refresh(slot, turn, window, cx),
                     item => panels::control(item, slot, slot.variant(), window, cx),
                 };
-                // A right click on an item opens the bar's menu with what can be done to it.
-                let aimed = Aimed { slot, index, item };
-                let element = element.map(|element| {
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .on_mouse_down(
-                            MouseButton::Right,
-                            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                                cx.stop_propagation();
-                                this.open_menu(Some(aimed), event.position, cx);
-                            }),
-                        )
-                        .child(element)
-                        .into_any_element()
-                });
                 (item, element)
             })
             .collect();
@@ -250,37 +223,21 @@ impl TitleBar {
             .into_any_element()
     }
 
-    /// Opens the bar's menu at `position`, over `aimed` when the click landed on an item. The
-    /// bars have nothing to offer while they are being arranged.
-    fn open_menu(&mut self, aimed: Option<Aimed>, position: Point<Pixels>, cx: &mut Context<Self>) {
+    /// Opens the bar's menu at `position`. The bars have nothing to offer while they are being
+    /// arranged.
+    fn open_menu(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
         if panels::tiled(cx) || !self.options.navigation {
             return;
         }
-        self.context_menu = Some((aimed, position));
+        self.context_menu = Some(position);
         cx.notify();
     }
 
-    /// The menu a right click on the bar opened: what can be done to the item under it, the
-    /// sidebars to show or hide, and the way to the customize page.
+    /// The menu a right click on the bar opened: the sidebars to show or hide, and the way to the
+    /// customize page.
     fn menu(&self, window: &Window, cx: &mut Context<Self>) -> Option<Popup> {
-        let (aimed, position) = self.context_menu?;
+        let position = self.context_menu?;
         let mut items = Vec::new();
-        if let Some(Aimed { slot, index, item }) = aimed {
-            let name = i18n::lookup(panels::label(item), None);
-            items.push(
-                MenuItem::new("toolbar-remove", t!("panels-remove", name = name.as_ref()))
-                    .icon("icons/x.svg")
-                    .on_click(move |_, _, cx| panels::remove(slot, index, cx)),
-            );
-            if Item::Separator.fits(slot) {
-                items.push(
-                    MenuItem::new("toolbar-separator", t!("panels-add-separator"))
-                        .icon("icons/minus.svg")
-                        .on_click(move |_, _, cx| panels::add_separator(slot, index + 1, cx)),
-                );
-            }
-            items.push(MenuItem::separator("toolbar-item-rule"));
-        }
         items.push(
             MenuItem::new("toolbar-sidebar", t!("toolbar-sidebar"))
                 .checked(self.options.sidebar_open)
@@ -600,7 +557,7 @@ impl Render for TitleBar {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                    this.open_menu(None, event.position, cx);
+                    this.open_menu(event.position, cx);
                 }),
             )
             .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _, _| this.grabbed = false))
