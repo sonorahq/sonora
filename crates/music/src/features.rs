@@ -97,6 +97,24 @@ pub trait CollectionRadio: Send + Sync {
     ) -> Result<(Vec<Track>, Option<String>)>;
 }
 
+/// Some of the provider's playlists never end, as an Apple Music station read as a playlist.
+/// Playing one goes on stretch by stretch rather than stopping after what `playlist_tracks`
+/// lists, and it cannot be kept, downloaded or made into a radio, since it is one already.
+#[async_trait]
+pub trait EndlessPlaylists: Send + Sync {
+    /// Whether `playlist_id` is a playlist that never ends.
+    fn endless(&self, playlist_id: &str) -> bool;
+
+    /// The next stretch of the endless playlist `playlist_id`, from its start or from `from`,
+    /// a continuation an earlier call answered with. Tracks started from the playlist's page
+    /// continue with the playlist id itself as the continuation.
+    async fn stretch(
+        &self,
+        playlist_id: &str,
+        from: Option<&str>,
+    ) -> Result<(Vec<Track>, Option<String>)>;
+}
+
 /// The provider lists new releases from the listener's followed artists.
 #[async_trait]
 pub trait NewReleases: Send + Sync {
@@ -359,6 +377,7 @@ pub enum ServiceIds {
 impl Feature for dyn Radio {}
 impl Feature for dyn CollectionRadio {}
 impl Feature for dyn NewReleases {}
+impl Feature for dyn EndlessPlaylists {}
 impl Feature for dyn Pins {}
 impl Feature for dyn PlaylistCovers {}
 impl Feature for dyn PlaylistOrder {}

@@ -129,6 +129,12 @@ impl Queue {
         self.edit(cx, |order| order.set_shuffle(on));
     }
 
+    /// Notes the endless station playback keeps this queue going from, or that it has none, so
+    /// the saved queue brings it back on the next launch.
+    pub(crate) fn follow(&mut self, origin: Option<Origin>, cx: &mut Context<Self>) {
+        self.edit(cx, |order| order.follow(origin));
+    }
+
     /// Restores a saved queue. A queue saved by an older version has one origin for all of it,
     /// which goes to every track except the ones queued by hand.
     pub(crate) fn revive(&mut self, resume: Resume, cx: &mut Context<Self>) -> Option<Track> {

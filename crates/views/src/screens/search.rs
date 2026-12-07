@@ -393,7 +393,7 @@ impl SearchView {
             .filter(|_| self.panel_open(window, cx))
             .and_then(|at| self.offers(cx).into_iter().nth(at));
         match picked {
-            Some(offer) => self.take(offer, cx),
+            Some(offer) => self.take(offer, window, cx),
             None => {
                 let query = self.typed.clone();
                 self.run(&query, cx);
@@ -403,7 +403,7 @@ impl SearchView {
 
     /// Acts on a panel row. A hit, from the history or suggested, opens the way it does in the
     /// results and moves to the top of the history.
-    fn take(&mut self, offer: Offer, cx: &mut Context<Self>) {
+    fn take(&mut self, offer: Offer, window: &mut Window, cx: &mut Context<Self>) {
         match offer {
             Offer::Link(query) => {
                 Sonora::global(cx)
@@ -413,7 +413,7 @@ impl SearchView {
                 self.close_panel(cx);
             }
             Offer::Recent(hit) | Offer::Hit(hit) => {
-                self.open_hit(*hit, cx);
+                self.open_hit(*hit, window, cx);
                 self.close_panel(cx);
             }
         }
@@ -467,9 +467,9 @@ impl SearchView {
                 return Card::new(SharedString::from(offer.key()), label)
                     .tucked()
                     .fallback("icons/search.svg")
-                    .press(move |_, _, cx| {
+                    .press(move |_, window, cx| {
                         cx.stop_propagation();
-                        take.update(cx, |this, cx| this.take(taken.clone(), cx))
+                        take.update(cx, |this, cx| this.take(taken.clone(), window, cx))
                             .ok();
                     })
                     .chosen(chosen)
@@ -740,7 +740,7 @@ impl SearchView {
 
     fn activate_hit(&mut self, _: &Activate, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(hit) = self.selected_hit(window, cx) {
-            self.open_hit(hit, cx);
+            self.open_hit(hit, window, cx);
         }
     }
 
@@ -770,10 +770,15 @@ impl SearchView {
 
     /// What choosing a hit does: a song or station pauses and resumes when it is the one
     /// loaded and starts otherwise, and anything else opens its page. Either way the hit moves
-    /// to the top of the search history.
-    fn open_hit(&mut self, hit: Hit, cx: &mut Context<Self>) {
+    /// to the top of the search history. A provider's station plays rather than opens, and the
+    /// field lets go so the keys steer playback again.
+    fn open_hit(&mut self, hit: Hit, window: &mut Window, cx: &mut Context<Self>) {
         match hit {
             Hit::Song(_) | Hit::Station(_) => hit.toggle(&self.playback, cx),
+            Hit::Playlist(_) if hit.starts(cx) => {
+                hit.toggle(&self.playback, cx);
+                self.leave_field(window, cx);
+            }
             Hit::Artist(_) | Hit::Album(_) | Hit::Playlist(_) => {
                 hit.remember(cx);
                 hit.open_page(cx);
@@ -1334,7 +1339,7 @@ fn pressed(
     move |_, window, cx| {
         me.update(cx, |this, cx| {
             hit.enter(&this.playback, cx);
-            if matches!(hit, Hit::Song(_) | Hit::Station(_)) {
+            if hit.starts(cx) {
                 this.leave_field(window, cx);
             }
         })

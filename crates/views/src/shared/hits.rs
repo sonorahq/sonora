@@ -35,9 +35,13 @@ pub(crate) trait HitCard {
 /// What choosing a search hit does.
 pub(crate) trait HitActions {
     /// What Enter or a click does: a song starts playing with its radio after it, a station
-    /// tunes in, and any other hit opens its page. Either way the hit moves to the top of the
-    /// search history.
+    /// tunes in, a provider's endless station plays, and any other hit opens its page. Either
+    /// way the hit moves to the top of the search history.
     fn enter(&self, playback: &Entity<Playback>, cx: &mut App);
+
+    /// Whether entering the hit plays it rather than opens a page: a song, a radio station, and
+    /// a playlist the provider never ends, which has no page worth opening.
+    fn starts(&self, cx: &App) -> bool;
 
     /// The play button on a hit: pauses or resumes what already plays from it, and starts it
     /// otherwise. The hit moves to the top of the search history.
@@ -147,7 +151,20 @@ impl HitActions for Hit {
         match self {
             Hit::Song(track) => playback.update(cx, |playback, cx| playback.play_radio(track, cx)),
             Hit::Station(station) => tune_all(&station.track(), cx),
+            Hit::Playlist(_) if self.starts(cx) => {
+                if let Some(origin) = self.origin() {
+                    playback.update(cx, |playback, cx| playback.toggle_origin(&origin, cx));
+                }
+            }
             _ => self.open_page(cx),
+        }
+    }
+
+    fn starts(&self, cx: &App) -> bool {
+        match self {
+            Hit::Song(_) | Hit::Station(_) => true,
+            Hit::Playlist(list) => Sonora::global(cx).session.read(cx).endless(&list.id),
+            Hit::Artist(_) | Hit::Album(_) => false,
         }
     }
 

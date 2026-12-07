@@ -1179,6 +1179,14 @@ pub(crate) fn artist_menu(
 /// The tiles of a playlist menu: the heart that keeps someone else's playlist in the library,
 /// the download and the pin.
 fn playlist_tiles(playlist: &Playlist, cx: &App) -> Vec<Tile> {
+    // A station can only be pinned: it is kept nowhere and has no end to download.
+    if Sonora::global(cx).session.read(cx).endless(&playlist.id) {
+        return playlist
+            .pin()
+            .map(|pin| pin_tile(pin, cx))
+            .into_iter()
+            .collect();
+    }
     let kept = (!playlist.owned).then(|| {
         let saved = Sonora::global(cx)
             .library
@@ -1216,13 +1224,18 @@ fn playlist_menu(
     cx: &App,
 ) -> Menu {
     let from = Origin::playlist(playlist.id.clone()).named(playlist.name.clone());
-    let radio = radio_item(
-        RadioSeed::Playlist,
-        &playlist.id,
-        playlist.name.clone(),
-        &playback,
-        cx,
-    );
+    // A station is a radio already, and one built from it would play other songs.
+    let station = Sonora::global(cx).session.read(cx).endless(&playlist.id);
+    let radio = match station {
+        true => None,
+        false => radio_item(
+            RadioSeed::Playlist,
+            &playlist.id,
+            playlist.name.clone(),
+            &playback,
+            cx,
+        ),
+    };
     let copied = playlist.id.clone();
     let id = playlist.id.clone();
     let public = playlist.public;
@@ -1321,11 +1334,15 @@ fn playlist_menu(
     sections(
         item_shell("playlist-context-menu", tiles),
         vec![
-            open_item(
-                Destination::Playlist(id.text().into()),
-                "menu-go-to-playlist",
-                cx,
-            ),
+            // A station plays rather than opens, as in the provider's own app.
+            match station {
+                true => Vec::new(),
+                false => open_item(
+                    Destination::Playlist(id.text().into()),
+                    "menu-go-to-playlist",
+                    cx,
+                ),
+            },
             radio
                 .into_iter()
                 .chain(collection_queue_items(from, playback, cx))
@@ -1568,6 +1585,12 @@ pub(crate) fn pinned_artist(pin: &Pin) -> SavedArtist {
 }
 
 fn sparse_menu(pin: &Pin, playback: Entity<Playback>, cx: &App) -> Menu {
+    // A station plays rather than opens, as in the provider's own app, and is a radio already.
+    let station = pin.kind == PinKind::Playlist
+        && Sonora::global(cx)
+            .session
+            .read(cx)
+            .endless(&state::pinned_item(pin));
     let destination = Destination::from(pin);
     let copied = Shelved::pinned(pin);
     let kind = media_kind(pin.kind);
@@ -1581,8 +1604,11 @@ fn sparse_menu(pin: &Pin, playback: Entity<Playback>, cx: &App) -> Menu {
     sections(
         item_shell("pin-context-menu", vec![pin_tile(pin.clone(), cx)]),
         vec![
-            vec![open],
-            transport_items(pin, playback, cx),
+            match station {
+                true => Vec::new(),
+                false => vec![open],
+            },
+            transport_items(pin, station, playback, cx),
             vec![copy_link_item("copy-pin-link", kind, copied, cx)],
         ],
     )
@@ -1645,12 +1671,20 @@ fn collection_queue_items(origin: Origin, playback: Entity<Playback>, cx: &App) 
     .collect()
 }
 
-fn transport_items(pin: &Pin, playback: Entity<Playback>, cx: &App) -> Vec<MenuItem> {
+/// What a pin's menu offers for playing it. A `station` gets no radio of its own, since one
+/// built from it would play other songs.
+fn transport_items(
+    pin: &Pin,
+    station: bool,
+    playback: Entity<Playback>,
+    cx: &App,
+) -> Vec<MenuItem> {
     let Some(played) = Origin::of_pin(pin) else {
         return Vec::new();
     };
     let seed = match pin.kind {
         PinKind::Album => Some(RadioSeed::Album),
+        PinKind::Playlist if station => None,
         PinKind::Playlist => Some(RadioSeed::Playlist),
         PinKind::Artist => Some(RadioSeed::Artist),
         PinKind::Song | PinKind::Liked | PinKind::Station | PinKind::Folder => None,

@@ -7,7 +7,7 @@ use std::time::Duration;
 use anyhow::Error;
 use gpui::{Context, Entity, EventEmitter, Task};
 use i18n::t;
-use music::features::{Downloads, Qualities};
+use music::features::{Downloads, EndlessPlaylists, Qualities};
 use music::link::Linked;
 use music::{
     Catalog, Features, ItemId, Libraries, Library, MusicApi, MusicProvider, Offer, PlaybackFactory,
@@ -290,6 +290,16 @@ impl Session {
 
     pub fn client(&self) -> Option<Arc<dyn MusicApi>> {
         self.client.clone()
+    }
+
+    /// Whether `id` is a playlist the provider never ends, a station. It plays on as one, and
+    /// it cannot be kept, downloaded or made into a radio, since it is one already.
+    pub fn endless(&self, id: &ItemId) -> bool {
+        !id.is_local()
+            && self
+                .features_of(Shelf::Streaming)
+                .get::<dyn EndlessPlaylists>()
+                .is_some_and(|playlists| playlists.endless(id.as_str()))
     }
 
     /// Whether Offline was selected as the music source. Streaming accounts remain stored.

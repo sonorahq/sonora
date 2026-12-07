@@ -210,6 +210,7 @@ kind-album = Album
 kind-playlist = Playlist
 kind-folder = Folder
 kind-station = Radio station
+kind-provider-station = Station
 
 # song languages
 language-ar = Arabic

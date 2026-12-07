@@ -42,6 +42,10 @@ pub struct Resume<O> {
     pub past: Vec<Stub>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub upcoming: Vec<Stub>,
+    /// The collection the queue was following as an endless station, so the next launch
+    /// follows it again. A station only queued behind something else is not one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub station: Option<O>,
     /// Legacy boundary, read only to migrate queues saved before per-song provenance.
     #[serde(skip_serializing)]
     pub manual: usize,
@@ -97,6 +101,7 @@ impl<O> Default for Resume<O> {
             current: None,
             past: Vec::new(),
             upcoming: Vec::new(),
+            station: None,
             manual: 0,
         }
     }
@@ -308,6 +313,7 @@ fn record<'a, O: Clone + PartialEq + 'a>(
         current,
         past,
         upcoming,
+        station: None,
         manual: 0,
     }
 }
@@ -485,6 +491,8 @@ pub struct Order<O> {
     revision: u64,
     /// Counts the times the suggestions were replaced or dropped.
     suggested: u64,
+    /// The collection the owner keeps this order going from as an endless station.
+    following: Option<O>,
 }
 
 impl<O: Clone + PartialEq> Order<O> {
@@ -499,6 +507,7 @@ impl<O: Clone + PartialEq> Order<O> {
             shuffle,
             revision: 0,
             suggested: 0,
+            following: None,
         }
     }
 
@@ -575,14 +584,30 @@ impl<O: Clone + PartialEq> Order<O> {
 
     /// What to save of this order for the next launch of `provider`, or nothing when it is empty.
     pub fn record(&self, provider: &str) -> Option<Resume<O>> {
-        (!self.blank()).then(|| {
-            record(
+        (!self.blank()).then(|| Resume {
+            station: self.following.clone(),
+            ..record(
                 provider,
                 &self.past,
                 self.current.as_ref(),
                 self.upcoming.iter(),
             )
         })
+    }
+
+    /// The collection this order is kept going from as an endless station, if any.
+    pub fn following(&self) -> Option<&O> {
+        self.following.as_ref()
+    }
+
+    /// Notes the endless station this order is kept going from, or that it has none, so a
+    /// saved queue brings it back. The owner fetches the stretches. This only remembers.
+    pub fn follow(&mut self, origin: Option<O>) {
+        if self.following == origin {
+            return;
+        }
+        self.following = origin;
+        self.changed();
     }
 
     /// Restores a saved queue. A queue saved by an older version has one origin for all of it,
@@ -620,6 +645,9 @@ impl<O: Clone + PartialEq> Order<O> {
                 .chain(self.upcoming.iter())
                 .cloned(),
         );
+        // The saved station is taken as it is: its tracks may all be in the past by now, while
+        // a hand-queued song plays, and it still goes on after that.
+        self.following = resume.station;
         self.changed();
         self.current().cloned()
     }

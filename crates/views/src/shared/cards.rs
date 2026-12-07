@@ -82,7 +82,6 @@ pub(crate) fn playlist_card(
     let origin = Origin::playlist(playlist.id.clone()).named(playlist.name.clone());
     let playing = playback.read(cx).engaged(&origin, cx);
     let pin = playlist.pin();
-    let opened = SharedString::from(playlist.id.text());
 
     Card::new(id, SharedString::from(playlist.name.clone()))
         .aria_description(SharedString::from(playlist.owner.clone()))
@@ -96,12 +95,35 @@ pub(crate) fn playlist_card(
         .underline()
         .meta(ui::ClippedText::new("meta", playlist.owner.clone()))
         .map(|card| playable(card, origin, playing, playback))
-        .press(move |_, _, cx| navigate(Destination::Playlist(opened.clone()), cx))
+        .press({
+            let (opened, playback) = (playlist.clone(), playback.clone());
+            move |_, _, cx| {
+                open_playlist(&opened.id, &opened.name, &playback, cx);
+            }
+        })
         .menu(CardMenu::opener(
             Item::Playlist(playlist.clone()),
             playback.clone(),
         ))
         .when_some(pin, Pinnable::pin)
+}
+
+/// Opens a playlist's page, or plays a station, which has no page worth opening, as in the
+/// provider's own app: a press starts it, or pauses and resumes it while it plays. Says whether
+/// it played, which leaves the listener where they were.
+pub(crate) fn open_playlist(
+    id: &ItemId,
+    name: &str,
+    playback: &Entity<Playback>,
+    cx: &mut App,
+) -> bool {
+    if !Sonora::global(cx).session.read(cx).endless(id) {
+        navigate(Destination::Playlist(id.text().into()), cx);
+        return false;
+    }
+    let origin = Origin::playlist(id.clone()).named(name.to_owned());
+    playback.update(cx, |playback, cx| playback.toggle_origin(&origin, cx));
+    true
 }
 
 /// A folder among the playlists it sits with. It wears the cover of a playlist inside it under
