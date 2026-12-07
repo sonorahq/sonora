@@ -276,6 +276,8 @@ tags-comment = Comment
 # Upcoming releases
 upcoming-for-you = For you
 upcoming-top = Most pre-saved
+upcoming-coming-soon = Coming Soon
+upcoming-top-preadded = Top Pre-Adds
 upcoming-loading = Loading upcoming releases…
 upcoming-empty = There are no upcoming releases to show.
 upcoming-failed = Upcoming releases could not be loaded.

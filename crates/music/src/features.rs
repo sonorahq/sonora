@@ -123,6 +123,8 @@ pub trait UpcomingReleases: Send + Sync {
 pub enum UpcomingKind {
     ForYou,
     TopPresaved,
+    ComingSoon,
+    TopPreadded,
 }
 
 /// An ordered section of upcoming releases.

@@ -290,6 +290,10 @@ pub struct Relationships<'a> {
     pub tracks: Relation<'a>,
     #[serde(deserialize_with = "loose")]
     pub contents: Relation<'a>,
+    #[serde(deserialize_with = "loose")]
+    pub tabs: Relation<'a>,
+    #[serde(deserialize_with = "loose")]
+    pub children: Relation<'a>,
     #[serde(rename = "audio-analysis", deserialize_with = "loose")]
     pub audio_analysis: Relation<'a>,
 }
@@ -1030,9 +1034,8 @@ pub fn release_at(value: &Resource) -> Option<i64> {
     music::ReleaseDate::parse(attributes.release_date.as_str()?)?.upcoming_midnight()
 }
 
-/// The artist's latest release while it is still a pre-release, for the artist page to count
-/// down to.
-fn upcoming(value: &Resource) -> Option<UpcomingRelease> {
+/// A catalog album and its countdown while the release is still ahead.
+pub(crate) fn upcoming(value: &Resource) -> Option<UpcomingRelease> {
     Some(UpcomingRelease {
         release_at: release_at(value)?,
         album: album(value)?,

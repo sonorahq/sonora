@@ -134,6 +134,8 @@ fn section(
     let (id, title) = match section.kind {
         UpcomingKind::ForYou => ("upcoming-for-you", t!("upcoming-for-you")),
         UpcomingKind::TopPresaved => ("upcoming-top", t!("upcoming-top")),
+        UpcomingKind::ComingSoon => ("upcoming-coming-soon", t!("upcoming-coming-soon")),
+        UpcomingKind::TopPreadded => ("upcoming-top-preadded", t!("upcoming-top-preadded")),
     };
     Some(
         div()
@@ -186,9 +188,12 @@ fn card(
 ) -> AnyElement {
     let album = &entry.release.album;
     let id = SharedString::from(album.id.text());
-    let date = Timestamp::from_second(entry.release.release_at)
-        .ok()
-        .and_then(|at| format::release_day(TimeZone::system().to_datetime(at).date()))
+    let date = album
+        .release_date
+        .or_else(|| {
+            let at = Timestamp::from_second(entry.release.release_at).ok()?;
+            format::release_day(TimeZone::system().to_datetime(at).date())
+        })
         .map(release_date_label);
     let presaves = entry.presave_count.map(|count| {
         let formatted = format::count(count);

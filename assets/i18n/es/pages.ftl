@@ -266,6 +266,8 @@ tags-comment = Comentario
 # Próximos lanzamientos
 upcoming-for-you = Para ti
 upcoming-top = Más preguardados
+upcoming-coming-soon = Próximamente
+upcoming-top-preadded = Más preañadidos
 upcoming-loading = Cargando próximos lanzamientos…
 upcoming-empty = No hay próximos lanzamientos para mostrar.
 upcoming-failed = No se pudieron cargar los próximos lanzamientos.
