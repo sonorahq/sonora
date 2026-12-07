@@ -13,7 +13,7 @@ use crate::shared::cards;
 use crate::shared::page::Page;
 use crate::shared::shelves::{self, CardRail, Shelves};
 use crate::shared::trouble;
-use music::{Genre, GenreItem, GenreSection};
+use music::{Featured, Genre, GenreItem, GenreSection};
 
 /// The most shelves an Editors' Picks page can have and still show each of them whole. Past that the page
 /// is long enough already, and its shelves scroll sideways like any other's.
@@ -116,7 +116,12 @@ impl GenreView {
                 let pick = held.detail.read(cx).featured().get(position)?;
                 let card =
                     cards::item_card(("genre-featured", position), &pick.item, &held.playback, cx);
-                Some(card.eyebrow(pick.badge.clone()))
+                // The badge would stand in for what a reader hears after the title, so both
+                // are read: the badge, then who the pick is by.
+                Some(
+                    card.eyebrow(pick.badge.clone())
+                        .description(described(pick)),
+                )
             });
 
         // The rail reaches through the page edges, the way the shelves under it do.
@@ -251,6 +256,20 @@ impl Render for GenreView {
                     ),
             )
             .into_any_element()
+    }
+}
+
+/// What a screen reader reads after a featured pick's title: its badge, then the artist of an
+/// album or the owner of a playlist.
+fn described(pick: &Featured) -> SharedString {
+    let by = match &pick.item {
+        GenreItem::Album(album) => Some(album.artists.as_str()),
+        GenreItem::Playlist(playlist) => Some(playlist.owner.as_str()),
+        _ => None,
+    };
+    match by.filter(|by| !by.is_empty()) {
+        Some(by) => SharedString::from(format!("{}, {by}", pick.badge)),
+        None => SharedString::from(pick.badge.clone()),
     }
 }
 
