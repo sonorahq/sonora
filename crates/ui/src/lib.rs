@@ -131,7 +131,7 @@ pub use popover::{Popover, Popovers};
 pub use popup::Popup;
 pub use qr::Qr;
 pub use radio::Radio;
-pub use rail::Rail;
+pub use rail::{Rail, RailScroll};
 pub use response_graph::{
     GraphEdit, ResponseAxes, ResponseGraph, ResponseGraphState, ResponseNode, ResponsePoint,
 };
