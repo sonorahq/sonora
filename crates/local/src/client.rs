@@ -452,12 +452,25 @@ impl MusicApi for LocalClient {
         })
     }
 
+    /// The artist's songs and their own albums, newest album first.
     async fn artist(&self, artist_id: &str) -> Result<Artist> {
         let scanned = &self.scanned;
         let artist = self
             .artist_by_id(artist_id)
             .cloned()
             .ok_or_else(|| anyhow!("cannot find local artist {artist_id}"))?;
+        let mut albums: Vec<Album> = scanned
+            .albums
+            .iter()
+            .filter(|album| {
+                album
+                    .artist_refs
+                    .iter()
+                    .any(|artist_ref| artist_ref.id.as_ref().map(ItemId::as_str) == Some(artist_id))
+            })
+            .cloned()
+            .collect();
+        albums.sort_by_key(|album| std::cmp::Reverse(album.year));
         Ok(Artist {
             upcoming_release: None,
             name: artist.name,
@@ -476,16 +489,7 @@ impl MusicApi for LocalClient {
                 })
                 .cloned()
                 .collect(),
-            albums: scanned
-                .albums
-                .iter()
-                .filter(|album| {
-                    album.artist_refs.iter().any(|artist_ref| {
-                        artist_ref.id.as_ref().map(ItemId::as_str) == Some(artist_id)
-                    })
-                })
-                .cloned()
-                .collect(),
+            albums,
         })
     }
 
@@ -720,8 +724,8 @@ impl MusicApi for LocalClient {
     }
 
     /// Every other album by any of the page's artists, one artist after another in the
-    /// order the album credits them. Nothing here knows one artist from another beyond the
-    /// tags, so similarity stays out.
+    /// order the album credits them, and each artist's albums newest first. Nothing here knows
+    /// one artist from another beyond the tags, so similarity stays out.
     async fn album_catalogue(
         &self,
         album_id: &str,
@@ -739,6 +743,7 @@ impl MusicApi for LocalClient {
             .iter()
             .filter_map(|artist| artist.id.as_ref().map(ItemId::as_str))
         {
+            let from = also_like.len();
             for album in &scanned.albums {
                 let theirs = album
                     .artist_refs
@@ -748,6 +753,7 @@ impl MusicApi for LocalClient {
                     also_like.push(album.clone());
                 }
             }
+            also_like[from..].sort_by_key(|album| std::cmp::Reverse(album.year));
         }
         Ok(AlbumCatalogue {
             also_like,
@@ -1425,6 +1431,62 @@ mod tests {
         assert_eq!(
             listed(&reopened).await,
             ["local:3", "local:1", "local:2", "local:0"]
+        );
+    }
+
+    #[tokio::test]
+    async fn lists_an_artists_albums_newest_first() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path();
+        let db = Database::at(dir.join("state.sqlite"));
+        let index = Index::new(storage::Cache::at(dir.join("cache.sqlite")));
+        let artist = ArtistRef {
+            name: "Artist".to_owned(),
+            id: Some(ItemId::local("artist")),
+            channel: false,
+        };
+        let album = |id: &str, name: &str, year: i32| Album {
+            id: ItemId::local(id),
+            name: name.to_owned(),
+            artist_refs: vec![artist.clone()],
+            year,
+            ..Album::default()
+        };
+        // the scan lists albums by name
+        let scanned = Scanned {
+            tracks: vec![],
+            albums: vec![
+                album("a", "Alpha", 2001),
+                album("b", "Beta", 2019),
+                album("c", "Gamma", 0),
+                album("d", "Delta", 2010),
+                album("e", "Epsilon", 2019),
+            ],
+            portraits: HashMap::new(),
+            artists: vec![SavedArtist {
+                id: ItemId::local("artist"),
+                name: "Artist".to_owned(),
+                cover: None,
+                added_at: None,
+            }],
+            report: Default::default(),
+        };
+        let client = LocalClient::new(scanned, db, index);
+        let names = |albums: &[Album]| -> Vec<String> {
+            albums.iter().map(|album| album.name.clone()).collect()
+        };
+
+        let page = client.artist("artist").await.unwrap();
+        // the same year keeps name order, and an album without a year goes last
+        assert_eq!(
+            names(&page.albums),
+            ["Beta", "Epsilon", "Delta", "Alpha", "Gamma"]
+        );
+
+        let more_by = client.album_catalogue("d", None).await.unwrap();
+        assert_eq!(
+            names(&more_by.also_like),
+            ["Beta", "Epsilon", "Alpha", "Gamma"]
         );
     }
 }
