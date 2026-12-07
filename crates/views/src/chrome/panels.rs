@@ -76,8 +76,10 @@ const RESTING: f32 = 0.55;
 const TILE_GROUP: &str = "panel-tile";
 /// The hover group of the badge, which brightens its cross.
 const BADGE_GROUP: &str = "panel-badge";
-/// How strong the outline of a slot that can take an item is.
+/// How strong the outline of the slot the held item would land in is.
 const OUTLINE: f32 = 0.35;
+/// How strongly the ground under a slot that can take an item tints its background.
+const GROUND: f32 = 0.05;
 /// The card a held item shrinks into, as a share of a control's height.
 const CHIP: f32 = 1.5;
 /// Where the pointer holds that card, as shares of its width and height.
@@ -145,9 +147,12 @@ pub(crate) struct Arranging {
     landing: Rc<RefCell<Option<Landing>>>,
     /// The item held at the pointer.
     lift: RefCell<Option<Lift>>,
-    /// How strongly each slot's outline shows, by slot: fully while the slot can take the held
+    /// How strongly each slot's ground shows, by slot: fully while the slot can take the held
     /// item, and not at all while it cannot.
     outlines: RefCell<[Sprung; Slot::ALL.len()]>,
+    /// How strongly each slot's outline shows, by slot: fully while the held item would land in
+    /// it, and not at all otherwise.
+    aimed: RefCell<[Sprung; Slot::ALL.len()]>,
     /// The order each slot drew its items and hole in last frame, a hole or landing tile as `None`.
     orders: RefCell<[Vec<Option<Item>>; Slot::ALL.len()]>,
     /// Whether each slot's order changed this frame. Its items fly only then, since a hole
@@ -335,6 +340,7 @@ impl Arranging {
                 landing: Rc::default(),
                 lift: RefCell::new(None),
                 outlines: RefCell::new([Sprung::at(1.); Slot::ALL.len()]),
+                aimed: RefCell::new([Sprung::at(0.); Slot::ALL.len()]),
                 orders: RefCell::default(),
                 reordered: Cell::new([true; Slot::ALL.len()]),
             });
@@ -1336,9 +1342,9 @@ pub(crate) fn tidy(
     out
 }
 
-/// Wraps a slot while the bars are arranged: a dashed outline that takes a dragged item, named
-/// for screen readers as the list it is. While an item is in flight, only the slots that can
-/// take it keep their outline.
+/// Wraps a slot while the bars are arranged: a faint ground right under its items that takes a
+/// dragged item, named for screen readers as the list it is. While an item is held, only the
+/// slots that can take it keep their ground, and the one it would land in is outlined.
 pub(crate) fn frame(slot: Slot, base: Stateful<Div>, window: &Window, cx: &App) -> Stateful<Div> {
     let theme = *cx.theme();
     let open = Arranging::held(cx).is_none_or(|(item, _)| item.fits(slot));
@@ -1357,24 +1363,30 @@ pub(crate) fn frame(slot: Slot, base: Stateful<Div>, window: &Window, cx: &App) 
         };
         this.outlines.borrow_mut()[slot as usize].follow(target, CARD, MORPH_REST, window, cx)
     });
+    let aimed = Arranging::read(cx).map_or(0., |this| {
+        let target = match Arranging::aim(cx).is_some_and(|(aimed, _)| aimed == slot) {
+            true => 1.,
+            false => 0.,
+        };
+        this.aimed.borrow_mut()[slot as usize].follow(target, CARD, MORPH_REST, window, cx)
+    });
     let safe = theme.metrics.pad * SAFE;
     let bar_inside = theme.metrics.pad * BAR_INSIDE;
     let bar_near = theme.metrics.pad * BAR_NEAR;
-    // The room it keeps around its items reaches out past where they stand rather than pushing
-    // them in, so they never move as the outline fades in and out around them.
+    // The ground lies right under its items with their own corners, so it keeps clear of the
+    // window's edges and never moves what it holds.
     let snap = |value: Pixels| window.pixel_snap(value);
-    let room = snap(theme.metrics.pad / 2.);
-    // Its corner follows the corners of the items inside it at the room it keeps around them.
-    let radius = theme.radius + room;
+    let radius = theme.radius;
     let own = carry(slot, cx);
     let above = match slot {
         Slot::Library => carry(Slot::Sidebar, cx),
         _ => Pixels::ZERO,
     };
     let smooth_edge = own != Pixels::ZERO || above != Pixels::ZERO;
-    // The outline lies over the slot rather than around it, so it never moves what it frames.
-    // It is a solid line, since dashes laid out afresh as the slot grows shimmer along it. While
-    // a gap opens or closes, the moving edge leaves the pixel grid so it glides by fractions.
+    // The ground and its outline lie over the slot rather than around it, so they never move
+    // what they hold. The outline is a solid line, since dashes laid out afresh as the slot
+    // grows shimmer along it. While a gap opens or closes, the moving edge leaves the pixel grid
+    // so it glides by fractions.
     let outline = div()
         .absolute()
         .map(|this| match (slot.stacks(), trailing(slot), smooth_edge) {
@@ -1399,11 +1411,12 @@ pub(crate) fn frame(slot: Slot, base: Stateful<Div>, window: &Window, cx: &App) 
                 .pixel_snap_x(false),
         })
         .rounded(radius)
+        .bg(theme.foreground.opacity(GROUND * shown * outlined))
         .border_1()
-        .border_color(theme.primary.opacity(OUTLINE * shown * outlined));
+        .border_color(theme.primary.opacity(OUTLINE * shown * outlined * aimed));
     // An empty slot is already as large as one item, so the first one dropped in fills it
     // without the slot growing.
-    let one = |side: Pixels| snap(side * shown) + room * 2.;
+    let one = |side: Pixels| snap(side * shown);
     let item = item_size(slot, window, cx);
 
     base.role(Role::List)
@@ -1421,8 +1434,6 @@ pub(crate) fn frame(slot: Slot, base: Stateful<Div>, window: &Window, cx: &App) 
                 .min_h(one(item.height)),
         })
         .gap_0()
-        .p(room)
-        .m(-room)
         .child(outline)
         .on_drag_move(move |event: &DragMoveEvent<DraggedItem>, _, cx| {
             let position = event.event.position;
