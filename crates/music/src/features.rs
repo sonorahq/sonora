@@ -307,6 +307,28 @@ pub struct SongArrival(pub Arrival);
 /// playlist keeps the order its curator gave it.
 pub struct PlaylistArrival(pub Arrival);
 
+/// The provider is a public streaming service, so a scrobbled listen can name the service and
+/// link to the track's page. A library of the listener's own, on disk or on their own server,
+/// leaves it out, since ListenBrainz asks that such a listen name no service.
+pub struct PublicService {
+    /// The service's canonical domain, the way ListenBrainz names services, such as
+    /// `spotify.com`.
+    pub domain: &'static str,
+    /// Which of the service's own ids a listen carries beside the track's page.
+    pub ids: ServiceIds,
+}
+
+/// The ids of a [`PublicService`] that ListenBrainz keeps apart from the page of a listen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ServiceIds {
+    /// Only the page.
+    Page,
+    /// Spotify's links to the track, its album and its artists.
+    Spotify,
+    /// The YouTube video id, which is the track's own id.
+    YouTube,
+}
+
 impl Feature for dyn Radio {}
 impl Feature for dyn CollectionRadio {}
 impl Feature for dyn NewReleases {}
@@ -333,3 +355,4 @@ impl Feature for Qualities {}
 impl Feature for DownloadGap {}
 impl Feature for SongArrival {}
 impl Feature for PlaylistArrival {}
+impl Feature for PublicService {}

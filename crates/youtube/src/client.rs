@@ -196,12 +196,7 @@ impl MusicApi for YouTubeClient {
             tokio::join!(self.api.artist(artist_id), self.api.discography(artist_id));
         let mut artist = artist?;
         self.hydrate_durations(&mut artist.top_tracks).await;
-        let mut tracks: Vec<Track> = artist
-            .top_tracks
-            .into_iter()
-            .enumerate()
-            .map(|(index, track)| wire::track(track, index as u32))
-            .collect();
+        let mut tracks: Vec<Track> = artist.top_tracks.into_iter().map(wire::track).collect();
         let ranked = async {
             match artist.songs {
                 Some(songs) => self.playlist_tracks(&songs).await,
@@ -268,8 +263,7 @@ impl MusicApi for YouTubeClient {
             .liked_songs_resolved()
             .await?
             .into_iter()
-            .enumerate()
-            .map(|(index, track)| wire::track(track, index as u32))
+            .map(wire::track)
             .collect())
     }
 
@@ -328,7 +322,7 @@ impl MusicApi for YouTubeClient {
             liked: None,
             views: None,
         };
-        let mut track = wire::track(source, 0);
+        let mut track = wire::track(source);
         track.cover = details
             .get("thumbnail")
             .and_then(|thumbnail| wire::cover(&collect_thumbnails(thumbnail)))
@@ -514,11 +508,7 @@ impl MusicApi for YouTubeClient {
     async fn playlist_covers(&self, playlist_id: &str, wanted: usize) -> Result<Vec<String>> {
         let mut tracks = self.api.playlist_page(playlist_id).await?.tracks;
         tracks = self.api.swap_playable(tracks).await;
-        let tracks: Vec<Track> = tracks
-            .into_iter()
-            .enumerate()
-            .map(|(index, track)| wire::track(track, index as u32))
-            .collect();
+        let tracks: Vec<Track> = tracks.into_iter().map(wire::track).collect();
         Ok(music::distinct_covers(&tracks, wanted))
     }
 
@@ -526,8 +516,7 @@ impl MusicApi for YouTubeClient {
         Ok(search::tracks(&self.api, query)
             .await?
             .into_iter()
-            .enumerate()
-            .map(|(index, track)| wire::track(track, index as u32))
+            .map(wire::track)
             .collect())
     }
 

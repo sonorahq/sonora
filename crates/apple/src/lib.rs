@@ -28,7 +28,7 @@ use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use music::features::{
     AiMarks, Downloads, EditableLibrary, Keeps, NewReleases, Pins, PlaylistArrival,
-    PlaylistFolders, Qualities, Radio, SongArrival,
+    PlaylistFolders, PublicService, Qualities, Radio, ServiceIds, SongArrival,
 };
 use music::{
     Arrival, Catalog, Features, InputSource, MusicApi as _, MusicProvider, PromptSink,
@@ -151,7 +151,11 @@ fn session(client: AppleClient, profile: music::UserProfile) -> ProviderSession 
             .fact(Downloads)
             .fact(Qualities(stream::QUALITIES))
             .fact(SongArrival(Arrival::NewestFirst))
-            .fact(PlaylistArrival(Arrival::OldestFirst)),
+            .fact(PlaylistArrival(Arrival::OldestFirst))
+            .fact(PublicService {
+                domain: "music.apple.com",
+                ids: ServiceIds::Page,
+            }),
         api,
     }
 }

@@ -1202,9 +1202,10 @@ impl DeezerClient {
 
 #[async_trait]
 impl MusicApi for DeezerClient {
-    /// No link for a smart tracklist or a Flow, since Deezer makes each for one listener.
+    /// No link for a smart tracklist or a Flow, since Deezer makes each for one listener, nor
+    /// for an upload of the listener's own, whose id is negative.
     fn share_url(&self, kind: MediaKind, id: &str) -> Option<String> {
-        if id.starts_with(wire::SMART) || id.starts_with(wire::FLOW) {
+        if id.starts_with(wire::SMART) || id.starts_with(wire::FLOW) || id.starts_with('-') {
             return None;
         }
         let kind = match kind {
