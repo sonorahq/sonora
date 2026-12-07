@@ -260,12 +260,14 @@ impl Releases {
         {
             return;
         }
-        let Some(slug) = session.provider_slug() else {
+        let (Some(slug), Some(account)) = (session.provider_slug(), account(session)) else {
             return;
         };
 
         let cache = self.cache.clone();
-        let read = self.io.spawn_blocking(move || newest(&cache, slug));
+        let read = self
+            .io
+            .spawn_blocking(move || newest(&cache, slug, &account));
         self.peeking = Some(cx.spawn(async move |this, cx| {
             let stored = read.await.ok().flatten();
             this.update(cx, |this, cx| {
@@ -433,6 +435,7 @@ impl Releases {
             return;
         };
         let slug = session.provider_slug().unwrap_or("streaming");
+        let listener = account(session);
 
         let full_listing = artists.is_none();
         if full_listing {
@@ -585,9 +588,10 @@ impl Releases {
                 cx.notify();
                 newest
             });
-            if let Ok(Some(newest)) = newest {
+            if let (Ok(Some(newest)), Some(account)) = (newest, listener) {
                 let albums = newest.as_ref().clone();
-                io.spawn_blocking(move || keep_newest(&newest_cache, slug, albums, started))
+                let key = newest_key(slug, &account);
+                io.spawn_blocking(move || keep_newest(&newest_cache, &key, albums, started))
                     .await
                     .ok();
             }
@@ -650,10 +654,10 @@ impl Releases {
     }
 }
 
-/// The newest releases stored for the provider `slug`, or `None` when none were stored or they
-/// cannot be read. This blocks on sqlite.
-fn newest(cache: &storage::Cache, slug: &str) -> Option<Newest> {
-    let stored = cache.read(&newest_key(slug), |text| {
+/// The newest releases stored for `account` on the provider `slug`, or `None` when none were
+/// stored or they cannot be read. This blocks on sqlite.
+fn newest(cache: &storage::Cache, slug: &str, account: &str) -> Option<Newest> {
+    let stored = cache.read(&newest_key(slug, account), |text| {
         serde_json::from_str::<Newest>(text).ok()
     });
     match stored {
@@ -665,23 +669,33 @@ fn newest(cache: &storage::Cache, slug: &str) -> Option<Newest> {
     }
 }
 
-/// Stores the newest releases of the feed read for the provider `slug` from `started` on,
-/// unless a later read stored its own already. This blocks on sqlite.
-fn keep_newest(cache: &storage::Cache, slug: &str, albums: Vec<Album>, started: i64) {
+/// Stores the newest releases of the feed read from `started` on under `key`, unless a later
+/// read stored its own already. This blocks on sqlite.
+fn keep_newest(cache: &storage::Cache, key: &str, albums: Vec<Album>, started: i64) {
     let stored = Newest {
         saved: now(),
         albums,
     };
     let written = serde_json::to_string(&stored)
         .map_err(anyhow::Error::from)
-        .and_then(|value| cache.write_newer(&newest_key(slug), &value, started));
+        .and_then(|value| cache.write_newer(key, &value, started));
     if let Err(error) = written {
         log::warn!("releases: cannot store the newest releases: {error:#}");
     }
 }
 
-fn newest_key(slug: &str) -> String {
-    format!("releases-newest-v1/{slug}")
+/// Where the newest releases of one account are kept. They come from the artists that
+/// account follows, so another account on the same provider never reads them.
+fn newest_key(slug: &str, account: &str) -> String {
+    format!("releases-newest-v2/{slug}/{account}")
+}
+
+/// The id of the signed-in account, which the newest releases are stored under.
+fn account(session: &Session) -> Option<String> {
+    match session.state() {
+        SessionState::SignedIn(profile) => Some(profile.id.clone()),
+        _ => None,
+    }
 }
 
 /// Keeps confirmed edits visible until the provider's followed list catches up.
