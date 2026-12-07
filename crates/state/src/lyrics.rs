@@ -357,8 +357,10 @@ impl Lyrics {
             };
             self.show(&id, &found, &query, cx);
             // A source that has not answered yet, such as one that failed last time, is asked
-            // again behind the held answer, which stays up unless that source beats it.
-            if !covered && self.task.is_none() {
+            // again behind the held answer, which stays up unless that source beats it. The
+            // lookup ranks the held answer along with what arrives, so it takes over from a
+            // ranking `show` started.
+            if !covered {
                 self.settled = false;
                 self.task = Some(ahead.unwrap_or_else(|| self.fetch(id, track, cx)));
             }
@@ -399,9 +401,10 @@ impl Lyrics {
     fn show(&mut self, id: &TrackId, found: &Found, query: &LyricsQuery, cx: &mut Context<Self>) {
         let ranking = self.ranking(query.clone());
         if let Some(shown) = found.shown.as_ref().filter(|shown| {
-            shown.ranking.query == ranking.query && shown.ranking.enabled == ranking.enabled
+            shown.ranking.query.asks_same(&ranking.query)
+                && shown.ranking.enabled == ranking.enabled
         }) {
-            if shown.ranking == ranking {
+            if shown.ranking.ranks_like(&ranking) {
                 log::debug!("lyrics: showing the answer ranked ahead");
                 return self.put(shown, cx);
             }
@@ -450,7 +453,7 @@ impl Lyrics {
         let ranked = found
             .shown
             .as_ref()
-            .is_some_and(|shown| shown.ranking == ranking);
+            .is_some_and(|shown| shown.ranking.ranks_like(&ranking));
         let ranking_now = self
             .preparing
             .iter()
@@ -1175,6 +1178,16 @@ struct Ranking {
 }
 
 impl Ranking {
+    /// Whether `other` ranks the same way for a query that asks the same, so a ranking made
+    /// before the decoder corrected the song's length still stands.
+    fn ranks_like(&self, other: &Ranking) -> bool {
+        self.query.asks_same(&other.query)
+            && self.enabled == other.enabled
+            && self.priority == other.priority
+            && self.worded_first == other.worded_first
+            && self.scripts == other.scripts
+    }
+
     /// `hits` in the order and shape they are shown in.
     fn order(&self, hits: Vec<LyricsHit>, romanizer: &mut Romanizer) -> Vec<LyricsHit> {
         ordered_with_romanizer(
