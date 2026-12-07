@@ -112,6 +112,8 @@ pub struct Detail {
     playlist_revision: Option<Vec<u8>>,
     playlist_mix: Option<PlaylistMix>,
     transition_editor: Option<TransitionEditor>,
+    /// A transition save, kept apart from its editor so closing the editor never cancels it.
+    transition_save: Option<Task<()>>,
     mix_task: Option<Task<()>>,
     mix_request: Option<AbortHandle>,
     also_like: Vec<Album>,
@@ -279,6 +281,7 @@ impl Detail {
             playlist_revision: None,
             playlist_mix: None,
             transition_editor: None,
+            transition_save: None,
             mix_task: None,
             mix_request: None,
             also_like: Vec::new(),
@@ -815,10 +818,6 @@ impl Detail {
                         }
                     },
                 }
-                // Without a mix load to follow, an editor waiting on one closes now.
-                if this.mix_task.is_none() {
-                    this.refresh_transition(cx);
-                }
                 cx.notify();
             })
             .ok();
@@ -977,6 +976,7 @@ impl Detail {
         self.task = None;
         self.clear_mix();
         self.transition_editor = None;
+        self.transition_save = None;
         self.fill = None;
         if let Some(request) = self.request.take() {
             request.abort();

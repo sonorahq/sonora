@@ -21,8 +21,8 @@ pub struct TransitionEditor {
     saved: Option<TransitionDraft>,
     draft: Option<TransitionDraft>,
     expanded: bool,
-    /// Set when a save left Spotify's recipe or revision unknown, until the reload reads it.
-    stale: bool,
+    /// Set while this editor's save runs; the save itself is held by `Detail`.
+    saving: bool,
     busy: Option<Task<()>>,
     request: Option<AbortHandle>,
 }
@@ -53,7 +53,7 @@ impl TransitionEditor {
     }
 
     pub fn busy(&self) -> bool {
-        self.busy.is_some()
+        self.busy.is_some() || self.saving
     }
 
     /// A preview plays the saved recipe, so an edited draft must be saved first.
@@ -115,24 +115,38 @@ impl Detail {
         {
             return;
         }
-        self.analyze_transition(outgoing, false, cx);
+        self.analyze_transition(outgoing, false, None, cx);
     }
 
-    /// Reads the pair again once the reloaded playlist brings the revision a save left behind.
+    /// Reads the pair again when the loaded mix has moved past the editor's revision, keeping
+    /// an unsaved draft, or closes the editor when the pair can no longer be edited.
     pub(super) fn refresh_transition(&mut self, cx: &mut Context<Self>) {
-        let Some(editor) = self.transition_editor().filter(|editor| editor.stale) else {
+        let Some(current) = self.playlist_mix().and_then(|mix| mix.revision.clone()) else {
+            return;
+        };
+        let Some(editor) = self
+            .transition_editor()
+            .filter(|editor| !editor.busy() && editor.pair.revision != current)
+        else {
             return;
         };
         let (outgoing, expanded) = (editor.pair.outgoing, editor.expanded);
+        let pending = editor.draft.filter(|draft| Some(*draft) != editor.saved);
         self.transition_editor = None;
         if self.can_edit_transition(outgoing, cx) {
-            self.analyze_transition(outgoing, expanded, cx);
+            self.analyze_transition(outgoing, expanded, pending, cx);
         } else {
             cx.notify();
         }
     }
 
-    fn analyze_transition(&mut self, outgoing: u32, expanded: bool, cx: &mut Context<Self>) {
+    fn analyze_transition(
+        &mut self,
+        outgoing: u32,
+        expanded: bool,
+        pending: Option<TransitionDraft>,
+        cx: &mut Context<Self>,
+    ) {
         let Some((id, revision, index)) = self.transition_target(outgoing) else {
             return;
         };
@@ -155,9 +169,15 @@ impl Detail {
                 editor.request = None;
                 match loaded {
                     Ok(analysis) => {
-                        editor.draft = Some(analysis.initial);
-                        editor.saved = editor.draft;
+                        editor.saved = Some(analysis.initial);
+                        editor.draft = pending
+                            .filter(|draft| {
+                                draft.preset == DraftPreset::Auto || draft.fits(&analysis.tracks)
+                            })
+                            .or(editor.saved);
                         editor.analysis = Some(Arc::new(analysis));
+                        // The playlist may have moved on while this pair was read.
+                        this.refresh_transition(cx);
                     }
                     Err(error) => {
                         this.transition_editor = None;
@@ -176,7 +196,7 @@ impl Detail {
             saved: None,
             draft: None,
             expanded,
-            stale: false,
+            saving: false,
             busy: Some(busy),
             request: Some(abort),
         });
@@ -306,41 +326,41 @@ impl Detail {
                 }
             }
         });
-        let abort = request.abort_handle();
-        let busy = cx.spawn(async move |this, cx| {
+        // The save outlives its editor: once the write may have landed, the playlist must reload.
+        self.transition_save = Some(cx.spawn(async move |this, cx| {
             let result = join(request).await;
             this.update(cx, |this, cx| {
-                let Some(editor) = this.transition_editor.as_mut() else {
-                    return;
-                };
-                editor.request = None;
-                editor.busy = None;
-                match result {
-                    // Only a custom recipe is known as saved; Automatic is Spotify's to choose.
-                    Ok(revision) if draft.preset != DraftPreset::Auto => {
-                        editor.pair.revision = revision;
-                        editor.saved = Some(draft);
-                    }
-                    result => {
-                        if let Err(error) = result {
-                            log::warn!("detail: cannot save the transition: {error:#}");
-                            Toasts::show(Outcome::Failed, "playlist-transition-save-failed", cx);
+                this.transition_save = None;
+                let editor = this
+                    .transition_editor
+                    .as_mut()
+                    .filter(|editor| editor.saving);
+                if let Some(editor) = editor {
+                    editor.saving = false;
+                    match &result {
+                        // Only a custom recipe is known as saved; Automatic is Spotify's to
+                        // choose, so the reload's new revision reads it again.
+                        Ok(revision) if draft.preset != DraftPreset::Auto => {
+                            editor.pair.revision.clone_from(revision);
+                            editor.saved = Some(draft);
                         }
-                        // The write may have landed before a failed read-back, so read both again.
-                        editor.stale = true;
-                        editor.analysis = None;
-                        editor.saved = None;
-                        editor.draft = None;
+                        Ok(_) => editor.draft = editor.saved,
+                        // A failed save keeps the draft, and a write that landed before its
+                        // read-back failed shows up as a new revision on reload.
+                        Err(_) => {}
                     }
+                }
+                if let Err(error) = result {
+                    log::warn!("detail: cannot save the transition: {error:#}");
+                    Toasts::show(Outcome::Failed, "playlist-transition-save-failed", cx);
                 }
                 this.load(Collection::Playlist, id, true, cx);
                 cx.notify();
             })
             .ok();
-        });
+        }));
         if let Some(editor) = self.transition_editor.as_mut() {
-            editor.busy = Some(busy);
-            editor.request = Some(abort);
+            editor.saving = true;
         }
         cx.notify();
     }
