@@ -686,10 +686,12 @@ impl LibraryView {
     fn header(&self, cx: &Context<Self>) -> AnyElement {
         let state = self.tracks().read(cx);
         let delegate = state.delegate();
-        let listed = delegate.row_count();
+        let kept = delegate.kept();
+        let listed = kept.len();
         // While the songs are still arriving, the providers' own totals are the count to show,
-        // so it does not climb a page at a time. A filter counts what it kept.
-        let count = match self.table(Section::Songs).filtering(cx) {
+        // so it does not climb a page at a time. A filter counts what it kept, and a search,
+        // which only finds songs, changes neither the count nor the runtime.
+        let count = match self.table(Section::Songs).narrowed(cx) {
             true => listed,
             false => {
                 let library = self.library.read(cx);
@@ -707,8 +709,9 @@ impl LibraryView {
         let duration = match self.duration.get() {
             Some((cached, duration)) if cached == revision => duration,
             _ => {
-                let duration = (0..listed)
-                    .filter_map(|display| delegate.source().peek(delegate.row(display), cx))
+                let duration = kept
+                    .iter()
+                    .filter_map(|&row| delegate.source().peek(row, cx))
                     .map(|track| track.duration)
                     .sum();
                 self.duration.set(Some((revision, duration)));
