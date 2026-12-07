@@ -40,6 +40,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - New Releases is no longer in the sidebar by default. Add it back from Customize panels.
 - New Releases groups releases under This week, Last week and each month before instead of a heading for every day.
 - Playing a song you found with a song list's search queues the whole list after it, and the search no longer changes the song count and runtime at the top. Filters still narrow both.
+- Spotify through Soloist plays on the output device picked in Settings → Sound instead of always on the system default, unless the device is set to play directly.
 
 ### Fixed
 

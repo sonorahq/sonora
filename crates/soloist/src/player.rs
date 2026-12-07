@@ -470,6 +470,10 @@ impl Player for Remote {
         cfg!(windows)
     }
 
+    fn takes_device_at_start(&self) -> bool {
+        true
+    }
+
     fn within(&self, collection: Option<&Collection>) {
         *self.within.lock().unwrap() = collection.cloned();
     }

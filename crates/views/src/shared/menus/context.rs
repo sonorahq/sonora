@@ -40,6 +40,9 @@ const SUBMENU_WIDTH: Pixels = px(220.);
 /// How tall a submenu of playlists, artists or folders grows before it scrolls.
 const SUBMENU_HEIGHT: Pixels = px(360.);
 
+/// The icon of an entry that opens an album, artist, playlist or folder page.
+const OPEN_ICON: &str = "icons/square-arrow-out-up-right.svg";
+
 /// Something a context menu can open on, wherever it was clicked.
 #[derive(Clone)]
 pub(crate) enum Item {
@@ -621,7 +624,7 @@ fn open_item(destination: Destination, key: &'static str, cx: &App) -> Vec<MenuI
 
     vec![
         MenuItem::new("open-page", i18n::lookup(key, None))
-            .icon("icons/info.svg")
+            .icon(OPEN_ICON)
             .on_click(move |_, _, cx| navigate(destination.clone(), cx)),
     ]
 }
@@ -1137,7 +1140,7 @@ pub(crate) fn artist_menu(
         true => Vec::new(),
         false => vec![
             MenuItem::new("open-artist", t!("menu-go-to-artist"))
-                .icon("icons/info.svg")
+                .icon(OPEN_ICON)
                 .on_click(move |_, _, cx| navigate(Destination::Artist(opened.text().into()), cx)),
         ],
     };
@@ -1569,7 +1572,10 @@ fn sparse_menu(pin: &Pin, playback: Entity<Playback>, cx: &App) -> Menu {
     let copied = Shelved::pinned(pin);
     let kind = media_kind(pin.kind);
     let open = MenuItem::new("open-pin", i18n::lookup(open_key(pin.kind), None))
-        .icon("icons/info.svg")
+        .icon(match pin.kind {
+            PinKind::Song => "icons/info.svg",
+            _ => OPEN_ICON,
+        })
         .on_click(move |_, _, cx| navigate(destination.clone(), cx));
 
     sections(
