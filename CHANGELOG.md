@@ -24,9 +24,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Turn on Block AI music under Settings → Playback to keep songs marked as made by AI out of your queue and radio on Spotify, Deezer, Tidal, Apple Music and YouTube Music.
 - Reorder the songs of your own YouTube Music playlists by dragging them.
 - Navidrome smart playlists can match on mood, composer, grouping, release type and record label, and Custom field lets a rule test any other tag your server reads.
+- `"frame_cap"` under `appearance` in settings.json caps how many frames a second Sonora draws from the next start, to spare the GPU on a high refresh rate display, such as `"frame_cap": 120`.
 
 ### Changed
 
+- Throttle inactive window moved out of Settings into settings.json, where `battery_saver` now takes a frame rate, such as `"battery_saver": 30`.
 - Clearing the search in a song list scrolls back to the song you picked.
 - Local artist pages and the More by row of local albums list releases newest first instead of by name.
 - New Releases is no longer in the sidebar by default. Add it back from Customize panels.

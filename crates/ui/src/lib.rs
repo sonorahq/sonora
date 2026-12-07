@@ -116,7 +116,7 @@ pub use metrics::{LEADING, Metrics, Rounding, RowSize, Text, snapped, text_width
 pub use modal::{Modal, ModalFocus, corners};
 pub use motion::{
     Entrance, Fading, Glow, Glowed, Glowing, HoverFade, Motion, Motioned, PRESS_SCALE,
-    PRESS_SCALE_CARD, Pace, Pressing, Rising, Saver, Springs, Sprung, Stillness, Veiled, css_ease,
+    PRESS_SCALE_CARD, Pace, Pressing, Rising, Springs, Sprung, Stillness, Veiled, css_ease,
     css_ease_out, dim_span, ease_in_out_cubic, ease_in_out_expo, ease_out_cubic, ease_out_expo,
     ease_out_quad, entrance_span, glow_fill, mix, paced, spring,
 };

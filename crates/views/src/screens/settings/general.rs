@@ -3,10 +3,9 @@ use gpui::{AnyElement, Context, SharedString};
 use i18n::{Language, t};
 use router::Screen;
 use state::Source;
-use ui::{Label, MenuItem, Picker, Saver, Switch};
+use ui::{MenuItem, Picker, Switch};
 
 use super::Row;
-use super::rows::Stepper;
 use super::{Group, LANGUAGES, SettingsView, Slot};
 use crate::shared::popups::matches_query;
 
@@ -26,8 +25,7 @@ impl SettingsView {
             ]),
             Group::new("settings-group-window")
                 .rows([Slot::Tray, Slot::TrayIcon, Slot::NowPlayingOnFileOpen])
-                .rows(taskbar_slots())
-                .rows([Slot::Saver]),
+                .rows(taskbar_slots()),
             Group::new("settings-group-context-menus").rows([Slot::AdaptiveMenu]),
         ]
     }
@@ -189,41 +187,6 @@ impl SettingsView {
         );
 
         Row::new(t!("settings-language"), picker).into_any_element()
-    }
-
-    /// The frame cap of a window in the background as a stepper: minus caps it lower, plus
-    /// lifts it towards no cap at all.
-    pub(super) fn saver_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let current = self.settings.read(cx).saver();
-        let place = Saver::ALL
-            .iter()
-            .position(|saver| *saver == current)
-            .unwrap_or_default();
-        // the savers run from no cap to the lowest, so a lower cap is the next one along
-        let lower = Saver::ALL.get(place + 1).copied();
-        let higher = place
-            .checked_sub(1)
-            .and_then(|place| Saver::ALL.get(place))
-            .copied();
-        let stepper = Stepper::new(
-            Label::new(current.label())
-                .steady(Saver::ALL.map(Saver::label))
-                .spoken("settings-saver-value"),
-            [
-                ("saver-lower", t!("settings-saver-lower"), lower),
-                ("saver-higher", t!("settings-saver-higher"), higher),
-            ],
-        )
-        .group("settings-saver-stepper", t!("settings-saver"))
-        .on_step(cx.listener(|this, saver: &Saver, _, cx| {
-            this.settings
-                .update(cx, |settings, cx| settings.set_saver(*saver, cx));
-            cx.notify();
-        }));
-
-        Row::new(t!("settings-saver"), stepper)
-            .detail(t!("settings-saver-detail"))
-            .into_any_element()
     }
 
     pub(super) fn adaptive_menu_row(&self, cx: &mut Context<Self>) -> AnyElement {

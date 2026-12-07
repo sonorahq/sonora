@@ -47,7 +47,6 @@ unit-bpm = { $value } BPM
 unit-kbps = { $value } kbps
 unit-gb = { $value } GB
 unit-mb = { $value } MB
-unit-fps = { $value } FPS
 unit-px = { $value } px
 runtime-seconds = { $seconds }秒
 runtime-minutes = { $minutes }分{ $seconds }秒

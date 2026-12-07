@@ -219,7 +219,7 @@ impl Tick {
         }
         let saved = match window.is_window_active() {
             true => None,
-            false => Sonora::global(cx).settings.read(cx).saver().interval(),
+            false => Sonora::global(cx).settings.read(cx).battery_saver(),
         };
         let wait = wait.max(saved.unwrap_or_default());
         self.pending.set(true);
