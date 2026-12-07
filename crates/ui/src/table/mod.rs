@@ -31,7 +31,7 @@ use crate::scroller::middle_scroll;
 use crate::skeleton::Skeleton;
 use crate::theme::ActiveTheme as _;
 use crate::tooltip::{ClippedText, Perch, Tipped as _};
-use crate::{Filter, SortAxis};
+use crate::{Badge, Filter, SortAxis};
 
 pub use layout::{ColumnSpec, Layout, Sort, Sorting, Width, rank};
 use layout::{PADDING, Resolved, SORT_ROOM, TRAIL, reordered, resolve, shifted, stretch};
@@ -226,8 +226,8 @@ pub trait TableSource: 'static {
 
     /// The section source `row` belongs to, such as the disc an album track sits on. A table
     /// shown in the source's own order draws a heading over the first row of every run of rows
-    /// with one section.
-    fn section(&self, _row: usize, _cx: &App) -> Option<u32> {
+    /// with one section. `previous` is the row shown immediately above this one, if any.
+    fn section(&self, _previous: Option<usize>, _row: usize, _cx: &App) -> Option<u32> {
         None
     }
 
@@ -239,6 +239,11 @@ pub trait TableSource: 'static {
     /// The icon drawn in the first column of the heading over `section`.
     fn heading_icon(&self, _section: u32, _cx: &App) -> Option<&'static str> {
         None
+    }
+
+    /// Draws the section text as a badge and announces it as a label.
+    fn heading_is_badge(&self, _cx: &App) -> bool {
+        false
     }
 
     fn compare(&self, _field: Self::Field, a: usize, b: usize, _cx: &App) -> Ordering {
@@ -2318,6 +2323,7 @@ impl<S: TableSource> TableState<S> {
         let theme = cx.theme();
         let section = self.delegate.headings[ix].section;
         let label = self.delegate.source.heading(section, cx);
+        let badge = self.delegate.source.heading_is_badge(cx);
         let glyph = self.delegate.source.heading_icon(section, cx).map(|icon| {
             svg()
                 .path(icons::path(icon))
@@ -2335,10 +2341,18 @@ impl<S: TableSource> TableState<S> {
             Some(_) => (glyph, None),
             None => (None, glyph),
         };
+        let id = match badge {
+            true => ("section-badge", section as usize),
+            false => ("heading", ix),
+        };
         div()
-            .id(("heading", ix))
-            .role(gpui::accesskit::Role::Heading)
+            .id(id)
+            .role(match badge {
+                true => gpui::accesskit::Role::Label,
+                false => gpui::accesskit::Role::Heading,
+            })
             .aria_label(label.clone())
+            .when(badge, |this| this.aria_value(label.clone()))
             .absolute()
             .top(head + row_height * slot as f32)
             .left_0()
@@ -2346,7 +2360,7 @@ impl<S: TableSource> TableState<S> {
             .h(row_height)
             .flex()
             .items_center()
-            .pt(row_height * HEADING_LIFT)
+            .when(!badge, |this| this.pt(row_height * HEADING_LIFT))
             .text_size(theme.text(Text::Body))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(theme.muted_foreground)
@@ -2373,12 +2387,10 @@ impl<S: TableSource> TableState<S> {
                     .items_center()
                     .gap_2()
                     .children(inline_glyph)
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .child(ClippedText::new("label", label)),
-                    ),
+                    .child(div().min_w_0().truncate().map(|this| match badge {
+                        true => this.child(Badge::text(label)),
+                        false => this.child(ClippedText::new("label", label)),
+                    })),
             )
             .into_any_element()
     }
@@ -2550,8 +2562,9 @@ fn sort_icon(direction: Option<Sort>) -> &'static str {
 fn headings<S: TableSource>(source: &S, order: &[usize], cx: &App) -> Vec<Heading> {
     let mut headings = Vec::new();
     let mut last = None;
+    let mut previous = None;
     for (display, &row) in order.iter().enumerate() {
-        let section = source.section(row, cx);
+        let section = source.section(previous, row, cx);
         if let Some(section) = section.filter(|_| section != last) {
             headings.push(Heading {
                 display,
@@ -2560,6 +2573,7 @@ fn headings<S: TableSource>(source: &S, order: &[usize], cx: &App) -> Vec<Headin
             });
         }
         last = section;
+        previous = Some(row);
     }
     headings
 }

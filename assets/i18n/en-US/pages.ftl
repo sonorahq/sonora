@@ -137,6 +137,23 @@ album-disc = Disc { $number }
 album-disc-work = Disc { $number } · { $work }
 album-other-tracks = Other tracks
 
+# playlist mixing
+playlist-mix = Mix
+playlist-mix-active = Mix enabled
+playlist-mix-auto = Automatic
+playlist-mix-custom = Custom
+playlist-mix-not-mixable = Can't mix
+playlist-mix-preset-none = No transition
+playlist-mix-preset-fade = Fade
+playlist-mix-preset-fusion = Fusion
+playlist-mix-preset-crescendo = Crescendo
+playlist-mix-preset-crossover = Crossover
+playlist-mix-preset-cut = Cut
+playlist-mix-preset-wave = Wave
+playlist-mix-preset-dissolve = Dissolve
+playlist-mix-preset-surge = Surge
+playlist-mix-preset-afterglow = Afterglow
+
 # user profile page
 user-eyebrow = Profile
 user-followers = { $count ->

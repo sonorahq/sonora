@@ -16,8 +16,8 @@ use state::{
     Progress, Reorder, Shelf, Sonora, Toasts,
 };
 use ui::{
-    ActiveTheme as _, ArrowRing, Button, InlineLink, InlineLinks, Menu, Picker, Popovers, Popup,
-    SortAxis,
+    ActiveTheme as _, ArrowRing, Badge, Button, InlineLink, InlineLinks, Menu, Picker, Popovers,
+    Popup, SortAxis,
 };
 use ui::{
     ColumnSpec, FilterChange, Listing as _, MIN_CONTENT, Pending, Pin, PinKind, Scrollbar,
@@ -486,6 +486,22 @@ impl DetailView {
         if !duration.is_zero() {
             strip = strip.text(runtime(duration));
         }
+        let detail = self.detail.read(cx);
+        if detail.playlist_mix().is_some_and(|mix| mix.enabled) {
+            let active = t!("playlist-mix-active");
+            strip = strip.item(
+                div()
+                    .id("detail-playlist-mix")
+                    .role(Role::Label)
+                    .aria_label(active.clone())
+                    .aria_value(active)
+                    .child(
+                        Badge::text(t!("playlist-mix"))
+                            .bg(theme.primary)
+                            .text_color(theme.primary_foreground),
+                    ),
+            );
+        }
 
         let mut play = HeroPlayButton::listed("play-detail", &self.table, self.playback.clone());
         let mut shuffle =
@@ -537,7 +553,6 @@ impl DetailView {
             .children(overflow);
 
         let cover = header.and_then(|header| header.cover.clone());
-        let detail = self.detail.read(cx);
         let pin = match kind {
             Collection::Album => detail.album().map(|album| &album.id),
             Collection::Playlist => detail.id(),

@@ -17,6 +17,7 @@ use gpui::{
     AnyElement, App, Context, ElementId, Entity, HighlightStyle, Hsla, InteractiveElement as _,
     IntoElement as _, ParentElement as _, SharedString, Styled as _, WeakEntity, div,
 };
+use music::mixing::{PresetId, Transition};
 use music::{Album, Arrival, ArtistRef, Track, TrackId};
 use router::Destination;
 use state::{
@@ -1202,11 +1203,12 @@ impl TableSource for TrackSource {
         sort::group(self.provider.tracks(cx), field, row)
     }
 
-    /// An album sections its tracks by disc when it spans more than one, and by work within a
-    /// disc. A section is keyed by the row of its first track, which the heading reads its text
-    /// from. Tracks of a single-disc album that belong to no work stand under a heading of their
-    /// own, so they never read as part of the work above them.
-    fn section(&self, row: usize, cx: &App) -> Option<u32> {
+    /// A playlist can mark the transition between two visible neighbors. An album groups its
+    /// tracks by disc and work, using the first track in each group as its section.
+    fn section(&self, previous: Option<usize>, row: usize, cx: &App) -> Option<u32> {
+        if let Some(playlist) = &self.playlist {
+            return playlist.read(cx).mix_position_between(previous?, row);
+        }
         let discs = self.headed(cx)?;
         let tracks = self.provider.tracks(cx);
         let own = section_key(tracks.get(row)?, discs);
@@ -1222,6 +1224,13 @@ impl TableSource for TrackSource {
     }
 
     fn heading(&self, section: u32, cx: &App) -> SharedString {
+        if let Some(playlist) = &self.playlist {
+            return playlist
+                .read(cx)
+                .mix_transition(section)
+                .map(transition_label)
+                .unwrap_or_default();
+        }
         let track = self.provider.tracks(cx).get(section as usize);
         let discs = self.headed(cx) == Some(true);
         match (track, discs) {
@@ -1240,6 +1249,9 @@ impl TableSource for TrackSource {
     /// A heading that names only a disc shows the disc icon, and one over a work or the other
     /// tracks beside the works shows a list.
     fn heading_icon(&self, section: u32, cx: &App) -> Option<&'static str> {
+        if self.playlist.is_some() {
+            return None;
+        }
         let work = self
             .provider
             .tracks(cx)
@@ -1249,6 +1261,31 @@ impl TableSource for TrackSource {
             true => Some("icons/list-music.svg"),
             false => Some("icons/disc-3.svg"),
         }
+    }
+
+    fn heading_is_badge(&self, _cx: &App) -> bool {
+        self.playlist.is_some()
+    }
+}
+
+/// Resolves the transition chip's text in the current locale.
+fn transition_label(transition: &Transition) -> SharedString {
+    match transition {
+        Transition::Auto(_) => t!("playlist-mix-auto"),
+        Transition::NotMixable => t!("playlist-mix-not-mixable"),
+        Transition::Custom { preset, .. } => match preset.as_ref().map(|preset| preset.id) {
+            Some(PresetId::None) => t!("playlist-mix-preset-none"),
+            Some(PresetId::SimpleFade) => t!("playlist-mix-preset-fade"),
+            Some(PresetId::EqSwap) => t!("playlist-mix-preset-fusion"),
+            Some(PresetId::BassSwap) => t!("playlist-mix-preset-crescendo"),
+            Some(PresetId::BassSwapFilterIn) => t!("playlist-mix-preset-crossover"),
+            Some(PresetId::SimpleCut) => t!("playlist-mix-preset-cut"),
+            Some(PresetId::BassSwapLowPassFilterIn) => t!("playlist-mix-preset-wave"),
+            Some(PresetId::Dissolve) => t!("playlist-mix-preset-dissolve"),
+            Some(PresetId::Surge) => t!("playlist-mix-preset-surge"),
+            Some(PresetId::Afterglow) => t!("playlist-mix-preset-afterglow"),
+            Some(PresetId::Other(_)) | None => t!("playlist-mix-custom"),
+        },
     }
 }
 

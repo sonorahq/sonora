@@ -241,6 +241,9 @@ pub struct Track {
 #[serde(default)]
 pub struct TrackMeta {
     pub added_by: Option<Arc<Contributor>>,
+    /// Zero-based playlist item position, including slots the provider could not hydrate.
+    #[serde(skip)]
+    pub playlist_position: Option<u32>,
     pub playcount: Option<u64>,
     pub isrc: Option<String>,
     pub tags: Vec<String>,
@@ -260,6 +263,7 @@ pub struct TrackMeta {
 /// What a track with no [`TrackMeta`] reads as.
 static NO_META: TrackMeta = TrackMeta {
     added_by: None,
+    playlist_position: None,
     playcount: None,
     isrc: None,
     tags: Vec::new(),
@@ -1267,6 +1271,7 @@ mod tests {
                     name: "Sleeper".to_owned(),
                     avatar: Some("https://avatar".to_owned()),
                 })),
+                playlist_position: None,
                 playcount: Some(123_456_789),
                 isrc: Some("GBAAP0300011".to_owned()),
                 tags: vec!["Dance".to_owned()],

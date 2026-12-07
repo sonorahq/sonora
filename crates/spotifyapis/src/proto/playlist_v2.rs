@@ -1,8 +1,9 @@
-//! Playlist v2 mutations, cover registration, and Dealer notifications.
+//! Playlist v2 reads, mutations, cover registration, and Dealer notifications.
 
 use anyhow::Result;
 use bytes::Bytes;
 use prost::Message as _;
+use reqwest::header::HeaderValue;
 
 use super::{component, dealer_headers};
 use crate::{Session, http};
@@ -13,6 +14,28 @@ const PLAYLIST_ENDPOINT: &str = "/playlist/v2/playlist";
 const USER_ENDPOINT: &str = "/playlist/v2/user";
 const SOURCE_CLIENT: i32 = 2;
 const PICTURE_ATTRIBUTE: i32 = 3;
+
+/// One playlist revision and its items as seen through the mix lens.
+#[derive(prost::Message)]
+pub struct SelectedListContent {
+    #[prost(bytes = "bytes", optional, tag = "1")]
+    pub revision: Option<Bytes>,
+    #[prost(message, optional, tag = "3")]
+    pub attributes: Option<ListAttributes>,
+    #[prost(message, optional, tag = "5")]
+    pub contents: Option<ListItems>,
+}
+
+/// A playlist's items in the provider's original order.
+#[derive(prost::Message)]
+pub struct ListItems {
+    // #[prost(int32, tag = "1")]
+    // pub pos: i32,
+    // #[prost(bool, tag = "2")]
+    // pub truncated: bool,
+    #[prost(message, repeated, tag = "3")]
+    pub items: Vec<Item>,
+}
 
 /// Identifies the JPEG staged by Spotify's image upload service.
 #[derive(prost::Message)]
@@ -406,6 +429,15 @@ pub struct Capabilities {
 }
 
 impl Session {
+    /// Reads playlist attributes and item recipes through the mix lens. Spotify answers with
+    /// every item at once: a playlist of over a thousand songs came back whole.
+    pub async fn playlist_mix(&self, id: &str) -> Result<SelectedListContent> {
+        let path = format!("{}/{}", PLAYLIST_ENDPOINT, component(id));
+        let mut headers = http::proto_headers(http::PROTOBUF);
+        headers.insert("spotify-apply-lenses", HeaderValue::from_static("mix"));
+        http::get(self, &path, headers).await
+    }
+
     /// Creates a playlist from the supplied changes.
     pub async fn create_playlist(
         &self,

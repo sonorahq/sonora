@@ -16,6 +16,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 use jiff::civil::Date;
 
+use crate::mixing::PlaylistMix;
 use crate::{
     Arrival, ArtistCatalogue, ImportedPlaylist, MediaKind, MusicApi, Offer, OutlineEntry,
     PinOutcome, PinTarget, PinTargetKind, RadioSeed, RadioStation, RuleVocabulary, SkipSegment,
@@ -166,6 +167,13 @@ pub trait PlaylistOrder: Send + Sync {
     ) -> Result<()>;
 }
 
+/// The provider reports a playlist's mix and the transitions between its consecutive tracks.
+#[async_trait]
+pub trait PlaylistMixing: Send + Sync {
+    /// Reads the mix of the provider's playlist `playlist_id`.
+    async fn playlist_mix(&self, playlist_id: &str) -> Result<PlaylistMix>;
+}
+
 /// A playlist can be made public or private.
 #[async_trait]
 pub trait PlaylistVisibility: Send + Sync {
@@ -313,6 +321,7 @@ impl Feature for dyn NewReleases {}
 impl Feature for dyn Pins {}
 impl Feature for dyn PlaylistCovers {}
 impl Feature for dyn PlaylistOrder {}
+impl Feature for dyn PlaylistMixing {}
 impl Feature for dyn PlaylistVisibility {}
 impl Feature for dyn PlaylistFolders {}
 impl Feature for dyn SmartPlaylists {}

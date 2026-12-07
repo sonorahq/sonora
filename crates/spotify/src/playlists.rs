@@ -335,6 +335,7 @@ async fn hydrate_tracks(
     preview: Option<mpsc::Sender<PlaylistPreview>>,
 ) -> Result<Vec<Track>> {
     let items = track_items(content);
+    let keep_position = playlist.is_some();
     let mut ids = HashSet::new();
     let mut show_contributors = true;
     let mut own_name = None;
@@ -342,7 +343,7 @@ async fn hydrate_tracks(
         ids.extend(
             items
                 .clone()
-                .map(|item| {
+                .map(|(_, item)| {
                     profiles::username(item.added_by_username.as_deref().unwrap_or_default())
                 })
                 .filter(|id| !id.is_empty()),
@@ -372,7 +373,7 @@ async fn hydrate_tracks(
     requests.extend(
         items
             .clone()
-            .map(|item| item.uri.as_str())
+            .map(|(_, item)| item.uri.as_str())
             .filter(|uri| pending.insert(*uri))
             .map(|uri| (uri, collection::TRACK_DETAILS)),
     );
@@ -407,7 +408,9 @@ async fn hydrate_tracks(
             }
         }
         let start = tracks.len();
-        while let Some(item) = items.next_if(|item| !pending.contains(item.uri.as_str())) {
+        while let Some((position, item)) =
+            items.next_if(|(_, item)| !pending.contains(item.uri.as_str()))
+        {
             let Some(track) = known.get(item.uri.as_str()) else {
                 continue;
             };
@@ -426,7 +429,10 @@ async fn hydrate_tracks(
                         .cloned()
                         .unwrap_or_else(|| Arc::new(Contributor::unnamed(id)))
                 });
-            track.meta.edit(|meta| meta.added_by = added_by);
+            track.meta.edit(|meta| {
+                meta.added_by = added_by;
+                meta.playlist_position = keep_position.then_some(position);
+            });
             tracks.push(track);
         }
         if !pending.is_empty()
@@ -570,12 +576,13 @@ async fn track_lists<'a>(
 }
 
 /// Filters playlist entries to catalogue tracks.
-fn track_items(content: &ListEntity) -> impl Iterator<Item = &Attributes> + Clone {
+fn track_items(content: &ListEntity) -> impl Iterator<Item = (u32, &Attributes)> + Clone {
     content
         .items
         .iter()
-        .filter_map(|item| item.attributes.as_ref())
-        .filter(|item| item.uri.starts_with(TRACK_PREFIX))
+        .enumerate()
+        .filter_map(|(position, item)| Some((position as u32, item.attributes.as_ref()?)))
+        .filter(|(_, item)| item.uri.starts_with(TRACK_PREFIX))
 }
 
 async fn snapshot(

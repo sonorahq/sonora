@@ -3,7 +3,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{App, Context, Entity, EventEmitter, Task};
-use music::features::PlaylistOrder;
+use music::features::{PlaylistMixing, PlaylistOrder};
+use music::mixing::{PlaylistMix, Transition};
 use music::{
     Album, AlbumCatalogue, AlbumDetail, ArtistRef, Contributor, ItemId, Playlist, PlaylistDetail,
     PlaylistPreview, ReleaseType, SavedArtist, Track, TrackId,
@@ -106,6 +107,9 @@ pub struct Detail {
     tracks: Vec<Track>,
     continuation: Option<String>,
     playlist_revision: Option<Vec<u8>>,
+    playlist_mix: Option<PlaylistMix>,
+    mix_task: Option<Task<()>>,
+    mix_request: Option<AbortHandle>,
     also_like: Vec<Album>,
     more_by: bool,
     similar: Vec<SavedArtist>,
@@ -269,6 +273,9 @@ impl Detail {
             tracks: Vec::new(),
             continuation: None,
             playlist_revision: None,
+            playlist_mix: None,
+            mix_task: None,
+            mix_request: None,
             also_like: Vec::new(),
             more_by: false,
             similar: Vec::new(),
@@ -315,6 +322,34 @@ impl Detail {
 
     pub fn tracks(&self) -> &[Track] {
         &self.tracks
+    }
+
+    /// The mix reported for the current playlist, if its provider has answered.
+    pub fn playlist_mix(&self) -> Option<&PlaylistMix> {
+        self.playlist_mix.as_ref()
+    }
+
+    /// The outgoing playlist position when these visible neighbors have a recorded mix.
+    pub fn mix_position_between(&self, from: usize, to: usize) -> Option<u32> {
+        let position = self.tracks.get(from)?.meta.playlist_position?;
+        let next = self.tracks.get(to)?.meta.playlist_position?;
+        if position.checked_add(1) != Some(next) {
+            return None;
+        }
+        self.mix_transition(position).map(|_| position)
+    }
+
+    /// A transition from the same playlist revision as the tracks on the page.
+    pub fn mix_transition(&self, position: u32) -> Option<&Transition> {
+        let mix = self.playlist_mix()?;
+        if !mix.enabled
+            || self.reload_after_order
+            || mix.revision.is_none()
+            || mix.revision != self.playlist_revision
+        {
+            return None;
+        }
+        mix.transitions.get(&position)
     }
 
     /// What the provider lists as related to the page's album, with more from the same
@@ -459,6 +494,8 @@ impl Detail {
             library.reorder_playlist(playlist_id, seen, wanted, cx);
         });
         music::order::move_item(&mut self.tracks, from, to);
+        self.reload_after_order |=
+            self.mix_task.is_some() || self.playlist_mix().is_some_and(|mix| mix.enabled);
         cx.notify();
         true
     }
@@ -687,6 +724,7 @@ impl Detail {
             return;
         };
         self.task = None;
+        self.clear_mix();
         if let Some(request) = self.request.take() {
             request.abort();
         }
@@ -754,7 +792,12 @@ impl Detail {
                 this.loading = false;
                 this.request = None;
                 match crate::settled(loaded, cx) {
-                    Ok(Some(detail)) => this.adopt(detail, cx),
+                    Ok(Some(detail)) => {
+                        this.adopt(detail, cx);
+                        if kind == Collection::Playlist {
+                            this.load_mix(id, cx);
+                        }
+                    }
                     Ok(None) => {
                         this.clear();
                         cx.emit(DetailEvent::AlbumGone(id));
@@ -771,6 +814,42 @@ impl Detail {
             })
             .ok();
         }));
+    }
+
+    /// Asks for mix metadata independently of the track load, so a failed mix leaves rows up.
+    fn load_mix(&mut self, id: ItemId, cx: &mut Context<Self>) {
+        let Some(mixing) = self
+            .session
+            .read(cx)
+            .features_of(Shelf::of(&id))
+            .get::<dyn PlaylistMixing>()
+        else {
+            return;
+        };
+        let request = Io::global(cx).spawn(async move { mixing.playlist_mix(id.as_str()).await });
+        self.mix_request = Some(request.abort_handle());
+        self.mix_task = Some(cx.spawn(async move |this, cx| {
+            let loaded = join(request).await;
+            this.update(cx, |this, cx| {
+                this.mix_request = None;
+                this.mix_task = None;
+                match loaded {
+                    Ok(mix) => this.playlist_mix = Some(mix),
+                    Err(error) => log::warn!("detail: cannot load playlist mix: {error:#}"),
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    /// Drops the playlist's mix and cancels any request for its earlier revision.
+    fn clear_mix(&mut self) {
+        self.mix_task = None;
+        if let Some(request) = self.mix_request.take() {
+            request.abort();
+        }
+        self.playlist_mix = None;
     }
 
     /// Adds ready rows while retaining the load in progress until the full snapshot arrives.
@@ -886,6 +965,7 @@ impl Detail {
 
     fn clear(&mut self) {
         self.task = None;
+        self.clear_mix();
         self.fill = None;
         if let Some(request) = self.request.take() {
             request.abort();

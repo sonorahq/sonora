@@ -128,6 +128,23 @@ album-also-like = También te puede gustar
 album-label = ℗ { $label }
 album-disc = Disco { $number }
 
+# mezcla de listas
+playlist-mix = Mezcla
+playlist-mix-active = Mezcla activada
+playlist-mix-auto = Automática
+playlist-mix-custom = Personalizada
+playlist-mix-not-mixable = No se puede mezclar
+playlist-mix-preset-none = Sin transición
+playlist-mix-preset-fade = Fundido
+playlist-mix-preset-fusion = Fusión
+playlist-mix-preset-crescendo = Crescendo
+playlist-mix-preset-crossover = Crossover
+playlist-mix-preset-cut = Corte
+playlist-mix-preset-wave = Onda
+playlist-mix-preset-dissolve = Disolución
+playlist-mix-preset-surge = Impulso
+playlist-mix-preset-afterglow = Halo
+
 # user profile page
 user-eyebrow = Perfil
 user-followers = { $count ->
