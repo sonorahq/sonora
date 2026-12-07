@@ -26,6 +26,9 @@ const BATCH: usize = 8;
 /// asks past it.
 const KEEP: Duration = Duration::from_secs(12 * 60 * 60);
 const MONTHS_PER_LOAD: i32 = 6;
+/// How many of the newest releases are stored apart from the feed, for a shelf that shows them
+/// without reading it.
+const LATEST: usize = 20;
 
 /// The kinds of release the feed can be filtered by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -118,6 +121,17 @@ pub struct Releases {
     progress: (usize, usize),
     error: Option<String>,
     task: Option<Task<()>>,
+    /// The newest releases as the feed listed them when it was last read to its end, here
+    /// before the feed is read and without reading it.
+    latest: Rc<Vec<Album>>,
+    /// When `latest` came from the provider, in Unix seconds.
+    latest_saved: Option<u64>,
+    /// Reads `latest` from `cache.sqlite`.
+    peeking: Option<Task<()>>,
+    /// Whether `peeking` has ended, so the age of `latest` is known.
+    peeked: bool,
+    /// Whether a shelf asked for `latest` to be kept fresh before its age was known.
+    freshening: bool,
 }
 
 /// One artist's releases as `cache.sqlite` keeps them. Only releases from `since` onwards are
@@ -133,6 +147,13 @@ struct Stored {
     appearances: bool,
     albums: Vec<Album>,
     appears_on: Vec<Album>,
+}
+
+/// The newest releases of a feed as `cache.sqlite` keeps them.
+#[derive(Serialize, Deserialize)]
+struct Newest {
+    saved: u64,
+    albums: Vec<Album>,
 }
 
 impl Releases {
@@ -151,6 +172,11 @@ impl Releases {
             SessionEvent::SignedOut => {
                 this.follow_changes.clear();
                 this.clear();
+                this.peeking = None;
+                this.peeked = false;
+                this.freshening = false;
+                this.latest = Rc::new(Vec::new());
+                this.latest_saved = None;
                 cx.notify();
             }
             SessionEvent::WentOffline
@@ -205,6 +231,74 @@ impl Releases {
             progress: (0, 0),
             error: None,
             task: None,
+            latest: Rc::new(Vec::new()),
+            latest_saved: None,
+            peeking: None,
+            peeked: false,
+            freshening: false,
+        }
+    }
+
+    /// The newest releases the feed listed when it was last read to its end, which may be days
+    /// ago, without the appearances on other artists' releases. Empty until `peek` has found
+    /// stored ones or the feed has been read.
+    pub fn latest(&self) -> Rc<Vec<Album>> {
+        self.latest.clone()
+    }
+
+    /// Brings back the newest releases stored by the last read of the feed, without asking the
+    /// provider for anything, so a shelf can show them while the feed waits for its own page.
+    pub fn peek(&mut self, cx: &mut Context<Self>) {
+        if self.peeking.is_some() || !self.latest.is_empty() {
+            return;
+        }
+        let session = self.session.read(cx);
+        if session.local_only()
+            || !session
+                .features_of(Shelf::Streaming)
+                .has::<dyn NewReleases>()
+        {
+            return;
+        }
+        let Some(slug) = session.provider_slug() else {
+            return;
+        };
+
+        let cache = self.cache.clone();
+        let read = self.io.spawn_blocking(move || newest(&cache, slug));
+        self.peeking = Some(cx.spawn(async move |this, cx| {
+            let stored = read.await.ok().flatten();
+            this.update(cx, |this, cx| {
+                this.peeked = true;
+                if let Some(stored) = stored
+                    && this.latest_saved.is_none()
+                {
+                    this.latest = Rc::new(stored.albums);
+                    this.latest_saved = Some(stored.saved);
+                    cx.notify();
+                }
+                if this.freshening {
+                    this.freshen(cx);
+                }
+            })
+            .ok();
+        }));
+    }
+
+    /// Reads the feed without a page asking for it, when the newest releases are older than
+    /// `KEEP` or were never stored, so a shelf of them does not go stale between visits to
+    /// the feed's own page. Called before `peek` has ended, it waits for the age that brings.
+    pub fn freshen(&mut self, cx: &mut Context<Self>) {
+        if !self.peeked && self.latest_saved.is_none() {
+            self.freshening = true;
+            return;
+        }
+        self.freshening = false;
+        let fresh = self
+            .latest_saved
+            .is_some_and(|saved| now().saturating_sub(saved) < KEEP.as_secs());
+        if !fresh {
+            self.load(cx);
         }
     }
 
@@ -352,6 +446,7 @@ impl Releases {
 
         let io = self.io.clone();
         let cache = self.cache.clone();
+        let newest_cache = self.cache.clone();
         let appearances = self.appearances;
         self.task = Some(cx.spawn(async move |this, cx| {
             let mut artists = match artists {
@@ -469,15 +564,33 @@ impl Releases {
                 }
             }
 
-            this.update(cx, |this, cx| {
+            let newest = this.update(cx, |this, cx| {
                 this.update_feed();
                 this.state = match this.gathered.is_empty() && !this.failed.is_empty() {
                     true => ReleasesState::Failed,
                     false => ReleasesState::Ready,
                 };
+                let newest = (this.state == ReleasesState::Ready).then(|| {
+                    this.latest_saved = Some(now());
+                    this.latest = Rc::new(
+                        this.releases
+                            .iter()
+                            .filter(|release| release.kind != ReleaseKind::AppearsOn)
+                            .take(LATEST)
+                            .map(|release| release.album.clone())
+                            .collect(),
+                    );
+                    this.latest.clone()
+                });
                 cx.notify();
-            })
-            .ok();
+                newest
+            });
+            if let Ok(Some(newest)) = newest {
+                let albums = newest.as_ref().clone();
+                io.spawn_blocking(move || keep_newest(&newest_cache, slug, albums, started))
+                    .await
+                    .ok();
+            }
         }));
     }
 
@@ -535,6 +648,40 @@ impl Releases {
         self.progress = (0, 0);
         self.error = None;
     }
+}
+
+/// The newest releases stored for the provider `slug`, or `None` when none were stored or they
+/// cannot be read. This blocks on sqlite.
+fn newest(cache: &storage::Cache, slug: &str) -> Option<Newest> {
+    let stored = cache.read(&newest_key(slug), |text| {
+        serde_json::from_str::<Newest>(text).ok()
+    });
+    match stored {
+        Ok(stored) => stored.flatten(),
+        Err(error) => {
+            log::warn!("releases: {error:#}");
+            None
+        }
+    }
+}
+
+/// Stores the newest releases of the feed read for the provider `slug` from `started` on,
+/// unless a later read stored its own already. This blocks on sqlite.
+fn keep_newest(cache: &storage::Cache, slug: &str, albums: Vec<Album>, started: i64) {
+    let stored = Newest {
+        saved: now(),
+        albums,
+    };
+    let written = serde_json::to_string(&stored)
+        .map_err(anyhow::Error::from)
+        .and_then(|value| cache.write_newer(&newest_key(slug), &value, started));
+    if let Err(error) = written {
+        log::warn!("releases: cannot store the newest releases: {error:#}");
+    }
+}
+
+fn newest_key(slug: &str) -> String {
+    format!("releases-newest-v1/{slug}")
 }
 
 /// Keeps confirmed edits visible until the provider's followed list catches up.
