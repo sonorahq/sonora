@@ -442,6 +442,8 @@ impl Render for Workspace {
         // the width published above after this frame, and would be laid out again at the new
         // size with the widths it worked out for an earlier one.
         let sliding = left != left_target || right != right_target;
+        // An editor that replaces the page hides its listing, so keys must not reach it.
+        let listing = editor.is_none();
         let content = match editor {
             Some(editor) => editor.into_any_element(),
             None if (dissolving && hidden > 0.) || !self.cached || sliding => {
@@ -465,16 +467,18 @@ impl Render for Workspace {
             .min_h_0()
             .key_context(super::shell_context(WORKSPACE_CONTEXT))
             .track_focus(&self.focus)
-            .on_action(on_listing_focus::<SelectNext>(Listing::select_next))
-            .on_action(on_listing_focus::<SelectPrevious>(Listing::select_previous))
-            .on_action(on_listing_focus::<PageDown>(Listing::page_down))
-            .on_action(on_listing_focus::<PageUp>(Listing::page_up))
-            .on_action(on_listing_focus::<SelectFirst>(Listing::select_first))
-            .on_action(on_listing_focus::<SelectLast>(Listing::select_last))
-            .on_action(on_listing_focus::<SelectAllRows>(Listing::select_all))
-            .on_action(on_listing::<Deselect>(Listing::deselect))
-            .on_action(on_listing::<Activate>(Listing::activate))
-            .on_action(on_listing::<Remove>(Listing::remove))
+            .when(listing, |this| {
+                this.on_action(on_listing_focus::<SelectNext>(Listing::select_next))
+                    .on_action(on_listing_focus::<SelectPrevious>(Listing::select_previous))
+                    .on_action(on_listing_focus::<PageDown>(Listing::page_down))
+                    .on_action(on_listing_focus::<PageUp>(Listing::page_up))
+                    .on_action(on_listing_focus::<SelectFirst>(Listing::select_first))
+                    .on_action(on_listing_focus::<SelectLast>(Listing::select_last))
+                    .on_action(on_listing_focus::<SelectAllRows>(Listing::select_all))
+                    .on_action(on_listing::<Deselect>(Listing::deselect))
+                    .on_action(on_listing::<Activate>(Listing::activate))
+                    .on_action(on_listing::<Remove>(Listing::remove))
+            })
             .child(
                 div()
                     .relative()

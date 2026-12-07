@@ -33,6 +33,10 @@ impl TransitionEditorView {
         self.detail.read(cx).transition_editor().is_some()
     }
 
+    pub(crate) fn close(&self, cx: &mut App) {
+        self.detail.update(cx, Detail::close_transition);
+    }
+
     pub(crate) fn expanded(&self, cx: &App) -> bool {
         self.detail
             .read(cx)

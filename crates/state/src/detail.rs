@@ -815,6 +815,10 @@ impl Detail {
                         }
                     },
                 }
+                // Without a mix load to follow, an editor waiting on one closes now.
+                if this.mix_task.is_none() {
+                    this.refresh_transition(cx);
+                }
                 cx.notify();
             })
             .ok();
@@ -842,6 +846,7 @@ impl Detail {
                     Ok(mix) => this.playlist_mix = Some(mix),
                     Err(error) => log::warn!("detail: cannot load playlist mix: {error:#}"),
                 }
+                this.refresh_transition(cx);
                 cx.notify();
             })
             .ok();

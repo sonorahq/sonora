@@ -186,11 +186,17 @@ impl Transitions {
 impl TransitionEditing for Transitions {
     async fn analysis(&self, playlist: &str, pair: &TransitionPair) -> Result<TransitionAnalysis> {
         let Pair { items: [a, b], .. } = self.pair(playlist, pair).await?;
-        let custom = format(&a, CUSTOM);
-        let wire = custom
-            .or_else(|| format(&a, AUTO))
-            .and_then(|encoded| STANDARD.decode(encoded).ok())
-            .and_then(|bytes| Transition::decode(bytes.as_slice()).ok());
+        // Like the mix reader, an unreadable custom recipe falls back to the automatic one.
+        let decode = |key| {
+            format(&a, key)
+                .and_then(|encoded| STANDARD.decode(encoded).ok())
+                .and_then(|bytes| Transition::decode(bytes.as_slice()).ok())
+                .filter(|wire| wire.preset.is_some() || wire.overlap.is_some())
+        };
+        let (custom, wire) = match decode(CUSTOM) {
+            Some(wire) => (true, Some(wire)),
+            None => (false, decode(AUTO)),
+        };
         let overlap = wire
             .as_ref()
             .and_then(|wire| wire.overlap.as_ref())
@@ -226,7 +232,7 @@ impl TransitionEditing for Transitions {
             initial.start_a_ms = overlap.start_a_ms.max(0) as u32;
             initial.start_b_ms = overlap.start_b_ms.max(0) as u32;
         }
-        if custom.is_some() {
+        if custom {
             let cut = wire
                 .and_then(|wire| wire.preset)
                 .is_some_and(|preset| preset.id == 11 || matches!(preset.kind, 2 | 4));

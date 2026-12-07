@@ -2,7 +2,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{App, Context, Task};
-use music::connect::Repeat;
 use music::features::TransitionEditing;
 use music::mixing::{
     Bars, DraftPreset, Transition, TransitionAnalysis, TransitionDraft, TransitionPair,
@@ -22,6 +21,8 @@ pub struct TransitionEditor {
     saved: Option<TransitionDraft>,
     draft: Option<TransitionDraft>,
     expanded: bool,
+    /// Set when a save left Spotify's recipe or revision unknown, until the reload reads it.
+    stale: bool,
     busy: Option<Task<()>>,
     request: Option<AbortHandle>,
 }
@@ -114,6 +115,24 @@ impl Detail {
         {
             return;
         }
+        self.analyze_transition(outgoing, false, cx);
+    }
+
+    /// Reads the pair again once the reloaded playlist brings the revision a save left behind.
+    pub(super) fn refresh_transition(&mut self, cx: &mut Context<Self>) {
+        let Some(editor) = self.transition_editor().filter(|editor| editor.stale) else {
+            return;
+        };
+        let (outgoing, expanded) = (editor.pair.outgoing, editor.expanded);
+        self.transition_editor = None;
+        if self.can_edit_transition(outgoing, cx) {
+            self.analyze_transition(outgoing, expanded, cx);
+        } else {
+            cx.notify();
+        }
+    }
+
+    fn analyze_transition(&mut self, outgoing: u32, expanded: bool, cx: &mut Context<Self>) {
         let Some((id, revision, index)) = self.transition_target(outgoing) else {
             return;
         };
@@ -156,7 +175,8 @@ impl Detail {
             analysis: None,
             saved: None,
             draft: None,
-            expanded: false,
+            expanded,
+            stale: false,
             busy: Some(busy),
             request: Some(abort),
         });
@@ -275,7 +295,6 @@ impl Detail {
         let pair = editor.pair.clone();
         let request = Io::global(cx).spawn({
             let id = id.clone();
-            let analysis = analysis.clone();
             async move {
                 match draft.preset {
                     DraftPreset::Auto => editing.reset_transition(id.as_str(), &pair).await,
@@ -297,23 +316,24 @@ impl Detail {
                 editor.request = None;
                 editor.busy = None;
                 match result {
-                    Ok(revision) => {
-                        let saved = match draft.preset {
-                            DraftPreset::Auto => {
-                                TransitionDraft::propose(&analysis.tracks[0], &analysis.tracks[1])
-                            }
-                            _ => draft,
-                        };
+                    // Only a custom recipe is known as saved; Automatic is Spotify's to choose.
+                    Ok(revision) if draft.preset != DraftPreset::Auto => {
                         editor.pair.revision = revision;
-                        editor.saved = Some(saved);
-                        editor.draft = Some(saved);
-                        this.load(Collection::Playlist, id, true, cx);
+                        editor.saved = Some(draft);
                     }
-                    Err(error) => {
-                        log::warn!("detail: cannot save the transition: {error:#}");
-                        Toasts::show(Outcome::Failed, "playlist-transition-save-failed", cx);
+                    result => {
+                        if let Err(error) = result {
+                            log::warn!("detail: cannot save the transition: {error:#}");
+                            Toasts::show(Outcome::Failed, "playlist-transition-save-failed", cx);
+                        }
+                        // The write may have landed before a failed read-back, so read both again.
+                        editor.stale = true;
+                        editor.analysis = None;
+                        editor.saved = None;
+                        editor.draft = None;
                     }
                 }
+                this.load(Collection::Playlist, id, true, cx);
                 cx.notify();
             })
             .ok();
@@ -348,11 +368,7 @@ impl Detail {
         let at = Duration::from_millis(u64::from(draft.start_a_ms.saturating_sub(8_000)));
         let playback = Sonora::global(cx).playback.clone();
         playback.update(cx, |playback, cx| {
-            playback.set_shuffle(false, cx);
-            if playback.repeat() == Repeat::One {
-                playback.set_repeat(Repeat::Off, cx);
-            }
-            playback.start_at(self.tracks.clone(), index, Some(origin), at, cx);
+            playback.start_in_order(self.tracks.clone(), index, Some(origin), at, cx);
         });
     }
 

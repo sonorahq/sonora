@@ -1489,6 +1489,24 @@ impl Playback {
         self.load_from(&track, at, Start::Pick, cx);
     }
 
+    /// Starts `tracks` at `index` in their own order with repeat-one off, whatever played
+    /// before, so the next song is the one after it.
+    pub(crate) fn start_in_order(
+        &mut self,
+        tracks: Vec<Track>,
+        index: usize,
+        origin: Option<Origin>,
+        at: Duration,
+        cx: &mut Context<Self>,
+    ) {
+        self.queue
+            .update(cx, |queue, cx| queue.set_shuffle(false, cx));
+        if self.repeat == Repeat::One {
+            self.apply_repeat(Repeat::Off, cx);
+        }
+        self.start_at(tracks, index, origin, at, cx);
+    }
+
     /// Replaces the queue with `tracks` and plays the first playable one, or a random one when
     /// shuffle is on.
     pub fn start_any(
@@ -2595,6 +2613,11 @@ impl Playback {
         if !self.listen_mode().reorders() {
             return;
         }
+        self.apply_repeat(repeat, cx);
+    }
+
+    /// Sets the repeat mode here whatever plays now, for a start that sets its own order.
+    fn apply_repeat(&mut self, repeat: Repeat, cx: &mut Context<Self>) {
         if self.repeat == repeat {
             return;
         }

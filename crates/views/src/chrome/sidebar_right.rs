@@ -113,6 +113,19 @@ impl SidebarRight {
             .is_some_and(|editor| editor.read(cx).opened(cx))
     }
 
+    /// Closes an open editor so a sidebar command acts on the tab beneath it, and says whether
+    /// one was open.
+    fn leave_editor(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.editing(cx) {
+            return false;
+        }
+        if let Some(editor) = self.transition.clone() {
+            editor.update(cx, |editor, cx| editor.close(cx));
+        }
+        cx.notify();
+        true
+    }
+
     pub(crate) fn slides(&self) -> usize {
         self.slides
     }
@@ -159,6 +172,13 @@ impl SidebarRight {
     }
 
     pub(crate) fn toggle(&mut self, cx: &mut Context<Self>) {
+        // A shown editor hides with the sidebar it fills.
+        if self.leave_editor(cx) {
+            if self.open {
+                self.close(cx);
+            }
+            return;
+        }
         self.open = !self.open;
         self.slides += 1;
         if self.open && self.tab != SideTab::Members {
@@ -171,6 +191,10 @@ impl SidebarRight {
 
     pub(crate) fn show(&mut self, tab: SideTab, cx: &mut Context<Self>) {
         if tab == SideTab::Lyrics && !self.settings.read(cx).lyrics_enabled() {
+            return;
+        }
+        // The editor covered the tab asked for, so leaving it is what shows that tab.
+        if self.leave_editor(cx) && self.open && self.tab == tab {
             return;
         }
         if self.open && self.tab == tab {
@@ -200,7 +224,7 @@ impl SidebarRight {
     /// Shows `tab`, and leaves the sidebar open when it already shows it, where `show` would
     /// close it.
     pub(crate) fn reveal(&mut self, tab: SideTab, cx: &mut Context<Self>) {
-        if self.open && self.tab == tab {
+        if self.open && self.tab == tab && !self.editing(cx) {
             return;
         }
         self.show(tab, cx);
