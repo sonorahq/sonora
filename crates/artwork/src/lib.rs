@@ -337,7 +337,11 @@ impl ArtworkSearch {
 
     /// The front cover the Cover Art Archive holds for the release the tags name, and failing
     /// that for its release group, such as a single's art when the release has none of its own.
+    /// It fails only when every request failed, so a release that times out still lets the
+    /// group answer.
     async fn tagged(&self, release: &MusicBrainzRelease) -> Result<Option<String>> {
+        let mut answered = false;
+        let mut failure = None;
         for (kind, id) in [
             ("release", &release.release),
             ("release-group", &release.group),
@@ -345,12 +349,22 @@ impl ArtworkSearch {
             if !is_mbid(id) {
                 continue;
             }
-            let cover = format!("{COVER_ART}/{kind}/{id}/front-500");
-            if let Some(found) = self.front_cover(&cover).await? {
-                return Ok(Some(found));
+            match self
+                .front_cover(&format!("{COVER_ART}/{kind}/{id}/front-500"))
+                .await
+            {
+                Ok(Some(found)) => return Ok(Some(found)),
+                Ok(None) => answered = true,
+                Err(error) => {
+                    log::debug!("artwork: the cover art archive failed for a {kind}: {error:#}");
+                    failure.get_or_insert(error);
+                }
             }
         }
-        Ok(None)
+        match (answered, failure) {
+            (false, Some(error)) => Err(error),
+            _ => Ok(None),
+        }
     }
 
     /// The final https address of a Cover Art Archive image, `None` when it holds none.
