@@ -9,6 +9,7 @@ use music::Quality;
 
 const CROSSFADE: &str = "audio.crossfade_v2";
 const CROSSFADE_TIME: &str = "audio.crossfade.time_v2";
+const AUTOMIX: &str = "audio.automix";
 const NORMALISE: &str = "audio.normalize_v2";
 const GAPLESS: &str = "audio.gapless_v2";
 /// Quality settings and the flag that enables a separate unmetered level.
@@ -21,6 +22,7 @@ pub(crate) fn write(data: &Path, normalise: bool, gapless: bool, quality: Qualit
     let level = level(quality);
     let ours = [
         (CROSSFADE, "false".to_owned()),
+        (AUTOMIX, "true".to_owned()),
         (NORMALISE, normalise.to_string()),
         (GAPLESS, gapless.to_string()),
         (LEVEL, level.to_string()),

@@ -806,10 +806,7 @@ impl Worker {
             |tracks: &[QueuedTrack]| tracks.iter().map(|track| entry(track, None)).collect();
         state.prev_tracks = queue(&now.previous);
         state.next_tracks = queue(&now.upcoming);
-        state.context_url = match self.smart.as_deref() == Some(uri.as_str()) {
-            true => format!("context://{uri}{LENS}"),
-            false => format!("context://{uri}"),
-        };
+        state.context_url = context_url(&uri, self.smart.as_deref() == Some(uri.as_str()));
         state.context_uri = uri;
         if !self.run.is_empty() {
             state.session_id = self.run.clone();
@@ -1239,7 +1236,7 @@ impl Worker {
                 context
                     .filter(|context| context.uri.is_some() && context.uri == playing)
                     .and_then(|context| {
-                        let lens = context.url.is_some_and(|url| url.ends_with(LENS));
+                        let lens = context.url.as_deref().is_some_and(has_enhance_lens);
                         self.switch_smart(lens)
                     })
                     .into_iter()
@@ -1549,7 +1546,10 @@ async fn play_from(
     };
     // a named collection is read by Spotify in its own order, so a list of songs goes alone
     let (context, url) = match tracks.is_empty() {
-        true => (context.clone(), format!("context://{context}")),
+        true => {
+            let url = context_url(&context, false);
+            (context, url)
+        }
         false => (list.to_owned(), String::new()),
     };
     device
@@ -1596,7 +1596,7 @@ async fn play_history(
     let url = if context == player.context_uri && !player.context_url.is_empty() {
         player.context_url.clone()
     } else {
-        format!("context://{context}")
+        context_url(context, false)
     };
     let options = player.options.as_ref();
     device
@@ -1646,6 +1646,29 @@ pub(crate) fn collection_uri(collection: &Collection, username: &str) -> String 
             format!("spotify:station:{}:{id}", sequence::radio_kind(*seed))
         }
     }
+}
+
+/// Names the collection on Connect, including its mix and any smart shuffle lens.
+fn context_url(uri: &str, enhance: bool) -> String {
+    let playlist = matches!(collection(uri), Some(Collection::Playlist(_)));
+    let lenses = match (playlist, enhance) {
+        (true, true) => "?spotify-apply-lenses=enhance,mix",
+        (true, false) => "?spotify-apply-lenses=mix",
+        (false, true) => LENS,
+        (false, false) => "",
+    };
+    format!("context://{uri}{lenses}")
+}
+
+/// Finds the smart shuffle lens whether it travels alone or with other lenses.
+fn has_enhance_lens(url: &str) -> bool {
+    url.split_once('?').is_some_and(|(_, query)| {
+        query
+            .split('&')
+            .filter_map(|pair| pair.strip_prefix("spotify-apply-lenses="))
+            .flat_map(|lenses| lenses.split(','))
+            .any(|lens| lens == "enhance")
+    })
 }
 
 fn kind(info: &DeviceInfo) -> DeviceKind {
@@ -1895,11 +1918,7 @@ fn recommends(modes: &HashMap<String, String>) -> bool {
 /// What a play command asks of smart shuffle: on when it names the lens or the mode, off when
 /// it plays unshuffled or names the mode off, and `None` when it says nothing either way.
 fn asked_mode(play: &PlayCommand) -> Option<bool> {
-    let lens = play
-        .context
-        .url
-        .as_deref()
-        .is_some_and(|url| url.ends_with(LENS));
+    let lens = play.context.url.as_deref().is_some_and(has_enhance_lens);
     let options = play.options.player_options_override.as_ref();
     let modes = options
         .map(|options| &options.modes)
@@ -2234,6 +2253,31 @@ fn collection_changes(update: CollectionUpdate) -> impl Iterator<Item = Event> {
 mod tests {
     use super::*;
     use spotifyapis::proto::connect_state::ContextPage;
+
+    #[test]
+    fn a_playlist_mix_keeps_the_smart_shuffle_lens_when_enabled() {
+        let playlist = "spotify:playlist:the-playlist";
+        let mixed = context_url(playlist, false);
+        assert_eq!(
+            mixed,
+            "context://spotify:playlist:the-playlist?spotify-apply-lenses=mix"
+        );
+        assert!(!has_enhance_lens(&mixed));
+
+        let enhanced = context_url(playlist, true);
+        assert_eq!(
+            enhanced,
+            "context://spotify:playlist:the-playlist?spotify-apply-lenses=enhance,mix"
+        );
+        assert!(has_enhance_lens(&enhanced));
+        assert!(has_enhance_lens(
+            "context://spotify:playlist:the-playlist?spotify-apply-lenses=enhance"
+        ));
+        assert_eq!(
+            context_url("spotify:album:the-album", false),
+            "context://spotify:album:the-album"
+        );
+    }
 
     #[test]
     fn remote_queue_resolves_an_occurrence_before_the_last_page() {
