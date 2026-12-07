@@ -66,6 +66,9 @@ pub struct Item {
     /// added to or taken from by hand.
     #[serde(deserialize_with = "flag")]
     pub smart: bool,
+    /// The filter url a smart playlist is filled from. A single playlist carries it where a
+    /// listing of playlists only says `smart`.
+    pub content: Option<String>,
     #[serde(deserialize_with = "number")]
     pub user_rating: Option<f32>,
     pub view_count: Option<u64>,

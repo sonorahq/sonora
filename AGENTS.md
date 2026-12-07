@@ -85,8 +85,7 @@ sonora → views → state → logic → lyrics → music → sound
 
 - **Reuse before you build.** Check `crates/ui/src/lib.rs`, `crates/views/src/shared/` and
   `crates/views/src/chrome/` first, and extend an element with a builder method rather than
-  writing a sibling. New elements copy the shape of `ui/src/button.rs`, including the
-  `mem::take` and `refine` of caller styles.
+  writing a sibling.
 - **Never call the Spotify Web API.** No `reqwest` to `api.spotify.com`, no client secret, no
   `rspotify`. Spotify data comes from spclient through `spotifyapis`, and auth uses Spotify's own
   client id in `crates/spotify/src/auth.rs`.
@@ -98,12 +97,6 @@ sonora → views → state → logic → lyrics → music → sound
   `Chrome::room` or `Chrome::content`, never the raw viewport. A view whose layout depends on
   width observes `Chrome::entity(cx)`.
 - **Every user-facing string comes from Fluent.** Add the key to the matching `.ftl` file under `assets/i18n/en-US/`. Other locales may lag. Never call `t!` in a constructor: store the key and resolve it in `render`. Counts use Fluent selectors. Log messages and `.context(…)` stay in English.
-- **Every interactive element is announced by screen readers.** A node reaches the
-  accessibility tree only with both `.id()` and `.role()`; pair every role with an
-  `aria_label` resolved from Fluent in `render` (icon-only buttons take their name from the
-  tooltip). Keep ids stable across frames and unique within a list: wrap rows in
-  `div().id(("kind", stable_id))` with `aria_position_in_set`/`aria_size_of_set`, never a bare
-  row index. Extend `crates/ui/tests/a11y_tree.rs` with every new primitive.
 - **Every interactive element is announced by screen readers.** A node reaches the
   accessibility tree only with both `.id()` and `.role()`; pair every role with an
   `aria_label` resolved from Fluent in `render` (icon-only buttons take their name from the
@@ -122,10 +115,50 @@ sonora → views → state → logic → lyrics → music → sound
 - **Generated files are regenerated, never edited.** App icons come from
   `scripts/generate-icons.py`, `docs/THIRD-PARTY.md` from `scripts/generate-notices.py`, the README
   translation table from `scripts/i18n-coverage.py`.
-- **Do not add tests unless asked.** Offering is fine. Existing tests are `#[cfg(test)] mod tests`
+- **Add only useful tests.** A test earns its place when it pins down a rule, a parser, a tricky
+  edge case or a bug that could come back. Leave out tests that restate the code or only raise
+  coverage. Existing tests are `#[cfg(test)] mod tests`
   at the bottom of the file they cover. Accessibility regression tests in
-  `crates/ui/tests/a11y_tree.rs` are the exception: extend them with every new primitive. Accessibility regression tests in
   `crates/ui/tests/a11y_tree.rs` are the exception: extend them with every new primitive.
+
+## Design
+
+- **Meaning lives in types.** Whatever an id, key or token says about the thing it names is a
+  type or a field, never a pattern in its text. A song, file or station is a `TrackId`, an album,
+  artist, playlist or genre an `ItemId`, and anything else gets an enum or a struct of its own
+  (`state::Subject`, `station::Next`, `ui::DragOrigin`, `PinTarget { kind, id }`). Code asks
+  the type: `id.is_local()`, `Shelf::of(&id)`, `match`. Text exists only at a boundary (storage,
+  Sonora Sessions, router destinations, the command line, JSON) and is read back once there by
+  the type's own reader: `TrackId::from`, `ItemId::read`, `state::pinned_item`,
+  `state::pinned_track`. A value made inside the app is built with its constructor
+  (`ItemId::provider`, `ItemId::local`, `Shelf::id`), never from text. A provider crate reads its
+  service's own formats (Spotify URIs, YouTube browse ids, Apple's `l.` library ids) and keeps
+  two facts in two fields rather than joining them into one string to split later. In `state`,
+  `views` and `logic`, `starts_with`, `strip_prefix` or `split_once` on an id is a bug.
+- **Optional capabilities are features.** `MusicApi` holds what every provider does. Whatever
+  only some providers do is a trait of its own in `music::features`, with no `MusicApi`
+  supertrait, so a provider can implement it on a separate struct in its own file. The provider
+  registers it in `Features` at sign-in with an explicit type, `.with::<dyn SmartPlaylists>(…)`,
+  since an inferred concrete type lands under another key and `get` answers `None`. `state` and
+  `views` ask `features_of(shelf).get::<dyn X>()`, and a view draws a control behind a plain
+  `if …has::<dyn X>()`. A new capability adds a trait and the registrations of the providers that
+  have it, and touches neither `ProviderSession`, `MusicApi` nor any other provider. A provider
+  that cannot do something leaves the feature out rather than stubbing it with `bail!`.
+- **One reason to change.** A provider crate changes when its service does, `state` when app
+  behaviour does, `views` when drawing does, and `logic` holds the rules both apps share. A type
+  answers questions about itself (`Origin::shelf`, `Subject::is_song`, `MusicProvider::kind`)
+  instead of every caller deriving the answer.
+- **UI is composed from elements.** Whatever a screen places is an element: a
+  `#[derive(IntoElement)]` struct with builder methods and `impl RenderOnce`, shaped like
+  `ui/src/button.rs` down to the `mem::take` and `refine` of caller styles. Its constructor takes only what it cannot exist without, and every option
+  is a builder method. State that outlives a frame lives in an `Entity` with `impl Render`, or
+  per element in `window.use_keyed_state`. When screens repeat the same calls in `render` to keep
+  something in step, that sequence becomes one element that owns it, the way `shared::page::Page` owns
+  the scroller, the frame and the table viewport of every page. Behaviour that draws nothing is a
+  method on the type it acts on, through an extension trait when that type lives in another
+  crate (`table.play(row)` from `TrackTable`). A module holds one job and is named after it.
+  Free functions are for pure maths and formatting, and for private helpers below the element
+  that uses them.
 
 ## Building and checks
 

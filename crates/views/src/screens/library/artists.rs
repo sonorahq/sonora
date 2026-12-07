@@ -4,19 +4,24 @@ use std::collections::HashSet;
 use std::hash::{BuildHasher as _, RandomState};
 use ui::{ActiveTheme as _, Filter, FilterChange, FlagAxis};
 
+use gpui::prelude::*;
 use gpui::{AnyElement, App, Entity, SharedString};
 use i18n::t;
+use music::ItemId;
 use music::SavedArtist;
 use state::{Library, LibraryPart, LibraryState, Network, Origin, Playback, Shelf, Sonora};
 use ui::rank::{ESSENTIAL, HANDY};
 use ui::{Cell, ColumnSpec, Menu, Pin, Sort, TableSource, Width};
 
 use crate::shared::blend::{self, Joined, Reach};
-use crate::shared::cells::{self, DATE, NUMBER};
+use crate::shared::cells::{ArtworkCell, DATE, IndexCell, NUMBER, TextCell};
+use crate::shared::format;
 use crate::shared::menus::artist_menu;
 use crate::shared::pins::Pinned as _;
 use crate::shared::text::{folded, holds};
 use crate::shared::tracks::initial;
+
+use super::sort_folded;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ArtistField {
@@ -91,7 +96,7 @@ pub(super) struct ArtistSource {
 /// downloads change in number.
 struct Heard {
     stamp: (usize, usize),
-    artists: HashSet<String>,
+    artists: HashSet<ItemId>,
 }
 
 impl ArtistSource {
@@ -116,16 +121,6 @@ impl ArtistSource {
         self.reach.marks_local(self.artists(cx).mixed())
     }
 
-    fn index_cell(&self, cell: &Cell<ArtistField>, artist: &SavedArtist, cx: &App) -> AnyElement {
-        let origin = Origin::artist(artist.id.clone()).named(artist.name.clone());
-        let playing = self.playback.read(cx).playing_from(&origin, cx);
-        let press = cells::toggle(&self.playback, playing, move |playback, cx| {
-            playback.play_origin(origin.clone(), cx)
-        });
-
-        cells::index(cell, playing, true, None, None, press, cx)
-    }
-
     pub(super) fn at(&self, row: usize, cx: &App) -> Option<SavedArtist> {
         self.artists(cx).get(row).cloned()
     }
@@ -137,7 +132,7 @@ impl ArtistSource {
 
     /// Whether there is downloaded music of an artist, on a downloaded album or playlist or in
     /// a downloaded song of the streaming shelf. This is what offline mode keeps its artists to.
-    fn downloaded(&self, id: &str, cx: &App) -> bool {
+    fn downloaded(&self, id: &ItemId, cx: &App) -> bool {
         let tracks = self.library.read(cx).state(Shelf::Streaming).tracks();
         let downloads = Sonora::global(cx).downloads.read(cx);
         let stamp = (tracks.len(), downloads.len());
@@ -146,13 +141,9 @@ impl ArtistSource {
             let kept = tracks
                 .iter()
                 .filter(|track| track.provider_id().is_some_and(|id| downloads.has(id)))
-                .flat_map(|track| &track.artist_refs)
-                .filter_map(|artist| artist.id.as_deref());
-            let artists = downloads
-                .credited()
-                .chain(kept)
-                .map(str::to_owned)
-                .collect();
+                .flat_map(|track| track.artist_refs.iter())
+                .filter_map(|artist| artist.id.as_ref());
+            let artists = downloads.credited().chain(kept).cloned().collect();
             *heard = Some(Heard { stamp, artists });
         }
         heard
@@ -287,6 +278,9 @@ impl TableSource for ArtistSource {
     /// Shuffles by a hash of each artist's id and the page's seed, so an artist keeps its place
     /// while the list is searched, filtered or gains artists.
     fn sort(&self, field: ArtistField, direction: Sort, rows: &mut [usize], cx: &App) {
+        if field == ArtistField::Name {
+            return sort_folded(rows, direction, self.artists(cx), |artist| &artist.name);
+        }
         if field != ArtistField::Random {
             match direction {
                 Sort::Ascending => rows.sort_by(|&a, &b| self.compare(field, a, b, cx)),
@@ -307,26 +301,34 @@ impl TableSource for ArtistSource {
         let muted = theme.muted_foreground;
 
         let Some(artist) = self.artists(cx).get(cell.row) else {
-            return cells::blank(&cell);
+            return cell.frame().into_any_element();
         };
 
         if cell.field == ArtistField::Index {
-            return self.index_cell(&cell, artist, cx);
+            return IndexCell::new(&cell)
+                .origin(
+                    Origin::artist(artist.id.clone()).named(artist.name.clone()),
+                    &self.playback,
+                    cx,
+                )
+                .into_any_element();
         }
 
         match cell.field {
-            ArtistField::Cover => cells::avatar(&cell, artist.cover.clone()),
-            ArtistField::Name => cells::name(
-                &cell,
-                artist.name.clone(),
-                theme.foreground,
-                self.marks_local(cx) && Shelf::of(&artist.id).local(),
-            ),
-            ArtistField::AddedAt => cells::dim(&cell, cells::stamp(artist.added_at), muted),
-            ArtistField::LikedAt => {
-                cells::dim(&cell, cells::stamp(self.liked_at(artist, cx)), muted)
-            }
-            ArtistField::Index | ArtistField::Random => cells::blank(&cell),
+            ArtistField::Cover => ArtworkCell::new(&cell, artist.cover.clone())
+                .face()
+                .into_any_element(),
+            ArtistField::Name => TextCell::new(&cell, artist.name.clone())
+                .text_color(theme.foreground)
+                .local(self.marks_local(cx) && Shelf::of(&artist.id).local())
+                .into_any_element(),
+            ArtistField::AddedAt => TextCell::new(&cell, format::stamp(artist.added_at))
+                .text_color(muted)
+                .into_any_element(),
+            ArtistField::LikedAt => TextCell::new(&cell, format::stamp(self.liked_at(artist, cx)))
+                .text_color(muted)
+                .into_any_element(),
+            ArtistField::Index | ArtistField::Random => cell.frame().into_any_element(),
         }
     }
 

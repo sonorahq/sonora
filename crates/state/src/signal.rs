@@ -3,8 +3,9 @@
 //! is analysed or read unless a screen holds a watch.
 
 use std::sync::{Arc, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use futures::channel::oneshot;
 use gpui::prelude::*;
 use gpui::{Context, Entity, Subscription, Task};
 use music::output::{DeviceInfo, Sample};
@@ -18,6 +19,10 @@ const SPECTRUM_TICK: Duration = Duration::from_millis(16);
 /// How many spectrum ticks pass between two reads of the output meter: every one, so the meter
 /// moves as smoothly as the spectrum.
 const METER_EVERY: u32 = 1;
+/// How long a watch keeps reading once nothing plays: past the meter's peak hold and its fall
+/// from full scale to the floor, and past the clip warning's hold, after which no read moves
+/// anything and the watch rests until playback changes.
+const QUIET: Duration = Duration::from_secs(5);
 /// How many bits of a sample the 32-bit floats Sonora works in carry.
 pub const FLOAT_BITS: u8 = 24;
 
@@ -33,6 +38,8 @@ pub struct Signal {
     /// Alive while a watch task or a `Following` is held, so the path is read only then. Every
     /// holder shares the one `Arc`, so the path stops being read only once the last lets go.
     watched: Weak<()>,
+    /// Wakes the watches resting while nothing plays, sent on the next change of playback.
+    resting: Vec<oneshot::Sender<()>>,
     _subscriptions: [Subscription; 3],
 }
 
@@ -180,7 +187,12 @@ impl Signal {
         cx: &mut Context<Self>,
     ) -> Self {
         let subscriptions = [
-            cx.observe(&playback, |this, _, cx| this.follow_path(cx)),
+            cx.observe(&playback, |this, _, cx| {
+                for rest in this.resting.drain(..) {
+                    rest.send(()).ok();
+                }
+                this.follow_path(cx);
+            }),
             cx.observe(&outputs, |this, _, cx| this.follow_path(cx)),
             cx.observe(&equalizer, |this, _, cx| this.follow_path(cx)),
         ];
@@ -191,6 +203,7 @@ impl Signal {
             levels: None,
             path: None,
             watched: Weak::new(),
+            resting: Vec::new(),
             _subscriptions: subscriptions,
         }
     }
@@ -207,7 +220,8 @@ impl Signal {
 
     /// Analyses the music ahead of the equalizer, reads the output meter and follows the signal
     /// path for as long as the returned task is held. The spectrum and the meter start afresh,
-    /// and everything stops with the task.
+    /// and everything stops with the task. While nothing plays the reads stop once the meter has
+    /// fallen, and start again as playback changes.
     pub fn watch(&mut self, cx: &mut Context<Self>) -> Task<()> {
         let watch = Arc::new(self.playback.read(cx).analyzer().watch());
         let held = self.hold();
@@ -218,22 +232,46 @@ impl Signal {
         cx.notify();
         cx.spawn(async move |this, cx| {
             let _held = held;
+            let mut quiet: Option<Instant> = None;
             for tick in (1..=METER_EVERY).cycle() {
                 cx.background_executor().timer(SPECTRUM_TICK).await;
                 let reading = watch.clone();
                 let levels = cx.background_spawn(async move { reading.read() }).await;
-                let updated = this.update(cx, |this, cx| {
+                let Ok(playing) = this.update(cx, |this, cx| {
                     this.show(levels, cx);
                     if tick == METER_EVERY {
                         this.equalizer
                             .update(cx, |equalizer, cx| equalizer.read_meter(cx));
                     }
-                });
-                if updated.is_err() {
+                    this.playing(cx)
+                }) else {
+                    break;
+                };
+                if playing {
+                    quiet = None;
+                    continue;
+                }
+                let now = Instant::now();
+                if now.duration_since(*quiet.get_or_insert(now)) < QUIET {
+                    continue;
+                }
+                let (wake, woken) = oneshot::channel();
+                if this.update(cx, |this, _| this.resting.push(wake)).is_err() {
                     break;
                 }
+                // A dropped sender wakes it too, which only costs one more quiet stretch.
+                woken.await.ok();
+                quiet = None;
             }
         })
+    }
+
+    /// Whether something plays or is about to, which is when a read can find the sound moving.
+    fn playing(&self, cx: &Context<Self>) -> bool {
+        matches!(
+            self.playback.read(cx).state(),
+            PlaybackState::Playing | PlaybackState::Loading
+        )
     }
 
     /// Follows the signal path alone for as long as the returned guard is held, for a screen that

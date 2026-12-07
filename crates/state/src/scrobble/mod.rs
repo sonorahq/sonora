@@ -11,18 +11,20 @@ use std::time::{Duration, Instant, SystemTime};
 
 use futures::future::join_all;
 use gpui::{App, Context, Entity, SharedString, Task};
-use logic::live::ListenMode;
-use music::{MusicApi, Report, Track, TrackId};
-use scrobble::{self, Account, KeyRefused, Link, Play, Secret, Service};
+use music::connect::Collection;
+use music::features::{PublicService, ServiceIds};
+use music::{Cause, MediaKind, MusicApi, Report, Stream, Track, TrackId};
+use scrobble::{self, Account, KeyRefused, Link, Play, Secret, Service, Source, SourceIds};
 use std::sync::Arc;
 use tokio::sync::mpsc;
-use tokio::task::AbortHandle;
+use tokio::task::{AbortHandle, JoinHandle};
 
 use storage::Database;
 
-use crate::playback::{PlaybackEvent, SoloistPlay};
+use crate::devices::collection_of;
+use crate::playback::PlaybackEvent;
 use crate::{
-    AppSettings, Io, Network, Outcome, Playback, PlaybackState, Reconnected, Session, Toast,
+    AppSettings, Io, Network, Outcome, Playback, PlaybackState, Reconnected, Session, Shelf, Toast,
     Toasts, join,
 };
 use backlog::{Backlog, Submit};
@@ -36,8 +38,9 @@ const KEY_REFUSED: &str = "settings-scrobble-key-refused";
 /// How often a playing track's position is repeated to its provider, as Plex's own players do,
 /// so the server's playhead moves between a start, a pause, a seek and a stop.
 const BEAT: Duration = Duration::from_secs(10);
-/// How far Soloist's clock has to move from where it should be before it reads as a seek.
-const JUMP: Duration = Duration::from_secs(2);
+/// How close to its end a track has to have been last heard for leaving it to count as having
+/// played through, since the position is only read on ticks.
+const NEAR_END: Duration = Duration::from_secs(3);
 
 /// One state report on its way to the provider that served the track.
 type Reported = (Arc<dyn MusicApi>, String, Report, Duration);
@@ -47,7 +50,7 @@ type Told = (Account, Now);
 /// What a service should show as playing right now.
 enum Now {
     /// This play, at this position.
-    Playing(Play, Duration),
+    Playing(Box<Play>, Duration),
     /// Nothing, after a pause or the end of playback.
     Stopped,
 }
@@ -86,15 +89,29 @@ pub struct ScrobbleRow {
     /// Whether the service refused the stored key on its last answer. Submissions go on, so the
     /// row recovers by itself once the key is accepted again.
     refused: bool,
-    /// The queue that tells this service what plays. See [`tell`].
-    now: mpsc::UnboundedSender<Told>,
     /// Whether the service was last told that something plays, so a pause, an end or a quit
     /// has a status to take back.
     shown: bool,
-    /// Keeps this service's listens and sends them.
-    submit: backlog::Sender,
+    /// The tasks that serve the service, started the first time it has an account.
+    lines: Option<Lines>,
     /// The account the sender was last handed, `None` while it holds the listens back.
     handed: Option<Account>,
+}
+
+/// The two queues a linked service is served through, each with a task behind it. Dropping them
+/// lets both tasks finish what was queued and end.
+struct Lines {
+    /// The queue that tells this service what plays. See [`tell`].
+    now: mpsc::UnboundedSender<Told>,
+    /// Keeps this service's listens and sends them.
+    submit: backlog::Sender,
+}
+
+/// What a row needs to start its tasks once its service is linked.
+struct Wiring {
+    io: Io,
+    backlog: Backlog,
+    verdicts: mpsc::UnboundedSender<Verdict>,
 }
 
 impl ScrobbleRow {
@@ -137,10 +154,32 @@ impl ScrobbleRow {
         self.account.linked() && self.enabled
     }
 
+    /// Starts the tasks that serve this service once it has an account, so a service that was
+    /// never linked costs no task at all. They outlive an unlink, so a quick relink queues behind
+    /// what the unlink still sends rather than racing it.
+    fn start(&mut self, wiring: &Wiring) {
+        if self.lines.is_some() || !self.account.linked() {
+            return;
+        }
+        let service = &self.service;
+        self.lines = Some(Lines {
+            now: tell(&wiring.io, service.clone(), wiring.verdicts.clone()),
+            submit: backlog::Sender::new(
+                &wiring.io,
+                service.clone(),
+                wiring.backlog.clone(),
+                wiring.verdicts.clone(),
+            ),
+        });
+    }
+
     /// Queues what the service should show as playing.
     fn tell(&mut self, now: Now) {
+        let Some(lines) = &self.lines else {
+            return;
+        };
         self.shown = matches!(now, Now::Playing(..));
-        self.now.send((self.account.clone(), now)).ok();
+        lines.now.send((self.account.clone(), now)).ok();
     }
 
     /// Takes back a status this service still shows.
@@ -162,7 +201,9 @@ impl ScrobbleRow {
             Some(account) => Submit::Account(account),
             None => Submit::Hold,
         };
-        self.submit.ask(submit);
+        if let Some(lines) = &self.lines {
+            lines.submit.ask(submit);
+        }
     }
 }
 
@@ -184,16 +225,27 @@ pub struct Scrobbling {
     reported: bool,
     /// Where the current track was last heard, for the report that says it stopped.
     position: Duration,
+    /// The current track's length, which tells a track that played out from one left early.
+    length: Duration,
+    /// Why the current play began, and why the one before it ended, which is what the next
+    /// play begins with.
+    began: Cause,
+    left: Cause,
+    /// The collection the current play was queued from and whether shuffle was on, read when it
+    /// began, since the queue may already point elsewhere by the time it ends.
+    context: Option<Collection>,
+    shuffle: bool,
     /// When the provider last heard a report, so the next [`BEAT`] counts from a start, a pause
     /// or a seek.
     told: Instant,
-    /// What Soloist played when this entity last looked, and when that was.
-    soloist: Option<(SoloistPlay, Instant)>,
-    /// The queue that sends state reports one at a time. A segue puts a stop and the next start
-    /// back to back, and the start has to land last or the server forgets the new track.
-    reports: mpsc::UnboundedSender<Reported>,
-    /// Applies what the services' answers say about the stored key. The row tasks hold the
-    /// senders, so it runs as long as they do.
+    /// The queue that sends state reports one at a time, started by the first report. A segue
+    /// puts a stop and the next start back to back, and the start has to land last or the server
+    /// forgets the new track.
+    reports: Option<mpsc::UnboundedSender<Reported>>,
+    /// What a row starts its tasks with once its service is linked.
+    wiring: Wiring,
+    /// Applies what the services' answers say about the stored key. `wiring` holds a sender, so
+    /// it runs as long as this entity does.
     _hearing: Task<()>,
     link: Option<Task<()>>,
     waiting: Option<AbortHandle>,
@@ -224,7 +276,7 @@ impl Scrobbling {
         // whether a play has earned its listen is checked on every position report
         let ticks = playback.read(cx).ticks().clone();
         cx.observe(&ticks, |this, _, cx| this.tick(cx)).detach();
-        cx.on_app_quit(|this, _| this.quit()).detach();
+        cx.on_app_quit(|this, cx| this.quit(cx)).detach();
 
         let (verdicts, mut heard) = mpsc::unbounded_channel::<Verdict>();
         let hearing = cx.spawn(async move |this, cx| {
@@ -236,17 +288,10 @@ impl Scrobbling {
             }
         });
 
-        let backlog = Backlog::new(database);
         let rows = scrobble::services()
             .into_iter()
             .map(|service| ScrobbleRow {
-                now: tell(&io, service.clone(), verdicts.clone()),
-                submit: backlog::Sender::new(
-                    &io,
-                    service.clone(),
-                    backlog.clone(),
-                    verdicts.clone(),
-                ),
+                lines: None,
                 handed: None,
                 service,
                 account: Account::default(),
@@ -271,14 +316,23 @@ impl Scrobbling {
             since: None,
             reported: false,
             position: Duration::ZERO,
+            length: Duration::ZERO,
+            began: Cause::Listener,
+            left: Cause::Listener,
+            context: None,
+            shuffle: false,
             told: Instant::now(),
-            soloist: None,
-            reports: send_reports(&io),
+            reports: None,
+            wiring: Wiring {
+                io,
+                backlog: Backlog::new(database),
+                verdicts,
+            },
             _hearing: hearing,
             link: None,
             waiting: None,
         };
-        scrobbling.load(cx);
+        scrobbling.load();
         scrobbling.rebuild(cx);
         scrobbling
     }
@@ -338,6 +392,7 @@ impl Scrobbling {
                         let id = this.rows[index].id();
                         this.rows[index].hide();
                         this.rows[index].account = account;
+                        this.rows[index].start(&this.wiring);
                         this.rows[index].state = ScrobbleState::Off;
                         this.rows[index].refused = false;
                         this.settings
@@ -366,7 +421,9 @@ impl Scrobbling {
         scrobble::forget(service);
         if let Some(row) = self.rows.iter_mut().find(|row| row.id() == service) {
             row.hide();
-            row.submit.ask(Submit::Forget);
+            if let Some(lines) = &row.lines {
+                lines.submit.ask(Submit::Forget);
+            }
             row.handed = None;
             row.account = Account::default();
             row.refused = false;
@@ -398,30 +455,11 @@ impl Scrobbling {
         }
     }
 
-    /// Reads every service's account from the accounts folder, first moving the ones an older
-    /// Sonora left in `settings.json` there. An account that cannot move stays in settings for
-    /// the next launch to try again, and its service reads as unlinked until then.
-    // TODO(0.52.0): drop the move out of settings.json and only read the accounts.
-    fn load(&mut self, cx: &mut Context<Self>) {
-        let legacy = self.settings.read(cx).legacy_scrobbling().clone();
-        let mut moved = Vec::new();
-        for (service, old) in legacy {
-            match scrobble::store(&service, &old.account) {
-                Ok(()) => {
-                    log::info!("scrobble: moved the {service} account out of settings.json");
-                    moved.push((service, old.enabled));
-                }
-                Err(error) => log::warn!(
-                    "scrobble: cannot move the {service} account out of settings.json: {error:#}"
-                ),
-            }
-        }
-        self.settings.update(cx, |settings, cx| {
-            settings.forget_legacy_scrobbling(&moved, cx)
-        });
-
+    /// Reads every service's account from the accounts folder.
+    fn load(&mut self) {
         for row in &mut self.rows {
             row.account = scrobble::load(row.id());
+            row.start(&self.wiring);
         }
     }
 
@@ -477,24 +515,27 @@ impl Scrobbling {
     /// Starts a play and reports it to every live service. A pause and resume of the same track
     /// keeps the original start time, so the listen is timed from when it really began.
     fn begin(&mut self, cx: &mut Context<Self>) {
-        let playback = self.playback.read(cx);
-        let (track, position) = match playback.soloist(cx) {
-            Some(soloist) => (playback.shown_track(cx), soloist.position),
-            None => (playback.track().cloned(), playback.position()),
-        };
         // a station's song is only what its note says, so no service hears of it, and the song
         // it took over from stops showing as playing
-        if ListenMode::of(track.as_ref()).live() {
+        if self.playback.read(cx).listen_mode().live() {
             if self.current.is_some() {
                 self.end(cx);
             }
             return;
         }
-        let Some(track) = track else {
+        let Some(track) = self.playback.read(cx).track().cloned() else {
             return;
         };
         let resumed = track.id.is_some() && self.current == track.id;
         if !resumed {
+            if self.current.is_some() {
+                self.stream(Cause::Skipped, cx);
+            }
+            let playback = self.playback.read(cx);
+            self.context = playback.origin(cx).and_then(collection_of);
+            self.shuffle = playback.shown_shuffle(cx);
+            self.began = self.left;
+            self.length = track.duration;
             self.current = track.id.clone();
             self.started = SystemTime::now();
             self.listened = Duration::ZERO;
@@ -504,8 +545,8 @@ impl Scrobbling {
                 row.sent = false;
             }
         }
-        self.play = played(&track, self.started);
-        self.position = position;
+        self.play = played(&track, self.started, source(&track, self.session.read(cx)));
+        self.position = self.playback.read(cx).position();
         self.listening(true);
         self.report(Report::Playing, cx);
         self.show(cx);
@@ -517,7 +558,9 @@ impl Scrobbling {
         let muted = self.muted(cx);
         for row in &mut self.rows {
             match (&self.play, muted || !row.live()) {
-                (Some(play), false) => row.tell(Now::Playing(play.clone(), self.position)),
+                (Some(play), false) => {
+                    row.tell(Now::Playing(Box::new(play.clone()), self.position))
+                }
                 _ => row.hide(),
             }
         }
@@ -527,11 +570,13 @@ impl Scrobbling {
     /// pause takes the status back from the services, and a seek moves it to the new position.
     /// A track restored paused at launch was never reported, so it stays quiet until it plays.
     fn moved(&mut self, cx: &mut Context<Self>) {
-        let (current, playing, position) = self.hearing(cx);
-        if self.current.is_none() || !current {
+        let playback = self.playback.read(cx);
+        let id = playback.track().and_then(|track| track.id.as_ref());
+        if self.current.is_none() || id != self.current.as_ref() {
             return;
         }
-        self.position = position;
+        let playing = *playback.state() == PlaybackState::Playing;
+        self.position = playback.position();
         self.listening(playing);
         match playing {
             true => {
@@ -549,6 +594,9 @@ impl Scrobbling {
     /// already reset its position by the time the end arrives, and takes the status back from
     /// the services. The next track, if one follows, shows its own a moment later.
     fn end(&mut self, cx: &mut Context<Self>) {
+        if self.current.is_some() {
+            self.stream(Cause::Listener, cx);
+        }
         self.report(Report::Stopped, cx);
         self.play = None;
         self.current = None;
@@ -573,14 +621,47 @@ impl Scrobbling {
         }
     }
 
+    /// Hands the provider the current play as one finished stream. A play left within
+    /// [`NEAR_END`] of its end counts as played out, whatever moved playback on. The cause is
+    /// kept, since the next play begins with it. The returned task is the hand-over, for a quit
+    /// to wait on.
+    fn stream(&mut self, left: Cause, cx: &App) -> Option<JoinHandle<()>> {
+        let finished = !self.length.is_zero() && self.position + NEAR_END >= self.length;
+        self.left = match finished {
+            true => Cause::Finished,
+            false => left,
+        };
+        let (client, track_id) = self.provider(cx)?;
+        let stream = Stream {
+            track_id,
+            context: self.context.clone(),
+            started: self.started,
+            ended: SystemTime::now(),
+            played: self.time_listened(),
+            began: self.began,
+            stopped: self.left,
+            shuffle: self.shuffle,
+        };
+        Some(self.io.spawn(async move {
+            if let Err(error) = client.streamed(stream).await {
+                log::warn!("scrobble: cannot hand the stream to its provider: {error:#}");
+            }
+        }))
+    }
+
     /// How long the current play has actually played, the running stretch included.
     fn time_listened(&self) -> Duration {
         self.listened + self.since.map_or(Duration::ZERO, |since| since.elapsed())
     }
 
-    /// Takes back every status still shown, for the app to wait on as it quits. The wait is
-    /// short, so a slow service keeps the track until its status runs out by itself.
-    fn quit(&mut self) -> impl Future<Output = ()> + use<> {
+    /// Takes back every status still shown and hands the provider the play cut short, for the
+    /// app to wait on as it quits. The wait is short, so a slow service keeps the track until its
+    /// status runs out by itself.
+    fn quit(&mut self, cx: &App) -> impl Future<Output = ()> + use<> {
+        let streamed = match self.current.is_some() {
+            true => self.stream(Cause::Listener, cx),
+            false => None,
+        };
         let io = &self.io;
         let stopping: Vec<_> = self
             .rows
@@ -598,6 +679,7 @@ impl Scrobbling {
                     }
                 })
             })
+            .chain(streamed)
             .collect();
         async move {
             join_all(stopping).await;
@@ -607,24 +689,25 @@ impl Scrobbling {
     /// Repeats the position to the provider every [`BEAT`] while the track plays, and submits
     /// the play to every service that has not had it yet, once it has played long enough.
     fn tick(&mut self, cx: &mut Context<Self>) {
-        self.follow(cx);
         if self.play.is_none() && self.current.is_none() {
             return;
         }
-        let (current, playing, position) = self.hearing(cx);
-        let playing = current && playing;
+        let playback = self.playback.read(cx);
+        let current = playback.track().and_then(|track| track.id.as_ref()) == self.current.as_ref();
+        let playing = current && *playback.state() == PlaybackState::Playing;
         if current {
-            self.position = position;
+            self.position = playback.position();
         }
         self.listening(playing);
         if playing && self.told.elapsed() >= BEAT {
             self.report(Report::Progress, cx);
         }
         let played = self.time_listened();
+        let threshold = self.settings.read(cx).scrobble_threshold();
         let Some(play) = self.play.as_ref() else {
             return;
         };
-        if !playing || !play.earned(played) {
+        if !playing || !play.earned(played, threshold) {
             return;
         }
 
@@ -642,65 +725,14 @@ impl Scrobbling {
 
         let muted = self.muted(cx);
         for row in &mut self.rows {
-            if muted || row.sent || !row.live() || !row.service.earned(play, played) {
+            if muted || row.sent || !row.live() || !row.service.earned(play, played, threshold) {
                 continue;
             }
             row.sent = true;
-            row.submit.play(row.account.clone(), play.clone());
-        }
-    }
-
-    /// Follows Soloist, which plays outside the engine and so reaches this entity only as
-    /// redraws. A new song ends the play before it and begins its own once it plays and its
-    /// details are read in. A change of play state or a jump of the clock is a pause or a seek.
-    /// Soloist letting go ends the play, or hands it to the engine when that holds the same song.
-    fn follow(&mut self, cx: &mut Context<Self>) {
-        let playback = self.playback.read(cx);
-        let now = playback.soloist(cx);
-        let engine = playback.track().and_then(|track| track.id.as_ref()) == self.current.as_ref();
-        let seen = now.clone().map(|play| (play, Instant::now()));
-        let before = std::mem::replace(&mut self.soloist, seen);
-        let Some(now) = now else {
-            match (before.is_some(), engine) {
-                (true, true) => self.moved(cx),
-                (true, false) => self.end(cx),
-                (false, _) => {}
+            if let Some(lines) = &row.lines {
+                lines.submit.play(row.account.clone(), play.clone());
             }
-            return;
-        };
-        let before = before.filter(|(play, _)| play.id == now.id);
-        if before.is_none() && self.current.is_some() {
-            self.end(cx);
         }
-        if self.current.is_none() {
-            if now.playing {
-                self.begin(cx);
-            }
-            return;
-        }
-        let Some((before, at)) = before else {
-            return;
-        };
-        let expected = match before.playing {
-            true => before.position + at.elapsed(),
-            false => before.position,
-        };
-        if before.playing != now.playing || now.position.abs_diff(expected) > JUMP {
-            self.moved(cx);
-        }
-    }
-
-    /// Whether the play `begin` saw start is still what plays, whether it is moving and where it
-    /// is, from Soloist while it has playback and from the engine otherwise. `follow` ends a play
-    /// as soon as Soloist moves to another song, so any play still running is Soloist's.
-    fn hearing(&self, cx: &App) -> (bool, bool, Duration) {
-        let playback = self.playback.read(cx);
-        if let Some(soloist) = playback.soloist(cx) {
-            return (self.current.is_some(), soloist.playing, soloist.position);
-        }
-        let current = playback.track().and_then(|track| track.id.as_ref()) == self.current.as_ref();
-        let playing = *playback.state() == PlaybackState::Playing;
-        (current, playing, playback.position())
     }
 
     /// Whether the current track came from the active provider and the user asked to keep that
@@ -722,7 +754,10 @@ impl Scrobbling {
         let Some((client, id)) = self.provider(cx) else {
             return;
         };
-        self.reports.send((client, id, report, self.position)).ok();
+        self.reports
+            .get_or_insert_with(|| send_reports(&self.io))
+            .send((client, id, report, self.position))
+            .ok();
     }
 
     /// The client that serves the current track, and the track's id on it. Local files go to
@@ -763,12 +798,12 @@ fn judge(
 }
 
 /// Turns a track into a listen. A track with no artist or no title is not submittable anywhere.
-fn played(track: &Track, at: SystemTime) -> Option<Play> {
+fn played(track: &Track, at: SystemTime, source: Option<Source>) -> Option<Play> {
     let artist = track
         .artist_refs
         .first()
         .map(|artist| artist.name.clone())
-        .unwrap_or_else(|| track.artists.clone());
+        .unwrap_or_else(|| track.artists.to_string());
     if artist.is_empty() || track.name.is_empty() {
         return None;
     }
@@ -776,10 +811,54 @@ fn played(track: &Track, at: SystemTime) -> Option<Play> {
     Some(Play {
         artist,
         title: track.name.clone(),
-        album: Some(track.album.clone()).filter(|album| !album.is_empty()),
+        album: (!track.album.is_empty()).then(|| track.album.to_string()),
         duration: track.duration,
         at,
-        isrc: track.isrc.clone().filter(|isrc| !isrc.is_empty()),
+        isrc: track.meta.isrc.clone().filter(|isrc| !isrc.is_empty()),
+        artists: track
+            .artist_refs
+            .iter()
+            .map(|artist| artist.name.clone())
+            .filter(|name| !name.is_empty())
+            .collect(),
+        track_number: (track.track_number > 0).then_some(track.track_number),
+        disc_number: (track.disc_number > 0).then_some(track.disc_number),
+        source,
+    })
+}
+
+/// Where `track` played, when it is a song of a public streaming service rather than a file or
+/// a song of the listener's own server. A song with no public page, such as an upload to an
+/// Apple Music library, counts as the listener's own.
+fn source(track: &Track, session: &Session) -> Option<Source> {
+    let id = track.id.as_ref()?.provider()?;
+    let service = session
+        .features_of(Shelf::Streaming)
+        .get::<PublicService>()?;
+    let client = session.client_of(Shelf::Streaming)?;
+    let url = client.share_url(MediaKind::Track, id)?;
+    let ids = match service.ids {
+        ServiceIds::Page => SourceIds::None,
+        ServiceIds::Spotify => SourceIds::Spotify {
+            album: track
+                .album_id
+                .as_ref()
+                .filter(|album| !album.is_empty())
+                .and_then(|album| client.share_url(MediaKind::Album, album.as_str())),
+            artists: track
+                .artist_refs
+                .iter()
+                .filter_map(|artist| artist.id.as_ref())
+                .filter_map(|artist| client.share_url(MediaKind::Artist, artist.as_str()))
+                .collect(),
+        },
+        ServiceIds::YouTube => SourceIds::YouTube(id.to_owned()),
+    };
+    Some(Source {
+        domain: service.domain.to_owned(),
+        name: session.provider_name().unwrap_or_default().to_owned(),
+        url,
+        ids,
     })
 }
 

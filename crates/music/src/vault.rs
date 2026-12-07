@@ -400,25 +400,6 @@ impl Shelf {
         }
     }
 
-    /// Pins a complete cached copy without asking the provider to fetch it again.
-    pub async fn pin_cached(&self, id: &str, variant: &str) -> bool {
-        if !self.vault.caching.load(Ordering::Relaxed) {
-            return false;
-        }
-        let Some(prk) = self.vault.ready().await else {
-            return false;
-        };
-        let Some(kept) = self.find_in(prk, Place::Cache, id, variant) else {
-            return false;
-        };
-        self.promote_cached(id, kept)
-            .await
-            .inspect_err(|error| {
-                log::warn!("vault: cannot move a cached track to the downloads: {error:#}")
-            })
-            .is_ok()
-    }
-
     async fn promote_cached(&self, id: &str, kept: Kept) -> Result<Kept> {
         let shelf = self.clone();
         let id = id.to_owned();
@@ -454,16 +435,6 @@ impl Shelf {
             }
         };
         Recording { source, pending }
-    }
-
-    /// Keeps a whole track that arrived in one piece as a download, with the provider's `facts`
-    /// beside it.
-    pub fn pin(&self, id: &str, facts: Vec<u8>, bytes: &[u8]) -> Result<()> {
-        let mut pending = self
-            .begin(Place::Pinned, id, "", Box::new(move || Some(facts)))?
-            .context("the vault is locked")?;
-        pending.write(bytes)?;
-        pending.commit()
     }
 
     /// The download of track `id`, ready to be read anywhere in it, for a player that seeks in

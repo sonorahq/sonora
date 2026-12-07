@@ -1,11 +1,13 @@
-//! Installs and pairs Spotify's standalone player, controlled through Connect.
+//! Installs and pairs Spotify's standalone player, and plays through its local WebSocket.
 
 mod archive;
 mod binary;
 mod daemon;
+mod desk;
 mod pair;
 mod player;
 mod prefs;
+mod zeroconf;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -14,10 +16,12 @@ use anyhow::{Context as _, Result};
 
 use music::{Encoding, Offer, Quality, credentials};
 
-pub use binary::{Build, fetch, installed};
+pub use binary::{Build, fetch, installed, refresh};
 pub use daemon::stopped;
+pub use desk::{Bridge, Queued};
 pub use pair::{Trouble, pair};
 pub use player::start;
+pub use zeroconf::Signer;
 
 /// API key page for Spotify Premium accounts.
 pub const DASHBOARD: &str = "https://developer.spotify.com/dashboard/soloist";

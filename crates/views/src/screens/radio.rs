@@ -10,22 +10,21 @@ use i18n::t;
 use music::Track;
 use state::{Listed, Playback, RadioStations, Sonora};
 use ui::{
-    ActiveTheme as _, Button, Card, DraggedPin, Flight, Listing as _, Menu, MenuItem, Mode,
-    Pinnable as _, Popovers, Popup, Scrollbar, Scroller, Spot, TableDelegate, TableEvent,
-    TableState, snapped, table, vacant,
+    ActiveTheme as _, Button, Card, DraggedPin, Flight, Label, Listing as _, Menu, MenuItem, Mode,
+    Pinnable as _, Popovers, Popup, Scrollbar, Spot, TableDelegate, TableEvent, TableState,
+    snapped,
 };
 
 use crate::chrome::{Chrome, Searchable, Tool, Toolbar, Tooled, tools};
 use crate::shared::album_grid::CardGrid;
 use crate::shared::blend::Joined;
 use crate::shared::cards::track_status;
-use crate::shared::cells;
 use crate::shared::hero::{HeroMetaStrip, PageHero};
-use crate::shared::page;
+use crate::shared::page::Page;
 use crate::shared::pins::Pinned as _;
 use crate::shared::station_editor::{StationEdit, StationEditor};
 use crate::shared::station_menu::{export, station_menu};
-use crate::shared::tracks::{STATION_COLUMNS, TrackSource, Tracks};
+use crate::shared::tracks::{STATION_COLUMNS, TrackSource, TrackTable as _, Tracks};
 
 /// The key the page's choice of cards or list is kept under.
 const VIEW: &str = "radio";
@@ -61,7 +60,6 @@ pub(crate) struct RadioView {
     scrollbar: Entity<Scrollbar>,
     /// The list, as the track table every song list uses.
     table: Entity<TableState<TrackSource>>,
-    width: Pixels,
     toolbar: Entity<Toolbar>,
     popovers: Popovers,
     query: String,
@@ -82,7 +80,7 @@ impl RadioView {
         cx: &mut Context<Self>,
     ) -> Self {
         let stations = Sonora::global(cx).radio_stations.clone();
-        let width = page::bleed_width(window, cx);
+        let width = Page::table_width(window, cx);
         let id = cx.entity_id();
         let scrollbar = cx.new(|_| Scrollbar::new(ScrollHandle::new()).watching(id));
         let table = cx.new(|cx| {
@@ -114,12 +112,8 @@ impl RadioView {
         let settings = Sonora::global(cx).settings.clone();
         cx.observe(&settings, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&table, |this, _, event, cx| match event {
-            TableEvent::DoubleClicked(display) => {
-                page::play(&this.table, &this.playback, *display, cx);
-            }
-            TableEvent::Activated(display) => {
-                page::play_or_toggle(&this.table, &this.playback, *display, cx);
-            }
+            TableEvent::DoubleClicked(display) => this.table.play(*display, cx),
+            TableEvent::Activated(display) => this.table.play_or_toggle(*display, cx),
             TableEvent::Moved { from, to } => {
                 let (from, to) = (*from, *to);
                 this.stations
@@ -139,7 +133,6 @@ impl RadioView {
             playback,
             scrollbar,
             table,
-            width,
             toolbar: Toolbar::searchable(&cx.entity(), cx),
             popovers: Popovers::default(),
             query: String::new(),
@@ -276,7 +269,7 @@ impl RadioView {
         .stops()
         .when(!caption.is_empty(), |card| {
             card.description(caption.clone())
-                .meta(SharedString::from(caption))
+                .meta(ui::ClippedText::new("meta", caption))
         })
         .play(playing, move |_, _, cx| match current {
             true => toggled.update(cx, |playback, cx| playback.toggle_play(cx)),
@@ -350,7 +343,7 @@ impl RadioView {
         cx: &App,
     ) -> AnyElement {
         let inset = cx.theme().metrics.inset;
-        let room = cells::content_width(window, page::reserved(inset), cx);
+        let room = Page::framed_width(window, cx);
         let layout = CardGrid::layout(room, window);
         let rows = shown
             .chunks(layout.columns)
@@ -392,18 +385,6 @@ impl Render for RadioView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.table.claim(cx);
         let inset = cx.theme().metrics.inset;
-        let framed = page::framed(window, cx);
-        let width = page::bleed_width(window, cx);
-        if (width - self.width).abs() >= gpui::px(0.5) {
-            self.width = width;
-            self.table.set_width(width, cx);
-        }
-        let viewport = match framed {
-            true => page::past_border(page::viewport(&self.scrollbar, inset, window, cx)),
-            false => page::viewport(&self.scrollbar, inset, window, cx),
-        };
-        self.table
-            .update(cx, |table, _| table.set_viewport(viewport));
 
         // The frame a drag ends in still flies, so a card let go outside the grid slides home
         let moving = self.dragging.is_some();
@@ -420,32 +401,23 @@ impl Render for RadioView {
         }
         let dial: Dial = Rc::new(shown.iter().map(|listed| listed.station.track()).collect());
         let note = self.note(shown.len(), cx);
-        let stations = match self.mode(cx) {
-            Mode::Grid => self.cards(&shown, &dial, moving, window, cx),
-            Mode::List => page::bleed(table(&self.table), framed, cx).into_any_element(),
-        };
+        let mode = self.mode(cx);
         let menu = match (&self.menu, self.background) {
             (Some((listed, at)), _) => Some((station_menu(listed, cx), *at)),
             (None, Some(at)) => Some((page_menu(cx), at)),
             (None, None) => None,
         };
 
-        let page = Scroller::new("radio-page", &self.scrollbar)
-            .bottom_inset(Chrome::track_bottom(cx))
-            .top_inset(page::below_head(window, cx))
-            .map(|page| crate::chrome::Chrome::sides(Pixels::ZERO, window, cx).pad(page))
+        let page = Page::new("radio-page", &self.scrollbar)
             .pt(inset)
             .pb(inset)
             .child(div().px(inset).pb(inset).child(self.header(cx)))
-            .child(stations)
+            .map(|page| match mode {
+                Mode::Grid => page.child(self.cards(&shown, &dial, moving, window, cx)),
+                Mode::List => page.table(&self.table),
+            })
             .when_some(note, |this, note| {
-                this.child(
-                    div()
-                        .id("radio-empty")
-                        .role(Role::Status)
-                        .aria_label(note.clone())
-                        .child(vacant(note, cx)),
-                )
+                this.child(Label::new(note).vacant().status("radio-empty"))
             });
 
         div()

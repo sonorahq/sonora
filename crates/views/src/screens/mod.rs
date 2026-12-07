@@ -1,6 +1,8 @@
 pub(crate) mod artist;
+pub(crate) mod customize;
 pub(crate) mod detail;
 pub(crate) mod equalizer;
+pub(crate) mod folder;
 pub(crate) mod genre;
 pub(crate) mod history;
 pub(crate) mod home;

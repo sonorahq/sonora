@@ -23,6 +23,7 @@ menu-start-radio = Запустити радіо
 menu-go-to-album = Перейти до альбому
 menu-go-to-artist = Перейти до виконавця
 menu-go-to-playlist = Перейти до плейлиста
+menu-go-to-folder = Перейти до папки
 menu-view-details = Докладніше
 menu-copy-link = Копіювати посилання
 menu-select-all = Вибрати все

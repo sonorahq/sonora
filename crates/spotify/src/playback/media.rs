@@ -23,7 +23,7 @@ use tokio::sync::watch;
 use engine::{self, Fetch, Loudness};
 use music::Quality;
 use music::vault::{Recording, Shelf};
-use music::{Ask, Encoding, Fraction, PlaybackFactory, TrackId};
+use music::{Ask, Encoding, PlaybackFactory, TrackId};
 use sound::decode::{Decoded, Media as Decodable};
 use sound::ranged::{self, Address, Reach, Resuming, Span};
 use sound::stream::{Body, Source, Stream};
@@ -47,6 +47,8 @@ const HEAD_TIMEOUT: Duration = Duration::from_secs(3);
 /// How long a track that started from its head plays before its key is asked for. A track
 /// skipped sooner never asks, which keeps rapid skipping off the access point's rate limit.
 const KEY_DELAY: Duration = Duration::from_secs(1);
+/// Where a free account gets the Premium plan Spotify streams to.
+const PREMIUM: &str = "https://www.spotify.com/premium/";
 
 type Cipher = ctr::Ctr128BE<aes::Aes128>;
 
@@ -572,45 +574,6 @@ impl Seek for Media {
     }
 }
 
-/// Fetches Spotify media directly and seals it in the existing download format.
-pub(super) async fn download(
-    session: &Session,
-    shelf: &Shelf,
-    id: &str,
-    quality: Quality,
-    progress: Fraction,
-) -> Result<()> {
-    shelf.settle().await;
-    if shelf.holds(id) || shelf.pin_cached(id, variant(quality)).await {
-        progress.set(1.0);
-        return Ok(());
-    }
-
-    let mut media = resolve_media(session, id, quality).await?;
-    media.fetch_key(session).await?;
-    let (mut response, _) = open_file(session, &media.facts.file_id).await?;
-    let total = response
-        .total()
-        .context("Spotify CDN did not say how long the file is")?;
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await? {
-        bytes.extend_from_slice(&chunk);
-        progress.set((bytes.len() as f32 / total as f32).min(0.99));
-    }
-    anyhow::ensure!(
-        bytes.len() > VORBIS_HEADER_LEN as usize && bytes.len() as u64 == total,
-        "Spotify download is incomplete"
-    );
-    let facts = serde_json::to_vec(&media.facts)?;
-    let shelf = shelf.clone();
-    let id = id.to_owned();
-    tokio::task::spawn_blocking(move || shelf.pin(&id, facts, &bytes))
-        .await
-        .context("the download stopped")??;
-    progress.set(1.0);
-    Ok(())
-}
-
 /// The selected file and the identity needed to request its authorized audio key.
 struct ResolvedMedia {
     track: [u8; 16],
@@ -625,9 +588,20 @@ impl ResolvedMedia {
                 .audio_keys()
                 .get(self.track, self.file)
                 .await
-                .map_err(sign_in_error)?,
+                .map_err(key_error)?,
         );
         Ok(())
+    }
+}
+
+/// Maps a failed key request like a sign-in failure, and marks a free account so playback
+/// stops at once rather than failing every later track the same way.
+fn key_error(error: anyhow::Error) -> anyhow::Error {
+    let free = error.downcast_ref::<AudioKeyError>() == Some(&AudioKeyError::Premium);
+    let error = sign_in_error(error);
+    match free {
+        true => error.context(music::Unsubscribed { upgrade: PREMIUM }),
+        false => error,
     }
 }
 

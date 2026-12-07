@@ -2,17 +2,17 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui::{App, Context, Entity, EventEmitter, Task};
-use music::{AlbumDetail, ArtistProfile, Track};
+use music::{AlbumDetail, ArtistProfile, Track, TrackId};
 use tokio::task::AbortHandle;
 
 use crate::catalog::SongPage;
-use crate::{Io, LyricsState, Session, SessionEvent, Sonora, join};
+use crate::{Io, LyricsState, Session, SessionEvent, Shelf, Sonora, join};
 
 /// Signals a change to the song page itself.
 pub struct SongPageChanged;
 
 pub struct SongDetail {
-    id: Option<String>,
+    id: Option<TrackId>,
     page: Option<Arc<SongPage>>,
     loading: bool,
     error: Option<String>,
@@ -29,7 +29,7 @@ impl SongDetail {
     pub fn new(session: Entity<Session>, io: Io, cx: &mut Context<Self>) -> Self {
         cx.subscribe(&session, |this, _, event, cx| match event {
             SessionEvent::SignedIn => {
-                if let Some(id) = this.id.clone().filter(|id| !music::is_local_id(id)) {
+                if let Some(id) = this.id.clone().filter(|id| !id.is_local()) {
                     this.clear();
                     this.open(&id, cx);
                 }
@@ -40,7 +40,7 @@ impl SongDetail {
             }
             SessionEvent::Reconnected | SessionEvent::WentOffline => {}
             SessionEvent::LocalChanged => {
-                if let Some(id) = this.id.clone().filter(|id| music::is_local_id(id)) {
+                if let Some(id) = this.id.clone().filter(TrackId::is_local) {
                     this.clear();
                     this.open(&id, cx);
                 }
@@ -60,12 +60,20 @@ impl SongDetail {
         }
     }
 
-    pub fn id(&self) -> Option<&str> {
-        self.id.as_deref()
+    pub fn id(&self) -> Option<&TrackId> {
+        self.id.as_ref()
     }
 
     pub fn track(&self) -> Option<&Track> {
         self.page.as_ref().map(|page| &page.track)
+    }
+    /// Everyone the provider credits on the open song. Empty while it loads and when the
+    /// provider credits nobody beyond the track's artists.
+    pub fn credits(&self) -> &[music::Credit] {
+        self.page
+            .as_ref()
+            .map(|page| page.credits.as_slice())
+            .unwrap_or_default()
     }
     pub fn album(&self) -> Option<&AlbumDetail> {
         self.page.as_ref()?.album.as_deref()
@@ -127,22 +135,22 @@ impl SongDetail {
         }
     }
 
-    pub fn open(&mut self, id: &str, cx: &mut Context<Self>) {
-        if self.id.as_deref() == Some(id) && (self.loading || self.page.is_some()) {
+    pub fn open(&mut self, id: &TrackId, cx: &mut Context<Self>) {
+        if self.id.as_ref() == Some(id) && (self.loading || self.page.is_some()) {
             return;
         }
         self.clear();
-        self.id = Some(id.to_owned());
-        let Some(catalog) = self.session.read(cx).catalog(id) else {
+        self.id = Some(id.clone());
+        let Some(catalog) = self.session.read(cx).catalog(Shelf::of_track(id)) else {
             Self::page_changed(cx);
             return;
         };
-        if let Some(page) = catalog.peek_song(id) {
+        if let Some(page) = catalog.peek_song(&id.to_string()) {
             self.page = Some(page);
             Self::page_changed(cx);
             return;
         }
-        self.load(id.to_owned(), false, cx);
+        self.load(id.clone(), false, cx);
     }
 
     /// Drops the page and fetches it again from the provider, past the catalog cache, so it
@@ -158,8 +166,8 @@ impl SongDetail {
 
     /// Fetches the song page. A `fresh` load drops the cached page first, so the provider is
     /// asked again.
-    fn load(&mut self, id: String, fresh: bool, cx: &mut Context<Self>) {
-        let Some(catalog) = self.session.read(cx).catalog(&id) else {
+    fn load(&mut self, id: TrackId, fresh: bool, cx: &mut Context<Self>) {
+        let Some(catalog) = self.session.read(cx).catalog(Shelf::of_track(&id)) else {
             Self::page_changed(cx);
             return;
         };
@@ -170,16 +178,16 @@ impl SongDetail {
             let id = id.clone();
             async move {
                 if fresh {
-                    catalog.invalidate_song(&id).await;
+                    catalog.invalidate_song(&id.to_string()).await;
                 }
-                catalog.song(&id).await
+                catalog.song(&id.to_string()).await
             }
         });
         self.request = Some(request.abort_handle());
         self.task = Some(cx.spawn(async move |this, cx| {
             let loaded = join(request).await;
             this.update(cx, |this, cx| {
-                if this.id.as_deref() != Some(id.as_str()) {
+                if this.id.as_ref() != Some(&id) {
                     return;
                 }
                 this.loading = false;

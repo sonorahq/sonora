@@ -38,7 +38,7 @@ mod output_wasapi;
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -67,9 +67,18 @@ const BUFFERS: [u32; 6] = [128, 256, 512, 1024, 2048, 4096];
 /// The rate `BUFFER_FRAMES` and `BUFFERS` are counted at.
 const BUFFER_BASE_RATE: u32 = 48_000;
 
-/// How often an open stream checks that its device is still the one `resolve_device` names and
-/// still runs at the stream's rate, reads its sink again, and pauses once nothing plays on it.
+/// How often to check a running stream or one without device events. This also limits how
+/// often a burst of events can trigger checks.
 const DEVICE_POLL: Duration = Duration::from_millis(500);
+
+/// How often a paused stream is checked. Starting to play checks it first, and announced changes
+/// wake the watch at once.
+const IDLE_POLL: Duration = Duration::from_secs(5);
+
+/// How often a paused stream is checked while the sound server's events wake the watch for every
+/// change of its sinks, cards and default.
+#[cfg(target_os = "linux")]
+const HEARD_POLL: Duration = Duration::from_secs(60);
 
 /// How long a stream that has to reopen waits for the one it replaces to close, which the engines
 /// retire on their own thread. A device opened exclusively, such as a sound card's own, is busy
@@ -116,6 +125,9 @@ static DEVICE_SELECTION: Mutex<DeviceSelection> = Mutex::new(DeviceSelection::ne
 /// Triggers watchers whenever a stream opens or closes, or the sound server says something new of
 /// the sink it plays on, so a settings page can read `active_device_info` again.
 static DEVICE_CHANGES: LazyLock<watch::Sender<()>> = LazyLock::new(|| watch::Sender::new(()));
+
+/// Wakes every stream's watch before its poll is up, for something it should look at now.
+static NUDGE: Nudge = Nudge::new();
 
 /// An output device the system offers.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -657,13 +669,27 @@ impl Device {
         }
     }
 
-    /// Counts one more output playing, starting the stream for the first unless it still runs.
+    /// Counts one more output playing and starts the stream if it had paused. A paused stream
+    /// whose device is no longer the one to play on is retired instead, so its outputs reopen.
     fn wake(&self) {
+        let paused = {
+            let activity = self.activity();
+            activity.playing == 0 && activity.resting.is_none()
+        };
+        if paused && self.outdated() {
+            log::info!("output: {} changed while paused, reopening", self.info.id);
+            self.retire();
+        }
         let mut activity = self.activity();
-        if activity.playing == 0 && activity.resting.take().is_none() {
+        let rested = activity.playing == 0 && activity.resting.take().is_none();
+        if rested && self.live() {
             self.stream.play();
         }
         activity.playing += 1;
+        drop(activity);
+        if rested {
+            NUDGE.wake();
+        }
     }
 
     /// Counts one output fewer playing. Once none is, the stream runs on until `settle` pauses it.
@@ -699,6 +725,20 @@ impl Device {
                 opened => return opened,
             }
         }
+    }
+
+    /// How long the watch waits for its next look: `DEVICE_POLL` while the stream runs, and far
+    /// longer once it has paused.
+    fn poll(&self) -> Duration {
+        let activity = self.activity();
+        if activity.playing > 0 || activity.resting.is_some() {
+            return DEVICE_POLL;
+        }
+        #[cfg(target_os = "linux")]
+        if output_host::served_id(&self.info.id) && output_host::hearing() {
+            return HEARD_POLL;
+        }
+        IDLE_POLL
     }
 
     /// Pauses a stream nothing plays on once it has played its buffer out.
@@ -758,7 +798,9 @@ impl Device {
 
     /// Marks the stream stale and tells every output on it to reopen.
     fn retire(&self) {
-        self.stale.store(true, Ordering::Release);
+        if self.stale.swap(true, Ordering::AcqRel) {
+            return;
+        }
         let listeners = self
             .listeners
             .lock()
@@ -951,6 +993,12 @@ impl Output {
     /// Pauses the sink, and the shared stream once no other output plays and it has played out.
     pub fn pause(&self) {
         self.sink.pause();
+        self.rest();
+    }
+
+    /// Stops counting this output as playing, leaving the sink as it is, so the shared stream
+    /// pauses once no other output plays and it has played out.
+    pub fn rest(&self) {
         if self.playing.swap(false, Ordering::Relaxed) {
             self.device.rest();
         }
@@ -1489,9 +1537,11 @@ pub fn watch_device_changes() -> watch::Receiver<()> {
     DEVICE_CHANGES.subscribe()
 }
 
-/// Tells every `watch_device_changes` watcher that the stream or its sink changed.
+/// Tells every `watch_device_changes` watcher that the stream or its sink changed, and wakes the
+/// streams' own watches, since whatever changed may have outdated a stream.
 fn announce_device_changes() {
     DEVICE_CHANGES.send_modify(|_| {});
+    NUDGE.wake();
 }
 
 /// Where the system lets someone change the device's sample rate, as a URI to open, or `None` on
@@ -1830,6 +1880,7 @@ fn open_stream(
             _ => {
                 log::warn!("output: audio output failed: {error}");
                 stream_failed.store(true, Ordering::Release);
+                NUDGE.wake();
             }
         });
     let mut stream = builder
@@ -1839,19 +1890,34 @@ fn open_stream(
     Ok((stream, frames))
 }
 
-/// Looks at `device` every `DEVICE_POLL` for as long as it is open, playing or not, and retires
-/// it once it is outdated, so its outputs reopen and a settings page reads the new stream. A sink
-/// whose port or rate moved is announced the same way, and a stream nothing plays on is paused
-/// once it has played out.
+/// Checks the device until its stream closes or needs to reopen, reports sink changes, and pauses
+/// a drained stream. The wait follows `Device::poll` and ends early when a change nudges it.
 fn spawn_watcher(device: Weak<Device>) {
     let spawned = thread::Builder::new()
         .name("output-watch".to_owned())
         .spawn(move || {
+            let mut seen = NUDGE.count();
+            let mut looked = Instant::now();
+            // the first look comes as soon as a running stream's, since a change made while the
+            // stream opened was counted before `seen` and wakes nothing
+            let mut poll = DEVICE_POLL;
             loop {
-                thread::sleep(DEVICE_POLL);
+                NUDGE.wait(seen, poll.saturating_sub(looked.elapsed()));
+                // a burst of events is looked at no more often than a running stream
+                thread::sleep(DEVICE_POLL.saturating_sub(looked.elapsed()));
                 let Some(device) = device.upgrade() else {
                     return;
                 };
+                // read before looking, so what is announced meanwhile is looked at again
+                seen = NUDGE.count();
+                looked = Instant::now();
+                #[cfg(target_os = "linux")]
+                if output_host::served_id(&device.info.id) {
+                    output_host::hear_changes(|| NUDGE.wake());
+                }
+                if device.stale.load(Ordering::Acquire) {
+                    return;
+                }
                 if device.outdated() {
                     log::info!("output: {} changed, reopening", device.info.id);
                     device.retire();
@@ -1861,10 +1927,47 @@ fn spawn_watcher(device: Weak<Device>) {
                     announce_device_changes();
                 }
                 device.settle();
+                poll = device.poll();
             }
         });
     if let Err(error) = spawned {
         log::warn!("output: cannot watch the output device: {error}");
+    }
+}
+
+/// A count that moves on every time a watch should look before its poll is up, and the wait for
+/// it to move.
+struct Nudge {
+    count: Mutex<u64>,
+    moved: Condvar,
+}
+
+impl Nudge {
+    const fn new() -> Self {
+        Self {
+            count: Mutex::new(0),
+            moved: Condvar::new(),
+        }
+    }
+
+    /// Moves the count on and wakes every watch waiting for that.
+    fn wake(&self) {
+        *self.count.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+        self.moved.notify_all();
+    }
+
+    fn count(&self) -> u64 {
+        *self.count.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Waits until the count is no longer `seen`, or for `timeout`, whichever comes first.
+    fn wait(&self, seen: u64, timeout: Duration) {
+        let count = self.count.lock().unwrap_or_else(PoisonError::into_inner);
+        drop(
+            self.moved
+                .wait_timeout_while(count, timeout, |count| *count == seen)
+                .unwrap_or_else(PoisonError::into_inner),
+        );
     }
 }
 

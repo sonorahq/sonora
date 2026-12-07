@@ -11,14 +11,16 @@ use gpui::{
 use crate::artwork::cover_palette;
 use crate::artwork::{Artwork, Avatar};
 use crate::button::Button;
-use crate::glass::{GLASS_BLUR, blurring};
+use crate::glass::{Glass, blurring};
 use crate::label::{TAILS, Tails as _};
 use crate::metrics::{Text, snapped};
-use crate::motion::{PRESS_SCALE, PRESS_SCALE_CARD, glow_fill, glowing, pressing, solid_fill};
+use crate::motion::{
+    Glowing as _, PRESS_SCALE, PRESS_SCALE_CARD, Pressing as _, glow_fill, solid_fill,
+};
 use crate::skeleton::Skeleton;
 use crate::table::STACKED_LEADING;
 use crate::theme::ActiveTheme as _;
-use crate::tooltip::{Perch, Tipped as _};
+use crate::tooltip::{ClippedText, Perch, Tipped as _};
 use crate::{Badge, Sparkle};
 
 const BAR_TITLE: (Pixels, Pixels) = (px(140.), px(11.));
@@ -56,6 +58,8 @@ pub struct Card {
     trailing: Option<AnyElement>,
     cover: Option<String>,
     fallback: Option<SharedString>,
+    /// A glyph laid over the cover under the overlay veil, see [`Card::glyph`].
+    glyph: Option<SharedString>,
     accent: bool,
     art: Option<Pixels>,
     art_radius: Option<Pixels>,
@@ -106,6 +110,7 @@ impl Card {
             trailing: None,
             cover: None,
             fallback: None,
+            glyph: None,
             accent: false,
             art: None,
             art_radius: None,
@@ -238,6 +243,13 @@ impl Card {
 
     pub fn fallback(mut self, icon: impl Into<SharedString>) -> Self {
         self.fallback = Some(icon.into());
+        self
+    }
+
+    /// Lays `icon` over the cover under a veil, for a card whose picture alone would pass for
+    /// something else, as a folder wearing the cover of a playlist inside it does.
+    pub fn glyph(mut self, icon: impl Into<SharedString>) -> Self {
+        self.glyph = Some(icon.into());
         self
     }
 
@@ -408,6 +420,7 @@ impl RenderOnce for Card {
             trailing,
             cover,
             fallback,
+            glyph,
             accent,
             art,
             art_radius,
@@ -480,13 +493,20 @@ impl RenderOnce for Card {
                 .size(art)
                 .when(circle, Skeleton::circle)
                 .into_any_element(),
-            false if circle => Avatar::new(cover).size(art).into_any_element(),
+            false if circle => Avatar::new(cover)
+                .size(art)
+                .when_some(fallback, Avatar::fallback)
+                .into_any_element(),
             false => Artwork::new(cover)
                 .size(art)
                 .when_some(art_radius, Artwork::corner_radius)
                 .when_some(fallback, Artwork::fallback)
                 .when(accent, Artwork::accent)
                 .into_any_element(),
+        };
+        let leading = match glyph.filter(|_| !loading) {
+            None => leading,
+            Some(glyph) => crate::artwork::marked(leading, art, corner, glyph, cx),
         };
         let leading = match play {
             None => leading,
@@ -526,7 +546,7 @@ impl RenderOnce for Card {
                                     .rounded_full()
                                     .fill(play_fill.background.opacity(PLAY_FILL), play_fill.hover)
                                     .tint(play_fill.foreground)
-                                    .when(blurring(cx), |button| button.backdrop_blur(GLASS_BLUR))
+                                    .when(blurring(cx), Glass::frost)
                                     .shadow_sm()
                                     .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                         cx.stop_propagation()
@@ -607,7 +627,9 @@ impl RenderOnce for Card {
                                     }
                                 })
                             });
-                        pressing(cover, &held, PRESS_SCALE, window, cx).into_any_element()
+                        cover
+                            .pressing(&held, PRESS_SCALE, window, cx)
+                            .into_any_element()
                     }
                 }
             }
@@ -644,7 +666,10 @@ impl RenderOnce for Card {
             })
             .text_color(tint.unwrap_or(theme.foreground))
             .when_some(size, |this, size| this.text_size(theme.text(size)))
-            .child(title);
+            .map(|this| match hint {
+                true => this.child(title),
+                false => this.child(ClippedText::new("text", title)),
+            });
         let heading = match explicit || recommended || mark.is_some() {
             false => title.into_any_element(),
             true => div()
@@ -818,7 +843,7 @@ impl RenderOnce for Card {
             }));
 
         let mut card = match pressable {
-            true => pressing(card, &id, PRESS_SCALE_CARD, window, cx),
+            true => card.pressing(&id, PRESS_SCALE_CARD, window, cx),
             false => card,
         };
         card.style().refine(&overrides);
@@ -830,7 +855,7 @@ impl RenderOnce for Card {
         // the translucent hover colour.
         let fill = rest.map_or(fill, |rest| rest.blend(fill));
         let lit = lit.is_some_and(|(lit, _)| lit);
-        let (card, level) = glowing(card, &id, lit, 1., window, cx);
+        let (card, level) = card.glow_level(&id, lit, 1., window, cx);
         match glow_fill(rest, fill, level) {
             Some(color) => card.bg(color),
             None => card,

@@ -7,6 +7,11 @@ use music::{Lyrics, LyricsHit, LyricsLine, LyricsProvider, LyricsQuery, LyricsWo
 use serde::Deserialize;
 
 const SOURCE: &str = "LrcLib";
+/// How far a lyricsfile's lines may start from those of the LRC in the same entry before the LRC
+/// is used instead.
+const DRIFT: Duration = Duration::from_secs(1);
+/// Lines a lyricsfile and its LRC must share before their timing is compared at all.
+const SHARED: usize = 3;
 const ENDPOINT: &str = "https://lrclib.net/api/search";
 const AGENT: &str = concat!(
     "sonora/",
@@ -41,6 +46,23 @@ struct Found {
     #[serde(default)]
     instrumental: bool,
     lyricsfile: Option<String>,
+}
+
+impl Found {
+    /// Whether this is the queried track, judged as the lookup judges the hit built from it.
+    fn is(&self, query: &LyricsQuery) -> bool {
+        lyrics::matches(
+            query,
+            self.track_name.as_deref().unwrap_or_default(),
+            self.artist_name.as_deref().unwrap_or_default(),
+            self.length(),
+        )
+    }
+
+    fn length(&self) -> Option<Duration> {
+        self.duration
+            .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
+    }
 }
 
 #[derive(Deserialize)]
@@ -91,23 +113,29 @@ impl LyricsProvider for LrcLib {
             .json()
             .await
             .context("cannot read the lrclib response")?;
-        Ok(found.into_iter().filter_map(hit).collect())
+        // a search lists other songs by the artist too, whose sheets the lookup would drop, so
+        // they are never parsed
+        Ok(found
+            .into_iter()
+            .filter(|found| found.is(query))
+            .filter_map(hit)
+            .collect())
     }
 }
 
 fn hit(found: Found) -> Option<LyricsHit> {
     let labelled = found.plain.as_deref().is_some_and(lrc::only_instrumental);
+    let synced = found
+        .synced
+        .as_deref()
+        .map(lrc::parse)
+        .filter(|lines| !lines.is_empty());
     let sheet = found
         .lyricsfile
         .as_deref()
         .and_then(filed)
-        .or_else(|| {
-            found
-                .synced
-                .as_deref()
-                .map(lrc::parse)
-                .filter(|lines| !lines.is_empty())
-        })
+        .filter(|filed| synced.as_deref().is_none_or(|synced| agrees(filed, synced)))
+        .or(synced)
         .map(|lines| Lyrics::Synced {
             lines: lines.into(),
         })
@@ -120,6 +148,7 @@ fn hit(found: Found) -> Option<LyricsHit> {
                 .filter(|lyrics| !lyrics.is_empty())
         });
     let instrumental = found.instrumental || (sheet.is_none() && labelled);
+    let duration = found.length();
     let lyrics = match (sheet, instrumental) {
         (Some(lyrics), _) => lyrics,
         (None, true) => lyrics::plain(""),
@@ -134,9 +163,7 @@ fn hit(found: Found) -> Option<LyricsHit> {
         title: found.track_name.unwrap_or_default(),
         artist: found.artist_name.unwrap_or_default(),
         album: found.album_name.filter(|name| !name.is_empty()),
-        duration: found
-            .duration
-            .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok()),
+        duration,
         writers: Vec::new(),
     })
 }
@@ -160,6 +187,42 @@ fn filed(text: &str) -> Option<Vec<LyricsLine>> {
         .collect();
     lrc::normalize(&mut lines);
     (!lines.is_empty()).then_some(lines)
+}
+
+/// Whether a lyricsfile keeps time with the LRC of its own entry. Some entries carry a
+/// lyricsfile whose every line starts seconds late, so one whose shared lines sit more than
+/// [`DRIFT`] from the LRC at the median loses to it. Fewer than [`SHARED`] shared lines count as
+/// agreeing.
+fn agrees(filed: &[LyricsLine], synced: &[LyricsLine]) -> bool {
+    let keyed: Vec<(String, Duration)> = synced
+        .iter()
+        .map(|line| (folded(&line.text), line.start))
+        .filter(|(key, _)| !key.is_empty())
+        .collect();
+    let mut gaps: Vec<i128> = filed
+        .iter()
+        .filter_map(|line| {
+            let key = folded(&line.text);
+            keyed
+                .iter()
+                .filter(|(other, _)| *other == key)
+                .map(|(_, start)| line.start.as_millis() as i128 - start.as_millis() as i128)
+                .min_by_key(|gap| gap.unsigned_abs())
+        })
+        .collect();
+    if gaps.len() < SHARED {
+        return true;
+    }
+    gaps.sort_unstable();
+    gaps[gaps.len() / 2].unsigned_abs() <= DRIFT.as_millis()
+}
+
+/// A line folded for comparison: its letters and digits, lowercased.
+fn folded(text: &str) -> String {
+    text.chars()
+        .filter(|letter| letter.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
 fn worded(words: Vec<FileWord>) -> Option<Vec<LyricsWord>> {

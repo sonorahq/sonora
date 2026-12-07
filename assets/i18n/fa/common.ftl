@@ -47,7 +47,6 @@ unit-bpm = { $value } BPM
 unit-kbps = { $value } کیلوبیت در ثانیه
 unit-gb = { $value } گیگابایت
 unit-mb = { $value } مگابایت
-unit-fps = { $value } فریم در ثانیه
 unit-px = { $value } پیکسل
 runtime-seconds = { $seconds }ث
 runtime-minutes = { $minutes }د { $seconds }ث
@@ -55,6 +54,7 @@ runtime-hours = { $hours }س { $minutes }د
 
 # navigation
 nav-history = اخیر
+nav-releases = انتشارهای تازه
 nav-home = خانه
 nav-search = جست‌وجو
 nav-library = کتابخانه شما
@@ -66,6 +66,7 @@ nav-songs = آهنگ‌ها
 nav-albums = آلبوم‌ها
 nav-playlists = لیست‌های پخش
 nav-artists = هنرمندان
+nav-radio = رادیو
 nav-local = موسیقی محلی
 nav-back = بازگشت
 nav-forward = جلو
@@ -151,6 +152,9 @@ column-tracks = قطعه‌ها
 filter-history = پالایش تاریخچه گوش دادن
 history-empty = آهنگ‌هایی که پخش می‌کنید اینجا نمایش داده می‌شوند.
 history-not-loaded = تاریخچه گوش دادن بارگذاری نشد.
+filter-stations = پالایش ایستگاه‌های رادیویی
+stations-empty = ایستگاهی را با نشانی پخش آن اضافه کنید یا لیستی از ایستگاه‌ها وارد کنید.
+stations-not-loaded = ایستگاه‌های رادیویی بارگذاری نشدند.
 history-clear = پاک کردن تاریخچه
 history-clear-title = پاک کردن تاریخچه گوش دادن
 history-clear-confirm = همه پخش‌ها از این دستگاه حذف می‌شوند. این کار قابل بازگشت نیست.
@@ -187,6 +191,7 @@ kind-song = آهنگ
 kind-artist = هنرمند
 kind-album = آلبوم
 kind-playlist = لیست پخش
+kind-station = ایستگاه رادیویی
 
 # song languages
 language-ar = عربی
@@ -211,10 +216,20 @@ count-songs =
         [one] { $count } آهنگ
        *[other] { $count } آهنگ
     }
+count-releases =
+    { $count ->
+        [one] { $count } انتشار
+       *[other] { $count } انتشار
+    }
 count-tracks =
     { $count ->
         [one] { $count } قطعه
        *[other] { $count } قطعه
+    }
+count-stations =
+    { $count ->
+        [one] { $count } ایستگاه
+       *[other] { $count } ایستگاه
     }
 
 # dates

@@ -4,14 +4,21 @@ use std::sync::Arc;
 use crate::session::Session;
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
-use music::connect::Connect;
-use music::{MediaKind, MusicApi, escape};
+use music::connect::{Connect, Pairing};
+use music::features::{
+    CollectionRadio, EditorsPicks, NewReleases, Pins, PlaylistCovers, PlaylistFolders,
+    PlaylistOrder, PlaylistVisibility, Radio,
+};
+use music::{MediaKind, MusicApi, Stream, escape};
 
-use crate::{albums, artists, collection, connect::sequence, playlists, profiles, search, wire};
+use crate::{
+    albums, artists, collection, connect::sequence, folders, playlists, profiles, search, streams,
+    wire,
+};
 use music::{
-    Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, CoverSize, Genre,
-    GenreDetail, HomeFeed, Playlist, PlaylistDetail, RadioSeed, SavedArtist, Track, UserDetail,
-    UserProfile,
+    Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, CoverSize, Credit,
+    Genre, GenreDetail, HomeFeed, OutlineEntry, Playlist, PlaylistDetail, RadioSeed, SavedArtist,
+    Track, UserDetail, UserProfile,
 };
 
 pub struct SpotifyClient {
@@ -34,6 +41,17 @@ impl SpotifyClient {
 impl MusicApi for SpotifyClient {
     fn connect(&self) -> Option<Arc<Connect>> {
         Some(self.connect_handle())
+    }
+
+    async fn pairing_code(&self, pairing: &Pairing) -> Result<String> {
+        self.session
+            .api()
+            .pairing_code(&pairing.client_id, &pairing.challenge, &pairing.jkt)
+            .await
+    }
+
+    async fn streamed(&self, stream: Stream) -> Result<()> {
+        streams::report(&self.session, stream).await
     }
 
     fn cover_at(&self, cover: &str, size: CoverSize) -> Option<String> {
@@ -67,15 +85,6 @@ impl MusicApi for SpotifyClient {
 
     async fn artist_catalogue(&self, artist_id: &str, known: &[Track]) -> Result<ArtistCatalogue> {
         artists::catalogue(&self.session, artist_id, known.to_vec(), None).await
-    }
-
-    async fn releases_since(
-        &self,
-        artist_ids: &[String],
-        since: jiff::civil::Date,
-        appearances: bool,
-    ) -> Result<Vec<Result<(ArtistCatalogue, bool)>>> {
-        artists::releases_since(&self.session, artist_ids, since, appearances).await
     }
 
     async fn artist_catalogue_with_preview(
@@ -131,6 +140,11 @@ impl MusicApi for SpotifyClient {
             .context("track metadata is missing")
     }
 
+    async fn credits(&self, track_id: &str) -> Result<Vec<Credit>> {
+        let found = self.session.api().track_credits(track_id).await?;
+        Ok(crate::credits::credits(found))
+    }
+
     async fn tracks_by_id(&self, ids: &[String]) -> Result<HashMap<String, Track>> {
         collection::available_tracks(&self.session, ids).await
     }
@@ -177,11 +191,19 @@ impl MusicApi for SpotifyClient {
     }
 
     async fn album_tracks(&self, album_id: &str) -> Result<Vec<Track>> {
-        let uris = albums::read_album(&self.session, album_id, |_, album| {
-            albums::track_uris(album).collect::<Vec<_>>()
+        let (uris, prerelease) = albums::read_album(&self.session, album_id, |_, album| {
+            (
+                albums::track_uris(album).collect::<Vec<_>>(),
+                albums::prerelease_end(album).is_some(),
+            )
         })
         .await?;
-        collection::ordered_tracks(&self.session, &uris, collection::TRACK_DETAILS).await
+        let mut tracks =
+            collection::ordered_tracks(&self.session, &uris, collection::TRACK_DETAILS).await?;
+        if prerelease {
+            tracks.retain(|track| track.playable);
+        }
+        Ok(tracks)
     }
 
     async fn album_catalogue(
@@ -228,29 +250,6 @@ impl MusicApi for SpotifyClient {
 
     async fn playlist_tracks(&self, playlist_id: &str) -> Result<Vec<Track>> {
         playlists::playlist_tracks(&self.session, playlist_id).await
-    }
-
-    async fn track_radio(
-        &self,
-        track_id: &str,
-        _from: Option<&str>,
-    ) -> Result<(Vec<Track>, Option<String>)> {
-        Ok((
-            sequence::radio(&self.session, "track", track_id).await?,
-            None,
-        ))
-    }
-
-    async fn collection_radio(
-        &self,
-        seed: RadioSeed,
-        id: &str,
-        _from: Option<&str>,
-    ) -> Result<(Vec<Track>, Option<String>)> {
-        Ok((
-            sequence::radio(&self.session, sequence::radio_kind(seed), id).await?,
-            None,
-        ))
     }
 
     async fn search(&self, query: &str) -> Result<Vec<Track>> {
@@ -322,25 +321,6 @@ impl MusicApi for SpotifyClient {
         playlists::add_to_library(&self.session, playlist_id).await
     }
 
-    async fn set_playlist_public(&self, playlist_id: &str, public: bool) -> Result<()> {
-        playlists::set_public(&self.session, playlist_id, public).await
-    }
-
-    async fn set_playlist_cover(&self, playlist_id: &str, image: Option<&[u8]>) -> Result<()> {
-        self.edit_playlist_appearance(playlist_id, None, image)
-            .await
-            .map(drop)
-    }
-
-    async fn edit_playlist_appearance(
-        &self,
-        playlist_id: &str,
-        name: Option<&str>,
-        image: Option<&[u8]>,
-    ) -> Result<Option<String>> {
-        playlists::edit_appearance(&self.session, playlist_id, name, image).await
-    }
-
     async fn add_track_to_playlist(&self, playlist_id: &str, track_id: &str) -> Result<()> {
         self.add_tracks_to_playlist(playlist_id, &[track_id.to_owned()])
             .await
@@ -354,6 +334,100 @@ impl MusicApi for SpotifyClient {
         playlists::remove_track(&self.session, playlist_id, track_id).await
     }
 
+    async fn playlists(&self) -> Result<Vec<Playlist>> {
+        playlists::library(&self.session).await
+    }
+
+    async fn playlist_snapshots(&self, ids: Vec<String>) -> Option<Vec<Playlist>> {
+        Some(playlists::summaries(&self.session, ids).await)
+    }
+}
+
+#[async_trait]
+impl NewReleases for SpotifyClient {
+    async fn releases_since(
+        &self,
+        artist_ids: &[String],
+        since: jiff::civil::Date,
+        appearances: bool,
+    ) -> Result<Vec<Result<(ArtistCatalogue, bool)>>> {
+        artists::releases_since(&self.session, artist_ids, since, appearances).await
+    }
+}
+
+#[async_trait]
+impl EditorsPicks for SpotifyClient {
+    async fn editors_picks(&self) -> Result<GenreDetail> {
+        let page =
+            super::feeds::page(&self.session, super::feeds::NEW_RELEASES, None, None).await?;
+        Ok(GenreDetail {
+            name: String::new(),
+            ..page
+        })
+    }
+}
+
+#[async_trait]
+impl Radio for SpotifyClient {
+    async fn track_radio(
+        &self,
+        track_id: &str,
+        _from: Option<&str>,
+    ) -> Result<(Vec<Track>, Option<String>)> {
+        Ok((
+            sequence::radio(&self.session, "track", track_id).await?,
+            None,
+        ))
+    }
+}
+
+#[async_trait]
+impl CollectionRadio for SpotifyClient {
+    fn seeds(&self) -> &'static [RadioSeed] {
+        &[RadioSeed::Album, RadioSeed::Playlist, RadioSeed::Artist]
+    }
+
+    async fn collection_radio(
+        &self,
+        seed: RadioSeed,
+        id: &str,
+        _from: Option<&str>,
+    ) -> Result<(Vec<Track>, Option<String>)> {
+        Ok((
+            sequence::radio(&self.session, sequence::radio_kind(seed), id).await?,
+            None,
+        ))
+    }
+}
+
+#[async_trait]
+impl PlaylistVisibility for SpotifyClient {
+    async fn set_playlist_public(&self, playlist_id: &str, public: bool) -> Result<()> {
+        playlists::set_public(&self.session, playlist_id, public).await
+    }
+}
+
+#[async_trait]
+impl PlaylistFolders for SpotifyClient {
+    async fn playlist_outline(&self) -> Result<Vec<OutlineEntry>> {
+        folders::outline(&self.session).await
+    }
+}
+
+#[async_trait]
+impl PlaylistCovers for SpotifyClient {
+    async fn edit_playlist_appearance(
+        &self,
+        playlist_id: &str,
+        name: Option<&str>,
+        image: Option<&[u8]>,
+    ) -> Result<Option<String>> {
+        playlists::edit_appearance(&self.session, playlist_id, name, image).await
+    }
+}
+
+#[async_trait]
+impl PlaylistOrder for SpotifyClient {
     async fn reorder_playlist(
         &self,
         playlist_id: &str,
@@ -362,25 +436,28 @@ impl MusicApi for SpotifyClient {
     ) -> Result<()> {
         playlists::reorder(&self.session, playlist_id, seen, wanted).await
     }
+}
 
-    async fn set_pinned(&self, uri: &str, pinned: bool) -> Result<music::PinOutcome> {
-        collection::set_pinned(&self.session, uri, pinned).await?;
+#[async_trait]
+impl Pins for SpotifyClient {
+    async fn set_pinned(
+        &self,
+        kind: music::PinTargetKind,
+        id: &str,
+        pinned: bool,
+    ) -> Result<music::PinOutcome> {
+        let Some(uri) = collection::pin_uri(kind, id) else {
+            return Ok(music::PinOutcome::Outside);
+        };
+        collection::set_pinned(&self.session, &uri, pinned).await?;
         Ok(music::PinOutcome::Updated)
     }
 
-    async fn pin_targets(&self) -> Result<Option<Vec<music::PinTarget>>> {
-        collection::pins(&self.session).await.map(Some)
+    async fn pin_targets(&self) -> Result<Vec<music::PinTarget>> {
+        collection::pins(&self.session).await
     }
 
-    fn pin_uri(&self, kind: music::PinTargetKind, id: &str) -> Option<String> {
-        collection::pin_uri(kind, id)
-    }
-
-    async fn playlists(&self) -> Result<Vec<Playlist>> {
-        playlists::library(&self.session).await
-    }
-
-    async fn playlist_snapshots(&self, ids: Vec<String>) -> Option<Vec<Playlist>> {
-        Some(playlists::summaries(&self.session, ids).await)
+    fn pins(&self, kind: music::PinTargetKind, id: &str) -> bool {
+        collection::pin_uri(kind, id).is_some()
     }
 }

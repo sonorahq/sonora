@@ -7,9 +7,10 @@ use std::time::Duration;
 use anyhow::Error;
 use gpui::{Context, Entity, EventEmitter, Task};
 use i18n::t;
+use music::features::{Downloads, Qualities};
 use music::link::Linked;
 use music::{
-    Capabilities, Catalog, Libraries, Library, MusicApi, MusicProvider, PlaybackFactory,
+    Catalog, Features, ItemId, Libraries, Library, MusicApi, MusicProvider, Offer, PlaybackFactory,
     PromptSink, ProviderSession, ScanDepth, ScanReport, Shape, SignIn, SignInFailure,
     SignInProblem, SignInPrompt, Track, TrackId, UserProfile,
 };
@@ -149,7 +150,7 @@ pub struct Session {
     playback: Option<Arc<dyn PlaybackFactory>>,
     shape: Shape,
     authenticated: bool,
-    capabilities: Capabilities,
+    features: Features,
     io: Io,
     task: Option<Task<()>>,
     prompt_task: Option<Task<()>>,
@@ -164,12 +165,13 @@ pub struct Session {
     /// Retains folder ordering across multiple outstanding removal Undo actions.
     local_order: Vec<PathBuf>,
     local_client: Option<Arc<dyn MusicApi>>,
-    /// The latest local metadata and exact move aliases, applied to already queued songs.
+    /// The songs a scan just read, held only until the queue has taken the fresh tags of the
+    /// ones it holds from them, since the library keeps its own copy of every song.
     local_tracks: HashMap<TrackId, Track>,
     local_report: ScanReport,
     local_catalog: Option<Arc<CatalogSource>>,
     local_playback: Option<Arc<dyn PlaybackFactory>>,
-    local_capabilities: Capabilities,
+    local_features: Features,
     local_task: Option<Task<()>>,
     /// Protects a newer folder selection from a scan that was already finishing when cancelled.
     local_revision: u64,
@@ -240,7 +242,7 @@ impl Session {
             playback: None,
             shape: Shape::Saved,
             authenticated: false,
-            capabilities: Capabilities::NONE,
+            features: Features::default(),
             io,
             task: None,
             prompt_task: None,
@@ -256,7 +258,7 @@ impl Session {
             local_report: ScanReport::default(),
             local_catalog: None,
             local_playback,
-            local_capabilities: Capabilities::NONE,
+            local_features: Features::default(),
             local_task: None,
             local_revision: 0,
             local_warning: None,
@@ -373,10 +375,10 @@ impl Session {
         }
     }
 
-    pub(crate) fn catalog(&self, id: &str) -> Option<Arc<CatalogSource>> {
-        match music::is_local_id(id) {
-            true => self.local_catalog.clone(),
-            false => self.catalog.clone(),
+    pub(crate) fn catalog(&self, shelf: Shelf) -> Option<Arc<CatalogSource>> {
+        match shelf {
+            Shelf::Local => self.local_catalog.clone(),
+            Shelf::Streaming => self.catalog.clone(),
         }
     }
 
@@ -408,7 +410,7 @@ impl Session {
             .collect();
         let mut kinds: Vec<&'static str> = Vec::new();
         for provider in &self.providers {
-            let kind = music::credentials::kind(provider.slug());
+            let kind = provider.kind();
             if !kinds.contains(&kind) {
                 kinds.push(kind);
             }
@@ -416,7 +418,7 @@ impl Session {
         let mut shown: Vec<(usize, bool)> = Vec::new();
         for kind in kinds {
             let slots: Vec<usize> = (0..self.providers.len())
-                .filter(|&index| music::credentials::kind(self.providers[index].slug()) == kind)
+                .filter(|&index| self.providers[index].kind() == kind)
                 .collect();
             let accounts = slots.iter().filter(|&&index| stored[index]).count();
             let busy = |index: usize| {
@@ -440,11 +442,11 @@ impl Session {
             }
         }
         shown.sort_by_key(|&(index, _)| {
-            let kind = music::credentials::kind(self.providers[index].slug());
+            let kind = self.providers[index].kind();
             let first = self
                 .providers
                 .iter()
-                .position(|provider| music::credentials::kind(provider.slug()) == kind);
+                .position(|provider| provider.kind() == kind);
             (first, !stored[index], index)
         });
         let labels: Vec<Option<String>> = shown
@@ -460,12 +462,11 @@ impl Session {
         let numbers: Vec<Option<usize>> = (0..shown.len())
             .map(|place| {
                 let label = labels[place].as_ref()?;
-                let kind = music::credentials::kind(self.providers[shown[place].0].slug());
+                let kind = self.providers[shown[place].0].kind();
                 let before = (0..place)
                     .filter(|&earlier| {
                         labels[earlier].as_ref() == Some(label)
-                            && music::credentials::kind(self.providers[shown[earlier].0].slug())
-                                == kind
+                            && self.providers[shown[earlier].0].kind() == kind
                     })
                     .count();
                 (before > 0).then_some(before + 1)
@@ -474,11 +475,13 @@ impl Session {
         shown.into_iter().zip(labels.into_iter().zip(numbers)).map(
             move |((index, several), (label, number))| {
                 let provider = &self.providers[index];
-                let kind = music::credentials::kind(provider.slug());
+                let kind = provider.kind();
                 let spare = !stored[index]
-                    && self.providers.iter().enumerate().any(|(other, sibling)| {
-                        stored[other] && music::credentials::kind(sibling.slug()) == kind
-                    });
+                    && self
+                        .providers
+                        .iter()
+                        .enumerate()
+                        .any(|(other, sibling)| stored[other] && sibling.kind() == kind);
                 ProviderInfo {
                     slug: provider.slug(),
                     kind,
@@ -522,14 +525,14 @@ impl Session {
     fn keep_spares(&mut self) {
         let mut spares = Vec::new();
         for provider in &self.providers {
-            let kind = music::credentials::kind(provider.slug());
+            let kind = provider.kind();
             if !provider.keeps_several() || provider.slug() != kind {
                 continue;
             }
             let free = self
                 .providers
                 .iter()
-                .any(|slot| music::credentials::kind(slot.slug()) == kind && !slot.stored());
+                .any(|slot| slot.kind() == kind && !slot.stored());
             if !free {
                 spares.extend(provider.spare());
             }
@@ -683,17 +686,17 @@ impl Session {
         }
     }
 
-    /// The slug of the provider that owns `id`, an id of any kind in its text form. A station
-    /// belongs to none.
-    pub fn slug_for(&self, id: &str) -> Option<&'static str> {
-        if id.starts_with(music::STATION_PREFIX) {
-            return None;
+    /// The slug of the provider that owns the album, artist, playlist or genre `id`.
+    pub fn slug_for(&self, id: &ItemId) -> Option<&'static str> {
+        match Shelf::of(id) {
+            Shelf::Local => Some(self.local_provider.slug()),
+            Shelf::Streaming => self.streaming_slug(),
         }
-        let provider = match music::is_local_id(id) {
-            true => Some(self.local_provider.as_ref()),
-            false => self.active.map(|index| self.providers[index].as_ref()),
-        };
-        provider.map(|provider| provider.slug())
+    }
+
+    /// The slug of the signed-in streaming provider, or `None` while there is none.
+    pub fn streaming_slug(&self) -> Option<&'static str> {
+        self.active.map(|index| self.providers[index].slug())
     }
 
     /// The slug of the provider that owns the track `id`, or `None` for a station.
@@ -727,29 +730,36 @@ impl Session {
         self.client.is_some() && !self.authenticated
     }
 
-    /// What the live streaming provider can do beyond listing and playing. Nothing is offered
-    /// while signed out, which is what the empty set means.
-    /// What the signed-in provider can do. The stream levels are the playback factory's when it
-    /// names any, since a provider with a second engine serves other levels through it.
-    pub fn capabilities(&self) -> Capabilities {
-        let qualities = self
-            .playback
-            .as_ref()
-            .and_then(|playback| playback.qualities())
-            .unwrap_or(self.capabilities.qualities);
-        Capabilities {
-            qualities,
-            ..self.capabilities
+    /// What the provider of `shelf` can do beyond listing and playing. Nothing is offered while
+    /// that shelf has no provider, which is what the empty set means.
+    pub fn features_of(&self, shelf: Shelf) -> &Features {
+        match shelf {
+            Shelf::Streaming => &self.features,
+            Shelf::Local => &self.local_features,
         }
     }
 
-    /// The same, for whichever shelf a thing belongs to. Anything that routes by id asks this
-    /// one, since the two shelves can differ: local files keep favorites but seed no station.
-    pub fn capabilities_of(&self, shelf: Shelf) -> Capabilities {
-        match shelf {
-            Shelf::Streaming => self.capabilities(),
-            Shelf::Local => self.local_capabilities,
-        }
+    /// The stream levels the signed-in provider serves. The playback factory's come first when it
+    /// names any, since a provider with a second engine serves other levels through it.
+    pub fn qualities(&self) -> &'static [Offer] {
+        self.playback
+            .as_ref()
+            .and_then(|playback| playback.qualities())
+            .or_else(|| {
+                self.features
+                    .get::<Qualities>()
+                    .map(|qualities| qualities.0)
+            })
+            .unwrap_or(&[])
+    }
+
+    /// Whether the signed-in provider downloads tracks with the engine now in use.
+    pub fn downloads(&self) -> bool {
+        self.features.has::<Downloads>()
+            && self
+                .playback
+                .as_ref()
+                .is_none_or(|playback| playback.downloads())
     }
 
     pub fn is_pending(&self) -> bool {
@@ -976,6 +986,7 @@ impl Session {
         self.client = None;
         self.catalog = None;
         self.playback = None;
+        self.features = Features::default();
         cx.emit(SessionEvent::SignedOut);
 
         if let Some(index) = next {
@@ -1310,7 +1321,7 @@ impl Session {
         self.catalog = None;
         self.shape = Shape::Saved;
         self.authenticated = false;
-        self.capabilities = Capabilities::NONE;
+        self.features = Features::default();
         self.carry_on_offline(offline_mode(), cx);
         cx.emit(SessionEvent::WentOffline);
     }
@@ -1340,7 +1351,7 @@ impl Session {
         self.playback = None;
         self.shape = Shape::Saved;
         self.authenticated = false;
-        self.capabilities = Capabilities::NONE;
+        self.features = Features::default();
         self.local_only = false;
         self.state = SessionState::SignedOut;
         cx.notify();
@@ -1372,7 +1383,7 @@ impl Session {
         self.playback = Some(session.playback);
         self.shape = session.shape;
         self.authenticated = session.authenticated;
-        self.capabilities = session.capabilities;
+        self.features = session.features;
         self.state = SessionState::SignedIn(session.profile);
         self.attempt = 0;
         self.start_heartbeat(cx);
@@ -1386,7 +1397,7 @@ impl Session {
         self.playback = None;
         self.shape = Shape::Saved;
         self.authenticated = false;
-        self.capabilities = Capabilities::NONE;
+        self.features = Features::default();
         self.watch = None;
         self.reconnect = None;
         self.reconnecting = false;
@@ -1477,7 +1488,7 @@ impl Session {
         self.playback = Some(session.playback);
         self.shape = session.shape;
         self.authenticated = session.authenticated;
-        self.capabilities = session.capabilities;
+        self.features = session.features;
         log::debug!("session: reconnected");
         cx.notify();
         cx.emit(SessionEvent::Reconnected);
@@ -1522,6 +1533,7 @@ impl Session {
         self.client = None;
         self.catalog = None;
         self.playback = None;
+        self.features = Features::default();
         self.state = SessionState::Failed(failure);
         cx.notify();
         cx.emit(SessionEvent::SignedOut);
@@ -1677,7 +1689,7 @@ impl Session {
             self.local_tracks.clear();
             self.local_report = ScanReport::default();
             self.local_catalog = None;
-            self.local_capabilities = Capabilities::NONE;
+            self.local_features = Features::default();
             self.local_task = None;
             cx.notify();
             cx.emit(SessionEvent::LocalChanged);
@@ -1692,7 +1704,13 @@ impl Session {
         self.local_task = Some(cx.spawn(async move |this, cx| {
             let signed_in = join(io.spawn(async move {
                 let session = provider.scan(folders, ticket, depth).await?;
-                let tracks = session.api.all_tracks().await?;
+                let tracks: HashMap<TrackId, Track> = session
+                    .api
+                    .all_tracks()
+                    .await?
+                    .into_iter()
+                    .filter_map(|track| Some((track.id.clone()?, track)))
+                    .collect();
                 let report = session.api.scan_report();
                 anyhow::Ok((session, tracks, report))
             }))
@@ -1707,10 +1725,7 @@ impl Session {
                 match signed_in {
                     Ok((session, tracks, report)) => {
                         let songs = tracks.len();
-                        this.local_tracks = tracks
-                            .into_iter()
-                            .filter_map(|track| Some((track.id.clone()?, track)))
-                            .collect();
+                        this.local_tracks = tracks;
                         this.local_report = report;
                         if !this.local_report.issues.is_empty() {
                             for issue in &this.local_report.issues {
@@ -1725,6 +1740,20 @@ impl Session {
                             ));
                         }
                         this.local_signed_in(session, cx);
+                        // the queue reads the fresh tags as it hears `LocalChanged`, which is
+                        // handled before this, so the second copy of the library goes after it
+                        let io = this.io.clone();
+                        let session = cx.weak_entity();
+                        cx.defer(move |cx| {
+                            let tracks = session
+                                .update(cx, |this, _| std::mem::take(&mut this.local_tracks))
+                                .unwrap_or_default();
+                            let trim = io.clone();
+                            drop(io.spawn_blocking(move || {
+                                drop(tracks);
+                                trim.trim_heap_after_burst();
+                            }));
+                        });
                         if asked && this.local_report.issues.is_empty() {
                             Scan::global(cx).update(cx, |scan, cx| scan.finished(songs, cx));
                         }
@@ -1755,7 +1784,7 @@ impl Session {
         if self.local_playback.is_none() {
             self.local_playback = Some(session.playback);
         }
-        self.local_capabilities = session.capabilities;
+        self.local_features = session.features;
         cx.notify();
         cx.emit(SessionEvent::LocalChanged);
     }

@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use anyhow::{Context as _, Result, ensure};
 
 use super::{albums, artists, auth::sign_in_error, collection, playlists, session::Session, wire};
-use music::{Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, Playlist};
+use music::{Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, ItemId, Playlist};
 use spotifyapis::proto::{
     casita::{Heading, Shelf},
     extended_metadata::{
@@ -22,8 +22,8 @@ const SPOKEN_WORD_DIRECTORIES: [&str; 2] = [
 ];
 const MADE_FOR_YOU: &str = "0JQ5DAt0tbjZptfcdMSKl3";
 /// The Browse hub of new releases: the editors' playlists of new music, then their pick of new
-/// albums. It is what the New entry of the sidebar opens.
-const NEW_RELEASES: &str = "0JQ5DAqbMKFz6FAsUtgAab";
+/// albums. It is what Editors' Picks opens.
+pub(super) const NEW_RELEASES: &str = "0JQ5DAqbMKFz6FAsUtgAab";
 const ITEMS_PER_SHELF: usize = 10;
 const LIKED_SONGS_ART: &str = "https://misc.scdn.co/liked-songs/liked-songs-";
 
@@ -80,7 +80,7 @@ pub(super) async fn landing(session: &Session) -> Result<Vec<Genre>> {
             let directory = directories.remove(&uri);
             cards.remove(&uri).or_else(|| {
                 Some(Genre {
-                    id: uri.strip_prefix("spotify:genre:")?.to_owned(),
+                    id: ItemId::provider(uri.strip_prefix("spotify:genre:")?),
                     name: directory?,
                     cover: None,
                 })
@@ -105,19 +105,11 @@ pub(super) async fn page(
     title: Option<&str>,
     preview: Option<tokio::sync::mpsc::Sender<GenreDetail>>,
 ) -> Result<GenreDetail> {
-    // The New page is the hub of new releases under the name the sidebar gives it, a Fluent key.
-    let (id, named) = match id == music::NEW_FEED {
-        true => (NEW_RELEASES, Some("nav-new")),
-        false => (id, None),
-    };
     let BrowsePage {
         mut name,
         sections,
         playlists,
     } = page_sections(session, id, None).await?;
-    if let Some(named) = named {
-        named.clone_into(&mut name);
-    }
     if name.is_empty()
         && let Some(title) = title
     {
@@ -265,7 +257,7 @@ fn section_item((uri, target): (String, Option<String>)) -> Option<String> {
 fn genre_card(uri: &str, data: SearchGenreMetadata) -> Option<Genre> {
     let id = uri.strip_prefix("spotify:genre:")?;
     (!data.name.trim().is_empty()).then(|| Genre {
-        id: id.to_owned(),
+        id: ItemId::provider(id),
         name: data.name,
         cover: wire::playlist_image(&data.image_url),
     })

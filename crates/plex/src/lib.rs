@@ -4,6 +4,7 @@ pub(crate) mod auth;
 mod client;
 mod lyrics;
 mod playback;
+mod smart;
 mod tv;
 mod wire;
 
@@ -12,10 +13,14 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
+use music::features::{
+    CollectionRadio, Downloads, Keeps, PlainDownloads, Playcounts, PlaylistOrder, Radio,
+    SmartPlaylists,
+};
 use music::{
-    AccountChoice, AccountChoices, AccountKind, Capabilities, Catalog, InputSource, MusicApi as _,
-    MusicProvider, PlaybackFactory, PromptSink, ProviderSession, RadioSeed, Shape, SignIn,
-    SignInFailure, SignInProblem, SignInPrompt, credentials,
+    AccountChoice, AccountChoices, AccountKind, Catalog, Features, InputSource, MusicApi as _,
+    MusicProvider, PlaybackFactory, PromptSink, ProviderSession, Shape, SignIn, SignInFailure,
+    SignInProblem, SignInPrompt, credentials,
 };
 
 use crate::auth::{Credentials, Section, Server, User};
@@ -46,6 +51,12 @@ pub struct PlexProvider {
 impl PlexProvider {
     pub fn new() -> Self {
         Self { slug: SLUG }
+    }
+
+    /// A smaller copy of a Plex cover that still covers `edge` physical pixels, for the artwork
+    /// cache. `None` for a url no Plex server handed out.
+    pub fn thumbnail_at(cover: &str, edge: u32) -> Option<String> {
+        client::thumbnail_at(cover, edge)
     }
 
     /// The account kept under `slug`, one of the provider's further accounts.
@@ -220,6 +231,10 @@ impl MusicProvider for PlexProvider {
         self.slug
     }
 
+    fn kind(&self) -> &'static str {
+        SLUG
+    }
+
     fn keeps_several(&self) -> bool {
         true
     }
@@ -296,19 +311,25 @@ impl MusicProvider for PlexProvider {
     }
 }
 
+/// A signed-in session. Plex playlists cannot be made public or given a picture, so neither is
+/// offered, and only an artist seeds a station of its own.
 fn session(client: PlexClient, profile: music::UserProfile) -> ProviderSession {
+    let api = Arc::new(client.clone());
     ProviderSession {
         profile,
-        api: Arc::new(client.clone()),
+        features: Features::default()
+            .with::<dyn Radio>(api.clone())
+            .with::<dyn CollectionRadio>(api.clone())
+            .with::<dyn SmartPlaylists>(api.clone())
+            .with::<dyn PlaylistOrder>(api.clone())
+            .fact(Playcounts)
+            .fact(Keeps)
+            .fact(Downloads)
+            .fact(PlainDownloads),
+        api,
         playback: playback::factory(client),
         shape: Shape::Catalog(Catalog::Fixed),
         authenticated: true,
-        capabilities: Capabilities {
-            collection_radio: &[RadioSeed::Artist],
-            playlist_visibility: false,
-            plain_downloads: true,
-            ..Capabilities::ALL
-        },
     }
 }
 

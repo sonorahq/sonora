@@ -132,9 +132,8 @@ pub(crate) fn place(shape: &Shape, rate: f64) -> Placed {
     }
 }
 
-/// One Simper state variable filter's coefficients: `g` and `k` set the resonance, `m0..m2` mix
-/// the input, band pass and low pass into the output. The mix `(1, 0, 0)` is an exact identity
-/// for any `g` and `k`, which is what a transition passes through.
+/// Coefficients for a Simper state variable filter. Use `new` when changing `g` or `k` so
+/// the derived coefficients match, or reuse them when changing only the mix.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Coefficients {
     pub g: f64,
@@ -142,6 +141,9 @@ pub(crate) struct Coefficients {
     pub m0: f64,
     pub m1: f64,
     pub m2: f64,
+    a1: f64,
+    a2: f64,
+    a3: f64,
 }
 
 impl Coefficients {
@@ -151,7 +153,26 @@ impl Coefficients {
         m0: 1.,
         m1: 0.,
         m2: 0.,
+        a1: 1.,
+        a2: 0.,
+        a3: 0.,
     };
+
+    /// The coefficients with resonance `g` and `k` and the mix `m0..m2`.
+    pub fn new(g: f64, k: f64, m0: f64, m1: f64, m2: f64) -> Self {
+        let a1 = 1. / (1. + g * (g + k));
+        let a2 = g * a1;
+        Self {
+            g,
+            k,
+            m0,
+            m1,
+            m2,
+            a1,
+            a2,
+            a3: g * a2,
+        }
+    }
 
     pub fn of(shape: &Shape, rate: f64) -> Self {
         let (kind, frequency, gain, q) = match place(shape, rate) {
@@ -185,7 +206,7 @@ impl Coefficients {
             Kind::LowShelf => (g0 / a.sqrt(), k, 1., k * (a - 1.), a * a - 1.),
             Kind::HighShelf => (g0 * a.sqrt(), k, a * a, k * (1. - a) * a, 1. - a * a),
         };
-        Self { g, k, m0, m1, m2 }
+        Self::new(g, k, m0, m1, m2)
     }
 
     pub fn is_identity(&self) -> bool {
@@ -234,12 +255,9 @@ pub(crate) struct State {
 impl State {
     #[inline]
     pub fn tick(&mut self, c: &Coefficients, v0: f64) -> f64 {
-        let a1 = 1. / (1. + c.g * (c.g + c.k));
-        let a2 = c.g * a1;
-        let a3 = c.g * a2;
         let v3 = v0 - self.ic2;
-        let v1 = a1 * self.ic1 + a2 * v3;
-        let v2 = self.ic2 + a2 * self.ic1 + a3 * v3;
+        let v1 = c.a1 * self.ic1 + c.a2 * v3;
+        let v2 = self.ic2 + c.a2 * self.ic1 + c.a3 * v3;
         self.ic1 = 2. * v1 - self.ic1;
         self.ic2 = 2. * v2 - self.ic2;
         c.m0 * v0 + c.m1 * v1 + c.m2 * v2

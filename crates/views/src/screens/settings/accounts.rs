@@ -5,22 +5,25 @@ use gpui::accesskit::{Role, Toggled};
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, ClickEvent, Context, ElementId, FontWeight, Global, Hsla, Pixels,
-    SharedString, StyledText, WeakEntity, Window, div, px, relative, svg,
+    SharedString, WeakEntity, Window, div, px, relative, svg,
 };
 use i18n::t;
 use music::{AccountChoices, ScanDepth, SignIn, SignInPrompt};
 use router::{Destination, SettingsPage, navigate};
 use state::{Failure, Outcome, Scan, SessionState, Sonora, Source, Toast, Toasts};
 use ui::{
-    ActiveTheme as _, Avatar, Button, Checkbox, HoverFade, Initials, LEADING, MenuItem, Modal,
-    Perch, Picker, Radio, Room, Skeleton, Text, Theme, Tipped as _, mix,
+    ActiveTheme as _, Avatar, Button, Checkbox, ClippedText, HoverFade, Initials, LEADING, Label,
+    MenuItem, Modal, Picker, Radio, Room, Skeleton, Text, Theme, mix,
 };
 
-use super::rows::{dashed, drill};
+use super::rows::DashedOutline;
 use super::{Group, SettingsView, Slot};
 use crate::shared::device_code::device_code;
 use crate::shared::local;
+use crate::shared::marks::ProviderMark;
 use crate::shared::popups::{AccountPicker, CookiePrompt, CredentialsPrompt};
+use crate::shared::row_button::RowButton as _;
+use crate::shared::sign_in::SignInChoice as _;
 use crate::shared::text;
 
 /// The icon beside a provider's sign-in error.
@@ -91,22 +94,6 @@ pub(super) struct Kept {
     active: bool,
 }
 
-/// The sign-in methods a provider's dialog lists, guest mode last so it stands under the ways
-/// to sign in to an account. A provider already in guest mode is not offered it again.
-fn offered(options: &[SignIn], guest: bool) -> Vec<SignIn> {
-    let mut methods: Vec<SignIn> = options
-        .iter()
-        .filter(|method| match method {
-            SignIn::Default | SignIn::Secret | SignIn::Credentials { .. } => true,
-            SignIn::Anonymous => !guest,
-            SignIn::Path(_) => false,
-        })
-        .cloned()
-        .collect();
-    methods.sort_by_key(|method| matches!(method, SignIn::Anonymous));
-    methods
-}
-
 impl SettingsView {
     pub(super) fn accounts_groups(&self) -> Vec<Group> {
         vec![Group::new("settings-group-library").rows([
@@ -149,11 +136,11 @@ impl SettingsView {
             .map(|card| match card {
                 Card::Account(account) => {
                     let color = match (account.active, account.stored) {
-                        (true, _) => crate::shared::provider_brand(account.slug, cx),
+                        (true, _) => ProviderMark::of(account.slug).brand(cx),
                         (false, true) => theme.foreground,
                         (false, false) => faint,
                     };
-                    (crate::shared::provider_logo(account.slug), color)
+                    (ProviderMark::of(account.slug).logo(), color)
                 }
                 Card::Offline { active } => {
                     let color = match active {
@@ -172,7 +159,9 @@ impl SettingsView {
             })
             .collect::<Vec<_>>();
 
-        drill("accounts", t!("settings-accounts"), None, cx)
+        Button::new("accounts")
+            .label(t!("settings-accounts"))
+            .drill(cx)
             .aside(div().flex().items_center().gap_2().children(marks))
             .when_some(current, |row, current| row.aria_description(current))
             .on_click(|_, _, cx| navigate(Destination::Settings(SettingsPage::Accounts), cx))
@@ -218,12 +207,11 @@ impl SettingsView {
                     .flex_col()
                     .gap_1()
                     .child(match self.session.read(cx).state() {
-                        SessionState::SignedIn(profile) => {
-                            ui::spoken("settings-profile-name", profile.display_name.clone())
-                                .text_size(theme.text(Text::Large))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .into_any_element()
-                        }
+                        SessionState::SignedIn(profile) => Label::new(profile.display_name.clone())
+                            .spoken("settings-profile-name")
+                            .text_size(theme.text(Text::Large))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .into_any_element(),
                         _ => Skeleton::new().w(px(140.)).h(px(14.)).into_any_element(),
                     })
                     .min_w_0()
@@ -241,14 +229,11 @@ impl SettingsView {
                                 ),
                                 None => SharedString::from(profile.id.clone()),
                             };
-                            let text = StyledText::new(account.clone());
-                            let layout = text.layout().clone();
                             div()
                                 .id("settings-profile-account")
                                 .role(Role::Label)
                                 .aria_value(account.clone())
-                                .child(text)
-                                .tip_clipped(account, layout, Perch::Below)
+                                .child(ClippedText::new("account", account))
                                 .min_w_0()
                                 .truncate()
                                 .text_color(muted)
@@ -268,14 +253,12 @@ impl SettingsView {
             count => t!("settings-local-folder-count", count = count),
         };
 
-        drill(
-            "music-folders",
-            t!("settings-music-folders"),
-            Some(value),
-            cx,
-        )
-        .on_click(|_, _, cx| navigate(Destination::Settings(SettingsPage::MusicFolders), cx))
-        .into_any_element()
+        Button::new("music-folders")
+            .label(t!("settings-music-folders"))
+            .detail(value)
+            .drill(cx)
+            .on_click(|_, _, cx| navigate(Destination::Settings(SettingsPage::MusicFolders), cx))
+            .into_any_element()
     }
 
     /// The row that opens the Subsonic library picker, saying which library the account reads.
@@ -288,14 +271,12 @@ impl SettingsView {
             several => t!("settings-subsonic-library-several", count = several.len()),
         };
 
-        drill(
-            "subsonic-library",
-            t!("settings-subsonic-library"),
-            Some(value),
-            cx,
-        )
-        .on_click(cx.listener(|this, _, _, cx| this.open_library_picker(cx)))
-        .into_any_element()
+        Button::new("subsonic-library")
+            .label(t!("settings-subsonic-library"))
+            .detail(value)
+            .drill(cx)
+            .on_click(cx.listener(|this, _, _, cx| this.open_library_picker(cx)))
+            .into_any_element()
     }
 
     /// Opens the library picker and has the session read the server's libraries. The cursor
@@ -456,7 +437,7 @@ impl SettingsView {
                             .truncate()
                             .line_height(relative(LEADING))
                             .text_size(theme.text(Text::Body))
-                            .child(name),
+                            .child(ClippedText::new("name", name)),
                     )
                     .children(detail.map(|detail| {
                         div()
@@ -464,7 +445,7 @@ impl SettingsView {
                             .line_height(relative(LEADING))
                             .text_size(theme.text(Text::Small))
                             .text_color(theme.muted_foreground)
-                            .child(detail)
+                            .child(ClippedText::new("detail", detail))
                     })),
             )
             .child(match several {
@@ -551,7 +532,8 @@ impl SettingsView {
                 .w_full()
                 .min_h(theme.metrics.control * 2.)
                 .child(
-                    ui::spoken("library-error", reason)
+                    Label::new(reason)
+                        .spoken("library-error")
                         .w_full()
                         .text_color(theme.muted_foreground)
                         .text_size(theme.text(Text::Small)),
@@ -683,7 +665,8 @@ impl SettingsView {
                 .children(items)
         });
         let empty = list.is_none().then(|| {
-            ui::spoken("local-folders-empty", t!("settings-local-folder-none"))
+            Label::new(t!("settings-local-folder-none"))
+                .spoken("local-folders-empty")
                 .flex()
                 .items_center()
                 .h(theme.metrics.list_row)
@@ -706,7 +689,8 @@ impl SettingsView {
                     .children(rescan.into_iter().flatten())
                     .child(div().flex_1())
                     .children(note.map(|note| {
-                        ui::spoken("local-folders-scan", note)
+                        Label::new(note)
+                            .spoken("local-folders-scan")
                             .flex_none()
                             .text_color(theme.muted_foreground)
                             .text_size(theme.text(Text::Label))
@@ -746,7 +730,7 @@ impl SettingsView {
                         div()
                             .min_w_0()
                             .truncate()
-                            .child(SharedString::from(path.clone())),
+                            .child(ClippedText::new("path", path.clone())),
                     )
                     .child(
                         Button::new(SharedString::from(format!("open-local-folder-{path}")))
@@ -953,8 +937,11 @@ impl SettingsView {
         } = account;
         let kind = music::credentials::kind(slug);
         let several = kept.len() > 1;
+        // the account in use whose plan streams nothing says so in red
+        let unplayable = active && self.playback.read(cx).plan_refused();
         let status = match (active, stored, guest) {
             (_, true, true) => Some(t!("login-guest-title")),
+            (true, ..) if unplayable => Some(t!("settings-provider-plan-refused")),
             (true, ..) => Some(t!("settings-provider-current")),
             (false, true, false) => Some(t!("settings-provider-signed-in")),
             (false, false, _) => None,
@@ -979,7 +966,7 @@ impl SettingsView {
                     leave: Some(self.sign_out_button(slug, slug, pending, cx)),
                 }
             }
-            (false, false) => Offer::SignIn(crate::screens::login::sign_in_offer(&options)),
+            (false, false) => Offer::SignIn(SignIn::offer(&options)),
         };
         // a guest already in use signs in to an account from its own card
         let press: Option<Press> = match (cancel, stored, active) {
@@ -998,13 +985,13 @@ impl SettingsView {
 
         ProviderCard {
             id: SharedString::from(format!("account-{kind}")),
-            logo: Some(crate::shared::provider_logo(slug)),
-            brand: crate::shared::provider_brand(slug, cx),
+            logo: Some(ProviderMark::of(slug).logo()),
+            brand: ProviderMark::of(slug).brand(cx),
             active,
             stored,
             name: name.into(),
             status,
-            alert: false,
+            alert: unplayable,
             offer,
             press: press.filter(|_| !pending),
             error,
@@ -1177,10 +1164,10 @@ impl SettingsView {
         guest: bool,
         cx: &mut Context<Self>,
     ) {
-        let methods = offered(options, guest);
+        let methods = SignIn::offered(options, guest);
         let buttons: usize = methods
             .iter()
-            .map(|method| method_count(method, web_sign_in))
+            .map(|method| method.buttons(web_sign_in))
             .sum();
         match methods.as_slice() {
             [SignIn::Credentials { .. }] => self.open_credentials(slug, cx),
@@ -1256,7 +1243,7 @@ impl SettingsView {
             .find(|info| info.slug == slug);
         let web_sign_in = info.as_ref().is_some_and(|info| info.web_sign_in);
         let methods = info
-            .map(|info| offered(&info.options, info.guest))
+            .map(|info| SignIn::offered(&info.options, info.guest))
             .unwrap_or_default();
         let buttons = methods.into_iter().flat_map(|method| {
             self.method_buttons(slug, provider, method, web_sign_in, pending, cx)
@@ -1697,7 +1684,9 @@ impl RenderOnce for ProviderCard {
                 true => edge,
                 false => edge.opacity(0.),
             })
-            .when(!stored, |this| this.child(dashed(edge, theme.radius)))
+            .when(!stored, |this| {
+                this.child(DashedOutline::new(edge, theme.radius))
+            })
             .bg(fill)
             .on_hover(move |hovered, window, cx| {
                 fade.update(cx, |fade, _| fade.set(*hovered));
@@ -1738,7 +1727,7 @@ impl RenderOnce for ProviderCard {
                                             hover,
                                         ))
                                     })
-                                    .child(name),
+                                    .child(ClippedText::new("name", name)),
                             )
                             .children(status.map(|status| {
                                 div()
@@ -1750,7 +1739,7 @@ impl RenderOnce for ProviderCard {
                                         (false, true) => theme.primary,
                                         (false, false) => theme.muted_foreground,
                                     })
-                                    .child(status)
+                                    .child(ClippedText::new("status", status))
                             })),
                     )
                     .child(div().flex().flex_none().items_center().child(trailing)),
@@ -1773,13 +1762,6 @@ impl RenderOnce for ProviderCard {
                 )
             })
     }
-}
-
-/// How many buttons one sign-in method draws: the method itself, and the manual paste beside
-/// a cookie one. A provider that draws exactly one never opens the choice dialog.
-pub(super) fn method_count(method: &SignIn, web_sign_in: bool) -> usize {
-    let manual = matches!(method, SignIn::Secret);
-    usize::from(!manual || web_sign_in) + usize::from(manual)
 }
 
 /// A provider's sign-in error in one line, for the fixed-height card. The full notice does
@@ -1807,7 +1789,10 @@ pub(super) fn account_error(error: &Failure, cx: &App) -> impl IntoElement {
                 .line_height(relative(LEADING))
                 .text_size(theme.text(Text::Small))
                 .text_color(theme.muted_foreground)
-                .child(crate::shared::trouble::short(error)),
+                .child(ClippedText::new(
+                    "error",
+                    crate::shared::trouble::short(error),
+                )),
         )
 }
 

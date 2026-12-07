@@ -16,8 +16,8 @@ use tokio::sync::mpsc;
 use super::albums::{ALBUM_PREFIX, hydrate_saved_albums};
 use crate::{auth::sign_in_error, feeds, wire};
 use music::{
-    ArtistRef, Credit, GenreItem, Page, PinTarget, PinTargetKind, SavedCollectionPages, Track,
-    TrackId,
+    ArtistRef, GenreItem, ItemId, Page, PinTarget, PinTargetKind, SavedCollectionPages, Track,
+    TrackId, TrackMeta,
 };
 use spotifyapis::proto::collection::{CollectionItem, DeltaRequest, PageRequest, WriteRequest};
 use spotifyapis::proto::extended_metadata::{
@@ -189,12 +189,13 @@ pub(super) fn take_track(
     uri: &str,
 ) -> Option<Track> {
     let mut track = track_from(uri, &take(data, ExtensionKind::TrackV4, uri)?);
+    let mut moods = Vec::new();
     if let Some(descriptors) = take::<TrackDescriptors>(data, ExtensionKind::TrackDescriptor, uri) {
         for descriptor in descriptors.descriptors {
             let label = non_empty(Some(&descriptor.localized_term))
                 .unwrap_or(&descriptor.text)
                 .trim();
-            for (category, values) in [(1, &mut track.genres), (2, &mut track.moods)] {
+            for (category, values) in [(1, &mut track.genres), (2, &mut moods)] {
                 if descriptor.categories.contains(&category)
                     && !label.is_empty()
                     && !values.iter().any(|word| word.eq_ignore_ascii_case(label))
@@ -204,12 +205,15 @@ pub(super) fn take_track(
             }
         }
     }
-    track.playcount = take::<Reputation>(data, ExtensionKind::OnPlatformReputation, uri)
+    let playcount = take::<Reputation>(data, ExtensionKind::OnPlatformReputation, uri)
         .and_then(|stats| stats.total_plays)
         .and_then(|plays| u64::try_from(plays).ok());
-    track.bpm = take::<AudioAttributes>(data, ExtensionKind::AudioAttributesV2, uri)
+    let bpm = take::<AudioAttributes>(data, ExtensionKind::AudioAttributesV2, uri)
         .map(|attributes| attributes.bpm as f32)
         .filter(|bpm| bpm.is_finite() && *bpm > 0.);
+    track
+        .meta
+        .edit(|meta| (meta.moods, meta.playcount, meta.bpm) = (moods, playcount, bpm));
     Some(track)
 }
 
@@ -359,68 +363,50 @@ pub(super) fn track_from(uri: &str, track: &TrackMessage) -> Track {
             .unwrap_or(UNKNOWN)
             .to_owned(),
         subtitle_len: 0,
-        artists,
-        artist_refs,
+        artists: artists.into(),
+        artist_refs: artist_refs.into(),
         album: track
             .album
             .as_ref()
             .and_then(|album| non_empty(album.name.as_deref()))
             .unwrap_or_default()
-            .to_owned(),
+            .into(),
         album_artist: wire::join_names(
             track
                 .album
                 .iter()
                 .flat_map(|album| &album.artist)
                 .filter_map(|artist| non_empty(artist.name.as_deref())),
-        ),
-        album_id: track.album.as_ref().and_then(|album| base62(album.gid())),
-        cover: track.album.as_ref().and_then(cover_url),
+        )
+        .into(),
+        album_id: track
+            .album
+            .as_ref()
+            .and_then(|album| base62(album.gid()))
+            .map(ItemId::provider),
+        cover: track.album.as_ref().and_then(cover_url).map(Into::into),
         duration: Duration::from_millis(track.duration_ms.unwrap_or_default().max(0) as u64),
         added_at: None,
-        added_by: None,
         release_date: track
             .album
             .as_ref()
             .and_then(|album| album.date.as_ref())
             .and_then(|date| music::ReleaseDate::from_parts(date.year(), date.month(), date.day())),
-        playcount: None,
         popularity: track.popularity.clamp(0, 100) as u32,
         explicit: track.explicit.unwrap_or_default(),
         track_number: track.track_number.max(0) as u32,
         disc_number: track.disc_number.max(0) as u32,
-        isrc: track
-            .external_id
-            .iter()
-            .filter(|external| external.kind().eq_ignore_ascii_case("isrc"))
-            .find_map(|external| non_empty(external.id.as_deref()).map(str::to_owned)),
         genres: Vec::new(),
-        tags: Vec::new(),
-        moods: Vec::new(),
-        bpm: None,
-        languages: track.language_of_performance.clone(),
-        credits: track
-            .artist_with_role
-            .iter()
-            .filter_map(|credit| {
-                let name = non_empty(credit.artist_name.as_deref())?.to_owned();
-                let role = match credit.role {
-                    Some(1) => "Main artist",
-                    Some(2) => "Featured artist",
-                    Some(3) => "Remixer",
-                    Some(4) => "Actor",
-                    Some(5) => "Composer",
-                    Some(6) => "Conductor",
-                    Some(7) => "Orchestra",
-                    _ => "Performer",
-                };
-                Some(Credit {
-                    name,
-                    role: role.to_owned(),
-                    id: base62(credit.artist_gid()),
-                })
-            })
-            .collect(),
+        meta: TrackMeta {
+            isrc: track
+                .external_id
+                .iter()
+                .filter(|external| external.kind().eq_ignore_ascii_case("isrc"))
+                .find_map(|external| non_empty(external.id.as_deref()).map(str::to_owned)),
+            languages: track.language_of_performance.clone(),
+            ..TrackMeta::default()
+        }
+        .into(),
     }
 }
 
@@ -431,7 +417,7 @@ pub(crate) fn artists_from(artists: &[ArtistMessage]) -> (String, Vec<ArtistRef>
             let name = non_empty(artist.name.as_deref())?.to_owned();
             Some(ArtistRef {
                 name,
-                id: base62(artist.gid()),
+                id: base62(artist.gid()).map(ItemId::provider),
                 channel: false,
             })
         })
@@ -615,7 +601,11 @@ pub(super) async fn pins(session: &Session) -> Result<Vec<PinTarget>> {
     Ok(pins
         .into_iter()
         .map(|(kind, uri)| {
-            let id = uri.rsplit_once(':').unwrap_or_default().1;
+            let tail = uri.rsplit_once(':').unwrap_or_default().1;
+            let id = match kind {
+                PinTargetKind::LikedSongs => "",
+                _ => tail,
+            };
             let card = match cards.remove(&uri) {
                 Some(GenreItem::Playlist(item)) => Some((item.name, String::new(), item.cover)),
                 Some(GenreItem::Album(item)) => Some((item.name, item.artists, item.cover)),
@@ -623,9 +613,9 @@ pub(super) async fn pins(session: &Session) -> Result<Vec<PinTarget>> {
                 _ => None,
             };
             let (name, subtitle, cover) =
-                card.unwrap_or_else(|| (id.to_owned(), String::new(), None));
+                card.unwrap_or_else(|| (tail.to_owned(), String::new(), None));
             PinTarget {
-                uri,
+                id: ItemId::provider(id),
                 name,
                 subtitle,
                 cover,

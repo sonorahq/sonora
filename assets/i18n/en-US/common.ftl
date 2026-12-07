@@ -47,7 +47,6 @@ unit-bpm = { $value } BPM
 unit-kbps = { $value } kbps
 unit-gb = { $value } GB
 unit-mb = { $value } MB
-unit-fps = { $value } FPS
 unit-px = { $value } px
 runtime-seconds = { $seconds }s
 runtime-minutes = { $minutes }m { $seconds }s
@@ -78,6 +77,23 @@ nav-sidebar-right = Show or hide lyrics and queue
 nav-pinned = Pinned
 nav-unpin = Unpin
 nav-pin-hint = Drop here to pin
+
+# customizing the bars
+panels-customize = Customize panels
+panels-title = Customize panels
+panels-offers = Items to add
+panels-remove = Remove { $name }
+panels-restore = Reset
+panels-done = Done
+panels-separator = Separator
+toolbar-menu = Toolbar
+toolbar-sidebar = Sidebar
+toolbar-sidebar-right = Lyrics and queue
+panels-slot-title-start = Title bar, start
+panels-slot-title-end = Title bar, end
+panels-slot-sidebar = Sidebar
+panels-slot-library = Sidebar library
+panels-slot-player = Player bar
 library-liked-songs = Favorites
 library-no-songs = No favorites yet
 library-no-albums = No saved albums yet
@@ -193,6 +209,7 @@ kind-song = Song
 kind-artist = Artist
 kind-album = Album
 kind-playlist = Playlist
+kind-folder = Folder
 kind-station = Radio station
 
 # song languages
@@ -233,6 +250,16 @@ count-stations =
         [one] { $count } station
        *[other] { $count } stations
     }
+count-playlists =
+    { $count ->
+        [one] { $count } playlist
+       *[other] { $count } playlists
+    }
+count-folders =
+    { $count ->
+        [one] { $count } folder
+       *[other] { $count } folders
+    }
 
 # dates
 date-just-now = Just now
@@ -265,3 +292,4 @@ nav-return-top = Back to top
 
 # power
 wake-reason = Music is playing
+autostart-reason = Open Sonora when you log in

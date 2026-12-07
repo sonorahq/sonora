@@ -4,8 +4,8 @@ use anyhow::Result;
 
 use super::{auth::sign_in_error, collection, session::Session, wire};
 use music::{
-    Album, ArtistRef, CoverSize, Found, Playlist, ReleaseType, SavedArtist, SearchPart, Track,
-    TrackId,
+    Album, ArtistRef, CoverSize, Found, ItemId, Playlist, ReleaseType, SavedArtist, SearchPart,
+    Track, TrackId,
 };
 use spotifyapis::proto::searchview::{AlbumType, Entity, SearchKind};
 
@@ -67,11 +67,13 @@ pub(super) async fn lyric_tracks(session: &Session, term: &str) -> Result<Vec<Tr
                     .track_artists
                     .iter()
                     .map(|artist| artist.name.as_str()),
-            ),
+            )
+            .into(),
             album: track
                 .track_album
                 .map(|album| album.name)
-                .unwrap_or_default(),
+                .unwrap_or_default()
+                .into(),
             duration: duration.unwrap_or_default(),
             ..Default::default()
         })
@@ -86,7 +88,7 @@ pub(super) async fn albums(session: &Session, term: &str) -> Result<Vec<Album>> 
 pub(super) async fn artists(session: &Session, term: &str) -> Result<Vec<SavedArtist>> {
     hits(session, term, SearchKind::Artist, |hit| {
         Some(SavedArtist {
-            id: id(&hit.uri, "spotify:artist:")?,
+            id: ItemId::provider(id(&hit.uri, "spotify:artist:")?),
             name: hit.name,
             cover: wire::playlist_image(&hit.image_uri),
             added_at: None,
@@ -158,14 +160,14 @@ fn album(hit: Entity) -> Option<Album> {
         .as_deref()
         .and_then(|cover| wire::cover_at(cover, CoverSize::Large));
     Some(Album {
-        id: id(&hit.uri, "spotify:album:")?,
+        id: ItemId::provider(id(&hit.uri, "spotify:album:")?),
         name: hit.name,
         artists: album.artist_names,
         artist_refs: album
             .album_artists
             .into_iter()
             .map(|artist| ArtistRef {
-                id: id(&artist.uri, "spotify:artist:"),
+                id: id(&artist.uri, "spotify:artist:").map(ItemId::provider),
                 name: artist.name,
                 channel: false,
             })
@@ -182,7 +184,7 @@ fn album(hit: Entity) -> Option<Album> {
 fn playlist(hit: Entity) -> Option<Playlist> {
     let playlist = hit.playlist?;
     Some(Playlist {
-        id: id(&hit.uri, "spotify:playlist:")?,
+        id: ItemId::provider(id(&hit.uri, "spotify:playlist:")?),
         name: hit.name,
         owner: playlist.owner_name,
         public: true,

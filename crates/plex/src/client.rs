@@ -6,21 +6,28 @@ use std::time::{Duration, SystemTime};
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use engine::Loudness;
+use music::features::{CollectionRadio, PlaylistOrder, Radio, SmartPlaylists};
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, ArtistRef, Genre,
-    GenreDetail, GenreItem, GenreSection, HomeFeed, MediaKind, MusicApi, Page, Pages, Playlist,
-    PlaylistDetail, RadioSeed, ReleaseType, Report, SUGGESTIONS, SavedArtist, SignInFailure,
-    SignInProblem, Track, TrackId, UserProfile, distinct_covers, escape,
+    GenreDetail, GenreItem, GenreSection, HomeFeed, ItemId, MediaKind, MusicApi, Page, Pages,
+    Playlist, PlaylistDetail, RadioSeed, ReleaseType, Report, Rule, RuleVocabulary, SUGGESTIONS,
+    SavedArtist, SignInFailure, SignInProblem, SmartPlaylist, SmartPlaylistUpdate, SmartRules,
+    Track, TrackId, TrackMeta, UserProfile, distinct_covers, escape,
 };
 use reqwest::Method;
 use reqwest::header::{ACCEPT, HeaderMap, HeaderValue};
 
 use crate::auth::{self, Credentials};
+use crate::smart;
 use crate::tv;
 use crate::wire::{Container, Envelope, Item, Stream, Tag};
 
 /// Plex's own name for the library every client reads and writes ratings and plays through.
 const IDENTIFIER: &str = "com.plexapp.plugins.library";
+/// The start of a picture url `image` makes, up to its width, and what follows its height. Plex
+/// scales a picture to cover the square named and never hands out the original scan.
+const TRANSCODE: &str = "/photo/:/transcode?width=";
+const FILLED: &str = "&minSize=1&upscale=1&url=";
 /// The numbers Plex gives the kinds of item a music library lists.
 const ARTISTS: &str = "8";
 const ALBUMS: &str = "9";
@@ -349,7 +356,7 @@ impl PlexClient {
     fn image(&self, path: Option<&str>, size: u32) -> Option<String> {
         let path = path.filter(|path| !path.is_empty())?;
         Some(format!(
-            "{}/photo/:/transcode?width={size}&height={size}&minSize=1&upscale=1&url={}&X-Plex-Token={}",
+            "{}{TRANSCODE}{size}&height={size}{FILLED}{}&X-Plex-Token={}",
             self.base(),
             escape::component(path),
             escape::component(&self.inner.stored.server.token),
@@ -365,7 +372,8 @@ impl PlexClient {
                 id: item
                     .grandparent_rating_key
                     .clone()
-                    .filter(|id| !id.is_empty()),
+                    .filter(|id| !id.is_empty())
+                    .map(ItemId::provider),
                 channel: false,
             }],
         };
@@ -385,23 +393,26 @@ impl PlexClient {
             id: Some(TrackId::Provider(item.rating_key)),
             name: item.title,
             playable: true,
-            artists,
-            album_artist,
-            artist_refs,
-            album: item.parent_title.unwrap_or_default(),
-            album_id: item.parent_rating_key.filter(|id| !id.is_empty()),
-            cover,
+            artists: artists.into(),
+            album_artist: album_artist.into(),
+            artist_refs: artist_refs.into(),
+            album: item.parent_title.unwrap_or_default().into(),
+            album_id: item
+                .parent_rating_key
+                .filter(|id| !id.is_empty())
+                .map(ItemId::provider),
+            cover: cover.map(Into::into),
             duration: Duration::from_millis(item.duration.unwrap_or(0)),
             added_at: item.added_at,
-            added_by: None,
-            playcount: item.view_count,
             popularity: 0,
             explicit: false,
             track_number: item.index.unwrap_or(0),
             disc_number: item.parent_index.unwrap_or(1).max(1),
-            tags: Vec::new(),
-            languages: Vec::new(),
-            credits: Vec::new(),
+            meta: TrackMeta {
+                playcount: item.view_count,
+                ..TrackMeta::default()
+            }
+            .into(),
             ..Default::default()
         }
     }
@@ -412,7 +423,11 @@ impl PlexClient {
             true => Vec::new(),
             false => vec![ArtistRef {
                 name: artist.clone(),
-                id: item.parent_rating_key.clone().filter(|id| !id.is_empty()),
+                id: item
+                    .parent_rating_key
+                    .clone()
+                    .filter(|id| !id.is_empty())
+                    .map(ItemId::provider),
                 channel: false,
             }],
         };
@@ -434,7 +449,7 @@ impl PlexClient {
                 .and_then(music::ReleaseDate::parse)
                 .or_else(|| music::ReleaseDate::from_parts(year, 0, 0)),
             label: item.studio.clone().unwrap_or_default(),
-            id: item.rating_key,
+            id: ItemId::provider(item.rating_key),
             name: item.title,
             artists: artist,
             artist_refs,
@@ -448,7 +463,7 @@ impl PlexClient {
     fn artist_card(&self, item: Item) -> SavedArtist {
         SavedArtist {
             cover: self.image(item.thumb.as_deref(), 300),
-            id: item.rating_key,
+            id: ItemId::provider(item.rating_key),
             name: item.title,
             added_at: item.added_at,
         }
@@ -459,7 +474,7 @@ impl PlexClient {
         Playlist {
             revision: None,
             cover: self.image(item.composite.as_deref(), 300),
-            id: item.rating_key,
+            id: ItemId::provider(item.rating_key),
             name: item.title,
             owner_id: self.inner.stored.user.id.clone(),
             owner,
@@ -469,7 +484,7 @@ impl PlexClient {
             public: false,
             track_count: item.leaf_count.unwrap_or(0),
             modified_at: item.updated_at,
-            read_only: item.smart,
+            read_only: item.smart || item.content.is_some(),
         }
     }
 
@@ -558,7 +573,7 @@ impl PlexClient {
             .artist_albums(artist_id)
             .await?
             .into_iter()
-            .filter(|album| album.id != album_id)
+            .filter(|album| album.id.as_str() != album_id)
             .take(SUGGESTIONS)
             .collect())
     }
@@ -819,6 +834,7 @@ impl MusicApi for PlexClient {
         );
         let item = item.context("cannot load the artist")?;
         Ok(Artist {
+            upcoming_release: None,
             cover_large: self.image(item.thumb.as_deref(), 600),
             banner: None,
             followers: None,
@@ -906,6 +922,11 @@ impl MusicApi for PlexClient {
             .await
             .with_context(|| format!("cannot load the song {track_id}"))?;
         Ok(self.track(item))
+    }
+
+    /// Plex lists no one on a track beyond its artists, so the song page credits them alone.
+    async fn credits(&self, _track_id: &str) -> Result<Vec<music::Credit>> {
+        Ok(Vec::new())
     }
 
     /// Tells the server where the listener is in the track, which is what shows it as playing on
@@ -1043,10 +1064,6 @@ impl MusicApi for PlexClient {
         Ok(())
     }
 
-    async fn set_playlist_public(&self, _playlist_id: &str, _public: bool) -> Result<()> {
-        anyhow::bail!("plex playlists cannot be made public")
-    }
-
     async fn add_track_to_playlist(&self, playlist_id: &str, track_id: &str) -> Result<()> {
         let uri = self.uri_of(&[track_id]);
         self.request(
@@ -1151,7 +1168,11 @@ impl MusicApi for PlexClient {
         if album.track_count == 0 {
             album.track_count = tracks.len() as u32;
         }
-        Ok(AlbumDetail { album, tracks })
+        Ok(AlbumDetail {
+            album,
+            tracks,
+            release_at: None,
+        })
     }
 
     async fn album_tracks(&self, album_id: &str) -> Result<Vec<Track>> {
@@ -1210,7 +1231,9 @@ impl MusicApi for PlexClient {
             playlist.track_count = tracks.len() as u32;
         }
         if playlist.cover.is_none() {
-            playlist.cover = tracks.iter().find_map(|track| track.cover.clone());
+            playlist.cover = tracks
+                .iter()
+                .find_map(|track| track.cover.as_deref().map(str::to_owned));
         }
         Ok(PlaylistDetail {
             playlist,
@@ -1226,52 +1249,6 @@ impl MusicApi for PlexClient {
     async fn playlist_covers(&self, playlist_id: &str, wanted: usize) -> Result<Vec<String>> {
         let tracks = self.playlist_tracks(playlist_id).await?;
         Ok(distinct_covers(&tracks, wanted))
-    }
-
-    /// The tracks that sound like `track_id`. A server with Plex Pass that has analysed the
-    /// library answers that itself. Without it the station mixes the track's artist with related
-    /// artists from the library, and random tracks fill what is still missing.
-    async fn track_radio(
-        &self,
-        track_id: &str,
-        _from: Option<&str>,
-    ) -> Result<(Vec<Track>, Option<String>)> {
-        let nearest = self
-            .items(
-                &format!("/library/metadata/{}/nearest", escape::component(track_id)),
-                &[("limit", RADIO_COUNT)],
-            )
-            .await;
-        if let Ok(items) = nearest
-            && !items.is_empty()
-        {
-            return Ok((
-                items.into_iter().map(|item| self.track(item)).collect(),
-                None,
-            ));
-        }
-        let picked = self.kin_tracks(track_id).await.unwrap_or_else(|error| {
-            log::info!("plex: cannot mix a station for {track_id}: {error:#}");
-            Vec::new()
-        });
-        let seen = HashSet::from([track_id.to_owned()]);
-        Ok((self.filled(picked, seen).await?, None))
-    }
-
-    /// The artist's station, which mixes the artist with related artists the way a track's
-    /// station does without Plex Pass. Plex keeps none for an album or a playlist, so theirs is
-    /// blended, and an artist with no related tracks at all is blended too.
-    async fn collection_radio(
-        &self,
-        _seed: RadioSeed,
-        id: &str,
-        _from: Option<&str>,
-    ) -> Result<(Vec<Track>, Option<String>)> {
-        let picked = self.artist_kin(id).await?;
-        if picked.is_empty() {
-            return Ok((Vec::new(), None));
-        }
-        Ok((self.filled(picked, HashSet::new()).await?, None))
     }
 
     async fn search(&self, query: &str) -> Result<Vec<Track>> {
@@ -1395,7 +1372,7 @@ impl MusicApi for PlexClient {
             .directory
             .into_iter()
             .map(|genre| Genre {
-                id: genre.key,
+                id: ItemId::provider(genre.key),
                 name: genre.title,
                 cover: None,
             })
@@ -1407,7 +1384,11 @@ impl MusicApi for PlexClient {
             .genres()
             .await
             .ok()
-            .and_then(|genres| genres.into_iter().find(|genre| genre.id == genre_id))
+            .and_then(|genres| {
+                genres
+                    .into_iter()
+                    .find(|genre| genre.id.as_str() == genre_id)
+            })
             .map_or_else(|| genre_id.to_owned(), |genre| genre.name);
         let albums = self
             .items(
@@ -1436,6 +1417,293 @@ impl MusicApi for PlexClient {
             },
             name,
         })
+    }
+}
+
+#[async_trait]
+impl Radio for PlexClient {
+    /// The tracks that sound like `track_id`. A server with Plex Pass that has analysed the
+    /// library answers that itself. Without it the station mixes the track's artist with related
+    /// artists from the library, and random tracks fill what is still missing.
+    async fn track_radio(
+        &self,
+        track_id: &str,
+        _from: Option<&str>,
+    ) -> Result<(Vec<Track>, Option<String>)> {
+        let nearest = self
+            .items(
+                &format!("/library/metadata/{}/nearest", escape::component(track_id)),
+                &[("limit", RADIO_COUNT)],
+            )
+            .await;
+        if let Ok(items) = nearest
+            && !items.is_empty()
+        {
+            return Ok((
+                items.into_iter().map(|item| self.track(item)).collect(),
+                None,
+            ));
+        }
+        let picked = self.kin_tracks(track_id).await.unwrap_or_else(|error| {
+            log::info!("plex: cannot mix a station for {track_id}: {error:#}");
+            Vec::new()
+        });
+        let seen = HashSet::from([track_id.to_owned()]);
+        Ok((self.filled(picked, seen).await?, None))
+    }
+}
+
+#[async_trait]
+impl CollectionRadio for PlexClient {
+    fn seeds(&self) -> &'static [RadioSeed] {
+        &[RadioSeed::Artist]
+    }
+
+    /// The artist's station, which mixes the artist with related artists the way a track's
+    /// station does without Plex Pass. Plex keeps none for an album or a playlist, so theirs is
+    /// blended, and an artist with no related tracks at all is blended too.
+    async fn collection_radio(
+        &self,
+        _seed: RadioSeed,
+        id: &str,
+        _from: Option<&str>,
+    ) -> Result<(Vec<Track>, Option<String>)> {
+        let picked = self.artist_kin(id).await?;
+        if picked.is_empty() {
+            return Ok((Vec::new(), None));
+        }
+        Ok((self.filled(picked, HashSet::new()).await?, None))
+    }
+}
+
+#[async_trait]
+impl PlaylistOrder for PlexClient {
+    /// Moves one entry at a time with Plex's move call, which puts an entry after the one it
+    /// names, or first when it names none.
+    async fn reorder_playlist(
+        &self,
+        playlist_id: &str,
+        seen: &[String],
+        wanted: &[String],
+    ) -> Result<()> {
+        let id = escape::component(playlist_id);
+        let items = self
+            .listing(&format!("/playlists/{id}/items"), &[])
+            .await
+            .context("cannot load the playlist")?;
+        let listed: Vec<Option<&str>> = items
+            .iter()
+            .map(|item| Some(item.rating_key.as_str()))
+            .collect();
+        music::order::confirm(&listed, seen)?;
+        let mut entries: Vec<i64> = items
+            .iter()
+            .map(|item| {
+                item.playlist_item_id
+                    .context("the playlist names no entry to move")
+            })
+            .collect::<Result<_>>()?;
+        for (from, to) in music::order::moves(seen, wanted)? {
+            music::order::move_item(&mut entries, from, to);
+            let after = to.checked_sub(1).map(|before| entries[before].to_string());
+            let query: Vec<(&str, &str)> = after
+                .iter()
+                .map(|after| ("after", after.as_str()))
+                .collect();
+            self.request(
+                Method::PUT,
+                &format!("/playlists/{id}/items/{}/move", entries[to]),
+                &query,
+            )
+            .await
+            .context("cannot move the track")?;
+        }
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl SmartPlaylists for PlexClient {
+    /// Reads a smart playlist's rules from the filter url Plex keeps in its `content`. A
+    /// playlist filled by hand has none, and Plex cannot give it any.
+    async fn smart_playlist(&self, playlist_id: &str) -> Result<SmartPlaylist> {
+        let item = self
+            .one(&format!("/playlists/{}", escape::component(playlist_id)))
+            .await
+            .with_context(|| format!("cannot load the playlist {playlist_id}"))?;
+        let (path, mut rules) = item
+            .content
+            .as_deref()
+            .map(smart::read)
+            .transpose()?
+            .flatten()
+            .context("plex fills this playlist by hand, so it has no rules")?;
+        self.name_tags(&path, &mut rules).await;
+        Ok(SmartPlaylist {
+            id: item.rating_key,
+            name: item.title,
+            comment: item.summary.unwrap_or_default(),
+            public: false,
+            owner: self.inner.stored.user.name.clone(),
+            owned: true,
+            rules: Some(rules),
+            synced: false,
+            track_count: item.leaf_count.unwrap_or(0),
+        })
+    }
+
+    /// Makes a smart playlist over the signed-in music library.
+    async fn create_smart_playlist(&self, name: &str, rules: &SmartRules) -> Result<String> {
+        let uri = self.filter_uri(&self.section("/all"), rules)?;
+        let created: Envelope = self
+            .request(
+                Method::POST,
+                "/playlists",
+                &[
+                    ("type", "audio"),
+                    ("title", name),
+                    ("smart", "1"),
+                    ("uri", &uri),
+                ],
+            )
+            .await
+            .context("cannot create the smart playlist")?
+            .json()
+            .await
+            .context("cannot read the new smart playlist")?;
+        created
+            .container
+            .metadata
+            .into_iter()
+            .next()
+            .map(|item| item.rating_key)
+            .context("plex did not say which playlist it made")
+    }
+
+    /// Writes new rules over the library the playlist already filters, and a new name or
+    /// description. Plex has no public playlists, so a visibility change is dropped.
+    async fn update_smart_playlist(
+        &self,
+        playlist_id: &str,
+        update: SmartPlaylistUpdate,
+    ) -> Result<SmartPlaylist> {
+        anyhow::ensure!(!update.is_empty(), "the edit changes nothing");
+        let path = format!("/playlists/{}", escape::component(playlist_id));
+        if let Some(rules) = &update.rules {
+            let item = self
+                .one(&path)
+                .await
+                .with_context(|| format!("cannot load the playlist {playlist_id}"))?;
+            let (library, _) = item
+                .content
+                .as_deref()
+                .map(smart::read)
+                .transpose()?
+                .flatten()
+                .context("plex cannot give rules to a playlist filled by hand")?;
+            let uri = self.filter_uri(&library, rules)?;
+            self.request(Method::PUT, &format!("{path}/items"), &[("uri", &uri)])
+                .await
+                .context("cannot save the rules")?;
+        }
+        let mut details = Vec::new();
+        if let Some(name) = &update.name {
+            details.push(("title", name.as_str()));
+        }
+        if let Some(comment) = &update.comment {
+            details.push(("summary", comment.as_str()));
+        }
+        if !details.is_empty() {
+            self.request(Method::PUT, &path, &details)
+                .await
+                .context("cannot rename the playlist")?;
+        }
+        self.smart_playlist(playlist_id).await
+    }
+
+    fn vocabulary(&self) -> RuleVocabulary {
+        smart::VOCABULARY
+    }
+}
+
+impl PlexClient {
+    /// The address a smart playlist is made from: `library`, such as
+    /// `/library/sections/1/all`, filtered by `rules`.
+    fn filter_uri(&self, library: &str, rules: &SmartRules) -> Result<String> {
+        Ok(format!(
+            "server://{}/{IDENTIFIER}{library}?{}",
+            self.inner.stored.server.id,
+            smart::query(rules)?
+        ))
+    }
+
+    /// Swaps the ids a tag rule names for the tags' names, since a filter made elsewhere may
+    /// name a genre by its id and the listener knows it by name. Plex takes either back. An
+    /// id with no name in the listing stays as it is.
+    async fn name_tags(&self, library: &str, rules: &mut SmartRules) {
+        fn walk(rules: &mut [Rule], visit: &mut dyn FnMut(&mut music::Condition)) {
+            for rule in rules {
+                match rule {
+                    Rule::All(inner) | Rule::Any(inner) => walk(inner, visit),
+                    Rule::Condition(condition) => visit(condition),
+                    Rule::Unknown(_) => {}
+                }
+            }
+        }
+        let numbered = |condition: &music::Condition| match &condition.value {
+            music::Operand::Text(text) => {
+                !text.is_empty() && text.split(',').all(|id| id.parse::<u64>().is_ok())
+            }
+            _ => false,
+        };
+        let mut listings = Vec::new();
+        walk(rules.group.rules_mut(), &mut |condition| {
+            if let Some(listing) = smart::tag_listing(&condition.field)
+                && numbered(condition)
+                && !listings.contains(&listing)
+            {
+                listings.push(listing);
+            }
+        });
+        let section = library.strip_suffix("/all").unwrap_or(library);
+        let mut names = HashMap::new();
+        for listing in listings {
+            match self
+                .container(&format!("{section}/{listing}"), &[("type", ALBUMS)])
+                .await
+            {
+                Ok(found) => names.extend(
+                    found
+                        .directory
+                        .into_iter()
+                        // Plex reads a comma in a filter as "or", so a name holding one
+                        // keeps its id.
+                        .filter(|tag| !tag.title.contains(','))
+                        .map(|tag| ((listing, tag.key), tag.title)),
+                ),
+                Err(error) => log::warn!("plex: cannot name the {listing} tags: {error:#}"),
+            }
+        }
+        walk(rules.group.rules_mut(), &mut |condition| {
+            let Some(listing) = smart::tag_listing(&condition.field) else {
+                return;
+            };
+            if !numbered(condition) {
+                return;
+            }
+            if let music::Operand::Text(text) = &mut condition.value {
+                *text = text
+                    .split(',')
+                    .map(|id| {
+                        names
+                            .get(&(listing, id.to_owned()))
+                            .cloned()
+                            .unwrap_or_else(|| id.to_owned())
+                    })
+                    .collect::<Vec<_>>()
+                    .join(",");
+            }
+        });
     }
 }
 
@@ -1508,4 +1776,19 @@ fn interleave(own: Vec<Item>, related: Vec<Item>) -> Vec<Item> {
         }
         mixed.extend(round);
     }
+}
+
+/// Chooses a smaller square size that still covers `edge` for a transcode URL built by `image`.
+/// Returns `None` if the URL has no supported size or cannot shrink.
+pub fn thumbnail_at(url: &str, edge: u32) -> Option<String> {
+    let (server, query) = url.split_once(TRANSCODE)?;
+    let (width, rest) = query.split_once("&height=")?;
+    let (height, rest) = rest.split_once(FILLED)?;
+    if width != height {
+        return None;
+    }
+    let side = music::cover::thumbnail_side(edge, width.parse().ok()?)?;
+    Some(format!(
+        "{server}{TRANSCODE}{side}&height={side}{FILLED}{rest}"
+    ))
 }

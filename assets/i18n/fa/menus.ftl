@@ -1,6 +1,7 @@
 # track menu
 menu-new-playlist = لیست پخش جدید
 menu-import-playlist = وارد کردن لیست پخش یا پوشه…
+menu-playlist-from-folder = لیست پخش از پوشه…
 menu-no-playlists = لیست پخشی وجود ندارد
 menu-search-playlists = جست‌وجوی لیست پخش
 menu-save-library = کتابخانه
@@ -119,6 +120,32 @@ playlist-delete-title = حذف لیست پخش
 playlist-again-title = دوباره اضافه شود؟
 playlist-again-confirm = این آهنگ از قبل در «{ $name }» وجود دارد. یک نسخه دیگر اضافه شود؟
 playlist-again-add = افزودن دوباره
+
+# station editor
+station-create = ایستگاه جدید
+station-create-title = ایستگاه رادیویی جدید
+station-edit-title = ویرایش ایستگاه رادیویی
+station-delete-title = حذف ایستگاه رادیویی
+station-name = نام
+station-name-placeholder = نام ایستگاه
+station-name-missing = برای ایستگاه نامی بگذارید
+station-address = نشانی پخش
+station-address-placeholder = https://example.com/stream.mp3
+station-address-wrong = نشانی‌ای وارد کنید که با http:// یا https:// شروع شود
+station-homepage = وب‌سایت
+station-homepage-placeholder = اختیاری
+station-cover = لوگو
+station-cover-placeholder = نشانی تصویر، اختیاری
+station-cover-choose = انتخاب تصویر
+station-play = پخش
+station-website = باز کردن وب‌سایت
+station-copy-address = کپی نشانی پخش
+station-edit = ویرایش
+station-remove = حذف
+stations-import = وارد کردن ایستگاه‌ها
+stations-export = خروجی گرفتن از ایستگاه‌ها
+menu-import-stations = وارد کردن ایستگاه‌ها…
+menu-export-stations = خروجی گرفتن از ایستگاه‌ها…
 
 # confirm
 

@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use music::escape;
 use music::{
-    Album, ArtistRef, CoverSize, Credit, Encoding, Genre, LyricsLine, LyricsWord, Playlist,
-    ReleaseType, SavedArtist, Track, TrackId, UserProfile, Voice, iso_8601_to_epoch,
+    Album, ArtistRef, CoverSize, Credit, Encoding, Genre, ItemId, LyricsLine, LyricsWord, Playlist,
+    ReleaseType, SavedArtist, Track, TrackId, TrackMeta, UserProfile, Voice, iso_8601_to_epoch,
 };
 use serde::Deserialize;
 
@@ -311,34 +311,37 @@ impl Covers {
     pub fn track(&self, item: Item) -> Track {
         let cover = self.of(&item, COVER);
         let (artists, artist_refs) = artists_of(&item.artist_items, &item.artists);
-        let credits = credits(&item, &artist_refs);
         Track {
             id: Some(TrackId::Provider(item.id.clone())),
             name: item.name.clone().unwrap_or_default(),
             playable: true,
-            artists,
-            artist_refs,
-            album: item.album.clone().unwrap_or_default(),
-            album_artist: item.album_artist.clone().unwrap_or_default(),
-            album_id: item.album_id.clone().filter(|id| !id.is_empty()),
-            cover,
+            artists: artists.into(),
+            artist_refs: artist_refs.into(),
+            album: item.album.as_deref().unwrap_or_default().into(),
+            album_artist: item.album_artist.as_deref().unwrap_or_default().into(),
+            album_id: item
+                .album_id
+                .as_deref()
+                .filter(|id| !id.is_empty())
+                .map(ItemId::provider),
+            cover: cover.map(Into::into),
             duration: item.duration(),
             added_at: iso_8601_to_epoch(item.date_created.as_deref()),
-            added_by: None,
             release_date: item
                 .premiere_date
                 .as_deref()
                 .and_then(music::ReleaseDate::parse)
                 .or_else(|| music::ReleaseDate::from_parts(item.production_year?, 0, 0)),
-            playcount: item.user_data.as_ref().and_then(|data| data.play_count),
             popularity: 0,
             explicit: false,
             track_number: item.index_number.unwrap_or(0),
             disc_number: item.parent_index_number.unwrap_or(1).max(1),
-            isrc: None,
             genres: item.genres,
-            languages: Vec::new(),
-            credits,
+            meta: TrackMeta {
+                playcount: item.user_data.as_ref().and_then(|data| data.play_count),
+                ..TrackMeta::default()
+            }
+            .into(),
             ..Track::default()
         }
     }
@@ -359,7 +362,7 @@ impl Covers {
             false => ReleaseType::Album,
         };
         Album {
-            id: item.id,
+            id: ItemId::provider(item.id),
             name: item.name.unwrap_or_default(),
             artists,
             artist_refs,
@@ -388,7 +391,7 @@ impl Covers {
     pub fn artist(&self, item: Item) -> SavedArtist {
         SavedArtist {
             cover: self.of(&item, COVER),
-            id: item.id,
+            id: ItemId::provider(item.id),
             name: item.name.unwrap_or_default(),
             added_at: None,
         }
@@ -404,7 +407,7 @@ impl Covers {
         Playlist {
             revision: None,
             cover: self.of(&item, COVER),
-            id: item.id,
+            id: ItemId::provider(item.id),
             name: item.name.unwrap_or_default(),
             owner: String::new(),
             owner_id: String::new(),
@@ -421,7 +424,7 @@ impl Covers {
     pub fn genre(&self, item: Item) -> Genre {
         Genre {
             cover: self.of(&item, COVER),
-            id: item.id,
+            id: ItemId::provider(item.id),
             name: item.name.unwrap_or_default(),
         }
     }
@@ -502,7 +505,11 @@ fn artists_of(items: &[NameId], names: &[String]) -> (String, Vec<ArtistRef>) {
                 let name = artist.name.clone().filter(|name| !name.is_empty())?;
                 Some(ArtistRef {
                     name,
-                    id: artist.id.clone().filter(|id| !id.is_empty()),
+                    id: artist
+                        .id
+                        .clone()
+                        .filter(|id| !id.is_empty())
+                        .map(ItemId::provider),
                     channel: false,
                 })
             })
@@ -525,17 +532,15 @@ fn artists_of(items: &[NameId], names: &[String]) -> (String, Vec<ArtistRef>) {
     (line, refs)
 }
 
-/// Who wrote and made a track, read from the people the server lists on it. The song page
-/// credits the track's artists by itself while there are no credits, so the artists lead the
-/// list only once someone else is named.
-fn credits(item: &Item, artists: &[ArtistRef]) -> Vec<Credit> {
-    let others: Vec<Credit> = item
-        .people
+/// Who wrote and made a track, read from the people the server lists on it.
+pub fn credits(item: &Item) -> Vec<Credit> {
+    item.people
         .iter()
         .filter_map(|person| {
             let role = match person.kind.as_deref()? {
                 "Composer" => "Composer",
                 "Lyricist" => "Lyricist",
+                "Writer" => "Writer",
                 "Arranger" => "Arranger",
                 "Conductor" => "Conductor",
                 "Producer" => "Producer",
@@ -548,19 +553,20 @@ fn credits(item: &Item, artists: &[ArtistRef]) -> Vec<Credit> {
                 name: person.name.clone().filter(|name| !name.is_empty())?,
                 role: role.to_owned(),
                 id: None,
+                section: None,
             })
         })
-        .collect();
-    if others.is_empty() {
-        return Vec::new();
-    }
-    artists
-        .iter()
-        .map(|artist| Credit {
-            name: artist.name.clone(),
-            role: "Main artist".to_owned(),
-            id: artist.id.clone(),
-        })
-        .chain(others)
         .collect()
+}
+
+/// Shrinks the size limits on an image URL built by [`Covers`], leaving room for a wide picture.
+/// Returns `None` if the URL has no supported size limits or cannot shrink.
+pub fn thumbnail_at(url: &str, edge: u32) -> Option<String> {
+    let (base, sides) = url.rsplit_once("&maxWidth=")?;
+    let (width, height) = sides.split_once("&maxHeight=")?;
+    if width != height || !base.contains("/Images/Primary?tag=") {
+        return None;
+    }
+    let side = music::cover::fitted_thumbnail_side(edge, width.parse().ok()?)?;
+    Some(format!("{base}&maxWidth={side}&maxHeight={side}"))
 }

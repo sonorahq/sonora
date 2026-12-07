@@ -89,6 +89,37 @@ artist-favorite-songs-count = { $count ->
    *[other] { $count } canciones en tus Favoritos
 }
 artist-releases = Lanzamientos
+release-countdown-heading = Cuenta atrás para el lanzamiento
+release-countdown-left =
+    Sale en { $days ->
+        [one] { $days } día
+       *[other] { $days } días
+    }, { $hours ->
+        [one] { $hours } hora
+       *[other] { $hours } horas
+    }, { $minutes ->
+        [one] { $minutes } minuto
+       *[other] { $minutes } minutos
+    } y { $seconds ->
+        [one] { $seconds } segundo
+       *[other] { $seconds } segundos
+    }
+release-countdown-days = { $count ->
+        [one] Día
+       *[other] Días
+    }
+release-countdown-hours = { $count ->
+        [one] Hora
+       *[other] Horas
+    }
+release-countdown-minutes = { $count ->
+        [one] Minuto
+       *[other] Minutos
+    }
+release-countdown-seconds = { $count ->
+        [one] Segundo
+       *[other] Segundos
+    }
 artist-filter-all = Todo
 artist-filter-singles = Sencillos
 artist-filter-eps = EP
@@ -161,6 +192,37 @@ song-disc-track = Disco { $disc }, pista { $track }
 song-track = Pista { $track }
 song-credits = Créditos
 song-performed-by = Interpretada por
+song-credits-performance = Intérpretes
+song-credits-writing = Composición y letra
+song-credits-production = Producción e ingeniería
+song-credits-sources = Fuentes
+song-role-main-artist = Artista principal
+song-role-featured-artist = Artista invitado
+song-role-performer = Intérprete
+song-role-remixer = Remezclador
+song-role-actor = Actor
+song-role-conductor = Director
+song-role-orchestra = Orquesta
+song-role-composer = Compositor
+song-role-lyricist = Letrista
+song-role-writer = Autor
+song-role-arranger = Arreglista
+song-role-producer = Productor
+song-role-co-producer = Coproductor
+song-role-mixing-engineer = Ingeniero de mezcla
+song-role-mastering-engineer = Ingeniero de masterización
+song-role-recording-engineer = Ingeniero de grabación
+song-role-engineer = Ingeniero
+song-role-publisher = Editorial
+song-role-assistant-engineer = Asistente de ingeniería
+song-role-executive-producer = Productor ejecutivo
+song-role-vocalist = Voz
+song-role-background-vocalist = Coros
+song-role-programmer = Programación
+song-role-soloist = Solista
+song-role-choir = Coro
+song-role-chorus-master = Director de coro
+song-role-concertmaster = Concertino
 song-details = Géneros y detalles
 song-genres = Géneros
 song-tempo = Tempo

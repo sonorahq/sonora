@@ -202,7 +202,7 @@ async fn apply(player: &Player, update: Update) -> mpris_server::zbus::Result<()
 
 fn metadata(track: &Track, cover: Option<&str>, cx: &App) -> Metadata {
     let artists = match track.artist_refs.is_empty() {
-        true => vec![track.artists.clone()],
+        true => vec![track.artists.to_string()],
         false => track
             .artist_refs
             .iter()
@@ -213,7 +213,7 @@ fn metadata(track: &Track, cover: Option<&str>, cx: &App) -> Metadata {
         .trackid(track_id(track))
         .title(track.name.clone())
         .artist(artists)
-        .album(track.album.clone())
+        .album(&*track.album)
         .length(time(track.duration))
         .build();
     metadata.set_art_url(cover);

@@ -12,9 +12,23 @@ use gpui::{
 use crate::glide::Glide;
 use crate::motion::{Glowing as _, Sprung, paced, spring};
 use crate::theme::ActiveTheme as _;
+use crate::tooltip::{Perch, Tipped as _};
 
 const BAR: Pixels = px(6.);
-const REACH: Pixels = px(2.);
+/// The thickness of the tick that marks the playing row.
+const TICK: Pixels = px(2.);
+/// How far the tick reaches past the bar on each side.
+const TICK_OVERHANG: Pixels = px(2.);
+/// The area around the tick that takes the pointer, since the tick alone is too thin to hit. It
+/// reaches from the region's edge inward past the bar.
+const TICK_HIT: Pixels = px(20.);
+const TICK_HIT_WIDTH: Pixels = px(24.);
+const TICK_GROUP: &str = "scrollbar-tick";
+/// How many screens long a region must be before it marks the playing row, since a shorter one
+/// reaches the row in a flick of the wheel.
+const TICK_SCREENS: f32 = 3.;
+/// How far the bar's hit area reaches past the region's side edge.
+pub(crate) const REACH: Pixels = px(2.);
 const THUMB_INSET: Pixels = px(4.);
 const MIN_THUMB: Pixels = px(24.);
 const TRACK_INSET: Pixels = px(4.);
@@ -35,10 +49,11 @@ const MIDDLE_SCROLL_MARKER: &str = "icons/scroll.svg";
 type HoverGuard = Rc<dyn Fn(bool, AnyWindowHandle, &mut App)>;
 type ScrollGuard = Rc<dyn Fn(Pixels, &mut App) -> Option<Pixels>>;
 
+/// The scrollbar middle-button auto-scrolling drives now, one for the whole app.
 #[derive(Default)]
-struct ActiveMiddleScroll(Option<WeakEntity<Scrollbar>>);
+pub struct MiddleScroll(Option<WeakEntity<Scrollbar>>);
 
-impl gpui::Global for ActiveMiddleScroll {}
+impl gpui::Global for MiddleScroll {}
 
 #[derive(Clone)]
 enum Target {
@@ -109,7 +124,7 @@ struct Grab {
 /// left the deadzone while the button was held, which is what makes the release
 /// end the mode.
 #[derive(Clone, Copy)]
-struct MiddleScroll {
+struct MiddleGrip {
     origin: Point<Pixels>,
     current: Pixels,
     last: Instant,
@@ -127,6 +142,18 @@ pub fn scrolled(scroll: &ScrollHandle) -> Pixels {
     (-scroll.offset().y).clamp(Pixels::ZERO, scroll.max_offset().y)
 }
 
+/// A row a scrollbar marks on its track, in the scrolled content's own coordinates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RowMarker {
+    /// The middle of the row, measured from the top of the scrolled content.
+    pub center: Pixels,
+    /// How much of the top of the region a sticky header covers, so a row under it counts as
+    /// off screen.
+    pub covered_top: Pixels,
+    /// How much of the bottom of the region chrome such as a see-through player bar covers.
+    pub covered_bottom: Pixels,
+}
+
 pub struct Scrollbar {
     scroll: ScrollHandle,
     list: Option<ListState>,
@@ -142,6 +169,8 @@ pub struct Scrollbar {
     always_visible: bool,
     /// Whether the bar only shows where the region is while it scrolls and takes no pointer.
     passive: bool,
+    /// The playing row a table asked to mark, if any.
+    marker: Option<RowMarker>,
     track_inset: Pixels,
     /// How far the thumb stands in from the region's side edge.
     edge_inset: Pixels,
@@ -150,13 +179,17 @@ pub struct Scrollbar {
     maximum: Option<Pixels>,
     hover_guard: Option<HoverGuard>,
     scroll_guard: Option<ScrollGuard>,
+    /// The one timer that fades the bar out once it has rested for `LINGER`. It stays while the
+    /// bar keeps being woken and sleeps again for whatever is left of the rest.
     linger: Option<Task<()>>,
+    /// When the bar was last woken, which the rest runs from.
+    woken: Instant,
     /// How far the bar has faded in, springing towards shown while it is awake.
     fade: Sprung,
     glide: Glide,
     following: bool,
     nudges: u64,
-    middle_scroll: Option<MiddleScroll>,
+    middle_scroll: Option<MiddleGrip>,
     /// The part of the offset `quantize` rounded off, which the next frame adds back so motion
     /// smaller than a device pixel per frame still adds up.
     remainder: Slot<Pixels>,
@@ -173,6 +206,7 @@ impl Scrollbar {
             on_thumb: false,
             always_visible: false,
             passive: false,
+            marker: None,
             track_inset: Pixels::ZERO,
             edge_inset: THUMB_INSET,
             track_top: Pixels::ZERO,
@@ -181,6 +215,7 @@ impl Scrollbar {
             hover_guard: None,
             scroll_guard: None,
             linger: None,
+            woken: Instant::now(),
             fade: Sprung::at(0.),
             glide: Glide::default(),
             following: false,
@@ -200,6 +235,24 @@ impl Scrollbar {
         let mut scrollbar = Self::new(ScrollHandle::new());
         scrollbar.list = Some(list);
         scrollbar
+    }
+
+    /// Marks a table row on the track until the row itself scrolls into view.
+    pub fn set_table_marker(&mut self, marker: Option<RowMarker>, cx: &mut Context<Self>) {
+        if self.marker == marker {
+            return;
+        }
+        self.marker = marker;
+        cx.notify();
+    }
+
+    /// Clears the marker when a shared region stops displaying a table.
+    pub fn clear_table_marker(&mut self, cx: &mut Context<Self>) {
+        if self.marker.is_none() {
+            return;
+        }
+        self.marker = None;
+        cx.notify();
     }
 
     pub fn always_visible(mut self) -> Self {
@@ -424,7 +477,7 @@ impl Scrollbar {
             return false;
         }
         self.stirred();
-        self.middle_scroll = Some(MiddleScroll {
+        self.middle_scroll = Some(MiddleGrip {
             origin: position,
             current: position.y,
             last: Instant::now(),
@@ -554,19 +607,38 @@ impl Scrollbar {
     /// Shows the bar and lets it fade out once it has rested for `LINGER`. A bar under the
     /// pointer stays, and the pointer leaving it starts the rest over.
     fn wake(&mut self, cx: &mut Context<Self>) {
-        self.awake = true;
+        self.rouse(cx);
         cx.notify();
-        self.linger = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(LINGER).await;
-            this.update(cx, |this, cx| {
-                if this.hovered() {
-                    return;
+    }
+
+    /// Shows the bar and resets the fade deadline on the shared timer. Returns whether the bar
+    /// was hidden or fading, so the caller can request a redraw.
+    fn rouse(&mut self, cx: &mut Context<Self>) -> bool {
+        self.woken = Instant::now();
+        if self.linger.is_none() {
+            self.linger = Some(cx.spawn(async move |this, cx| {
+                let mut wait = LINGER;
+                loop {
+                    cx.background_executor().timer(wait).await;
+                    let left = this.update(cx, |this, cx| {
+                        let left = LINGER.saturating_sub(this.woken.elapsed());
+                        if left.is_zero() {
+                            this.linger = None;
+                            if !this.hovered() {
+                                this.awake = false;
+                                cx.notify();
+                            }
+                        }
+                        left
+                    });
+                    match left {
+                        Ok(left) if !left.is_zero() => wait = left,
+                        _ => return,
+                    }
                 }
-                this.awake = false;
-                cx.notify();
-            })
-            .ok();
-        }));
+            }));
+        }
+        !std::mem::replace(&mut self.awake, true)
     }
 
     /// Answers the pointer coming onto the bar or leaving it. It holds a bar that shows, even one
@@ -601,53 +673,55 @@ impl Scrollbar {
     }
 }
 
-/// Makes `scrollbar` the only active middle-button auto-scroll target.
-pub fn activate_middle_scroll(scrollbar: &gpui::Entity<Scrollbar>, cx: &mut App) {
-    let previous = cx.default_global::<ActiveMiddleScroll>().0.take();
-    if let Some(previous) = previous.filter(|previous| previous != scrollbar) {
-        previous
+impl MiddleScroll {
+    /// Makes `scrollbar` the only active middle-button auto-scroll target.
+    pub fn activate(scrollbar: &gpui::Entity<Scrollbar>, cx: &mut App) {
+        let previous = cx.default_global::<MiddleScroll>().0.take();
+        if let Some(previous) = previous.filter(|previous| previous != scrollbar) {
+            previous
+                .update(cx, |scrollbar, _| scrollbar.middle_scroll_cancel())
+                .ok();
+        }
+        cx.default_global::<MiddleScroll>().0 = Some(scrollbar.downgrade());
+    }
+
+    /// Stops the active middle-button auto-scroll, if any.
+    pub fn cancel(cx: &mut App) -> bool {
+        let Some(active) = cx.default_global::<MiddleScroll>().0.take() else {
+            return false;
+        };
+        active
             .update(cx, |scrollbar, _| scrollbar.middle_scroll_cancel())
             .ok();
+        true
     }
-    cx.default_global::<ActiveMiddleScroll>().0 = Some(scrollbar.downgrade());
-}
 
-/// Stops the active middle-button auto-scroll, if any.
-pub fn cancel_middle_scroll(cx: &mut App) -> bool {
-    let Some(active) = cx.default_global::<ActiveMiddleScroll>().0.take() else {
-        return false;
-    };
-    active
-        .update(cx, |scrollbar, _| scrollbar.middle_scroll_cancel())
-        .ok();
-    true
-}
-
-/// Hands a middle-button release at `position` to the active auto-scroll, if any.
-/// Returns whether the release ended it, which only a held-and-dragged press does.
-pub fn release_middle_scroll(position: Point<Pixels>, cx: &mut App) -> bool {
-    let Some(active) = cx.default_global::<ActiveMiddleScroll>().0.clone() else {
-        return false;
-    };
-    let ended = active
-        .update(cx, |scrollbar, _| scrollbar.middle_scroll_release(position))
-        .unwrap_or(true);
-    if ended {
-        cx.default_global::<ActiveMiddleScroll>().0 = None;
+    /// Hands a middle-button release at `position` to the active auto-scroll, if any.
+    /// Returns whether the release ended it, which only a held-and-dragged press does.
+    pub fn release(position: Point<Pixels>, cx: &mut App) -> bool {
+        let Some(active) = cx.default_global::<MiddleScroll>().0.clone() else {
+            return false;
+        };
+        let ended = active
+            .update(cx, |scrollbar, _| scrollbar.middle_scroll_release(position))
+            .unwrap_or(true);
+        if ended {
+            cx.default_global::<MiddleScroll>().0 = None;
+        }
+        ended
     }
-    ended
-}
 
-/// Updates the active middle-button auto-scroll target from a window-level mouse move.
-pub fn update_middle_scroll(position: Point<Pixels>, window: &mut Window, cx: &mut App) {
-    let Some(active) = cx.default_global::<ActiveMiddleScroll>().0.clone() else {
-        return;
-    };
-    active
-        .update(cx, |scrollbar, cx| {
-            scrollbar.middle_scroll_move(position, window, cx);
-        })
-        .ok();
+    /// Updates the active middle-button auto-scroll target from a window-level mouse move.
+    pub fn follow(position: Point<Pixels>, window: &mut Window, cx: &mut App) {
+        let Some(active) = cx.default_global::<MiddleScroll>().0.clone() else {
+            return;
+        };
+        active
+            .update(cx, |scrollbar, cx| {
+                scrollbar.middle_scroll_move(position, window, cx);
+            })
+            .ok();
+    }
 }
 
 impl Render for Scrollbar {
@@ -658,10 +732,12 @@ impl Render for Scrollbar {
         let hidden = self.maximum.unwrap_or_else(|| target.hidden());
         let offset = target.offset().min(hidden);
 
+        // This frame already draws the bar where the region scrolled to, so it only has to be
+        // drawn again when it was hidden and starts to fade in.
         if offset != self.seen {
             self.seen = offset;
-            if !self.following {
-                self.wake(cx);
+            if !self.following && self.rouse(cx) {
+                cx.notify();
             }
         }
         // A followed glide lets go only once it has landed and its landing has been seen above,
@@ -691,6 +767,23 @@ impl Render for Scrollbar {
         };
         let resting = RESTING * shown;
 
+        // The tick sits where the thumb's middle would be with the row centred, so scrolling to
+        // the row brings the thumb onto it even when the thumb is held at its minimum length.
+        // It goes away while the row is on screen clear of whatever covers the region's edges,
+        // and a short region never shows it.
+        let current = self
+            .marker
+            .filter(|_| content >= viewport * TICK_SCREENS)
+            .filter(|marker| {
+                marker.center < offset + marker.covered_top
+                    || marker.center > offset + viewport - marker.covered_bottom
+            })
+            .map(|marker| {
+                let centred = ((marker.center - viewport / 2.) / hidden).clamp(0., 1.);
+                let top = (travel * centred + thumb / 2. - TICK_HIT / 2.)
+                    .clamp(Pixels::ZERO, (track - TICK_HIT).max(Pixels::ZERO));
+                (marker.center, top)
+            });
         let jump = target.clone();
         let drag = target.clone();
         let started = target.clone();
@@ -769,6 +862,60 @@ impl Render for Scrollbar {
                     this.moved(offset, cx);
                 }),
             )
+            .when_some(current, |this, (position, top)| {
+                let jump_to_marker =
+                    move |bar: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                        bar.stirred();
+                        bar.aim(
+                            -(position - viewport / 2.).clamp(Pixels::ZERO, hidden),
+                            window,
+                        );
+                        cx.notify();
+                    };
+                this.child(deferred(
+                    div()
+                        .id("scrollbar-current-row")
+                        .absolute()
+                        .top(top)
+                        .right(REACH)
+                        .w(TICK_HIT_WIDTH)
+                        .h(TICK_HIT)
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .pr((self.edge_inset - TICK_OVERHANG).max(Pixels::ZERO))
+                        .group(TICK_GROUP)
+                        .child(
+                            div()
+                                .w(BAR + TICK_OVERHANG * 2.)
+                                .h(TICK)
+                                .rounded(TICK / 2.)
+                                .bg(theme.primary)
+                                .group_hover(TICK_GROUP, move |style| {
+                                    style.bg(theme.primary_hover)
+                                }),
+                        )
+                        .cursor_pointer()
+                        .role(gpui::accesskit::Role::Button)
+                        .aria_label(i18n::lookup("queue-now-playing", None))
+                        .tip("queue-now-playing", Perch::Below)
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                                window.prevent_default();
+                                cx.stop_propagation();
+                                jump_to_marker(this, window, cx);
+                            }),
+                        )
+                        .on_a11y_action(gpui::accesskit::Action::Click, {
+                            let bar = bar.clone();
+                            move |_, window, cx| {
+                                bar.update(cx, |this, cx| jump_to_marker(this, window, cx))
+                                    .ok();
+                            }
+                        }),
+                ))
+            })
             .child(
                 div()
                     .id(("scrollbar-thumb", cx.entity_id()))

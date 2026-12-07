@@ -427,7 +427,7 @@ fn card_element(card: Card, window: &mut Window, cx: &mut App) -> AnyElement {
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(theme.popover_foreground)
                         .truncate()
-                        .child(title.clone()),
+                        .child(ui::ClippedText::new("title", title.clone())),
                 )
                 .when_some(detail, |this, detail| {
                     this.child(

@@ -1,57 +1,173 @@
+use std::collections::HashMap;
+
 use deunicode::deunicode_char;
 use pinyin::ToPinyin as _;
 
-use music::{LyricsLine, RomanizedText, WritingSystem};
+use music::{Lyrics, LyricsHit, LyricsLine, RomanizedText, WritingSystem};
 
-pub(super) fn apply(lines: &mut [LyricsLine]) {
-    let system = detect(lines.iter().flat_map(|line| {
-        std::iter::once(line.text.as_str())
-            .chain(line.secondary.iter().map(|lane| lane.text.as_str()))
-    }));
-    let Some(system) = system else { return };
+use super::japanese::Readings;
 
-    for line in lines {
-        line.romanized = convert(&line.text, system);
-        for lane in &mut line.secondary {
-            lane.romanized = convert(&lane.text, system);
-        }
+/// The writing systems whose lyrics are given a romanization.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Scripts(u8);
+
+impl Scripts {
+    /// Every writing system.
+    pub const ALL: Self = Self((1 << WritingSystem::ALL.len()) - 1);
+    /// No writing system, for a listener who reads no romanization.
+    pub const NONE: Self = Self(0);
+
+    pub fn contains(self, system: WritingSystem) -> bool {
+        self.0 & bit(system) != 0
+    }
+
+    /// Whether every writing system of `other` is in this set too.
+    pub fn covers(self, other: Self) -> bool {
+        other.0 & !self.0 == 0
     }
 }
 
-/// The romanization of unsynced lyrics, converted line by line so its text holds exactly one line
-/// for each line of `text`. A line that needs no romanization is left blank.
-pub fn plain(text: &str) -> Option<RomanizedText> {
-    let system = detect(std::iter::once(text))?;
-    let lines = text
-        .lines()
-        .map(|line| convert(line, system).map(|romanized| romanized.text))
-        .collect::<Vec<_>>();
-    lines.iter().any(Option::is_some).then(|| RomanizedText {
-        text: lines
-            .into_iter()
-            .map(Option::unwrap_or_default)
-            .collect::<Vec<_>>()
-            .join("\n"),
-        writing_system: system,
+impl FromIterator<WritingSystem> for Scripts {
+    fn from_iter<I: IntoIterator<Item = WritingSystem>>(systems: I) -> Self {
+        Self(systems.into_iter().fold(0, |set, system| set | bit(system)))
+    }
+}
+
+/// Romanizes lyrics in the selected scripts. Reuse one instance across a track's sheets to
+/// share readings of repeated lines.
+pub struct Romanizer {
+    scripts: Scripts,
+    /// The romanization of every line converted so far, by writing system.
+    lines: [HashMap<String, Option<RomanizedText>>; WritingSystem::ALL.len()],
+    readings: Readings,
+}
+
+impl Romanizer {
+    pub fn new(scripts: Scripts) -> Self {
+        Self {
+            scripts,
+            lines: Default::default(),
+            readings: Readings::default(),
+        }
+    }
+
+    /// Romanizes the sheet of every hit, as [`Self::sheet`] does.
+    pub fn hits(&mut self, hits: &mut [LyricsHit]) {
+        for hit in hits {
+            self.sheet(&mut hit.lyrics);
+        }
+    }
+
+    /// Romanizes an unconverted sheet when its writing system is enabled. Detects the script
+    /// from the whole sheet so kanji-only lines in a Japanese song use Japanese readings.
+    pub fn sheet(&mut self, lyrics: &mut Lyrics) {
+        match lyrics {
+            Lyrics::Plain { text, romanized } => {
+                if romanized.is_none() {
+                    *romanized = self.plain(text);
+                }
+            }
+            Lyrics::Synced { lines } => {
+                if lines.iter().any(romanized) {
+                    return;
+                }
+                let Some(system) = self.wanted(texts(&lines[..])) else {
+                    return;
+                };
+                let mut fresh = lines.to_vec();
+                let mut gained = false;
+                for line in &mut fresh {
+                    line.romanized = self.line(&line.text, system);
+                    gained |= line.romanized.is_some();
+                    for lane in &mut line.secondary {
+                        lane.romanized = self.line(&lane.text, system);
+                        gained |= lane.romanized.is_some();
+                    }
+                }
+                // a sheet that gains nothing keeps its lines, so it still reads as unchanged
+                if gained {
+                    *lines = fresh.into();
+                }
+            }
+        }
+    }
+
+    /// The romanization of unsynced lyrics, converted line by line so its text holds exactly one
+    /// line for each line of `text`. A line that needs no romanization is left blank.
+    fn plain(&mut self, text: &str) -> Option<RomanizedText> {
+        let system = self.wanted(std::iter::once(text))?;
+        let lines = text
+            .lines()
+            .map(|line| self.line(line, system).map(|romanized| romanized.text))
+            .collect::<Vec<_>>();
+        lines.iter().any(Option::is_some).then(|| RomanizedText {
+            text: lines
+                .into_iter()
+                .map(Option::unwrap_or_default)
+                .collect::<Vec<_>>()
+                .join("\n"),
+            writing_system: system,
+        })
+    }
+
+    /// The writing system of a sheet's texts, when it is one of the scripts.
+    fn wanted<'a>(&self, texts: impl Iterator<Item = &'a str>) -> Option<WritingSystem> {
+        detect(texts).filter(|system| self.scripts.contains(*system))
+    }
+
+    fn line(&mut self, text: &str, system: WritingSystem) -> Option<RomanizedText> {
+        if !text.chars().any(non_latin_letter) {
+            return None;
+        }
+        let held = &self.lines[system_index(system)];
+        if let Some(romanized) = held.get(text) {
+            return romanized.clone();
+        }
+        let romanized = convert(text, system, &mut self.readings);
+        self.lines[system_index(system)].insert(text.to_owned(), romanized.clone());
+        romanized
+    }
+}
+
+fn romanized(line: &LyricsLine) -> bool {
+    line.romanized.is_some() || line.secondary.iter().any(|lane| lane.romanized.is_some())
+}
+
+fn texts(lines: &[LyricsLine]) -> impl Iterator<Item = &str> {
+    lines.iter().flat_map(|line| {
+        std::iter::once(line.text.as_str())
+            .chain(line.secondary.iter().map(|lane| lane.text.as_str()))
     })
 }
 
+/// The writing system of a song: Japanese once any kana turns up, else the script most of its
+/// non-Latin letters are in.
 fn detect<'a>(texts: impl Iterator<Item = &'a str>) -> Option<WritingSystem> {
-    let text = texts.collect::<Vec<_>>().join("\n");
-    if text.chars().any(super::japanese::kana) {
-        return Some(WritingSystem::Japanese);
+    let mut counts = [0usize; WritingSystem::ALL.len()];
+    for letter in texts.flat_map(str::chars) {
+        if super::japanese::kana(letter) {
+            return Some(WritingSystem::Japanese);
+        }
+        if non_latin_letter(letter) {
+            counts[system_index(system_of(letter))] += 1;
+        }
     }
-    dominant_system(&text)
+    counts
+        .into_iter()
+        .enumerate()
+        .filter(|(_, count)| *count > 0)
+        .max_by_key(|(_, count)| *count)
+        .map(|(index, _)| WritingSystem::ALL[index])
 }
 
 /// Leaves lines without non-Latin letters untouched, regardless of the song's writing system.
-fn convert(text: &str, system: WritingSystem) -> Option<RomanizedText> {
+fn convert(text: &str, system: WritingSystem, readings: &mut Readings) -> Option<RomanizedText> {
     if !text.chars().any(non_latin_letter) {
         return None;
     }
 
     let romanized = match system {
-        WritingSystem::Japanese => super::japanese::romanize(text),
+        WritingSystem::Japanese => super::japanese::romanize(text, readings),
         WritingSystem::Chinese => chinese(text),
         _ => universal(text),
     };
@@ -60,19 +176,6 @@ fn convert(text: &str, system: WritingSystem) -> Option<RomanizedText> {
         text: romanized,
         writing_system: system,
     })
-}
-
-fn dominant_system(text: &str) -> Option<WritingSystem> {
-    let mut counts = [0usize; WritingSystem::ALL.len()];
-    for letter in text.chars().filter(|letter| non_latin_letter(*letter)) {
-        counts[system_index(system_of(letter))] += 1;
-    }
-    counts
-        .into_iter()
-        .enumerate()
-        .filter(|(_, count)| *count > 0)
-        .max_by_key(|(_, count)| *count)
-        .map(|(index, _)| WritingSystem::ALL[index])
 }
 
 fn system_of(letter: char) -> WritingSystem {
@@ -92,6 +195,10 @@ fn system_of(letter: char) -> WritingSystem {
         }
         _ => WritingSystem::Other,
     }
+}
+
+const fn bit(system: WritingSystem) -> u8 {
+    1 << system_index(system)
 }
 
 const fn system_index(system: WritingSystem) -> usize {
@@ -206,7 +313,7 @@ mod tests {
             .expect("kana identifies Japanese");
 
         assert_eq!(
-            convert("こんにちは世界", system)
+            convert("こんにちは世界", system, &mut Readings::default())
                 .as_ref()
                 .map(|text| text.text.as_str()),
             Some("konnichiwa sekai")
@@ -215,7 +322,7 @@ mod tests {
 
     #[test]
     fn generates_primary_and_background_romanization() {
-        let mut lines = vec![LyricsLine {
+        let lines = vec![LyricsLine {
             start: Duration::ZERO,
             end: None,
             text: "Привет".to_owned(),
@@ -230,9 +337,15 @@ mod tests {
             }],
             voice: Voice::Lead,
         }];
+        let mut lyrics = Lyrics::Synced {
+            lines: lines.into(),
+        };
 
-        apply(&mut lines);
+        Romanizer::new(Scripts::ALL).sheet(&mut lyrics);
 
+        let Lyrics::Synced { lines } = &lyrics else {
+            unreachable!()
+        };
         assert_eq!(
             lines[0].romanized.as_ref().map(|text| text.text.as_str()),
             Some("Privet")
@@ -252,7 +365,9 @@ mod tests {
 
     #[test]
     fn romanizes_cyrillic_locally() {
-        let romanized = plain("Привет, мир!").expect("Cyrillic is romanized");
+        let romanized = Romanizer::new(Scripts::ALL)
+            .plain("Привет, мир!")
+            .expect("Cyrillic is romanized");
         assert_eq!(romanized.text, "Privet, mir!");
         assert_eq!(romanized.writing_system, WritingSystem::Cyrillic);
     }
@@ -274,6 +389,6 @@ mod tests {
 
     #[test]
     fn latin_lyrics_do_not_get_a_duplicate_line() {
-        assert_eq!(plain("Déjà vu"), None);
+        assert_eq!(Romanizer::new(Scripts::ALL).plain("Déjà vu"), None);
     }
 }
