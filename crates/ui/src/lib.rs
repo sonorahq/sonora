@@ -93,10 +93,7 @@ pub use filters::{
 };
 pub use flight::{Flight, Zoom};
 pub use form::{FORM_CONTEXT, Field, Form, NextField, PreviousField, Submit, step_focus};
-pub use glass::{
-    BAR_FILL, GLASS_BLUR, GLASS_FILL, bar_surface, blurring, frost, glass, popover_fill,
-    popover_surface,
-};
+pub use glass::{BAR_FILL, GLASS_BLUR, GLASS_FILL, Glass, blurring, popover_fill};
 pub use glide::{Glide, ScrollPosition, scrolling};
 pub use hint::Hint;
 pub use hold::{Held, Hold, held};
@@ -104,34 +101,30 @@ pub use info_card::{Fact, InfoCard};
 pub use inline_links::{InlineLink, InlineLinks};
 pub use input::{
     Backspace, BackspaceToStart, BackspaceWord, Copy, Cut, Delete, DeleteToEnd, DeleteWord,
-    Dismiss, End, Home, INPUT_CONTEXT, Input, Left, Paste, Right, SelectAll, SelectEnd, SelectHome,
-    SelectLeft, SelectRight, SelectWordLeft, SelectWordRight, ShowCharacterPalette, Space,
-    WordLeft, WordRight, focus_after_frame, focus_fallback, refresh_primary_paste, release_focus,
-    set_focus_fallback, single_line,
+    Dismiss, End, FocusAfterFrame, FocusFallback, Home, INPUT_CONTEXT, Input, Left, Paste, Right,
+    SelectAll, SelectEnd, SelectHome, SelectLeft, SelectRight, SelectWordLeft, SelectWordRight,
+    ShowCharacterPalette, Space, WordLeft, WordRight, refresh_primary_paste, single_line,
 };
 pub use kbd::Kbd;
-pub use label::{
-    Tails, eyebrow, eyebrow_with, faint, heading, spoken, spoken_eyebrow, spoken_heading,
-    spoken_steady, spoken_vacant, vacant,
-};
+pub use label::{Faint, Label, SpokenLabel, Tails};
 pub use lattice::Lattice;
-pub use layout::{ALWAYS, GRAND, MIN_CONTENT, ROOMY, Room, SNUG, VAST, WIDE};
+pub use layout::{ALWAYS, GRAND, MIN_CONTENT, ROOMY, Room, SNUG, Steady, VAST, WIDE};
 pub use lazy::Lazy;
 pub use level_meter::LevelMeter;
 pub use linger::{Linger, lingers};
-pub use menu::{MENU_CONTEXT, Menu, MenuItem, MenuPress, MenuSearch, SubmenuState, close_menu};
+pub use menu::{MENU_CONTEXT, Menu, MenuItem, MenuPress, MenuSearch, SubmenuState};
 pub use metrics::{LEADING, Metrics, Rounding, RowSize, Text, snapped, text_width, tucked};
-pub use modal::{Modal, corners};
+pub use modal::{Modal, ModalFocus, corners};
 pub use motion::{
     Entrance, Fading, Glow, Glowed, Glowing, HoverFade, Motion, Motioned, PRESS_SCALE,
-    PRESS_SCALE_CARD, Pace, Rising, Saver, Springs, Sprung, Stillness, css_ease, css_ease_out,
-    dim_span, ease_in_out_cubic, ease_in_out_expo, ease_out_cubic, ease_out_expo, ease_out_quad,
-    entering, entrance_span, glow_fill, glowing, mix, paced, pressing, spring, veiled,
+    PRESS_SCALE_CARD, Pace, Pressing, Rising, Saver, Springs, Sprung, Stillness, Veiled, css_ease,
+    css_ease_out, dim_span, ease_in_out_cubic, ease_in_out_expo, ease_out_cubic, ease_out_expo,
+    ease_out_quad, entrance_span, glow_fill, mix, paced, spring,
 };
 pub use notice::Notice;
 pub use option_card::OptionCard;
 pub use otp::{OtpInput, OtpSlots};
-pub use palette::{CoverPalette, palette, tint};
+pub use palette::{CoverPalette, palette};
 pub use panel::{Panel, Side};
 pub use picker::Picker;
 pub use pin::{DragOrigin, DraggedPin, Pin, PinKind, Pinnable, Spot};
@@ -139,16 +132,13 @@ pub use popover::{Popover, Popovers};
 pub use popup::Popup;
 pub use qr::Qr;
 pub use radio::Radio;
-pub use rail::Rail;
+pub use rail::{Rail, RailScroll};
 pub use response_graph::{
     GraphEdit, ResponseAxes, ResponseGraph, ResponseGraphState, ResponseNode, ResponsePoint,
 };
 pub use response_sketch::ResponseSketch;
-pub use scrollbar::{
-    RowMarker, Scrollbar, cancel_middle_scroll, release_middle_scroll, scrolled,
-    update_middle_scroll,
-};
-pub use scroller::{Scroller, middle_scroll, perch_room, perched, return_to, return_top};
+pub use scrollbar::{MiddleScroll, RowMarker, Scrollbar, scrolled};
+pub use scroller::{MiddleScrolling, Scroller, perch_room, perched, return_to, return_top};
 pub use scrubber::{Scrubber, ScrubberState};
 pub use separator::Separator;
 pub use shield::Shield;
@@ -156,7 +146,7 @@ pub use skeleton::{Initials, Skeleton};
 pub use slots::Slots;
 pub use sparkle::Sparkle;
 pub use spinner::{Spin, Spinner};
-pub use swipe::{hold_swipe, swipe_pull, swiped};
+pub use swipe::Swipe;
 pub use switch::Switch;
 pub use table::{
     Activate, Cell, ColumnSpec, Deselect, Layout, Listing, MoveRowDown, MoveRowUp, PageDown,

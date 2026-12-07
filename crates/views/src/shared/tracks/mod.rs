@@ -9,6 +9,10 @@ use std::hash::{BuildHasher as _, DefaultHasher, Hash as _, Hasher as _, RandomS
 use std::rc::Rc;
 use ui::{ActiveTheme as _, Filter, FilterChange, FlagAxis, RangeAxis, Unit};
 
+use crate::shared::cells::{
+    ArtistsCell, ArtistsUnder, ArtworkCell, IndexCell, LinkCell, LocalBadge, TextCell, TitleCell,
+};
+use crate::shared::format;
 use crate::shared::menus::{Item, ItemMenu, TrackColumns};
 use gpui::accesskit::Role;
 use gpui::prelude::FluentBuilder as _;
@@ -30,7 +34,6 @@ use ui::{
 };
 
 use crate::shared::blend::{Joined, Reach};
-use crate::shared::cells;
 use crate::shared::pins::{Pinned as _, origin_tag};
 
 pub(crate) use columns::{
@@ -47,12 +50,25 @@ const SETTLED: f32 = 0.5;
 
 /// The current track, its `Playback::control` and its queue origin. A screen keeps the last
 /// status and redraws only when it changes, including a move between collections of the same song.
-pub(crate) type PlaybackStatus = (Option<TrackId>, Option<bool>, Option<Origin>);
+#[derive(PartialEq)]
+pub(crate) struct PlaybackStatus(pub Option<TrackId>, pub Option<bool>, pub Option<Origin>);
+
+impl PlaybackStatus {
+    /// Keeps the latest status and reports whether a screen needs to refresh.
+    pub(crate) fn changed(&mut self, playback: &Entity<Playback>, cx: &App) -> bool {
+        let current = playback_status(playback, cx);
+        if *self == current {
+            return false;
+        }
+        *self = current;
+        true
+    }
+}
 
 pub(crate) fn playback_status(playback: &Entity<Playback>, cx: &App) -> PlaybackStatus {
     let playback = playback.read(cx);
     let (track, playing) = track_playback(playback, cx);
-    (track, playing, playback.shown_origin(cx))
+    PlaybackStatus(track, playing, playback.shown_origin(cx))
 }
 
 fn track_playback(playback: &Playback, cx: &App) -> (Option<TrackId>, Option<bool>) {
@@ -93,76 +109,120 @@ pub(crate) trait Tracks: 'static {
     }
 }
 
-pub(crate) fn first_playable(table: &Entity<TableState<TrackSource>>, cx: &App) -> Option<usize> {
-    let state = table.read(cx);
-    let delegate = state.delegate();
-
-    (0..delegate.row_count()).find(|display| {
-        delegate
-            .source()
-            .peek(delegate.row(*display), cx)
-            .is_some_and(|track| track.playable)
-    })
-}
-
-pub(crate) fn holds(table: &Entity<TableState<TrackSource>>, id: &TrackId, cx: &App) -> bool {
-    let state = table.read(cx);
-    let delegate = state.delegate();
-
-    (0..delegate.row_count()).any(|display| {
-        delegate
-            .source()
-            .peek(delegate.row(display), cx)
-            .is_some_and(|track| track.id.as_ref() == Some(id))
-    })
-}
-
-pub(crate) fn whence(table: &Entity<TableState<TrackSource>>, cx: &App) -> Option<Origin> {
-    table.read(cx).delegate().source().whence(cx)
-}
-
-pub(crate) fn ordered(table: &Entity<TableState<TrackSource>>, cx: &App) -> Vec<Track> {
-    let state = table.read(cx);
-    let delegate = state.delegate();
-
-    (0..delegate.row_count())
-        .filter_map(|display| delegate.source().at(delegate.row(display), cx))
-        .collect()
-}
-
-pub(crate) fn drop_picked(table: &Entity<TableState<TrackSource>>, cx: &mut App) {
-    drop_picked_if(table, |_| true, cx);
-}
-
-/// Drops the picked rows that `keep` holds to, and leaves the rest of the pick alone. It runs
-/// without asking, since every removal it makes is reported in a toast with an Undo.
-pub(crate) fn drop_picked_if(
-    table: &Entity<TableState<TrackSource>>,
-    keep: impl Fn(&Track) -> bool,
-    cx: &mut App,
-) {
-    let rows = table.read(cx).delegate().picked();
-    if rows.is_empty() {
-        return;
+/// What a track table answers and does about the songs it shows, in the order it shows them.
+/// Display rows are positions in that order, after sorting and filtering.
+pub(crate) trait TrackTable {
+    /// The first display row that can play, if any can.
+    fn first_playable(&self, cx: &App) -> Option<usize>;
+    /// Whether the table shows the song `id`.
+    fn holds(&self, id: &TrackId, cx: &App) -> bool;
+    /// Where playback started from this table says it came from.
+    fn whence(&self, cx: &App) -> Option<Origin>;
+    /// The shown songs in display order, the queue a play from this table starts.
+    fn ordered(&self, cx: &App) -> Vec<Track>;
+    /// Starts the shown songs from `display`. A row that cannot play while the network is gone
+    /// stays inert, with its tooltip saying why.
+    fn play(&self, display: usize, cx: &mut App);
+    /// Pauses or resumes when `display` is the song already playing, and plays it otherwise.
+    fn play_or_toggle(&self, display: usize, cx: &mut App);
+    /// Drops every picked row. See `drop_picked_if`.
+    fn drop_picked(&self, cx: &mut App) {
+        self.drop_picked_if(|_| true, cx);
     }
-    let (tracks, playlist, history) = {
-        let state = table.read(cx);
-        let source = state.delegate().source();
-        let tracks: Vec<Track> = rows
-            .iter()
-            .filter_map(|&row| source.at(row, cx))
-            .filter(|track| keep(track))
-            .collect();
-        (tracks, source.playlist.clone(), source.history.clone())
-    };
-    if tracks.is_empty() {
-        return;
+    /// Drops the picked rows that `keep` holds to, and leaves the rest of the pick alone. It
+    /// runs without asking, since every removal it makes is reported in a toast with an Undo.
+    fn drop_picked_if(&self, keep: impl Fn(&Track) -> bool, cx: &mut App);
+}
+
+impl TrackTable for Entity<TableState<TrackSource>> {
+    fn first_playable(&self, cx: &App) -> Option<usize> {
+        let state = self.read(cx);
+        let delegate = state.delegate();
+
+        (0..delegate.row_count()).find(|display| {
+            delegate
+                .source()
+                .peek(delegate.row(*display), cx)
+                .is_some_and(|track| track.playable)
+        })
     }
-    forget(&tracks, playlist.as_ref(), history.as_ref(), cx);
-    table.update(cx, |table, cx| {
-        table.delegate_mut().clear_selection();
-        cx.notify();
-    });
+
+    fn holds(&self, id: &TrackId, cx: &App) -> bool {
+        let state = self.read(cx);
+        let delegate = state.delegate();
+
+        (0..delegate.row_count()).any(|display| {
+            delegate
+                .source()
+                .peek(delegate.row(display), cx)
+                .is_some_and(|track| track.id.as_ref() == Some(id))
+        })
+    }
+
+    fn whence(&self, cx: &App) -> Option<Origin> {
+        self.read(cx).delegate().source().whence(cx)
+    }
+
+    fn ordered(&self, cx: &App) -> Vec<Track> {
+        let state = self.read(cx);
+        let delegate = state.delegate();
+
+        (0..delegate.row_count())
+            .filter_map(|display| delegate.source().at(delegate.row(display), cx))
+            .collect()
+    }
+
+    fn play(&self, display: usize, cx: &mut App) {
+        let queued = self.ordered(cx);
+        let playback = self.read(cx).delegate().source().playback.clone();
+        let unreachable = queued
+            .get(display)
+            .and_then(|track| playback.read(cx).unreachable_reason(track, cx));
+        if unreachable.is_some() {
+            return;
+        }
+        let from = self.whence(cx);
+        playback.update(cx, |playback, cx| playback.start(queued, display, from, cx));
+    }
+
+    fn play_or_toggle(&self, display: usize, cx: &mut App) {
+        let queued = self.ordered(cx);
+        let Some(track) = queued.get(display).filter(|track| track.playable) else {
+            return;
+        };
+        let playback = self.read(cx).delegate().source().playback.clone();
+        let current = playback.read(cx).track();
+        let same = current.and_then(|track| track.id.as_ref()) == track.id.as_ref();
+        match same {
+            true => playback.update(cx, |playback, cx| playback.toggle_play(cx)),
+            false => self.play(display, cx),
+        }
+    }
+
+    fn drop_picked_if(&self, keep: impl Fn(&Track) -> bool, cx: &mut App) {
+        let rows = self.read(cx).delegate().picked();
+        if rows.is_empty() {
+            return;
+        }
+        let (tracks, playlist, history) = {
+            let state = self.read(cx);
+            let source = state.delegate().source();
+            let tracks: Vec<Track> = rows
+                .iter()
+                .filter_map(|&row| source.at(row, cx))
+                .filter(|track| keep(track))
+                .collect();
+            (tracks, source.playlist.clone(), source.history.clone())
+        };
+        if tracks.is_empty() {
+            return;
+        }
+        forget(&tracks, playlist.as_ref(), history.as_ref(), cx);
+        self.update(cx, |table, cx| {
+            table.delegate_mut().clear_selection();
+            cx.notify();
+        });
+    }
 }
 
 fn forget(
@@ -557,7 +617,7 @@ impl TrackSource {
     }
 
     fn artist_cell(&self, cell: &Cell<TrackField>, track: &Track, color: Hsla) -> AnyElement {
-        cells::artists(cell, &track.artist_refs, track.artists.clone(), color)
+        ArtistsCell::new(cell, &track.artist_refs, track.artists.clone(), color).into_any_element()
     }
 
     /// The album's name, which opens the album and, right-clicked, the album's own menu. In a row
@@ -589,7 +649,9 @@ impl TrackSource {
         cx: &App,
     ) -> AnyElement {
         let Some(id) = track.album_id.clone() else {
-            return cells::dim(cell, track.album.clone(), color);
+            return TextCell::new(cell, track.album.clone())
+                .text_color(color)
+                .into_any_element();
         };
         let album = Sonora::global(cx)
             .library
@@ -604,14 +666,15 @@ impl TrackSource {
                 ..Album::default()
             });
 
-        cells::link(
+        LinkCell::new(
             cell,
             "album",
             track.album.clone(),
-            color,
             Destination::Album(id.text().into()),
-            Some(Item::Album(album)),
         )
+        .text_color(color)
+        .menu(Item::Album(album))
+        .into_any_element()
     }
 
     /// Whether a row can start playback now, which a track that has to be streamed cannot while
@@ -632,37 +695,38 @@ impl TrackSource {
                 .playlist
                 .as_ref()
                 .is_some_and(|detail| detail.read(cx).previewing_playlist());
-        let (preload, press) = match playable {
-            false => (None, None),
-            true => {
-                let playback = self.playback.clone();
-                let source = self.provider.clone();
-                let at = cell.row;
-                let preload: Option<cells::Tap> = Some(Box::new(move |cx| {
-                    let Some(track) = source.tracks(cx).get(at).cloned() else {
-                        return;
-                    };
-                    playback.update(cx, |playback, _| playback.preload(&track));
-                }));
-                let provider = self.provider.clone();
-                let table = self.table.clone();
-                let whence = self.whence.clone();
-                let row = cell.row;
-                let display = cell.display;
-                let press = cells::toggle(&self.playback, playing, move |playback, cx| {
-                    let from = whence.as_ref().and_then(|whence| whence(cx));
-                    match table.as_ref().and_then(|table| table.upgrade()) {
-                        Some(table) => playback.start(ordered(&table, cx), display, from, cx),
-                        None => playback.start(provider.tracks(cx).to_vec(), row, from, cx),
-                    }
-                });
-                (preload, press)
-            }
-        };
-
         let number = self.number(track, cell.sectioned, cx);
+        let index = IndexCell::new(cell)
+            .playing(playing)
+            .playable(playable)
+            .when_some(number, IndexCell::number);
+        if !playable {
+            return index.into_any_element();
+        }
 
-        cells::index(cell, playing, playable, number, preload, press, cx)
+        let playback = self.playback.clone();
+        let source = self.provider.clone();
+        let at = cell.row;
+        let provider = self.provider.clone();
+        let table = self.table.clone();
+        let whence = self.whence.clone();
+        let row = cell.row;
+        let display = cell.display;
+        index
+            .preload(Box::new(move |cx| {
+                let Some(track) = source.tracks(cx).get(at).cloned() else {
+                    return;
+                };
+                playback.update(cx, |playback, _| playback.preload(&track));
+            }))
+            .toggles(&self.playback, move |playback, cx| {
+                let from = whence.as_ref().and_then(|whence| whence(cx));
+                match table.as_ref().and_then(|table| table.upgrade()) {
+                    Some(table) => playback.start(table.ordered(cx), display, from, cx),
+                    None => playback.start(provider.tracks(cx).to_vec(), row, from, cx),
+                }
+            })
+            .into_any_element()
     }
 
     fn title_cell(
@@ -686,27 +750,28 @@ impl TrackSource {
                 ..HighlightStyle::default()
             },
         };
-        cells::title(
-            cell,
-            track.name.clone(),
-            (!subtitle.is_empty()).then_some((title.len(), faint)),
-            color,
-            track.explicit.then(|| t!("song-explicit")),
-            self.names_artists(cell, track, cx).then(|| {
-                cells::artists_under(
-                    cell.tipped,
+        let status = match self.marks_local(cx) && track.id.as_ref().is_some_and(TrackId::is_local)
+        {
+            true => Some(LocalBadge::new(cell.row).into_any_element()),
+            false => download_mark(cell, track, cx),
+        };
+        TitleCell::new(cell, track.name.clone())
+            .when(!subtitle.is_empty(), |this| {
+                this.subtitle(title.len(), faint)
+            })
+            .when_some(color, TitleCell::color)
+            .when(track.explicit, |this| this.explicit(t!("song-explicit")))
+            .when(self.names_artists(cell, track, cx), |this| {
+                this.under(ArtistsUnder::new(
                     &track.artist_refs,
                     track.artists.clone(),
                     detail,
-                    cx.theme(),
-                )
-            }),
-            match self.marks_local(cx) && track.id.as_ref().is_some_and(TrackId::is_local) {
-                true => Some(cells::local_badge(cell.row)),
-                false => download_mark(cell, track, cx),
-            },
-            self.liked_button(cell, track, cx),
-        )
+                    cell.tipped,
+                ))
+            })
+            .when_some(status, TitleCell::status)
+            .when_some(self.liked_button(cell, track, cx), TitleCell::liked)
+            .into_any_element()
     }
 
     /// Whether the title names the track's artists under it. An album page has no artist column
@@ -1066,7 +1131,7 @@ impl TableSource for TrackSource {
         let muted = cx.theme().muted_foreground;
 
         let Some(track) = self.provider.tracks(cx).get(cell.row) else {
-            return cells::blank(&cell);
+            return cell.frame().into_any_element();
         };
 
         if cell.field == TrackField::Index {
@@ -1079,34 +1144,48 @@ impl TableSource for TrackSource {
         };
 
         match cell.field {
-            TrackField::Cover => cells::artwork(&cell, track.cover.as_deref().map(str::to_owned)),
+            TrackField::Cover => ArtworkCell::new(&cell, track.cover.as_deref().map(str::to_owned))
+                .into_any_element(),
             TrackField::Title => self.title_cell(&cell, track, title, detail, cx),
             TrackField::Artists => self.artist_cell(&cell, track, detail),
             TrackField::Album => self.album_cell(&cell, track, detail, cx),
-            TrackField::Genre => cells::dim(&cell, track.genres.join(", "), detail),
-            TrackField::AddedAt => cells::credited(
-                &cell,
-                track.meta.added_by.as_deref(),
-                cells::stamp(self.provider.added_at(track, cx)),
-                detail,
-            ),
-            TrackField::LikedAt => {
-                cells::dim(&cell, cells::stamp(self.liked_at(track, cx)), detail)
+            TrackField::Genre => TextCell::new(&cell, track.genres.join(", "))
+                .text_color(detail)
+                .into_any_element(),
+            TrackField::AddedAt => {
+                TextCell::new(&cell, format::stamp(self.provider.added_at(track, cx)))
+                    .text_color(detail)
+                    .when_some(track.meta.added_by.clone(), TextCell::credit)
+                    .into_any_element()
             }
-            TrackField::AddedBy => match track.meta.added_by.as_deref() {
-                Some(added) => cells::added_by(&cell, added, detail),
-                None => cells::blank(&cell),
+            TrackField::LikedAt => TextCell::new(&cell, format::stamp(self.liked_at(track, cx)))
+                .text_color(detail)
+                .into_any_element(),
+            TrackField::AddedBy => match track.meta.added_by.clone() {
+                Some(added) => LinkCell::new(
+                    &cell,
+                    "added-name",
+                    added.name.clone(),
+                    Destination::User(added.id.clone().into()),
+                )
+                .text_color(detail)
+                .credit(added)
+                .into_any_element(),
+                None => cell.frame().into_any_element(),
             },
-            TrackField::PlayedAt => {
-                cells::dim(&cell, cells::relative_stamp(track.added_at), detail)
-            }
-            TrackField::Plays => cells::dim(
+            TrackField::PlayedAt => TextCell::new(&cell, format::relative_stamp(track.added_at))
+                .text_color(detail)
+                .into_any_element(),
+            TrackField::Plays => TextCell::new(
                 &cell,
-                track.meta.playcount.map(cells::count).unwrap_or_default(),
-                detail,
-            ),
-            TrackField::Duration => cells::length(&cell, track.duration, detail),
-            TrackField::Index | TrackField::Random => cells::blank(&cell),
+                track.meta.playcount.map(format::count).unwrap_or_default(),
+            )
+            .text_color(detail)
+            .into_any_element(),
+            TrackField::Duration => TextCell::length(&cell, track.duration)
+                .text_color(detail)
+                .into_any_element(),
+            TrackField::Index | TrackField::Random => cell.frame().into_any_element(),
         }
     }
 

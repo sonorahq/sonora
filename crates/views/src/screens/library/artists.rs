@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use std::hash::{BuildHasher as _, RandomState};
 use ui::{ActiveTheme as _, Filter, FilterChange, FlagAxis};
 
+use gpui::prelude::*;
 use gpui::{AnyElement, App, Entity, SharedString};
 use i18n::t;
 use music::ItemId;
@@ -13,7 +14,8 @@ use ui::rank::{ESSENTIAL, HANDY};
 use ui::{Cell, ColumnSpec, Menu, Pin, Sort, TableSource, Width};
 
 use crate::shared::blend::{self, Joined, Reach};
-use crate::shared::cells::{self, DATE, NUMBER};
+use crate::shared::cells::{ArtworkCell, DATE, IndexCell, NUMBER, TextCell};
+use crate::shared::format;
 use crate::shared::menus::artist_menu;
 use crate::shared::pins::Pinned as _;
 use crate::shared::text::{folded, holds};
@@ -117,16 +119,6 @@ impl ArtistSource {
     /// Whether the page badges its local artists, see `Reach::marks_local`.
     pub(super) fn marks_local(&self, cx: &App) -> bool {
         self.reach.marks_local(self.artists(cx).mixed())
-    }
-
-    fn index_cell(&self, cell: &Cell<ArtistField>, artist: &SavedArtist, cx: &App) -> AnyElement {
-        let origin = Origin::artist(artist.id.clone()).named(artist.name.clone());
-        let playing = self.playback.read(cx).playing_from(&origin, cx);
-        let press = cells::toggle(&self.playback, playing, move |playback, cx| {
-            playback.play_origin(origin.clone(), cx)
-        });
-
-        cells::index(cell, playing, true, None, None, press, cx)
     }
 
     pub(super) fn at(&self, row: usize, cx: &App) -> Option<SavedArtist> {
@@ -309,26 +301,34 @@ impl TableSource for ArtistSource {
         let muted = theme.muted_foreground;
 
         let Some(artist) = self.artists(cx).get(cell.row) else {
-            return cells::blank(&cell);
+            return cell.frame().into_any_element();
         };
 
         if cell.field == ArtistField::Index {
-            return self.index_cell(&cell, artist, cx);
+            return IndexCell::new(&cell)
+                .origin(
+                    Origin::artist(artist.id.clone()).named(artist.name.clone()),
+                    &self.playback,
+                    cx,
+                )
+                .into_any_element();
         }
 
         match cell.field {
-            ArtistField::Cover => cells::avatar(&cell, artist.cover.clone()),
-            ArtistField::Name => cells::name(
-                &cell,
-                artist.name.clone(),
-                theme.foreground,
-                self.marks_local(cx) && Shelf::of(&artist.id).local(),
-            ),
-            ArtistField::AddedAt => cells::dim(&cell, cells::stamp(artist.added_at), muted),
-            ArtistField::LikedAt => {
-                cells::dim(&cell, cells::stamp(self.liked_at(artist, cx)), muted)
-            }
-            ArtistField::Index | ArtistField::Random => cells::blank(&cell),
+            ArtistField::Cover => ArtworkCell::new(&cell, artist.cover.clone())
+                .face()
+                .into_any_element(),
+            ArtistField::Name => TextCell::new(&cell, artist.name.clone())
+                .text_color(theme.foreground)
+                .local(self.marks_local(cx) && Shelf::of(&artist.id).local())
+                .into_any_element(),
+            ArtistField::AddedAt => TextCell::new(&cell, format::stamp(artist.added_at))
+                .text_color(muted)
+                .into_any_element(),
+            ArtistField::LikedAt => TextCell::new(&cell, format::stamp(self.liked_at(artist, cx)))
+                .text_color(muted)
+                .into_any_element(),
+            ArtistField::Index | ArtistField::Random => cell.frame().into_any_element(),
         }
     }
 

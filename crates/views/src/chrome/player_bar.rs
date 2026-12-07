@@ -9,14 +9,16 @@ use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, MouseButton, MouseDownEvent, MouseMoveEvent,
     Pixels, Point, Render, SharedString, Stateful, Task,
 };
-use gpui::{Div, Window, deferred, div, px, rems};
+use gpui::{Div, Window, div, px, rems};
 use i18n::t;
 use input::ToggleFullscreen;
 use state::{
     AppSettings, Item, Playback, PlayerBarIsland, PlayerBarLayout, Queue, QueuePosition, Slot,
     Sonora, Variant,
 };
-use ui::{Artwork, Button, Flight, Pinnable, Popup, Room, Scrollbar, ScrubberState, Sprung};
+use ui::{
+    Artwork, Button, Flight, Glass as _, Pinnable, Popup, Room, Scrollbar, ScrubberState, Sprung,
+};
 
 use crate::chrome::Chrome;
 use crate::chrome::panels;
@@ -26,7 +28,9 @@ use crate::chrome::{jam, members};
 use crate::shared::menus::ItemMenu;
 use crate::shared::now_playing::track_details;
 use crate::shared::pins::Pinned as _;
-use crate::shared::transport::{COVER_FLIGHT, CoverAway, CoverRoom, ShellSwap, moved, transport};
+use crate::shared::seek::moved;
+use crate::shared::shell_swap::{COVER_FLIGHT, Phase, ShellSwap};
+use crate::shared::transport::Transport;
 use crate::shared::volume::{RisingVolume, VolumeHost, rising_volume, volume_slider};
 
 const SEEK_MAX: f32 = 560.;
@@ -172,7 +176,6 @@ impl PlayerBar {
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
         cx.observe(&settings, |_, _, cx| cx.notify()).detach();
         cx.observe_global::<ShellSwap>(|_, cx| cx.notify()).detach();
-        cx.observe_global::<CoverRoom>(|_, cx| cx.notify()).detach();
         // The bar's buttons turn into tiles while the customize page shows, and any item it holds
         // shows or lights as stations, sessions and listening along come and go.
         cx.observe(&router::trail(cx), |_, _, cx| cx.notify())
@@ -363,11 +366,7 @@ impl PlayerBar {
             .icon("icons/maximize.svg")
             .tooltip_above("player-fullscreen")
             .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleFullscreen), cx));
-        match cx.try_global::<ShellSwap>().copied().unwrap_or_default() {
-            ShellSwap::Closing => deferred(button).into_any_element(),
-            ShellSwap::Opening => button.invisible().into_any_element(),
-            ShellSwap::Settled => button.into_any_element(),
-        }
+        ShellSwap::global(cx).handoff(button, Phase::Closing)
     }
 
     fn now_playing(&self, room: bool, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -423,7 +422,7 @@ impl PlayerBar {
     fn artwork(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = cx.theme();
         let artwork = Self::cover(window, cx);
-        let away = cx.try_global::<CoverAway>().is_some_and(|away| away.0);
+        let away = ShellSwap::global(cx).away;
         let shown = self.playback.read(cx).shown_track(cx);
         let track = shown.as_ref();
         let cover = track.and_then(|track| track.cover.clone());
@@ -822,7 +821,7 @@ impl PlayerBar {
         })
         .when_else(
             transparent,
-            |this| ui::bar_surface(this, cx).text_color(theme.popover_foreground),
+            |this| this.bar_surface(cx).text_color(theme.popover_foreground),
             |this| match island {
                 true => this.bg(theme.popover).text_color(theme.popover_foreground),
                 false => this.bg(theme.sidebar),
@@ -856,10 +855,9 @@ impl PlayerBar {
         })
     }
 
-    /// How much room the cover takes beside the title right now, which [`CoverRoom`] sets.
+    /// How much room the cover takes beside the title right now, which [`ShellSwap`] sets.
     pub(crate) fn cover_room(cx: &App) -> f32 {
-        cx.try_global::<CoverRoom>()
-            .map_or(1., |room| room.0.clamp(0., 1.))
+        ShellSwap::global(cx).room.clamp(0., 1.)
     }
 
     /// Tucks the cover, `side` across, that starts a now playing row away by `room`. It keeps
@@ -1121,7 +1119,7 @@ impl Render for PlayerBar {
                         .items_center()
                         .gap_3()
                         .child(self.artwork(window, cx))
-                        .child(transport(&self.playback, false, cx)),
+                        .child(Transport::new(&self.playback)),
                 )
                 .child(
                     div()
@@ -1179,11 +1177,7 @@ impl Render for PlayerBar {
                 let shown = self.playback.read(cx).shown_track(cx);
                 base.items_center()
                     .gap(rems(MINIMAL_GAP))
-                    .child(
-                        div()
-                            .flex_none()
-                            .child(transport(&self.playback, false, cx)),
-                    )
+                    .child(div().flex_none().child(Transport::new(&self.playback)))
                     .child(
                         // The seek bar runs under the cover and the title both. Opening
                         // it fades them out and puts its clocks in their place.
@@ -1239,7 +1233,7 @@ impl Render for PlayerBar {
                     transport: div()
                         .flex()
                         .items_center()
-                        .child(transport(&self.playback, false, cx))
+                        .child(Transport::new(&self.playback))
                         .into_any_element(),
                     seek: seek.into_any_element(),
                     tools: Some(buttons.into_any_element()),

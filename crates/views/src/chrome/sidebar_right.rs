@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{App, Context, Entity, Pixels, Render, StyleRefinement, Window, div, px};
 use state::{AppSettings, Detail, Playback, Queue, SideTab, Sonora};
-use ui::{ActiveTheme as _, Entrance, MIN_CONTENT, Panel, Room, Side, entering, veiled};
+use ui::{ActiveTheme as _, Entrance, MIN_CONTENT, Panel, Room, Side, Veiled as _};
 
 use crate::chrome::{Aside, Members, TransitionEditorView};
 
@@ -47,7 +47,7 @@ impl SidebarRight {
             SideTab::Members => SideTab::Queue,
             tab => tab,
         };
-        let aside = cx.new(|cx| Aside::new(queue, playback, shown, cx));
+        let aside = cx.new(|cx| Aside::new(queue, playback, shown, true, cx));
         let members = cx.new(Members::new);
         cx.observe(&settings, |this, settings, cx| {
             if this.tab != SideTab::Lyrics || settings.read(cx).lyrics_enabled() {
@@ -302,8 +302,8 @@ impl Render for SidebarRight {
                             // At rest the tab is drawn bare, outside any layer, so whatever
                             // frosts in it keeps its backdrop.
                             .when(hidden > 0., |this| match theme.transparent {
-                                true => entering(this, hidden),
-                                false => veiled(this, hidden),
+                                true => this.entering(hidden),
+                                false => this.veiled(hidden),
                             })
                             .child(tab),
                     )

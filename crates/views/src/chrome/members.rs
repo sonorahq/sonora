@@ -11,7 +11,7 @@ use i18n::t;
 use music::Contributor;
 use music::connect::JamMember;
 use state::{Devices, Listening, Sonora};
-use ui::{ActiveTheme as _, Button, Glowing as _, Text, eyebrow, snapped, vacant};
+use ui::{ActiveTheme as _, Button, Glowing as _, Label, Text, snapped};
 
 use crate::chrome::{jam, session};
 
@@ -79,28 +79,25 @@ impl Members {
 
     /// The buttons under the faces: the session's code to copy and the way out, or the Jam's.
     fn actions(&self, gathering: Gathering) -> Vec<Button> {
+        let action = |id, icon, label| Button::new(id).ghost().small().icon(icon).label(label);
         match gathering {
             Gathering::Session { code, hosting, .. } => {
                 let listening = self.listening.clone();
                 vec![
-                    Button::new("members-code")
-                        .ghost()
-                        .small()
-                        .icon("icons/copy.svg")
-                        // the code itself stays off screen, where anyone looking could read it
-                        .label(t!("devices-session-copy"))
+                    // the code itself stays off screen, where anyone looking could read it
+                    action("members-code", "icons/copy.svg", t!("devices-session-copy"))
                         .on_click(move |_, _, cx| session::copy_code(&code, cx)),
-                    Button::new("members-leave")
-                        .ghost()
-                        .small()
-                        .icon("icons/log-out.svg")
-                        .label(match hosting {
+                    action(
+                        "members-leave",
+                        "icons/log-out.svg",
+                        match hosting {
                             true => t!("devices-session-end"),
                             false => t!("devices-session-leave"),
-                        })
-                        .on_click(move |_, _, cx| {
-                            listening.update(cx, |listening, cx| listening.leave(cx))
-                        }),
+                        },
+                    )
+                    .on_click(move |_, _, cx| {
+                        listening.update(cx, |listening, cx| listening.leave(cx))
+                    }),
                 ]
             }
             Gathering::Jam { owner, link } => {
@@ -108,26 +105,20 @@ impl Members {
                 let mut actions = Vec::new();
                 if let Some(link) = link {
                     actions.push(
-                        Button::new("members-jam-copy")
-                            .ghost()
-                            .small()
-                            .icon("icons/copy.svg")
-                            .label(t!("devices-jam-copy"))
+                        action("members-jam-copy", "icons/copy.svg", t!("devices-jam-copy"))
                             .on_click(move |_, _, cx| jam::copy_link(&link, cx)),
                     );
                 }
                 actions.push(
-                    Button::new("members-jam-leave")
-                        .ghost()
-                        .small()
-                        .icon("icons/log-out.svg")
-                        .label(match owner {
+                    action(
+                        "members-jam-leave",
+                        "icons/log-out.svg",
+                        match owner {
                             true => t!("devices-jam-end"),
                             false => t!("devices-jam-leave"),
-                        })
-                        .on_click(move |_, _, cx| {
-                            devices.update(cx, |devices, cx| devices.leave(cx))
-                        }),
+                        },
+                    )
+                    .on_click(move |_, _, cx| devices.update(cx, |devices, cx| devices.leave(cx))),
                 );
                 actions
             }
@@ -146,7 +137,7 @@ impl Render for Members {
             // The title starts where the queue's section labels do.
             .pl_4()
             .pr_2()
-            .child(eyebrow(t!("members-title"), cx));
+            .child(Label::new(t!("members-title")).eyebrow());
         let root = div()
             .id("members")
             .role(Role::Complementary)
@@ -160,10 +151,9 @@ impl Render for Members {
 
         let Some((gathering, people)) = self.gathering(cx) else {
             return root.child(
-                vacant(t!("members-empty"), cx)
-                    .id("members-empty")
-                    .role(Role::Label)
-                    .aria_value(t!("members-empty"))
+                Label::new(t!("members-empty"))
+                    .vacant()
+                    .spoken("members-empty")
                     .flex_1(),
             );
         };

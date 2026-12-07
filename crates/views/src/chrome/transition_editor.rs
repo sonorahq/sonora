@@ -7,8 +7,8 @@ use music::Track;
 use music::mixing::{Bars, DraftPreset, TrackAnalysis, TransitionDraft};
 use state::Detail;
 use ui::{
-    ActiveTheme as _, Badge, Button, Scrollbar, Scroller, Switch, Text, WaveEdit, WaveLane,
-    WavePlot, WavePlotState, spoken, spoken_heading,
+    ActiveTheme as _, Badge, Button, Label, Scrollbar, Scroller, Switch, Text, WaveEdit, WaveLane,
+    WavePlot, WavePlotState,
 };
 
 /// The same transition editor view in the sidebar and in the full workspace sheet.
@@ -60,12 +60,11 @@ impl Render for TransitionEditorView {
             .justify_between()
             .gap(metrics.pad / 2.)
             .p(metrics.pad)
-            .child(spoken_heading(
-                "transition-title",
-                t!("playlist-transition-edit"),
-                2,
-                cx,
-            ))
+            .child(
+                Label::new(t!("playlist-transition-edit"))
+                    .title()
+                    .heading("transition-title", 2),
+            )
             .child(
                 div()
                     .flex()
@@ -197,10 +196,10 @@ impl Render for TransitionEditorView {
                         .flex()
                         .items_center()
                         .justify_between()
-                        .child(spoken(
-                            "transition-beatmatch-label",
-                            t!("playlist-transition-beatmatch"),
-                        ))
+                        .child(
+                            Label::new(t!("playlist-transition-beatmatch"))
+                                .spoken("transition-beatmatch-label"),
+                        )
                         .child(
                             Switch::new("transition-beatmatch", draft.beatmatch)
                                 .name(t!("playlist-transition-beatmatch"))
@@ -240,14 +239,14 @@ impl Render for TransitionEditorView {
                         ),
                 );
         } else {
-            content = content.child(spoken(
-                "transition-status",
-                if busy {
+            content = content.child(
+                Label::new(if busy {
                     t!("playlist-transition-loading")
                 } else {
                     t!("playlist-transition-load-failed")
-                },
-            ));
+                })
+                .status("transition-status"),
+            );
         }
 
         div()
@@ -280,13 +279,20 @@ fn track_heading(
         .min_w_0()
         .gap(theme.metrics.pad / 3.)
         .child(
-            spoken((ElementId::from(id), "lane"), lane)
+            Label::new(lane)
+                .spoken((ElementId::from(id), "lane"))
                 .text_size(theme.text(Text::Small))
                 .text_color(theme.muted_foreground),
         )
-        .child(spoken_heading((ElementId::from(id), "title"), track.name.clone(), 3, cx).truncate())
         .child(
-            spoken((ElementId::from(id), "artists"), track.artists.to_string())
+            Label::new(track.name.clone())
+                .title()
+                .heading((ElementId::from(id), "title"), 3)
+                .truncate(),
+        )
+        .child(
+            Label::new(track.artists.to_string())
+                .spoken((ElementId::from(id), "artists"))
                 .truncate()
                 .text_size(theme.text(Text::Small)),
         )
@@ -296,10 +302,11 @@ fn track_heading(
                 .flex_wrap()
                 .gap(theme.metrics.pad / 2.)
                 .child(
-                    spoken(
-                        (ElementId::from(id), "tempo"),
-                        t!("playlist-transition-bpm", bpm = analysis.bpm.round() as u32),
-                    )
+                    Label::new(t!(
+                        "playlist-transition-bpm",
+                        bpm = analysis.bpm.round() as u32
+                    ))
+                    .spoken((ElementId::from(id), "tempo"))
                     .text_size(theme.text(Text::Small)),
                 )
                 .when_some(
@@ -347,7 +354,7 @@ fn controls(id: &'static str, label: SharedString, cx: &App) -> Div {
         .items_center()
         .flex_wrap()
         .gap(metrics.pad / 2.)
-        .child(spoken(id, label).mr(metrics.pad / 2.))
+        .child(Label::new(label).spoken(id).mr(metrics.pad / 2.))
 }
 
 fn presets(detail: &Entity<Detail>, draft: TransitionDraft, busy: bool, cx: &App) -> Div {

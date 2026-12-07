@@ -4,6 +4,7 @@ use i18n::t;
 use state::Sonora;
 use ui::{Button, Field, Form, Picker, Switch};
 
+use super::Row;
 use super::{Group, SettingsView, Slot};
 
 impl SettingsView {
@@ -19,25 +20,22 @@ impl SettingsView {
 
     pub(super) fn sessions_button_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let on = self.settings.read(cx).sessions_button();
-        self.row(
+        Row::switch(
             t!("settings-sessions-button"),
-            Switch::new("sessions-button", on)
-                .name(t!("settings-sessions-button"))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.settings
-                        .update(cx, |settings, cx| settings.set_sessions_button(!on, cx));
-                }))
-                .into_any_element(),
+            Switch::new("sessions-button", on).on_click(cx.listener(move |this, _, _, cx| {
+                this.settings
+                    .update(cx, |settings, cx| settings.set_sessions_button(!on, cx));
+            })),
         )
+        .into_any_element()
     }
 
     pub(super) fn sessions_official_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let on = self.settings.read(cx).sessions_official();
-        self.row(
+        Row::switch(
             t!("settings-sessions-official"),
-            Switch::new("sessions-official", on)
-                .name(t!("settings-sessions-official"))
-                .on_click(cx.listener(move |this, _, window, cx| {
+            Switch::new("sessions-official", on).on_click(cx.listener(
+                move |this, _, window, cx| {
                     this.settings
                         .update(cx, |settings, cx| settings.set_sessions_official(!on, cx));
                     // turning the official server off is asking for an address, so the field
@@ -46,9 +44,10 @@ impl SettingsView {
                         this.sessions_server
                             .update(cx, |input, cx| input.focus(window, cx));
                     }
-                }))
-                .into_any_element(),
+                },
+            )),
         )
+        .into_any_element()
     }
 
     /// The address of the listener's own server and the button that saves it. Saving checks the
@@ -65,27 +64,23 @@ impl SettingsView {
             .disabled(saving)
             .on_click(cx.listener(|this, _, _, cx| this.save_sessions_server(cx)));
 
-        self.yielding_row(
+        Row::new(
             t!("common-server-address"),
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .justify_end()
-                .child(
-                    Form::new("settings-sessions-server-form")
-                        .flex_1()
-                        .min_w_0()
-                        .max_w(Picker::WIDE)
-                        .field(Field::new(&self.sessions_server, cx).end(save))
-                        .on_submit(cx.listener(move |this, _, _, cx| {
-                            if !saving {
-                                this.save_sessions_server(cx);
-                            }
-                        })),
-                )
-                .into_any_element(),
+            div().flex_1().min_w_0().flex().justify_end().child(
+                Form::new("settings-sessions-server-form")
+                    .flex_1()
+                    .min_w_0()
+                    .max_w(Picker::WIDE)
+                    .field(Field::new(&self.sessions_server, cx).end(save))
+                    .on_submit(cx.listener(move |this, _, _, cx| {
+                        if !saving {
+                            this.save_sessions_server(cx);
+                        }
+                    })),
+            ),
         )
+        .yielding()
+        .into_any_element()
     }
 
     /// Checks that the server typed in the field answers and keeps it once it does.

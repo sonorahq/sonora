@@ -47,7 +47,7 @@ use gpui::{App, Corners, Div, Edges, Entity, Global, Pixels, SharedString, Windo
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 use state::AppSettings;
 use state::{PageWidth, Sonora};
-use ui::{ActiveTheme as _, MIN_CONTENT, Room, Rounding, eyebrow};
+use ui::{ActiveTheme as _, Label, MIN_CONTENT, Room, Rounding};
 
 /// How many insets a page keeps beside it on its narrower side when it moves towards the
 /// window's centre. A page with less room than that around it stays where it is.
@@ -79,7 +79,7 @@ pub(crate) fn section_label(key: &'static str, cx: &App) -> gpui::Stateful<Div> 
         .h(cx.theme().metrics.list_row)
         .px_2()
         .pb_1()
-        .child(eyebrow(i18n::lookup(key, None), cx))
+        .child(Label::new(i18n::lookup(key, None)).eyebrow())
 }
 
 pub(crate) fn cap(min: Pixels, max: Pixels, keep: Pixels, window: &Window) -> Pixels {
@@ -318,6 +318,17 @@ impl Chrome {
         Sides {
             left: pad + margin + shift,
             right: pad + margin - shift,
+        }
+    }
+
+    /// Like [`sides`](Self::sides), with the padding either side of the shift on whole pixels.
+    pub fn snapped_sides(pad: Pixels, window: &Window, cx: &App) -> Sides {
+        let margin = Self::margin(window, cx);
+        let shift = Self::shift(margin, window, cx);
+        let pad = window.pixel_snap(pad + margin);
+        Sides {
+            left: pad + shift,
+            right: pad - shift,
         }
     }
 
