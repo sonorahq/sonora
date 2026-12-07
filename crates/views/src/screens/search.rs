@@ -11,23 +11,23 @@ use i18n::t;
 use input::{SEARCH_CONTEXT, SearchQueue};
 use music::{Album, Playlist, SavedArtist, Track};
 use router::{Destination, navigate};
-use ui::Input;
-
-use crate::chrome::{Chrome, Sides};
-use crate::shared::artist_links::ArtistLinks as _;
-use crate::shared::menus::{ItemMenu, album_menu, artist_menu, playlist_menu};
-use crate::shared::page::Page;
 use state::{
     AlbumHit, ArtistHit, Genres, Hit, Kind, Listed, Network, Playback, PlaylistHit, Search, Sonora,
 };
 use ui::ActiveTheme as _;
+use ui::Input;
 use ui::{
-    Activate, Button, Card, Cascade, Deck, Deselect, Dismiss, Dropdown, InlineLink, InlineLinks,
-    Label, Pinnable, Popup, Room, Scrollbar, Scroller, SelectLeft, SelectNext, SelectPrevious,
-    SelectRight, Separator, Submit, Text, Theme, Unfold, VAST, clock, scrolled, snapped, tabular,
+    Activate, Button, Card, Cascade, Deck, Deselect, Dismiss, Dropdown, InlineLinks, Label,
+    Pinnable, Popup, Room, Scrollbar, Scroller, SelectLeft, SelectNext, SelectPrevious,
+    SelectRight, Separator, Submit, Text, Unfold, VAST, scrolled, snapped,
 };
 
+use crate::chrome::{Chrome, Sides};
+use crate::shared::artist_links::ArtistLinks as _;
 use crate::shared::cards;
+use crate::shared::hits::{HitActions as _, HitCard as _, KindName as _};
+use crate::shared::menus::{Item, ItemMenu};
+use crate::shared::page::Page;
 use crate::shared::pins::Pinned as _;
 use crate::shared::shelves;
 use crate::shared::station_menu::{station_menu, tune_all};
@@ -43,7 +43,6 @@ const SUGGESTED: usize = 6;
 /// How many placeholder rows stand in while the first suggestions load.
 const SUGGESTED_WAITING: usize = 3;
 const ROW_GAP: f32 = 0.25;
-const BULLET: SharedString = SharedString::new_static("·");
 const SONGS: &[Kind] = &[Kind::Song, Kind::Station];
 const ARTISTS: &[Kind] = &[Kind::Artist];
 const RELEASES: &[Kind] = &[Kind::Album, Kind::Playlist];
@@ -905,7 +904,7 @@ impl SearchView {
         } = seat;
         let current = self.current(hit);
 
-        hit_card(hit, place, compact, current, cx)
+        hit.card(place, compact, current, cx)
             .when(opens(hit), |card| card.press(pressed(hit, me)))
             .when_some(self.transport(hit, me, cx), |card, (playing, play)| {
                 card.play(playing, play)
@@ -1008,21 +1007,21 @@ impl SearchView {
         };
 
         let me = cx.entity().downgrade();
-        let card = cards::marked_local(Card::new("best", title), marks_local(hit, cx))
+        let card = cards::marked_local(Card::new("best", title), hit.marks_local(cx))
             .art(theme.metrics.cover * 0.45)
             .cover(cover(hit))
             .when(matches!(kind, Kind::Artist), Card::circle)
             .when(matches!(kind, Kind::Station), |card| {
                 card.fallback("icons/radio.svg").stops()
             })
-            .eyebrow(noun(kind))
+            .eyebrow(kind.noun())
             .size(Text::Title)
             .weight(FontWeight::BOLD)
             .bare_meta(
                 InlineLinks::artists(
                     "best-artist-link",
                     artists,
-                    meta(hit, false),
+                    hit.meta(false),
                     theme.muted_foreground,
                 )
                 .text_size(theme.text(Text::Small))
@@ -1046,7 +1045,7 @@ impl SearchView {
             .when_some(HitMenu::of(hit, cx), |card, target| {
                 card.on_mouse_down(MouseButton::Right, menu(target, &me))
             })
-            .aria_description(noun(kind))
+            .aria_description(kind.noun())
             .into_any_element();
 
         Some(
@@ -1401,22 +1400,9 @@ fn pressed(
     let hit = hit.clone();
 
     move |_, window, cx| {
-        hit.remember(cx);
-        me.update(cx, |this, cx| match &hit {
-            Hit::Song(track) => {
-                this.playback
-                    .update(cx, |playback, cx| playback.play_radio(track, cx));
-                this.leave_field(window, cx);
-            }
-            Hit::Artist(artist) => {
-                if let Some(id) = &artist.id {
-                    navigate(Destination::Artist(id.text().into()), cx);
-                }
-            }
-            Hit::Album(album) => navigate(Destination::Album(album.id.text().into()), cx),
-            Hit::Playlist(list) => navigate(Destination::Playlist(list.id.text().into()), cx),
-            Hit::Station(station) => {
-                tune_all(&station.track(), cx);
+        me.update(cx, |this, cx| {
+            hit.enter(&this.playback, cx);
+            if matches!(hit, Hit::Song(_) | Hit::Station(_)) {
                 this.leave_field(window, cx);
             }
         })
@@ -1498,178 +1484,6 @@ fn cover(hit: &Hit) -> Option<String> {
     }
 }
 
-fn meta(hit: &Hit, compact: bool) -> SharedString {
-    match hit {
-        Hit::Song(track) => SharedString::from(track.artists.clone()),
-        Hit::Album(album) => SharedString::from(album.artists.clone()),
-        Hit::Artist(artist) => match compact {
-            true => noun(Kind::Artist),
-            false => held(artist.saved),
-        },
-        Hit::Playlist(list) => match list.owner.is_empty() {
-            true => noun(Kind::Playlist),
-            false => SharedString::from(list.owner.clone()),
-        },
-        Hit::Station(station) => match (station.caption(), compact) {
-            (None, _) => noun(Kind::Station),
-            (Some(caption), true) => format!("{} {caption}", tag(Kind::Station)).into(),
-            (Some(caption), false) => SharedString::from(caption.to_owned()),
-        },
-    }
-}
-
-/// The card for one hit, shared by the search page and the quick search so a hit looks and
-/// links the same in both. `compact` is the mixed list, where the subtitle leads with the kind
-/// and a song names its album. A local hit carries the library's local file badge unless every
-/// hit is local. The caller decides what a press and the play button do.
-pub(crate) fn hit_card(hit: &Hit, place: usize, compact: bool, current: bool, cx: &App) -> Card {
-    let theme = cx.theme();
-    let local = marks_local(hit, cx);
-    let meta = subtitle(hit, place, compact, theme);
-    let card = match hit {
-        Hit::Song(track) => Card::new(("song", place), track.name.clone())
-            .cover(track.cover.as_deref().map(str::to_owned))
-            .fallback("icons/music.svg")
-            .when(current, |card| card.tint(theme.primary))
-            .when(track.explicit, |card| card.explicit())
-            .trailing(
-                div()
-                    .flex_none()
-                    .whitespace_nowrap()
-                    .text_size(theme.text(Text::Small))
-                    .text_color(theme.muted_foreground)
-                    .font_features(tabular())
-                    .child(clock(track.duration)),
-            ),
-        Hit::Artist(artist) => Card::new(("artist", place), artist.name.clone())
-            .cover(artist.cover.clone())
-            .fallback(ui::PinKind::Artist.icon())
-            .circle()
-            .underline(),
-        Hit::Album(album) => Card::new(("album", place), album.name.clone())
-            .cover(album.cover.clone())
-            .fallback("icons/disc-3.svg")
-            .underline(),
-        Hit::Playlist(list) => Card::new(("playlist", place), list.name.clone())
-            .cover(list.cover.clone())
-            .fallback("icons/list.svg")
-            .underline(),
-        Hit::Station(station) => Card::new(("station", place), station.name.clone())
-            .cover(station.cover.clone())
-            .fallback("icons/radio.svg")
-            .stops()
-            .when(current, |card| card.tint(theme.primary)),
-    };
-
-    cards::marked_local(card, local)
-        .meta(meta)
-        .when_some(hit.pin(), Pinnable::pin)
-        .when(compact, Card::tucked)
-        // The mixed list tags each row with its kind, which the card's name leaves out.
-        .when(compact, |card| card.aria_description(noun(hit.kind())))
-}
-
-/// Whether `hit` carries the local file badge. A local hit does unless the session plays local
-/// files alone, when every hit is local and the badge would tell nothing apart.
-fn marks_local(hit: &Hit, cx: &App) -> bool {
-    !Sonora::global(cx).session.read(cx).local_only() && hit.is_local()
-}
-
-/// The line under a hit's name, where every artist, owner and album links to its page.
-fn subtitle(hit: &Hit, place: usize, compact: bool, theme: &Theme) -> AnyElement {
-    if let (Hit::Album(album), false) = (hit, compact) {
-        return cards::released(
-            format!("album-artist-{place}"),
-            album.year,
-            None,
-            &album.artist_refs,
-            album.artists.clone(),
-            theme,
-        )
-        .into_any_element();
-    }
-
-    let muted = theme.muted_foreground;
-    let (kind, id, artists, fallback) = match hit {
-        Hit::Song(track) => (
-            Kind::Song,
-            format!("song-artist-{place}"),
-            &*track.artist_refs,
-            SharedString::from(track.artists.clone()),
-        ),
-        Hit::Album(album) => (
-            Kind::Album,
-            format!("album-artist-{place}"),
-            &album.artist_refs[..],
-            album.artists.clone().into(),
-        ),
-        Hit::Playlist(list) if !list.owner.is_empty() => (
-            Kind::Playlist,
-            format!("playlist-owner-{place}"),
-            &[][..],
-            list.owner.clone().into(),
-        ),
-        Hit::Artist(_) | Hit::Playlist(_) | Hit::Station(_) => {
-            return ui::ClippedText::new("meta", meta(hit, compact)).into_any_element();
-        }
-    };
-
-    let links = InlineLinks::artists(id, artists, fallback, muted).truncate();
-    if !compact {
-        return links.into_any_element();
-    }
-
-    let album = match hit {
-        Hit::Song(track) if !track.album.is_empty() => Some(
-            InlineLinks::new(
-                format!("song-album-{place}"),
-                [InlineLink::new(
-                    track.album.clone(),
-                    track.album_id.clone().map(|id| id.text().into()),
-                )],
-                track.album.clone(),
-                muted,
-            )
-            .truncate()
-            .on_click(|id, cx| navigate(Destination::Album(id), cx)),
-        ),
-        _ => None,
-    };
-
-    div()
-        .flex()
-        .min_w_0()
-        .gap_1()
-        .child(div().flex_none().child(tag(kind)))
-        .child(links)
-        .when_some(album, |this, album| {
-            this.child(div().flex_none().child(BULLET)).child(album)
-        })
-        .into_any_element()
-}
-
-pub(crate) fn tag(kind: Kind) -> SharedString {
-    let noun = noun(kind);
-    t!("search-tag", kind = &noun)
-}
-
-fn held(saved: usize) -> SharedString {
-    match saved {
-        0 => noun(Kind::Artist),
-        count => t!("search-saved", count = count),
-    }
-}
-
-pub(crate) fn noun(kind: Kind) -> SharedString {
-    match kind {
-        Kind::Song => t!("kind-song"),
-        Kind::Artist => t!("kind-artist"),
-        Kind::Album => t!("kind-album"),
-        Kind::Playlist => t!("kind-playlist"),
-        Kind::Station => t!("kind-station"),
-    }
-}
-
 impl Focusable for SearchView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
@@ -1690,18 +1504,24 @@ impl Render for SearchView {
         let context_menu = self.context_menu.clone().map(|(target, position)| {
             let menu = match target {
                 HitMenu::Song(track) => self.track_menu.for_track(&track, cx),
-                HitMenu::Album(hit) => album_menu(
-                    album_of(&hit, cx),
-                    self.playback.clone(),
+                HitMenu::Album(hit) => Item::Album(album_of(&hit, cx)).menu(
                     &self.track_menu,
+                    self.playback.clone(),
+                    false,
                     cx,
                 ),
-                HitMenu::Playlist(hit) => {
-                    playlist_menu(playlist_of(&hit, cx), self.playback.clone(), cx)
-                }
-                HitMenu::Artist(hit) => {
-                    artist_menu(artist_of(&hit, cx), self.playback.clone(), false, cx)
-                }
+                HitMenu::Playlist(hit) => Item::Playlist(playlist_of(&hit, cx)).menu(
+                    &self.track_menu,
+                    self.playback.clone(),
+                    false,
+                    cx,
+                ),
+                HitMenu::Artist(hit) => Item::Artist(artist_of(&hit, cx)).menu(
+                    &self.track_menu,
+                    self.playback.clone(),
+                    false,
+                    cx,
+                ),
                 HitMenu::Station(listed) => station_menu(&listed, cx),
             };
 

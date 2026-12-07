@@ -23,7 +23,7 @@ use ui::{
 };
 
 use crate::shared::artist_links::ArtistLinks as _;
-use crate::shared::menus::{album_menu, playlist_menu};
+use crate::shared::menus::Item;
 use crate::shared::trouble;
 
 use crate::chrome::tools::{self, Sliders};
@@ -823,17 +823,15 @@ impl DetailView {
         let id = detail.id()?.to_owned();
         let header = detail.header()?;
 
-        Some(match header.kind {
-            Collection::Album => {
-                let menus = self.table.read(cx).delegate().source().menu();
-                album_menu(detail.album()?.clone(), self.playback.clone(), menus, cx)
-            }
+        let item = match header.kind {
+            Collection::Album => Item::Album(detail.album()?.clone()),
             Collection::Playlist => {
                 let saved = Sonora::global(cx).library.read(cx).playlist(&id).cloned();
-                let playlist = saved.or_else(|| detail.playlist().cloned())?;
-                playlist_menu(playlist, self.playback.clone(), cx)
+                Item::Playlist(saved.or_else(|| detail.playlist().cloned())?)
             }
-        })
+        };
+        let menus = self.table.read(cx).delegate().source().menu();
+        Some(item.menu(menus, self.playback.clone(), false, cx))
     }
 }
 

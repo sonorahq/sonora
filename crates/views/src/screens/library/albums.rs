@@ -20,7 +20,7 @@ use crate::shared::cells::{
     ArtistsCell, ArtworkCell, DATE, IndexCell, NUMBER, TRAILING, TextCell, YEAR,
 };
 use crate::shared::format;
-use crate::shared::menus::{ItemMenu, album_menu};
+use crate::shared::menus::{Item, ItemMenu};
 use crate::shared::pins::Pinned as _;
 use crate::shared::text::{folded, holds};
 use crate::shared::tracks::initial;
@@ -419,12 +419,8 @@ impl TableSource for AlbumSource {
     }
 
     fn context_menu(&self, rows: &[usize], _visible: &[AlbumField], cx: &App) -> Option<Menu> {
-        Some(album_menu(
-            self.at(*rows.first()?, cx)?,
-            self.playback.clone(),
-            &self.menu,
-            cx,
-        ))
+        let album = self.at(*rows.first()?, cx)?;
+        Some(Item::Album(album).menu(&self.menu, self.playback.clone(), false, cx))
     }
 
     fn context_menu_will_open(&self, _rows: &[usize], cx: &App) {
