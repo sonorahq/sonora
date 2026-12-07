@@ -4,8 +4,8 @@ use i18n::t;
 use state::{FullscreenControlsAutohide, SideTab};
 use ui::{Button, MenuItem, Picker, Switch, VisualizerStyle};
 
-use super::rows::SettingsButton as _;
 use super::{Group, Row, SettingsView, Slot};
+use crate::shared::row_button::RowButton as _;
 
 /// The views of the fullscreen player the visualizer can be drawn in, with the id each one's
 /// menu item goes by and the key of its name. `None` is the cover alone.
@@ -56,7 +56,7 @@ impl SettingsView {
             .icon("icons/palette.svg")
             .chip(
                 t!("settings-ambient-short"),
-                t!("settings-ambient"),
+                Some(t!("settings-ambient")),
                 ambient,
                 cx,
             )
@@ -69,7 +69,7 @@ impl SettingsView {
             .icon("icons/loader-circle.svg")
             .chip(
                 t!("settings-ambient-motion-short"),
-                t!("settings-ambient-motion"),
+                Some(t!("settings-ambient-motion")),
                 motion && ambient,
                 cx,
             )

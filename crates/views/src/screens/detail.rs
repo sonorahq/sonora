@@ -393,8 +393,8 @@ impl DetailView {
         }
         self.sorted = Some(key.clone());
 
-        let sorting = self.settings.read(cx).sorting(&key);
-        self.table.clone().set_sorting(sorting.flatten(), cx);
+        let sorting = TableMemory::of(&key).sorting(&self.settings, cx);
+        self.table.clone().set_sorting(sorting, cx);
     }
 
     fn persist(&mut self, cx: &mut Context<Self>) {

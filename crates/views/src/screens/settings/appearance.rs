@@ -12,9 +12,10 @@ use ui::{
 };
 
 use super::Row;
-use super::rows::{Announced as _, SettingsButton as _, grid};
+use super::rows::{Announced as _, Stepper, grid};
 use super::{Group, SettingsView, Slot, TYPEFACES};
 use crate::shared::popups::matches_query;
+use crate::shared::row_button::RowButton as _;
 
 /// The website's gallery of themes people made, whose install buttons hand a theme to Sonora.
 const COMMUNITY_THEMES: &str = "https://sonorahq.org/themes";
@@ -242,7 +243,7 @@ impl SettingsView {
                 .icon("icons/monitor.svg")
                 .chip(
                     t!("settings-blur-window-short"),
-                    t!("settings-blur-window"),
+                    Some(t!("settings-blur-window")),
                     look.blur_window && !opaque,
                     cx,
                 )
@@ -270,7 +271,7 @@ impl SettingsView {
             .icon("icons/blend.svg")
             .chip(
                 t!("settings-blur-ui-short"),
-                t!("settings-blur"),
+                Some(t!("settings-blur")),
                 look.blur,
                 cx,
             )
@@ -301,45 +302,26 @@ impl SettingsView {
         let overrides = self.settings.read(cx).theme_overrides();
         let typeface = self.typeface_picker(cx);
 
-        let step = move |id: &'static str, label: &'static str, name: &'static str, delta: f32| {
-            let overrides = overrides.clone();
+        let step = |delta: f32| {
             let wanted = (look.font + delta).clamp(MIN_FONT, MAX_FONT);
-
-            Button::new(id)
-                .label(label)
-                .name(i18n::lookup(name, None))
-                .small()
-                .outline()
-                .disabled(wanted == look.font)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.settings
-                        .update(cx, |settings, cx| settings.set_font_size(wanted, cx));
-                    Theme::set(
-                        Look {
-                            font: wanted,
-                            ..look
-                        },
-                        &overrides,
-                        cx,
-                    );
-                    cx.notify();
-                }))
+            (wanted != look.font).then_some(wanted)
         };
 
-        let size = div()
-            .id("settings-font-size")
-            .role(Role::Group)
-            .aria_label(t!("settings-font"))
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(step("font-smaller", "−", "settings-font-smaller", -1.))
-            .child(
-                Label::new(font_px(look.font))
-                    .steady([font_px(MIN_FONT), font_px(MAX_FONT)])
-                    .spoken("settings-font-value"),
-            )
-            .child(step("font-larger", "+", "settings-font-larger", 1.));
+        let size = Stepper::new(
+            Label::new(font_px(look.font))
+                .steady([font_px(MIN_FONT), font_px(MAX_FONT)])
+                .spoken("settings-font-value"),
+        )
+        .group("settings-font-size", t!("settings-font"))
+        .lower("font-smaller", t!("settings-font-smaller"), step(-1.))
+        .higher("font-larger", t!("settings-font-larger"), step(1.))
+        .on_step(cx.listener(move |this, wanted: &f32, _, cx| {
+            let font = *wanted;
+            this.settings
+                .update(cx, |settings, cx| settings.set_font_size(font, cx));
+            Theme::set(Look { font, ..look }, &overrides, cx);
+            cx.notify();
+        }));
         let actions = div()
             .flex()
             .items_center()

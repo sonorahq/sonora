@@ -8,10 +8,11 @@ use i18n::t;
 use state::{Channel, Contributor, Contributors, UpdateState};
 use ui::{ActiveTheme as _, Avatar, Button, Glowing as _, Label, Switch, Text};
 
-use super::rows::{Row, SettingsButton as _};
+use super::rows::Row;
 use super::{Beside, Group, SettingsView, Slot};
 use crate::shared::confirm::Confirm;
 use crate::shared::format::relative_stamp;
+use crate::shared::row_button::RowButton as _;
 
 /// How large the app icon stands, in covers.
 const MARK_TILE: f32 = 0.5;
@@ -264,9 +265,8 @@ impl SettingsView {
             .child(img(APP_ICON).size(tile).flex_none())
             .child(
                 Label::new(t!("common-sonora"))
-                    .heading("settings-about-name", 2)
-                    .text_size(theme.text(Text::Title))
-                    .font_weight(FontWeight::SEMIBOLD),
+                    .title()
+                    .heading("settings-about-name", 2),
             )
     }
 

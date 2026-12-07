@@ -39,7 +39,7 @@ pub trait Faint: Styled + Sized {
 impl<T: Styled> Faint for T {}
 
 /// A line of text in one of the app's looks. Caller styles go over the look's own. Screen
-/// readers reach it once `spoken` or `heading` gives it an id.
+/// readers reach it once `spoken`, `heading` or `status` gives it an id.
 #[derive(IntoElement)]
 pub struct Label {
     text: SharedString,
@@ -76,6 +76,8 @@ enum Voice {
     Label,
     /// A heading at this level, one for a page title and two for a section.
     Heading(usize),
+    /// A status, which screen readers announce as it appears and changes.
+    Status,
 }
 
 impl Label {
@@ -131,6 +133,12 @@ impl Label {
     /// rather than in the capitals an eyebrow is drawn in.
     pub fn heading(self, id: impl Into<ElementId>, level: usize) -> SpokenLabel {
         self.voiced(id, Voice::Heading(level))
+    }
+
+    /// Lets screen readers reach the text under `id` as a status, which they announce as it
+    /// appears, for the line an empty page shows in place of its content.
+    pub fn status(self, id: impl Into<ElementId>) -> SpokenLabel {
+        self.voiced(id, Voice::Status)
     }
 
     fn voiced(self, id: impl Into<ElementId>, voice: Voice) -> SpokenLabel {
@@ -227,6 +235,7 @@ impl RenderOnce for SpokenLabel {
         match self.voice {
             Voice::Label => label.role(Role::Label).aria_value(said),
             Voice::Heading(level) => label.role(Role::Heading).aria_level(level).aria_label(said),
+            Voice::Status => label.role(Role::Status).aria_label(said),
         }
     }
 }

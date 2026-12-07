@@ -61,14 +61,12 @@ impl SettingsView {
         let on = self.settings.read(cx).scrobbles(slug);
         let label = t!("settings-scrobble-provider", provider = name);
 
-        Row::new(
-            label.clone(),
-            Switch::new("scrobble-provider", on)
-                .name(label)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.settings
-                        .update(cx, |settings, cx| settings.set_scrobbles(slug, !on, cx));
-                })),
+        Row::switch(
+            label,
+            Switch::new("scrobble-provider", on).on_click(cx.listener(move |this, _, _, cx| {
+                this.settings
+                    .update(cx, |settings, cx| settings.set_scrobbles(slug, !on, cx));
+            })),
         )
         .into_any_element()
     }

@@ -13,9 +13,10 @@ use ui::{
 };
 
 use crate::shared::format::percent;
+use crate::shared::row_button::RowButton as _;
 
 use super::Row;
-use super::rows::SettingsButton as _;
+use super::rows::Stepper;
 use super::{Group, SettingsView, Slot};
 
 /// A lyrics source being dragged within the priority list. It draws as a chip under the cursor
@@ -117,34 +118,31 @@ impl SettingsView {
         apply: fn(&mut AppSettings, f32, &mut Context<AppSettings>),
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let step =
-            move |suffix: &'static str, label: &'static str, name: &'static str, delta: f32| {
-                let wanted = (scale + delta).clamp(MIN_LYRICS_SCALE, MAX_LYRICS_SCALE);
+        let step = |delta: f32| {
+            let wanted = (scale + delta).clamp(MIN_LYRICS_SCALE, MAX_LYRICS_SCALE);
+            (wanted != scale).then_some(wanted)
+        };
 
-                Button::new(SharedString::from(format!("{id}-{suffix}")))
-                    .label(label)
-                    .name(i18n::lookup(name, None))
-                    .small()
-                    .outline()
-                    .disabled(wanted == scale)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.settings
-                            .update(cx, |settings, cx| apply(settings, wanted, cx));
-                        cx.notify();
-                    }))
-            };
-
-        let actions = div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(step("smaller", "\u{2212}", "settings-font-smaller", -0.1))
-            .child(
-                Label::new(percent(scale))
-                    .steady([percent(MIN_LYRICS_SCALE), percent(MAX_LYRICS_SCALE)])
-                    .spoken(SharedString::from(format!("{id}-value"))),
-            )
-            .child(step("larger", "+", "settings-font-larger", 0.1));
+        let actions = Stepper::new(
+            Label::new(percent(scale))
+                .steady([percent(MIN_LYRICS_SCALE), percent(MAX_LYRICS_SCALE)])
+                .spoken(SharedString::from(format!("{id}-value"))),
+        )
+        .lower(
+            SharedString::from(format!("{id}-smaller")),
+            t!("settings-font-smaller"),
+            step(-0.1),
+        )
+        .higher(
+            SharedString::from(format!("{id}-larger")),
+            t!("settings-font-larger"),
+            step(0.1),
+        )
+        .on_step(cx.listener(move |this, wanted: &f32, _, cx| {
+            this.settings
+                .update(cx, |settings, cx| apply(settings, *wanted, cx));
+            cx.notify();
+        }));
 
         Row::new(i18n::lookup(title, None), actions).into_any_element()
     }

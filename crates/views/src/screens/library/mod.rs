@@ -273,13 +273,6 @@ impl LibraryView {
     ) -> Self {
         let width = Page::table_width(window, cx);
         let settings = Sonora::global(cx).settings.clone();
-        let stored = |section: Section, cx: &App| {
-            let settings = settings.read(cx);
-            (
-                settings.table(section.key()),
-                settings.sorting(section.key()),
-            )
-        };
         let viewed =
             |section: Section, cx: &App| settings.read(cx).view_or(section.key(), section.mode());
         let views = Section::ALL.map(|section| viewed(section, cx));
@@ -309,11 +302,7 @@ impl LibraryView {
             let mut delegate = TableDelegate::new(source, width, cx)
                 .with_column_menu(&PINNED)
                 .with_sort(TrackField::AddedAt, RECENT, cx);
-            let (layout, sorting) = stored(Section::Songs, cx);
-            delegate.set_layout(layout, cx);
-            if let Some(sorting) = sorting {
-                delegate.set_sorting(sorting, cx);
-            }
+            TableMemory::of(Section::Songs.key()).recall(&settings, &mut delegate, cx);
             TableState::new(delegate, cx).follow(&scrollbar, cx)
         });
         let albums = cx.new(|cx| {
@@ -323,11 +312,7 @@ impl LibraryView {
             let mut delegate = TableDelegate::new(source, width, cx)
                 .with_column_menu(&PINNED)
                 .with_sort(AlbumField::AddedAt, RECENT, cx);
-            let (layout, sorting) = stored(Section::Albums, cx);
-            delegate.set_layout(layout, cx);
-            if let Some(sorting) = sorting {
-                delegate.set_sorting(sorting, cx);
-            }
+            TableMemory::of(Section::Albums.key()).recall(&settings, &mut delegate, cx);
             TableState::new(delegate, cx).follow(&scrollbar, cx)
         });
         let playlists = cx.new(|cx| {
@@ -335,11 +320,7 @@ impl LibraryView {
             let mut delegate = TableDelegate::new(source, width, cx)
                 .with_column_menu(&PINNED)
                 .with_sort(PlaylistField::Modified, RECENT, cx);
-            let (layout, sorting) = stored(Section::Playlists, cx);
-            delegate.set_layout(layout, cx);
-            if let Some(sorting) = sorting {
-                delegate.set_sorting(sorting, cx);
-            }
+            TableMemory::of(Section::Playlists.key()).recall(&settings, &mut delegate, cx);
             TableState::new(delegate, cx).follow(&scrollbar, cx)
         });
         let artists = cx.new(|cx| {
@@ -347,11 +328,7 @@ impl LibraryView {
             let mut delegate = TableDelegate::new(source, width, cx)
                 .with_column_menu(&PINNED)
                 .with_sort(ArtistField::AddedAt, RECENT, cx);
-            let (layout, sorting) = stored(Section::Artists, cx);
-            delegate.set_layout(layout, cx);
-            if let Some(sorting) = sorting {
-                delegate.set_sorting(sorting, cx);
-            }
+            TableMemory::of(Section::Artists.key()).recall(&settings, &mut delegate, cx);
             TableState::new(delegate, cx).follow(&scrollbar, cx)
         });
 

@@ -417,13 +417,7 @@ impl Render for RadioView {
                 Mode::List => page.table(&self.table),
             })
             .when_some(note, |this, note| {
-                this.child(
-                    div()
-                        .id("radio-empty")
-                        .role(Role::Status)
-                        .aria_label(note.clone())
-                        .child(Label::new(note).vacant()),
-                )
+                this.child(Label::new(note).vacant().status("radio-empty"))
             });
 
         div()

@@ -1200,13 +1200,10 @@ impl SearchView {
         let seats = self.seats(only, cx);
         let combined = only == Kind::ALL;
         if seats.is_empty() {
-            let title = t!("search-no-matches");
-            let empty = div()
-                .id(SharedString::from(format!("{id}-empty")))
-                .role(Role::Status)
-                .aria_label(title.clone())
+            let empty = Label::new(t!("search-no-matches"))
+                .vacant()
                 .flex_none()
-                .child(Label::new(title).vacant());
+                .status(SharedString::from(format!("{id}-empty")));
             return match lead {
                 Some(lead) => div()
                     .flex()

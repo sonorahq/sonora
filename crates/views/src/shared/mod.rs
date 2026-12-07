@@ -28,6 +28,7 @@ pub(crate) mod pins;
 pub(crate) mod playlist_editor;
 pub(crate) mod popups;
 pub(crate) mod powerbar;
+pub(crate) mod row_button;
 pub(crate) mod seek;
 pub(crate) mod shell_swap;
 pub(crate) mod shelved;

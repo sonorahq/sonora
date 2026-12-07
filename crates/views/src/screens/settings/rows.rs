@@ -1,10 +1,13 @@
+use std::rc::Rc;
+
 use gpui::accesskit::{Role, Toggled};
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Div, Hsla, PathBuilder, Pixels, SharedString, Window, canvas, div, point, px,
+    AnyElement, App, Div, ElementId, Hsla, PathBuilder, Pixels, SharedString, Window, canvas, div,
+    point, px,
 };
 use i18n::t;
-use ui::{ActiveTheme as _, Button, Label, OptionCard, Room, Switch};
+use ui::{ActiveTheme as _, Button, Label, OptionCard, Room, SpokenLabel, Switch};
 
 use super::SettingsView;
 
@@ -13,12 +16,6 @@ use super::SettingsView;
 const DASH: Pixels = px(6.);
 const DASH_GAP: Pixels = px(4.);
 const DASH_WIDTH: Pixels = px(1.);
-
-/// How strongly a chip that is on fills with the accent, under the pointer and at rest, and
-/// how strongly its border takes it.
-const CHIP_FILL: f32 = 0.12;
-const CHIP_HOVER: f32 = 0.2;
-const CHIP_EDGE: f32 = 0.55;
 
 /// One row of a group: the label at the start and the control at the end. A description waits
 /// behind an info mark after the label, a warning behind a red mark before the control, and
@@ -185,6 +182,123 @@ impl RenderOnce for Row {
     }
 }
 
+/// What a stepper does with the value a button steps to.
+type OnStep<V> = Rc<dyn Fn(&V, &mut Window, &mut App) + 'static>;
+
+/// A value between a minus and a plus button that step it, for the end of a row. Each button
+/// carries the value it steps to and hands it to `on_step`, and one with nowhere to step is
+/// disabled. Screen readers hear each button by its name and the value as text, all inside one
+/// group once `group` names it.
+#[derive(IntoElement)]
+pub(super) struct Stepper<V: Copy + 'static> {
+    value: SpokenLabel,
+    group: Option<(ElementId, SharedString)>,
+    lower: Option<Step<V>>,
+    higher: Option<Step<V>>,
+    on_step: Option<OnStep<V>>,
+}
+
+/// One of a stepper's buttons and the value it steps to, `None` while it cannot step further.
+struct Step<V> {
+    id: ElementId,
+    name: SharedString,
+    next: Option<V>,
+}
+
+impl<V: Copy + 'static> Stepper<V> {
+    pub(super) fn new(value: SpokenLabel) -> Self {
+        Self {
+            value,
+            group: None,
+            lower: None,
+            higher: None,
+            on_step: None,
+        }
+    }
+
+    /// Gathers the buttons and the value into a group that screen readers hear as `name`.
+    pub(super) fn group(mut self, id: impl Into<ElementId>, name: SharedString) -> Self {
+        self.group = Some((id.into(), name));
+        self
+    }
+
+    /// The minus button, which screen readers hear as `name` and which steps to `next`.
+    pub(super) fn lower(
+        mut self,
+        id: impl Into<ElementId>,
+        name: SharedString,
+        next: Option<V>,
+    ) -> Self {
+        self.lower = Some(Step {
+            id: id.into(),
+            name,
+            next,
+        });
+        self
+    }
+
+    /// The plus button, which screen readers hear as `name` and which steps to `next`.
+    pub(super) fn higher(
+        mut self,
+        id: impl Into<ElementId>,
+        name: SharedString,
+        next: Option<V>,
+    ) -> Self {
+        self.higher = Some(Step {
+            id: id.into(),
+            name,
+            next,
+        });
+        self
+    }
+
+    /// Runs `on_step` with the value a button steps to.
+    pub(super) fn on_step(mut self, on_step: impl Fn(&V, &mut Window, &mut App) + 'static) -> Self {
+        self.on_step = Some(Rc::new(on_step));
+        self
+    }
+}
+
+impl<V: Copy + 'static> RenderOnce for Stepper<V> {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let Self {
+            value,
+            group,
+            lower,
+            higher,
+            on_step,
+        } = self;
+        let button = |step: Step<V>, label: &'static str| {
+            let handler = step.next.zip(on_step.clone());
+            Button::new(step.id)
+                .label(label)
+                .name(step.name)
+                .small()
+                .outline()
+                .disabled(step.next.is_none())
+                .when_some(handler, |button, (next, on_step)| {
+                    button.on_click(move |_, window, cx| on_step(&next, window, cx))
+                })
+        };
+        let steps = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .children(lower.map(|step| button(step, "\u{2212}")))
+            .child(value)
+            .children(higher.map(|step| button(step, "+")));
+
+        match group {
+            Some((id, name)) => steps
+                .id(id)
+                .role(Role::Group)
+                .aria_label(name)
+                .into_any_element(),
+            None => steps.into_any_element(),
+        }
+    }
+}
+
 impl SettingsView {
     /// Whether Soloist plays Spotify right now, which takes some settings out of use.
     pub(super) fn soloist_plays(&self, cx: &App) -> bool {
@@ -287,55 +401,6 @@ impl RenderOnce for DashedOutline {
     }
 }
 
-/// The looks a settings page gives a button.
-pub(super) trait SettingsButton: Sized {
-    /// Makes the button a row that opens a page of its own, ending in a chevron. The whole row
-    /// is the button, and a `detail` stands in muted text before the chevron.
-    fn drill(self, cx: &App) -> Self;
-
-    /// Makes the button a row that opens something outside Sonora, a page in the browser or a
-    /// file, marked so.
-    fn outward(self, cx: &App) -> Self;
-
-    /// Makes the button a chip for one setting that turns on and off: its icon and short
-    /// `label` in a bordered button, washed and edged with the accent while `on` and muted while
-    /// off. A few stand side by side at the end of one row, so related switches share it.
-    /// Screen readers hear a toggle button called `name`, the setting's full name, since the
-    /// short label leans on the row's.
-    fn chip(self, label: SharedString, name: SharedString, on: bool, cx: &App) -> Self;
-}
-
-impl SettingsButton for Button {
-    fn drill(self, cx: &App) -> Self {
-        whole(self, "icons/chevron-right.svg", cx)
-    }
-
-    fn outward(self, cx: &App) -> Self {
-        whole(self, "icons/external-link.svg", cx)
-    }
-
-    fn chip(self, label: SharedString, name: SharedString, on: bool, cx: &App) -> Self {
-        let theme = cx.theme();
-        // a chip whose label already says it all is named by its label alone, so it is read once
-        let named = name != label;
-
-        self.outline()
-            .small()
-            .label(label)
-            .when(named, |chip| chip.name(name))
-            .toggled(on)
-            .map(|chip| match on {
-                true => chip
-                    .fill(
-                        theme.primary.opacity(CHIP_FILL),
-                        theme.primary.opacity(CHIP_HOVER),
-                    )
-                    .border_color(theme.primary.opacity(CHIP_EDGE)),
-                false => chip.tint(theme.muted_foreground),
-            })
-    }
-}
-
 /// The grid option cards stand in: `columns` across where the page is wide, fewer as it narrows.
 pub(super) fn grid(columns: u16, window: &Window, cx: &App) -> Div {
     let columns = match super::Layout::of(window, cx).room() {
@@ -345,16 +410,4 @@ pub(super) fn grid(columns: u16, window: &Window, cx: &App) -> Div {
         Room::Wide | Room::Vast | Room::Grand => columns,
     };
     div().grid().grid_cols(columns.max(1)).gap_3()
-}
-
-/// A row that is one button from edge to edge, ending in `trailing`. Its hover reaches a little
-/// past the column on both sides, so the label still lines up with the rows around it.
-fn whole(button: Button, trailing: &'static str, cx: &App) -> Button {
-    button
-        .ghost()
-        .trailing(trailing)
-        .h(cx.theme().metrics.list_row)
-        .mx_neg_3()
-        .px_3()
-        .gap_3()
 }

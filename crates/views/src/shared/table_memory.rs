@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use gpui::{App, Entity};
 
 use state::{AppSettings, FilterValue};
-use ui::{Filter, FilterChange, Listing};
+use ui::{Filter, FilterChange, Listing, Sorting, TableDelegate, TableSource};
 
 /// Where a table's column layout, sort and filters are kept in `AppSettings`. The layout lives
 /// under `layout` and the sort and filters under `sort`, which tells apart tables that share
@@ -21,6 +21,26 @@ impl<'a> TableMemory<'a> {
             layout: key,
             sort: key,
         }
+    }
+
+    /// Gives a table being built its stored layout and sort. A table with no sort stored keeps
+    /// the one it was built with.
+    pub(crate) fn recall<S: TableSource>(
+        self,
+        settings: &Entity<AppSettings>,
+        delegate: &mut TableDelegate<S>,
+        cx: &App,
+    ) {
+        let settings = settings.read(cx);
+        delegate.set_layout(settings.table(self.layout), cx);
+        if let Some(sorting) = settings.sorting(self.sort) {
+            delegate.set_sorting(sorting, cx);
+        }
+    }
+
+    /// The stored sort, `None` for a table left unsorted or with no sort stored.
+    pub(crate) fn sorting(self, settings: &Entity<AppSettings>, cx: &App) -> Option<Sorting> {
+        settings.read(cx).sorting(self.sort).flatten()
     }
 
     /// Saves the table's layout, sort and filters as they stand now.

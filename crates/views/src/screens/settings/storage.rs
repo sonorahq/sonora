@@ -6,9 +6,9 @@ use state::{Network, Shelf, Sonora};
 use ui::{ActiveTheme as _, Button, Label, Switch};
 
 use super::Row;
-use super::rows::SettingsButton as _;
 use super::{Group, SettingsView, Slot};
 use crate::shared::confirm::{Confirm, Kind};
+use crate::shared::row_button::RowButton as _;
 
 /// The bytes in a gigabyte, the unit the cache limit is set in.
 const GIGABYTE: u64 = 1 << 30;

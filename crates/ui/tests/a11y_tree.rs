@@ -812,6 +812,29 @@ async fn spoken_vacant_names_itself_from_its_value(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+async fn status_vacant_announces_itself(cx: &mut TestAppContext) {
+    let lines = open_probe(cx, |window, cx| {
+        let element = Label::new("No matches")
+            .vacant()
+            .status("no-matches")
+            .render(window, cx)
+            .into_element();
+        snapshot("status-vacant", &element)
+    });
+    let lines = rendered(&lines, "status-vacant");
+    assert!(
+        lines.iter().any(|line| line.contains("role=Status")),
+        "status vacancy exposes no Role::Status, screen readers miss it: {lines:?}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("name=Some(\"No matches\")")),
+        "status vacancy is announced as nothing: {lines:?}"
+    );
+}
+
+#[gpui::test]
 async fn silent_radio_stays_out_of_the_tree(cx: &mut TestAppContext) {
     let lines = open_probe(cx, |window, cx| {
         let element = Radio::new("provider-radio", true)

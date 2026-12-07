@@ -130,10 +130,9 @@ impl SettingsView {
         let on = self.playback.read(cx).keep_tracks();
         let unavailable = self.soloist_plays(cx);
 
-        Row::new(
+        Row::switch(
             t!("settings-keep-tracks"),
             Switch::new("keep-tracks", on)
-                .name(t!("settings-keep-tracks"))
                 .disabled(unavailable)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.playback

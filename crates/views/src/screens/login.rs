@@ -6,12 +6,13 @@ use crate::shared::popups::{AccountPicker, CookiePrompt, Credentials, Credential
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, Entity, FontWeight, Hsla, IntoElement, Pixels, Point,
-    Render, SharedString, Task, Window, div, hsla, img, point, px, relative, svg,
+    AnyElement, App, ClipboardItem, Context, Entity, Hsla, IntoElement, Pixels, Point, Render,
+    SharedString, Task, Window, div, hsla, img, point, px, relative, svg,
 };
 use i18n::t;
 use music::{AccountChoices, SignIn, SignInPrompt};
 
+use crate::shared::row_button::RowButton as _;
 use crate::shared::sign_in::SignInChoice as _;
 use state::{ProviderInfo, Session, SessionState, Sonora, Usage};
 use ui::ActiveTheme as _;
@@ -294,12 +295,7 @@ impl LoginView {
             .items_center()
             .gap_2()
             .child(img(APP_ICON).size(ICON).mb_2())
-            .child(
-                Label::new(title)
-                    .heading("login-title", 1)
-                    .text_size(theme.text(Text::Title))
-                    .font_weight(FontWeight::SEMIBOLD),
-            )
+            .child(Label::new(title).title().heading("login-title", 1))
             .child(
                 div()
                     .id("login-status")
@@ -345,17 +341,12 @@ impl LoginView {
                 .hint()
                 .map(|words| Hint::new(SharedString::from(format!("login-hint-{slug}")), words));
             Button::new(SharedString::from(format!("login-{slug}")))
-                .ghost()
                 .group(group)
                 .leading(mark)
                 .label(info.name)
                 .when_some(hint, |this, hint| this.beside(hint))
                 .detail(detail)
-                .trailing("icons/chevron-right.svg")
-                .h(theme.metrics.list_row)
-                .mx_neg_3()
-                .px_3()
-                .gap_3()
+                .drill(cx)
                 .disabled(pending && !busy)
                 .aria_position_in_set(index + 1)
                 .aria_size_of_set(count)

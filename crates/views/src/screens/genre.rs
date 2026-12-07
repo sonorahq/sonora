@@ -190,13 +190,8 @@ impl Render for GenreView {
                                 )
                             })
                             .when(empty, |this| {
-                                let label = t!("genre-empty");
                                 this.child(
-                                    div()
-                                        .id("genre-empty")
-                                        .role(Role::Status)
-                                        .aria_label(label.clone())
-                                        .child(Label::new(label).vacant()),
+                                    Label::new(t!("genre-empty")).vacant().status("genre-empty"),
                                 )
                             })
                             .children(shelves),

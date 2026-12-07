@@ -172,8 +172,6 @@ impl ArtistView {
         let scrollbar = cx.new(|_| Scrollbar::new(ScrollHandle::new()).watching(id));
         let playlist_scrollbar = cx.new(|_| Scrollbar::inset().watching(id));
         let settings = Sonora::global(cx).settings.clone();
-        let saved = settings.read(cx).table(SECTION);
-        let sorting = settings.read(cx).sorting(SECTION);
         let mode = settings.read(cx).view_or(SECTION, Mode::List);
         let columns = crate::shared::tracks::artist_columns(
             Sonora::global(cx)
@@ -206,9 +204,8 @@ impl ArtistView {
             .with_artist(detail.clone());
             let source = source.table(cx.weak_entity());
             let mut delegate = TableDelegate::new(source, width, cx);
-            delegate.set_layout(saved, cx);
+            TableMemory::of(SECTION).recall(&settings, &mut delegate, cx);
             delegate.set_limit(Some(LISTED), cx);
-            delegate.set_sorting(sorting.flatten(), cx);
             TableState::new(delegate, cx).follow(&scrollbar, cx)
         });
 
