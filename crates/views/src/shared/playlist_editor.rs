@@ -217,28 +217,17 @@ impl PlaylistEditor {
         }
         let chosen = *shelf;
         let options = [
-            (
-                "playlist-shelf-streaming",
-                SharedString::from(provider),
-                Shelf::Streaming,
-            ),
-            (
-                "playlist-shelf-local",
-                t!("common-local-files"),
-                Shelf::Local,
-            ),
+            (SharedString::from(provider), Shelf::Streaming),
+            (t!("common-local-files"), Shelf::Local),
         ];
-        let bar = TabBar::new("playlist-shelf")
-            .name(t!("playlist-create-shelf"))
-            .flex_none()
-            .items(options.map(|(id, label, option)| {
-                Button::new(id)
-                    .label(label)
-                    .small()
-                    .ghost()
-                    .selected(option == chosen)
-                    .on_click(cx.listener(move |this, _, _, cx| this.choose_shelf(option, cx)))
-            }));
+        let bar = TabBar::segmented(
+            "playlist-shelf",
+            options.map(|(label, option)| (option, label)),
+            chosen,
+            cx.listener(|this, option: &Shelf, _, cx| this.choose_shelf(*option, cx)),
+        )
+        .name(t!("playlist-create-shelf"))
+        .flex_none();
         // The modal sets each child in a block that would stretch the bar to its full width.
         Some(div().flex().child(bar))
     }

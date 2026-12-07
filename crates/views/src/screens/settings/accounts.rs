@@ -16,7 +16,7 @@ use ui::{
     MenuItem, Modal, Picker, Radio, Room, Skeleton, Text, Theme, mix,
 };
 
-use super::rows::{dashed, drill};
+use super::rows::{DashedOutline, SettingsButton as _};
 use super::{Group, SettingsView, Slot};
 use crate::shared::device_code::device_code;
 use crate::shared::local;
@@ -172,7 +172,9 @@ impl SettingsView {
             })
             .collect::<Vec<_>>();
 
-        drill("accounts", t!("settings-accounts"), None, cx)
+        Button::new("accounts")
+            .label(t!("settings-accounts"))
+            .drill(cx)
             .aside(div().flex().items_center().gap_2().children(marks))
             .when_some(current, |row, current| row.aria_description(current))
             .on_click(|_, _, cx| navigate(Destination::Settings(SettingsPage::Accounts), cx))
@@ -264,14 +266,12 @@ impl SettingsView {
             count => t!("settings-local-folder-count", count = count),
         };
 
-        drill(
-            "music-folders",
-            t!("settings-music-folders"),
-            Some(value),
-            cx,
-        )
-        .on_click(|_, _, cx| navigate(Destination::Settings(SettingsPage::MusicFolders), cx))
-        .into_any_element()
+        Button::new("music-folders")
+            .label(t!("settings-music-folders"))
+            .detail(value)
+            .drill(cx)
+            .on_click(|_, _, cx| navigate(Destination::Settings(SettingsPage::MusicFolders), cx))
+            .into_any_element()
     }
 
     /// The row that opens the Subsonic library picker, saying which library the account reads.
@@ -284,14 +284,12 @@ impl SettingsView {
             several => t!("settings-subsonic-library-several", count = several.len()),
         };
 
-        drill(
-            "subsonic-library",
-            t!("settings-subsonic-library"),
-            Some(value),
-            cx,
-        )
-        .on_click(cx.listener(|this, _, _, cx| this.open_library_picker(cx)))
-        .into_any_element()
+        Button::new("subsonic-library")
+            .label(t!("settings-subsonic-library"))
+            .detail(value)
+            .drill(cx)
+            .on_click(cx.listener(|this, _, _, cx| this.open_library_picker(cx)))
+            .into_any_element()
     }
 
     /// Opens the library picker and has the session read the server's libraries. The cursor
@@ -1699,7 +1697,9 @@ impl RenderOnce for ProviderCard {
                 true => edge,
                 false => edge.opacity(0.),
             })
-            .when(!stored, |this| this.child(dashed(edge, theme.radius)))
+            .when(!stored, |this| {
+                this.child(DashedOutline::new(edge, theme.radius))
+            })
             .bg(fill)
             .on_hover(move |hovered, window, cx| {
                 fade.update(cx, |fade, _| fade.set(*hovered));

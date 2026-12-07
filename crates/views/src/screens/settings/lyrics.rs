@@ -12,7 +12,8 @@ use ui::{
     Switch, drop_gap, drop_marker, grip, tabular,
 };
 
-use super::rows::drill;
+use super::Row;
+use super::rows::SettingsButton as _;
 use super::{Group, SettingsView, Slot};
 
 /// A lyrics source being dragged within the priority list. It draws as a chip under the cursor
@@ -48,16 +49,14 @@ impl SettingsView {
     pub(super) fn lyrics_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let on = self.settings.read(cx).lyrics_enabled();
 
-        self.row(
+        Row::switch(
             t!("settings-lyrics"),
-            Switch::new("lyrics-enabled", on)
-                .name(t!("settings-lyrics"))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.settings
-                        .update(cx, |settings, cx| settings.set_lyrics_enabled(!on, cx));
-                }))
-                .into_any_element(),
+            Switch::new("lyrics-enabled", on).on_click(cx.listener(move |this, _, _, cx| {
+                this.settings
+                    .update(cx, |settings, cx| settings.set_lyrics_enabled(!on, cx));
+            })),
         )
+        .into_any_element()
     }
 
     pub(super) fn lyrics_sources_groups(&self) -> Vec<Group> {
@@ -70,17 +69,17 @@ impl SettingsView {
     pub(super) fn word_synced_first_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let on = self.settings.read(cx).lyrics_word_synced_first();
 
-        self.row(
+        Row::switch(
             t!("settings-lyrics-word-synced-first"),
-            Switch::new("lyrics-word-synced-first", on)
-                .name(t!("settings-lyrics-word-synced-first"))
-                .on_click(cx.listener(move |this, _, _, cx| {
+            Switch::new("lyrics-word-synced-first", on).on_click(cx.listener(
+                move |this, _, _, cx| {
                     this.settings.update(cx, |settings, cx| {
                         settings.set_lyrics_word_synced_first(!on, cx)
                     });
-                }))
-                .into_any_element(),
+                },
+            )),
         )
+        .into_any_element()
     }
 
     pub(super) fn panel_lyrics_size_row(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -145,23 +144,23 @@ impl SettingsView {
             )
             .child(step("larger", "+", "settings-font-larger", 0.1));
 
-        self.row(i18n::lookup(title, None), actions.into_any_element())
+        Row::new(i18n::lookup(title, None), actions).into_any_element()
     }
 
     pub(super) fn lyrics_for_local_files_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let on = self.settings.read(cx).lyrics_for_local_files();
 
-        self.row(
+        Row::switch(
             t!("settings-lyrics-for-local-files"),
-            Switch::new("lyrics-for-local-files", on)
-                .name(t!("settings-lyrics-for-local-files"))
-                .on_click(cx.listener(move |this, _, _, cx| {
+            Switch::new("lyrics-for-local-files", on).on_click(cx.listener(
+                move |this, _, _, cx| {
                     this.settings.update(cx, |settings, cx| {
                         settings.set_lyrics_for_local_files(!on, cx)
                     });
-                }))
-                .into_any_element(),
+                },
+            )),
         )
+        .into_any_element()
     }
 
     /// The row that opens the sources page, saying how many sources are on.
@@ -172,14 +171,12 @@ impl SettingsView {
             .filter(|provider| settings.lyrics_provider_enabled(provider))
             .count();
 
-        drill(
-            "lyrics-sources",
-            t!("settings-lyrics-sources"),
-            Some(t!("settings-lyrics-providers-selected", count = count)),
-            cx,
-        )
-        .on_click(|_, _, cx| navigate(Destination::Settings(SettingsPage::LyricsSources), cx))
-        .into_any_element()
+        Button::new("lyrics-sources")
+            .label(t!("settings-lyrics-sources"))
+            .detail(t!("settings-lyrics-providers-selected", count = count))
+            .drill(cx)
+            .on_click(|_, _, cx| navigate(Destination::Settings(SettingsPage::LyricsSources), cx))
+            .into_any_element()
     }
 
     /// Every lyrics source in one list. The ones that are on come first, in the order ties
@@ -369,46 +366,40 @@ impl SettingsView {
     pub(super) fn karaoke_lyrics_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let on = self.settings.read(cx).karaoke_lyrics();
 
-        self.row(
+        Row::switch(
             t!("settings-karaoke-lyrics"),
-            Switch::new("karaoke-lyrics", on)
-                .name(t!("settings-karaoke-lyrics"))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.settings
-                        .update(cx, |settings, cx| settings.set_karaoke_lyrics(!on, cx));
-                }))
-                .into_any_element(),
+            Switch::new("karaoke-lyrics", on).on_click(cx.listener(move |this, _, _, cx| {
+                this.settings
+                    .update(cx, |settings, cx| settings.set_karaoke_lyrics(!on, cx));
+            })),
         )
+        .into_any_element()
     }
 
     pub(super) fn blur_lyrics_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let on = self.settings.read(cx).blur_lyrics();
 
-        self.row(
+        Row::switch(
             t!("settings-blur-lyrics"),
-            Switch::new("blur-lyrics", on)
-                .name(t!("settings-blur-lyrics"))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.settings
-                        .update(cx, |settings, cx| settings.set_blur_lyrics(!on, cx));
-                }))
-                .into_any_element(),
+            Switch::new("blur-lyrics", on).on_click(cx.listener(move |this, _, _, cx| {
+                this.settings
+                    .update(cx, |settings, cx| settings.set_blur_lyrics(!on, cx));
+            })),
         )
+        .into_any_element()
     }
 
     pub(super) fn scroll_plain_lyrics_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let on = self.settings.read(cx).scroll_plain_lyrics();
 
-        self.row(
+        Row::switch(
             t!("settings-scroll-plain-lyrics"),
-            Switch::new("scroll-plain-lyrics", on)
-                .name(t!("settings-scroll-plain-lyrics"))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.settings
-                        .update(cx, |settings, cx| settings.set_scroll_plain_lyrics(!on, cx));
-                }))
-                .into_any_element(),
+            Switch::new("scroll-plain-lyrics", on).on_click(cx.listener(move |this, _, _, cx| {
+                this.settings
+                    .update(cx, |settings, cx| settings.set_scroll_plain_lyrics(!on, cx));
+            })),
         )
+        .into_any_element()
     }
 
     pub(super) fn romanized_lyrics_row(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -448,7 +439,7 @@ impl SettingsView {
                     })),
             );
 
-        self.row(t!("settings-romanized-lyrics"), action.into_any_element())
+        Row::new(t!("settings-romanized-lyrics"), action).into_any_element()
     }
 }
 

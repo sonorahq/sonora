@@ -7,7 +7,7 @@ use i18n::t;
 use state::{PlayerBarIsland, PlayerBarLayout};
 use ui::{ActiveTheme as _, OptionCard, Switch};
 
-use super::rows::{Announced as _, grid, segmented};
+use super::rows::{Announced as _, grid};
 use super::{Group, Row, SettingsView, Slot};
 
 /// How much of the page a transparent bar's miniature lets through. The real bar is far more
@@ -29,7 +29,7 @@ impl SettingsView {
     /// When the bar floats as an island, as one segmented control.
     pub(super) fn player_bar_island_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let chosen = self.settings.read(cx).player_bar_island();
-        let choices = segmented(
+        let choices = ui::TabBar::segmented(
             "player-bar-island",
             PlayerBarIsland::ALL.map(|island| (island, i18n::lookup(island.key(), None))),
             chosen,
@@ -39,7 +39,8 @@ impl SettingsView {
                     settings.set_player_bar_island(island, cx)
                 });
             }),
-        );
+        )
+        .flex_none();
         Row::new(
             t!("settings-player-bar-island"),
             choices

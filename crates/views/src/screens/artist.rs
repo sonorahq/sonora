@@ -884,22 +884,19 @@ impl ArtistView {
                 })
                 .when(!filters.is_empty(), |this| {
                     let chosen = self.release_filter;
-                    let bar = TabBar::new("artist-release-filters")
-                        .name(t!("artist-releases"))
-                        .max_w_full()
-                        .items(filters.into_iter().map(|filter| {
-                            Button::new(filter.id())
-                                .label(filter.label())
-                                .small()
-                                .ghost()
-                                .selected(chosen == filter)
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    if this.release_filter == filter {
-                                        return;
-                                    }
-                                    this.set_release_view(filter, false, grid.columns, window, cx);
-                                }))
-                        }));
+                    let bar = TabBar::segmented(
+                        "artist-release-filters",
+                        filters.into_iter().map(|filter| (filter, filter.label())),
+                        chosen,
+                        cx.listener(move |this, filter: &ReleaseFilter, window, cx| {
+                            if this.release_filter == *filter {
+                                return;
+                            }
+                            this.set_release_view(*filter, false, grid.columns, window, cx);
+                        }),
+                    )
+                    .name(t!("artist-releases"))
+                    .max_w_full();
                     // The column would stretch the bar to its full width.
                     this.child(div().flex().child(bar))
                 })

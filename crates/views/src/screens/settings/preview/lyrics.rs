@@ -11,6 +11,7 @@ use music::{LyricsLine, LyricsWord, RomanizedText, WritingSystem};
 use state::{RomanizationScripts, Sonora};
 use ui::{ActiveTheme as _, Theme};
 
+use super::PreviewFrame;
 use super::Stage;
 use crate::chrome::{VerseLook, verse, verse_gap, verse_sizes};
 use crate::screens::settings::Layout;
@@ -100,7 +101,7 @@ impl Render for LyricsPreview {
             .child(lines(look, sizes, height, &theme))
             .when(!on, |sheet| sheet.opacity(super::DIMMED));
 
-        super::framed(sheet, cx)
+        PreviewFrame::new(sheet)
     }
 }
 

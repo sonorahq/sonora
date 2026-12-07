@@ -56,7 +56,7 @@ impl SettingsView {
         let theme = *cx.theme();
         let (title, detail) = self.output_failure(cx);
 
-        self.row(
+        Row::new(
             title,
             div()
                 .id("settings-output-failure")
@@ -66,9 +66,9 @@ impl SettingsView {
                 .max_w(theme.metrics.cover * 2.)
                 .truncate()
                 .text_size(theme.text(Text::Label))
-                .text_color(theme.muted_foreground)
-                .into_any_element(),
+                .text_color(theme.muted_foreground),
         )
+        .into_any_element()
     }
 
     /// The failure row's title and detail.
@@ -128,7 +128,7 @@ impl SettingsView {
                 )
             });
 
-        self.row(
+        Row::new(
             t!("settings-sample-rate"),
             div()
                 .flex()
@@ -147,9 +147,9 @@ impl SettingsView {
                             .icon("icons/link.svg")
                             .on_click(move |_, _, cx| cx.open_url(&uri)),
                     )
-                })
-                .into_any_element(),
+                }),
         )
+        .into_any_element()
     }
 
     /// The switch that has a direct output run at the sample rate of each track. It means nothing
@@ -214,7 +214,7 @@ impl SettingsView {
             )
         });
 
-        self.row(
+        Row::new(
             t!("settings-buffer"),
             div()
                 .flex()
@@ -223,9 +223,9 @@ impl SettingsView {
                 .map(|row| match stepper {
                     Some((lower, higher)) => row.child(lower).child(buffer).child(higher),
                     None => row.child(buffer),
-                })
-                .into_any_element(),
+                }),
         )
+        .into_any_element()
     }
 
     /// The way into the equalizer: its name, a picker of every sound it can play, its switch and

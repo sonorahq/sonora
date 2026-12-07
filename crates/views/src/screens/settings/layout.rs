@@ -32,15 +32,6 @@ pub(crate) struct Layout {
     pub(crate) measured: bool,
 }
 
-/// What a page's title says and what stands at its end, both optional.
-#[derive(Default)]
-pub(crate) struct Heading {
-    /// The title in place of the page's own name, as while a search shows its results.
-    pub(crate) named: Option<SharedString>,
-    /// What stands at the title's end, as the switch that turns the page's feature on.
-    pub(crate) trailing: Option<AnyElement>,
-}
-
 /// The header's height as it last measured itself.
 #[derive(Default)]
 struct HeaderHeight(Option<Pixels>);
@@ -167,53 +158,91 @@ fn headline(label: SharedString, trailing: Option<AnyElement>, cx: &App) -> Div 
         .children(trailing)
 }
 
-/// Lays a settings page out in its column, centred in the content area: the title, then `body`,
-/// scrolling together from just under the floating header, into which they dissolve.
-/// `destination` names the page for its title unless `heading` names it, and the heading's
-/// trailing element stands at the title's end. The page sits out the frames before the header has
-/// measured itself, so it never jumps.
-pub(crate) fn frame(
-    destination: &Destination,
-    heading: Heading,
+/// A settings page laid out in its column, centred in the content area: the title, then the
+/// children, scrolling together from just under the floating header, into which they dissolve.
+/// The title is the page's own name unless `named` gives another. The page sits out the frames
+/// before the header has measured itself, so it never jumps.
+#[derive(IntoElement)]
+pub(crate) struct SettingsFrame {
     id: &'static str,
-    scrollbar: &Entity<Scrollbar>,
-    body: impl IntoElement,
-    window: &Window,
-    cx: &mut App,
-) -> Div {
-    let layout = Layout::of(window, cx);
-    let theme = *cx.theme();
-    scrollbar.update(cx, |bar, cx| {
-        bar.set_track_top(layout.top, cx);
-    });
-    div()
-        .relative()
-        .size_full()
-        .when(!layout.measured, |page| page.invisible())
-        .child(
-            layout
-                .fade(
-                    Scroller::new(id, scrollbar)
-                        .bottom_inset(crate::chrome::Chrome::track_bottom(cx)),
-                )
-                .flex()
-                .flex_col()
-                .items_center()
-                .child(
-                    div()
-                        .relative()
-                        .left(layout.shift)
-                        .flex()
-                        .flex_col()
-                        .flex_none()
-                        .w(layout.width)
-                        .pt(layout.top)
-                        .pb(theme.metrics.inset * 2.)
-                        .child(
-                            title(destination, heading.named, heading.trailing, cx)
-                                .mb(theme.metrics.inset),
-                        )
-                        .child(body),
-                ),
-        )
+    scrollbar: Entity<Scrollbar>,
+    destination: Destination,
+    named: Option<SharedString>,
+    trailing: Option<AnyElement>,
+    children: Vec<AnyElement>,
+}
+
+impl SettingsFrame {
+    pub(crate) fn new(
+        id: &'static str,
+        scrollbar: &Entity<Scrollbar>,
+        destination: Destination,
+    ) -> Self {
+        Self {
+            id,
+            scrollbar: scrollbar.clone(),
+            destination,
+            named: None,
+            trailing: None,
+            children: Vec::new(),
+        }
+    }
+
+    /// Titles the page `named` in place of its own name, as while a search shows its results.
+    pub(crate) fn named(mut self, named: SharedString) -> Self {
+        self.named = Some(named);
+        self
+    }
+
+    /// Stands `trailing` at the title's end, as the switch that turns the page's feature on.
+    pub(crate) fn trailing(mut self, trailing: impl IntoElement) -> Self {
+        self.trailing = Some(trailing.into_any_element());
+        self
+    }
+}
+
+impl ParentElement for SettingsFrame {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.children.extend(elements);
+    }
+}
+
+impl RenderOnce for SettingsFrame {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let layout = Layout::of(window, cx);
+        let theme = *cx.theme();
+        self.scrollbar.update(cx, |bar, cx| {
+            bar.set_track_top(layout.top, cx);
+        });
+        div()
+            .relative()
+            .size_full()
+            .when(!layout.measured, |page| page.invisible())
+            .child(
+                layout
+                    .fade(
+                        Scroller::new(self.id, &self.scrollbar)
+                            .bottom_inset(crate::chrome::Chrome::track_bottom(cx)),
+                    )
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .child(
+                        div()
+                            .relative()
+                            .left(layout.shift)
+                            .flex()
+                            .flex_col()
+                            .flex_none()
+                            .w(layout.width)
+                            .pt(layout.top)
+                            .pb(theme.metrics.inset * 2.)
+                            .child(
+                                title(&self.destination, self.named, self.trailing, cx)
+                                    .mb(theme.metrics.inset),
+                            )
+                            .children(self.children),
+                    ),
+            )
+    }
 }
