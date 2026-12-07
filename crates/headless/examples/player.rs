@@ -37,6 +37,12 @@ struct Args {
 #[tokio::main]
 async fn main() -> Result<()> {
     let args = parse_args()?;
+    // The scan keys its cache by the path it is given, so two folders named alike under
+    // different working directories would share entries. Resolve it once, up front.
+    let folder = args
+        .folder
+        .canonicalize()
+        .with_context(|| format!("cannot resolve {}", args.folder.display()))?;
     let mut session = Session::new(vec![local_provider(args.data.clone())]);
 
     for info in session.providers() {
@@ -55,12 +61,7 @@ async fn main() -> Result<()> {
     let prompt: music::PromptSink = Arc::new(|prompt| println!("sign-in: {prompt:?}"));
     let (_sender, input) = tokio::sync::mpsc::unbounded_channel::<String>();
     session
-        .sign_in(
-            "local",
-            SignIn::Path(vec![args.folder.clone()]),
-            prompt,
-            input,
-        )
+        .sign_in("local", SignIn::Path(vec![folder.clone()]), prompt, input)
         .await
         .context("cannot sign in the local provider")?;
 
@@ -81,10 +82,10 @@ async fn main() -> Result<()> {
     println!(
         "{} tracks in {}, {playable} playable",
         tracks.len(),
-        args.folder.display()
+        folder.display()
     );
     if playable == 0 {
-        bail!("{} holds no playable audio", args.folder.display());
+        bail!("{} holds no playable audio", folder.display());
     }
 
     let first = tracks
@@ -126,6 +127,7 @@ async fn main() -> Result<()> {
     let mut mark = Duration::ZERO;
     let mut paused = false;
     let mut played = 0usize;
+    let mut failure = None;
 
     println!("commands: p pause/resume · n next · b back · q quit");
 
@@ -143,6 +145,9 @@ async fn main() -> Result<()> {
                             println!("  … {}", clock(at));
                         }
                     }
+                    PlaybackEvent::Ended { id } if stale(&order, &id) => {
+                        println!("  … ignoring an ended event for a track that no longer plays");
+                    }
                     PlaybackEvent::Ended { .. } => {
                         played += 1;
                         println!("— {} ended", current_name(&order));
@@ -156,6 +161,9 @@ async fn main() -> Result<()> {
                         }
                         paused = false;
                         mark = Duration::ZERO;
+                    }
+                    PlaybackEvent::Unavailable { id, .. } if stale(&order, &id) => {
+                        println!("  … ignoring an unavailable event for a track that no longer plays");
                     }
                     PlaybackEvent::Unavailable { timed_out, .. } => {
                         println!(
@@ -176,6 +184,7 @@ async fn main() -> Result<()> {
                     | PlaybackEvent::Blocked
                     | PlaybackEvent::OutputChanged { .. } => {
                         println!("playback cannot go on: {event:?}");
+                        failure = Some(anyhow::anyhow!("playback cannot go on: {event:?}"));
                         break;
                     }
                     event => println!("{event:?}"),
@@ -227,7 +236,18 @@ async fn main() -> Result<()> {
         played,
         if played == 1 { "" } else { "s" }
     );
-    Ok(())
+    // A host that runs this as a smoke test has to see failed playback in the exit status,
+    // while a normal quit or the end of the queue stays successful.
+    match failure {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
+}
+
+/// Whether `id` names something other than the track the order says plays now, which makes an
+/// `Ended` or `Unavailable` event a leftover from the track the user just skipped.
+fn stale(order: &Order<()>, id: &Option<headless::music::TrackId>) -> bool {
+    id.as_ref() != order.current().and_then(|track| track.id.as_ref())
 }
 
 /// The folder to scan and the flags that shape the run.
@@ -245,7 +265,11 @@ fn parse_args() -> Result<Args> {
             }
             "--limit" => {
                 let value = rest.next().context("--limit needs a count")?;
-                limit = Some(value.parse().context("--limit wants a whole number")?);
+                let count: usize = value.parse().context("--limit wants a whole number")?;
+                if count == 0 {
+                    bail!("--limit wants at least one track");
+                }
+                limit = Some(count);
             }
             "-h" | "--help" => {
                 println!("{HELP}");
