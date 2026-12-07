@@ -43,6 +43,10 @@ impl Sections {
 }
 
 impl Dj for Sections {
+    fn name(&self) -> String {
+        "DJ".to_owned()
+    }
+
     fn is_dj(&self, id: &str) -> bool {
         id == PLAYLIST
     }
@@ -122,9 +126,8 @@ pub(crate) async fn tracks(session: &Session) -> Result<Vec<Track>> {
                 let Some(song) = hydrated.get(id) else {
                     continue;
                 };
-                if !said.is_empty() {
-                    lead_ins.insert(id.to_owned(), std::mem::take(&mut said));
-                }
+                // an empty lead-in clears what an earlier set said before the same song
+                lead_ins.insert(id.to_owned(), std::mem::take(&mut said));
                 tracks.push(song.clone());
             }
             Part::Speech(id) => said.extend(spoken.get(id).map(|row| speech_track(id, row))),

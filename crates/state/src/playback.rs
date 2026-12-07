@@ -2182,7 +2182,12 @@ impl Playback {
             self.state = PlaybackState::Idle;
             cx.notify();
         }
-        if shuffled && !tracks.is_empty() {
+        // the DJ plays in order, so shuffle goes off before the opener is picked
+        let dj = self.dj_of(&origin, cx).is_some();
+        if dj {
+            self.play_in_order(cx);
+        }
+        if shuffled && !dj && !tracks.is_empty() {
             self.queue
                 .update(cx, |queue, cx| queue.set_shuffle(true, cx));
         }
@@ -2376,6 +2381,15 @@ impl Playback {
             .read(cx)
             .upcoming()
             .position(|track| track.id.as_ref().is_some_and(|id| !dj.speaks(id)))
+    }
+
+    /// Gives the DJ its name when `origin` starts it without one, as a link to it does, so the
+    /// queue can say where it plays from.
+    fn named(&self, origin: Origin, cx: &App) -> Origin {
+        match (&origin.name, self.dj_of(&origin, cx)) {
+            (None, Some(dj)) => origin.named(dj.name()),
+            _ => origin,
+        }
     }
 
     /// Turns shuffle and repeat off, since the DJ plays its set in the order it speaks it.
@@ -2741,7 +2755,7 @@ impl Playback {
 
     /// Switches the repeat mode and remembers it in settings.
     pub fn set_repeat(&mut self, repeat: Repeat, cx: &mut Context<Self>) {
-        if self.plays_dj(cx) {
+        if self.plays_dj(cx) && repeat != Repeat::Off {
             return;
         }
         if self.steer(|_| Command::Repeat(repeat), cx) {
@@ -2812,7 +2826,7 @@ impl Playback {
 
     /// Turns shuffle on or off, on the other device when one has playback.
     pub fn set_shuffle(&mut self, on: bool, cx: &mut Context<Self>) {
-        if self.plays_dj(cx) {
+        if self.plays_dj(cx) && on {
             return;
         }
         if self.steer(|_| Command::Shuffle(on), cx) {
@@ -3261,6 +3275,10 @@ impl Playback {
             return;
         };
         self.track = Some(track);
+        // a saved repeat would hold the DJ on one song, so its restored set plays in order
+        if self.dj(cx).is_some() {
+            self.play_in_order(cx);
+        }
         self.state = PlaybackState::Paused;
         self.position = at;
         self.clock.reset(at, false);
@@ -3442,7 +3460,7 @@ impl Playback {
     pub fn toggle_origin(&mut self, origin: &Origin, cx: &mut Context<Self>) {
         match self.playing_from(origin, cx) {
             Some(_) => self.toggle_play(cx),
-            None => self.play_origin(origin.clone(), cx),
+            None => self.play_origin(self.named(origin.clone(), cx), cx),
         }
     }
 

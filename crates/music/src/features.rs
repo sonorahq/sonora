@@ -276,6 +276,9 @@ pub trait AiMarks: Send + Sync {
 /// The service has a DJ: a personal playlist that plays in sections the service picks, and
 /// that can move on to another section when the listener asks for something else.
 pub trait Dj: Send + Sync {
+    /// The DJ's name as the service shows it, for a start that names no playlist.
+    fn name(&self) -> String;
+
     /// Whether the playlist `id` is the DJ.
     fn is_dj(&self, id: &str) -> bool;
 
