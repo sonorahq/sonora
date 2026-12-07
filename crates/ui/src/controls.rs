@@ -2,8 +2,8 @@ use std::sync::OnceLock;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Div, ElementId, Font, MouseButton, Pixels, SharedString, StyleRefinement, Window,
-    WindowControlArea, div, font, px, svg,
+    App, Div, ElementId, Font, MouseButton, Pixels, SharedString, Stateful, StyleRefinement,
+    Window, WindowControlArea, div, font, px, svg,
 };
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 use gpui::{CursorStyle, Decorations, ResizeEdge};
@@ -27,7 +27,7 @@ const RESIZE_EDGE: Pixels = px(5.);
 const RESIZE_CORNER: Pixels = px(10.);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Control {
+pub(crate) enum Control {
     Minimize,
     Maximize,
     Restore,
@@ -35,7 +35,7 @@ enum Control {
 }
 
 impl Control {
-    fn icon(self) -> &'static str {
+    pub(crate) fn icon(self) -> &'static str {
         match self {
             Self::Minimize => "icons/window-minimize.svg",
             Self::Maximize => "icons/window-maximize.svg",
@@ -62,7 +62,7 @@ impl Control {
     }
 
     /// What a screen reader calls the control.
-    fn name(self) -> SharedString {
+    pub(crate) fn name(self) -> SharedString {
         match self {
             Self::Minimize => t!("app-minimize"),
             Self::Maximize => t!("window-maximize"),
@@ -71,16 +71,40 @@ impl Control {
         }
     }
 
-    fn system(self) -> bool {
+    pub(crate) fn system(self) -> bool {
         SYSTEM_ACTS && matches!(self, Self::Maximize | Self::Restore)
     }
 
-    fn area(self) -> WindowControlArea {
+    pub(crate) fn area(self) -> WindowControlArea {
         match self {
             Self::Minimize => WindowControlArea::Min,
             Self::Maximize | Self::Restore => WindowControlArea::Max,
             Self::Close => WindowControlArea::Close,
         }
+    }
+
+    /// Attaches click and screen-reader actions for this window control.
+    pub(crate) fn wire(self, button: Stateful<Div>) -> Stateful<Div> {
+        button
+            .when(!self.system(), |this| {
+                this.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(move |_, window, cx| {
+                        cx.stop_propagation();
+                        match self {
+                            Self::Minimize => window.minimize_window(),
+                            Self::Maximize | Self::Restore => window.zoom_window(),
+                            Self::Close => window.remove_window(),
+                        }
+                    })
+            })
+            // The system handles a press on its own maximize, which a screen reader cannot
+            // reach, so the click action zooms the window itself. Zooming never restores,
+            // so Restore gets no click action.
+            .when(self == Self::Maximize && self.system(), |this| {
+                this.on_a11y_action(gpui::accesskit::Action::Click, |_, window, _| {
+                    window.zoom_window()
+                })
+            })
     }
 }
 
@@ -228,68 +252,51 @@ impl RenderOnce for WindowControls {
                 );
                 let tint = mix(theme.muted_foreground, tint, level);
 
-                button
-                    .role(gpui::accesskit::Role::Button)
-                    .aria_label(control.name())
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .when_else(
-                        is_windows,
-                        |this| this.h_full().aspect_square().rounded_none(),
-                        |this| this.size(BUTTON).rounded(theme.radius).cursor_pointer(),
-                    )
-                    .occlude()
-                    .window_control_area(control.area())
-                    .when_some(glow_fill(None, fill, level), |this, fill| this.bg(fill))
-                    .when(is_windows, |this| {
-                        this.active(move |style| {
-                            style.bg(match danger {
-                                true => theme.danger_hover,
-                                false => theme.secondary_hover,
+                control.wire(
+                    button
+                        .role(gpui::accesskit::Role::Button)
+                        .aria_label(control.name())
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .when_else(
+                            is_windows,
+                            |this| this.h_full().aspect_square().rounded_none(),
+                            |this| this.size(BUTTON).rounded(theme.radius).cursor_pointer(),
+                        )
+                        .occlude()
+                        .window_control_area(control.area())
+                        .when_some(glow_fill(None, fill, level), |this, fill| this.bg(fill))
+                        .when(is_windows, |this| {
+                            this.active(move |style| {
+                                style.bg(match danger {
+                                    true => theme.danger_hover,
+                                    false => theme.secondary_hover,
+                                })
                             })
                         })
-                    })
-                    .map(|this| match caption.clone() {
-                        Some(caption) => this.child(
-                            div()
-                                .font(caption)
-                                .text_size(CAPTION_GLYPH)
-                                .line_height(CAPTION_GLYPH)
-                                .relative()
-                                .top(CAPTION_NUDGE)
-                                .text_color(tint)
-                                .child(control.caption_glyph()),
-                        ),
-                        None => this.child(
-                            svg()
-                                .path(icons::path(control.icon()))
-                                .id("glyph")
-                                .size(GLYPH)
-                                .flex_none()
-                                .text_color(tint),
-                        ),
-                    })
-                    .when(!control.system(), |this| {
-                        this.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .on_click(move |_, window, cx| {
-                                cx.stop_propagation();
-                                match control {
-                                    Control::Minimize => window.minimize_window(),
-                                    Control::Maximize | Control::Restore => window.zoom_window(),
-                                    Control::Close => window.remove_window(),
-                                }
-                            })
-                    })
-                    // The system handles a press on its own maximize, which a screen reader cannot
-                    // reach, so the click action zooms the window itself. Zooming never restores,
-                    // so Restore gets no click action.
-                    .when(control == Control::Maximize && control.system(), |this| {
-                        this.on_a11y_action(gpui::accesskit::Action::Click, |_, window, _| {
-                            window.zoom_window()
-                        })
-                    })
+                        .map(|this| match caption.clone() {
+                            Some(caption) => this.child(
+                                div()
+                                    .font(caption)
+                                    .text_size(CAPTION_GLYPH)
+                                    .line_height(CAPTION_GLYPH)
+                                    .relative()
+                                    .top(CAPTION_NUDGE)
+                                    .text_color(tint)
+                                    .child(control.caption_glyph()),
+                            ),
+                            None => this.child(
+                                svg()
+                                    .path(icons::path(control.icon()))
+                                    .id("glyph")
+                                    .size(GLYPH)
+                                    .flex_none()
+                                    .text_color(tint),
+                            ),
+                        }),
+                )
             }));
         controls.style().refine(&overrides);
         controls

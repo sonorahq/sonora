@@ -73,3 +73,9 @@ pub(crate) fn account_label(info: &state::ProviderInfo) -> Option<gpui::SharedSt
 pub(crate) fn quiet(theme: &ui::Theme) -> gpui::Hsla {
     theme.foreground.opacity(QUIET)
 }
+
+/// Copies `text` to the clipboard and announces it with the Fluent `toast` key.
+pub(crate) fn copy_text(text: impl Into<String>, toast: &'static str, cx: &mut gpui::App) {
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.into()));
+    state::Toasts::show(state::Outcome::Done, toast, cx);
+}

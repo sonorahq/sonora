@@ -493,24 +493,9 @@ impl MenuItem {
 
     pub fn separator(id: impl Into<ElementId>) -> Self {
         Self {
-            id: id.into(),
-            label: SharedString::default(),
-            detail: None,
-            selected: false,
-            highlighted: false,
-            checked: false,
             disabled: true,
             separator: true,
-            content: None,
-            face: None,
-            icon: None,
-            leading: None,
-            trailing: None,
-            artwork: None,
-            tooltip: None,
-            press: None,
-            submenu: None,
-            stays: false,
+            ..Self::new(id, "")
         }
     }
 

@@ -1,14 +1,15 @@
 use gpui::prelude::*;
 use gpui::{
-    App, Context, Div, Entity, FocusHandle, Global, PathPromptOptions, Render, SharedString, Task,
-    Window, div,
+    App, Context, Div, Entity, Focusable as _, Global, PathPromptOptions, Render, SharedString,
+    Task, Window, div,
 };
 use i18n::t;
 use music::features::PlaylistCovers;
 use music::{Playlist, TrackId};
 use state::{Addition, CoverEdit, Leaving, Outcome, Shelf, Sonora, Toasts, cover_problem};
-use ui::{ActiveTheme as _, Artwork, Button, Modal, PinKind, TabBar};
-use ui::{Dismiss, FORM_CONTEXT, Field, Form, Input, Submit};
+use ui::{
+    ActiveTheme as _, Artwork, Button, Field, Form, Input, Modal, ModalFocus, PinKind, TabBar,
+};
 
 #[derive(Clone)]
 pub(crate) enum Edit {
@@ -32,8 +33,7 @@ pub(crate) struct PlaylistEditor {
     /// What saving does to the cover, which the preview already shows.
     cover: CoverEdit,
     picking: Option<Task<()>>,
-    focus: FocusHandle,
-    restore: Option<FocusHandle>,
+    focus: ModalFocus,
 }
 
 struct Installed(Entity<PlaylistEditor>);
@@ -48,8 +48,7 @@ impl PlaylistEditor {
                 name: cx.new(|cx| Input::new("playlist-name-placeholder", cx)),
                 cover: CoverEdit::Keep,
                 picking: None,
-                focus: cx.focus_handle(),
-                restore: None,
+                focus: ModalFocus::new(cx),
             });
             cx.set_global(Installed(editor));
         }
@@ -66,13 +65,15 @@ impl PlaylistEditor {
             Edit::Details(playlist) => playlist.name.clone(),
             _ => String::new(),
         };
-        self.restore = window.focused(cx);
         self.cover = CoverEdit::Keep;
         self.picking = None;
         self.name.update(cx, |input, cx| input.set_text(name, cx));
         match plain(&edit) {
-            true => window.focus(&self.focus, cx),
-            false => self.name.update(cx, |input, cx| input.focus(window, cx)),
+            true => self.focus.take_own(window, cx),
+            false => {
+                let target = self.name.read(cx).focus_handle(cx);
+                self.focus.take(&target, window, cx);
+            }
         }
         self.edit = Some(edit);
         cx.notify();
@@ -81,9 +82,7 @@ impl PlaylistEditor {
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.edit = None;
         self.picking = None;
-        if let Some(focus) = self.restore.take() {
-            window.focus(&focus, cx);
-        }
+        self.focus.release(window, cx);
         cx.notify();
     }
 
@@ -154,9 +153,7 @@ impl PlaylistEditor {
         let Some(edit) = self.edit.take() else {
             return;
         };
-        if let Some(focus) = self.restore.take() {
-            window.focus(&focus, cx);
-        }
+        self.focus.release(window, cx);
         let name = self.name.read(cx).text().trim().to_owned();
         let library = Sonora::global(cx).library.clone();
 
@@ -360,52 +357,39 @@ impl Render for PlaylistEditor {
             _ => None,
         };
 
-        div()
-            .absolute()
-            .inset_0()
-            .key_context(FORM_CONTEXT)
-            .track_focus(&self.focus)
-            .on_action(cx.listener(|this, _: &Dismiss, window, cx| {
-                cx.stop_propagation();
-                this.close(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &Submit, window, cx| {
-                cx.stop_propagation();
-                this.apply(window, cx);
-            }))
-            .child(
-                Modal::new("playlist-editor", title)
-                    .w(theme.metrics.cover * 2.8)
-                    .when_some(detail, Modal::detail)
-                    .when_some(shelves, Modal::child)
-                    .map(|modal| match &edit {
-                        Edit::Details(playlist) => modal.child(self.details(playlist, cx)),
-                        _ if asking => modal,
-                        _ => modal.child(self.name_form(cx)),
-                    })
-                    .when_some(imports, Modal::child)
-                    .action(
-                        Button::new("cancel-playlist-edit")
-                            .ghost()
-                            .label(t!("common-cancel"))
-                            .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
-                    )
-                    .action(
-                        Button::new("apply-playlist-edit")
-                            .when_else(
-                                deleting,
-                                |button| button.destructive(),
-                                |button| button.primary(),
-                            )
-                            .label(match &edit {
-                                Edit::Delete(_) => t!("common-delete"),
-                                Edit::Again { .. } => t!("playlist-again-add"),
-                                _ => t!("common-save"),
-                            })
-                            .on_click(cx.listener(|this, _, window, cx| this.apply(window, cx))),
-                    )
-                    .on_dismiss(cx.listener(|this, _, window, cx| this.close(window, cx))),
+        Modal::new("playlist-editor", title)
+            .focus(self.focus.handle())
+            .w(theme.metrics.cover * 2.8)
+            .when_some(detail, Modal::detail)
+            .when_some(shelves, Modal::child)
+            .map(|modal| match &edit {
+                Edit::Details(playlist) => modal.child(self.details(playlist, cx)),
+                _ if asking => modal,
+                _ => modal.child(self.name_form(cx)),
+            })
+            .when_some(imports, Modal::child)
+            .action(
+                Button::new("cancel-playlist-edit")
+                    .ghost()
+                    .label(t!("common-cancel"))
+                    .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
             )
+            .action(
+                Button::new("apply-playlist-edit")
+                    .when_else(
+                        deleting,
+                        |button| button.destructive(),
+                        |button| button.primary(),
+                    )
+                    .label(match &edit {
+                        Edit::Delete(_) => t!("common-delete"),
+                        Edit::Again { .. } => t!("playlist-again-add"),
+                        _ => t!("common-save"),
+                    })
+                    .on_click(cx.listener(|this, _, window, cx| this.apply(window, cx))),
+            )
+            .on_dismiss(cx.listener(|this, _, window, cx| this.close(window, cx)))
+            .on_submit(cx.listener(|this, _, window, cx| this.apply(window, cx)))
             .into_any_element()
     }
 }

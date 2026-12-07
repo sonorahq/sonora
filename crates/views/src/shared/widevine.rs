@@ -3,17 +3,14 @@
 
 use gpui::accesskit::Role;
 use gpui::prelude::*;
-use gpui::{Context, Entity, FocusHandle, Render, Window, div};
+use gpui::{Context, Entity, Render, Window, div};
 use i18n::t;
 use state::{CdmState, Drm, Sonora};
-use ui::FocusAfterFrame as _;
-use ui::{ActiveTheme as _, Button, Dismiss, FORM_CONTEXT, Modal, Submit, Text};
+use ui::{ActiveTheme as _, Button, Label, Modal, ModalFocus, Text};
 
 pub(crate) struct WidevinePrompt {
     drm: Entity<Drm>,
-    focus: FocusHandle,
-    restore: Option<FocusHandle>,
-    shown: bool,
+    focus: ModalFocus,
 }
 
 impl WidevinePrompt {
@@ -22,14 +19,12 @@ impl WidevinePrompt {
         cx.observe(&drm, |_, _, cx| cx.notify()).detach();
         Self {
             drm,
-            focus: cx.focus_handle(),
-            restore: None,
-            shown: false,
+            focus: ModalFocus::new(cx),
         }
     }
 
     fn decline(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.release(window, cx);
+        self.focus.release(window, cx);
         self.drm.update(cx, |drm, cx| drm.dismiss(cx));
     }
 
@@ -37,18 +32,11 @@ impl WidevinePrompt {
         match self.drm.read(cx).state() {
             CdmState::Wanted => self.drm.update(cx, |drm, cx| drm.download(cx)),
             CdmState::Offered(_) => {
-                self.release(window, cx);
+                self.focus.release(window, cx);
                 self.drm.update(cx, |drm, cx| drm.accept(cx));
             }
             _ => {}
         }
-    }
-
-    fn release(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(focus) = self.restore.take() {
-            window.focus(&focus, cx);
-        }
-        self.shown = false;
     }
 }
 
@@ -60,16 +48,10 @@ impl Render for WidevinePrompt {
             CdmState::Wanted | CdmState::Offering | CdmState::Offered(_) | CdmState::Installing
         );
         if !open {
-            if self.shown {
-                cx.defer_in(window, |this, window, cx| this.release(window, cx));
-            }
+            self.focus.leave(window, cx);
             return div().into_any_element();
         }
-        if !self.shown {
-            self.restore = window.focused(cx);
-            self.focus.focus_after_frame(window, cx);
-            self.shown = true;
-        }
+        self.focus.enter(window, cx);
 
         let theme = *cx.theme();
         let small = theme.text(Text::Small);
@@ -103,64 +85,48 @@ impl Render for WidevinePrompt {
             false => t!("common-not-now"),
         };
 
-        div()
-            .absolute()
-            .inset_0()
-            .key_context(FORM_CONTEXT)
-            .track_focus(&self.focus)
-            .on_action(cx.listener(|this, _: &Dismiss, window, cx| {
-                cx.stop_propagation();
-                this.decline(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &Submit, window, cx| {
-                cx.stop_propagation();
-                this.proceed(window, cx);
-            }))
-            .child(
-                Modal::new("widevine-prompt", t!("settings-widevine"))
-                    .detail(detail)
-                    .when_some(license, |modal, license| {
-                        modal.child(
-                            div()
-                                .id("widevine-license")
-                                .role(Role::Paragraph)
-                                .aria_label(license.clone())
-                                .p(theme.metrics.pad)
-                                .rounded(theme.radius)
-                                .border_1()
-                                .border_color(theme.border)
-                                .bg(theme.secondary)
-                                .text_size(small)
-                                .text_color(theme.muted_foreground)
-                                .child(license),
-                        )
-                    })
-                    .when_some(note, |modal, note| {
-                        modal.child(
-                            div()
-                                .id("widevine-note")
-                                .role(Role::Status)
-                                .aria_label(note.clone())
-                                .text_size(small)
-                                .text_color(theme.muted_foreground)
-                                .child(note),
-                        )
-                    })
-                    .action(
-                        Button::new("decline-widevine")
-                            .ghost()
-                            .label(decline)
-                            .on_click(cx.listener(|this, _, window, cx| this.decline(window, cx))),
-                    )
-                    .action(
-                        Button::new("proceed-widevine")
-                            .primary()
-                            .label(proceed)
-                            .disabled(!action)
-                            .on_click(cx.listener(|this, _, window, cx| this.proceed(window, cx))),
-                    )
-                    .on_dismiss(cx.listener(|this, _, window, cx| this.decline(window, cx))),
+        Modal::new("widevine-prompt", t!("settings-widevine"))
+            .focus(self.focus.handle())
+            .detail(detail)
+            .when_some(license, |modal, license| {
+                modal.child(
+                    div()
+                        .id("widevine-license")
+                        .role(Role::Paragraph)
+                        .aria_label(license.clone())
+                        .p(theme.metrics.pad)
+                        .rounded(theme.radius)
+                        .border_1()
+                        .border_color(theme.border)
+                        .bg(theme.secondary)
+                        .text_size(small)
+                        .text_color(theme.muted_foreground)
+                        .child(license),
+                )
+            })
+            .when_some(note, |modal, note| {
+                modal.child(
+                    Label::new(note)
+                        .status("widevine-note")
+                        .text_size(small)
+                        .text_color(theme.muted_foreground),
+                )
+            })
+            .action(
+                Button::new("decline-widevine")
+                    .ghost()
+                    .label(decline)
+                    .on_click(cx.listener(|this, _, window, cx| this.decline(window, cx))),
             )
+            .action(
+                Button::new("proceed-widevine")
+                    .primary()
+                    .label(proceed)
+                    .disabled(!action)
+                    .on_click(cx.listener(|this, _, window, cx| this.proceed(window, cx))),
+            )
+            .on_dismiss(cx.listener(|this, _, window, cx| this.decline(window, cx)))
+            .on_submit(cx.listener(|this, _, window, cx| this.proceed(window, cx)))
             .into_any_element()
     }
 }

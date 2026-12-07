@@ -4,17 +4,13 @@
 
 use gpui::accesskit::Role;
 use gpui::prelude::*;
-use gpui::{
-    App, ClipboardItem, Context, Entity, FocusHandle, Focusable as _, Render, SharedString, Window,
-    div,
-};
+use gpui::{App, Context, Entity, Focusable as _, Render, SharedString, Window, div};
 use i18n::t;
 use music::connect::JamMember;
-use state::{Listening, Outcome, Room, SESSION_CODE_LENGTH, Session, Sonora, Toasts};
-use ui::FocusAfterFrame as _;
-use ui::{
-    ActiveTheme as _, Button, Dismiss, FORM_CONTEXT, Field, Form, Modal, OtpInput, OtpSlots, Submit,
-};
+use state::{Listening, Room, SESSION_CODE_LENGTH, Session, Sonora};
+use ui::{ActiveTheme as _, Button, Field, Form, Modal, ModalFocus, OtpInput, OtpSlots};
+
+use crate::shared::copy_text;
 
 /// How many digits a code shows in each group, with a dash between the groups.
 const GROUP: usize = 3;
@@ -26,9 +22,7 @@ const WIDTH: f32 = 3.;
 pub(crate) struct SessionJoin {
     listening: Entity<Listening>,
     code: Entity<OtpInput>,
-    focus: FocusHandle,
-    restore: Option<FocusHandle>,
-    shown: bool,
+    focus: ModalFocus,
 }
 
 impl SessionJoin {
@@ -42,9 +36,7 @@ impl SessionJoin {
         Self {
             listening,
             code,
-            focus: cx.focus_handle(),
-            restore: None,
-            shown: false,
+            focus: ModalFocus::new(cx),
         }
     }
 
@@ -60,76 +52,53 @@ impl SessionJoin {
     }
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.release(window, cx);
+        self.focus.release(window, cx);
+        self.code.update(cx, |code, cx| code.set_value("", cx));
         self.listening
             .update(cx, |listening, cx| listening.show_join(false, cx));
-    }
-
-    /// Hands focus back and empties the code for the next time the dialog opens.
-    fn release(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(focus) = self.restore.take() {
-            window.focus(&focus, cx);
-        }
-        self.code.update(cx, |code, cx| code.set_value("", cx));
-        self.shown = false;
     }
 }
 
 impl Render for SessionJoin {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.listening.read(cx).join_shown() {
-            if self.shown {
-                cx.defer_in(window, |this, window, cx| this.release(window, cx));
+            if self.focus.leave(window, cx) {
+                let code = self.code.clone();
+                window.defer(cx, move |_, cx| {
+                    code.update(cx, |code, cx| code.set_value("", cx))
+                });
             }
             return div().into_any_element();
         }
-        if !self.shown {
-            self.restore = window.focused(cx);
-            self.code
-                .read(cx)
-                .focus_handle(cx)
-                .focus_after_frame(window, cx);
-            self.shown = true;
-        }
+        let target = self.code.read(cx).focus_handle(cx);
+        self.focus.enter_with(&target, window, cx);
         let ready = self.code.read(cx).complete();
 
-        div()
-            .absolute()
-            .inset_0()
-            .key_context(FORM_CONTEXT)
-            .track_focus(&self.focus)
-            .on_action(cx.listener(|this, _: &Dismiss, window, cx| {
-                cx.stop_propagation();
-                this.close(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &Submit, window, cx| {
-                cx.stop_propagation();
-                this.join(window, cx);
-            }))
+        Modal::new("session-join", t!("devices-session-join-title"))
+            .focus(self.focus.handle())
+            .w(cx.theme().metrics.cover * WIDTH)
+            .detail(t!("devices-session-join-detail"))
             .child(
-                Modal::new("session-join", t!("devices-session-join-title"))
-                    .w(cx.theme().metrics.cover * WIDTH)
-                    .detail(t!("devices-session-join-detail"))
-                    .child(
-                        div().flex().justify_center().child(
-                            Form::new("session-code-form").field(Field::new(&self.code, cx)),
-                        ),
-                    )
-                    .action(
-                        Button::new("cancel-session-join")
-                            .ghost()
-                            .label(t!("common-cancel"))
-                            .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
-                    )
-                    .action(
-                        Button::new("confirm-session-join")
-                            .primary()
-                            .disabled(!ready)
-                            .label(t!("devices-session-join-confirm"))
-                            .on_click(cx.listener(|this, _, window, cx| this.join(window, cx))),
-                    )
-                    .on_dismiss(cx.listener(|this, _, window, cx| this.close(window, cx))),
+                div()
+                    .flex()
+                    .justify_center()
+                    .child(Form::new("session-code-form").field(Field::new(&self.code, cx))),
             )
+            .action(
+                Button::new("cancel-session-join")
+                    .ghost()
+                    .label(t!("common-cancel"))
+                    .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
+            )
+            .action(
+                Button::new("confirm-session-join")
+                    .primary()
+                    .disabled(!ready)
+                    .label(t!("devices-session-join-confirm"))
+                    .on_click(cx.listener(|this, _, window, cx| this.join(window, cx))),
+            )
+            .on_dismiss(cx.listener(|this, _, window, cx| this.close(window, cx)))
+            .on_submit(cx.listener(|this, _, window, cx| this.join(window, cx)))
             .into_any_element()
     }
 }
@@ -140,9 +109,7 @@ impl Render for SessionJoin {
 pub(crate) struct SessionCode {
     listening: Entity<Listening>,
     session: Entity<Session>,
-    focus: FocusHandle,
-    restore: Option<FocusHandle>,
-    shown: bool,
+    focus: ModalFocus,
 }
 
 impl SessionCode {
@@ -153,23 +120,14 @@ impl SessionCode {
         Self {
             listening,
             session,
-            focus: cx.focus_handle(),
-            restore: None,
-            shown: false,
+            focus: ModalFocus::new(cx),
         }
     }
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.release(window, cx);
+        self.focus.release(window, cx);
         self.listening
             .update(cx, |listening, cx| listening.show_code(false, cx));
-    }
-
-    fn release(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(focus) = self.restore.take() {
-            window.focus(&focus, cx);
-        }
-        self.shown = false;
     }
 }
 
@@ -181,16 +139,10 @@ impl Render for SessionCode {
             .filter(|_| listening.code_shown())
             .map(|room| (room.code.clone(), room.provider.clone()));
         let Some((code, provider)) = shown else {
-            if self.shown {
-                cx.defer_in(window, |this, window, cx| this.release(window, cx));
-            }
+            self.focus.leave(window, cx);
             return div().into_any_element();
         };
-        if !self.shown {
-            self.restore = window.focused(cx);
-            self.focus.focus_after_frame(window, cx);
-            self.shown = true;
-        }
+        self.focus.enter(window, cx);
         let provider = self
             .session
             .read(cx)
@@ -199,56 +151,42 @@ impl Render for SessionCode {
         let spoken = spaced(&code);
         let copied = code.clone();
 
-        div()
-            .absolute()
-            .inset_0()
-            .key_context(FORM_CONTEXT)
-            .track_focus(&self.focus)
-            .on_action(cx.listener(|this, _: &Dismiss, window, cx| {
-                cx.stop_propagation();
-                this.close(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &Submit, window, cx| {
-                cx.stop_propagation();
-                this.close(window, cx);
-            }))
+        Modal::new("session-code", t!("devices-session-code-title"))
+            .focus(self.focus.handle())
+            .w(cx.theme().metrics.cover * WIDTH)
+            .detail(t!("devices-session-code-detail", provider = provider))
             .child(
-                Modal::new("session-code", t!("devices-session-code-title"))
-                    .w(cx.theme().metrics.cover * WIDTH)
-                    .detail(t!("devices-session-code-detail", provider = provider))
-                    .child(
-                        div().flex().justify_center().child(
-                            // read out as the digits in their groups, not as one large number
-                            div()
-                                .id("session-code-digits")
-                                .role(Role::Label)
-                                .aria_value(spoken)
-                                .child(OtpSlots::new(code).grouped(GROUP)),
-                        ),
-                    )
-                    .action(
-                        Button::new("copy-session-code")
-                            .ghost()
-                            .icon("icons/copy.svg")
-                            .label(t!("devices-session-copy"))
-                            .on_click(move |_, _, cx| copy_code(&copied, cx)),
-                    )
-                    .action(
-                        Button::new("close-session-code")
-                            .primary()
-                            .label(t!("devices-session-code-close"))
-                            .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
-                    )
-                    .on_dismiss(cx.listener(|this, _, window, cx| this.close(window, cx))),
+                div().flex().justify_center().child(
+                    // read out as the digits in their groups, not as one large number
+                    div()
+                        .id("session-code-digits")
+                        .role(Role::Label)
+                        .aria_value(spoken)
+                        .child(OtpSlots::new(code).grouped(GROUP)),
+                ),
             )
+            .action(
+                Button::new("copy-session-code")
+                    .ghost()
+                    .icon("icons/copy.svg")
+                    .label(t!("devices-session-copy"))
+                    .on_click(move |_, _, cx| copy_code(&copied, cx)),
+            )
+            .action(
+                Button::new("close-session-code")
+                    .primary()
+                    .label(t!("devices-session-code-close"))
+                    .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
+            )
+            .on_dismiss(cx.listener(|this, _, window, cx| this.close(window, cx)))
+            .on_submit(cx.listener(|this, _, window, cx| this.close(window, cx)))
             .into_any_element()
     }
 }
 
 /// Copies a session's code and says so.
 pub(crate) fn copy_code(code: &str, cx: &mut App) {
-    cx.write_to_clipboard(ClipboardItem::new_string(code.to_owned()));
-    Toasts::show(Outcome::Done, "toast-code-copied", cx);
+    copy_text(code, "toast-code-copied", cx);
 }
 
 /// A code with a space between its groups, the way it is read out.

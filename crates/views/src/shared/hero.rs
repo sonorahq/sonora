@@ -510,14 +510,29 @@ impl RenderOnce for PageHero {
         let starter = drag_start.clone();
         let cover_click: Option<Rc<CoverHandler>> = self.cover_click.map(Rc::from);
 
+        let row = div()
+            .id(self.id.clone())
+            .flex()
+            .flex_none()
+            .items_end()
+            .gap(COVER_GAP)
+            .pb_6();
+        let column = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .h(art)
+            .justify_end()
+            .gap_2()
+            .line_height(relative(LEADING))
+            .children(
+                self.eyebrow
+                    .map(|eyebrow| Label::new(eyebrow).eyebrow().spoken("hero-eyebrow")),
+            );
+
         if self.pending {
-            return div()
-                .id(self.id)
-                .flex()
-                .flex_none()
-                .items_end()
-                .gap(COVER_GAP)
-                .pb_6()
+            return row
                 .child(
                     Skeleton::new()
                         .flex_none()
@@ -526,20 +541,7 @@ impl RenderOnce for PageHero {
                         .when(self.circle, |skeleton| skeleton.rounded_full()),
                 )
                 .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .h(art)
-                        .justify_end()
-                        .gap_2()
-                        .line_height(relative(LEADING))
-                        .children(
-                            self.eyebrow.map(|eyebrow| {
-                                Label::new(eyebrow).eyebrow().spoken("hero-eyebrow")
-                            }),
-                        )
+                    column
                         .child(
                             skeleton_line(theme.text(Text::Display)).child(
                                 Skeleton::new()
@@ -559,14 +561,7 @@ impl RenderOnce for PageHero {
                 );
         }
 
-        div()
-            .id(self.id.clone())
-            .when_some(self.pin, |hero, pin| hero.pin(pin))
-            .flex()
-            .flex_none()
-            .items_end()
-            .gap(COVER_GAP)
-            .pb_6()
+        row.when_some(self.pin, |hero, pin| hero.pin(pin))
             .child({
                 let preview = self.cover_preview;
                 let artwork = |url| {
@@ -632,19 +627,7 @@ impl RenderOnce for PageHero {
                 }
             })
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .h(art)
-                    .justify_end()
-                    .gap_2()
-                    .line_height(relative(LEADING))
-                    .children(
-                        self.eyebrow
-                            .map(|eyebrow| Label::new(eyebrow).eyebrow().spoken("hero-eyebrow")),
-                    )
+                column
                     .child(
                         div()
                             .flex()
