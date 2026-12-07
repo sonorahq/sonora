@@ -130,6 +130,10 @@ pub struct Releases {
     peeking: Option<Task<()>>,
     /// Whether `peeking` has ended, so the age of `latest` is known.
     peeked: bool,
+    /// The `cache.sqlite` key the signed-in account's newest releases live under, which a
+    /// sign-out deletes. A provider may name two accounts alike, as Apple names each by its
+    /// storefront, so what one account stored must not outlast its session.
+    stored: Option<String>,
     /// Whether a shelf asked for `latest` to be kept fresh before its age was known.
     freshening: bool,
 }
@@ -164,19 +168,23 @@ impl Releases {
         cx: &mut Context<Self>,
     ) -> Self {
         cx.subscribe(&session, |this, _, event, cx| match event {
-            SessionEvent::SignedIn if this.wanted => {
+            // A sign-in from offline comes without a sign-out first, so the newest releases
+            // of whoever was signed in before go here too.
+            SessionEvent::SignedIn => {
                 this.follow_changes.clear();
                 this.clear();
-                this.fetch(false, None, cx);
+                this.drop_latest();
+                this.stored = None;
+                if this.wanted {
+                    this.fetch(false, None, cx);
+                }
+                cx.notify();
             }
             SessionEvent::SignedOut => {
                 this.follow_changes.clear();
                 this.clear();
-                this.peeking = None;
-                this.peeked = false;
-                this.freshening = false;
-                this.latest = Rc::new(Vec::new());
-                this.latest_saved = None;
+                this.drop_latest();
+                this.forget_latest();
                 cx.notify();
             }
             SessionEvent::WentOffline
@@ -190,10 +198,7 @@ impl Releases {
             SessionEvent::Reconnected if this.state == ReleasesState::Offline => {
                 this.fetch(false, None, cx);
             }
-            SessionEvent::SignedIn
-            | SessionEvent::Reconnected
-            | SessionEvent::WentOffline
-            | SessionEvent::LocalChanged => {}
+            SessionEvent::Reconnected | SessionEvent::WentOffline | SessionEvent::LocalChanged => {}
         })
         .detach();
         cx.subscribe(library, |this, _, event, cx| {
@@ -235,6 +240,7 @@ impl Releases {
             latest_saved: None,
             peeking: None,
             peeked: false,
+            stored: None,
             freshening: false,
         }
     }
@@ -264,6 +270,7 @@ impl Releases {
             return;
         };
 
+        self.stored = Some(newest_key(slug, &account));
         let cache = self.cache.clone();
         let read = self
             .io
@@ -436,6 +443,9 @@ impl Releases {
         };
         let slug = session.provider_slug().unwrap_or("streaming");
         let listener = account(session);
+        if let Some(account) = &listener {
+            self.stored = Some(newest_key(slug, account));
+        }
 
         let full_listing = artists.is_none();
         if full_listing {
@@ -643,6 +653,29 @@ impl Releases {
         let (releases, has_older) = merge(self.gathered.values(), history(self.today, self.months));
         self.releases = Rc::new(releases);
         self.has_older = has_older;
+    }
+
+    /// Lets go of the newest releases held in memory and of the reads that bring them back.
+    fn drop_latest(&mut self) {
+        self.peeking = None;
+        self.peeked = false;
+        self.freshening = false;
+        self.latest = Rc::new(Vec::new());
+        self.latest_saved = None;
+    }
+
+    /// Deletes the newest releases the account that signed out stored, so an account the
+    /// provider names alike never finds them.
+    fn forget_latest(&mut self) {
+        let Some(key) = self.stored.take() else {
+            return;
+        };
+        let cache = self.cache.clone();
+        drop(self.io.spawn_blocking(move || {
+            if let Err(error) = cache.forget(&key) {
+                log::warn!("releases: cannot forget the newest releases: {error:#}");
+            }
+        }));
     }
 
     fn clear(&mut self) {
