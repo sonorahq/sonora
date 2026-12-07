@@ -1308,12 +1308,36 @@ async fn fetch(
 ) -> Result<Batch, Missed> {
     let (link, linked) = match source {
         Source::Path(path) => {
-            let track = local.track_from_path(&path).ok_or_else(|| Missed {
+            let unreadable = || Missed {
                 failure: Failure::Unreadable(path.display().to_string()),
                 error: None,
-            })?;
+            };
+            let provider = local.clone();
+            let read = path.clone();
+            // reading the tags blocks on the disk, which a tokio worker must not
+            let tracks = tokio::task::spawn_blocking(move || {
+                let files = provider
+                    .files_from_playlist(&read)
+                    .or_else(|| provider.files_from_folder(&read))
+                    .unwrap_or_else(|| vec![read.clone()]);
+                files
+                    .iter()
+                    .filter_map(|file| {
+                        let track = provider.track_from_path(file);
+                        if track.is_none() {
+                            log::warn!("local: cannot open {}", file.display());
+                        }
+                        track
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .await
+            .map_err(|_| unreadable())?;
+            if tracks.is_empty() {
+                return Err(unreadable());
+            }
             return Ok(Batch {
-                tracks: vec![track],
+                tracks,
                 origin: None,
             });
         }

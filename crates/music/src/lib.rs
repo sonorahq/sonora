@@ -1341,6 +1341,16 @@ pub trait MusicProvider: Send + Sync {
     fn track_from_path(&self, _path: &Path) -> Option<Track> {
         None
     }
+
+    /// Music files directly inside the folder, in path order, or `None` when it's not a folder.
+    fn files_from_folder(&self, _path: &Path) -> Option<Vec<PathBuf>> {
+        None
+    }
+
+    /// Files named by the given playlist, in order, or `None` when it's not a playlist.
+    fn files_from_playlist(&self, _path: &Path) -> Option<Vec<PathBuf>> {
+        None
+    }
     fn sign_in_options(&self) -> Vec<SignIn>;
     fn stored(&self) -> bool;
     /// Whether what is stored is an anonymous session rather than an account, so a caller

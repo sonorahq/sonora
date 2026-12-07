@@ -1817,11 +1817,21 @@ impl Playback {
                     let mut tracks = Vec::new();
                     let mut unread = Vec::new();
                     for path in paths {
-                        match provider.track_from_path(&path) {
-                            Some(track) => tracks.push(track),
-                            None => {
-                                log::warn!("local: cannot open {}", path.display());
-                                unread.push(Unread::of(&path));
+                        let files = provider
+                            .files_from_playlist(&path)
+                            .or_else(|| provider.files_from_folder(&path))
+                            .unwrap_or_else(|| vec![path.clone()]);
+                        if files.is_empty() {
+                            log::warn!("local: nothing to play in {}", path.display());
+                            unread.push(Unread::of(&path));
+                        }
+                        for file in files {
+                            match provider.track_from_path(&file) {
+                                Some(track) => tracks.push(track),
+                                None => {
+                                    log::warn!("local: cannot open {}", file.display());
+                                    unread.push(Unread::of(&file));
+                                }
                             }
                         }
                     }
