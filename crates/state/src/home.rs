@@ -11,6 +11,7 @@ use music::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::releases::account;
 use crate::{
     Io, Library, LibraryPart, LibraryState, Network, Releases, Session, SessionEvent, Shelf, join,
 };
@@ -71,6 +72,8 @@ pub struct Home {
     cache: storage::Cache,
     /// Reads the editors' picks.
     picking: Option<Task<()>>,
+    /// Whether the last read of the editors' picks failed, so the next load reads them again.
+    unpicked: bool,
     feeding: bool,
     /// Why the last fetch brought nothing, kept until a lot lands.
     error: Option<String>,
@@ -151,6 +154,7 @@ impl Home {
             editors: None,
             cache: storage::Cache::standard(),
             picking: None,
+            unpicked: false,
             feeding: false,
             error: None,
             failures: 0,
@@ -206,6 +210,7 @@ impl Home {
         self.task = None;
         self.naming = None;
         self.picking = None;
+        self.unpicked = false;
         self.recent = Rc::new(Vec::new());
         self.picks = Rc::new(Vec::new());
         self.quick_picks = Rc::new(Vec::new());
@@ -352,7 +357,7 @@ impl Home {
     /// ones stored by an earlier run at once, then the provider's, which take their place and
     /// are stored for the next run.
     fn pick(&mut self, cx: &mut Context<Self>) {
-        if self.picking.is_some() {
+        if self.picking.is_some() && !self.unpicked {
             return;
         }
         let session = self.session.read(cx);
@@ -362,16 +367,21 @@ impl Home {
         let picks = session
             .features_of(Shelf::Streaming)
             .get::<dyn EditorsPicks>();
-        let (Some(picks), Some(slug)) = (picks, session.provider_slug()) else {
+        let (Some(picks), Some(slug), Some(account)) =
+            (picks, session.provider_slug(), account(session))
+        else {
             return;
         };
+        let key = editors_key(slug, &account);
+        self.unpicked = false;
 
         let io = self.io.clone();
         let cache = self.cache.clone();
         self.picking = Some(cx.spawn(async move |this, cx| {
             let stored = {
                 let cache = cache.clone();
-                io.spawn_blocking(move || remembered(&cache, slug)).await
+                let key = key.clone();
+                io.spawn_blocking(move || remembered(&cache, &key)).await
             };
             if let Ok(Some(shelf)) = stored {
                 let kept = this.update(cx, |this, cx| {
@@ -389,11 +399,12 @@ impl Home {
                 Ok(detail) => editors_shelf(detail),
                 Err(error) => {
                     log::warn!("home: cannot load the editors' picks: {error:#}");
+                    this.update(cx, |this, _| this.unpicked = true).ok();
                     return;
                 }
             };
             if let Some(shelf) = shelf.clone() {
-                io.spawn_blocking(move || remember(&cache, slug, shelf))
+                io.spawn_blocking(move || remember(&cache, &key, shelf))
                     .await
                     .ok();
             }
@@ -432,20 +443,24 @@ impl Home {
             more: Some(SectionLink::Releases),
         });
 
-        let added = [
+        let drawn = |link: &SectionLink| {
+            self.page
+                .iter()
+                .position(|section| section.more.as_ref() == Some(link))
+                .filter(|_| held)
+        };
+        // The drawn ones go back first and from the top down, so each lands where it was.
+        let mut added = [
             (SectionLink::Releases, releases),
             (SectionLink::Picks, self.editors.clone()),
-        ];
-        for (link, added) in added {
+        ]
+        .map(|(link, added)| (drawn(&link), link, added));
+        added.sort_by_key(|(drawn, ..)| drawn.unwrap_or(usize::MAX));
+        for (drawn, link, added) in added {
             let link = Some(link);
             if page.iter().any(|section| section.more == link) {
                 continue;
             }
-            let drawn = self
-                .page
-                .iter()
-                .position(|section| section.more == link)
-                .filter(|_| held);
             match (drawn, added) {
                 (Some(at), _) => page.insert(at.min(page.len()), self.page[at].clone()),
                 (None, None) => {}
@@ -651,12 +666,10 @@ fn editors_shelf(detail: GenreDetail) -> Option<GenreSection> {
     })
 }
 
-/// The shelf of editors' picks stored for the provider `slug` within `KEEP_EDITORS`. This
-/// blocks on sqlite.
-fn remembered(cache: &storage::Cache, slug: &str) -> Option<GenreSection> {
-    let stored = cache.read(&editors_key(slug), |text| {
-        serde_json::from_str::<Stored>(text).ok()
-    });
+/// The shelf of editors' picks stored under `key` within `KEEP_EDITORS`. This blocks on
+/// sqlite.
+fn remembered(cache: &storage::Cache, key: &str) -> Option<GenreSection> {
+    let stored = cache.read(key, |text| serde_json::from_str::<Stored>(text).ok());
     match stored {
         Ok(stored) => stored
             .flatten()
@@ -669,20 +682,22 @@ fn remembered(cache: &storage::Cache, slug: &str) -> Option<GenreSection> {
     }
 }
 
-/// Stores the shelf of editors' picks for the provider `slug`, replacing the one kept before.
-/// This blocks on sqlite.
-fn remember(cache: &storage::Cache, slug: &str, shelf: GenreSection) {
+/// Stores the shelf of editors' picks under `key`, replacing the one kept before. This blocks
+/// on sqlite.
+fn remember(cache: &storage::Cache, key: &str, shelf: GenreSection) {
     let saved = now();
     let written = serde_json::to_string(&Stored { saved, shelf })
         .map_err(anyhow::Error::from)
-        .and_then(|value| cache.write(&editors_key(slug), &value, saved as i64));
+        .and_then(|value| cache.write(key, &value, saved as i64));
     if let Err(error) = written {
         log::warn!("home: cannot store the editors' picks: {error:#}");
     }
 }
 
-fn editors_key(slug: &str) -> String {
-    format!("home-editors-v2/{slug}")
+/// Where the editors' picks of one account are kept. A provider picks them by the account's
+/// country, so another account on the same provider never reads them.
+fn editors_key(slug: &str, account: &str) -> String {
+    format!("home-editors-v2/{slug}/{account}")
 }
 
 fn now() -> u64 {
