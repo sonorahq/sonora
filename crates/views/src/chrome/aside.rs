@@ -616,7 +616,7 @@ impl Aside {
     }
 
     /// Shares the original sheet and playback clock without the full panel's spacing.
-    fn compact_verses(&mut self, cx: &mut Context<Self>) -> Div {
+    fn compact_verses(&mut self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let row_count = self.compact_rows.unwrap_or(3);
         let theme = *cx.theme();
         let playback = self.playback.read(cx);
@@ -676,37 +676,35 @@ impl Aside {
                 rows.push((0, i18n::lookup(key, None).to_string(), false));
             }
         }
-        div().size_full().child(
-            div()
-                .id("compact-verses")
-                .role(Role::Group)
-                .aria_label(t!("lyrics-title"))
-                .size_full()
-                .overflow_hidden()
-                .flex()
-                .flex_col()
-                .text_size(theme.text(Text::Body))
-                .on_scroll(cx.listener(move |this, event: &gpui::ScrollEvent, _, cx| {
-                    let delta = event.delta.pixel_delta(theme.metrics.control_small).y;
-                    if delta != Pixels::ZERO {
-                        this.scroll_compact(delta < Pixels::ZERO, cx);
-                    }
-                }))
-                .children(rows.into_iter().map(|(index, text, active)| {
-                    ui::spoken(("compact-verse", index), text)
-                        .h(theme.metrics.control_small)
-                        .flex_none()
-                        .px_2()
-                        .overflow_hidden()
-                        .line_height(theme.metrics.control_small)
-                        .truncate()
-                        .text_color(match active {
-                            true => theme.foreground,
-                            false => theme.muted_foreground,
-                        })
-                        .when(active, |this| this.font_weight(FontWeight::MEDIUM))
-                })),
-        )
+        div()
+            .id("compact-verses")
+            .role(Role::Group)
+            .aria_label(t!("lyrics-title"))
+            .size_full()
+            .overflow_hidden()
+            .flex()
+            .flex_col()
+            .text_size(theme.text(Text::Body))
+            .on_scroll(cx.listener(move |this, event: &gpui::ScrollEvent, _, cx| {
+                let delta = event.delta.pixel_delta(theme.metrics.control_small).y;
+                if delta != Pixels::ZERO {
+                    this.scroll_compact(delta < Pixels::ZERO, cx);
+                }
+            }))
+            .children(rows.into_iter().map(|(index, text, active)| {
+                ui::spoken(("compact-verse", index), text)
+                    .h(theme.metrics.control_small)
+                    .flex_none()
+                    .px_2()
+                    .overflow_hidden()
+                    .line_height(theme.metrics.control_small)
+                    .truncate()
+                    .text_color(match active {
+                        true => theme.foreground,
+                        false => theme.muted_foreground,
+                    })
+                    .when(active, |this| this.font_weight(FontWeight::MEDIUM))
+            }))
     }
 
     /// Ends the panel's scrollbars `clearance` above its bottom, so they stop short of a control
