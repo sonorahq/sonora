@@ -1720,6 +1720,14 @@ impl Playback {
             return sent.then_some(placed);
         }
         let (tracks, _) = self.voiced(tracks, 0, origin.as_ref(), cx);
+        // a queued DJ set plays in order too, so repeat cannot hold it on one song
+        if playing
+            && origin
+                .as_ref()
+                .is_some_and(|origin| self.dj_of(origin, cx).is_some())
+        {
+            self.play_in_order(cx);
+        }
         if self.mixes(&tracks, cx) {
             return None;
         }
@@ -2182,16 +2190,20 @@ impl Playback {
             self.state = PlaybackState::Idle;
             cx.notify();
         }
-        // the DJ plays in order, so shuffle goes off before the opener is picked
+        // The DJ opens with its first song whatever shuffle says. `begin` turns shuffle off only
+        // once the set plays here, so a start on another device leaves this queue alone.
         let dj = self.dj_of(&origin, cx).is_some();
-        if dj {
-            self.play_in_order(cx);
-        }
         if shuffled && !dj && !tracks.is_empty() {
             self.queue
                 .update(cx, |queue, cx| queue.set_shuffle(true, cx));
         }
-        let index = self.opener(&tracks, cx).unwrap_or_default();
+        let index = match dj {
+            true => tracks
+                .iter()
+                .position(|track| track.playable && self.unreachable_reason(track, cx).is_none()),
+            false => self.opener(&tracks, cx),
+        }
+        .unwrap_or_default();
         let station = next.map(|next| Station::of(origin.clone(), next));
         if self.begin(tracks, index, Some(origin), cx) {
             self.station = station;
