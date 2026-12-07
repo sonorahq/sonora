@@ -522,6 +522,7 @@ impl Arranging {
     fn let_go(cx: &mut App) -> Option<LetGo> {
         Self::entity(cx).update(cx, |this, cx| {
             let (item, from) = this.held.take()?;
+            this.lift.borrow_mut().take();
             cx.notify();
             Some((item, from, this.aim.take()))
         })
@@ -936,7 +937,7 @@ impl Lift {
 /// The held item at the pointer, drawn over the whole window, or `None` while nothing is held.
 /// The customize page draws it.
 pub(crate) fn held(window: &Window, cx: &App) -> Option<AnyElement> {
-    let this = Arranging::read(cx).filter(|_| cx.has_active_drag())?;
+    let this = Arranging::read(cx).filter(|this| this.held.is_some() && cx.has_active_drag())?;
     let mut lift = this.lift.borrow_mut();
     Some(lift.as_mut()?.draw(window, cx))
 }
@@ -952,7 +953,12 @@ pub(crate) fn install(cx: &mut App) {
         cx.set_global(Reveal(RefCell::new(Sprung::at(0.))));
     }
     // A removal before any drag still closes its gap and flies its item, which both live here.
-    Arranging::entity(cx);
+    // A drag the page closed under never let go, so the page opens holding nothing.
+    Arranging::entity(cx).update(cx, |this, _| {
+        this.held = None;
+        this.aim = None;
+        this.lift.borrow_mut().take();
+    });
 }
 
 /// How far the bars show their arranging look, from 0 to 1: their slots' outlines and the room
@@ -1630,6 +1636,10 @@ fn tile(
         .flex()
         .items_center()
         .when(slot.stacks(), |this| this.w_full())
+        // A rail's icon stands in the middle of its row, as it does outside arranging.
+        .when(slot.stacks() && variant == Variant::Compact, |this| {
+            this.justify_center()
+        })
         .cursor_grab()
         .child(look)
         .child(measure(measured.clone()))
@@ -2776,6 +2786,9 @@ pub(crate) fn flying(window: &Window, cx: &App) -> Option<AnyElement> {
             .size_full()
             .flex()
             .items_center()
+            .when(slot.stacks() && variant == Variant::Compact, |this| {
+                this.justify_center()
+            })
             .child(match item {
                 Item::Separator => rule(slot, cx).into_any_element(),
                 _ => button.into_any_element(),
@@ -2833,8 +2846,8 @@ pub(crate) fn catcher() -> impl IntoElement {
     canvas(
         |_, _, _| {},
         |_, _, window, _| {
-            window.on_mouse_event(|_: &MouseUpEvent, phase, window, cx| {
-                if phase == DispatchPhase::Capture {
+            window.on_mouse_event(|event: &MouseUpEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
                     release(window, cx);
                 }
             });

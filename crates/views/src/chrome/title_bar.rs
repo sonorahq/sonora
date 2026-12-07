@@ -125,6 +125,11 @@ impl TitleBar {
         cx.observe(&settings, |_, _, cx| cx.notify()).detach();
         cx.observe(&Sonora::global(cx).session.clone(), |_, _, cx| cx.notify())
             .detach();
+        // Radio placed in the bar shows once there is a station.
+        cx.observe(&Sonora::global(cx).radio_stations.clone(), |_, _, cx| {
+            cx.notify()
+        })
+        .detach();
         Self {
             navigation,
             settings,

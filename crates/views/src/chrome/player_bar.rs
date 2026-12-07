@@ -173,9 +173,19 @@ impl PlayerBar {
         cx.observe(&settings, |_, _, cx| cx.notify()).detach();
         cx.observe_global::<ShellSwap>(|_, cx| cx.notify()).detach();
         cx.observe_global::<CoverRoom>(|_, cx| cx.notify()).detach();
-        // The bar's buttons turn into tiles while the customize page shows.
+        // The bar's buttons turn into tiles while the customize page shows, and any item it holds
+        // shows or lights as stations, sessions and listening along come and go.
         cx.observe(&router::trail(cx), |_, _, cx| cx.notify())
             .detach();
+        let sonora = Sonora::global(cx);
+        let (stations, session, listening) = (
+            sonora.radio_stations.clone(),
+            sonora.session.clone(),
+            sonora.listening.clone(),
+        );
+        cx.observe(&stations, |_, _, cx| cx.notify()).detach();
+        cx.observe(&session, |_, _, cx| cx.notify()).detach();
+        cx.observe(&listening, |_, _, cx| cx.notify()).detach();
 
         let me = cx.entity_id();
         let playlist_scrollbar = cx.new(|_| Scrollbar::inset().watching(me));
