@@ -61,6 +61,18 @@ const CLOCK_LONG: f32 = 5.4;
 /// The extra room, in ems, the right clock takes while it leads with a minus sign.
 const CLOCK_SIGN: f32 = 0.6;
 
+/// Opens the same floating lyrics window from either player layout.
+pub(crate) fn floating_lyrics_button() -> Button {
+    Button::new("player-floating-lyrics")
+        .ghost()
+        .small()
+        .icon("icons/external-link.svg")
+        .tooltip_above("floating-lyrics-open")
+        .on_click(|_, window, cx| {
+            window.dispatch_action(Box::new(input::ToggleFloatingLyrics), cx);
+        })
+}
+
 /// The other device playback is on, which the player shows instead of this app's own.
 pub(crate) fn steered(cx: &App) -> Option<Elsewhere> {
     Sonora::global(cx).devices.read(cx).steered()

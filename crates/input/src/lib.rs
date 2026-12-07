@@ -40,6 +40,7 @@ actions!(
         ToggleFullscreen,
         ToggleQueue,
         ToggleLyrics,
+        ToggleFloatingLyrics,
         TogglePowerbar,
         PowerbarDetails,
         PowerbarQueue,
@@ -115,6 +116,7 @@ fn shared() -> Vec<KeyBinding> {
     let typing = format!("{SEARCH_CONTEXT} > {INPUT_CONTEXT}");
 
     vec![
+        KeyBinding::new("escape", CloseWindow, Some("FloatingLyrics")),
         KeyBinding::new("down", SelectNext, table),
         KeyBinding::new("up", SelectPrevious, table),
         KeyBinding::new("shift-down", SelectNext, table),

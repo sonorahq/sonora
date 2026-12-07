@@ -370,6 +370,8 @@ pub(crate) struct Aside {
     /// The last pin while it has not landed yet, cleared once it does.
     queue_pin: Option<Pinned>,
     titled: bool,
+    compact_rows: Option<usize>,
+    compact_offset: usize,
     /// How far above the panel's bottom its scrollbars end, clear of the fullscreen corner.
     bar_clearance: Pixels,
     aiming: bool,
@@ -520,6 +522,8 @@ impl Aside {
             anchor: true,
             queue_pin: None,
             titled: true,
+            compact_rows: None,
+            compact_offset: 0,
             bar_clearance: Pixels::ZERO,
             aiming: false,
             rested: None,
@@ -586,6 +590,109 @@ impl Aside {
         if self.shown {
             cx.notify();
         }
+    }
+
+    /// Limits the floating surface to one or three unwrapped lyric rows.
+    pub(crate) fn compact(&mut self, rows: usize) {
+        self.compact_rows = Some(rows.clamp(1, 3));
+    }
+
+    /// Shares the original sheet and playback clock without the full panel's spacing.
+    fn compact_verses(&mut self, cx: &mut Context<Self>) -> Div {
+        let row_count = self.compact_rows.unwrap_or(3);
+        let theme = *cx.theme();
+        let playback = self.playback.read(cx);
+        let position = playback.live_position();
+        let lyrics = self.lyrics.read(cx);
+        let following = lyrics.following().cloned();
+        if self.verse_of != following || self.verse_take != lyrics.revision() {
+            self.verse_of = following;
+            self.verse_take = lyrics.revision();
+            self.compact_offset = 0;
+        }
+        let mut rows: Vec<(String, bool)> = Vec::new();
+        let mut plain_len = 0;
+        match lyrics.current().map(|hit| &hit.lyrics) {
+            Some(music::Lyrics::Synced { lines }) => {
+                let active = lyrics::active(lines, position)
+                    .filter(|index| lines[*index].end.is_none_or(|end| position < end));
+                let next = lines.partition_point(|line| line.start <= position);
+                if row_count == 1 {
+                    rows.push((
+                        active
+                            .map(|index| lines[index].text.clone())
+                            .unwrap_or_default(),
+                        true,
+                    ));
+                } else {
+                    let start = active.unwrap_or(next).saturating_sub(1);
+                    rows.extend(
+                        lines
+                            .iter()
+                            .enumerate()
+                            .skip(start)
+                            .take(row_count)
+                            .map(|(index, line)| (line.text.clone(), Some(index) == active)),
+                    );
+                }
+            }
+            Some(music::Lyrics::Plain { text, .. }) => {
+                plain_len = text.lines().count();
+                self.compact_offset = self.compact_offset.min(plain_len.saturating_sub(row_count));
+                rows.extend(
+                    text.lines()
+                        .skip(self.compact_offset)
+                        .take(row_count)
+                        .map(|line| (line.to_owned(), true)),
+                );
+            }
+            None => {
+                let key = match lyrics.state() {
+                    LyricsState::Idle => "lyrics-idle",
+                    LyricsState::Loading => "lyrics-loading",
+                    LyricsState::Instrumental => "lyrics-instrumental",
+                    LyricsState::Failed(_) => "lyrics-failed",
+                    _ => "lyrics-missing",
+                };
+                rows.push((i18n::lookup(key, None).to_string(), false));
+            }
+        }
+        div().size_full().child(
+            div()
+                .id("compact-verses")
+                .role(Role::Group)
+                .aria_label(t!("lyrics-title"))
+                .size_full()
+                .overflow_hidden()
+                .flex()
+                .flex_col()
+                .text_size(theme.text(Text::Body))
+                .on_scroll(cx.listener(move |this, event: &gpui::ScrollEvent, _, cx| {
+                    let delta = event.delta.pixel_delta(theme.metrics.control_small).y;
+                    if delta < Pixels::ZERO {
+                        this.compact_offset =
+                            (this.compact_offset + 1).min(plain_len.saturating_sub(row_count));
+                    } else if delta > Pixels::ZERO {
+                        this.compact_offset = this.compact_offset.saturating_sub(1);
+                    }
+                    cx.notify();
+                }))
+                .children(rows.into_iter().map(|(text, active)| {
+                    div()
+                        .h(theme.metrics.control_small)
+                        .flex_none()
+                        .px_2()
+                        .overflow_hidden()
+                        .line_height(theme.metrics.control_small)
+                        .truncate()
+                        .text_color(match active {
+                            true => theme.foreground,
+                            false => theme.muted_foreground,
+                        })
+                        .when(active, |this| this.font_weight(FontWeight::MEDIUM))
+                        .child(text)
+                })),
+        )
     }
 
     /// Ends the panel's scrollbars `clearance` above its bottom, so they stop short of a control
@@ -1198,6 +1305,9 @@ impl Aside {
             })
             .when(!self.titled, |this| {
                 this.justify_end().pr(theme.metrics.control + px(8.))
+            })
+            .when(self.tab == SideTab::Lyrics, |this| {
+                this.child(crate::shared::transport::floating_lyrics_button())
             })
             .when(self.tab == SideTab::Queue && !remote, |this| {
                 this.child(
@@ -2580,6 +2690,9 @@ impl Aside {
 
 impl Render for Aside {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.compact_rows.is_some() {
+            return self.compact_verses(cx);
+        }
         self.remeasure.wanted.set(false);
         self.scrollbar.read(cx).sync();
         let listing = self.playback.read(cx).shown_queue(cx);

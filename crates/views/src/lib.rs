@@ -1,4 +1,6 @@
 mod chrome;
+mod floating_lyrics;
+pub use floating_lyrics::FloatingLyrics;
 mod root;
 mod screens;
 mod shared;

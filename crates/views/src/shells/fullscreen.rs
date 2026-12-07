@@ -1397,6 +1397,11 @@ impl FullscreenView {
                                     Some(SideTab::Lyrics),
                                 )
                             }),
+                            lyrics.then(|| {
+                                shared::transport::floating_lyrics_button()
+                                    .when(frosted, Button::frosted)
+                                    .rounded(theme.radius)
+                            }),
                             Some(tab(
                                 "fullscreen-queue",
                                 "icons/list-music.svg",
