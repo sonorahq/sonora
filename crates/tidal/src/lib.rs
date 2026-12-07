@@ -20,7 +20,7 @@ use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use music::features::{
     AiMarks, CollectionRadio, Downloads, Keeps, PlaylistCovers, PlaylistFolders,
-    PlaylistVisibility, Qualities, Radio,
+    PlaylistVisibility, PublicService, Qualities, Radio, ServiceIds,
 };
 use music::{
     Features, InputSource, MusicApi as _, MusicProvider, PlaybackFactory, PromptSink,
@@ -204,7 +204,11 @@ async fn session(client: TidalClient) -> Result<ProviderSession> {
             .with::<dyn AiMarks>(Arc::new(ai::Marks))
             .fact(Keeps)
             .fact(Downloads)
-            .fact(Qualities(client::QUALITIES)),
+            .fact(Qualities(client::QUALITIES))
+            .fact(PublicService {
+                domain: "tidal.com",
+                ids: ServiceIds::Page,
+            }),
         api,
     })
 }
