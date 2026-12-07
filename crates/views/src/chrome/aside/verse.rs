@@ -1693,8 +1693,10 @@ pub(super) fn viewport_haze(
     margin: Pixels,
     drift: Pixels,
 ) -> f32 {
+    // A row not laid out yet is hazed in full, so it comes in hazed rather than sharp for a
+    // frame before its haze lands.
     let Some(place) = viewport_place(scroll, row, view, drift) else {
-        return 0.;
+        return 1.;
     };
     // `view` may stop above a translucent bar, and the rows under it still show through
     if place.top + place.height + margin < px(0.)

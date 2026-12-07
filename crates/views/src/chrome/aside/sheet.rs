@@ -380,6 +380,9 @@ pub(crate) struct LyricsSheet {
     /// lyrics alone, and draws once as it shows again to catch up with them.
     visible: bool,
     sheet_layout: Option<SheetLayout>,
+    /// Whether the sheet put up last has not been laid out yet, so the bounds the scroll handle
+    /// holds are still the previous sheet's. Its rows are hazed in full until it has been.
+    unlaid: bool,
     /// Which rows this frame drew with nothing about them in motion, by row.
     settled: Vec<bool>,
     /// The same for the frame before, which the scroll handle's bounds describe.
@@ -470,6 +473,7 @@ impl LyricsSheet {
             remeasure: Rc::default(),
             visible,
             sheet_layout: None,
+            unlaid: false,
             settled: Vec::new(),
             was_settled: Vec::new(),
         }
@@ -680,6 +684,8 @@ impl LyricsSheet {
         self.previous_active_line = None;
         self.departing_line = None;
         self.placing = true;
+        self.unlaid = true;
+        self.laid.set(false);
         self.drifts.clear();
         self.forget_measurements();
     }
@@ -1000,7 +1006,13 @@ impl LyricsSheet {
             scale: window.scale_factor(),
             font: font_key(self.settings.read(cx).font()),
         };
-        let measured = self.laid.replace(false) && self.sheet_layout == Some(layout);
+        let laid = self.laid.replace(false);
+        let measured = laid && self.sheet_layout == Some(layout);
+        self.unlaid &= !laid;
+        let unlaid = self.unlaid;
+        if unlaid {
+            window.request_animation_frame();
+        }
         self.sheet_layout = Some(layout);
         std::mem::swap(&mut self.settled, &mut self.was_settled);
         self.settled.clear();
@@ -1084,12 +1096,13 @@ impl LyricsSheet {
                         let notes_drift = self.dragged(notes_row, notes_along, drag);
                         drifting |= notes_drift.is_some();
                         let notes_translation = presentation + notes_drift.unwrap_or_default();
-                        let softness = match hazing && instrumental_line != Some(index) {
-                            true => clearing(
+                        let softness = match (hazing && instrumental_line != Some(index), unlaid) {
+                            (true, true) => clearing(notes_touch, 1.),
+                            (true, false) => clearing(
                                 notes_touch,
                                 viewport_haze(&scroll, notes_row, view, blur, notes_translation),
                             ),
-                            false => 0.,
+                            (false, _) => 0.,
                         };
                         // Like a verse, the hover tint sits on the notes so it ends where they do.
                         let glyphs = instrumental_row(
@@ -1365,9 +1378,10 @@ impl LyricsSheet {
                             this.layer_scale(1. - (1. - PRESSED) * depth)
                         });
 
-                    let softness = match hazing && Some(index) != active_line {
-                        true => haze(viewport_haze(&scroll, row, view, blur, translation)),
-                        false => 0.,
+                    let softness = match (hazing && Some(index) != active_line, unlaid) {
+                        (true, true) => haze(1.),
+                        (true, false) => haze(viewport_haze(&scroll, row, view, blur, translation)),
+                        (false, _) => 0.,
                     };
                     let row_blur = match background_line_singing(line, active, position) {
                         true => BACKGROUND_SINGING_BLUR,
