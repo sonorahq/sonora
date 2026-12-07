@@ -721,11 +721,13 @@ impl TidalClient {
             wire::items(page)
                 .iter()
                 .map(|item| {
-                    let kind = match item.get("type").and_then(Value::as_str) {
-                        Some("video") => "videos",
+                    let wrapped = item.get("type").and_then(Value::as_str);
+                    let item = wire::unwrap(item);
+                    let held = item.get("type").and_then(Value::as_str);
+                    let kind = match (wrapped, held) {
+                        (Some("video"), _) | (_, Some("Music Video")) => "videos",
                         _ => "tracks",
                     };
-                    let item = wire::unwrap(item);
                     (
                         item.get("id").and_then(wire::id),
                         kind,
