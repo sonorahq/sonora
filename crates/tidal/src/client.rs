@@ -640,19 +640,32 @@ impl TidalClient {
     /// at the end, then reads the playlist until it shows the new order. Tidal answers a move that
     /// follows another within a second or so and then drops it, so a listing that never shows the
     /// move is reported as [`Stale`] for the edit to send it again, as is a listing that is not
-    /// what the listener saw.
+    /// what the listener saw. Once `wrote` is set, a listing holding the same songs in another
+    /// order counts as what the earlier attempt left, and the moves start from there.
     async fn move_items(
         &self,
         playlist_id: &str,
         seen: &[String],
-        steps: &[(usize, usize)],
+        wanted: &[String],
+        wrote: &AtomicBool,
     ) -> Result<()> {
         let rows = self.playlist_rows(playlist_id).await?;
-        let listed: Vec<Option<&str>> = rows.iter().map(|(id, _, _)| id.as_deref()).collect();
-        music::order::confirm(&listed, seen).map_err(|error| error.context(Stale))?;
-        let indices: Vec<usize> = (0..rows.len()).collect();
-        let mut order: Vec<usize> = indices.clone();
-        for placement in music::order::placements(rows.len(), &indices, steps)? {
+        let shown: Vec<usize> = (0..rows.len())
+            .filter(|&row| rows[row].1 == "tracks")
+            .collect();
+        let listed: Vec<Option<&str>> = shown.iter().map(|&row| rows[row].0.as_deref()).collect();
+        let resumed: Vec<String>;
+        let from = match music::order::confirm(&listed, seen) {
+            Ok(()) => seen,
+            Err(_) if wrote.load(Ordering::Relaxed) => {
+                resumed = listed.iter().map(|id| id.unwrap_or_default().to_owned()).collect();
+                &resumed
+            }
+            Err(error) => return Err(error.context(Stale)),
+        };
+        let steps = music::order::moves(from, wanted)?;
+        let mut order: Vec<usize> = (0..rows.len()).collect();
+        for placement in music::order::placements(rows.len(), &shown, &steps)? {
             let (id, kind, row) = &rows[order[placement.from]];
             let (Some(id), Some(row)) = (id, row) else {
                 bail!("tidal listed a playlist row with no id");
@@ -677,6 +690,7 @@ impl TidalClient {
                 None,
             )
             .await?;
+            wrote.store(true, Ordering::Relaxed);
             music::order::move_item(&mut order, placement.from, placement.to());
         }
         let moved: Vec<Option<&str>> = order.iter().map(|&row| rows[row].0.as_deref()).collect();
@@ -1900,8 +1914,9 @@ impl PlaylistOrder for TidalClient {
         seen: &[String],
         wanted: &[String],
     ) -> Result<()> {
-        let steps = music::order::moves(seen, wanted)?;
-        self.edit_playlist(|| self.move_items(playlist_id, seen, &steps))
+        music::order::moves(seen, wanted)?;
+        let wrote = AtomicBool::new(false);
+        self.edit_playlist(|| self.move_items(playlist_id, seen, wanted, &wrote))
             .await
             .context("cannot reorder the playlist")
     }
