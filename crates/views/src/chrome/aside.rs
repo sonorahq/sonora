@@ -597,6 +597,24 @@ impl Aside {
         self.compact_rows = Some(rows.clamp(1, 3));
     }
 
+    /// Moves through an unsynced sheet without affecting the player's position.
+    pub(crate) fn scroll_compact(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let Some(music::Lyrics::Plain { text, .. }) =
+            self.lyrics.read(cx).current().map(|hit| &hit.lyrics)
+        else {
+            return;
+        };
+        let end = text
+            .lines()
+            .count()
+            .saturating_sub(self.compact_rows.unwrap_or(3));
+        self.compact_offset = match forward {
+            true => self.compact_offset.saturating_add(1).min(end),
+            false => self.compact_offset.saturating_sub(1),
+        };
+        cx.notify();
+    }
+
     /// Shares the original sheet and playback clock without the full panel's spacing.
     fn compact_verses(&mut self, cx: &mut Context<Self>) -> Div {
         let row_count = self.compact_rows.unwrap_or(3);
@@ -610,8 +628,7 @@ impl Aside {
             self.verse_take = lyrics.revision();
             self.compact_offset = 0;
         }
-        let mut rows: Vec<(String, bool)> = Vec::new();
-        let mut plain_len = 0;
+        let mut rows: Vec<(usize, String, bool)> = Vec::new();
         match lyrics.current().map(|hit| &hit.lyrics) {
             Some(music::Lyrics::Synced { lines }) => {
                 let active = lyrics::active(lines, position)
@@ -619,6 +636,7 @@ impl Aside {
                 let next = lines.partition_point(|line| line.start <= position);
                 if row_count == 1 {
                     rows.push((
+                        active.unwrap_or(next),
                         active
                             .map(|index| lines[index].text.clone())
                             .unwrap_or_default(),
@@ -632,18 +650,19 @@ impl Aside {
                             .enumerate()
                             .skip(start)
                             .take(row_count)
-                            .map(|(index, line)| (line.text.clone(), Some(index) == active)),
+                            .map(|(index, line)| (index, line.text.clone(), Some(index) == active)),
                     );
                 }
             }
             Some(music::Lyrics::Plain { text, .. }) => {
-                plain_len = text.lines().count();
+                let plain_len = text.lines().count();
                 self.compact_offset = self.compact_offset.min(plain_len.saturating_sub(row_count));
                 rows.extend(
                     text.lines()
+                        .enumerate()
                         .skip(self.compact_offset)
                         .take(row_count)
-                        .map(|line| (line.to_owned(), true)),
+                        .map(|(index, line)| (index, line.to_owned(), true)),
                 );
             }
             None => {
@@ -654,7 +673,7 @@ impl Aside {
                     LyricsState::Failed(_) => "lyrics-failed",
                     _ => "lyrics-missing",
                 };
-                rows.push((i18n::lookup(key, None).to_string(), false));
+                rows.push((0, i18n::lookup(key, None).to_string(), false));
             }
         }
         div().size_full().child(
@@ -669,16 +688,12 @@ impl Aside {
                 .text_size(theme.text(Text::Body))
                 .on_scroll(cx.listener(move |this, event: &gpui::ScrollEvent, _, cx| {
                     let delta = event.delta.pixel_delta(theme.metrics.control_small).y;
-                    if delta < Pixels::ZERO {
-                        this.compact_offset =
-                            (this.compact_offset + 1).min(plain_len.saturating_sub(row_count));
-                    } else if delta > Pixels::ZERO {
-                        this.compact_offset = this.compact_offset.saturating_sub(1);
+                    if delta != Pixels::ZERO {
+                        this.scroll_compact(delta < Pixels::ZERO, cx);
                     }
-                    cx.notify();
                 }))
-                .children(rows.into_iter().map(|(text, active)| {
-                    div()
+                .children(rows.into_iter().map(|(index, text, active)| {
+                    ui::spoken(("compact-verse", index), text)
                         .h(theme.metrics.control_small)
                         .flex_none()
                         .px_2()
@@ -690,7 +705,6 @@ impl Aside {
                             false => theme.muted_foreground,
                         })
                         .when(active, |this| this.font_weight(FontWeight::MEDIUM))
-                        .child(text)
                 })),
         )
     }

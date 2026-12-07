@@ -117,6 +117,8 @@ fn shared() -> Vec<KeyBinding> {
 
     vec![
         KeyBinding::new("escape", CloseWindow, Some("FloatingLyrics")),
+        KeyBinding::new("down", SelectNext, Some("FloatingLyrics")),
+        KeyBinding::new("up", SelectPrevious, Some("FloatingLyrics")),
         KeyBinding::new("down", SelectNext, table),
         KeyBinding::new("up", SelectPrevious, table),
         KeyBinding::new("shift-down", SelectNext, table),

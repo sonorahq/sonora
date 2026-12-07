@@ -99,6 +99,14 @@ impl Render for FloatingLyrics {
             .on_action(|_: &CloseWindow, window, _| window.remove_window())
             .on_action(|_: &MinimizeWindow, window, _| window.minimize_window())
             .on_action(|_: &ZoomWindow, _, _| {})
+            .on_action(cx.listener(|this, _: &ui::SelectNext, _, cx| {
+                this.aside
+                    .update(cx, |aside, cx| aside.scroll_compact(true, cx));
+            }))
+            .on_action(cx.listener(|this, _: &ui::SelectPrevious, _, cx| {
+                this.aside
+                    .update(cx, |aside, cx| aside.scroll_compact(false, cx));
+            }))
             .child(
                 div()
                     .flex()
@@ -110,11 +118,10 @@ impl Render for FloatingLyrics {
                     .text_color(theme.muted_foreground)
                     .text_size(theme.text(ui::Text::Small))
                     .child(
-                        div()
+                        ui::spoken("floating-lyrics-track", title)
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .child(title)
                             .window_control_area(WindowControlArea::Drag)
                             .on_mouse_down(
                                 MouseButton::Left,
