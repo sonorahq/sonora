@@ -1,13 +1,12 @@
 //! Soloist process lifecycle and log handling.
 
 use std::ffi::OsStr;
-use std::io::Write as _;
 use std::path::Path;
 use std::process::{ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, ensure};
-use tokio::io::{AsyncBufReadExt as _, BufReader, Split};
+use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, Split};
 use tokio::process::{Child, ChildStderr, ChildStdout, Command};
 use tokio::sync::Mutex;
 
@@ -28,16 +27,34 @@ const RELEASE: Duration = Duration::from_secs(2);
 /// Polling interval after signalling a stale process.
 const RELEASE_POLL: Duration = Duration::from_millis(100);
 
+/// A PipeWire socket name nothing listens on. Soloist's PipeWire output fades every pause and
+/// resume, so Soloist is pointed here and falls back to its PulseAudio output, which cuts and
+/// starts cleanly and reaches PipeWire through its PulseAudio server.
+#[cfg(target_os = "linux")]
+const NO_PIPEWIRE: &str = "sonora-soloist-uses-pulseaudio";
+
 /// Allows only one Soloist launch or pairing to use the data folder at a time.
 pub(super) static RUNNING: Mutex<()> = Mutex::const_new(());
 
-/// Starts Soloist with a stored key and pipes its logs for redaction.
-pub(super) fn launch(key: &str, data: &Path, flags: &[&OsStr]) -> Result<Daemon> {
+/// Serializes reaping even if the launch that started it is cancelled.
+static REAPING: Mutex<()> = Mutex::const_new(());
+
+/// Starts Soloist with a stored key and pipes its logs for redaction. Callers hold
+/// [`RUNNING`] while launching, and any stale process is reaped off the runtime thread.
+pub(super) async fn launch(key: &str, data: &Path, flags: &[&OsStr]) -> Result<Daemon> {
     let path = binary::path();
-    reap(data, &path);
+    let reaping = REAPING.lock().await;
+    let (stale, program) = (data.to_owned(), path.clone());
+    let reaped = tokio::task::spawn_blocking(move || {
+        reap(&stale, &program);
+        drop(reaping);
+    });
+    if let Err(error) = reaped.await {
+        log::warn!("soloist: cannot look for a program an earlier run left behind: {error}");
+    }
     let mut command = Command::from(binary::command(&path));
     command.arg("--device-name").arg(DEVICE);
-    if let Err(error) = entrust(&path, key, data) {
+    if let Err(error) = entrust(&path, key, data).await {
         log::warn!("soloist: {error:#}, so the key goes on the command line");
         command.arg("--api-key").arg(key);
     }
@@ -51,6 +68,8 @@ pub(super) fn launch(key: &str, data: &Path, flags: &[&OsStr]) -> Result<Daemon>
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    #[cfg(target_os = "linux")]
+    command.env("PIPEWIRE_REMOTE", NO_PIPEWIRE);
     tie(&mut command);
     let mut child = command
         .spawn()
@@ -74,22 +93,24 @@ pub(super) fn launch(key: &str, data: &Path, flags: &[&OsStr]) -> Result<Daemon>
     })
 }
 
-/// Stores the key over stdin to keep it off the command line. Blocks on the process.
-fn entrust(program: &Path, key: &str, data: &Path) -> Result<()> {
-    let mut child = binary::command(program)
+/// Stores the key over stdin to keep it off the command line. Cancelling launch kills the
+/// key setup process.
+async fn entrust(program: &Path, key: &str, data: &Path) -> Result<()> {
+    let mut child = Command::from(binary::command(program))
         .arg("setup-api-key")
         .arg("--data-dir")
         .arg(data)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
+        .kill_on_drop(true)
         .spawn()
         .with_context(|| format!("cannot start {}", program.display()))?;
     if let Some(mut stdin) = child.stdin.take() {
         // Read stderr for early startup failures.
-        writeln!(stdin, "{key}").ok();
+        stdin.write_all(format!("{key}\n").as_bytes()).await.ok();
     }
-    let output = child.wait_with_output()?;
+    let output = child.wait_with_output().await?;
     ensure!(
         output.status.success(),
         "soloist did not store the api key: {}",
@@ -102,7 +123,8 @@ fn entrust(program: &Path, key: &str, data: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Reaps a verified stale process before reusing its data folder.
+/// Reaps a verified stale process before reusing its data folder. Blocks for up to [`RELEASE`]
+/// and, on Windows, on the processes that look the stale one up.
 fn reap(data: &Path, program: &Path) {
     let pid = std::fs::read_to_string(data.join(PID))
         .ok()
@@ -248,9 +270,10 @@ fn tie(command: &mut Command) {
 #[cfg(not(target_os = "linux"))]
 fn tie(_command: &mut Command) {}
 
-/// Waits for the daemon to release the data folder.
+/// Waits for the daemon and any outstanding reaping to release the data folder.
 pub async fn stopped() {
     drop(RUNNING.lock().await);
+    drop(REAPING.lock().await);
 }
 
 /// Owns the child and both pipes. A final refusal is read before reporting the exit.

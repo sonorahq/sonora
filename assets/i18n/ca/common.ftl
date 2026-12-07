@@ -47,7 +47,6 @@ unit-bpm = { $value } BPM
 unit-kbps = { $value } kbps
 unit-gb = { $value } GB
 unit-mb = { $value } MB
-unit-fps = { $value } FPS
 unit-px = { $value } px
 runtime-seconds = { $seconds } s
 runtime-minutes = { $minutes } min { $seconds } s
@@ -55,6 +54,7 @@ runtime-hours = { $hours } h { $minutes } min
 
 # navigation
 nav-history = Recents
+nav-releases = Noves publicacions
 nav-home = Inici
 nav-search = Cerca
 nav-library = La teva biblioteca
@@ -62,7 +62,6 @@ sidebar-library = Biblioteca
 nav-settings = Configuració
 account-manage = Gestiona els comptes
 account-label-numbered = { $label } ({ $number })
-account-service-server = { $service } · { $server }
 nav-songs = Cançons
 nav-albums = Àlbums
 nav-playlists = Llistes
@@ -211,6 +210,11 @@ count-songs =
     { $count ->
         [one] { $count } cançó
        *[other] { $count } cançons
+    }
+count-releases =
+    { $count ->
+        [one] { $count } publicació
+       *[other] { $count } publicacions
     }
 count-tracks =
     { $count ->

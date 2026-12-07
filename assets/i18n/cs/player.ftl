@@ -25,6 +25,8 @@ player-mute = Ztlumit
 player-unmute = Zapnout zvuk
 player-previous = Předchozí skladba
 player-next = Další skladba
+player-previous-station = Předchozí stanice
+player-next-station = Další stanice
 player-fullscreen = Teď se hraje
 player-fullscreen-leave = Zavřít Teď se hraje
 player-time-left = -{ $time }
@@ -88,6 +90,7 @@ fullscreen-panels = Zobrazení Teď se hraje
 
 # play button
 play-pause = Pozastavit
+play-stop = Zastavit
 play-resume = Pokračovat
 signal-path-codec-alac = ALAC
 signal-path-codec-pcm = PCM
@@ -105,5 +108,4 @@ lyrics-copy = Kopírovat text
 lyrics-source = Text ze zdroje { $source }
 lyrics-source-local = Text z místního souboru
 lyrics-writers = Napsali { $writers }
-lyrics-via = Zdroj: { $service }
 lyrics-instrumental-break = Instrumentální mezihra

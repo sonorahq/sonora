@@ -5,16 +5,20 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+# `zeroize` wipes the key schedule of a sealed spool when it drops.
+aes = { workspace = true, features = ["zeroize"] }
 anyhow.workspace = true
 ardftsrc.workspace = true
 async-trait.workspace = true
 bytes.workspace = true
 cpal.workspace = true
+ctr.workspace = true
 dirs.workspace = true
 futures.workspace = true
 jiff.workspace = true
 log.workspace = true
 reqwest.workspace = true
+ring.workspace = true
 rodio = { workspace = true, features = [
     "symphonia-aac",
     "symphonia-aiff",
@@ -51,7 +55,14 @@ objc2-core-foundation.workspace = true
 # cpal 0.18 raises its WASAPI thread to real-time priority only with `realtime`. Without it a busy
 # system starves the stream and playback crackles whatever the buffer.
 cpal = { workspace = true, features = ["realtime"] }
-windows.workspace = true
+windows = { workspace = true, features = [
+    "Win32_Media_Audio",
+    "Win32_Media_KernelStreaming",
+    "Win32_Media_Multimedia",
+    "Win32_Security",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+] }
 
 [lints]
 workspace = true

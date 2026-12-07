@@ -71,6 +71,10 @@ login-offline-use = Продовжити офлайн
 
 # album and playlist pages
 
+# playlist folder page
+folder-empty = Ця папка порожня
+folder-missing = Цієї папки більше немає у вашій медіатеці
+
 # artist page
 artist-eyebrow = Виконавець
 artist-monthly-listeners = { $count ->
@@ -99,7 +103,6 @@ artist-filter-singles = Сингли
 artist-filter-eps = EP
 artist-appears-on = З'являється в
 album-also-like = Вам також може сподобатися
-album-tab-artists = Артисти
 album-label = ℗ { $label }
 
 # user profile page

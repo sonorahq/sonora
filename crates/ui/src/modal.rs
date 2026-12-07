@@ -5,18 +5,20 @@ use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, Div, ElementId, Entity, FontWeight, Global, MouseButton, Pixels,
-    Point, ScrollEvent, SharedString, StyleRefinement, Subscription, Window, WindowId, anchored,
-    deferred, div, point, px,
+    AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, FontWeight, Global, MouseButton,
+    Pixels, Point, ScrollEvent, SharedString, StyleRefinement, Subscription, Window, WindowId,
+    anchored, deferred, div, point, px,
 };
 
 use crate::button::Button;
+use crate::form::{FORM_CONTEXT, Submit};
+use crate::input::FocusAfterFrame as _;
 use crate::linger::Linger;
 use crate::menu::{ESCAPE_KEY, menu_open};
 use crate::metrics::{Rounding, Text, snapped};
 use crate::motion::Rising as _;
 use crate::scrollbar::Scrollbar;
-use crate::scroller::middle_scroll;
+use crate::scroller::MiddleScrolling as _;
 use crate::shield::Shield;
 use crate::theme::ActiveTheme as _;
 
@@ -33,6 +35,85 @@ const CLOSE_FADE: f32 = 0.7;
 const ROUNDING: f32 = 2.;
 
 type Dismiss = Rc<dyn Fn(&(), &mut Window, &mut App)>;
+
+/// Holds a dialog's own focus handle and the handle focused before it opened, restoring focus
+/// when the dialog closes.
+pub struct ModalFocus {
+    handle: FocusHandle,
+    restore: Option<FocusHandle>,
+    shown: bool,
+}
+
+impl ModalFocus {
+    pub fn new(cx: &App) -> Self {
+        Self {
+            handle: cx.focus_handle(),
+            restore: None,
+            shown: false,
+        }
+    }
+
+    pub fn handle(&self) -> &FocusHandle {
+        &self.handle
+    }
+
+    /// Saves the current focus and focuses the dialog's handle after the frame draws, once per
+    /// opening.
+    pub fn enter(&mut self, window: &mut Window, cx: &mut App) {
+        let handle = self.handle.clone();
+        self.enter_with(&handle, window, cx);
+    }
+
+    /// Saves the current focus and focuses `target` after the frame draws, once per opening.
+    pub fn enter_with(&mut self, target: &FocusHandle, window: &mut Window, cx: &mut App) {
+        if !self.shown {
+            self.restore = window.focused(cx);
+            target.focus_after_frame(window, cx);
+            self.shown = true;
+        }
+    }
+
+    /// Saves the current focus and focuses the dialog's handle at once, for callers outside
+    /// render.
+    pub fn take_own(&mut self, window: &mut Window, cx: &mut App) {
+        let handle = self.handle.clone();
+        self.take(&handle, window, cx);
+    }
+
+    /// Saves the current focus and focuses `target` at once, for callers outside render.
+    pub fn take(&mut self, target: &FocusHandle, window: &mut Window, cx: &mut App) {
+        self.restore = window.focused(cx);
+        window.focus(target, cx);
+        self.shown = true;
+    }
+
+    /// Hands focus back at once, for click and action handlers outside render.
+    pub fn release(&mut self, window: &mut Window, cx: &mut App) {
+        if let Some(focus) = self.restore.take() {
+            window.focus(&focus, cx);
+        }
+        self.shown = false;
+    }
+
+    /// Drops any saved focus without moving focus, for resets that run without a window.
+    pub fn clear(&mut self) {
+        self.restore = None;
+        self.shown = false;
+    }
+
+    /// Hands focus back after the frame draws when the dialog closed outside a handler, returning
+    /// whether it had been open.
+    pub fn leave(&mut self, window: &mut Window, cx: &mut App) -> bool {
+        if !self.shown {
+            return false;
+        }
+        self.shown = false;
+        if let Some(focus) = self.restore.take() {
+            focus.focus_after_frame(window, cx);
+        }
+        true
+    }
+}
 
 thread_local! {
     /// The mark of the dialog rendered last. Dialogs render in the order they stack, so the one
@@ -104,7 +185,9 @@ pub struct Modal {
     detail: Option<SharedString>,
     body: Vec<AnyElement>,
     actions: Vec<AnyElement>,
+    focus: Option<FocusHandle>,
     dismiss: Option<Dismiss>,
+    submit: Option<Dismiss>,
     close_button: bool,
 }
 
@@ -118,7 +201,9 @@ impl Modal {
             detail: None,
             body: Vec::new(),
             actions: Vec::new(),
+            focus: None,
             dismiss: None,
+            submit: None,
             close_button: false,
         }
     }
@@ -148,8 +233,21 @@ impl Modal {
         self
     }
 
+    /// Tracks `focus` in the form key context, routing Dismiss to `on_dismiss` and Submit to
+    /// `on_submit` even while no field inside holds focus.
+    pub fn focus(mut self, focus: &FocusHandle) -> Self {
+        self.focus = Some(focus.clone());
+        self
+    }
+
     pub fn on_dismiss(mut self, handler: impl Fn(&(), &mut Window, &mut App) + 'static) -> Self {
         self.dismiss = Some(Rc::new(handler));
+        self
+    }
+
+    /// Runs `handler` when Enter is pressed while the modal holds focus.
+    pub fn on_submit(mut self, handler: impl Fn(&(), &mut Window, &mut App) + 'static) -> Self {
+        self.submit = Some(Rc::new(handler));
         self
     }
 
@@ -185,7 +283,9 @@ impl RenderOnce for Modal {
             detail,
             body,
             actions,
+            focus,
             dismiss,
+            submit,
             close_button,
         } = self;
         let outside = dismiss.clone();
@@ -339,7 +439,8 @@ impl RenderOnce for Modal {
                                 .min_h_0()
                                 .overflow_hidden()
                                 .child(
-                                    middle_scroll(div(), &scroller)
+                                    div()
+                                        .middle_scroll(&scroller)
                                         .id(body_id.clone())
                                         .flex()
                                         .flex_col()
@@ -387,11 +488,33 @@ impl RenderOnce for Modal {
                 Linger::new(leaving, panel.rising("modal-rise"))
             });
 
-        deferred(
+        let popup = deferred(
             anchored()
                 .position(point(Pixels::ZERO, Pixels::ZERO))
                 .child(frame),
-        )
+        );
+        match focus {
+            Some(focus) => div()
+                .absolute()
+                .inset_0()
+                .key_context(FORM_CONTEXT)
+                .track_focus(&focus)
+                .when_some(dismiss, |this, dismiss| {
+                    this.on_action(move |_: &crate::Dismiss, window, cx| {
+                        cx.stop_propagation();
+                        dismiss(&(), window, cx);
+                    })
+                })
+                .when_some(submit, |this, submit| {
+                    this.on_action(move |_: &Submit, window, cx| {
+                        cx.stop_propagation();
+                        submit(&(), window, cx);
+                    })
+                })
+                .child(popup)
+                .into_any_element(),
+            None => popup.into_any_element(),
+        }
     }
 }
 

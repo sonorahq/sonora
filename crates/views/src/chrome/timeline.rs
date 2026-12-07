@@ -10,9 +10,10 @@ use gpui::{
 };
 use i18n::t;
 use state::{AppSettings, Playback, Sonora};
-use ui::{Scrubber, ScrubberState, clock, tabular};
+use ui::{Label, Scrubber, ScrubberState, clock, tabular};
 
-use crate::shared::transport::{clock_ems, end_clock, fraction, moved};
+use crate::chrome::player_bar::LINE_DROP;
+use crate::shared::seek::{SeekTime, clock_ems, fraction, moved};
 
 /// How thick the slim seek line draws at rest and wide open, as multiples of the usual track.
 const ISLAND_THIN: f32 = 0.6;
@@ -227,17 +228,8 @@ impl Render for Timeline {
         let streaming = playback.shown_listen_mode(cx).live();
         let seekable = playback.has_shown_track(cx) && !streaming;
         let (elapsed, total) = playback.shown_time(cx);
-        // A station has no length for the line to fill, and how long it has played says nothing,
-        // so the line stays empty and the elapsed clock blank while it keeps its width
-        let progress = match streaming {
-            true => 0.,
-            false => self.pending.unwrap_or_else(|| fraction(elapsed, total)),
-        };
-        let elapsed_text = match streaming {
-            true => SharedString::default(),
-            false => clock(elapsed),
-        };
         let time_left = self.settings.read(cx).player_bar_time_left();
+        let time = SeekTime::of(elapsed, total, self.pending, streaming, time_left);
         let clock_width = clock_text * clock_ems(total, time_left);
 
         // A drag outranks the last hover, since hover is suspended during a drag and would leave
@@ -249,7 +241,8 @@ impl Render for Timeline {
             .map(|at| (at, clock(total.mul_f32(at))));
 
         let clock_label = |id: &'static str, text: SharedString, align_end: bool| {
-            ui::spoken(id, text)
+            Label::new(text)
+                .spoken(id)
                 .w(clock_width)
                 .flex_none()
                 .whitespace_nowrap()
@@ -263,11 +256,8 @@ impl Render for Timeline {
         // neither, so it stays blank.
         let closing = |align_end: bool| match time_left {
             _ if streaming => clock_label("player-duration", SharedString::default(), align_end),
-            true => {
-                let end = end_clock(elapsed, total, time_left);
-                clock_label("player-time-left", end.text, align_end)
-                    .when_some(end.spoken, |this, spoken| this.aria_value(spoken))
-            }
+            true => clock_label("player-time-left", time.end.text.clone(), align_end)
+                .when_some(time.end.spoken.clone(), |this, spoken| this.said(spoken)),
             false => clock_label("player-duration", clock(total), align_end),
         };
         // The slim line rests thin and bare, and swells with its clocks as it opens. Its
@@ -294,6 +284,9 @@ impl Render for Timeline {
         let lift = self
             .low
             .then(|| theme.metrics.pad * (TRACK * thickness + THUMB * dot) / 2.);
+        // The slim line stands just under the title and artist, so its hit area reaches no
+        // higher than the gap between them.
+        let above = self.spread.map(|_| theme.metrics.pad * LINE_DROP);
 
         div()
             .id("player-seek")
@@ -318,18 +311,18 @@ impl Render for Timeline {
                         .flex()
                         .justify_between()
                         .child(
-                            clock_label("player-elapsed", elapsed_text.clone(), false)
+                            clock_label("player-elapsed", time.elapsed.clone(), false)
                                 .opacity(spread),
                         )
                         .child(closing(true).opacity(spread)),
                 )
             })
             .when(self.spread.is_none(), |this| {
-                this.child(clock_label("player-elapsed", elapsed_text.clone(), true))
+                this.child(clock_label("player-elapsed", time.elapsed.clone(), true))
             })
             .child(
                 div().flex_1().min_w_0().child(
-                    Scrubber::new(&self.seek, progress)
+                    Scrubber::new(&self.seek, time.progress)
                         .name(t!("song-position"))
                         .value(clock(elapsed))
                         .thickness(thickness)
@@ -343,6 +336,7 @@ impl Render for Timeline {
                         .enabled(seekable)
                         .when_some(bubble, |this, (at, text)| this.bubble(at, text))
                         .when_some(lift, |this, lift| this.lift(lift))
+                        .when_some(above, |this, above| this.reach_above(above))
                         .on_move(cx.listener(|this, fraction: &f32, _, cx| {
                             this.pending = Some(*fraction);
                             cx.notify();
@@ -355,7 +349,13 @@ impl Render for Timeline {
             .when(self.spread.is_none(), |this| this.child(closing(false)))
             .child(
                 canvas(
-                    |bounds, _, cx| cx.default_global::<SeekLine>().0 = Some(bounds.center().y),
+                    move |bounds, _, cx| {
+                        let line = match above {
+                            Some(above) => bounds.origin.y + above,
+                            None => bounds.center().y,
+                        };
+                        cx.default_global::<SeekLine>().0 = Some(line);
+                    },
                     |_, _, _, _| {},
                 )
                 .absolute()

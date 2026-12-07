@@ -1,9 +1,11 @@
 use std::sync::Arc;
 
-use gpui::{Context, Entity, SharedString, Task};
-use music::{MusicApi, ScanDepth, Track, TrackId, TrackTags};
+use anyhow::{Context as _, Result};
+use gpui::{App, Context, Entity, SharedString, Task};
+use music::features::TagEditing;
+use music::{ScanDepth, Track, TrackId, TrackTags};
 
-use crate::{Io, Library, Outcome, Session, Target, Toasts, join};
+use crate::{Io, Library, Outcome, Session, Shelf, Target, Toasts, join};
 
 pub enum TagState {
     Loading,
@@ -62,12 +64,7 @@ impl Tags {
         let Some(id) = track.id.clone() else {
             return;
         };
-        let session = self.session.read(cx);
-        let picked = match id.is_local() {
-            true => session.local_client(),
-            false => session.client(),
-        };
-        let Some(client) = picked else {
+        let Some(editor) = self.editor(&id, cx) else {
             return;
         };
 
@@ -79,7 +76,7 @@ impl Tags {
         let io = self.io.clone();
         self.task = Some(cx.spawn(async move |this, cx| {
             let read =
-                join(io.spawn(async move { client.track_tags(&id.to_string()).await })).await;
+                join(io.spawn(async move { editor?.track_tags(&id.to_string()).await })).await;
 
             this.update(cx, |this, cx| {
                 this.state = match read {
@@ -99,7 +96,7 @@ impl Tags {
         let Some(id) = self.track.as_ref().and_then(|track| track.id.clone()) else {
             return;
         };
-        let Some(client) = self.client(cx) else {
+        let Some(editor) = self.editor(&id, cx) else {
             return;
         };
         if self.saving {
@@ -116,7 +113,7 @@ impl Tags {
         let library = self.library.clone();
         self.task = Some(cx.spawn(async move |this, cx| {
             let written =
-                join(io.spawn(async move { client.set_track_tags(&id.to_string(), tags).await }))
+                join(io.spawn(async move { editor?.set_track_tags(&id.to_string(), tags).await }))
                     .await;
 
             this.update(cx, |this, cx| {
@@ -142,13 +139,17 @@ impl Tags {
         }));
     }
 
-    fn client(&self, cx: &Context<Self>) -> Option<Arc<dyn MusicApi>> {
-        let id = self.track.as_ref()?.id.as_ref();
-        let local = id.is_some_and(TrackId::is_local);
+    /// The tag editor of the provider holding `id`. `None` means that shelf has no provider,
+    /// and an error that its provider cannot edit tags.
+    fn editor(&self, id: &TrackId, cx: &App) -> Option<Result<Arc<dyn TagEditing>>> {
         let session = self.session.read(cx);
-        match local {
-            true => session.local_client(),
-            false => session.client(),
-        }
+        let shelf = Shelf::of_track(id);
+        session.client_of(shelf)?;
+        Some(
+            session
+                .features_of(shelf)
+                .get::<dyn TagEditing>()
+                .context("this provider cannot edit tags"),
+        )
     }
 }

@@ -79,6 +79,8 @@ toast-soloist-refused = Soloist can no longer sign in
 toast-soloist-ready = Spotify now plays through Soloist
 toast-soloist-remove-failed = Soloist could not be removed
 toast-sign-in-to-play = { $name } only streams to a signed-in listener
+toast-plan-refused = { $name } only plays music on a paid plan
+toast-plan-upgrade = See plans
 toast-restore-failed = { $name } could not sign back in, so Sonora carried on without it
 toast-session-invalidated = Your { $name } session was invalidated
 toast-sign-in = Sign in
@@ -159,6 +161,8 @@ toast-sessions-server-saved = Sessions server saved
 toast-sessions-server-empty = Type the address of your server first
 toast-sessions-server-malformed = That does not read as a server address
 toast-sessions-server-silent = No Sonora Sessions server answers at this address, so it was not saved
+toast-cover-server-saved = Cover server saved
+toast-cover-server-empty = Type the address of your cover server first
 
 # trouble
 trouble-offline = No connection
@@ -188,6 +192,7 @@ toast-downloads-cancelled = { $count ->
 }
 toast-settings-broken = Fix line { $name } of settings.json to save changes
 toast-tray-unavailable = There is no system tray to put the icon in
+toast-autostart-failed = Could not change whether Sonora opens at login
 toast-link-copied = Link copied
 toast-share-failed = The server could not make a share link
 toast-lyrics-copied = Lyrics copied

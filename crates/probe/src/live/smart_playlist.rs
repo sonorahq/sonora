@@ -1,5 +1,6 @@
 use anyhow::{Context as _, Result, bail};
 use music::MusicApi;
+use music::features::SmartPlaylists;
 use music::smart::{RuleGroup, SmartPlaylistUpdate, SmartRules};
 use subsonic::{SubsonicClient, auth};
 
@@ -27,7 +28,7 @@ async fn navidrome_can_create_and_edit_a_smart_playlist() -> Result<()> {
     // Whatever happened, take away every playlist this test may have left.
     for playlist in client.playlists().await.unwrap_or_default() {
         if playlist.name.starts_with(NAME) {
-            let _ = client.delete_playlist(&playlist.id).await;
+            let _ = client.delete_playlist(playlist.id.as_str()).await;
         }
     }
     exercise

@@ -5,10 +5,11 @@
 
 use gpui::{App, ClipboardItem, Context, Entity, EventEmitter, Task};
 use music::MediaKind;
+use music::features::ServerShares;
 use music::link::{self, Linked};
 
 use crate::settings::{is_own_link, read_theme_link};
-use crate::{AppSettings, Devices, Io, Outcome, Session, SessionState, ThemeOffer, Toasts};
+use crate::{AppSettings, Devices, Io, Outcome, Session, SessionState, Shelf, ThemeOffer, Toasts};
 
 /// A page a link asked for, for the app to navigate to. It never carries a Jam or a short link.
 pub struct Opened(pub Linked);
@@ -117,10 +118,15 @@ impl Links {
     /// Asks the signed-in provider's server for a public link to `id` and copies it. A newer
     /// request replaces one still running, and a failure shows as a toast.
     pub fn share(&mut self, kind: MediaKind, id: String, cx: &mut Context<Self>) {
-        let Some(client) = self.session.read(cx).client() else {
+        let shares = self
+            .session
+            .read(cx)
+            .features_of(Shelf::Streaming)
+            .get::<dyn ServerShares>();
+        let Some(shares) = shares else {
             return Toasts::show(Outcome::Failed, "toast-share-failed", cx);
         };
-        let work = async move { client.server_share(kind, &id).await };
+        let work = async move { shares.server_share(kind, &id).await };
         self.sharing = Some(Io::global(cx).load(
             work,
             |this: &mut Self, made, cx| {

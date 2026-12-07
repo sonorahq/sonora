@@ -1,18 +1,27 @@
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{App, Context, Entity, EventEmitter, Task};
+use music::features::PlaylistOrder;
 use music::{
-    Album, AlbumCatalogue, AlbumDetail, ArtistRef, Capabilities, Contributor, Playlist,
-    PlaylistDetail, PlaylistPreview, ReleaseType, SavedArtist, Track, TrackId,
+    Album, AlbumCatalogue, AlbumDetail, ArtistRef, Contributor, ItemId, Playlist, PlaylistDetail,
+    PlaylistPreview, ReleaseType, SavedArtist, Track, TrackId,
 };
 use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
 
+use crate::catalog::album_release_ended;
 use crate::{
     Io, Library, LibraryEvent, Network, Outcome, Session, SessionEvent, SessionState, Shelf,
     Sonora, Toasts, join, mosaic,
 };
+
+/// How long a released album waits before asking again while its provider still holds tracks
+/// back.
+const RELEASE_RETRY: Duration = Duration::from_secs(30);
+/// How many times a released album is fetched again before the page settles for what it has.
+const RELEASE_TRIES: u32 = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Collection {
@@ -42,9 +51,9 @@ pub enum Reorder {
 }
 
 impl Reorder {
-    /// What a playlist page allows, from the playlist, what its provider can do and whether
-    /// every page of it is loaded, since a move is counted against the whole playlist.
-    pub fn of(playlist: Option<&Playlist>, capabilities: Capabilities, whole: bool) -> Self {
+    /// What a playlist page allows, from the playlist, whether its provider keeps a new order and
+    /// whether every page of it is loaded, since a move is counted against the whole playlist.
+    pub fn of(playlist: Option<&Playlist>, ordered: bool, whole: bool) -> Self {
         let Some(playlist) = playlist else {
             return Self::Off;
         };
@@ -54,7 +63,7 @@ impl Reorder {
         if playlist.read_only {
             return Self::Ruled;
         }
-        match (capabilities.playlist_order, whole) {
+        match (ordered, whole) {
             (false, _) => Self::Unsupported,
             (true, true) => Self::On,
             (true, false) => Self::Off,
@@ -71,6 +80,8 @@ pub struct Header {
     pub artist_refs: Vec<ArtistRef>,
     pub owner: Option<Contributor>,
     pub release_date: Option<music::ReleaseDate>,
+    /// The instant the album's countdown ends, in Unix seconds.
+    pub release_at: Option<i64>,
     /// The owner's name when the provider gives no id to link it to.
     pub owner_name: Option<String>,
     /// Zero when the provider does not report a count.
@@ -83,11 +94,11 @@ pub struct Header {
 /// Signals that a local album no longer has a page after the library changes
 /// or that it never existed because the opened file is not in the library.
 pub enum DetailEvent {
-    AlbumGone(String),
+    AlbumGone(ItemId),
 }
 
 pub struct Detail {
-    id: Option<String>,
+    id: Option<ItemId>,
     header: Option<Header>,
     kind: Option<Collection>,
     album: Option<Album>,
@@ -96,6 +107,7 @@ pub struct Detail {
     continuation: Option<String>,
     playlist_revision: Option<Vec<u8>>,
     also_like: Vec<Album>,
+    more_by: bool,
     similar: Vec<SavedArtist>,
     loading: bool,
     loading_more: bool,
@@ -110,6 +122,10 @@ pub struct Detail {
     fill: Option<Task<()>>,
     filling_request: Option<AbortHandle>,
     mosaic: Option<Task<()>>,
+    /// The quiet reload of an album whose countdown just ended.
+    release: Option<Task<()>>,
+    /// How many quiet reloads the released album has had.
+    release_tries: u32,
     /// Whether a load of the playlist was put off while its new order waits to be written, so it
     /// runs once the order is written.
     reload_after_order: bool,
@@ -126,16 +142,15 @@ impl Detail {
     ) -> Self {
         cx.subscribe(&session, |this, _, event, cx| match event {
             SessionEvent::SignedOut => {
-                if !this.id.as_deref().is_some_and(music::is_local_id) {
+                if !this.id.as_ref().is_some_and(ItemId::is_local) {
                     this.clear();
                     cx.notify();
                 }
             }
             SessionEvent::SignedIn => {
-                if let (Some(kind), Some(id)) = (
-                    this.kind,
-                    this.id.clone().filter(|id| !music::is_local_id(id)),
-                ) {
+                if let (Some(kind), Some(id)) =
+                    (this.kind, this.id.clone().filter(|id| !id.is_local()))
+                {
                     this.clear();
                     match kind {
                         Collection::Album => this.open_album(&id, cx),
@@ -145,10 +160,9 @@ impl Detail {
             }
             SessionEvent::Reconnected | SessionEvent::WentOffline => {}
             SessionEvent::LocalChanged => {
-                if let (Some(kind), Some(id)) = (
-                    this.kind,
-                    this.id.clone().filter(|id| music::is_local_id(id)),
-                ) {
+                if let (Some(kind), Some(id)) =
+                    (this.kind, this.id.clone().filter(ItemId::is_local))
+                {
                     this.clear();
                     match kind {
                         Collection::Album => this.open_album(&id, cx),
@@ -171,14 +185,14 @@ impl Detail {
         .detach();
 
         cx.subscribe(&library, |this, library, event, cx| match event {
-            LibraryEvent::PlaylistGone(id) if this.id.as_deref() == Some(id.as_str()) => {
+            LibraryEvent::PlaylistGone(id) if this.id.as_ref() == Some(id) => {
                 this.clear();
                 cx.notify();
             }
             LibraryEvent::TrackAdded { playlist }
             | LibraryEvent::PlaylistChanged(playlist)
             | LibraryEvent::PlaylistChangedRemotely(playlist, _)
-                if this.id.as_deref() == Some(playlist.as_str()) =>
+                if this.id.as_ref() == Some(playlist) =>
             {
                 if matches!(event, LibraryEvent::PlaylistChangedRemotely(_, Some(revision))
                     if this.playlist_revision.as_ref() == Some(revision))
@@ -198,21 +212,21 @@ impl Detail {
                 }
             }
             LibraryEvent::PlaylistReordered(playlist)
-                if this.id.as_deref() == Some(playlist.as_str())
+                if this.id.as_ref() == Some(playlist)
                     && this.reload_after_order
                     && !library.read(cx).reordering(playlist) =>
             {
                 this.load(Collection::Playlist, playlist.clone(), true, cx);
             }
-            LibraryEvent::ReorderFailed(playlist)
-                if this.id.as_deref() == Some(playlist.as_str()) =>
-            {
+            LibraryEvent::ReorderFailed(playlist) if this.id.as_ref() == Some(playlist) => {
                 this.load(Collection::Playlist, playlist.clone(), false, cx);
             }
-            LibraryEvent::TrackDropped { playlist, track }
-                if this.id.as_deref() == Some(playlist.as_str()) =>
+            LibraryEvent::TracksDropped { playlist, tracks }
+                if this.id.as_ref() == Some(playlist) =>
             {
-                this.tracks.retain(|shown| shown.id.as_ref() != Some(track));
+                let dropped: HashSet<&TrackId> = tracks.iter().collect();
+                this.tracks
+                    .retain(|shown| !shown.id.as_ref().is_some_and(|id| dropped.contains(id)));
                 cx.notify();
             }
             LibraryEvent::TracksHidden(ids) => {
@@ -237,6 +251,12 @@ impl Detail {
             if playlist.cover.is_none() {
                 playlist.cover = this.playlist.as_ref().and_then(|shown| shown.cover.clone());
             }
+            // Deezer's library listing names no owner, so the one the page loaded stays.
+            if playlist.owner.is_empty()
+                && let Some(shown) = this.playlist.as_ref()
+            {
+                playlist.owner.clone_from(&shown.owner);
+            }
             if this.playlist.as_ref() == Some(&playlist) {
                 return;
             }
@@ -256,6 +276,7 @@ impl Detail {
             continuation: None,
             playlist_revision: None,
             also_like: Vec::new(),
+            more_by: false,
             similar: Vec::new(),
             loading: false,
             loading_more: false,
@@ -270,12 +291,14 @@ impl Detail {
             fill: None,
             filling_request: None,
             mosaic: None,
+            release: None,
+            release_tries: 0,
             reload_after_order: false,
         }
     }
 
-    pub fn id(&self) -> Option<&str> {
-        self.id.as_deref()
+    pub fn id(&self) -> Option<&ItemId> {
+        self.id.as_ref()
     }
 
     /// Whether the page is an album or a playlist, known from the moment it opens, before its
@@ -307,6 +330,12 @@ impl Detail {
         &self.also_like
     }
 
+    /// True when every release in `also_like` shares an artist with the page's album, so
+    /// the rail holds more by that artist rather than suggestions.
+    pub fn more_by(&self) -> bool {
+        self.more_by
+    }
+
     /// The artists the provider lists as similar to the page's artist, filling the
     /// rail's artists tab.
     pub fn similar(&self) -> &[SavedArtist] {
@@ -334,7 +363,7 @@ impl Detail {
         self.kind == Some(Collection::Playlist)
             && self
                 .id
-                .as_deref()
+                .as_ref()
                 .is_some_and(|id| self.session.read(cx).endless(id))
     }
 
@@ -356,10 +385,10 @@ impl Detail {
         let Some(continuation) = self.continuation.clone() else {
             return;
         };
-        let Some(id) = self.id.as_deref() else {
+        let Some(id) = self.id.as_ref() else {
             return;
         };
-        let Some(catalog) = self.session.read(cx).catalog(id) else {
+        let Some(catalog) = self.session.read(cx).catalog(Shelf::of(id)) else {
             return;
         };
 
@@ -377,13 +406,7 @@ impl Detail {
                 this.request = None;
                 match loaded {
                     Ok((tracks, continuation)) => {
-                        let offset = this.tracks.len() as u32;
-                        this.tracks.extend(tracks.into_iter().enumerate().map(
-                            |(index, mut track)| {
-                                track.track_number = offset + index as u32 + 1;
-                                track
-                            },
-                        ));
+                        this.tracks.extend(tracks);
                         this.continuation = continuation;
                         if let Some(playlist) = this.playlist.as_mut()
                             && playlist.track_count < this.tracks.len() as u32
@@ -403,16 +426,20 @@ impl Detail {
 
     /// Whether the page's rows can be moved into a new order.
     pub fn reorder(&self, cx: &App) -> Reorder {
-        let Some(id) = self.id.as_deref() else {
+        let Some(id) = self.id.as_ref() else {
             return Reorder::Off;
         };
         if self.kind != Some(Collection::Playlist) {
             return Reorder::Off;
         }
-        let capabilities = self.session.read(cx).capabilities_of(Shelf::of(id));
-        let offline = Network::lost(cx) && !music::is_local_id(id);
+        let ordered = self
+            .session
+            .read(cx)
+            .features_of(Shelf::of(id))
+            .has::<dyn PlaylistOrder>();
+        let offline = Network::lost(cx) && !id.is_local();
         let whole = self.playlist_tracks_complete() && !offline;
-        Reorder::of(self.playlist.as_ref(), capabilities, whole)
+        Reorder::of(self.playlist.as_ref(), ordered, whole)
     }
 
     /// Moves the playlist's row `from` to `to`, counted after the move, at once on the page,
@@ -519,7 +546,65 @@ impl Detail {
         self.load(kind, id, true, cx);
     }
 
-    pub fn open_album(&mut self, id: &str, cx: &mut Context<Self>) {
+    /// Fetches the album again once its countdown has ended. The header and rows stay on screen
+    /// and the released copy replaces them when it lands, so the page never shows its loading
+    /// state. Nothing happens while the countdown still runs.
+    pub fn reload_released_album(&mut self, cx: &mut Context<Self>) {
+        let Some(header) = self
+            .header
+            .as_mut()
+            .filter(|header| album_release_ended(header.release_at))
+        else {
+            return;
+        };
+        header.release_at = None;
+        self.release_tries = 0;
+        self.reload_released(Duration::ZERO, cx);
+        cx.notify();
+    }
+
+    /// Asks the provider for the released album after `wait`, and again every
+    /// [`RELEASE_RETRY`] while some of its tracks still cannot play, up to [`RELEASE_TRIES`]
+    /// times. A provider often unlocks the tracks a little after the announced instant.
+    fn reload_released(&mut self, wait: Duration, cx: &mut Context<Self>) {
+        let (Some(Collection::Album), Some(id)) = (self.kind, self.id.clone()) else {
+            return;
+        };
+        let Some(catalog) = self.session.read(cx).catalog(Shelf::of(&id)) else {
+            return;
+        };
+        let io = self.io.clone();
+        self.release = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let request = io.spawn({
+                let id = id.clone();
+                async move {
+                    catalog.invalidate_album(id.as_str()).await;
+                    catalog.album(id.as_str()).await
+                }
+            });
+            let loaded = join(request).await;
+
+            this.update(cx, |this, cx| {
+                if this.kind != Some(Collection::Album) || this.id.as_ref() != Some(&id) {
+                    return;
+                }
+                match loaded {
+                    Ok(detail) => this.adopt(Loaded::Album(detail), cx),
+                    Err(error) => log::warn!("detail: cannot reload a released album: {error:#}"),
+                }
+                this.release_tries += 1;
+                let held = this.tracks.iter().any(|track| !track.playable);
+                if held && this.release_tries < RELEASE_TRIES {
+                    this.reload_released(RELEASE_RETRY, cx);
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    pub fn open_album(&mut self, id: &ItemId, cx: &mut Context<Self>) {
         let library = self.library.read(cx);
         let known = library.album(id).cloned();
         let header = known.as_ref().map(album_header);
@@ -528,7 +613,7 @@ impl Detail {
         }
     }
 
-    pub fn open_playlist(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub fn open_playlist(&mut self, id: &ItemId, cx: &mut Context<Self>) {
         let mut known = self.library.read(cx).playlist(id).cloned();
         let header = known.as_ref().map(playlist_header);
         if !self.open(Collection::Playlist, id, header, cx) {
@@ -551,11 +636,12 @@ impl Detail {
     fn open(
         &mut self,
         kind: Collection,
-        id: &str,
+        id: &ItemId,
         known: Option<Header>,
         cx: &mut Context<Self>,
     ) -> bool {
         if self.shows(kind, id) {
+            self.reload_released_album(cx);
             return false;
         }
 
@@ -567,15 +653,19 @@ impl Detail {
         self.reload_after_order = self.library.read(cx).reordering(id);
 
         // With no network, or none allowed, a downloaded page opens from its kept copy.
-        let offline = Network::lost(cx) && !music::is_local_id(id);
-        let catalog = self.session.read(cx).catalog(id).filter(|_| !offline);
+        let offline = Network::lost(cx) && !id.is_local();
+        let catalog = self
+            .session
+            .read(cx)
+            .catalog(Shelf::of(id))
+            .filter(|_| !offline);
         let Some(catalog) = catalog else {
             if let Some(kept) = kept(kind, id, cx) {
                 self.adopt(kept, cx);
-            } else if music::is_local_id(id) {
+            } else if id.is_local() {
                 // No local library exists at all, so the page can never come.
                 self.clear();
-                cx.emit(DetailEvent::AlbumGone(id.to_owned()));
+                cx.emit(DetailEvent::AlbumGone(id.clone()));
                 cx.notify();
                 return true;
             }
@@ -586,7 +676,7 @@ impl Detail {
             return true;
         };
         let cached = match kind {
-            Collection::Album => catalog.peek_album(id).map(Loaded::Album),
+            Collection::Album => catalog.peek_album(id.as_str()).map(Loaded::Album),
             Collection::Playlist => None,
         };
         if let Some(cached) = cached {
@@ -601,8 +691,8 @@ impl Detail {
 
     /// Fetches the page from the catalog. A `fresh` load drops the cached page first, and an
     /// album's rails with it, so the provider is asked again.
-    fn load(&mut self, kind: Collection, id: String, fresh: bool, cx: &mut Context<Self>) {
-        let Some(catalog) = self.session.read(cx).catalog(&id) else {
+    fn load(&mut self, kind: Collection, id: ItemId, fresh: bool, cx: &mut Context<Self>) {
+        let Some(catalog) = self.session.read(cx).catalog(Shelf::of(&id)) else {
             cx.notify();
             return;
         };
@@ -617,7 +707,8 @@ impl Detail {
         self.error = None;
         cx.notify();
 
-        let local = music::is_local_id(&id)
+        let local = id
+            .is_local()
             .then(|| self.session.read(cx).local_client())
             .flatten();
         let (preview, mut batches) = mpsc::channel(2);
@@ -637,15 +728,19 @@ impl Detail {
                             return Ok(None);
                         }
                         if fresh {
-                            catalog.invalidate_album(&id).await;
-                            catalog.invalidate_album_catalogue(&id).await;
+                            catalog.invalidate_album(id.as_str()).await;
+                            catalog.invalidate_album_catalogue(id.as_str()).await;
                         }
-                        catalog.album(&id).await.map(Loaded::Album).map(Some)
+                        catalog
+                            .album(id.as_str())
+                            .await
+                            .map(Loaded::Album)
+                            .map(Some)
                     }
                     Collection::Playlist => {
                         let detail = match preview {
-                            Some(out) => catalog.playlist_with_preview(&id, out).await?,
-                            None => catalog.playlist(&id).await?,
+                            Some(out) => catalog.playlist_with_preview(id.as_str(), out).await?,
+                            None => catalog.playlist(id.as_str()).await?,
                         };
                         Ok(Some(Loaded::Playlist(detail)))
                     }
@@ -692,9 +787,7 @@ impl Detail {
     fn preview_playlist(&mut self, batch: PlaylistPreview, cx: &mut Context<Self>) {
         if self.tracks.is_empty() {
             let mut playlist = batch.playlist;
-            if playlist.cover.is_none() {
-                playlist.cover = self.known_mosaic(&playlist, cx);
-            }
+            playlist.cover = self.playlist_cover(&playlist, cx);
             self.header = Some(playlist_header(&playlist));
             self.playlist = Some(playlist);
         }
@@ -702,12 +795,20 @@ impl Detail {
         cx.notify();
     }
 
-    fn known_mosaic(&self, playlist: &Playlist, cx: &Context<Self>) -> Option<String> {
-        self.library
-            .read(cx)
-            .playlist(&playlist.id)
-            .and_then(|known| known.cover.clone())
-            .or_else(|| mosaic::cached(&playlist.id, playlist.track_count))
+    /// Reuses a library cover or disk mosaic when the provider's playlist has no usable cover.
+    /// Each cover is checked on its own, so a mosaic deleted from disk gives way to the next.
+    fn playlist_cover(&self, playlist: &Playlist, cx: &Context<Self>) -> Option<String> {
+        let cache = mosaic::cache();
+        let known = self.library.read(cx).playlist(&playlist.id);
+        [
+            playlist.cover.as_ref(),
+            known.and_then(|known| known.cover.as_ref()),
+        ]
+        .into_iter()
+        .flatten()
+        .find(|cover| cache.available(cover))
+        .cloned()
+        .or_else(|| cache.cached(&playlist.id, playlist.track_count))
     }
 
     fn paint_mosaic(&mut self, playlist: &Playlist, tracks: &[Track], cx: &mut Context<Self>) {
@@ -721,8 +822,10 @@ impl Detail {
         let io = self.io.clone();
         let http = cx.http_client();
         self.mosaic = Some(cx.spawn(async move |this, cx| {
-            let built =
-                join(io.spawn(async move { mosaic::build(http, &id, stamp, covers).await })).await;
+            let built = join(
+                io.spawn(async move { mosaic::build(http, id.as_str(), stamp, covers).await }),
+            )
+            .await;
 
             this.update(cx, |this, cx| match built {
                 Ok(cover) => {
@@ -740,8 +843,8 @@ impl Detail {
         }));
     }
 
-    fn shows(&self, kind: Collection, id: &str) -> bool {
-        let same = self.kind == Some(kind) && self.id.as_deref() == Some(id);
+    fn shows(&self, kind: Collection, id: &ItemId) -> bool {
+        let same = self.kind == Some(kind) && self.id.as_ref() == Some(id);
         same && (self.loading || self.loaded)
     }
 
@@ -749,6 +852,7 @@ impl Detail {
         match loaded {
             Loaded::Album(detail) => {
                 let mut header = album_header(&detail.album);
+                header.release_at = detail.release_at;
                 if let Some(previous) = self.header.as_ref().and_then(|header| header.cover.clone())
                 {
                     if header.cover.is_none() {
@@ -775,9 +879,7 @@ impl Detail {
             }
             Loaded::Playlist(detail) => {
                 let mut playlist = detail.playlist.clone();
-                if playlist.cover.is_none() {
-                    playlist.cover = self.known_mosaic(&playlist, cx);
-                }
+                playlist.cover = self.playlist_cover(&playlist, cx);
                 if playlist.cover.is_none() {
                     self.paint_mosaic(&playlist, &detail.tracks, cx);
                 }
@@ -802,6 +904,8 @@ impl Detail {
             request.abort();
         }
         self.mosaic = None;
+        self.release = None;
+        self.release_tries = 0;
         self.id = None;
         self.header = None;
         self.kind = None;
@@ -811,6 +915,7 @@ impl Detail {
         self.continuation = None;
         self.playlist_revision = None;
         self.also_like.clear();
+        self.more_by = false;
         self.similar.clear();
         self.loading = false;
         self.loading_more = false;
@@ -833,10 +938,10 @@ impl Detail {
                 .iter()
                 .find_map(|artist| artist.id.clone())
         });
-        let Some(catalog) = self.session.read(cx).catalog(&id) else {
+        let Some(catalog) = self.session.read(cx).catalog(Shelf::of(&id)) else {
             return;
         };
-        if let Some(catalogue) = catalog.peek_album_catalogue(&id) {
+        if let Some(catalogue) = catalog.peek_album_catalogue(id.as_str()) {
             self.absorb(&catalogue);
             return;
         }
@@ -844,14 +949,18 @@ impl Detail {
         self.filling = true;
         let request = self.io.spawn({
             let id = id.clone();
-            async move { catalog.album_catalogue(&id, artist.as_deref()).await }
+            async move {
+                catalog
+                    .album_catalogue(id.as_str(), artist.as_ref().map(ItemId::as_str))
+                    .await
+            }
         });
         self.filling_request = Some(request.abort_handle());
         self.fill = Some(cx.spawn(async move |this, cx| {
             let filled = join(request).await;
 
             this.update(cx, |this, cx| {
-                if this.id.as_deref() != Some(id.as_str()) {
+                if this.id.as_ref() != Some(&id) {
                     return;
                 }
 
@@ -875,6 +984,10 @@ impl Detail {
         }
         if !catalogue.also_like.is_empty() {
             self.also_like = catalogue.also_like.clone();
+            self.more_by = self
+                .album
+                .as_ref()
+                .is_some_and(|page| self.also_like.iter().all(|album| album.shares_artist(page)));
         }
         if !catalogue.similar.is_empty() {
             self.similar = catalogue.similar.clone();
@@ -893,6 +1006,7 @@ fn album_header(album: &Album) -> Header {
         release_date: album
             .release_date
             .or_else(|| music::ReleaseDate::from_parts(album.year, 0, 0)),
+        release_at: None,
         owner_name: None,
         track_count: album.track_count,
         cover: album.cover_large.clone().or_else(|| album.cover.clone()),
@@ -927,6 +1041,7 @@ fn playlist_header(playlist: &Playlist) -> Header {
         artist_refs: Vec::new(),
         owner,
         release_date: None,
+        release_at: None,
         owner_name,
         track_count: playlist.track_count,
         cover: playlist.cover.clone(),
@@ -936,7 +1051,7 @@ fn playlist_header(playlist: &Playlist) -> Header {
 
 /// The downloaded copy of an album or playlist, which stands in for its page while the provider
 /// is out of reach.
-fn kept(kind: Collection, id: &str, cx: &App) -> Option<Loaded> {
+fn kept(kind: Collection, id: &ItemId, cx: &App) -> Option<Loaded> {
     let downloads = cx.try_global::<Sonora>()?.downloads.read(cx);
     match kind {
         Collection::Album => downloads
@@ -955,7 +1070,7 @@ mod tests {
     fn playlist(owned: bool) -> Playlist {
         Playlist {
             revision: None,
-            id: "p".into(),
+            id: ItemId::provider("p"),
             name: "Mix".into(),
             owner: String::new(),
             owner_id: String::new(),
@@ -970,28 +1085,18 @@ mod tests {
         }
     }
 
-    fn ordering(playlist_order: bool) -> Capabilities {
-        Capabilities {
-            playlist_order,
-            ..Capabilities::ALL
-        }
-    }
-
     #[test]
     fn an_owned_playlist_moves_where_the_provider_keeps_order() {
         let owned = playlist(true);
-        assert_eq!(Reorder::of(Some(&owned), ordering(true), true), Reorder::On);
+        assert_eq!(Reorder::of(Some(&owned), true, true), Reorder::On);
     }
 
     #[test]
     fn a_provider_without_playlist_writes_shows_the_read_only_state() {
         let owned = playlist(true);
+        assert_eq!(Reorder::of(Some(&owned), false, true), Reorder::Unsupported);
         assert_eq!(
-            Reorder::of(Some(&owned), ordering(false), true),
-            Reorder::Unsupported
-        );
-        assert_eq!(
-            Reorder::of(Some(&owned), Capabilities::NONE, false),
+            Reorder::of(Some(&owned), false, false),
             Reorder::Unsupported
         );
     }
@@ -999,22 +1104,13 @@ mod tests {
     #[test]
     fn a_followed_or_half_loaded_playlist_does_not_move() {
         let followed = playlist(false);
-        assert_eq!(
-            Reorder::of(Some(&followed), ordering(true), true),
-            Reorder::Off
-        );
+        assert_eq!(Reorder::of(Some(&followed), true, true), Reorder::Off);
         let owned = playlist(true);
-        assert_eq!(
-            Reorder::of(Some(&owned), ordering(true), false),
-            Reorder::Off
-        );
-        assert_eq!(Reorder::of(None, ordering(true), true), Reorder::Off);
+        assert_eq!(Reorder::of(Some(&owned), true, false), Reorder::Off);
+        assert_eq!(Reorder::of(None, true, true), Reorder::Off);
 
         let mut shared = playlist(false);
         shared.collaborative = true;
-        assert_eq!(
-            Reorder::of(Some(&shared), ordering(true), true),
-            Reorder::On
-        );
+        assert_eq!(Reorder::of(Some(&shared), true, true), Reorder::On);
     }
 }

@@ -145,10 +145,6 @@ settings-motion = Redueix el moviment
 settings-motion-detail = Omet les animacions i les transicions de la interfície
 settings-pace = Velocitat de les animacions
 settings-pace-detail = Ajusta la velocitat de les animacions de la interfície
-settings-saver = Limita els fotogrames de la finestra inactiva
-settings-saver-detail = Els canvis s'apliquen després de reiniciar Sonora.
-settings-saver-lower = Redueix el límit de fotogrames
-settings-saver-higher = Augmenta el límit de fotogrames
 settings-corners = Cantonades
 settings-corners-detail = Ajusta com són d'arrodonides les superfícies i els controls
 settings-page-width = Amplada de la pàgina
@@ -173,9 +169,6 @@ settings-provider = Proveïdor
 settings-provider-detail = Proveïdor que Sonora obre en iniciar-se
 settings-provider-last-used = Últim utilitzat
 settings-provider-account = { $provider } · { $account }
-settings-entries = Seccions de la barra lateral
-settings-entries-detail = Seccions que es mostren a la barra lateral
-settings-entries-pick = Tria les seccions
 settings-row-size = Alçada de les files
 settings-row-size-detail = Alçada de les files a les llistes de cançons
 settings-language = Llengua
@@ -228,8 +221,6 @@ settings-discord-name-album-artist = Artista de l'àlbum
 settings-discord-name-artist-title = Artista - Títol
 settings-discord-show-paused = Mostra durant la pausa
 settings-discord-show-paused-detail = Mantén l'estat al teu perfil de Discord mentre la pista està en pausa
-settings-discord-badge = Mostra la insígnia del proveïdor
-settings-discord-badge-detail = Afegeix a l'estat una icona petita del servei d'on prové la pista
 settings-discord-anonymous = Amaga els detalls
 settings-discord-anonymous-detail = Mostra només que s'està reproduint música, sense el títol, l'artista ni la portada
 settings-discord-hide-on-connect = Amaga amb Spotify Connect
@@ -413,7 +404,7 @@ settings-lyrics-for-local-files-detail = Fes servir les metadades dels fitxers l
 settings-artwork-for-local-files = Portades per als fitxers locals
 settings-artwork-for-local-files-detail = Fes servir les metadades dels fitxers locals per trobar una portada a Deezer per al teu estat de Discord
 settings-discord-upload-covers = Puja les portades
-settings-discord-upload-covers-detail = Puja la portada del teu servidor o dels fitxers locals a uguu.se durant 3 hores perquè l'estat mostri aquesta mateixa imatge en comptes d'una portada trobada en línia
+settings-discord-upload-covers-detail = Puja la portada del teu servidor o dels fitxers locals a covers.sonorahq.org durant 3 hores perquè l'estat mostri aquesta mateixa imatge en comptes d'una portada trobada en línia
 settings-karaoke-lyrics = Karaoke
 settings-karaoke-lyrics-detail = Ressalta la lletra paraula per paraula quan hi hagi dades de sincronització
 settings-blur-lyrics = Difumina les línies inactives
@@ -443,7 +434,7 @@ settings-lyrics-provider-jellyfin = Jellyfin
 settings-lyrics-provider-plex = Plex
 settings-lyrics-provider-spotify = Spotify
 settings-lyrics-provider-youtube = YouTube Music
-settings-lyrics-provider-apple-music = Apple Music
+settings-lyrics-provider-lrc-red = lrc.red
 settings-lyrics-provider-lrclib = LRCLIB
 settings-lyrics-provider-kugou = Kugou
 settings-lyrics-provider-netease = NetEase
@@ -528,7 +519,7 @@ settings-team-others = { $count ->
     [one] i { $count } col·laborador més
    *[other] i { $count } col·laboradors més
 }
-settings-notice = Copyright © 2026, col·laboradors de Sonora. Sonora es proporciona sense cap garantia. És programari lliure i el pots redistribuir d'acord amb les condicions de la Llicència Pública General de GNU, versió 3 o posterior. Sonora és una aplicació no oficial i no està afiliada a Spotify AB.
+settings-notice = Copyright © 2026, col·laboradors de Sonora. Sonora es proporciona sense cap garantia. És programari lliure i el pots redistribuir d'acord amb les condicions de la Llicència Pública General de GNU, versió 3 o posterior. Sonora és una aplicació no oficial.
 
 # themes
 theme-system = Del sistema
@@ -556,7 +547,6 @@ motion-never = Mai
 pace-slow = Lenta
 pace-base = Normal
 pace-quick = Ràpida
-saver-off = Desactivat
 
 update-available = Ja està disponible Sonora { $version }
 update-detail = Fas servir la versió { $running }. Consulta els canvis o actualitza ara.

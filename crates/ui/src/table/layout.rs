@@ -87,11 +87,21 @@ pub struct ColumnSpec<F: 'static> {
     /// Whether the column stays out of the table until the listener turns it on.
     pub optional: bool,
     /// Whether the column draws under the highest ranked filling column while the listener keeps it
-    /// off, or once the table runs short of room for it and the filling columns beside it.
+    /// off, or once the table runs short of room for it and the filling columns beside it. Rows
+    /// with no room for a second line keep it as an ordinary column, shown until the listener hides
+    /// it.
     pub folds: bool,
     /// Whether the column keeps its width when the table widens or narrows, as the length does.
     /// A drag on its own edge still resizes it.
     pub rigid: bool,
+}
+
+impl<F: 'static> ColumnSpec<F> {
+    /// Whether the column stays out until the listener turns it on, given whether the rows
+    /// `stacks` a second line. A folding column is optional only while it has that line to go to.
+    pub fn off_by_default(&self, stacks: bool) -> bool {
+        self.optional && (stacks || !self.folds)
+    }
 }
 
 impl<F: Copy + 'static> ColumnSpec<F> {
@@ -198,11 +208,12 @@ pub struct Layout {
 }
 
 impl Layout {
-    /// Whether the listener's choices keep `spec` out of the table. An optional column is out
-    /// until `shown` names it, and any other is in until `hidden` does.
-    pub fn hides<F>(&self, spec: &ColumnSpec<F>) -> bool {
+    /// Whether the listener's choices keep `spec` out of the table, given whether the rows
+    /// `stacks` a second line. An optional column is out until `shown` names it, and any other is
+    /// in until `hidden` does.
+    pub fn hides<F>(&self, spec: &ColumnSpec<F>, stacks: bool) -> bool {
         let named = |keys: &[String]| keys.iter().any(|key| key == spec.key);
-        match spec.optional {
+        match spec.off_by_default(stacks) {
             true => !named(&self.shown),
             false => named(&self.hidden),
         }
@@ -223,8 +234,9 @@ impl Layout {
             .map(px)
     }
 
-    pub fn toggle<F>(&mut self, spec: &ColumnSpec<F>) {
-        let keys = match spec.optional {
+    /// Shows a hidden column or hides a shown one, under the same `stacks` that `hides` reads.
+    pub fn toggle<F>(&mut self, spec: &ColumnSpec<F>, stacks: bool) {
+        let keys = match spec.off_by_default(stacks) {
             true => &mut self.shown,
             false => &mut self.hidden,
         };
@@ -282,7 +294,9 @@ pub fn resolve<F: 'static>(
     let head = |ix: usize| heads.get(ix).copied().unwrap_or_default();
     let mut visible = ordered(specs, layout)
         .into_iter()
-        .filter(|(ix, spec)| !layout.hides(spec) && !blank.get(*ix).copied().unwrap_or(false))
+        .filter(|(ix, spec)| {
+            !layout.hides(spec, metrics.stacks) && !blank.get(*ix).copied().unwrap_or(false)
+        })
         .collect::<Vec<_>>();
     if visible.is_empty() {
         visible.extend(specs.iter().enumerate().take(1));
@@ -291,7 +305,10 @@ pub fn resolve<F: 'static>(
         .iter()
         .enumerate()
         .find(|(ix, spec)| {
-            spec.folds && layout.hides(spec) && !blank.get(*ix).copied().unwrap_or(false)
+            spec.folds
+                && metrics.stacks
+                && layout.hides(spec, metrics.stacks)
+                && !blank.get(*ix).copied().unwrap_or(false)
         })
         .map(|(_, spec)| spec);
     let folded = crowd(&mut visible, available, metrics, &head, turned_off);
@@ -327,7 +344,8 @@ fn ordered<F: 'static>(specs: &'static [ColumnSpec<F>], layout: &Layout) -> Vec<
 /// Drops the lowest ranked columns until the rest fit, starting from the column already `folded`
 /// out, if any. When the next one to go is a filling column, a folding column still in the table
 /// leaves first and is returned, so its value can move under the title. Once something folded,
-/// the other filling columns also leave until the title has twice its usual room.
+/// the other filling columns also leave until the title has twice its usual room. Rows with no
+/// room for a second line fold nothing.
 fn crowd<F: 'static>(
     visible: &mut Vec<Seat<F>>,
     available: Pixels,
@@ -377,7 +395,10 @@ fn crowd<F: 'static>(
         let Some(evicted) = evicted else {
             break;
         };
-        let folding = visible.iter().position(|(_, spec)| spec.folds);
+        let folding = visible
+            .iter()
+            .position(|(_, spec)| spec.folds)
+            .filter(|_| metrics.stacks);
         let evicted = match (folding, visible[evicted].1.width.fills()) {
             (Some(at), true) => {
                 folded = Some(visible[at].1);
@@ -936,28 +957,28 @@ mod tests {
     fn toggling_an_optional_column_shows_then_hides_it() {
         let mut layout = Layout::default();
 
-        layout.toggle(spec("genre"));
+        layout.toggle(spec("genre"), true);
         assert_eq!(layout.shown, ["genre"]);
         assert!(layout.hidden.is_empty());
-        assert!(!layout.hides(spec("genre")));
+        assert!(!layout.hides(spec("genre"), true));
 
-        layout.toggle(spec("genre"));
+        layout.toggle(spec("genre"), true);
         assert!(layout.shown.is_empty());
-        assert!(layout.hides(spec("genre")));
+        assert!(layout.hides(spec("genre"), true));
     }
 
     #[test]
     fn toggling_a_regular_column_hides_then_shows_it() {
         let mut layout = Layout::default();
 
-        layout.toggle(spec("artist"));
+        layout.toggle(spec("artist"), true);
         assert_eq!(layout.hidden, ["artist"]);
         assert!(layout.shown.is_empty());
-        assert!(layout.hides(spec("artist")));
+        assert!(layout.hides(spec("artist"), true));
 
-        layout.toggle(spec("artist"));
+        layout.toggle(spec("artist"), true);
         assert!(layout.hidden.is_empty());
-        assert!(!layout.hides(spec("artist")));
+        assert!(!layout.hides(spec("artist"), true));
     }
 
     #[test]

@@ -70,7 +70,7 @@ impl Global for Kept {}
 /// Where the keyboard goes when a field or menu lets go of it with nothing earlier to hand it
 /// back to. A window without focus sends shortcuts and the actions buttons dispatch only to its
 /// root element, so an app points this at the view that handles them.
-struct FocusFallback(Option<FocusHandle>);
+pub struct FocusFallback(Option<FocusHandle>);
 
 impl Global for FocusFallback {}
 
@@ -112,35 +112,44 @@ pub(crate) fn keep_focus(window: &mut Window, cx: &mut App) {
     });
 }
 
-/// Makes `fallback` the place `release_focus` hands the keyboard to. `None` leaves the window
-/// without focus instead.
-pub fn set_focus_fallback(fallback: Option<FocusHandle>, cx: &mut App) {
-    if cx.try_global::<FocusFallback>().map(|kept| &kept.0) == Some(&fallback) {
-        return;
+impl FocusFallback {
+    /// Makes `fallback` the place `release` hands the keyboard to. `None` leaves the window
+    /// without focus instead.
+    pub fn set(fallback: Option<FocusHandle>, cx: &mut App) {
+        if cx.try_global::<Self>().map(|kept| &kept.0) == Some(&fallback) {
+            return;
+        }
+        cx.set_global(Self(fallback));
     }
-    cx.set_global(FocusFallback(fallback));
-}
 
-pub fn focus_fallback(cx: &App) -> Option<FocusHandle> {
-    cx.try_global::<FocusFallback>()
-        .and_then(|fallback| fallback.0.clone())
-}
+    pub fn get(cx: &App) -> Option<FocusHandle> {
+        cx.try_global::<Self>()
+            .and_then(|fallback| fallback.0.clone())
+    }
 
-/// Takes the keyboard from whatever holds it and gives it to the focus fallback at once, so an
-/// action dispatched before the next frame still finds its handler.
-pub fn release_focus(window: &mut Window, cx: &mut App) {
-    match focus_fallback(cx) {
-        Some(fallback) => window.focus(&fallback, cx),
-        None => window.blur(cx),
+    /// Takes the keyboard from whatever holds it and gives it to the focus fallback at once, so
+    /// an action dispatched before the next frame still finds its handler.
+    pub fn release(window: &mut Window, cx: &mut App) {
+        match Self::get(cx) {
+            Some(fallback) => window.focus(&fallback, cx),
+            None => window.blur(cx),
+        }
     }
 }
 
-/// Moves focus to `focus` once the frame being drawn has finished. Code that runs while a frame
-/// draws calls this rather than `Window::focus`, because moving focus mid-frame reports two
-/// focused nodes to the accessibility tree and a debug build panics on that.
-pub fn focus_after_frame(focus: &FocusHandle, window: &mut Window, cx: &mut App) {
-    let focus = focus.clone();
-    window.defer(cx, move |window, cx| window.focus(&focus, cx));
+/// Moving focus from code that runs while a frame draws.
+pub trait FocusAfterFrame {
+    /// Moves focus here once the frame being drawn has finished. Code that runs while a frame
+    /// draws calls this rather than `Window::focus`, because moving focus mid-frame reports two
+    /// focused nodes to the accessibility tree and a debug build panics on that.
+    fn focus_after_frame(&self, window: &mut Window, cx: &mut App);
+}
+
+impl FocusAfterFrame for FocusHandle {
+    fn focus_after_frame(&self, window: &mut Window, cx: &mut App) {
+        let focus = self.clone();
+        window.defer(cx, move |window, cx| window.focus(&focus, cx));
+    }
 }
 
 /// Whether a middle click in a field pastes the primary selection right now.
@@ -842,7 +851,7 @@ impl Input {
             if kept || !focus.is_focused(window) {
                 return;
             }
-            release_focus(window, cx);
+            FocusFallback::release(window, cx);
             field
                 .update(cx, |this, cx| {
                     this.selecting = false;
@@ -860,7 +869,7 @@ impl Input {
         let pressed_out = std::mem::take(&mut self.pressed_out);
         if dismissed && pressed_out && self.focus_handle.is_focused(window) {
             self.selecting = false;
-            release_focus(window, cx);
+            FocusFallback::release(window, cx);
         }
         cx.notify();
     }

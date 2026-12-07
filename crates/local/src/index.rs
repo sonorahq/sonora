@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result};
 use music::ScanReport;
@@ -26,9 +27,7 @@ pub struct Seen {
     pub portrait: Option<String>,
 }
 
-/// Everything the last scan recorded, laid out for a walk: entries by path, and the children of
-/// every folder, so a folder whose time has not moved can be listed from memory instead of from
-/// the disk.
+/// Indexed files and folders by path, with cached listings for unchanged folders.
 #[derive(Default)]
 pub struct Remembered {
     pub files: HashMap<PathBuf, Known>,
@@ -50,9 +49,8 @@ impl Remembered {
         self.children.get(folder)
     }
 
-    /// Whether a folder is recorded with exactly this modification time, which is what makes it
-    /// safe to list from memory. A folder's time moves when an entry is added, removed or
-    /// renamed, so only an edit in place hides from it.
+    /// Whether the folder timestamp matches the one recorded by the last scan. On Unix this is
+    /// the inode change time, which also changes when the folder's permissions change.
     pub fn unchanged(&self, folder: &Path, mtime: i64) -> bool {
         !self.distrusted
             && self
@@ -61,9 +59,8 @@ impl Remembered {
                 .is_some_and(|seen| seen.mtime == mtime)
     }
 
-    /// Stops trusting every folder's modification time, so the walk lists each folder and stats
-    /// each file. This is what Update metadata and Rescan mean. The folder records stay, so a
-    /// folder that cannot be reached keeps its art and portrait.
+    /// Forces the walk to list each folder and stat each file. Unreachable folders keep their
+    /// recorded art and portrait.
     pub fn distrust(&mut self) {
         self.distrusted = true;
     }
@@ -76,6 +73,8 @@ pub struct Index {
     cache: Cache,
     /// Serializes scan reads and commits across clones, without blocking the UI's cancellation.
     scan: Arc<Mutex<()>>,
+    /// When a scan that changed nothing last looked for covers gone out of use.
+    swept: Arc<Mutex<Option<Instant>>>,
 }
 
 impl Index {
@@ -83,12 +82,24 @@ impl Index {
         Self {
             cache,
             scan: Arc::new(Mutex::new(())),
+            swept: Arc::default(),
         }
     }
 
     /// Holds a scan through its commit so an older worker cannot overwrite a newer index.
     pub fn scanning(&self) -> MutexGuard<'_, ()> {
         self.scan.lock().unwrap_or_else(|error| error.into_inner())
+    }
+
+    /// Whether a scan that changed nothing should look for covers gone out of use, which it
+    /// does at most once per `every`, counted from the answer that said so.
+    pub fn sweep_due(&self, every: Duration) -> bool {
+        let mut swept = self.swept.lock().unwrap_or_else(|error| error.into_inner());
+        if swept.is_some_and(|at| at.elapsed() < every) {
+            return false;
+        }
+        *swept = Some(Instant::now());
+        true
     }
 
     /// Reads the whole index in one go. A row whose track no longer parses, because the models
@@ -238,15 +249,10 @@ impl Index {
         let connection = self.cache.open()?;
         let mut remembered = Remembered::default();
 
-        // Old rows lack the fields only a fresh tag probe can supply. Retain their paths.
+        // Each row is parsed once, in `parse`, which also turns away the old rows that lack the
+        // fields only a fresh tag probe can supply. Their paths are kept.
         let mut files = connection
-            .prepare(
-                "SELECT path, parent, mtime, size,
-                    CASE WHEN json_valid(track) THEN
-                        CASE WHEN json_type(track, '$.track.moods') = 'array' THEN track END
-                    END
-                 FROM local_files",
-            )
+            .prepare("SELECT path, parent, mtime, size, track FROM local_files")
             .context("cannot read the file index")?;
         let rows = files
             .query_map([], |row| {
@@ -469,22 +475,25 @@ fn write_folders(connection: &Connection, folders: &[(PathBuf, Seen)]) -> Result
 /// parses keeps its path with no tags, so its folder still lists it and the file is read again.
 type Parsed = (String, String, i64, i64, Option<Tagged>);
 
-fn parse(rows: Vec<(String, String, i64, i64, Option<String>)>) -> Vec<Parsed> {
+fn parse(mut rows: Vec<(String, String, i64, i64, Option<String>)>) -> Vec<Parsed> {
     let threads = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
     let chunk = rows.len().div_ceil(threads).max(1);
 
     std::thread::scope(|scope| {
         let mut workers = Vec::new();
-        for chunk in rows.chunks(chunk) {
+        for chunk in rows.chunks_mut(chunk) {
             workers.push(scope.spawn(|| {
                 chunk
-                    .iter()
+                    .iter_mut()
                     .map(|(path, parent, mtime, size, track)| {
-                        let tagged = track
-                            .as_deref()
-                            .and_then(|track| serde_json::from_str::<Tagged>(track).ok())
-                            .map(Tagged::restored);
-                        (path.clone(), parent.clone(), *mtime, *size, tagged)
+                        let tagged = track.as_deref().and_then(tagged).map(Tagged::restored);
+                        (
+                            std::mem::take(path),
+                            std::mem::take(parent),
+                            *mtime,
+                            *size,
+                            tagged,
+                        )
                     })
                     .collect::<Vec<_>>()
             }));
@@ -496,6 +505,16 @@ fn parse(rows: Vec<(String, String, i64, i64, Option<String>)>) -> Vec<Parsed> {
             .flatten()
             .collect()
     })
+}
+
+/// A stored row as tags, or `None` when it does not parse or comes from before tracks carried
+/// moods. Every row this build writes holds `"moods":[`, since serde writes json without
+/// spaces and a quote inside a string is escaped, so only the key itself can spell it.
+fn tagged(track: &str) -> Option<Tagged> {
+    if !track.contains("\"moods\":[") {
+        return None;
+    }
+    serde_json::from_str(track).ok()
 }
 
 fn parent(path: &Path) -> &Path {

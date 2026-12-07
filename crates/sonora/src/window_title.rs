@@ -85,7 +85,7 @@ mod tests {
     fn track(name: &str, artists: &str) -> Track {
         Track {
             name: name.to_owned(),
-            artists: artists.to_owned(),
+            artists: artists.into(),
             ..Default::default()
         }
     }

@@ -79,6 +79,8 @@ toast-soloist-refused = Soloist دیگر نمی‌تواند وارد شود
 toast-soloist-ready = Spotify حالا از طریق Soloist پخش می‌شود
 toast-soloist-remove-failed = Soloist حذف نشد
 toast-sign-in-to-play = { $name } فقط برای کاربر واردشده پخش می‌شود
+toast-plan-refused = { $name } فقط با طرح پولی موسیقی پخش می‌کند
+toast-plan-upgrade = مشاهدهٔ طرح‌ها
 toast-restore-failed = { $name } نتوانست دوباره وارد شود، پس Sonora بدون آن ادامه داد
 toast-session-invalidated = جلسه { $name } شما باطل شد
 toast-sign-in = ورود
@@ -159,6 +161,8 @@ toast-sessions-server-saved = سرور Sessions ذخیره شد
 toast-sessions-server-empty = ابتدا نشانی سرور خود را بنویسید
 toast-sessions-server-malformed = این نشانی به‌عنوان نشانی سرور خوانده نمی‌شود
 toast-sessions-server-silent = در این نشانی هیچ سرور Sonora Sessions پاسخ نمی‌دهد، پس ذخیره نشد
+toast-cover-server-saved = سرور کاور ذخیره شد
+toast-cover-server-empty = ابتدا نشانی سرور کاور خود را بنویسید
 
 # trouble
 trouble-offline = بدون اتصال
@@ -191,6 +195,7 @@ toast-downloads-cancelled =
 toast-settings-broken = برای ذخیره تغییرات، خط { $name } از settings.json را اصلاح کنید
 toast-tray-unavailable = سینی سیستمی برای قرار دادن آیکن وجود ندارد
 toast-link-copied = پیوند کپی شد
+toast-share-failed = سرور نتوانست پیوند اشتراک بسازد
 toast-lyrics-copied = متن آهنگ کپی شد
 toast-link-sign-in = برای باز کردن این پیوند وارد { $name } شوید
 toast-keybind-taken = { $name } دیگر آن میانبر را ندارد
@@ -216,6 +221,16 @@ toast-scan-issues = { $count ->
     }
 toast-folder-removed = { $name } حذف شد
 toast-folder-missing = { $name } دیگر روی دیسک نیست
+toast-station-not-saved = ایستگاه رادیویی ذخیره نشد
+toast-station-not-removed = ایستگاه رادیویی حذف نشد
+toast-stations-imported = { $count ->
+    [one] { $count } ایستگاه رادیویی وارد شد
+   *[other] { $count } ایستگاه رادیویی وارد شد
+}
+toast-stations-none-found = در این فایل ایستگاه رادیویی‌ای پیدا نشد
+toast-stations-not-imported = ایستگاه‌های رادیویی وارد نشدند
+toast-stations-exported = از ایستگاه‌های رادیویی خروجی گرفته شد
+toast-stations-not-exported = از ایستگاه‌های رادیویی خروجی گرفته نشد
 toast-history-removed =
     { $count ->
         [one] از تاریخچه حذف شد

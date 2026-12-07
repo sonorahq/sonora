@@ -6,11 +6,13 @@ use input::{
     OpenSettings, Refresh, ShowMembers, ToggleFullscreen, ToggleLyrics, TogglePowerbar,
     ToggleQueue, ToggleWindowFullscreen, ZoomWindow,
 };
+use music::TrackId;
+use music::features::Playcounts;
 use router::{Destination, NavigationEvent, back, forward, navigate};
 use state::{
-    ArtistDetail, Detail, GenreDetails, Genres, HistoryState, Home, Io, Library, LibraryState,
-    Network, Playback, Profile, Queue, Reconnected, SYSTEM_FONT, Scan, Search, Session,
-    SessionState, Shelf, SideTab, SongDetail, Sonora,
+    ArtistDetail, Detail, FolderShuffle, GenreDetails, Genres, HistoryState, Home, Io, Library,
+    LibraryState, Network, Playback, Profile, Queue, Reconnected, SYSTEM_FONT, Scan, Search,
+    Session, SessionState, Shelf, SideTab, SongDetail, Sonora,
 };
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 use ui::WindowFrame;
@@ -23,6 +25,7 @@ use crate::chrome::{
     Busy, JamCode, JamInvite, JamJoin, PlayerBar, SessionCode, SessionJoin, ThemeInvite, TitleBar,
     TitleBarEvent, TitleBarOptions, ToastStack, Toolbar, Tooled,
 };
+use crate::screens::customize::{self, CustomizeView};
 use crate::screens::radio::RadioView;
 use crate::screens::search::SearchView;
 use crate::screens::settings::SettingsHeader;
@@ -31,18 +34,19 @@ use crate::shared::confirm::Confirm;
 use crate::shared::menus::CardMenu;
 use crate::shared::playlist_editor::PlaylistEditor;
 use crate::shared::powerbar::{Powerbar, PowerbarEvent};
+use crate::shared::shell_swap::{Phase, ShellSwap};
+use crate::shared::shelved::routed;
 use crate::shared::smart_playlist::SmartPlaylistEditor;
 use crate::shared::soloist::SoloistSetup;
 use crate::shared::station_editor::StationEditor;
 use crate::shared::tag_editor::TagEditor;
 use crate::shared::tracks::{LIBRARY_COLUMNS, album_columns};
-use crate::shared::transport::{Backdrops, CoverAway, CoverFade, CoverRoom, ShellSwap};
 use crate::shared::widevine::WidevinePrompt;
 use crate::shells::Shell;
 use crate::shells::workspace::Workspace;
 use crate::{
-    Adaptive, ArtistView, DetailView, EqualizerView, FullscreenView, GenreView, HistoryView,
-    HomeView, LibraryView, LoginView, SettingsView, SongView, UserView,
+    Adaptive, ArtistView, DetailView, EqualizerView, FolderView, FullscreenView, GenreView,
+    HistoryView, HomeView, LibraryView, LoginView, ReleasesView, SettingsView, SongView, UserView,
 };
 
 /// How much smaller than its size the fullscreen player starts as it opens, zooming up to fill
@@ -57,6 +61,8 @@ const TOAST_LAYER: usize = 1;
 struct Screens {
     home: Entity<HomeView>,
     history: Entity<HistoryView>,
+    releases: Entity<ReleasesView>,
+    customize: Entity<CustomizeView>,
     library: Entity<LibraryView>,
     radio: Entity<RadioView>,
     artist: Option<Entity<ArtistView>>,
@@ -69,6 +75,7 @@ struct Screens {
     user_profile: Entity<Profile>,
     playlist: Option<Entity<DetailView>>,
     playlist_detail: Option<Entity<Detail>>,
+    folder: Option<Entity<FolderView>>,
     search: Entity<SearchView>,
     genres: Entity<Genres>,
     genre: Option<Entity<GenreView>>,
@@ -283,7 +290,10 @@ impl Root {
         let home = cx.new(|cx| HomeView::new(home_state, playback.clone(), cx));
         let history = Sonora::global(cx).history.clone();
         let history = cx.new(|cx| HistoryView::new(history, playback.clone(), window, cx));
+        let releases = Sonora::global(cx).releases.clone();
+        let releases = cx.new(|cx| ReleasesView::new(releases, playback.clone(), cx));
         let radio = cx.new(|cx| RadioView::new(playback.clone(), window, cx));
+        let customize = cx.new(CustomizeView::new);
 
         let stations = Sonora::global(cx).radio_stations.clone();
         let searcher = |cx: &mut Context<Search>| {
@@ -386,7 +396,7 @@ impl Root {
         // A focused element that leaves the page takes the focus with it, and the shell takes it
         // up again.
         cx.on_focus_lost(window, |_, window, cx| {
-            if let Some(fallback) = ui::focus_fallback(cx) {
+            if let Some(fallback) = ui::FocusFallback::get(cx) {
                 window.focus(&fallback, cx);
             }
         })
@@ -443,6 +453,8 @@ impl Root {
             screens: Screens {
                 home,
                 history,
+                releases,
+                customize,
                 library: library_view,
                 radio,
                 artist: None,
@@ -458,6 +470,7 @@ impl Root {
                 search,
                 genres,
                 genre: None,
+                folder: None,
                 genre_detail: None,
                 settings,
                 settings_header,
@@ -503,6 +516,30 @@ impl Root {
         (view, detail)
     }
 
+    fn folder(&mut self, cx: &mut Context<Self>) -> Entity<FolderView> {
+        if let Some(view) = &self.screens.folder {
+            return view.clone();
+        }
+        let shuffle = cx.new(|cx| {
+            FolderShuffle::new(
+                self.session.clone(),
+                self.playback.clone(),
+                self.io.clone(),
+                cx,
+            )
+        });
+        let view = cx.new(|cx| {
+            FolderView::new(
+                Sonora::global(cx).library.clone(),
+                self.playback.clone(),
+                shuffle,
+                cx,
+            )
+        });
+        self.screens.folder = Some(view.clone());
+        view
+    }
+
     fn genre(&mut self, cx: &mut Context<Self>) -> (Entity<GenreView>, Entity<GenreDetails>) {
         if let (Some(view), Some(detail)) = (&self.screens.genre, &self.screens.genre_detail) {
             return (view.clone(), detail.clone());
@@ -521,7 +558,11 @@ impl Root {
         if let (Some(view), Some(detail)) = (&self.screens.album, &self.screens.album_detail) {
             return (view.clone(), detail.clone());
         }
-        let playcounts = self.session.read(cx).capabilities().playcounts;
+        let playcounts = self
+            .session
+            .read(cx)
+            .features_of(Shelf::Streaming)
+            .has::<Playcounts>();
         let detail = cx.new(|cx| {
             Detail::new(
                 self.session.clone(),
@@ -660,7 +701,7 @@ impl Root {
             (false, RootView::Workspace) => Some(self.shells.workspace.read(cx).focus_handle()),
             (false, RootView::Fullscreen) => Some(self.shells.fullscreen.read(cx).focus_handle()),
         };
-        ui::set_focus_fallback(fallback, cx);
+        ui::FocusFallback::set(fallback, cx);
     }
 
     fn toggle_fullscreen(&mut self, cx: &mut Context<Self>) {
@@ -714,6 +755,7 @@ impl Root {
             Destination::Song(_) => {
                 self.screens.song.update(cx, |view, cx| view.escape(cx));
             }
+            Destination::Customize => customize::done(cx),
             _ => {}
         }
     }
@@ -767,6 +809,10 @@ impl Root {
                 let history = Sonora::global(cx).history.clone();
                 Box::new(move |cx| matches!(history.read(cx).state(), HistoryState::Loading))
             }
+            Destination::Releases => {
+                let releases = Sonora::global(cx).releases.clone();
+                Box::new(move |cx| releases.read(cx).is_loading())
+            }
             Destination::Radio => {
                 let radio = self.screens.radio.clone();
                 Box::new(move |cx| radio.read(cx).is_loading(cx))
@@ -801,10 +847,16 @@ impl Root {
                 let profile = self.screens.user_profile.clone();
                 Box::new(move |cx| profile.read(cx).is_loading())
             }
+            Destination::Folder(id) => {
+                let shelf = Shelf::of(&routed(id));
+                let library = library.clone();
+                Box::new(move |cx| library.read(cx).outlining(shelf, cx))
+            }
             Destination::Search
             | Destination::Settings(_)
             | Destination::Equalizer
-            | Destination::Fullscreen => return None,
+            | Destination::Fullscreen
+            | Destination::Customize => return None,
         })
     }
 
@@ -816,6 +868,10 @@ impl Root {
             Destination::History => {
                 let history = Sonora::global(cx).history.clone();
                 history.update(cx, |history, cx| history.reload(cx));
+            }
+            Destination::Releases => {
+                let releases = Sonora::global(cx).releases.clone();
+                releases.update(cx, |releases, cx| releases.reload(cx));
             }
             Destination::Radio => self.screens.radio.update(cx, |radio, cx| radio.reload(cx)),
             Destination::Library(_) => {
@@ -831,13 +887,17 @@ impl Root {
                 if let Some(detail) = self.screens.album_detail.clone() {
                     detail.update(cx, |detail, cx| detail.refresh(cx));
                 }
-                library.update(cx, |library, cx| library.refresh(Shelf::of(&id), cx));
+                library.update(cx, |library, cx| {
+                    library.refresh(Shelf::of(&routed(&id)), cx)
+                });
             }
             Destination::Playlist(id) => {
                 if let Some(detail) = self.screens.playlist_detail.clone() {
                     detail.update(cx, |detail, cx| detail.refresh(cx));
                 }
-                library.update(cx, |library, cx| library.refresh(Shelf::of(&id), cx));
+                library.update(cx, |library, cx| {
+                    library.refresh(Shelf::of(&routed(&id)), cx)
+                });
             }
             Destination::Artist(_) => {
                 if let Some(detail) = self.screens.artist_detail.clone() {
@@ -857,10 +917,14 @@ impl Root {
                 .screens
                 .user_profile
                 .update(cx, |profile, cx| profile.refresh(cx)),
+            Destination::Folder(id) => library.update(cx, |library, cx| {
+                library.refresh(Shelf::of(&routed(&id)), cx)
+            }),
             Destination::Search
             | Destination::Settings(_)
             | Destination::Equalizer
-            | Destination::Fullscreen => {}
+            | Destination::Fullscreen
+            | Destination::Customize => {}
         }
     }
 
@@ -889,9 +953,12 @@ impl Root {
             if moving && !cx.reduce_motion() {
                 // Set here rather than in render, so the cached player bar hears of it before
                 // the first frame of the move draws.
-                cx.set_global(match next {
-                    RootView::Fullscreen => ShellSwap::Opening,
-                    RootView::Workspace => ShellSwap::Closing,
+                cx.set_global(ShellSwap {
+                    phase: match next {
+                        RootView::Fullscreen => Phase::Opening,
+                        RootView::Workspace => Phase::Closing,
+                    },
+                    ..ShellSwap::global(cx)
                 });
                 match next {
                     RootView::Fullscreen => self.shell_zoom = Some(Sprung::at(1.)),
@@ -1056,6 +1123,9 @@ impl Root {
             self.shells
                 .fullscreen
                 .update(cx, |fullscreen, cx| fullscreen.set_shown(opening, cx));
+            if opening {
+                self.ambient.update(cx, |ambient, _| ambient.enter());
+            }
         }
         // Leaving settings is what clears the note about the last scan, so every move tells it.
         let settings = destination.in_settings();
@@ -1094,6 +1164,11 @@ impl Root {
                 toolbar = Some(history.read(cx).toolbar());
                 history.into()
             }
+            Destination::Releases => {
+                let releases = self.screens.releases.clone();
+                releases.update(cx, |releases, cx| releases.refresh(cx));
+                releases.into()
+            }
             Destination::Radio => {
                 let radio = self.screens.radio.clone();
                 toolbar = Some(radio.read(cx).toolbar());
@@ -1109,21 +1184,26 @@ impl Root {
             }
             Destination::Album(id) => {
                 let (album, detail) = self.album(cx);
-                detail.update(cx, |detail, cx| detail.open_album(&id, cx));
+                detail.update(cx, |detail, cx| detail.open_album(&routed(&id), cx));
                 toolbar = Some(album.read(cx).toolbar());
                 album.into()
             }
             Destination::Song(id) => {
-                self.screens
-                    .song_detail
-                    .update(cx, |detail, cx| detail.open(&id, cx));
+                self.screens.song_detail.update(cx, |detail, cx| {
+                    detail.open(&TrackId::from(id.as_ref()), cx)
+                });
                 self.screens.song.clone().into()
             }
             Destination::Playlist(id) => {
                 let (playlist, detail) = self.playlist(cx);
-                detail.update(cx, |detail, cx| detail.open_playlist(&id, cx));
+                detail.update(cx, |detail, cx| detail.open_playlist(&routed(&id), cx));
                 toolbar = Some(playlist.read(cx).toolbar());
                 playlist.into()
+            }
+            Destination::Folder(id) => {
+                let folder = self.folder(cx);
+                folder.update(cx, |folder, cx| folder.open(&id, cx));
+                folder.into()
             }
             Destination::User(id) => {
                 self.screens
@@ -1133,13 +1213,13 @@ impl Root {
             }
             Destination::Artist(id) => {
                 let (artist, detail) = self.artist(cx);
-                detail.update(cx, |artist, cx| artist.open(&id, cx));
+                detail.update(cx, |artist, cx| artist.open(&routed(&id), cx));
                 toolbar = Some(artist.read(cx).toolbar());
                 artist.into()
             }
             Destination::Genre(id) => {
                 let (genre, detail) = self.genre(cx);
-                detail.update(cx, |detail, cx| detail.open(&id, cx));
+                detail.update(cx, |detail, cx| detail.open(&routed(&id), cx));
                 toolbar = Some(genre.read(cx).toolbar());
                 genre.into()
             }
@@ -1155,8 +1235,15 @@ impl Root {
                 header = Some(self.screens.settings_header.clone().into());
                 self.screens.settings.clone().into()
             }
+            Destination::Customize => self.screens.customize.clone().into(),
         };
 
+        if let Some(toolbar) = toolbar
+            .as_ref()
+            .filter(|toolbar| self.toolbar.as_ref() != Some(toolbar))
+        {
+            toolbar.update(cx, |toolbar, cx| toolbar.rest(cx));
+        }
         self.toolbar = toolbar;
 
         self.shells.workspace.update(cx, |workspace, cx| {
@@ -1430,9 +1517,6 @@ impl Render for Root {
         let left = self.fullscreen_left(window, cx);
         let away = (zooming > 0. || left.is_some_and(|left| left > 0.))
             && self.shells.fullscreen.read(cx).cover_flies(window);
-        if cx.try_global::<CoverAway>().is_none_or(|was| was.0 != away) {
-            cx.set_global(CoverAway(away));
-        }
         // A player opening on its artwork tab below `Room::Wide` tucks the bar's cover away as
         // it fades in, and one closing from there brings it back as it fades out, so the player
         // bar under the fade moves along with the player's. The player is read only while it is
@@ -1445,23 +1529,14 @@ impl Render for Root {
                 RootView::Workspace => left.map_or(1., |left| 1. - left),
             },
         };
-        if cx.try_global::<CoverRoom>().is_none_or(|was| was.0 != room) {
-            cx.set_global(CoverRoom(room));
-        }
         let fade = 1. - zooming;
-        if cx.try_global::<CoverFade>().is_none_or(|was| was.0 != fade) {
-            cx.set_global(CoverFade(fade));
-        }
         // The fullscreen button swaps in place for the whole move, the workspace's entrance
         // included, since that scrim would otherwise dim the player bar's button once it is back.
         let swap = match self.view {
-            RootView::Fullscreen if zooming > 0. => ShellSwap::Opening,
-            RootView::Workspace if left.is_some() || hidden > 0. => ShellSwap::Closing,
-            _ => ShellSwap::Settled,
+            RootView::Fullscreen if zooming > 0. => Phase::Opening,
+            RootView::Workspace if left.is_some() || hidden > 0. => Phase::Closing,
+            _ => Phase::Settled,
         };
-        if cx.try_global::<ShellSwap>().is_none_or(|was| *was != swap) {
-            cx.set_global(swap);
-        }
         let viewport = window.viewport_size();
         let reach = f32::from(viewport.width.max(viewport.height));
         // Below `Room::Wide` the player keeps its controls where the player bar has them, so it
@@ -1476,11 +1551,15 @@ impl Render for Root {
             true => (1. - spread).clamp(0., 1.),
             false => 1.,
         };
-        if cx
-            .try_global::<Backdrops>()
-            .is_none_or(|was| was.0 != backdrops)
-        {
-            cx.set_global(Backdrops(backdrops));
+        let swap = ShellSwap {
+            phase: swap,
+            away,
+            room,
+            fade,
+            backdrops,
+        };
+        if cx.try_global::<ShellSwap>().is_none_or(|was| *was != swap) {
+            cx.set_global(swap);
         }
         // A settled player replays while the ambient field under it drifts. Every move between
         // the shells renders it whole, since a cached view would replay the opacity and zoom it
@@ -1641,31 +1720,31 @@ impl Render for Root {
             })
             .text_color(theme.foreground)
             .capture_any_mouse_down(|_, window, cx| {
-                if ui::cancel_middle_scroll(cx) {
+                if ui::MiddleScroll::cancel(cx) {
                     window.refresh();
                     cx.stop_propagation();
                 }
             })
             .capture_any_mouse_up(|event, window, cx| {
                 if event.button == MouseButton::Middle
-                    && ui::release_middle_scroll(event.position, cx)
+                    && ui::MiddleScroll::release(event.position, cx)
                 {
                     window.refresh();
                 }
             })
             .on_mouse_up_out(MouseButton::Middle, |event, window, cx| {
-                if ui::release_middle_scroll(event.position, cx) {
+                if ui::MiddleScroll::release(event.position, cx) {
                     window.refresh();
                 }
             })
             .capture_key_down(|event, window, cx| {
-                if event.keystroke.key == "escape" && ui::cancel_middle_scroll(cx) {
+                if event.keystroke.key == "escape" && ui::MiddleScroll::cancel(cx) {
                     window.refresh();
                     cx.stop_propagation();
                 }
             })
             .on_mouse_move(|event, window, cx| {
-                ui::update_middle_scroll(event.position, window, cx);
+                ui::MiddleScroll::follow(event.position, window, cx);
             })
             .on_mouse_down(
                 MouseButton::Navigate(NavigationDirection::Back),

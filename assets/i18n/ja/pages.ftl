@@ -91,7 +91,6 @@ artist-filter-singles = シングル
 artist-filter-eps = EP
 artist-appears-on = 参加作品
 album-also-like = おすすめ
-album-tab-artists = アーティスト
 album-label = ℗ { $label }
 
 # user profile page

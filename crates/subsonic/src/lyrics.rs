@@ -272,13 +272,15 @@ fn get_agent<'a>(list: &'a [Agent], id: Option<&str>) -> Option<&'a Agent> {
     list.iter().find(|&agent| agent.id == target)
 }
 
+/// The timed words of a cue line. Each word keeps the spaces the server sent with it, since
+/// Navidrome puts the space between two words at the end of the first.
 fn parse_cues(cues: &[Cue], offset: f64) -> Vec<LyricsWord> {
     cues.iter()
         .filter_map(|m| {
             Some(LyricsWord {
                 start: shifted(m.start?, offset),
                 end: shifted(m.end?, offset),
-                text: m.value.as_deref()?.trim().to_owned(),
+                text: m.value.clone()?,
             })
         })
         .collect()

@@ -4,10 +4,10 @@ use gpui::{AnyElement, Context, SharedString, div};
 use i18n::t;
 use router::{Destination, SettingsPage, navigate};
 use state::{Listed, Sonora};
-use ui::{ActiveTheme as _, Artwork, Button, Text};
+use ui::{ActiveTheme as _, Artwork, Button, Label, Text};
 
-use super::rows::drill;
 use super::{Group, SettingsView, Slot};
+use crate::shared::row_button::RowButton as _;
 use crate::shared::station_editor::{StationEdit, StationEditor};
 use crate::shared::station_menu::{export, import};
 
@@ -24,14 +24,12 @@ impl SettingsView {
             count => t!("count-stations", count = count),
         };
 
-        drill(
-            "radio-stations",
-            t!("settings-radio-stations"),
-            Some(value),
-            cx,
-        )
-        .on_click(|_, _, cx| navigate(Destination::Settings(SettingsPage::RadioStations), cx))
-        .into_any_element()
+        Button::new("radio-stations")
+            .label(t!("settings-radio-stations"))
+            .detail(value)
+            .drill(cx)
+            .on_click(|_, _, cx| navigate(Destination::Settings(SettingsPage::RadioStations), cx))
+            .into_any_element()
     }
 
     /// The radio stations page's list: one row per station with its edit and remove buttons,
@@ -62,7 +60,8 @@ impl SettingsView {
                 true => t!("stations-not-loaded"),
                 false => t!("settings-radio-stations-none"),
             };
-            ui::spoken("settings-stations-empty", note)
+            Label::new(note)
+                .spoken("settings-stations-empty")
                 .flex()
                 .items_center()
                 .h(theme.metrics.list_row)
@@ -153,7 +152,7 @@ impl SettingsView {
                         div()
                             .min_w_0()
                             .truncate()
-                            .child(SharedString::from(station.name.clone())),
+                            .child(ui::ClippedText::new("name", station.name.clone())),
                     )
                     .children(host.map(|host| {
                         div()
@@ -161,7 +160,7 @@ impl SettingsView {
                             .truncate()
                             .text_size(theme.text(Text::Small))
                             .text_color(theme.muted_foreground)
-                            .child(SharedString::from(host))
+                            .child(ui::ClippedText::new("host", host))
                     })),
             )
             .child(

@@ -145,10 +145,6 @@ settings-motion = Reducir el movimiento
 settings-motion-detail = Omite las animaciones y transiciones de la interfaz
 settings-pace = Velocidad de las animaciones
 settings-pace-detail = La rapidez con la que se reproducen las animaciones de la interfaz
-settings-saver = Limitar FPS de la ventana inactiva
-settings-saver-detail = Los cambios se aplican tras reiniciar Sonora.
-settings-saver-lower = Bajar el límite de FPS
-settings-saver-higher = Subir el límite de FPS
 settings-corners = Esquinas
 settings-corners-detail = Cuánto se redondean las superficies y los controles
 settings-page-width = Ancho de página
@@ -173,9 +169,6 @@ settings-provider = Proveedor
 settings-provider-detail = El proveedor con el que se abre Sonora
 settings-provider-last-used = El último usado
 settings-provider-account = { $provider } · { $account }
-settings-entries = Secciones de la barra lateral
-settings-entries-detail = Las secciones que aparecen en la barra lateral
-settings-entries-pick = Elegir las secciones
 settings-row-size = Altura de las filas
 settings-row-size-detail = Qué altura tienen las filas de las listas de canciones
 settings-language = Idioma
@@ -228,8 +221,6 @@ settings-discord-name-album-artist = Artista del álbum
 settings-discord-name-artist-title = Artista - Título
 settings-discord-show-paused = Mostrar en pausa
 settings-discord-show-paused-detail = Mantiene el estado en tu perfil de Discord mientras la pista está en pausa
-settings-discord-badge = Mostrar la insignia del proveedor
-settings-discord-badge-detail = Marca el estado con un icono pequeño del servicio del que viene la pista
 settings-discord-anonymous = Ocultar los detalles
 settings-discord-anonymous-detail = Dice solo que suena música, sin el título, el artista ni la portada
 settings-discord-hide-on-connect = Ocultar durante Spotify Connect
@@ -413,7 +404,7 @@ settings-lyrics-for-local-files-detail = Usa metadatos de archivos locales para 
 settings-artwork-for-local-files = Portadas para archivos locales
 settings-artwork-for-local-files-detail = Usa los metadatos de los archivos locales para buscar una portada en Deezer para tu estado de Discord
 settings-discord-upload-covers = Subir las portadas
-settings-discord-upload-covers-detail = Sube la portada de tu servidor o de tus archivos locales a uguu.se durante 3 horas para que tu estado muestre esa imagen exacta, en lugar de una encontrada en internet
+settings-discord-upload-covers-detail = Sube la portada de tu servidor o de tus archivos locales a covers.sonorahq.org durante 3 horas para que tu estado muestre esa imagen exacta, en lugar de una encontrada en internet
 settings-karaoke-lyrics = Karaoke
 settings-karaoke-lyrics-detail = Resalta la letra palabra por palabra cuando hay sincronización disponible
 settings-blur-lyrics = Desenfocar las líneas inactivas
@@ -443,7 +434,7 @@ settings-lyrics-provider-jellyfin = Jellyfin
 settings-lyrics-provider-plex = Plex
 settings-lyrics-provider-spotify = Spotify
 settings-lyrics-provider-youtube = YouTube Music
-settings-lyrics-provider-apple-music = Apple Music
+settings-lyrics-provider-lrc-red = lrc.red
 settings-lyrics-provider-lrclib = LRCLIB
 settings-lyrics-provider-kugou = Kugou
 settings-lyrics-provider-netease = NetEase
@@ -529,7 +520,7 @@ settings-team-others = { $count ->
     [one] y { $count } colaborador más
    *[other] y { $count } colaboradores más
 }
-settings-notice = Copyright © 2026 Sonora Contributors. Sonora se distribuye sin ninguna garantía. Es software libre y puedes redistribuirlo según los términos de la Licencia Pública General de GNU, versión 3 o posterior. Sonora es un cliente no oficial y no está afiliado a Spotify AB.
+settings-notice = Copyright © 2026 Sonora Contributors. Sonora se distribuye sin ninguna garantía. Es software libre y puedes redistribuirlo según los términos de la Licencia Pública General de GNU, versión 3 o posterior. Sonora es un cliente no oficial.
 
 # themes
 theme-system = Sistema
@@ -557,7 +548,6 @@ motion-never = Nunca
 pace-slow = Lenta
 pace-base = Estándar
 pace-quick = Rápida
-saver-off = Desactivado
 
 update-available = Ya está disponible Sonora { $version }
 update-detail = Estás en la versión { $running }. Mira qué ha cambiado o actualiza ahora.

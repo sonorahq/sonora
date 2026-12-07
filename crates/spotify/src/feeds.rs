@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use anyhow::{Context as _, Result, ensure};
 
 use super::{albums, artists, auth::sign_in_error, collection, playlists, session::Session, wire};
-use music::{Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, Playlist};
+use music::{Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, ItemId, Playlist};
 use spotifyapis::proto::{
     casita::{Heading, Shelf},
     extended_metadata::{
@@ -77,7 +77,7 @@ pub(super) async fn landing(session: &Session) -> Result<Vec<Genre>> {
             let directory = directories.remove(&uri);
             cards.remove(&uri).or_else(|| {
                 Some(Genre {
-                    id: uri.strip_prefix("spotify:genre:")?.to_owned(),
+                    id: ItemId::provider(uri.strip_prefix("spotify:genre:")?),
                     name: directory?,
                     cover: None,
                 })
@@ -252,7 +252,7 @@ fn section_item((uri, target): (String, Option<String>)) -> Option<String> {
 fn genre_card(uri: &str, data: SearchGenreMetadata) -> Option<Genre> {
     let id = uri.strip_prefix("spotify:genre:")?;
     (!data.name.trim().is_empty()).then(|| Genre {
-        id: id.to_owned(),
+        id: ItemId::provider(id),
         name: data.name,
         cover: wire::playlist_image(&data.image_url),
     })

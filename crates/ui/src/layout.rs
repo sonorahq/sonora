@@ -9,6 +9,9 @@ pub const GRAND: Pixels = px(1440.);
 
 pub const MIN_CONTENT: Pixels = px(200.);
 
+/// How far a width has to move before a [`Steady`] follows it.
+const STEADY: Pixels = px(0.5);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Room {
     Tight,
@@ -18,6 +21,11 @@ pub enum Room {
     Vast,
     Grand,
 }
+
+/// A width that follows the page but ignores moves under half a pixel, so layout measured from
+/// it holds still while the window's float maths jitters from frame to frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Steady(Pixels);
 
 impl Room {
     pub fn of(width: Pixels) -> Self {
@@ -46,5 +54,24 @@ impl Room {
             Self::Vast => VAST,
             Self::Grand => GRAND,
         }
+    }
+}
+
+impl Steady {
+    pub fn new(width: Pixels) -> Self {
+        Self(width)
+    }
+
+    /// Follows `width` when it moved by half a pixel or more, and says whether it did.
+    pub fn follow(&mut self, width: Pixels) -> bool {
+        let moved = (width - self.0).abs() >= STEADY;
+        if moved {
+            self.0 = width;
+        }
+        moved
+    }
+
+    pub fn get(self) -> Pixels {
+        self.0
     }
 }

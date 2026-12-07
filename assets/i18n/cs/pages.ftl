@@ -94,13 +94,54 @@ artist-favorite-songs-count = { $count ->
    *[other] { $count } skladeb v Oblíbených
 }
 artist-releases = Vydání
+release-countdown-heading = Odpočet do vydání
+release-countdown-left =
+    Vychází za { $days ->
+        [one] { $days } den
+        [few] { $days } dny
+       *[other] { $days } dní
+    }, { $hours ->
+        [one] { $hours } hodinu
+        [few] { $hours } hodiny
+       *[other] { $hours } hodin
+    }, { $minutes ->
+        [one] { $minutes } minutu
+        [few] { $minutes } minuty
+       *[other] { $minutes } minut
+    } a { $seconds ->
+        [one] { $seconds } sekundu
+        [few] { $seconds } sekundy
+       *[other] { $seconds } sekund
+    }
+release-countdown-days = { $count ->
+        [one] Den
+        [few] Dny
+       *[other] Dní
+    }
+release-countdown-hours = { $count ->
+        [one] Hodina
+        [few] Hodiny
+       *[other] Hodin
+    }
+release-countdown-minutes = { $count ->
+        [one] Minuta
+        [few] Minuty
+       *[other] Minut
+    }
+release-countdown-seconds = { $count ->
+        [one] Sekunda
+        [few] Sekundy
+       *[other] Sekund
+    }
 artist-filter-all = Vše
 artist-filter-singles = Singly
 artist-filter-eps = EP
 artist-appears-on = Objevuje se na
 album-also-like = Možná se ti bude líbit
-album-tab-artists = Interpreti
+album-more-by = Další od { $artist }
+album-similar-artists = Podobní interpreti
 album-label = ℗ { $label }
+album-disc = Disk { $number }
 
 # user profile page
 user-eyebrow = Profil
@@ -131,6 +172,7 @@ home-collection-albums = Alba z tvé knihovny
 # powerbar (quick search)
 powerbar-title = Rychlé hledání
 powerbar-open = Otevřít
+powerbar-queue = Fronta
 powerbar-song = Přejít na skladbu
 
 # search page
@@ -146,6 +188,7 @@ search-no-matches = Žádné výsledky
 search-results = Výsledky
 search-artists = Interpreti
 search-albums-playlists = Alba a playlisty
+search-songs-stations = Skladby a rádiové stanice
 search-tag = { $kind } ·
 search-saved =
     { $count ->
@@ -201,9 +244,26 @@ tags-disc = Číslo disku
 tags-disc-total = Celkem disků
 tags-album = Album
 tags-album-artist = Interpret alba
+tags-album-artists = Interpreti alba
 tags-year = Rok
 tags-genre = Žánr
 tags-composer = Skladatel
 tags-publisher = Vydavatel
 tags-isrc = ISRC
 tags-comment = Komentář
+releases-eyebrow = Od interpretů, které sleduješ
+releases-checking = Kontroluje se { $done } z { $total } interpretů
+releases-filters = Typy vydání
+releases-filter-albums = Alba
+releases-filter-singles = Singly a EP
+releases-filter-compilations = Kompilace
+releases-filter-appears-on = Objevuje se na
+releases-empty = Interpreti, které sleduješ, v tomto období nic nevydali.
+releases-no-artists = Sleduj interprety a jejich nová vydání se zobrazí tady.
+releases-filtered = Žádná vydání těchto typů.
+releases-not-loaded = Nová vydání se nepodařilo načíst.
+releases-load-more = Načíst další
+releases-unsupported = Tahle služba zatím nová vydání nepodporuje.
+releases-guest = Nová vydání nejsou v režimu hosta dostupná. Bez přihlášeného účtu Sonora nevidí, které interprety sleduješ.
+releases-offline = Připoj se znovu k internetu, aby se dokončilo načítání nových vydání.
+releases-incomplete = Vydání některých interpretů se nepodařilo načíst.

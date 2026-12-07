@@ -64,6 +64,8 @@ toast-soloist-refused = Soloist가 더 이상 로그인할 수 없습니다.
 toast-soloist-ready = 이제 Spotify가 Soloist를 통해 재생됩니다.
 toast-soloist-remove-failed = Soloist를 제거하지 못했습니다.
 toast-sign-in-to-play = { $name }은(는) 로그인한 사용자에게만 스트리밍됩니다.
+toast-plan-refused = { $name }은(는) 유료 플랜에서만 음악을 재생합니다.
+toast-plan-upgrade = 플랜 보기
 toast-restore-failed = { $name }에 다시 로그인하지 못해 해당 서비스를 제외하고 계속합니다.
 toast-session-invalidated = { $name } 세션이 만료되었습니다.
 toast-sign-in = 로그인
@@ -144,6 +146,8 @@ toast-sessions-server-saved = 세션 서버가 저장되었습니다.
 toast-sessions-server-empty = 먼저 서버 주소를 입력하세요.
 toast-sessions-server-malformed = 올바른 서버 주소 형식이 아닙니다.
 toast-sessions-server-silent = 이 주소에서 응답하는 Sonora 세션 서버가 없어 저장되지 않았습니다.
+toast-cover-server-saved = 커버 서버가 저장되었습니다.
+toast-cover-server-empty = 먼저 커버 서버 주소를 입력하세요.
 
 # trouble
 trouble-offline = 연결 없음
@@ -173,7 +177,9 @@ toast-downloads-cancelled = { $count ->
 }
 toast-settings-broken = 변경 사항을 저장하려면 settings.json의 { $name }번째 줄을 수정하세요.
 toast-tray-unavailable = 아이콘을 표시할 시스템 트레이가 없습니다.
+toast-autostart-failed = 로그인 시 Sonora 실행 설정을 변경하지 못했습니다.
 toast-link-copied = 링크가 복사되었습니다.
+toast-share-failed = 서버에서 공유 링크를 생성하지 못했습니다.
 toast-lyrics-copied = 가사가 복사되었습니다.
 toast-link-sign-in = 이 링크를 열려면 { $name }에 로그인하세요.
 toast-keybind-taken = { $name }에서 해당 단축키가 해제되었습니다.
@@ -198,6 +204,16 @@ toast-scan-issues = { $count ->
 }
 toast-folder-removed = { $name } 제거됨
 toast-folder-missing = 디스크에 { $name }이(가) 더 이상 존재하지 않습니다.
+toast-station-not-saved = 라디오 방송국을 저장하지 못했습니다.
+toast-station-not-removed = 라디오 방송국을 제거하지 못했습니다.
+toast-stations-imported = { $count ->
+    [one] 라디오 방송국 1개를 가져왔습니다.
+   *[other] 라디오 방송국 { $count }개를 가져왔습니다.
+}
+toast-stations-none-found = 이 파일에서 라디오 방송국을 찾지 못했습니다.
+toast-stations-not-imported = 라디오 방송국을 가져오지 못했습니다.
+toast-stations-exported = 라디오 방송국을 내보냈습니다.
+toast-stations-not-exported = 라디오 방송국을 내보내지 못했습니다.
 toast-history-removed = { $count ->
     [one] 재생 기록에서 제거됨
    *[other] 재생 기록에서 { $count }곡 제거됨

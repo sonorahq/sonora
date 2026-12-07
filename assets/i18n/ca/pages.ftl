@@ -87,12 +87,42 @@ artist-favorite-songs-count = { $count ->
    *[other] { $count } cançons als preferits
 }
 artist-releases = Publicacions
+release-countdown-heading = Compte enrere per al llançament
+release-countdown-left =
+    Es publica d'aquí a { $days ->
+        [one] { $days } dia
+       *[other] { $days } dies
+    }, { $hours ->
+        [one] { $hours } hora
+       *[other] { $hours } hores
+    }, { $minutes ->
+        [one] { $minutes } minut
+       *[other] { $minutes } minuts
+    } i { $seconds ->
+        [one] { $seconds } segon
+       *[other] { $seconds } segons
+    }
+release-countdown-days = { $count ->
+        [one] Dia
+       *[other] Dies
+    }
+release-countdown-hours = { $count ->
+        [one] Hora
+       *[other] Hores
+    }
+release-countdown-minutes = { $count ->
+        [one] Minut
+       *[other] Minuts
+    }
+release-countdown-seconds = { $count ->
+        [one] Segon
+       *[other] Segons
+    }
 artist-filter-all = Tot
 artist-filter-singles = Senzills
 artist-filter-eps = EP
 artist-appears-on = Apareix a
 album-also-like = També et pot agradar
-album-tab-artists = Artistes
 album-label = ℗ { $label }
 album-disc = Disc { $number }
 
@@ -199,3 +229,21 @@ tags-composer = Compositor
 tags-publisher = Editor
 tags-isrc = ISRC
 tags-comment = Comentari
+
+# Noves publicacions
+releases-eyebrow = Dels artistes que segueixes
+releases-checking = S'estan consultant { $done } de { $total } artistes
+releases-filters = Tipus de publicació
+releases-filter-albums = Àlbums
+releases-filter-singles = Senzills i EP
+releases-filter-compilations = Recopilacions
+releases-filter-appears-on = Col·laboracions
+releases-empty = No hi ha cap publicació dels artistes que segueixes en aquest període.
+releases-no-artists = Segueix artistes per veure aquí les seves noves publicacions.
+releases-filtered = No hi ha cap publicació dels tipus seleccionats.
+releases-not-loaded = No s'han pogut carregar les noves publicacions.
+releases-load-more = Carrega'n més
+releases-unsupported = Aquest servei encara no admet les noves publicacions.
+releases-guest = Les noves publicacions no estan disponibles en mode de convidat. Com que no has iniciat sessió, Sonora no pot saber quins artistes segueixes.
+releases-offline = Torna a connectar-te per acabar de carregar les noves publicacions.
+releases-incomplete = No s'han pogut carregar les publicacions d'alguns artistes.

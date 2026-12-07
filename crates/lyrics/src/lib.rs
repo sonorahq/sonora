@@ -19,11 +19,13 @@ use music::{Lyrics, LyricsHit, LyricsLine, LyricsQuery, LyricsWord};
 /// The provider that reads a local file's own tags.
 pub const LOCAL: &str = "Local";
 
-/// Plain unsynced lyrics, with a romanization for each line whose script has one.
+/// Plain unsynced lyrics without an LRC header left in the text. [`romanize::Romanizer`] adds
+/// the romanization once the sheet is shown.
 pub fn plain(text: impl Into<String>) -> Lyrics {
-    let text = text.into();
-    let romanized = romanize::plain(&text);
-    Lyrics::Plain { text, romanized }
+    Lyrics::Plain {
+        text: lrc::untagged(&text.into()),
+        romanized: None,
+    }
 }
 
 const CLOSE_ENOUGH: u64 = 3;
@@ -51,7 +53,8 @@ pub struct LyricsCredit {
     pub url: &'static str,
 }
 
-/// The source lrc.red's Apple Music sheets are listed under.
+/// The key lrc.red is stored under in the lyrics source settings, kept from when it was named
+/// after the Apple Music sheets it serves.
 pub const LRC_RED: &str = "Apple Music";
 /// lrc.red's terms ask every app that shows its sheets to credit it with a link back.
 const LRC_RED_CREDIT: LyricsCredit = LyricsCredit {
@@ -156,10 +159,16 @@ pub fn instrumental(query: &LyricsQuery, hits: &[LyricsHit]) -> bool {
 /// Whether a hit is for the queried track at all: the same title and artist, and a length close
 /// enough when both are known. Ranking and the instrumental check never look at any other hit.
 pub fn matched(query: &LyricsQuery, hit: &LyricsHit) -> bool {
-    if !alike(&hit.title, &query.title) || !artists_alike(&hit.artist, &query.artist) {
+    matches(query, &hit.title, &hit.artist, hit.duration)
+}
+
+/// [`matched`] for a song a source lists before handing over its lyrics, so a source can skip
+/// downloading sheets that would be dropped anyway.
+pub fn matches(query: &LyricsQuery, title: &str, artist: &str, duration: Option<Duration>) -> bool {
+    if !alike(title, &query.title) || !artists_alike(artist, &query.artist) {
         return false;
     }
-    hit.duration.is_none_or(|duration| {
+    duration.is_none_or(|duration| {
         query.duration.is_zero() || duration.as_secs().abs_diff(query.duration.as_secs()) <= WAY_OFF
     })
 }
@@ -337,24 +346,36 @@ fn artist_names(artists: &str) -> impl Iterator<Item = &str> {
 }
 
 /// A title or name folded for comparison: the lowercase letters and digits outside brackets and
-/// before any ` - ` suffix. A name with no letter or digit, such as `☆♥`, keeps its other visible
-/// characters instead, so it still matches itself.
+/// before any ` - ` suffix. A name wholly in brackets, such as `(Interlude)`, keeps the outermost
+/// text they hold, and one with no letter or digit, such as `☆♥`, keeps its other visible
+/// characters instead, so each still matches itself.
 pub(crate) fn undecorated(text: &str) -> String {
     let text = text.split(" - ").next().unwrap_or(text);
     let mut depth = 0usize;
-    let bare: Vec<char> = text
+    let nested: Vec<(usize, char)> = text
         .chars()
-        .filter(|letter| match letter {
+        .filter_map(|letter| match letter {
             '(' | '[' => {
                 depth += 1;
-                false
+                None
             }
             ')' | ']' => {
                 depth = depth.saturating_sub(1);
-                false
+                None
             }
-            _ => depth == 0,
+            _ => Some((depth, letter)),
         })
+        .collect();
+    let shallowest = nested
+        .iter()
+        .filter(|(_, letter)| !letter.is_whitespace() && !VARIATION_SELECTORS.contains(letter))
+        .map(|&(depth, _)| depth)
+        .min()
+        .unwrap_or(0);
+    let bare: Vec<char> = nested
+        .into_iter()
+        .filter(|&(depth, _)| depth == shallowest)
+        .map(|(_, letter)| letter)
         .collect();
     let letters: String = bare
         .iter()
@@ -521,6 +542,24 @@ mod tests {
         assert!(!low_quality(&Lyrics::Synced {
             lines: lines.into()
         }));
+    }
+
+    #[test]
+    fn a_title_wholly_in_brackets_matches_itself() {
+        for (title, found, matches) in [
+            ("(Interlude)", "[Interlude]", true),
+            ("(Interlude)", "(Outro)", false),
+            ("((Interlude)\u{fe0f})", "Interlude", true),
+            ("(Interlude (Acoustic))", "Interlude (Acoustic)", true),
+            ("(Interlude - Acoustic)", "Interlude - Acoustic", true),
+            (
+                "(Interlude (Acoustic))",
+                "(Interlude (Acoustic)) - Single",
+                true,
+            ),
+        ] {
+            assert_eq!(alike(title, found), matches, "{title} against {found}");
+        }
     }
 
     #[test]

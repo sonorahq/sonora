@@ -1,8 +1,8 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result};
-use music::{LOCAL_PLAYLIST_PREFIX, ScanReport, Track, TrackId};
+use music::{ItemId, LOCAL_PLAYLIST_PREFIX, ScanReport, Track, TrackId};
 use rusqlite::{Connection, OptionalExtension as _, params};
 use storage::Database;
 
@@ -64,7 +64,7 @@ impl Store {
             .collect();
         let albums: HashSet<&str> = tracks
             .iter()
-            .filter_map(|track| track.album_id.as_deref())
+            .filter_map(|track| track.album_id.as_ref().map(ItemId::as_str))
             .collect();
         let mut connection = self.open()?;
         let transaction = connection
@@ -177,43 +177,39 @@ impl Store {
             .context("cannot read most played local tracks")
     }
 
-    pub fn set_starred(&self, kind: Starred, id: &str, saved: bool) -> Result<()> {
-        let connection = self.open()?;
-        match saved {
-            true => connection.execute(
-                &format!(
-                    "INSERT OR REPLACE INTO {} ({}, added_at) VALUES (?, ?)",
-                    kind.table(),
-                    kind.column()
-                ),
-                params![id, stamp()],
-            ),
-            false => connection.execute(
-                &format!("DELETE FROM {} WHERE {} = ?", kind.table(), kind.column()),
-                params![id],
-            ),
+    pub fn set_starred(&self, kind: Starred, ids: &[String], saved: bool) -> Result<()> {
+        if ids.is_empty() {
+            return Ok(());
         }
-        .context("cannot update a local favorite")?;
-        Ok(())
-    }
-
-    /// Removes a favorite and late writes through its old aliases in one transaction.
-    pub fn unstar(&self, kind: Starred, ids: &[String]) -> Result<()> {
         let mut connection = self.open()?;
         let transaction = connection.transaction()?;
-        {
-            let mut remove = transaction.prepare(&format!(
-                "DELETE FROM {} WHERE {} = ?",
-                kind.table(),
-                kind.column()
-            ))?;
-            for id in ids {
-                remove.execute([id])?;
+        match saved {
+            true => {
+                let mut add = transaction
+                    .prepare(&format!(
+                        "INSERT OR REPLACE INTO {} ({}, added_at) VALUES (?, ?)",
+                        kind.table(),
+                        kind.column()
+                    ))
+                    .context("cannot add a local favorite")?;
+                for id in ids {
+                    add.execute(params![id, stamp()])?;
+                }
+            }
+            false => {
+                let mut remove = transaction.prepare(&format!(
+                    "DELETE FROM {} WHERE {} = ?",
+                    kind.table(),
+                    kind.column()
+                ))?;
+                for id in ids {
+                    remove.execute(params![id])?;
+                }
             }
         }
         transaction
             .commit()
-            .context("cannot remove a local favorite")
+            .context("cannot update local favorites")
     }
 
     pub fn list(&self) -> Result<Vec<Stored>> {
@@ -418,6 +414,27 @@ impl Store {
 
         rows.collect::<rusqlite::Result<Vec<_>>>()
             .context("cannot read a local playlist")
+    }
+
+    /// The tracks of every playlist in order, by playlist id, read in one query.
+    pub fn every_track(&self) -> Result<HashMap<String, Vec<String>>> {
+        let connection = self.open()?;
+        let mut query = connection
+            .prepare(
+                "SELECT playlist_id, track_id FROM playlist_tracks ORDER BY playlist_id, position",
+            )
+            .context("cannot read the local playlists")?;
+        let rows = query
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .context("cannot read the local playlists")?;
+        let mut tracks: HashMap<String, Vec<String>> = HashMap::new();
+        for row in rows {
+            let (playlist, track) = row.context("cannot read the local playlists")?;
+            tracks.entry(playlist).or_default().push(track);
+        }
+        Ok(tracks)
     }
 }
 

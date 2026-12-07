@@ -1,13 +1,23 @@
 mod cache;
 
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::ops::{Deref, DerefMut};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result};
 use rusqlite::Connection;
 
 pub use cache::Cache;
+
+/// How many finished connections one database keeps open for the next caller. A burst of
+/// parallel readers opens more, and the ones past this are closed as they come back.
+const IDLE: usize = 4;
+/// The page cache of each connection, in KiB, which sqlite takes as a negative `cache_size`.
+const CACHE_KIB: i64 = 8 * 1024;
+/// How large the write-ahead log may stay once a checkpoint emptied it. One large snapshot
+/// grows the log for its write, and this hands the space back afterwards.
+const LOG_LIMIT: i64 = 16 * 1024 * 1024;
 
 const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS app_state (
@@ -73,6 +83,8 @@ const SCHEMA: &str = "
         added_at INTEGER NOT NULL,
         PRIMARY KEY (provider, track_id)
     );
+    CREATE INDEX IF NOT EXISTS downloads_provider_added
+        ON downloads (provider, added_at);
     CREATE TABLE IF NOT EXISTS downloaded_sets (
         provider TEXT NOT NULL,
         kind TEXT NOT NULL,
@@ -81,6 +93,8 @@ const SCHEMA: &str = "
         added_at INTEGER NOT NULL,
         PRIMARY KEY (provider, kind, set_id)
     );
+    CREATE INDEX IF NOT EXISTS downloaded_sets_provider_added
+        ON downloaded_sets (provider, added_at);
     CREATE TABLE IF NOT EXISTS scrobble_backlog (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         service TEXT NOT NULL,
@@ -107,8 +121,7 @@ const SCHEMA: &str = "
 
 #[derive(Clone)]
 pub struct Database {
-    path: PathBuf,
-    ready: Arc<Mutex<bool>>,
+    file: Arc<File>,
 }
 
 impl Database {
@@ -116,16 +129,12 @@ impl Database {
         let data = dirs::data_local_dir()
             .unwrap_or_else(std::env::temp_dir)
             .join("sonora");
-        Self {
-            path: data.join("state.sqlite"),
-            ready: Arc::new(Mutex::new(false)),
-        }
+        Self::at(data.join("state.sqlite"))
     }
 
     pub fn at(path: PathBuf) -> Self {
         Self {
-            path,
-            ready: Arc::new(Mutex::new(false)),
+            file: Arc::new(File::new(path, SCHEMA, "app state")),
         }
     }
 
@@ -134,56 +143,153 @@ impl Database {
     /// crashing, and only a power loss can drop the last few. A file that could not switch to
     /// write-ahead mode keeps full syncs, since its rollback journal is unsafe without them.
     pub fn open(&self) -> Result<Connection> {
-        let connection = connect(&self.path, SCHEMA, &self.ready, "app state", true)?;
-        let mode: String = connection
-            .pragma_query_value(None, "journal_mode", |row| row.get(0))
-            .context("cannot read the app state journal mode")?;
-        if mode.eq_ignore_ascii_case("wal") {
-            connection
-                .pragma_update(None, "synchronous", "NORMAL")
-                .context("cannot configure app state")?;
+        self.file.connect()
+    }
+}
+
+/// Owns the setup and connection pool for one database file.
+/// The first connection creates the directory, attempts to enable WAL and applies the schema.
+pub(crate) struct File {
+    path: PathBuf,
+    schema: &'static str,
+    /// Names the database in the errors a caller sees.
+    what: &'static str,
+    /// `None` until a connection prepared the file, then whether it runs in write-ahead mode.
+    prepared: Mutex<Option<bool>>,
+    /// Connections a [`Pooled`] gave back, ready for the next caller.
+    idle: Mutex<Vec<Connection>>,
+}
+
+impl File {
+    pub(crate) fn new(path: PathBuf, schema: &'static str, what: &'static str) -> Self {
+        Self {
+            path,
+            schema,
+            what,
+            prepared: Mutex::new(None),
+            idle: Mutex::new(Vec::new()),
         }
+    }
+
+    /// A new connection of its own, set up for this file. The first one this process opens
+    /// prepares the file, and any other caller waits for that to finish.
+    pub(crate) fn connect(&self) -> Result<Connection> {
+        let mut prepared = self.prepared.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(ahead) = *prepared {
+            drop(prepared);
+            let connection = self.open()?;
+            configure(&connection, ahead, self.what)?;
+            return Ok(connection);
+        }
+        if let Some(parent) = self.path.parent() {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("cannot create the {} directory", self.what))?;
+        }
+        let connection = self.open()?;
+        // The journal mode is stored in the file, so switching once per process is enough. A
+        // switch that fails leaves the rollback journal in place.
+        let ahead = match connection
+            .pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get::<_, String>(0))
+        {
+            Ok(mode) if mode.eq_ignore_ascii_case("wal") => true,
+            Ok(mode) => {
+                log::warn!("storage: {} stays in {mode} journal mode", self.what);
+                false
+            }
+            Err(error) => {
+                log::warn!("storage: cannot switch {} to WAL: {error}", self.what);
+                false
+            }
+        };
+        connection
+            .execute_batch(self.schema)
+            .with_context(|| format!("cannot prepare {}", self.what))?;
+        configure(&connection, ahead, self.what)?;
+        *prepared = Some(ahead);
+        Ok(connection)
+    }
+
+    /// A connection from the pool, or a new one when every pooled connection is lent out, so
+    /// readers on several threads never queue behind one another.
+    pub(crate) fn pooled(self: &Arc<Self>) -> Result<Pooled> {
+        let idle = self
+            .idle
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop();
+        let connection = match idle {
+            Some(connection) => connection,
+            None => self.connect()?,
+        };
+        Ok(Pooled {
+            connection: Some(connection),
+            file: self.clone(),
+        })
+    }
+
+    fn open(&self) -> Result<Connection> {
+        let connection =
+            Connection::open(&self.path).with_context(|| format!("cannot open {}", self.what))?;
+        connection
+            .busy_timeout(Duration::from_secs(5))
+            .with_context(|| format!("cannot configure {}", self.what))?;
         Ok(connection)
     }
 }
 
-/// Opens `path`, applying `schema` the first time this process opens it, and switching the file
-/// to write-ahead logging then when `wal` is set. `what` names the database in the errors a
-/// caller sees.
-pub(crate) fn connect(
-    path: &Path,
-    schema: &str,
-    ready: &Mutex<bool>,
-    what: &str,
-    wal: bool,
-) -> Result<Connection> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .with_context(|| format!("cannot create the {what} directory"))?;
+/// A borrowed connection that sheds cached SQLite pages before returning to the pool.
+/// A connection left inside a transaction is closed.
+pub struct Pooled {
+    connection: Option<Connection>,
+    file: Arc<File>,
+}
+
+impl Deref for Pooled {
+    type Target = Connection;
+
+    fn deref(&self) -> &Connection {
+        self.connection.as_ref().expect("a lent connection")
     }
-    let connection = Connection::open(path).with_context(|| format!("cannot open {what}"))?;
-    connection
-        .busy_timeout(Duration::from_secs(5))
-        .with_context(|| format!("cannot configure {what}"))?;
-    let mut ready = ready
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if !*ready && wal {
-        // The journal mode is stored in the file, so switching once per process is enough. A
-        // switch that fails leaves the rollback journal in place.
-        match connection
-            .pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get::<_, String>(0))
-        {
-            Ok(mode) if mode.eq_ignore_ascii_case("wal") => {}
-            Ok(mode) => log::warn!("storage: {what} stays in {mode} journal mode"),
-            Err(error) => log::warn!("storage: cannot switch {what} to WAL: {error}"),
+}
+
+impl DerefMut for Pooled {
+    fn deref_mut(&mut self) -> &mut Connection {
+        self.connection.as_mut().expect("a lent connection")
+    }
+}
+
+impl Drop for Pooled {
+    fn drop(&mut self) {
+        let Some(connection) = self.connection.take() else {
+            return;
+        };
+        if !connection.is_autocommit() {
+            return;
+        }
+        if connection.release_memory().is_err() {
+            return;
+        }
+        let mut idle = self
+            .file
+            .idle
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if idle.len() < IDLE {
+            idle.push(connection);
         }
     }
-    if !*ready {
-        connection
-            .execute_batch(schema)
-            .with_context(|| format!("cannot prepare {what}"))?;
-        *ready = true;
-    }
-    Ok(connection)
+}
+
+/// Sets the per-connection limits and keeps temporary tables and sorts in memory.
+/// WAL uses normal sync and caps the size of the log after a checkpoint.
+fn configure(connection: &Connection, ahead: bool, what: &str) -> Result<()> {
+    let configured = (|| {
+        if ahead {
+            connection.pragma_update(None, "synchronous", "NORMAL")?;
+            connection.pragma_update(None, "journal_size_limit", LOG_LIMIT)?;
+        }
+        connection.pragma_update(None, "temp_store", "MEMORY")?;
+        connection.pragma_update(None, "cache_size", -CACHE_KIB)
+    })();
+    configured.with_context(|| format!("cannot configure {what}"))
 }

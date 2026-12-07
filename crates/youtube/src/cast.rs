@@ -209,10 +209,7 @@ impl Worker {
             Request::Leave => {
                 self.shared.out.send(Event::LeaveFailed).ok();
             }
-            Request::Rename(_)
-            | Request::Kick(_)
-            | Request::ControlLocal(_)
-            | Request::Jump { .. } => {}
+            Request::Rename(_) | Request::Kick(_) | Request::Jump { .. } => {}
         }
         Ok(())
     }
@@ -413,11 +410,11 @@ async fn ask(shared: Arc<Shared>, device: Found, probe: u64) {
 }
 
 /// Hands `state` to the screen of `device` from `at`: its track and what follows it, in place of
-/// whatever the screen played. Local files cannot play there and are skipped, the playing one
-/// included. Answers whether anything was handed.
+/// whatever the screen played. The snapshot names provider songs only, so a playing local file
+/// is already missing from it and what follows starts from its beginning. Answers whether
+/// anything was handed.
 async fn hand(shared: &Arc<Shared>, device: &str, state: &Snapshot, at: Duration) -> Result<bool> {
-    let streamed = |track: &&QueuedTrack| !music::is_local_id(&track.id);
-    let at = match state.track.iter().any(|track| streamed(&track)) {
+    let at = match state.track.is_some() {
         true => at,
         false => Duration::ZERO,
     };
@@ -425,7 +422,6 @@ async fn hand(shared: &Arc<Shared>, device: &str, state: &Snapshot, at: Duration
         .track
         .iter()
         .chain(state.upcoming.iter())
-        .filter(streamed)
         .take(CARRIED + 1)
         .map(|track| track.id.clone())
         .collect();
@@ -693,7 +689,7 @@ async fn control(shared: &Arc<Shared>, device: &str, command: Command) -> Result
             let level = ((level * 100.).round() as u32).to_string();
             lounge.send("setVolume", vec![("volume", level)]).await
         }
-        Command::Enqueue { id, .. } if !music::is_local_id(&id) => {
+        Command::Enqueue { id, .. } => {
             let queued = lock(&shared.casts).get_mut(device).is_some_and(|cast| {
                 let queued = cast
                     .queue
@@ -713,8 +709,7 @@ async fn control(shared: &Arc<Shared>, device: &str, command: Command) -> Result
             }
             Ok(())
         }
-        Command::Enqueue { .. }
-        | Command::Shuffle(_)
+        Command::Shuffle(_)
         | Command::Repeat(_)
         | Command::SetQueue { .. }
         | Command::SelectQueue(_)
@@ -737,11 +732,7 @@ fn report(shared: &Shared) {
                 device: device(cast),
                 state: Arc::new(state),
             });
-        Roster {
-            local: None,
-            devices,
-            elsewhere,
-        }
+        Roster { devices, elsewhere }
     };
     shared.out.send(Event::Roster(roster)).ok();
 }

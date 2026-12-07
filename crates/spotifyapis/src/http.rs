@@ -117,6 +117,17 @@ pub(crate) async fn get<T: prost::Message + Default>(
     decode(path, body)
 }
 
+/// Reads a JSON response, for the few routes that answer only in JSON.
+pub(crate) async fn get_json<T: serde::de::DeserializeOwned>(
+    session: &Session,
+    path: &str,
+    headers: header::HeaderMap,
+) -> Result<T> {
+    let body = read(session, Method::GET, path, headers, Bytes::new()).await?;
+    serde_json::from_slice(&body)
+        .with_context(|| format!("cannot decode Spotify response from {path}"))
+}
+
 fn protobuf_post_headers(mime: &'static str, mut headers: header::HeaderMap) -> header::HeaderMap {
     headers.extend(proto_headers(mime));
     headers.insert(header::CONTENT_TYPE, header::HeaderValue::from_static(mime));

@@ -9,24 +9,134 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- On Navidrome, Copy link on a song, album, artist or playlist copies a public share link, the same one each time until it expires, unless the server has sharing turned off.
-- Sort songs, albums and artists in random order from the Sort menu, and refresh the page to shuffle them again.
-- Search and the quick search (Ctrl+K) find your radio stations by name or website, and a station plays from there with the rest queued around it.
+- Apple Music stations play in Sonora and keep going with new songs from the station for as long as you listen. Apple's Stations for You and your recently played stations show on Home, a click plays a station right away, station links open too, and a station can be pinned to the sidebar.
+- Copy a cover's image address from the full-size cover view.
+- Rearrange the title bar, sidebar and player bar: right-click the title bar and pick Customize panels, then drag buttons between the bars, back onto the page to remove them, or in from the page to add new ones like Equalizer, Quick search and Members.
+- Turn on Open at login in Settings → General to have Sonora start when you log in to your computer.
+- Pick the small picture on your Discord status: the service the song came from, the artist's picture or Sonora's icon. Click the badge on the status preview under Settings → Discord to choose.
+- Long song lists mark the playing song on the scrollbar while it is off screen, and clicking the mark scrolls to it.
+- Turn off Show album under Settings → Discord to leave the album line out of your Discord status.
+- On Deezer artist pages, your favorite songs include the ones the artist features on, and an Appears on row shows the releases they guest on.
+- Hover a title, artist or any other name cut short with an ellipsis to read it in full.
+- Create Plex smart playlists and edit the rules of the ones you already have from the playlists menu.
+- Song pages list who wrote, produced, mixed and mastered the song on Spotify, Apple Music, Deezer, Tidal, YouTube Music and Navidrome, and from the credit tags of local files.
+- Classical albums from Navidrome group their movements under the name of each work, such as a symphony or suite.
+- Playlist folders from Spotify, Apple Music and Tidal show in Your Library and the sidebar. A folder opens a page with the playlists and folders inside it and a Shuffle button for all of them.
+- Turn on Block AI music under Settings → Playback to keep songs marked as made by AI out of your queue and radio on Spotify, Deezer, Tidal, Apple Music and YouTube Music.
+- Reorder the songs of your own playlists on YouTube Music, Apple Music, Tidal, Deezer, Jellyfin and Plex by dragging them.
+- Navidrome smart playlists can match on mood, composer, grouping, release type and record label, and Custom field lets a rule test any other tag your server reads.
+- `"frame_cap"` under `appearance` in settings.json caps how many frames a second Sonora draws from the next start, to spare the GPU on a high refresh rate display, such as `"frame_cap": 120`.
+- Listens sent to ListenBrainz from a streaming service name the service and link to the song on it, and every listen carries the credited artists, the track and disc number and the MusicBrainz release group and track when they are known.
+- Opening an M3U or M3U8 playlist file plays the music files it lists, and dropping one on the queue queues them all. Sonora shows up in Open With for playlist files as well. Dropping a folder on the queue adds all the music files directly inside it.
+
+### Changed
+
+- Throttle inactive window moved out of Settings into settings.json, where `battery_saver` now takes a frame rate, such as `"battery_saver": 30`.
+- Clearing the search in a song list scrolls back to the song you picked.
+- Local artist pages and the More by row of local albums list releases newest first instead of by name.
+- New Releases is no longer in the sidebar by default. Add it back from Customize panels.
+- Playing a song you found with a song list's search queues the whole list after it, and the search no longer changes the song count and runtime at the top. Filters still narrow both.
 
 ### Fixed
 
+- Lyrics from LRCLIB no longer run seconds behind the song on tracks where its word timing is off.
+- Deezer songs by several artists credit all of them again, not only the first.
+- On Linux, a title or lyric with a character none of your fonts has no longer makes Sonora load every installed font and keep it in memory, which took close to 200 MB on a computer with many fonts.
+- Background vocals in lyrics from Navidrome and other Subsonic servers keep the spaces between their words.
+- With Row height set to Compact, song lists show artists in their own column again instead of under the title, and their rows are as short as they used to be.
+- When songs of one album each have their own cover, your Discord status shows each song's cover instead of keeping the first one for the whole album.
+- Local albums whose files have no track number tag play in the order of the numbers their file names start with, such as `11 - Title.flac`, instead of alphabetically. Click Rescan next to your local folders in Settings to reorder albums you already have.
+- With the Centered player bar, a song with many artists cuts their names short instead of running them over the buttons.
+- With Soloist 2.0, songs from a shuffled queue or from Liked Songs play again instead of stopping at 0:00.
+- Local MP3 and WAV files whose year tag holds a full date, such as 2020-05-01, show their year again, and the tag editor shows and saves the whole date instead of only the year.
+- When a Soloist update cannot start a song, Sonora starts it another way and goes back to the Soloist build you had before.
+- In the fullscreen player, songs dragged within the queue and files dragged in from another app land where you drop them again, even after the cursor rests for a moment.
+- Adding or removing several thousand songs in a local playlist is now instant instead of taking half a minute.
+- Favoriting or un-favoriting thousands of songs at once no longer freezes Sonora for a few seconds.
+
+## [0.52.0] - 2026-12-05
+
+### Added
+
+- Listen to internet radio: add stations by their stream address under Settings → Radio stations, or import and export `.m3u` and `.pls` lists, and the Radio page shows up in the sidebar, where you can drag stations into your own order or pin them to the sidebar. A station that names its songs shows the one playing, with its cover. Stations play with any service, and a Navidrome or other Subsonic server's own stations show there too.
+- Right-click the playing song's artist in the player bar or the fullscreen player to open its menu, or drag it onto the sidebar to pin it.
+- See new releases from artists you follow on Spotify and Apple Music, with release type filters and six months of history at a time.
+- On Navidrome, Copy link on a song, album, artist or playlist copies a public share link, the same one each time until it expires, unless the server has sharing turned off.
+- Sort songs, albums and artists in random order from the Sort menu, and refresh the page to shuffle them again.
+- Search and the quick search (Ctrl+K) find your radio stations by name or website, and a station plays from there with the rest queued around it.
+- Click the cover on a song's page to see it full size, the same way as on album and artist pages.
+- On Windows, Direct to hardware in the output picker plays in WASAPI exclusive mode, past the Windows mixer, and Match sample rate switches the device to each track's rate.
+- See Spotify, Apple Music and Deezer release countdowns on artist and album pages. When the countdown ends, the album's songs become playable right where they are.
+- A local artist's page lists the albums they appear on under "Appears on", such as a feature on someone else's album or a song on a compilation.
+- Songs Sonora plays from Spotify count on your Spotify account, and the albums and playlists they came from show up in its recently played, as they do from Spotify's own apps.
+- Drag an upcoming song out of Sonora's queue panel to remove it, with Undo available.
+- Listens sent to ListenBrainz carry the song's MusicBrainz ids and ISRC, so they link to the right recording instead of being matched by title.
+
+### Changed
+
+- Setting up Soloist signs it in with your Spotify account by itself, so you no longer need a Spotify app on another device to pick it.
+- A local album's page lists every other release by each of its artists under "More by …", where it used to show at most ten from the exact same artist credit.
+- Similar artists sit in their own row under an album's releases instead of behind a tab.
+- The full-size cover view lightly blurs the page behind it.
+- On a wide window, settings and every page line up with the player bar in the middle of the window, as long as they have room beside the sidebars, unless the island is centred on the page.
+- Song lists show a track's subtitle from Navidrome, or its version from Tidal and Deezer, in a fainter color after the title.
+- Romanized Chinese lyrics show lowercase pinyin with tone marks, like nǐ hǎo, instead of capitalized plain letters.
+- On a computer without a graphics card, such as a server you reach over remote desktop, scrolling and animations run about 30% smoother.
+- On a computer without a graphics card, scrolling with blur turned on runs another 17% smoother and takes about a fifth less CPU.
+- With Apple Music, Home shows every shelf Apple made for you instead of the first twelve, your Replay playlists and moods among them.
+- The Discord status shows covers from local files and your own server again, uploaded to Sonora's own cover server. Turn off "Use the official cover server" in the Discord settings to upload to one you run yourself.
+- Repeating the whole queue turns similar tracks off, so the queue loops back to its first song instead of playing suggestions after the last one.
+- With Soloist, Sonora's own queue decides what plays next, so skips, shuffle, repeat and queue edits behave the same as without it, and other Spotify apps show that queue and can change it.
+- Playing with the equalizer on takes about half the CPU it did, and Sonora does far less in the background while nothing plays.
+- With Soloist, Spotify songs offer no download, since Soloist cannot keep them.
+- With Soloist on Linux, pause and resume stop and start the song at once instead of fading.
+- Unliking a song with its heart shows a toast with Undo, and a removed favorite only leaves your account once that toast is gone, so undoing it keeps its place in your liked songs.
+- Apple Music decrypts a song in batches and only a little ahead of what you hear at first, so starting a song costs far less CPU and a quick skip wastes almost no work.
+- Scrolling song lists and album grids takes far less CPU, so long libraries scroll more smoothly.
+- Covers appear sooner and cost far less CPU while you scroll albums, songs and Home, most of all with large cover art in a local library.
+- Covers download at the size they are drawn, Sonora uses less memory on a large library, and it stops redrawing while paused.
+- The first scan of a large local library writes its cache many times faster.
+
+### Fixed
+
+- Spotify plays again on Premium accounts that Sonora mistook for free ones.
+- A Spotify account without Premium, or a Tidal account without a subscription, now says so once and links to the plans, instead of failing every song.
+- Unreleased Spotify, Apple Music and Deezer tracks stay visible without interrupting playback or entering the queue or favorites.
+- YouTube Music songs that said "could not be played" or stopped about a minute in play through again.
+- Pinned playlists, albums and artists in the sidebar show their current cover and name, where they used to keep the ones they had when pinned.
+- Lyrics load for songs whose whole title is in brackets, such as (Interlude).
 - With Offline as the provider, an artist's menu and page have the favorite heart again.
+- With Soloist on Windows and the output set to System default, Spotify moves to the new device when the Windows default output changes.
+- Skipping quickly through Spotify songs no longer gets stuck on "Spotify is limiting playback".
 - A local song's menu no longer offers Start radio, which only played that one song.
 - Import playlist… opens M3U and M3U8 files again on Windows and Linux, and Playlist from folder… turns a folder of music into a playlist.
 - Clicks no longer go missing after resizing the window on Hyprland, or while any key is held down.
+- On macOS, Now Playing keeps the same position as the seek bar after you seek in Sonora.
+- The Czech, Korean and Indonesian translations are complete again, including radio stations and New Releases.
+- Liking, pinning or downloading songs on a large library no longer makes the app stutter.
+- Typing in search no longer stutters on large libraries.
+- Ctrl-A, or Cmd-A on a Mac, no longer freezes a long song list.
+- Lyrics are ranked in the background, so loading them no longer stalls the window.
+- Unsynced lyrics no longer show LRC header tags such as `[ar: …]` and `[ti: …]`, and LRCLIB songs marked only `[Instrumental]` show as instrumental.
+- A lyric line wraps after a hyphen between two words instead of running off the edge.
+- A local song's details page shows its own embedded cover instead of the cover of the first song on its album.
+- Holding the account button opens the full account menu, and a held menu no longer rises a second time when you let go.
+- Turning on Blur UI no longer pushes the player bar and the lyrics in the side panel down.
 - A long held word in karaoke lyrics now grows smoothly instead of its letters jumping a pixel at a time.
+- Songs played through Soloist are scrobbled to Last.fm, ListenBrainz and the other linked services.
+- Karaoke lyrics keep their other rows and letters still as the fill moves on, and a held word glows more often, lighting up along with the fill, in the side panel too.
 - A Plex server's dashboard follows a playing song's progress, so scrobblers that watch the server count plays from Sonora.
+- With repeat off, the queue of an album or playlist playing through Soloist or another Spotify device ends with its last song instead of listing the whole collection a second time.
+- Deezer favorites past the first 2000 show up under Songs, and their songs have a filled heart everywhere.
+- Songs played from YouTube Music show up in your YouTube Music history and count towards your Recap.
+- YouTube Music goes through a SOCKS proxy set in `ALL_PROXY`, `HTTPS_PROXY` or `HTTP_PROXY` too, instead of failing to load.
+- An internet radio station plays for as long as you listen, where it used to stop after a few hours.
+- A song paused in its last seconds with nothing queued after it plays on when you resume it, instead of staying stuck.
 
 ## [0.51.1] - 2026-12-01
 
 ### Added
 
-- Apple Music stations play in Sonora and keep going with new songs from the station for as long as you listen. Apple's Stations for You and your recently played stations show on Home, a click plays a station right away, station links open too, and a station can be pinned to the sidebar.
 - Lyrics files exported from Apple Music with `v1:` and `v2:` singer tags and `[bg: …]` lines show their duets and background vocals.
 - Use Sonora in Catalan by choosing Català under Settings → General → Language.
 - Use Sonora in Persian by choosing فارسی under Settings → General → Language.
@@ -41,24 +151,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - While the page search is open, the arrow and page keys walk what it found and Enter plays the song they land on, with the query still there to be typed into.
 - Shift-Enter in search or the command palette adds the picked song to the queue instead of playing it.
 - Settings → About credits everyone who contributed to Sonora, with the faces of the latest contributors and a link to the full list on GitHub.
-- Listen to internet radio: add stations by their stream address under Settings → Radio stations, or import and export `.m3u` and `.pls` lists, and the Radio page shows up in the sidebar, where you can drag stations into your own order or pin them to the sidebar. A station that names its songs shows the one playing, with its cover. Stations play with any service, and a Navidrome or other Subsonic server's own stations show there too.
 
 ### Changed
 
 - Lyrics saved before this update are cleared and looked up again when a song plays.
-- Apple Music decrypts a song in batches and only a little ahead of what you hear at first, so starting a song costs far less CPU and a quick skip wastes almost no work.
-- Scrolling song lists and album grids takes far less CPU, so long libraries scroll more smoothly.
 - Refresh on a local library page picks up tags edited in other apps, unless a music folder is on network storage.
 - Settings → Music folders has Update metadata, which reads again only the songs whose Date Modified changed, beside a full Rescan.
 - Sonora is fully translated into every language it ships, with outdated strings brought up to date and long labels shortened to fit.
 - Plex downloads are now ordinary audio files named after the artist and title, which any other player opens. Downloads you already have are converted the next time you sign in, and Open downloads under Settings → Storage shows the folder.
-- Covers appear sooner and cost far less CPU while you scroll albums, songs and Home, most of all with large cover art in a local library.
 
 ### Fixed
 
 - Apple Music artist pages open without waiting for your whole album library to be read.
-- Liking, pinning or downloading songs on a large library no longer makes the app stutter.
-- Typing in search no longer stutters on large libraries.
 - The stable and nightly Nix packages stay in sonora.cachix.org and download ready-built instead of compiling once the cache fills up.
 - Long group names in Settings wrap onto a second line instead of running into the setting beside them.
 - Seeking into the last seconds of a song no longer leaves the next one stuck silent.
@@ -326,7 +430,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Name your Discord status after the album artist under Settings, Discord, Status name.
 - Hover a cut-off track title in the player bar to read it in full.
 - YouTube Music artist pages list the artist's music videos after their popular songs, and song search finds music videos too.
-- Show a local file's own cover on the Discord status, uploaded for 3 hours to uguu.se like Subsonic covers. Turn it off under Settings, Discord.
+- Show a local file's own cover on the Discord status, uploaded for 3 hours like Subsonic covers. Turn it off under Settings, Discord.
 - Pin your liked songs to the sidebar by right-clicking or dragging the cover on their page, and a Liked Songs pin on Spotify shows up there too.
 - Show the time left in the song instead of its length in the player bar, under Settings, Player bar.
 - `sonora queue` prints what played, what plays and what follows, and `sonora queue --json` gives the same queue to a script, without changing playback.
@@ -350,7 +454,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Skip sponsors, self-promotion and non-music sections on YouTube Music with SponsorBlock, with sections marked on the seek bar.
 - Subsonic lyrics provider can now read OpenSubsonic's enhanced cueLine data for karaoke lyrics.
 - Play or queue a local song, album, artist or playlist from the command line with `sonora play -s <name> --local`, or `add` and `play-next` with `--local`.
-- Reorder the songs of a playlist you own by dragging them, with Alt+Up and Alt+Down, or with Move up and Move down in a song's menu.
+- Reorder the songs of a playlist you own by dragging them or with Alt+Up and Alt+Down.
 - Pick the service Sonora opens with under Settings, General, or keep the one you used last.
 - Set Sonora up on NixOS with the flake's NixOS module, next to the Home Manager one.
 
@@ -426,7 +530,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- Show your Subsonic server's own cover on the Discord status, uploaded for 3 hours to uguu.se. Turn it off under Settings, Discord.
+- Show your Subsonic server's own cover on the Discord status, uploaded for 3 hours. Turn it off under Settings, Discord.
 - Open music links from the search field or send browser pages to Sonora with a bookmark.
 - Open YouTube handle links on their artist pages.
 - Preview music links in search suggestions and search by their titles or artist names.
@@ -3048,7 +3152,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Initial release: a native Spotify client with playback, an interactive queue, the saved library,
 search, album, playlist, artist and song pages, context menus and adaptive theming.
 
-[unreleased]: https://github.com/sonorahq/sonora/compare/v0.51.1...HEAD
+[unreleased]: https://github.com/sonorahq/sonora/compare/v0.52.0...HEAD
+[0.52.0]: https://github.com/sonorahq/sonora/compare/v0.51.1...v0.52.0
 [0.51.1]: https://github.com/sonorahq/sonora/compare/v0.51.0...v0.51.1
 [0.51.0]: https://github.com/sonorahq/sonora/compare/v0.50.3...v0.51.0
 [0.50.3]: https://github.com/sonorahq/sonora/compare/v0.50.2...v0.50.3

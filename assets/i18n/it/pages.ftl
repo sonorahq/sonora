@@ -94,7 +94,6 @@ artist-filter-singles = Singoli
 artist-filter-eps = EP
 artist-appears-on = Appare in
 album-also-like = Potrebbe piacerti anche
-album-tab-artists = Artisti
 album-label = ℗ { $label }
 
 # user profile page

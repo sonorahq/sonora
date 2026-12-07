@@ -44,7 +44,8 @@ const TITLE: ColumnSpec<TrackField> = ColumnSpec {
 };
 
 /// The artists of a track, off until the listener turns the column on. While it is off, or once a
-/// narrow table has no room for it, the artists draw under the title.
+/// narrow table has no room for it, the artists draw under the title. Compact rows have no room
+/// there, so they show the column until the listener hides it.
 const ARTISTS: ColumnSpec<TrackField> = ColumnSpec {
     field: TrackField::Artists,
     key: "artists",

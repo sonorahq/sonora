@@ -197,26 +197,26 @@ Discord is the primary one, but we do have a Matrix bridge.
 
 | Language | Translated | Coverage |
 | --- | --- | --- |
-| English (`en-US`) | 1483/1483 | 100% |
-| Deutsch (`de`) | 1428/1483 | 96% |
-| Español (`es`) | 1437/1483 | 97% |
-| Català (`ca`) | 1437/1483 | 97% |
-| Français (`fr`) | 1428/1483 | 96% |
-| Italiano (`it`) | 1428/1483 | 96% |
-| Bahasa Indonesia (`id`) | 1483/1483 | 100% |
-| 日本語 (`ja`) | 1428/1483 | 96% |
-| 한국어 (`ko`) | 1437/1483 | 97% |
-| Русский (`ru`) | 1430/1483 | 96% |
-| Українська (`uk`) | 1428/1483 | 96% |
-| Polski (`pl`) | 1428/1483 | 96% |
-| Čeština (`cs`) | 1428/1483 | 96% |
-| Português (Brasil) (`pt-BR`) | 1428/1483 | 96% |
-| Português (Portugal) (`pt-PT`) | 1428/1483 | 96% |
-| 简体中文 (`zh-CN`) | 1428/1483 | 96% |
-| Türkçe (`tr`) | 1428/1483 | 96% |
-| Shqip (`sq`) | 1428/1483 | 96% |
-| Tiếng Việt (`vi`) | 1428/1483 | 96% |
-| فارسی (`fa`) | 1437/1483 | 97% |
+| English (`en-US`) | 1579/1579 | 100% |
+| Deutsch (`de`) | 1417/1579 | 90% |
+| Español (`es`) | 1479/1579 | 94% |
+| Català (`ca`) | 1448/1579 | 92% |
+| Français (`fr`) | 1415/1579 | 90% |
+| Italiano (`it`) | 1415/1579 | 90% |
+| Bahasa Indonesia (`id`) | 1469/1579 | 93% |
+| 日本語 (`ja`) | 1415/1579 | 90% |
+| 한국어 (`ko`) | 1578/1579 | 100% |
+| Русский (`ru`) | 1425/1579 | 90% |
+| Українська (`uk`) | 1421/1579 | 90% |
+| Polski (`pl`) | 1415/1579 | 90% |
+| Čeština (`cs`) | 1516/1579 | 96% |
+| Português (Brasil) (`pt-BR`) | 1415/1579 | 90% |
+| Português (Portugal) (`pt-PT`) | 1415/1579 | 90% |
+| 简体中文 (`zh-CN`) | 1415/1579 | 90% |
+| Türkçe (`tr`) | 1415/1579 | 90% |
+| Shqip (`sq`) | 1415/1579 | 90% |
+| Tiếng Việt (`vi`) | 1415/1579 | 90% |
+| فارسی (`fa`) | 1512/1579 | 96% |
 
 <!-- i18n:end -->
 
@@ -259,8 +259,7 @@ Copyright (C) 2026 Sonora Contributors.
 Sonora is free software, released under the [GNU General Public License version
 3 or later](COPYING).
 
-Sonora is an unofficial client and is not affiliated with, endorsed by, or
-sponsored by Spotify AB.
+Sonora is an unofficial client.
 
 The binary also embeds the [Inter](https://github.com/rsms/inter) typeface (SIL
 Open Font License 1.1) and four interchangeable icon sets:

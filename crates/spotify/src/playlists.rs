@@ -15,7 +15,7 @@ use tokio::sync::mpsc;
 use crate::{auth::sign_in_error, collection, profiles, wire};
 use music::cover::{self, CoverLimits};
 use music::order;
-use music::{Contributor, Playlist, PlaylistDetail, PlaylistPreview, Track, TrackId};
+use music::{Contributor, ItemId, Playlist, PlaylistDetail, PlaylistPreview, Track, TrackId};
 
 const TRACK_PREFIX: &str = "spotify:track:";
 const PLAYLIST_PREFIX: &str = "spotify:playlist:";
@@ -417,7 +417,7 @@ async fn hydrate_tracks(
                 .as_ref()
                 .map(|stamp| stamp.seconds)
                 .filter(|&seconds| seconds > 0);
-            track.added_by = show_contributors
+            let added_by = show_contributors
                 .then(|| profiles::username(item.added_by_username.as_deref().unwrap_or_default()))
                 .filter(|id| !id.is_empty())
                 .map(|id| {
@@ -426,6 +426,7 @@ async fn hydrate_tracks(
                         .cloned()
                         .unwrap_or_else(|| Arc::new(Contributor::unnamed(id)))
                 });
+            track.meta.edit(|meta| meta.added_by = added_by);
             tracks.push(track);
         }
         if !pending.is_empty()
@@ -441,12 +442,14 @@ async fn hydrate_tracks(
         }
     }
     if playlist.is_some_and(|playlist| !playlist.blend) && show_contributors {
-        let mut contributors = tracks.iter().filter_map(|track| track.added_by.as_ref());
+        let mut contributors = tracks
+            .iter()
+            .filter_map(|track| track.meta.added_by.as_ref());
         if let Some(first) = contributors.next()
             && contributors.all(|added| added.id == first.id)
         {
             for track in &mut tracks {
-                track.added_by = None;
+                track.meta.edit(|meta| meta.added_by = None);
             }
         }
     }
@@ -861,7 +864,7 @@ pub(super) fn playlist_card(id: &str, attributes: Attributes) -> Option<Playlist
             _ => None,
         });
     Some(Playlist {
-        id: id.to_owned(),
+        id: ItemId::provider(id),
         name: attributes.name,
         owner: if attributes.owner_username == "spotify" {
             "Spotify".to_owned()

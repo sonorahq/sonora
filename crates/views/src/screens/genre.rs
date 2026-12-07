@@ -1,22 +1,21 @@
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, Entity, FontWeight, Pixels, Render, ScrollHandle, SharedString,
-    WeakEntity, Window, div, px,
+    AnyElement, App, Context, Entity, FontWeight, Pixels, Render, ScrollHandle, WeakEntity, Window,
+    div, px,
 };
 use i18n::t;
-use state::{AppSettings, GenreDetails, Playback, Sonora};
-use ui::{ActiveTheme as _, Mode, Popovers, Scrollbar, Scroller, Skeleton, Text, vacant};
+use state::{AppSettings, GenreDetails, Playback, Shelf, Sonora};
+use ui::{ActiveTheme as _, Label, Mode, Popovers, Scrollbar, Skeleton, Steady, Text};
 
-use crate::chrome::{Chrome, Toolbar, Tooled, tools};
-use crate::shared::cells;
+use crate::chrome::{Chrome, Tool, Toolbar, Tooled, tools};
+use crate::shared::page::Page;
 use crate::shared::shelves::{self, Shelves};
 use crate::shared::trouble;
 use music::{Genre, GenreItem, GenreSection};
 
 /// How wide the title skeleton reaches while the genre name is on its way.
 const TITLE_SKELETON: Pixels = px(240.);
-const STEADY: Pixels = px(0.5);
 const SECTION: &str = "genre";
 
 pub(crate) struct GenreView {
@@ -27,7 +26,7 @@ pub(crate) struct GenreView {
     toolbar: Entity<Toolbar>,
     popovers: Popovers,
     mode: Mode,
-    width: Pixels,
+    width: Steady,
     me: WeakEntity<Self>,
 }
 
@@ -40,7 +39,7 @@ impl GenreView {
         let settings = Sonora::global(cx).settings.clone();
         let mode = settings.read(cx).view_or(SECTION, Mode::Grid);
         let id = cx.entity_id();
-        let shelves = cx.new(|_| Shelves::new("genre-shelf", id, playback.clone()));
+        let shelves = cx.new(|_| Shelves::new("genre-shelf", playback.clone()));
 
         cx.observe(&detail, |this, _, cx| {
             this.shelves.update(cx, |shelves, _| shelves.reset());
@@ -63,7 +62,7 @@ impl GenreView {
             toolbar,
             popovers: Popovers::default(),
             mode,
-            width: Pixels::ZERO,
+            width: Steady::default(),
             me: me.downgrade(),
         }
     }
@@ -81,15 +80,16 @@ impl Tooled for GenreView {
         self.toolbar.clone()
     }
 
-    fn tools(&self, cx: &App) -> Vec<AnyElement> {
+    fn tools(&self, cx: &App) -> Vec<Tool> {
         let viewed = self.me.clone();
 
-        if category_directory(&self.detail.read(cx).sections()).is_some() {
-            return Vec::new();
-        }
-        vec![tools::views(&self.popovers, self.mode, move |mode, cx| {
-            viewed.update(cx, |view, cx| view.set_mode(mode, cx)).ok();
-        })]
+        let directory = category_directory(&self.detail.read(cx).sections()).is_some();
+        vec![
+            tools::views(&self.popovers, self.mode, move |mode, cx| {
+                viewed.update(cx, |view, cx| view.set_mode(mode, cx)).ok();
+            })
+            .shown(!directory),
+        ]
     }
 }
 
@@ -98,7 +98,7 @@ impl GenreView {
     /// again is the retry, since a failed load leaves the page empty.
     fn failure(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let id = self.detail.read(cx).id()?.to_owned();
-        let reason = match trouble::unreachable(&id, cx) {
+        let reason = match trouble::unreachable(Shelf::of(&id), cx) {
             true => None,
             false => Some(self.detail.read(cx).error()?.to_owned()),
         };
@@ -136,17 +136,15 @@ impl Render for GenreView {
 
         let theme = *cx.theme();
         let pad = theme.metrics.inset;
-        let room = cells::content_width(window, pad * 2., cx);
-        if (room - self.width).abs() >= STEADY {
-            self.width = room;
-        }
+        let room = Page::content_width(window, pad * 2., cx);
+        self.width.follow(room);
 
         let detail = self.detail.read(cx);
         let loading = detail.is_loading();
         let title = detail.name().map(str::to_owned);
         let sections = detail.sections();
         let empty = !loading && sections.is_empty();
-        let (mode, width) = (self.mode, self.width);
+        let (mode, width) = (self.mode, self.width.get());
         let shelves = match category_directory(&sections) {
             Some(categories) => vec![shelves::categories(
                 "genre-directory",
@@ -167,12 +165,10 @@ impl Render for GenreView {
             .flex_col()
             .size_full()
             .child(
-                Scroller::new("genre", &self.scrollbar)
+                Page::new("genre", &self.scrollbar)
                     .hold()
-                    .bottom_inset(crate::chrome::Chrome::track_bottom(cx))
-                    .top_inset(crate::chrome::Chrome::sheet_corners(cx).top_right)
+                    .side(pad)
                     .py(pad)
-                    .px(pad + crate::chrome::Chrome::margin(window, cx))
                     .child(
                         div()
                             .flex()
@@ -186,26 +182,16 @@ impl Render for GenreView {
                                 )
                             })
                             .when_some(title, |this, title| {
-                                let name = SharedString::from(title);
                                 this.child(
-                                    div()
-                                        .id("genre-title")
-                                        .role(Role::Heading)
-                                        .aria_level(1)
-                                        .aria_label(name.clone())
+                                    Label::new(title)
+                                        .heading("genre-title", 1)
                                         .text_size(theme.text(Text::Display))
-                                        .font_weight(FontWeight::BOLD)
-                                        .child(name),
+                                        .font_weight(FontWeight::BOLD),
                                 )
                             })
                             .when(empty, |this| {
-                                let label = t!("genre-empty");
                                 this.child(
-                                    div()
-                                        .id("genre-empty")
-                                        .role(Role::Status)
-                                        .aria_label(label.clone())
-                                        .child(vacant(label, cx)),
+                                    Label::new(t!("genre-empty")).vacant().status("genre-empty"),
                                 )
                             })
                             .children(shelves),

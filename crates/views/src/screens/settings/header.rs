@@ -130,6 +130,8 @@ impl Render for SettingsHeader {
             })
             .child(
                 div()
+                    .relative()
+                    .left(layout.shift)
                     .flex()
                     .flex_col()
                     .items_center()

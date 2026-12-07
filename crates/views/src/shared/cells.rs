@@ -1,25 +1,25 @@
 use std::cell::RefCell;
 use std::panic::Location;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, Div, ElementId, Entity, Hsla, MouseButton, MouseDownEvent, Pixels,
-    SharedString, Stateful, Task, Window, div, px, relative, rems, svg,
+    AnyElement, App, Context, Div, ElementId, Entity, HighlightStyle, Hsla, MouseButton, Pixels,
+    SharedString, Stateful, StyleRefinement, Task, Window, div, px, relative, rems, svg,
 };
 use i18n::t;
-use music::{ArtistRef, Contributor, SavedArtist};
-use router::{Destination, Link as _, navigate};
-use state::{Playback, Sonora};
+use music::{ArtistRef, Contributor};
+use router::{Destination, Link as _};
+use state::{Origin, Playback, Sonora};
 use ui::{
-    ActiveTheme as _, Artwork, Avatar, Badge, Cell, InlineLink, InlineLinks, Pin, PinKind,
-    Pinnable, ROW_GROUP, STACKED_LEADING, Tails as _, Text, Theme, clock, tabular,
+    ActiveTheme as _, Artwork, Avatar, Badge, Cell, ClippedText, InlineLinks, Pinnable, ROW_GROUP,
+    STACKED_LEADING, Tails as _, Text, Theme, clock,
 };
 
-use crate::chrome::Chrome;
-use crate::shared::hero::release_date_label;
+use crate::shared::artist_links::ArtistLinks as _;
 use crate::shared::menus::{CardMenu, Item};
 
 const PLAY: &str = "icons/play.svg";
@@ -61,6 +61,8 @@ impl RenderOnce for Glyph {
 struct Thumb {
     row: usize,
     url: Option<String>,
+    /// The glyph shown without a picture, or the artwork's own placeholder.
+    fallback: Option<&'static str>,
 }
 
 impl RenderOnce for Thumb {
@@ -70,6 +72,7 @@ impl RenderOnce for Thumb {
         Artwork::new(self.url)
             .id(("artwork", self.row))
             .size(theme.metrics.table_thumb)
+            .when_some(self.fallback, Artwork::fallback)
     }
 }
 
@@ -86,117 +89,152 @@ impl RenderOnce for Face {
     }
 }
 
-/// The transport cell at the head of a row. `number` is the label the row rests at; `None`
-/// counts the rows, which is what a list with no numbering of its own wants. `playing` is the
-/// row's `Playback::control`, `None` for a row that is not the current one.
-pub(crate) fn index<F>(
-    cell: &Cell<F>,
+/// The transport cell at the head of a row. It rests at the row's number, or at the playing or
+/// paused glyph on the current row, and shows the play or pause button while the row is hovered.
+#[derive(IntoElement)]
+pub(crate) struct IndexCell {
+    base: Div,
+    row: usize,
+    place: usize,
     playing: Option<bool>,
     playable: bool,
     number: Option<SharedString>,
     preload: Option<Tap>,
-    press: Option<Tap>,
-    cx: &App,
-) -> AnyElement {
-    let theme = *cx.theme();
-    let faded = theme.muted_foreground.opacity(0.5);
+    toggle: Option<(Entity<Playback>, Start)>,
+}
 
-    let dimmed = |icon, color| {
-        svg()
-            .path(icons::path(icon))
-            .id(("index-glyph", cell.row))
-            .size(glyph(&theme))
-            .flex_none()
-            .text_color(color)
-            .group_hover(ROW_GROUP, |style| style.invisible())
-            .into_any_element()
-    };
-    let resting = match playing {
-        Some(true) => dimmed(PLAYING, theme.foreground),
-        Some(false) => dimmed(PAUSE, theme.muted_foreground),
-        None => div()
-            .id(("index-number", cell.row))
-            .text_color(match playable {
-                true => theme.muted_foreground,
-                false => faded,
+/// What starts a row playing, run inside an update of the playback.
+type Start = Box<dyn Fn(&mut Playback, &mut Context<Playback>)>;
+
+impl IndexCell {
+    pub(crate) fn new<F>(cell: &Cell<F>) -> Self {
+        Self {
+            base: cell.frame(),
+            row: cell.row,
+            place: cell.place,
+            playing: None,
+            playable: true,
+            number: None,
+            preload: None,
+            toggle: None,
+        }
+    }
+
+    /// The row's `Playback::control`, `None` for a row that is not the current one.
+    pub(crate) fn playing(mut self, playing: Option<bool>) -> Self {
+        self.playing = playing;
+        self
+    }
+
+    /// Whether the row can start playing now. One that cannot draws faded and takes no press.
+    pub(crate) fn playable(mut self, playable: bool) -> Self {
+        self.playable = playable;
+        self
+    }
+
+    /// The label the row rests at. Without one the cell counts the rows, which is what a list
+    /// with no numbering of its own wants.
+    pub(crate) fn number(mut self, number: SharedString) -> Self {
+        self.number = Some(number);
+        self
+    }
+
+    /// Readies the row's track once the pointer has rested on the button a moment, and again as
+    /// the button is pressed.
+    pub(crate) fn preload(mut self, preload: Tap) -> Self {
+        self.preload = Some(preload);
+        self
+    }
+
+    /// Makes the button pause or resume the current row and call `start` for any other.
+    pub(crate) fn toggles(
+        mut self,
+        playback: &Entity<Playback>,
+        start: impl Fn(&mut Playback, &mut Context<Playback>) + 'static,
+    ) -> Self {
+        self.toggle = Some((playback.clone(), Box::new(start)));
+        self
+    }
+
+    /// Makes the row the head of `origin`, marked while playback runs from there and starting
+    /// it when pressed.
+    pub(crate) fn origin(self, origin: Origin, playback: &Entity<Playback>, cx: &App) -> Self {
+        let playing = playback.read(cx).playing_from(&origin, cx);
+        self.playing(playing)
+            .toggles(playback, move |playback, cx| {
+                playback.play_origin(origin.clone(), cx)
             })
-            .group_hover(ROW_GROUP, |style| style.invisible())
-            .child(number.unwrap_or_else(|| SharedString::from((cell.display + 1).to_string())))
-            .into_any_element(),
-    };
+    }
+}
 
-    let icon = match (playing == Some(true), playable) {
-        (true, _) => PAUSE,
-        (false, true) => PLAY,
-        (false, false) => UNAVAILABLE,
-    };
-    let color = match playable {
-        true => theme.foreground,
-        false => theme.muted_foreground,
-    };
-    let action = match playing {
-        Some(true) => t!("play-pause"),
-        Some(false) => t!("play-resume"),
-        None => t!("common-play"),
-    };
-
-    transport(
-        cell,
-        resting,
-        Transport {
-            icon,
-            color,
+impl RenderOnce for IndexCell {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = *cx.theme();
+        let Self {
+            base,
+            row,
+            place,
+            playing,
+            playable,
+            number,
             preload,
-            press,
-            label: action,
-        },
-    )
-}
+            toggle,
+        } = self;
+        let faded = theme.muted_foreground.opacity(0.5);
 
-/// The press of a row's transport cell. It pauses or resumes the current row and calls `start`
-/// for any other.
-pub(crate) fn toggle<F>(playback: &Entity<Playback>, playing: Option<bool>, start: F) -> Option<Tap>
-where
-    F: Fn(&mut Playback, &mut Context<Playback>) + 'static,
-{
-    let playback = playback.clone();
+        let dimmed = |icon, color| {
+            svg()
+                .path(icons::path(icon))
+                .id(("index-glyph", row))
+                .size(glyph(&theme))
+                .flex_none()
+                .text_color(color)
+                .group_hover(ROW_GROUP, |style| style.invisible())
+                .into_any_element()
+        };
+        let resting = match playing {
+            Some(true) => dimmed(PLAYING, theme.foreground),
+            Some(false) => dimmed(PAUSE, theme.muted_foreground),
+            None => div()
+                .id(("index-number", row))
+                .text_color(match playable {
+                    true => theme.muted_foreground,
+                    false => faded,
+                })
+                .group_hover(ROW_GROUP, |style| style.invisible())
+                .child(number.unwrap_or_else(|| SharedString::from((place + 1).to_string())))
+                .into_any_element(),
+        };
 
-    Some(Box::new(move |cx: &mut App| {
-        playback.update(cx, |playback, cx| match playing {
-            Some(_) => playback.toggle_play(cx),
-            None => start(playback, cx),
+        let icon = match (playing == Some(true), playable) {
+            (true, _) => PAUSE,
+            (false, true) => PLAY,
+            (false, false) => UNAVAILABLE,
+        };
+        let color = match playable {
+            true => theme.foreground,
+            false => theme.muted_foreground,
+        };
+        let label = match playing {
+            Some(true) => t!("play-pause"),
+            Some(false) => t!("play-resume"),
+            None => t!("common-play"),
+        };
+        let press = toggle.map(|(playback, start)| {
+            move |cx: &mut App| {
+                playback.update(cx, |playback, cx| match playing {
+                    Some(_) => playback.toggle_play(cx),
+                    None => start(playback, cx),
+                })
+            }
         });
-    }))
-}
+        let enabled = press.is_some();
+        let preload = preload.map(Rc::<dyn Fn(&mut App)>::from);
+        let hover_task = Rc::new(RefCell::new(None::<Task<()>>));
 
-pub(crate) struct Transport {
-    pub(crate) icon: &'static str,
-    pub(crate) color: Hsla,
-    pub(crate) preload: Option<Tap>,
-    pub(crate) press: Option<Tap>,
-    pub(crate) label: SharedString,
-}
-
-pub(crate) fn transport<F>(cell: &Cell<F>, resting: AnyElement, hover: Transport) -> AnyElement {
-    let Transport {
-        icon,
-        color,
-        preload,
-        press,
-        label,
-    } = hover;
-    let enabled = press.is_some();
-    let preload = preload.map(Rc::<dyn Fn(&mut App)>::from);
-    let hover_task = Rc::new(RefCell::new(None::<Task<()>>));
-
-    cell.frame()
-        .h_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(
+        base.h_full().flex().items_center().justify_center().child(
             div()
-                .id(("transport-hit", cell.row))
+                .id(("transport-hit", row))
                 .relative()
                 .flex()
                 .items_center()
@@ -220,9 +258,7 @@ pub(crate) fn transport<F>(cell: &Cell<F>, resting: AnyElement, hover: Transport
                 .child(resting)
                 .child(
                     div()
-                        .id(("transport", cell.row))
-                        .role(Role::Button)
-                        .aria_label(label)
+                        .id(("transport", row))
                         .absolute()
                         .top_0()
                         .left_0()
@@ -236,7 +272,7 @@ pub(crate) fn transport<F>(cell: &Cell<F>, resting: AnyElement, hover: Transport
                         .child(Glyph { icon, color })
                         .when_else(
                             enabled,
-                            |this| this.cursor_pointer(),
+                            |this| this.role(Role::Button).aria_label(label).cursor_pointer(),
                             |this| this.cursor_not_allowed(),
                         )
                         .when_some(press, |this, press| {
@@ -252,317 +288,462 @@ pub(crate) fn transport<F>(cell: &Cell<F>, resting: AnyElement, hover: Transport
                         }),
                 ),
         )
-        .into_any_element()
+    }
 }
 
 /// A cell whose text opens `to` when clicked. With a `menu` item the text hauls that item when
 /// dragged and opens the item's menu when right-clicked, in place of the row's. The rest of the
 /// cell stays the row's.
-pub(crate) fn link<F>(
-    cell: &Cell<F>,
+#[derive(IntoElement)]
+pub(crate) struct LinkCell {
+    base: Div,
+    row: usize,
+    tipped: bool,
     id: &'static str,
-    value: impl Into<SharedString>,
-    color: Hsla,
+    value: SharedString,
     to: Destination,
     menu: Option<Item>,
-) -> AnyElement {
-    let value = value.into();
-    let text = div()
-        .id((id, cell.row))
-        .min_w_0()
-        .truncate()
-        .role(Role::Link)
-        .aria_label(value.clone())
-        .hover(|style| style.underline())
-        .link(to)
-        .when_some(menu.as_ref().and_then(Item::pin), Pinnable::pin)
-        .when_some(menu, |this, item| {
-            this.on_mouse_down(MouseButton::Right, move |event, window, cx| {
-                cx.stop_propagation();
-                window.prevent_default();
-                let playback = Sonora::global(cx).playback.clone();
-                CardMenu::opener(item.clone(), playback)(event, window, cx);
+    credit: Option<Arc<Contributor>>,
+}
+
+impl LinkCell {
+    pub(crate) fn new<F>(
+        cell: &Cell<F>,
+        id: &'static str,
+        value: impl Into<SharedString>,
+        to: Destination,
+    ) -> Self {
+        Self {
+            base: cell.frame(),
+            row: cell.row,
+            tipped: cell.tipped,
+            id,
+            value: value.into(),
+            to,
+            menu: None,
+            credit: None,
+        }
+    }
+
+    pub(crate) fn menu(mut self, item: Item) -> Self {
+        self.menu = Some(item);
+        self
+    }
+
+    /// Puts the face of whoever added the row before the text, linked to their page.
+    pub(crate) fn credit(mut self, added: Arc<Contributor>) -> Self {
+        self.credit = Some(added);
+        self
+    }
+}
+
+impl Styled for LinkCell {
+    fn style(&mut self) -> &mut StyleRefinement {
+        self.base.style()
+    }
+}
+
+impl RenderOnce for LinkCell {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let value = self.value;
+        let menu = self.menu;
+        let text = div()
+            .id((self.id, self.row))
+            .min_w_0()
+            .truncate()
+            .role(Role::Link)
+            .aria_label(value.clone())
+            .hover(|style| style.underline())
+            .link(self.to)
+            .when_some(menu.as_ref().and_then(Item::pin), Pinnable::pin)
+            .when_some(menu, |this, item| {
+                this.on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                    cx.stop_propagation();
+                    window.prevent_default();
+                    let playback = Sonora::global(cx).playback.clone();
+                    CardMenu::opener(item.clone(), playback)(event, window, cx);
+                })
             })
-        })
-        .child(value);
+            .child(ClippedText::new("text", value).quiet(self.tipped));
 
-    line(cell, Some(color))
-        .flex()
-        .items_center()
-        .child(text)
-        .into_any_element()
+        self.base
+            .flex()
+            .items_center()
+            .when_some(self.credit, |this, added| {
+                this.gap_2().child(portrait(&added, self.row))
+            })
+            .child(text)
+    }
 }
 
-pub(crate) fn artist_links(
-    id: impl Into<SharedString>,
-    artists: Vec<ArtistRef>,
-    fallback: impl Into<SharedString>,
-    color: Hsla,
-) -> InlineLinks {
-    InlineLinks::new(
-        id,
-        artists
-            .into_iter()
-            .map(|artist| InlineLink::new(artist.name, artist.id.map(Into::into))),
-        fallback,
-        color,
-    )
-    .on_click(|id, cx| navigate(Destination::Artist(id), cx))
-    .on_secondary(artist_menu_at)
-    .pin_with(|link, cx| {
-        let id = link.value.as_deref()?;
-        let library = Sonora::global(cx).library.read(cx);
-        let cover = library.artist(id).and_then(|artist| artist.cover.clone());
-        Some(Pin::new(PinKind::Artist, id, link.label.as_ref()).cover(cover))
-    })
+/// The artists of a row as links, each opening its artist's page.
+#[derive(IntoElement)]
+pub(crate) struct ArtistsCell {
+    base: Div,
+    tipped: bool,
+    links: InlineLinks,
 }
 
-/// Opens an artist's menu where the pointer is, for a right click on the artist's name.
-fn artist_menu_at(link: &InlineLink, event: &MouseDownEvent, window: &mut Window, cx: &mut App) {
-    let Some(id) = link.value.as_deref() else {
-        return;
-    };
-    let sonora = Sonora::global(cx);
-    let artist = sonora
-        .library
-        .read(cx)
-        .artist(id)
-        .cloned()
-        .unwrap_or_else(|| SavedArtist {
-            id: id.to_owned(),
-            name: link.label.to_string(),
-            ..SavedArtist::default()
-        });
-    let playback = sonora.playback.clone();
-    CardMenu::opener(Item::Artist(artist), playback)(event, window, cx);
+impl ArtistsCell {
+    pub(crate) fn new<F>(
+        cell: &Cell<F>,
+        artists: &[ArtistRef],
+        fallback: impl Into<SharedString>,
+        color: Hsla,
+    ) -> Self {
+        Self {
+            base: cell.frame(),
+            tipped: cell.tipped,
+            links: InlineLinks::artists(
+                SharedString::new_static("artist"),
+                artists,
+                fallback,
+                color,
+            ),
+        }
+    }
 }
 
-pub(crate) fn artists<F>(
-    cell: &Cell<F>,
-    artists: Vec<ArtistRef>,
-    fallback: impl Into<SharedString>,
-    color: Hsla,
-) -> AnyElement {
-    cell.frame()
-        .child(
-            artist_links(SharedString::new_static("artist"), artists, fallback, color).truncate(),
-        )
-        .into_any_element()
+impl RenderOnce for ArtistsCell {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        self.base.child(self.links.truncate().quiet(self.tipped))
+    }
 }
 
-fn line<F>(cell: &Cell<F>, color: Option<Hsla>) -> Div {
-    cell.frame()
-        .when_some(color, |this, color| this.text_color(color))
-}
-
-/// A line of plain text in `muted`, which screen readers reach by its value. The node is keyed
-/// to the call site, so each column that calls this from a line of its own gets its own node.
-#[track_caller]
-pub(crate) fn dim<F>(cell: &Cell<F>, value: impl Into<SharedString>, muted: Hsla) -> AnyElement {
-    said(line(cell, Some(muted)), Location::caller(), value.into())
-}
-
-/// A track length in tabular digits, so the column reads as a monospace strip.
-#[track_caller]
-pub(crate) fn length<F>(cell: &Cell<F>, value: Duration, muted: Hsla) -> AnyElement {
-    said(
-        line(cell, Some(muted)).font_features(tabular()),
-        Location::caller(),
-        clock(value),
-    )
-}
-
-/// The name of a library row in `color`, followed by the local file badge when `local`. The text
-/// node is keyed to the call site like `dim`.
-#[track_caller]
-pub(crate) fn name<F>(
-    cell: &Cell<F>,
-    value: impl Into<SharedString>,
-    color: Hsla,
+/// A line of plain text, which screen readers reach by its value. Empty text stays out of the
+/// tree. The node is keyed to the call site, so each column that makes one from a line of its
+/// own gets its own node.
+#[derive(IntoElement)]
+pub(crate) struct TextCell {
+    base: Div,
+    row: usize,
+    tipped: bool,
+    id: ElementId,
+    value: SharedString,
+    tabular: bool,
     local: bool,
-) -> AnyElement {
-    let caller = Location::caller();
-    if !local {
-        return said(line(cell, Some(color)), caller, value.into());
-    }
-    line(cell, Some(color))
-        .flex()
-        .items_center()
-        .gap_1p5()
-        .child(said(div().min_w_0().truncate(), caller, value.into()))
-        .child(local_badge(cell.row))
-        .into_any_element()
+    credit: Option<Arc<Contributor>>,
 }
 
-/// The badge a local file carries beside its name on a library page that mixes both shelves,
-/// announced as a local file.
-pub(crate) fn local_badge(row: usize) -> AnyElement {
-    div()
-        .id(("local-badge", row))
-        .role(Role::Image)
-        .aria_label(t!("song-local"))
-        .flex_none()
-        .child(Badge::icon(crate::shared::blend::LOCAL_MARK))
-        .into_any_element()
-}
-
-/// Puts `value` in `frame` and exposes it to screen readers as a label. Empty text stays out of
-/// the tree.
-fn said(frame: Div, id: impl Into<ElementId>, value: SharedString) -> AnyElement {
-    let frame = frame.child(value.clone());
-    match value.is_empty() {
-        true => frame.into_any_element(),
-        false => frame
-            .id(id)
-            .role(Role::Label)
-            .aria_value(value)
-            .into_any_element(),
-    }
-}
-
-pub(crate) fn stamp(seconds: Option<i64>) -> SharedString {
-    seconds
-        .and_then(|seconds| jiff::Timestamp::new(seconds, 0).ok())
-        .and_then(|stamp| music::ReleaseDate::parse(&stamp.strftime("%Y-%m-%d").to_string()))
-        .map(release_date_label)
-        .unwrap_or_default()
-}
-
-pub(crate) fn relative_stamp(seconds: Option<i64>) -> SharedString {
-    let Some(stamp) = seconds.and_then(|seconds| jiff::Timestamp::new(seconds, 0).ok()) else {
-        return SharedString::default();
-    };
-    let zone = jiff::tz::TimeZone::system();
-    let now = jiff::Timestamp::now();
-    let played = stamp.to_zoned_datetime(zone.clone());
-    let today = now.to_zoned_datetime(zone).date();
-    let minutes = (now.as_second() - stamp.as_second()) / 60;
-    let time = played.strftime("%H:%M").to_string();
-
-    match (minutes, played.date()) {
-        (..=0, _) => t!("date-just-now"),
-        (1, _) => t!("date-minute-ago"),
-        (..=59, _) => t!("date-minutes-ago", count = minutes),
-        (_, day) if day == today => t!("date-today", time = &time),
-        (_, day) if today.yesterday().is_ok_and(|past| past == day) => {
-            t!("date-yesterday", time = &time)
-        }
-        _ => {
-            let stamp = played.strftime("%Y-%m-%d").to_string();
-            let date =
-                music::ReleaseDate::parse(&stamp).map_or_else(|| stamp.into(), release_date_label);
-            t!("date-time", date = &date, time = &time)
+impl TextCell {
+    #[track_caller]
+    pub(crate) fn new<F>(cell: &Cell<F>, value: impl Into<SharedString>) -> Self {
+        Self {
+            base: cell.frame(),
+            row: cell.row,
+            tipped: cell.tipped,
+            id: Location::caller().into(),
+            value: value.into(),
+            tabular: false,
+            local: false,
+            credit: None,
         }
     }
-}
 
-pub(crate) fn count(value: u64) -> SharedString {
-    let group = t!("number-group");
-    let digits = value.to_string();
-    let first = match digits.len() % 3 {
-        0 => 3,
-        remainder => remainder,
-    };
-    let mut grouped = digits[..first].to_owned();
-    for chunk in digits.as_bytes()[first..].chunks(3) {
-        grouped.push_str(&group);
-        grouped.push_str(std::str::from_utf8(chunk).unwrap_or_default());
+    /// A track length in tabular digits, so the column reads as a monospace strip.
+    #[track_caller]
+    pub(crate) fn length<F>(cell: &Cell<F>, value: Duration) -> Self {
+        let mut length = Self::new(cell, clock(value));
+        length.tabular = true;
+        length
     }
-    SharedString::from(grouped)
+
+    /// Follows the text with the badge of a local file, on a library page that mixes both
+    /// shelves.
+    pub(crate) fn local(mut self, local: bool) -> Self {
+        self.local = local;
+        self
+    }
+
+    /// Puts the face of whoever added the row before the text, linked to their page.
+    pub(crate) fn credit(mut self, added: Arc<Contributor>) -> Self {
+        self.credit = Some(added);
+        self
+    }
 }
 
-/// A track's title with its badges, and `under` on a second, smaller line when the table folded
-/// a column under the title.
-pub(crate) fn title<F>(
-    cell: &Cell<F>,
-    value: impl Into<SharedString>,
+impl Styled for TextCell {
+    fn style(&mut self) -> &mut StyleRefinement {
+        self.base.style()
+    }
+}
+
+impl RenderOnce for TextCell {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let Self {
+            base,
+            row,
+            tipped,
+            id,
+            value,
+            tabular,
+            local,
+            credit,
+        } = self;
+        let base = base.when(tabular, |this| this.font_features(ui::tabular()));
+        match (credit, local) {
+            (Some(added), _) => base
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(portrait(&added, row))
+                .child(said(
+                    div().min_w_0().truncate(),
+                    ("credited", row),
+                    value,
+                    tipped,
+                ))
+                .into_any_element(),
+            (None, true) => base
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .child(said(div().min_w_0().truncate(), id, value, tipped))
+                .child(LocalBadge::new(row))
+                .into_any_element(),
+            (None, false) => said(base, id, value, tipped),
+        }
+    }
+}
+
+/// The badge a local file carries beside its name on a page that mixes both shelves, announced
+/// as a local file.
+#[derive(IntoElement)]
+pub(crate) struct LocalBadge {
+    row: usize,
+}
+
+impl LocalBadge {
+    pub(crate) fn new(row: usize) -> Self {
+        Self { row }
+    }
+}
+
+impl RenderOnce for LocalBadge {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        div()
+            .id(("local-badge", self.row))
+            .role(Role::Image)
+            .aria_label(t!("song-local"))
+            .flex_none()
+            .child(Badge::icon(crate::shared::blend::LOCAL_MARK))
+    }
+}
+
+/// A track's title with its badges, and a second, smaller line under it when the table folded a
+/// column under the title.
+#[derive(IntoElement)]
+pub(crate) struct TitleCell {
+    cell: Cell<()>,
+    value: SharedString,
+    subtitle: Option<(usize, HighlightStyle)>,
     color: Option<Hsla>,
     explicit: Option<SharedString>,
     under: Option<AnyElement>,
     status: Option<AnyElement>,
-    is_liked: Option<AnyElement>,
-) -> AnyElement {
-    let value = value.into();
-    let text = div()
-        .id(("track-title", cell.row))
-        .role(Role::Paragraph)
-        .aria_label(value.clone())
-        .min_w_0()
-        .truncate()
-        .tails()
-        .child(value);
+    liked: Option<AnyElement>,
+}
 
-    let top = match under.is_some() {
-        // the line is exactly as tall as its text, so a badge or the heart button beside the title
-        // overhangs it instead of pushing the artists down
-        true => div()
-            .w_full()
+impl TitleCell {
+    pub(crate) fn new<F>(cell: &Cell<F>, value: impl Into<SharedString>) -> Self {
+        Self {
+            cell: cell.bare(),
+            value: value.into(),
+            subtitle: None,
+            color: None,
+            explicit: None,
+            under: None,
+            status: None,
+            liked: None,
+        }
+    }
+
+    /// Draws the title from byte `at` on in `style`, as a subtitle.
+    pub(crate) fn subtitle(mut self, at: usize, style: HighlightStyle) -> Self {
+        self.subtitle = Some((at, style));
+        self
+    }
+
+    pub(crate) fn color(mut self, color: Hsla) -> Self {
+        self.color = Some(color);
+        self
+    }
+
+    /// Marks the track explicit, with `label` for screen readers.
+    pub(crate) fn explicit(mut self, label: SharedString) -> Self {
+        self.explicit = Some(label);
+        self
+    }
+
+    /// The second line under the title.
+    pub(crate) fn under(mut self, under: impl IntoElement) -> Self {
+        self.under = Some(under.into_any_element());
+        self
+    }
+
+    /// The mark after the title that says where the track is kept.
+    pub(crate) fn status(mut self, status: impl IntoElement) -> Self {
+        self.status = Some(status.into_any_element());
+        self
+    }
+
+    /// The like button after the title.
+    pub(crate) fn liked(mut self, liked: impl IntoElement) -> Self {
+        self.liked = Some(liked.into_any_element());
+        self
+    }
+}
+
+impl RenderOnce for TitleCell {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let row = self.cell.row;
+        let value = self.value;
+        let shown = ClippedText::new("text", value.clone()).quiet(self.cell.tipped);
+        let text = div()
+            .id(("track-title", row))
+            .role(Role::Paragraph)
+            .aria_label(value.clone())
             .min_w_0()
-            .h(rems(STACKED_LEADING))
-            .line_height(relative(STACKED_LEADING)),
-        false => line(cell, color),
-    };
-    let top = top
-        .flex()
-        .items_center()
-        .gap_1p5()
-        .child(text)
-        .when_some(explicit, |this, label| {
-            this.child(
-                div()
-                    .id(("explicit-badge", cell.row))
-                    .role(Role::Image)
-                    .aria_label(label)
-                    .flex_none()
-                    .child(Badge::explicit()),
-            )
-        })
-        .when_some(status, |this, status| this.child(status))
-        .when_some(is_liked, |this, is_liked| this.child(is_liked));
+            .truncate()
+            .tails()
+            .child(
+                match self.subtitle.filter(|(at, _)| value.is_char_boundary(*at)) {
+                    Some((at, faint)) => shown.highlights([(at..value.len(), faint)]),
+                    None => shown,
+                },
+            );
 
-    let Some(under) = under else {
-        return top.into_any_element();
-    };
-    cell.middle()
-        .flex_col()
-        .items_start()
-        .justify_center()
-        .gap_1p5()
-        .when_some(color, |this, color| this.text_color(color))
-        .child(top)
-        .child(under)
-        .into_any_element()
+        let color = self.color;
+        let top = match self.under.is_some() {
+            // the line is exactly as tall as its text, so a badge or the heart button beside the
+            // title overhangs it instead of pushing the artists down
+            true => div()
+                .w_full()
+                .min_w_0()
+                .h(rems(STACKED_LEADING))
+                .line_height(relative(STACKED_LEADING)),
+            false => self
+                .cell
+                .frame()
+                .when_some(color, |this, color| this.text_color(color)),
+        };
+        let top = top
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .child(text)
+            .when_some(self.explicit, |this, label| {
+                this.child(
+                    div()
+                        .id(("explicit-badge", row))
+                        .role(Role::Image)
+                        .aria_label(label)
+                        .flex_none()
+                        .child(Badge::explicit()),
+                )
+            })
+            .children(self.status)
+            .children(self.liked);
+
+        let Some(under) = self.under else {
+            return top.into_any_element();
+        };
+        self.cell
+            .middle()
+            .flex_col()
+            .items_start()
+            .justify_center()
+            .gap_1p5()
+            .when_some(color, |this, color| this.text_color(color))
+            .child(top)
+            .child(under)
+            .into_any_element()
+    }
 }
 
 /// The artists of a track as a second, smaller line under its title.
-pub(crate) fn artists_under(
-    artists: Vec<ArtistRef>,
-    fallback: impl Into<SharedString>,
-    color: Hsla,
-    theme: &Theme,
-) -> AnyElement {
-    div()
-        .w_full()
-        .min_w_0()
-        // not clipped, since the tight line would cut off the underline of a hovered link, and the
-        // links fit their own width
-        .flex()
-        .text_size(theme.text(Text::Small))
-        .line_height(relative(STACKED_LEADING))
-        .child(
-            artist_links(SharedString::new_static("artist"), artists, fallback, color).truncate(),
-        )
-        .into_any_element()
+#[derive(IntoElement)]
+pub(crate) struct ArtistsUnder {
+    links: InlineLinks,
 }
 
-pub(crate) fn artwork<F>(cell: &Cell<F>, url: Option<String>) -> AnyElement {
-    cell.middle()
-        .child(Thumb { row: cell.row, url })
-        .into_any_element()
+impl ArtistsUnder {
+    /// `quiet` keeps a cut line's tooltip off, as `Cell::tipped` does.
+    pub(crate) fn new(
+        artists: &[ArtistRef],
+        fallback: impl Into<SharedString>,
+        color: Hsla,
+        quiet: bool,
+    ) -> Self {
+        let links =
+            InlineLinks::artists(SharedString::new_static("artist"), artists, fallback, color);
+        Self {
+            links: links.truncate().quiet(quiet),
+        }
+    }
 }
 
-pub(crate) fn avatar<F>(cell: &Cell<F>, url: Option<String>) -> AnyElement {
-    cell.middle().child(Face { url }).into_any_element()
+impl RenderOnce for ArtistsUnder {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        div()
+            .w_full()
+            .min_w_0()
+            // not clipped, since the tight line would cut off the underline of a hovered link,
+            // and the links fit their own width
+            .flex()
+            .text_size(cx.theme().text(Text::Small))
+            .line_height(relative(STACKED_LEADING))
+            .child(self.links)
+    }
+}
+
+/// The picture of a row, its artwork or, for a person, their face.
+#[derive(IntoElement)]
+pub(crate) struct ArtworkCell {
+    base: Div,
+    row: usize,
+    url: Option<String>,
+    /// The glyph shown without a picture, or the artwork's own placeholder.
+    fallback: Option<&'static str>,
+    face: bool,
+}
+
+impl ArtworkCell {
+    pub(crate) fn new<F>(cell: &Cell<F>, url: Option<String>) -> Self {
+        Self {
+            base: cell.middle(),
+            row: cell.row,
+            url,
+            fallback: None,
+            face: false,
+        }
+    }
+
+    /// The glyph shown without a picture, when the row's kind should name itself, as a
+    /// folder's does.
+    pub(crate) fn fallback(mut self, fallback: &'static str) -> Self {
+        self.fallback = Some(fallback);
+        self
+    }
+
+    /// Draws the picture as a person's round face.
+    pub(crate) fn face(mut self) -> Self {
+        self.face = true;
+        self
+    }
+}
+
+impl RenderOnce for ArtworkCell {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        self.base.map(|this| match self.face {
+            true => this.child(Face { url: self.url }),
+            false => this.child(Thumb {
+                row: self.row,
+                url: self.url,
+                fallback: self.fallback,
+            }),
+        })
+    }
 }
 
 fn portrait(added: &Contributor, row: usize) -> Stateful<Div> {
@@ -581,67 +762,16 @@ fn portrait(added: &Contributor, row: usize) -> Stateful<Div> {
         )
 }
 
-pub(crate) fn added_by<F>(cell: &Cell<F>, added: &Contributor, color: Hsla) -> AnyElement {
-    line(cell, Some(color))
-        .flex()
-        .items_center()
-        .gap_2()
-        .child(portrait(added, cell.row))
-        .child(
-            div()
-                .id(("added-name", cell.row))
-                .role(Role::Link)
-                .aria_label(SharedString::from(added.name.clone()))
-                .min_w_0()
-                .truncate()
-                .hover(|style| style.underline())
-                .link(Destination::User(added.id.clone().into()))
-                .child(SharedString::from(added.name.clone())),
-        )
-        .into_any_element()
-}
-
-pub(crate) fn credited<F>(
-    cell: &Cell<F>,
-    added: Option<&Contributor>,
-    value: impl Into<SharedString>,
-    color: Hsla,
-) -> AnyElement {
-    let Some(added) = added else {
-        return dim(cell, value, color);
-    };
-
-    line(cell, Some(color))
-        .flex()
-        .items_center()
-        .gap_2()
-        .child(portrait(added, cell.row))
-        .child(said(
-            div().min_w_0().truncate(),
-            ("credited", cell.row),
-            value.into(),
-        ))
-        .into_any_element()
-}
-
-pub(crate) fn blank<F>(cell: &Cell<F>) -> AnyElement {
-    cell.frame().into_any_element()
-}
-
-/// The room a page leaves for its content once `inset` is taken off its width. On a wide window
-/// this is measured against the centred page, not the whole content area.
-pub(crate) fn content_width(window: &Window, inset: Pixels, cx: &App) -> Pixels {
-    (Chrome::page(window, cx) - inset).max(ui::MIN_CONTENT)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::count;
-
-    #[test]
-    fn groups_count() {
-        assert_eq!(count(999), "999");
-        assert_eq!(count(1_234), "1,234");
-        assert_eq!(count(12_345_678), "12,345,678");
+/// Puts `value` in `frame` and exposes it to screen readers as a label. Empty text stays out of
+/// the tree.
+fn said(frame: Div, id: impl Into<ElementId>, value: SharedString, tipped: bool) -> AnyElement {
+    let frame = frame.child(ClippedText::new("text", value.clone()).quiet(tipped));
+    match value.is_empty() {
+        true => frame.into_any_element(),
+        false => frame
+            .id(id)
+            .role(Role::Label)
+            .aria_value(value)
+            .into_any_element(),
     }
 }

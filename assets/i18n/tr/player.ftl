@@ -99,5 +99,4 @@ lyrics-copy = Şarkı sözlerini kopyala
 lyrics-source = Şarkı sözleri kaynağı: { $source }
 lyrics-source-local = Şarkı sözleri yerel dosyadan
 lyrics-writers = Yazan: { $writers }
-lyrics-via = { $service } aracılığıyla
 lyrics-instrumental-break = Enstrümantal ara

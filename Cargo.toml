@@ -4,7 +4,7 @@ members = ["crates/*"]
 exclude = ["vendor"]
 
 [workspace.package]
-version = "0.51.1"
+version = "0.52.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/sonorahq/sonora"
@@ -74,8 +74,8 @@ fastrand = "2.5"
 futures = "0.3"
 gethostname = "1.1"
 fluent-bundle = "0.16"
-gpui = { git = "https://github.com/sonorahq/gpui", rev = "04e7b4677738fcc2591f9b81ada8a8f3c8bf23fe" }
-gpui_platform = { git = "https://github.com/sonorahq/gpui", rev = "04e7b4677738fcc2591f9b81ada8a8f3c8bf23fe", features = [
+gpui = { git = "https://github.com/sonorahq/gpui", rev = "027d9dbe0f27eb0508e833b09f446667a9c797f6" }
+gpui_platform = { git = "https://github.com/sonorahq/gpui", rev = "027d9dbe0f27eb0508e833b09f446667a9c797f6", features = [
     "font-kit",
     "wayland",
     "x11",
@@ -129,7 +129,7 @@ ksni = { version = "0.3", default-features = false, features = [
 # until those releases carry a newer proxy.
 zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
 libc = "0.2"
-lofty = "0.25"
+lofty = "0.26"
 log = "0.4"
 md-5 = "0.11"
 mdns-sd = "0.22"
@@ -137,6 +137,7 @@ moka = { version = "0.12", features = ["future", "sync"] }
 mpris-server = "0.10"
 notify = "9.0"
 open = "5.4"
+pinyin = { version = "0.11", default-features = false, features = ["with_tone"] }
 block2 = "0.6"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = [
@@ -177,6 +178,7 @@ objc2-io-kit = { version = "0.3", default-features = false, features = [
 ] }
 ashpd = { version = "0.13", default-features = false, features = [
     "async-io",
+    "background",
     "inhibit",
     "settings",
 ] }
@@ -232,7 +234,7 @@ tray-icon = { version = "0.27", default-features = false }
 unic-langid = { version = "0.9", features = ["macros"] }
 unicode-bidi = "0.3"
 unicode-segmentation = "1.13"
-ytmusic = { git = "https://github.com/sonorahq/ytmusic-rs", rev = "22ee5d4" }
+ytmusic = { git = "https://github.com/sonorahq/ytmusic-rs", rev = "f625709" }
 
 percent-encoding = "2.3"
 prost = "0.14"
@@ -245,6 +247,7 @@ opensubsonic = { version = "0.7", default-features = false, features = ["rustls-
 tokio = { version = "1.54", features = [
     "rt-multi-thread",
     "net",
+    "fs",
     "io-util",
     "macros",
     "process",

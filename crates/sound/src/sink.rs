@@ -29,6 +29,10 @@ const SPARES: usize = QUEUED_CHUNKS + 2;
 const DRAIN_POLL: Duration = Duration::from_millis(10);
 /// How often a watch looks for an output device to come back once none could be opened.
 const WATCH_POLL: Duration = Duration::from_secs(1);
+/// How many samples a chunk hands out before it adds them to the count of what was played. The
+/// count is the position every report reads, so it lags by at most this, under a millisecond at
+/// any rate a device runs at, for one atomic add where there was one per sample.
+const REPORT_EVERY: u32 = 64;
 
 /// What the cue does with the next write. It rides in an `AtomicU8`, so it converts at that
 /// boundary and stays a type everywhere else.
@@ -75,7 +79,8 @@ impl std::error::Error for Gone {}
 pub struct Cue {
     state: Arc<AtomicU8>,
     generation: Arc<AtomicU32>,
-    /// Samples that have reached the output since the last clear.
+    /// Samples that have reached the output since the last clear, taken in batches of
+    /// `REPORT_EVERY` and whatever a chunk has left when it ends.
     played: Arc<AtomicU64>,
     written: UnboundedSender<()>,
 }
@@ -94,10 +99,11 @@ impl Cue {
 
     /// Moves the queue on a generation. Every chunk from before ends at its next sample, and
     /// nothing here touches rodio's own bookkeeping, which does not survive a clear that races
-    /// a chunk ending on its own.
+    /// a chunk ending on its own. The refusal goes up before the generation moves, so a write
+    /// that sees the new generation also sees that it is refused.
     pub fn clear(&self) {
-        self.generation.fetch_add(1, Ordering::Relaxed);
         self.state.store(Admit::Cleared as u8, Ordering::Relaxed);
+        self.generation.fetch_add(1, Ordering::Release);
         self.played.store(0, Ordering::Relaxed);
     }
 
@@ -115,16 +121,21 @@ impl Cue {
         Admit::of(self.state.load(Ordering::Relaxed))
     }
 
-    /// Samples heard since the last clear, across every channel.
+    /// Samples heard since the last clear, across every channel, short by fewer than
+    /// `REPORT_EVERY` of the chunk playing. A chunk that has ended has handed in all of its own.
     pub fn played(&self) -> u64 {
         self.played.load(Ordering::Relaxed)
     }
 
     /// Decides a write: refused after a clear, reported when armed, plain otherwise. A clear
     /// that lands during the armed write wins, since that packet predates the seek behind it.
-    pub fn admit(&self) -> bool {
+    ///
+    /// Returns the generation the write belongs to, read before the decision, so its chunks
+    /// are retired by a clear that lands while the write is still being resampled and queued.
+    fn admit(&self) -> Option<u32> {
+        let born = self.generation();
         match self.state() {
-            Admit::Cleared => false,
+            Admit::Cleared => None,
             Admit::Armed => {
                 let armed = self
                     .state
@@ -138,10 +149,15 @@ impl Cue {
                 if armed {
                     self.written.send(()).ok();
                 }
-                armed
+                armed.then_some(born)
             }
-            Admit::Open => true,
+            Admit::Open => Some(born),
         }
+    }
+
+    /// The generation the queue is on.
+    fn generation(&self) -> u32 {
+        self.generation.load(Ordering::Acquire)
     }
 }
 
@@ -184,9 +200,9 @@ impl Spares {
     }
 }
 
-/// One packet in the output queue. It ends as soon as the cue moves on a generation and counts
-/// itself out when dropped, whichever way it went, so `live` is the number still queued. Its
-/// buffer goes back to the spares when it drops.
+/// One packet in the output queue, which ends once the cue moves on a generation and counts
+/// itself out of `live` as it ends or drops. The last one out clears the published format, and
+/// its buffer goes back to the spares when it drops.
 struct Chunk {
     samples: Vec<f32>,
     /// The next sample to hand out.
@@ -198,13 +214,19 @@ struct Chunk {
     born: u32,
     generation: Arc<AtomicU32>,
     played: Arc<AtomicU64>,
+    /// Samples handed out and not yet added to `played`.
+    unreported: u32,
     live: Arc<AtomicUsize>,
+    /// Whether the chunk still counts in `live`.
+    queued: bool,
     spares: Spares,
 }
 
 impl Chunk {
+    /// A chunk of `packet` for cue generation `born`, which a clear since retires.
     fn new(
         packet: Packet,
+        born: u32,
         format: &PublishedFormat,
         cue: &Cue,
         live: &Arc<AtomicUsize>,
@@ -217,11 +239,28 @@ impl Chunk {
             channels: packet.channels,
             rate: packet.rate,
             format: format.clone(),
-            born: cue.generation.load(Ordering::Relaxed),
+            born,
             generation: cue.generation.clone(),
             played: cue.played.clone(),
+            unreported: 0,
             live: live.clone(),
+            queued: true,
             spares: spares.clone(),
+        }
+    }
+
+    /// Hands in what was played and counts the chunk out, once. What a retired chunk played
+    /// belongs to the old position, whose count the clear has set back to zero, so it is dropped.
+    fn end(&mut self) {
+        let unreported = std::mem::take(&mut self.unreported);
+        if unreported > 0 && self.generation.load(Ordering::Relaxed) == self.born {
+            self.played
+                .fetch_add(u64::from(unreported), Ordering::Relaxed);
+        }
+        if std::mem::replace(&mut self.queued, false)
+            && self.live.fetch_sub(1, Ordering::Relaxed) == 1
+        {
+            self.format.clear();
         }
     }
 }
@@ -231,14 +270,23 @@ impl Iterator for Chunk {
 
     fn next(&mut self) -> Option<f32> {
         if self.generation.load(Ordering::Relaxed) != self.born {
+            self.end();
             return None;
         }
-        let sample = *self.samples.get(self.at)?;
+        let Some(&sample) = self.samples.get(self.at) else {
+            self.end();
+            return None;
+        };
         if self.at == 0 {
-            self.format.publish(self.rate, self.channels);
+            self.format.publish(self.rate, self.channels, self.born);
         }
         self.at += 1;
-        self.played.fetch_add(1, Ordering::Relaxed);
+        self.unreported += 1;
+        if self.unreported == REPORT_EVERY {
+            self.unreported = 0;
+            self.played
+                .fetch_add(u64::from(REPORT_EVERY), Ordering::Relaxed);
+        }
         Some(sample)
     }
 }
@@ -277,7 +325,7 @@ impl Source for Chunk {
 
 impl Drop for Chunk {
     fn drop(&mut self) {
-        self.live.fetch_sub(1, Ordering::Relaxed);
+        self.end();
         self.spares.keep(std::mem::take(&mut self.samples));
     }
 }
@@ -285,22 +333,31 @@ impl Drop for Chunk {
 /// The shared rodio output with a paced queue in front of it. A write blocks once enough is
 /// queued, which keeps a decoder in step with playback. A write on an output that has to reopen
 /// reports it gone; the output also says so on `changed` itself, playing or not.
-///
-/// Every packet goes through the resampler as it is written, so everything queued is at the
-/// device's rate already and a pause or a clear acts on it at once. A packet at the device's rate
-/// is copied through as it is, and a change of rate or channels starts a new span, which keeps
-/// the order of what is written without a flush.
 pub struct Paced {
     output: Output,
+    queue: Queue,
+    changed: UnboundedSender<()>,
+}
+
+/// What one player is fed, all at the device's rate already, so a pause or a clear acts on it at
+/// once. A packet at another rate goes through the resampler, and one at the device's rate goes in
+/// as it is.
+struct Queue {
+    player: Arc<rodio::Player>,
+    /// Where every chunk appended to `player` publishes its format.
+    format: PublishedFormat,
+    /// The rate the device runs at.
+    rate: u32,
     cue: Cue,
     /// Chunks appended and not yet played out or retired.
     live: Arc<AtomicUsize>,
     spares: Spares,
-    changed: UnboundedSender<()>,
-    /// ardftsrc at its good preset, for every writer.
+    /// ardftsrc at its good preset, for every packet that is not at the device's rate.
     resampler: RealtimeResampler,
     /// The cue generation the audio the resampler holds belongs to.
     generation: u32,
+    /// Whether the player runs while the output is paused, only to let retired chunks out.
+    draining: bool,
 }
 
 impl Paced {
@@ -308,25 +365,16 @@ impl Paced {
     pub fn open(cue: Cue, chain: Chain, changed: UnboundedSender<()>) -> Result<Self> {
         let output = Output::open(chain, changed.clone())?;
         output.sink().pause();
-
-        // the input format is a placeholder: each packet starts a span in its own
-        let rate = output.rate() as usize;
-        let config = ardftsrc::PRESET_GOOD
-            .with_input_rate(rate)
-            .with_output_rate(rate)
-            .with_channels(2);
-        // rodio refuses a zero rate when the output opens, so the config is always valid
-        let resampler = RealtimeResampler::new(config)
-            .expect("PRESET_GOOD at the device's non-zero rate, in stereo, is a valid config");
-        let generation = cue.generation.load(Ordering::Relaxed);
+        let queue = Queue::new(
+            output.sink().clone(),
+            output.format().clone(),
+            output.rate(),
+            cue,
+        );
         Ok(Self {
             output,
-            cue,
-            live: Arc::default(),
-            spares: Spares::new(),
+            queue,
             changed,
-            resampler,
-            generation,
         })
     }
 
@@ -334,12 +382,27 @@ impl Paced {
         if self.output.failed() {
             return Err(self.disconnected());
         }
+        self.queue.draining = false;
         self.output.play();
+        // a stream that paused on a device the system no longer plays on retires as it wakes
+        if self.output.failed() {
+            return Err(self.disconnected());
+        }
         Ok(())
     }
 
-    pub fn pause(&self) {
-        self.output.pause();
+    /// Holds the output silent until `play`. After a clear nothing queued can sound any more, so
+    /// the player runs on to let the retired chunks out, and its chain idles rather than
+    /// filtering the silence of a paused player for as long as another engine plays. The first
+    /// chunk queued after that pauses the player again.
+    pub fn pause(&mut self) {
+        match self.queue.cue.cleared() {
+            true => {
+                self.output.rest();
+                self.queue.drain();
+            }
+            false => self.output.pause(),
+        }
     }
 
     pub fn set_volume(&self, gain: f32) {
@@ -350,7 +413,7 @@ impl Paced {
     /// that has played out when there is one, so filling the queue in step with the output
     /// allocates nothing.
     pub fn buffer(&self, wanted: usize) -> Vec<f32> {
-        self.spares.take(wanted)
+        self.queue.spares.take(wanted)
     }
 
     /// Queues one packet. A packet the cue refuses is dropped, so a decoder that has been
@@ -364,65 +427,25 @@ impl Paced {
         if self.output.failed() {
             return Err(self.disconnected());
         }
-        if !self.cue.admit() {
-            self.spares.keep(packet.samples);
-            return Ok(0);
-        }
-
-        self.forget_cleared();
-        let device = self.rate();
-        let rate = packet.rate.get();
-        let resampler = &mut self.resampler;
-        let channels = usize::from(packet.channels.get());
-
-        // pieces about as long as the packet, so a resampled queue paces like the packets did
-        let frames = packet.samples.len() / channels;
-        let piece = (frames as u64 * u64::from(device)).div_ceil(u64::from(rate)) as usize;
-        let written = resampler.write_span(
-            rate as usize,
-            channels,
-            packet.samples.iter().map(|&sample| f64::from(sample)),
-        );
-        // the resampler has copied what it needs, so the buffer goes round for the next packet
-        self.spares.keep(packet.samples);
-        if let Err(error) = written {
-            log::error!("sink: cannot resample a packet: {error}");
-            resampler.reset();
-            return Ok(0);
-        }
-        let queued = self.queue_ready(piece);
-        Ok(queued)
+        Ok(self.queue.write(packet))
     }
 
     /// Whether the queue holds all it should, so the next packet can wait.
     pub fn full(&self) -> bool {
-        self.live.load(Ordering::Relaxed) > QUEUED_CHUNKS
+        self.queue.full()
     }
 
     /// Flush the resampler. This ends the stream, so it is for when nothing follows: the end of
     /// the queue, or a writer that stops.
     pub fn flush(&mut self) -> usize {
-        self.forget_cleared();
-        let resampler = &mut self.resampler;
-        if resampler.is_empty() {
-            return 0;
-        }
-        if self.cue.cleared() {
-            resampler.reset();
-            return 0;
-        }
-        if let Err(error) = resampler.finalize() {
-            log::error!("sink: cannot flush the resampler: {error}");
-            resampler.reset();
-            return 0;
-        }
-        self.queue_ready(TAIL_FRAMES)
+        let born = self.queue.cue.generation();
+        self.queue.flush(born)
     }
 
     /// Samples already written that the resampler has yet to queue, at the device's rate. Added
     /// to what the writes returned, it is where the next write starts, to within a frame.
     pub fn held_back(&self) -> usize {
-        self.resampler.samples_outstanding()
+        self.queue.held_back()
     }
 
     /// The rate the device runs at. A packet at any other rate is resampled before it is heard.
@@ -448,35 +471,154 @@ impl Paced {
         self.changed.send(()).ok();
         Gone
     }
+}
 
-    /// Queues what the resampler has ready in pieces of `frames` frames, and returns how many
-    /// samples that added. A partial piece waits for the next write (except the tail of a span,
-    /// which is queued as it is).
-    fn queue_ready(&mut self, frames: usize) -> usize {
+impl Queue {
+    /// A queue for `player`, whose chunks publish into `format`, on a device that runs at `rate`.
+    fn new(player: Arc<rodio::Player>, format: PublishedFormat, rate: u32, cue: Cue) -> Self {
+        // the input format is a placeholder: each packet starts a span in its own
+        let config = ardftsrc::PRESET_GOOD
+            .with_input_rate(rate as usize)
+            .with_output_rate(rate as usize)
+            .with_channels(2);
+        // rodio refuses a zero rate when the output opens, so the config is always valid
+        let resampler = RealtimeResampler::new(config)
+            .expect("PRESET_GOOD at the device's non-zero rate, in stereo, is a valid config");
+        let generation = cue.generation.load(Ordering::Relaxed);
+        Self {
+            player,
+            format,
+            rate,
+            cue,
+            live: Arc::default(),
+            spares: Spares::new(),
+            resampler,
+            generation,
+            draining: false,
+        }
+    }
+
+    /// Lets the player run while the output is paused, so the chunks a clear retired play out
+    /// and the chain idles. The next chunk appended pauses it again, to wait for `play`.
+    fn drain(&mut self) {
+        self.player.play();
+        self.draining = true;
+    }
+
+    /// `Paced::write` past the check on the output.
+    fn write(&mut self, packet: Packet) -> usize {
+        let Some(born) = self.cue.admit() else {
+            self.spares.keep(packet.samples);
+            return 0;
+        };
+
+        self.forget_cleared(born);
+        let device = self.rate;
+        let rate = packet.rate.get();
+        if rate == device {
+            // What the resampler holds of another rate goes first, as the span this packet
+            // would have started lets it out, and then the packet itself, as it is.
+            let tail = self.flush(born);
+            return tail + self.append(packet, born);
+        }
+        let resampler = &mut self.resampler;
+        let channels = usize::from(packet.channels.get());
+
+        // pieces about as long as the packet, so a resampled queue paces like the packets did
+        let frames = packet.samples.len() / channels;
+        let piece = (frames as u64 * u64::from(device)).div_ceil(u64::from(rate)) as usize;
+        let written = resampler.write_span(
+            rate as usize,
+            channels,
+            packet.samples.iter().map(|&sample| f64::from(sample)),
+        );
+        // the resampler has copied what it needs, so the buffer goes round for the next packet
+        self.spares.keep(packet.samples);
+        if let Err(error) = written {
+            log::error!("sink: cannot resample a packet: {error}");
+            resampler.reset();
+            return 0;
+        }
+        self.queue_ready(piece, born)
+    }
+
+    fn full(&self) -> bool {
+        self.live.load(Ordering::Relaxed) > QUEUED_CHUNKS
+    }
+
+    /// `Paced::flush`, for audio written in cue generation `born`.
+    fn flush(&mut self, born: u32) -> usize {
+        self.forget_cleared(born);
+        let resampler = &mut self.resampler;
+        if resampler.is_empty() {
+            return 0;
+        }
+        if self.cue.cleared() {
+            resampler.reset();
+            return 0;
+        }
+        if let Err(error) = resampler.finalize() {
+            log::error!("sink: cannot flush the resampler: {error}");
+            resampler.reset();
+            return 0;
+        }
+        self.queue_ready(TAIL_FRAMES, born)
+    }
+
+    fn held_back(&self) -> usize {
+        self.resampler.samples_outstanding()
+    }
+
+    /// Queues what the resampler has ready in pieces of `frames` frames, as audio of cue
+    /// generation `born`, and returns how many samples that added. A partial piece waits for the
+    /// next write (except the tail of a span, which is queued as it is).
+    fn queue_ready(&mut self, frames: usize, born: u32) -> usize {
         let mut queued = 0;
-        while let Some(span) = self.resampler.read_span(frames) {
+        loop {
+            let Some(span) = self.resampler.read_span(frames) else {
+                return queued;
+            };
             let (channels, rate) = (span.channels() as u16, span.sample_rate() as u32);
             let mut samples = self.spares.take(span.len());
             samples.extend(span.map(|sample| sample as f32));
             let Some(packet) = packet(samples, channels, rate) else {
                 continue;
             };
-            queued += packet.samples.len();
-            let format = self.output.format();
-            let chunk = Chunk::new(packet, format, &self.cue, &self.live, &self.spares);
-            self.output.sink().append(chunk);
+            queued += self.append(packet, born);
         }
+    }
+
+    /// Puts `packet` on the player as one chunk of cue generation `born`, and returns how many
+    /// samples it holds.
+    fn append(&mut self, packet: Packet, born: u32) -> usize {
+        let queued = packet.samples.len();
+        if queued == 0 {
+            self.spares.keep(packet.samples);
+            return 0;
+        }
+        if std::mem::take(&mut self.draining) {
+            self.player.pause();
+        }
+        let chunk = Chunk::new(
+            packet,
+            born,
+            &self.format,
+            &self.cue,
+            &self.live,
+            &self.spares,
+        );
+        self.player.append(chunk);
         queued
     }
 
-    /// Drops what the resampler holds once the cue has moved on a generation, since that is the
-    /// old position, which is not heard.
-    fn forget_cleared(&mut self) {
-        let generation = self.cue.generation.load(Ordering::Relaxed);
-        if generation == self.generation {
+    /// Drops what the resampler holds once audio of another cue generation, `born`, is written,
+    /// since what it holds is then the old position, which is not heard. It goes by the write's
+    /// own generation, so a write a clear overtakes leaves its audio to the next one to drop.
+    fn forget_cleared(&mut self, born: u32) {
+        if born == self.generation {
             return;
         }
-        self.generation = generation;
+        self.generation = born;
         self.resampler.reset();
     }
 }
@@ -533,7 +675,14 @@ mod tests {
         let append =
             |player: &rodio::Player, format: &PublishedFormat, samples: &[f32], channels| {
                 let packet = packet(samples.to_vec(), channels, 48_000).unwrap();
-                player.append(Chunk::new(packet, format, &cue, &live, &spares));
+                player.append(Chunk::new(
+                    packet,
+                    cue.generation(),
+                    format,
+                    &cue,
+                    &live,
+                    &spares,
+                ));
             };
         let tone = |i: usize| (i as f32 * 0.05).sin();
         let mono: Vec<f32> = (0..256).map(tone).collect();
@@ -565,6 +714,33 @@ mod tests {
                 &alone[..6]
             );
         }
+    }
+
+    /// A track armed while the output is paused stays silent until it plays, even though the
+    /// player runs on to let out what the clear retired, as it does while another output keeps
+    /// the shared stream pulling.
+    #[test]
+    fn a_track_armed_while_paused_waits_for_play() {
+        let (cue, _) = Cue::new();
+        let (player, mut chain, format) = open();
+        let player = Arc::new(player);
+        let mut queue = Queue::new(player.clone(), format, 48_000, cue.clone());
+        cue.clear();
+        queue.drain();
+        cue.arm();
+        let tone: Vec<f32> = (1..=512)
+            .flat_map(|i| [(i as f32 * 0.05).sin(); 2])
+            .collect();
+        queue.write(packet(tone, 2, 48_000).unwrap());
+
+        let paused: Vec<f32> = chain.by_ref().take(256).collect();
+        assert!(
+            paused.iter().all(|sample| *sample == 0.),
+            "heard {:?} while paused",
+            &paused[..6]
+        );
+        player.play();
+        assert!(chain.take(256).any(|sample| sample != 0.));
     }
 
     /// A player and the chain its queue plays through, as an output opens them.

@@ -165,6 +165,11 @@ impl Queue {
         self.edit(cx, |order| order.refresh(fresh));
     }
 
+    /// Drops what is still to come of `ids`, keeping the current track and what already played.
+    pub(crate) fn remove_upcoming(&mut self, ids: &[TrackId], cx: &mut Context<Self>) {
+        self.edit(cx, |order| order.remove_upcoming(ids));
+    }
+
     /// Drops every occurrence of `ids` and says whether the current track was one of them.
     pub fn remove_tracks(&mut self, ids: &[TrackId], cx: &mut Context<Self>) -> bool {
         self.edit(cx, |order| order.remove_tracks(ids))

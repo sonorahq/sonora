@@ -47,7 +47,6 @@ unit-bpm = { $value } BPM
 unit-kbps = { $value } kbps
 unit-gb = { $value } GB
 unit-mb = { $value } MB
-unit-fps = { $value } FPS
 unit-px = { $value } px
 runtime-seconds = { $seconds }초
 runtime-minutes = { $minutes }분 { $seconds }초
@@ -55,6 +54,7 @@ runtime-hours = { $hours }시간 { $minutes }분
 
 # navigation
 nav-history = 재생 기록
+nav-releases = 최신 발매작
 nav-home = 홈
 nav-search = 검색
 nav-library = 내 라이브러리
@@ -62,11 +62,11 @@ sidebar-library = 라이브러리
 nav-settings = 설정
 account-manage = 계정 관리
 account-label-numbered = { $label } ({$number })
-account-service-server = { $service } · {$server }
 nav-songs = 곡
 nav-albums = 앨범
 nav-playlists = 플레이리스트
 nav-artists = 아티스트
+nav-radio = 라디오
 nav-local = 로컬 음악
 nav-back = 뒤로
 nav-forward = 앞으로
@@ -75,7 +75,24 @@ nav-sidebar = 사이드바 표시/숨기기
 nav-sidebar-right = 가사 및 재생 목록 표시/숨기기
 nav-pinned = 고정됨
 nav-unpin = 고정 해제
-nav-pin-hint = 고정하려면 여기에 놓으십시오.
+nav-pin-hint = 고정하려면 여기에 놓으세요.
+
+# customizing the bars
+panels-customize = 패널 사용자 지정
+panels-title = 패널 사용자 지정
+panels-offers = 추가할 항목
+panels-remove = { $name } 제거
+panels-restore = 초기화
+panels-done = 완료
+panels-separator = 구분선
+toolbar-menu = 도구 모음
+toolbar-sidebar = 사이드바
+toolbar-sidebar-right = 가사 및 재생 목록
+panels-slot-title-start = 제목 표시줄(시작)
+panels-slot-title-end = 제목 표시줄(끝)
+panels-slot-sidebar = 사이드바
+panels-slot-library = 사이드바 라이브러리
+panels-slot-player = 플레이어 바
 library-liked-songs = 즐겨찾기
 library-no-songs = 즐겨찾기한 곡이 아직 없습니다.
 library-no-albums = 저장된 앨범이 아직 없습니다.
@@ -152,6 +169,9 @@ column-tracks = 트랙
 filter-history = 재생 기록 필터링
 history-empty = 재생한 트랙이 여기에 표시됩니다.
 history-not-loaded = 재생 기록을 불러올 수 없습니다.
+filter-stations = 라디오 방송국 필터링
+stations-empty = 스트림 주소를 입력해 방송국을 추가하거나 방송국 플레이리스트를 가져오세요.
+stations-not-loaded = 라디오 방송국을 불러올 수 없습니다.
 history-clear = 기록 지우기
 history-clear-title = 재생 기록 지우기
 history-clear-confirm = 이 기기에서 모든 재생 기록이 삭제됩니다. 이 작업은 되돌릴 수 없습니다.
@@ -188,6 +208,8 @@ kind-song = 곡
 kind-artist = 아티스트
 kind-album = 앨범
 kind-playlist = 플레이리스트
+kind-folder = 폴더
+kind-station = 라디오 방송국
 
 # song languages
 language-ar = 아랍어
@@ -212,10 +234,30 @@ count-songs =
         [one] { $count }곡
        *[other] { $count }곡
     }
+count-releases =
+    { $count ->
+        [one] 발매작 { $count }개
+       *[other] 발매작 { $count }개
+    }
 count-tracks =
     { $count ->
         [one] { $count }트랙
        *[other] { $count }트랙
+    }
+count-stations =
+    { $count ->
+        [one] 방송국 { $count }개
+       *[other] 방송국 { $count }개
+    }
+count-playlists =
+    { $count ->
+        [one] 플레이리스트 { $count }개
+       *[other] 플레이리스트 { $count }개
+    }
+count-folders =
+    { $count ->
+        [one] 폴더 { $count }개
+       *[other] 폴더 { $count }개
     }
 
 # dates
@@ -249,3 +291,4 @@ nav-return-top = 맨 위로 돌아가기
 
 # power
 wake-reason = 음악 재생 중
+autostart-reason = 로그인할 때 Sonora 열기

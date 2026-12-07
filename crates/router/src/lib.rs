@@ -40,14 +40,16 @@ pub enum NavEntry {
     Playlists,
     Radio,
     History,
+    Releases,
     Settings,
     Pins,
 }
 
 impl NavEntry {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Home,
         Self::Search,
+        Self::Releases,
         Self::History,
         Self::Settings,
         Self::Songs,
@@ -68,6 +70,7 @@ impl NavEntry {
             Self::Playlists => "playlists",
             Self::Radio => "radio",
             Self::History => "history",
+            Self::Releases => "releases",
             Self::Settings => "settings",
             Self::Pins => "sidebar-pins",
         }
@@ -83,6 +86,7 @@ impl NavEntry {
             Self::Playlists => "nav-playlists",
             Self::Radio => "nav-radio",
             Self::History => "nav-history",
+            Self::Releases => "nav-releases",
             Self::Settings => "nav-settings",
             Self::Pins => "nav-pinned",
         }
@@ -376,10 +380,14 @@ impl SettingsTab {
 pub enum Destination {
     Home,
     History,
+    /// The new releases of the followed artists, day by day.
+    Releases,
     Library(LibraryTab),
     Album(SharedString),
     Song(SharedString),
     Playlist(SharedString),
+    /// A folder of playlists, by the id its provider's library gives it.
+    Folder(SharedString),
     Artist(SharedString),
     User(SharedString),
     Genre(SharedString),
@@ -390,6 +398,9 @@ pub enum Destination {
     /// The equalizer's own settings page, opened from Sound.
     Equalizer,
     Fullscreen,
+    /// The page that arranges the title bar, the sidebar and the player bar. The bars stand
+    /// ready to take and give up items for as long as it shows.
+    Customize,
 }
 
 impl From<&ui::Pin> for Destination {
@@ -399,6 +410,7 @@ impl From<&ui::Pin> for Destination {
             ui::PinKind::Album => Destination::Album(id),
             ui::PinKind::Artist => Destination::Artist(id),
             ui::PinKind::Playlist => Destination::Playlist(id),
+            ui::PinKind::Folder => Destination::Folder(id),
             ui::PinKind::Song => Destination::Song(id),
             ui::PinKind::Liked => Destination::Library(LibraryTab::Songs),
             ui::PinKind::Station => Destination::Radio,
@@ -445,6 +457,7 @@ impl Destination {
                 | Destination::Settings(_)
                 | Destination::Equalizer
                 | Destination::Fullscreen
+                | Destination::Customize
         )
     }
 }

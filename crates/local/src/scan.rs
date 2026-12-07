@@ -1,11 +1,13 @@
 use std::collections::{HashMap, HashSet};
-use std::io::Read as _;
+use std::fmt::Write as _;
+use std::fs::Metadata;
+use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, UNIX_EPOCH};
 
 use music::progress;
-use music::{Album, ReleaseType, SavedArtist, ScanDepth, ScanReport, Track, TrackId};
+use music::{Album, ItemId, ReleaseType, SavedArtist, ScanDepth, ScanReport, Track, TrackId};
 
 use super::index::{Changes, Index, Remembered};
 use super::remote;
@@ -17,6 +19,17 @@ const SEPARATORS: [char; 8] = ['-', '–', '—', '.', '_', '·', ':', ' '];
 const MAX_READERS: usize = 8;
 /// Working buffer for exact file fingerprints, independent of the size of a music file.
 const HASH_BUFFER: usize = 64 * 1024;
+/// How much a fingerprint reads at each of the start, the middle and the end of a file.
+const SAMPLE: u64 = 64 * 1024;
+/// Opens a fingerprint taken from samples, so it is never mistaken for a whole-file hash that an
+/// older index holds.
+const SAMPLED: &str = "sampled:";
+/// How far, in nanoseconds, a moved file's modification time may stray from the one the index
+/// holds, which covers a filesystem that keeps it to the two seconds FAT does.
+const MOVED_CLOCK: u64 = 2_000_000_000;
+/// How often a scan that changed nothing still looks for covers gone out of use. A song opened
+/// from outside the library leaves its cover behind without any scan changing.
+const IDLE_SWEEP: Duration = Duration::from_secs(24 * 60 * 60);
 
 const AUDIO_EXTENSIONS: &[&str] = &[
     "mp3", "flac", "m4a", "mp4", "aac", "ogg", "oga", "opus", "wav", "aiff", "aif", "aifc", "wv",
@@ -197,14 +210,14 @@ fn scan_running(
         return scanned;
     }
 
-    scanned.report.moved = moved_files(&remembered, &readings, &reached);
+    scanned.report.moved = moved_files(&remembered, &readings, &reached, &progress);
     let by_id: HashMap<&TrackId, &Track> = readings
         .iter()
         .filter_map(|reading| Some((reading.tagged.track.id.as_ref()?, &reading.tagged.track)))
         .collect();
     let existing_albums: HashSet<&str> = readings
         .iter()
-        .filter_map(|reading| reading.tagged.track.album_id.as_deref())
+        .filter_map(|reading| reading.tagged.track.album_id.as_ref().map(ItemId::as_str))
         .collect();
     let mut albums: HashMap<String, HashSet<String>> = HashMap::new();
     for (from_track, to_track) in &scanned.report.moved {
@@ -219,10 +232,13 @@ fn scan_running(
             scanned
                 .report
                 .album_move_paths
-                .entry(from.clone())
+                .entry(from.to_string())
                 .or_default()
                 .push(from_track.clone());
-            albums.entry(from.clone()).or_default().insert(to.clone());
+            albums
+                .entry(from.to_string())
+                .or_default()
+                .insert(to.to_string());
         }
     }
     scanned.report.moved_albums = albums
@@ -248,6 +264,7 @@ fn scan_running(
     scanned.albums = group_albums(&parsed, &looks);
     scanned.artists = group_artists(&parsed, &scanned.portraits, &scanned.albums);
     scanned.tracks = parsed.into_iter().map(|tagged| tagged.track).collect();
+    music::share_text(&mut scanned.tracks);
     if !progress.live() {
         return Scanned::default();
     }
@@ -255,6 +272,20 @@ fn scan_running(
         Ok(()) => {
             index.save(&changes);
             index.retry(&failed_files);
+            // a cover stops being used when a file changed or left, or ages out of a song's
+            // use from outside the library, which changes nothing here
+            if !changes.is_empty() || index.sweep_due(IDLE_SWEEP) {
+                let elsewhere = remembered
+                    .files
+                    .iter()
+                    .filter(|(path, _)| !reached.iter().any(|root| path.starts_with(root)))
+                    .filter_map(|(_, known)| known.tagged.track.cover.as_deref());
+                let held = scanned
+                    .tracks
+                    .iter()
+                    .filter_map(|track| track.cover.as_deref());
+                wire::forget_unused_covers(cache_dir, held.chain(elsewhere));
+            }
         }
         Err(error) => scanned
             .report
@@ -299,7 +330,7 @@ fn read_tags(
                 fresh: false,
             }),
             false => read_one(&found.path, roots, cache_dir).map(|mut tagged| {
-                // The fingerprint hashes the whole file, so an unchanged file keeps the one it has.
+                // The fingerprint reads the file's contents, so an unchanged file keeps its own.
                 if found.known {
                     tagged.fingerprint = remembered
                         .files
@@ -339,7 +370,7 @@ fn read_tags(
             && reading.tagged.fingerprint.is_none()
             && reading.tagged.track.playable
         {
-            match fingerprint(&reading.path, progress) {
+            match fingerprint(&reading.path) {
                 Ok(hash) => {
                     reading.tagged.fingerprint = Some(hash);
                     reading.fresh = true;
@@ -435,7 +466,7 @@ fn look_at_folders(
 ) -> Vec<Look> {
     let named: HashSet<String> = readings
         .iter()
-        .flat_map(|reading| &reading.tagged.track.artist_refs)
+        .flat_map(|reading| reading.tagged.track.artist_refs.iter())
         .map(|artist| wire::artist_id(&artist.name))
         .collect();
 
@@ -488,7 +519,7 @@ fn hang_folder_art(readings: &mut [Reading], looks: &[Look], cache_dir: &Path) {
             .parent()
             .and_then(|dir| art.get(dir))
             .or_else(|| art.get(album))
-            .map(|cover| (*cover).clone());
+            .map(|cover| cover.as_str().into());
     }
 }
 
@@ -505,7 +536,7 @@ fn folder_art(looks: &[Look]) -> HashMap<&Path, &String> {
 fn name_portraits(looks: &[Look], readings: &[Reading]) -> HashMap<String, String> {
     let artists: HashSet<String> = readings
         .iter()
-        .flat_map(|reading| &reading.tagged.track.artist_refs)
+        .flat_map(|reading| reading.tagged.track.artist_refs.iter())
         .map(|artist| wire::artist_id(&artist.name))
         .collect();
 
@@ -529,17 +560,17 @@ fn name_portraits(looks: &[Look], readings: &[Reading]) -> HashMap<String, Strin
 /// when there is one, so a single with different art in the first track does not replace it.
 fn group_albums(parsed: &[Tagged], looks: &[Look]) -> Vec<Album> {
     let art = folder_art(looks);
-    let mut order: Vec<String> = Vec::new();
-    let mut groups: HashMap<String, Vec<usize>> = HashMap::new();
+    let mut order: Vec<&str> = Vec::new();
+    let mut groups: HashMap<&str, Vec<usize>> = HashMap::new();
 
     for (index, tagged) in parsed.iter().enumerate() {
-        let Some(id) = &tagged.track.album_id else {
+        let Some(id) = tagged.track.album_id.as_ref().map(ItemId::as_str) else {
             continue;
         };
         if !groups.contains_key(id) {
-            order.push(id.clone());
+            order.push(id);
         }
-        groups.entry(id.clone()).or_default().push(index);
+        groups.entry(id).or_default().push(index);
     }
 
     order
@@ -577,7 +608,7 @@ fn group_albums(parsed: &[Tagged], looks: &[Look]) -> Vec<Album> {
                 .map(|cover| (*cover).clone());
 
             let mut album =
-                wire::album_from_tracks(&id, &name, &album_artists, &tracks, year, release, label);
+                wire::album_from_tracks(id, &name, &album_artists, &tracks, year, release, label);
             // The album folder's own cover replaces the art the first track brought with it.
             if let Some(cover) = folder_cover {
                 album.cover_large = Some(cover.clone());
@@ -594,7 +625,8 @@ fn group_albums(parsed: &[Tagged], looks: &[Look]) -> Vec<Album> {
 fn album_year(indices: &[usize], parsed: &[Tagged]) -> i32 {
     indices
         .iter()
-        .find_map(|&i| parsed[i].year)
+        .map(|&i| parsed[i].year)
+        .find(|year| *year > 0)
         .or_else(|| {
             parsed[indices[0]]
                 .track
@@ -613,20 +645,30 @@ fn group_artists(
     portraits: &HashMap<String, String>,
     albums: &[Album],
 ) -> Vec<SavedArtist> {
-    let mut order: Vec<String> = Vec::new();
-    let mut groups: HashMap<String, Vec<usize>> = HashMap::new();
+    let mut order: Vec<ItemId> = Vec::new();
+    let mut groups: HashMap<ItemId, Vec<usize>> = HashMap::new();
 
     for (index, tagged) in parsed.iter().enumerate() {
         let track = &tagged.track;
-        for artist_ref in &track.artist_refs {
+        for artist_ref in track.artist_refs.iter() {
             let id = artist_ref
                 .id
                 .clone()
-                .unwrap_or_else(|| wire::artist_id(&artist_ref.name));
+                .unwrap_or_else(|| ItemId::local(wire::artist_id(&artist_ref.name)));
             if !groups.contains_key(&id) {
                 order.push(id.clone());
             }
             groups.entry(id).or_default().push(index);
+        }
+    }
+
+    // The first album that credits each artist, found in one pass rather than once per artist.
+    let mut credited: HashMap<&str, &Album> = HashMap::new();
+    for album in albums {
+        for artist in &album.artist_refs {
+            if let Some(id) = artist.id.as_ref().map(ItemId::as_str) {
+                credited.entry(id).or_insert(album);
+            }
         }
     }
 
@@ -636,24 +678,18 @@ fn group_artists(
             let indices = groups.get(&id)?;
             let name = indices.iter().find_map(|&i| {
                 parsed[i].track.artist_refs.iter().find_map(|artist_ref| {
-                    (artist_ref.id.as_deref() == Some(id.as_str())).then(|| artist_ref.name.clone())
+                    (artist_ref.id.as_ref() == Some(&id)).then(|| artist_ref.name.clone())
                 })
             })?;
             let cover = portraits
-                .get(&id)
+                .get(id.as_str())
                 .cloned()
+                .or_else(|| credited.get(id.as_str())?.cover.clone())
                 .or_else(|| {
-                    albums
+                    indices
                         .iter()
-                        .find(|album| {
-                            album
-                                .artist_refs
-                                .iter()
-                                .any(|album_ref| album_ref.id.as_deref() == Some(id.as_str()))
-                        })
-                        .and_then(|album| album.cover.clone())
-                })
-                .or_else(|| indices.iter().find_map(|&i| parsed[i].track.cover.clone()));
+                        .find_map(|&i| parsed[i].track.cover.as_deref().map(str::to_owned))
+                });
             Some(SavedArtist {
                 id,
                 name,
@@ -667,10 +703,8 @@ fn group_artists(
         .collect()
 }
 
-/// One pass over a folder tree, collecting the audio files to read and the folders to look for
-/// portraits in. A folder whose time matches the index is listed from memory: no listing of it,
-/// and no stat for any file in it but one whose stored row no longer parses. Children come out
-/// sorted either way, so the library holds the same order whichever path a folder took.
+/// Collects audio files and portrait folders in sorted order. The index supplies the listing
+/// for an unchanged folder, and only files with unreadable index rows need a stat in that folder.
 fn walk(
     dir: &Path,
     remembered: &Remembered,
@@ -679,14 +713,23 @@ fn walk(
     progress: &progress::Scan,
     unavailable: &mut Vec<(PathBuf, String)>,
 ) {
-    let Some((mtime, _)) = stat(dir) else {
+    let Some(mtime) = std::fs::metadata(dir)
+        .ok()
+        .and_then(|info| folder_stamp(&info))
+    else {
         unavailable.push((
             dir.to_path_buf(),
             format!("cannot access folder {}", dir.display()),
         ));
         return;
     };
-    let listing = match std::fs::read_dir(dir) {
+    // A folder the index still holds as it is gets listed from memory.
+    let known = remembered.unchanged(dir, mtime);
+    let listing = match known {
+        true => listable(dir).map(|()| None),
+        false => std::fs::read_dir(dir).map(Some),
+    };
+    let listing = match listing {
         Ok(listing) => listing,
         Err(error) => {
             unavailable.push((
@@ -696,7 +739,6 @@ fn walk(
             return;
         }
     };
-    let known = remembered.unchanged(dir, mtime);
     let at = folders.len();
     folders.push(Folder {
         path: dir.to_path_buf(),
@@ -705,8 +747,8 @@ fn walk(
         images: Vec::new(),
     });
 
-    match known {
-        true => {
+    match listing {
+        None => {
             let Some(children) = remembered.children(dir) else {
                 return;
             };
@@ -746,7 +788,7 @@ fn walk(
                 walk(child, remembered, files, folders, progress, unavailable);
             }
         }
-        false => {
+        Some(listing) => {
             let read = match listing.collect::<Result<Vec<_>, _>>() {
                 Ok(read) => read,
                 Err(error) => {
@@ -816,13 +858,48 @@ pub(super) fn is_folder(entry: &std::fs::DirEntry, path: &Path) -> bool {
 /// an immediate rescan notice a rename or edit made in the same second as the preceding scan.
 fn stat(path: &Path) -> Option<(i64, u64)> {
     let metadata = std::fs::metadata(path).ok()?;
+    Some((modified(&metadata)?, metadata.len()))
+}
+
+fn modified(metadata: &Metadata) -> Option<i64> {
     let mtime = metadata
         .modified()
         .ok()?
         .duration_since(UNIX_EPOCH)
         .ok()?
         .as_nanos();
-    Some((i64::try_from(mtime).ok()?, metadata.len()))
+    i64::try_from(mtime).ok()
+}
+
+/// Detects Unix permission changes using the same metadata read that checks the folder.
+#[cfg(unix)]
+fn folder_stamp(metadata: &Metadata) -> Option<i64> {
+    use std::os::unix::fs::MetadataExt as _;
+
+    metadata
+        .ctime()
+        .checked_mul(1_000_000_000)?
+        .checked_add(metadata.ctime_nsec())
+}
+
+/// Uses the directory modification time on platforms without a metadata change time.
+#[cfg(not(unix))]
+fn folder_stamp(metadata: &Metadata) -> Option<i64> {
+    modified(metadata)
+}
+
+/// Whether a folder the index holds as it is can still be listed. On Unix taking listing away
+/// moves the folder's stamp, so it is never opened for this.
+#[cfg(unix)]
+fn listable(_dir: &Path) -> std::io::Result<()> {
+    Ok(())
+}
+
+/// Whether a folder the index holds as it is can still be listed. A change of its ACL moves no
+/// time here, so the folder is opened, though its listing is not read.
+#[cfg(not(unix))]
+fn listable(dir: &Path) -> std::io::Result<()> {
+    std::fs::read_dir(dir).map(drop)
 }
 
 fn dated(name: &str) -> (String, Option<i32>) {
@@ -910,8 +987,41 @@ pub(super) fn is_audio_file(path: &Path) -> bool {
         })
 }
 
-/// Hashes exact file contents; names and directories do not affect move matching.
-fn fingerprint(path: &Path, progress: &progress::Scan) -> std::io::Result<String> {
+/// Hashes the file length and 64 KiB each from the start, middle and end to match moves.
+/// Files up to three samples long are hashed whole.
+fn fingerprint(path: &Path) -> std::io::Result<String> {
+    let mut file = std::fs::File::open(path)?;
+    let length = file.metadata()?.len();
+    let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
+    digest.update(&length.to_le_bytes());
+    let mut buffer = [0u8; SAMPLE as usize];
+    let spans = match length <= 3 * SAMPLE {
+        true => vec![(0, length)],
+        false => vec![
+            (0, SAMPLE),
+            (length / 2 - SAMPLE / 2, SAMPLE),
+            (length - SAMPLE, SAMPLE),
+        ],
+    };
+    for (start, span) in spans {
+        file.seek(SeekFrom::Start(start))?;
+        let mut left = span;
+        while left > 0 {
+            let wanted = SAMPLE.min(left) as usize;
+            let read = file.read(&mut buffer[..wanted])?;
+            if read == 0 {
+                break;
+            }
+            digest.update(&buffer[..read]);
+            left -= read as u64;
+        }
+    }
+    Ok(hex(SAMPLED, digest.finish().as_ref()))
+}
+
+/// Hashes a whole file, the way an index from before sampled fingerprints recorded it. Only a
+/// new file as long as a missing one with such a fingerprint is read for this.
+fn whole_fingerprint(path: &Path, progress: &progress::Scan) -> std::io::Result<String> {
     let mut file = std::fs::File::open(path)?;
     let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
     let mut buffer = [0u8; HASH_BUFFER];
@@ -925,50 +1035,79 @@ fn fingerprint(path: &Path, progress: &progress::Scan) -> std::io::Result<String
         }
         digest.update(&buffer[..read]);
     }
-    Ok(digest
-        .finish()
-        .as_ref()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect())
+    Ok(hex("", digest.finish().as_ref()))
 }
 
-/// Matches a missing indexed file only to one new, byte-identical file in the scanned roots.
+/// `bytes` in lowercase hex after `prefix`, written into one string.
+fn hex(prefix: &str, bytes: &[u8]) -> String {
+    let mut text = String::with_capacity(prefix.len() + bytes.len() * 2);
+    text.push_str(prefix);
+    for byte in bytes {
+        write!(text, "{byte:02x}").ok();
+    }
+    text
+}
+
+/// Matches a missing indexed file only to one new file with the same fingerprint in the scanned
+/// roots. A missing file an older index fingerprinted whole is matched by a whole-file hash of the
+/// new files exactly as long as it, so moves are still found across the change of fingerprint.
+///
+/// A sampled fingerprint leaves most of a file unread, so two edits of one recording can share
+/// it. Such a match also needs the modification time the index holds, which a rename keeps and
+/// so do the copies of `mv`, `cp -p` and file managers, but a file written anew does not.
 fn moved_files(
     remembered: &Remembered,
     readings: &[Reading],
     roots: &[PathBuf],
+    progress: &progress::Scan,
 ) -> Vec<(String, String)> {
     let here: HashSet<&Path> = readings
         .iter()
         .map(|reading| reading.path.as_path())
         .collect();
-    let mut old: HashMap<&str, Vec<&Path>> = HashMap::new();
+    let mut old: HashMap<&str, Vec<(&Path, i64)>> = HashMap::new();
+    let mut whole: HashSet<u64> = HashSet::new();
     for (path, known) in &remembered.files {
         if !here.contains(path.as_path())
             && roots.iter().any(|root| path.starts_with(root))
             && let Some(hash) = known.tagged.fingerprint.as_deref()
         {
-            old.entry(hash).or_default().push(path);
+            if !hash.starts_with(SAMPLED) {
+                whole.insert(known.size);
+            }
+            old.entry(hash).or_default().push((path, known.mtime));
         }
     }
-    let mut new: HashMap<&str, Vec<&Path>> = HashMap::new();
+    let mut new: HashMap<String, Vec<(&Path, i64)>> = HashMap::new();
     for reading in readings {
-        if !remembered.files.contains_key(&reading.path)
-            && let Some(hash) = reading.tagged.fingerprint.as_deref()
+        if remembered.files.contains_key(&reading.path) {
+            continue;
+        }
+        let Some(hash) = &reading.tagged.fingerprint else {
+            continue;
+        };
+        let found = (reading.path.as_path(), reading.mtime);
+        new.entry(hash.clone()).or_default().push(found);
+        if whole.contains(&reading.size)
+            && let Ok(hash) = whole_fingerprint(&reading.path, progress)
         {
-            new.entry(hash).or_default().push(&reading.path);
+            new.entry(hash).or_default().push(found);
         }
     }
     old.into_iter()
-        .filter_map(|(hash, from)| {
-            let to = new.get(hash)?;
-            (from.len() == 1 && to.len() == 1).then(|| {
-                (
-                    wire::track_id(from[0]).to_string(),
-                    wire::track_id(to[0]).to_string(),
-                )
-            })
+        .filter_map(|(hash, gone)| {
+            let (&[(from, before)], Some(&[(to, after)])) =
+                (gone.as_slice(), new.get(hash).map(Vec::as_slice))
+            else {
+                return None;
+            };
+            if hash.starts_with(SAMPLED) && before.abs_diff(after) > MOVED_CLOCK {
+                return None;
+            }
+            Some((
+                wire::track_id(from).to_string(),
+                wire::track_id(to).to_string(),
+            ))
         })
         .collect()
 }
@@ -976,7 +1115,9 @@ fn moved_files(
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::io::Write as _;
     use std::sync::{Mutex, MutexGuard};
+    use std::time::SystemTime;
 
     use lofty::config::WriteOptions;
     use lofty::file::{AudioFile, TaggedFileExt};
@@ -1051,7 +1192,7 @@ mod tests {
             .unwrap();
         let remembered = index.load();
         assert!(remembered.files.contains_key(&sidecar));
-        assert!(remembered.unchanged(&dir, stat(&dir).unwrap().0));
+        assert!(remembered.unchanged(&dir, folder_stamp(&fs::metadata(&dir).unwrap()).unwrap()));
 
         let cached = scan(roots, &dir, &index);
         assert_eq!(cached.tracks.len(), 1);
@@ -1065,6 +1206,75 @@ mod tests {
         assert_eq!(rescanned.tracks.len(), 1);
         assert_eq!(rescanned.tracks[0].id, first.tracks[0].id);
         assert!(sidecar.exists());
+    }
+
+    /// A new file as long as one that left and the same at its start, middle and end, but not
+    /// between them, is not taken for that file moved, while a rename still is.
+    #[test]
+    fn a_file_sampled_like_one_that_left_is_not_its_move() {
+        let _scanning = alone();
+        let (root, dir, index) = scratch();
+        fs::create_dir_all(&dir).unwrap();
+        let roots = std::slice::from_ref(&dir);
+        let (first, second, renamed) = (dir.join("a.flac"), dir.join("b.flac"), dir.join("c.flac"));
+        let write = |path: &Path, between: u8, age: Duration| {
+            super::super::tags::tests::flac(path, &["TITLE=Take"]);
+            let mut audio = vec![0x55; 8 * SAMPLE as usize];
+            audio[2 * SAMPLE as usize] = between;
+            let mut file = fs::File::options().append(true).open(path).unwrap();
+            file.write_all(&audio).unwrap();
+            file.set_modified(SystemTime::now() - age).unwrap();
+        };
+        write(&first, 0, Duration::from_secs(60 * 60));
+        scan(roots, root.path(), &index);
+        let sampled = fingerprint(&first).unwrap();
+
+        fs::remove_file(&first).unwrap();
+        write(&second, 1, Duration::ZERO);
+        assert_eq!(fingerprint(&second).unwrap(), sampled);
+        // a change within the tick of the last scan leaves the folder's stamp as it was
+        index.distrust();
+        let replaced = scan(roots, root.path(), &index);
+        assert_eq!(replaced.report.moved, Vec::new());
+
+        fs::rename(&second, &renamed).unwrap();
+        index.distrust();
+        let moved = scan(roots, root.path(), &index);
+        let ids = (wire::track_id(&second), wire::track_id(&renamed));
+        assert_eq!(
+            moved.report.moved,
+            vec![(ids.0.to_string(), ids.1.to_string())]
+        );
+    }
+
+    /// A cover no file holds goes once it is old enough even when nothing in the library
+    /// changed, though such a scan looks for one only once a day.
+    #[test]
+    fn an_unused_cover_ages_out_of_a_library_that_does_not_change() {
+        let _scanning = alone();
+        let (root, dir, index) = scratch();
+        fs::create_dir_all(&dir).unwrap();
+        let roots = std::slice::from_ref(&dir);
+        super::super::tags::tests::flac(&dir.join("a.flac"), &["TITLE=Take"]);
+        scan(roots, root.path(), &index);
+
+        let covers = root.path().join("local-covers");
+        fs::create_dir_all(&covers).unwrap();
+        let unused = |name: &str| {
+            let path = covers.join(name);
+            fs::write(&path, b"cover").unwrap();
+            let file = fs::File::options().write(true).open(&path).unwrap();
+            let age = Duration::from_secs(15 * 24 * 60 * 60);
+            file.set_modified(SystemTime::now() - age).unwrap();
+            path
+        };
+        let first = unused("first.jpg");
+        scan(roots, root.path(), &index);
+        assert!(!first.exists());
+
+        let second = unused("second.jpg");
+        scan(roots, root.path(), &index);
+        assert!(second.exists());
     }
 
     #[test]
@@ -1212,7 +1422,7 @@ mod tests {
         let embedded = numbered(&scanned, 1).cover.clone().expect("embedded art");
 
         assert!(wire::is_embedded(&embedded, &cache));
-        assert_eq!(scanned.albums[0].cover.as_deref(), Some(embedded.as_str()));
+        assert_eq!(scanned.albums[0].cover.as_deref(), Some(&*embedded));
     }
 
     #[test]

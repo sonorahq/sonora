@@ -1,8 +1,10 @@
 //! The rules of a station, the radio a queue is topped up from so it never runs dry.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
+use music::features::{CollectionRadio, Radio};
 use music::{MusicApi, RadioSeed, Track, TrackId};
 
 /// How few tracks may be left to play before the next stretch of radio is asked for. Asking this
@@ -20,10 +22,25 @@ const BLEND_WIDTH: usize = 3;
 /// How many of a collection's songs a blended radio is seeded from before it ends.
 const BLEND_SEEDS: usize = 24;
 
-/// What a blended radio's continuation starts with, so it is never mistaken for one the provider
-/// handed out. The index of the next seed to use follows on its own line, then every seed, one
-/// per line, so that none of them is ever played as part of the radio.
-const BLEND_MARK: &str = "sonora-blend";
+/// Where a station goes on from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Next {
+    /// The continuation the provider handed out with the last stretch.
+    Provider(String),
+    /// A radio Sonora blends from a collection: every seed song, none of which is ever played as
+    /// part of it, and the one the next stretch starts at.
+    Blend { seeds: Arc<[String]>, at: usize },
+}
+
+impl Next {
+    /// The provider's continuation, or `None` for a blended radio, which no provider continues.
+    pub fn provider(&self) -> Option<&str> {
+        match self {
+            Self::Provider(token) => Some(token),
+            Self::Blend { .. } => None,
+        }
+    }
+}
 
 /// How many stretches in a row have brought nothing new once one lands with `fresh` tracks the
 /// queue had not heard, `dry` being the count before it.
@@ -52,32 +69,36 @@ pub fn unheard(tracks: &mut Vec<Track>, heard: &HashSet<TrackId>) {
 
 /// The radio of the `seed` collection `id`, from its start or from the continuation `from`.
 ///
-/// A provider that builds such a radio itself (`native`) is asked first. Any other, or one that
-/// fails or answers with nothing, gets a blend of the track radios of a few of the collection's
-/// songs picked at random. It opens with the first of them alone, the way a song's radio opens
-/// with the song, so playback starts as soon as the collection is read and the radio follows.
-/// Each later stretch blends a few more of them until the seeds run out, and none of the seeds
-/// is dealt out again.
+/// A provider that builds such a radio itself (`native`, when its seeds name `seed`) is asked
+/// first. Any other, or one that fails or answers with nothing, gets a blend of the track radios
+/// of a few of the collection's songs picked at random. It opens with the first of them alone,
+/// the way a song's radio opens with the song, so playback starts as soon as the collection is
+/// read and the radio follows. Each later stretch blends a few more of them until the seeds run
+/// out, and none of the seeds is dealt out again.
 pub async fn collection_radio(
     client: &dyn MusicApi,
+    radio: &dyn Radio,
+    native: Option<&dyn CollectionRadio>,
     seed: RadioSeed,
     id: &str,
-    native: bool,
-    from: Option<&str>,
-) -> Result<(Vec<Track>, Option<String>)> {
-    if let Some(from) = from {
-        return match from.strip_prefix(BLEND_MARK) {
-            Some(rest) => {
-                let mut lines = rest.lines().filter(|line| !line.is_empty());
-                let at = lines.next().and_then(|at| at.parse().ok()).unwrap_or(0);
-                blend(client, lines.map(str::to_owned).collect(), at).await
-            }
-            None => client.collection_radio(seed, id, Some(from)).await,
-        };
+    from: Option<&Next>,
+) -> Result<(Vec<Track>, Option<Next>)> {
+    match from {
+        Some(Next::Blend { seeds, at }) => return blend(radio, seeds.clone(), *at).await,
+        Some(Next::Provider(token)) => {
+            let (tracks, next) = native
+                .context("the provider builds no radio from a collection")?
+                .collection_radio(seed, id, Some(token))
+                .await?;
+            return Ok((tracks, next.map(Next::Provider)));
+        }
+        None => {}
     }
-    if native {
-        match client.collection_radio(seed, id, None).await {
-            Ok((tracks, next)) if !tracks.is_empty() => return Ok((tracks, next)),
+    if let Some(native) = native.filter(|native| native.seeds().contains(&seed)) {
+        match native.collection_radio(seed, id, None).await {
+            Ok((tracks, next)) if !tracks.is_empty() => {
+                return Ok((tracks, next.map(Next::Provider)));
+            }
             Ok(_) => log::warn!("station: the {seed:?} radio of {id} came back empty, blending"),
             Err(error) => log::warn!("station: no {seed:?} radio of {id}, blending: {error:#}"),
         }
@@ -95,15 +116,15 @@ pub async fn collection_radio(
         .collect::<Vec<_>>();
     fastrand::shuffle(&mut songs);
     songs.truncate(BLEND_SEEDS);
-    let seeds = songs
+    let seeds: Arc<[String]> = songs
         .iter()
         .filter_map(|song| song.provider_id().map(str::to_owned))
-        .collect::<Vec<_>>();
+        .collect();
     let opener = songs
         .into_iter()
         .next()
         .context("the collection has no song to seed a radio")?;
-    Ok((vec![opener], Some(continuation(&seeds, 0))))
+    Ok((vec![opener], Some(Next::Blend { seeds, at: 0 })))
 }
 
 /// A station a queue is following: the track it grew from, the continuation its next stretch is
@@ -111,16 +132,16 @@ pub async fn collection_radio(
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Station {
     seed: String,
-    next: String,
+    next: Next,
     dry: u8,
 }
 
 impl Station {
-    /// The station grown from `seed`, which the provider continues at `next`.
-    pub fn new(seed: impl Into<String>, next: impl Into<String>) -> Self {
+    /// The station grown from `seed`, which goes on from `next`.
+    pub fn new(seed: impl Into<String>, next: Next) -> Self {
         Self {
             seed: seed.into(),
-            next: next.into(),
+            next,
             dry: 0,
         }
     }
@@ -130,15 +151,15 @@ impl Station {
         &self.seed
     }
 
-    /// The continuation the next stretch is asked for with.
-    pub fn next(&self) -> &str {
+    /// Where the next stretch goes on from.
+    pub fn next(&self) -> &Next {
         &self.next
     }
 
     /// The station after a stretch landed with `fresh` tracks the queue had not heard and the
     /// continuation `next`. It is gone when the provider has no more of it, or when it came back
     /// empty [`DRY_LIMIT`] times in a row.
-    pub fn landed(self, fresh: usize, next: Option<String>) -> Option<Self> {
+    pub fn landed(self, fresh: usize, next: Option<Next>) -> Option<Self> {
         let dry = dry_after(self.dry, fresh);
         next.filter(|_| !ran_dry(dry)).map(|next| Self {
             seed: self.seed,
@@ -153,17 +174,17 @@ impl Station {
 /// skipped, and the stretch fails only when every one of them did. It ends the radio once no
 /// seed is left after it.
 async fn blend(
-    client: &dyn MusicApi,
-    seeds: Vec<String>,
+    radio: &dyn Radio,
+    seeds: Arc<[String]>,
     at: usize,
-) -> Result<(Vec<Track>, Option<String>)> {
+) -> Result<(Vec<Track>, Option<Next>)> {
     let round = seeds
         .get(at..(at + BLEND_WIDTH).min(seeds.len()))
         .unwrap_or_default();
     let radios = futures::future::join_all(
         round
             .iter()
-            .map(|seed| async move { client.track_radio(seed, None).await }),
+            .map(|seed| async move { radio.track_radio(seed, None).await }),
     )
     .await;
     let mut failure = None;
@@ -184,13 +205,11 @@ async fn blend(
         return Err(error);
     }
     let after = at + round.len();
-    let next = (after < seeds.len()).then(|| continuation(&seeds, after));
+    let next = (after < seeds.len()).then(|| Next::Blend {
+        seeds: seeds.clone(),
+        at: after,
+    });
     Ok((deal(lanes), next))
-}
-
-/// The continuation of a blended radio of `seeds` whose next stretch starts at seed `at`.
-fn continuation(seeds: &[String], at: usize) -> String {
-    format!("{BLEND_MARK}\n{at}\n{}", seeds.join("\n"))
 }
 
 /// Whether `track` is one of the collection's songs the radio grew from.

@@ -1,13 +1,10 @@
 use gpui::accesskit::Role;
 use gpui::prelude::*;
-use gpui::{App, Context, Entity, FocusHandle, Global, Render, SharedString, Window, div};
+use gpui::{App, Context, Entity, Global, Render, SharedString, Window, div};
 use i18n::t;
 use music::{Track, TrackTags};
 use state::{Io, Sonora, TagState, Tags};
-use ui::{
-    ActiveTheme as _, Button, Dismiss, FORM_CONTEXT, Form, Input, Modal, NextField, Submit, TabBar,
-    Text,
-};
+use ui::{ActiveTheme as _, Button, Form, Input, Modal, ModalFocus, NextField, TabBar, Text};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Sheet {
@@ -38,7 +35,7 @@ impl Sheet {
             Sheet::Album => &[
                 Row::Fields(&[Field::Album]),
                 Row::Names(Credit::Album),
-                Row::Fields(&[Field::Year, Field::Genre]),
+                Row::Fields(&[Field::Date, Field::Genre]),
             ],
             Sheet::Details => &[
                 Row::Fields(&[Field::Composer]),
@@ -127,7 +124,7 @@ enum Field {
     DiscNumber,
     DiscTotal,
     Album,
-    Year,
+    Date,
     Genre,
     Composer,
     Publisher,
@@ -143,7 +140,7 @@ impl Field {
         Self::DiscNumber,
         Self::DiscTotal,
         Self::Album,
-        Self::Year,
+        Self::Date,
         Self::Genre,
         Self::Composer,
         Self::Publisher,
@@ -166,7 +163,7 @@ impl Field {
             Field::DiscNumber => "tags-disc",
             Field::DiscTotal => "tags-disc-total",
             Field::Album => "tags-album",
-            Field::Year => "tags-year",
+            Field::Date => "tags-year",
             Field::Genre => "tags-genre",
             Field::Composer => "tags-composer",
             Field::Publisher => "tags-publisher",
@@ -183,7 +180,7 @@ impl Field {
             Field::DiscNumber => &tags.disc_number,
             Field::DiscTotal => &tags.disc_total,
             Field::Album => &tags.album,
-            Field::Year => &tags.year,
+            Field::Date => &tags.date,
             Field::Genre => &tags.genre,
             Field::Composer => &tags.composer,
             Field::Publisher => &tags.publisher,
@@ -200,7 +197,7 @@ impl Field {
             Field::DiscNumber => &mut tags.disc_number,
             Field::DiscTotal => &mut tags.disc_total,
             Field::Album => &mut tags.album,
-            Field::Year => &mut tags.year,
+            Field::Date => &mut tags.date,
             Field::Genre => &mut tags.genre,
             Field::Composer => &mut tags.composer,
             Field::Publisher => &mut tags.publisher,
@@ -221,8 +218,7 @@ pub(crate) struct TagEditor {
     names: [Vec<Entity<Input>>; 2],
     sheet: Sheet,
     filled: bool,
-    focus: FocusHandle,
-    restore: Option<FocusHandle>,
+    focus: ModalFocus,
 }
 
 struct Installed(Entity<TagEditor>);
@@ -249,8 +245,7 @@ impl TagEditor {
                     names: Credit::ALL.map(|credit| vec![name_input(credit, cx)]),
                     sheet: Sheet::Song,
                     filled: false,
-                    focus: cx.focus_handle(),
-                    restore: None,
+                    focus: ModalFocus::new(cx),
                 }
             });
             cx.set_global(Installed(editor));
@@ -264,19 +259,16 @@ impl TagEditor {
     }
 
     fn show(&mut self, track: Track, window: &mut Window, cx: &mut Context<Self>) {
-        self.restore = window.focused(cx);
         self.sheet = Sheet::Song;
         self.filled = false;
-        window.focus(&self.focus, cx);
+        self.focus.take_own(window, cx);
         self.tags.update(cx, |tags, cx| tags.open(track, cx));
         cx.notify();
     }
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.tags.update(cx, |tags, cx| tags.close(cx));
-        if let Some(focus) = self.restore.take() {
-            window.focus(&focus, cx);
-        }
+        self.focus.release(window, cx);
         cx.notify();
     }
 
@@ -345,20 +337,17 @@ impl TagEditor {
     }
 
     fn bar(&self, cx: &Context<Self>) -> TabBar {
-        TabBar::new("tag-editor-sheets")
-            .name(t!("tags-edit-title"))
-            .items(Sheet::ALL.map(|sheet| {
-                Button::new(sheet.key())
-                    .label(i18n::lookup(sheet.key(), None))
-                    .small()
-                    .ghost()
-                    .selected(self.sheet == sheet)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.sheet = sheet;
-                        Modal::rewind("tag-editor", cx);
-                        cx.notify();
-                    }))
-            }))
+        TabBar::segmented(
+            "tag-editor-sheets",
+            Sheet::ALL.map(|sheet| (sheet, i18n::lookup(sheet.key(), None))),
+            self.sheet,
+            cx.listener(|this, sheet: &Sheet, _, cx| {
+                this.sheet = *sheet;
+                Modal::rewind("tag-editor", cx);
+                cx.notify();
+            }),
+        )
+        .name(t!("tags-edit-title"))
     }
 
     /// The fields of the sheet on show as one form, so Tab walks them in order. Enter and Escape go
@@ -432,9 +421,7 @@ impl Render for TagEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tags = self.tags.read(cx);
         let Some(track) = tags.track().cloned() else {
-            if let Some(focus) = self.restore.take() {
-                ui::focus_after_frame(&focus, window, cx);
-            }
+            self.focus.leave(window, cx);
             return div().into_any_element();
         };
         let theme = *cx.theme();
@@ -458,22 +445,13 @@ impl Render for TagEditor {
         div()
             .absolute()
             .inset_0()
-            .key_context(FORM_CONTEXT)
-            .track_focus(&self.focus)
-            .on_action(cx.listener(|this, _: &Dismiss, window, cx| {
-                cx.stop_propagation();
-                this.close(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &Submit, _, cx| {
-                cx.stop_propagation();
-                this.apply(cx);
-            }))
             .on_action(cx.listener(|this, _: &NextField, window, cx| {
                 cx.stop_propagation();
                 this.focus_first(window, cx);
             }))
             .child(
                 Modal::new("tag-editor", t!("tags-edit-title"))
+                    .focus(self.focus.handle())
                     .w(theme.metrics.cover * 3.2)
                     .h(theme.metrics.cover * 3.6)
                     .detail(SharedString::from(track.name))
@@ -505,7 +483,8 @@ impl Render for TagEditor {
                             .disabled(!ready || saving)
                             .on_click(cx.listener(|this, _, _, cx| this.apply(cx))),
                     )
-                    .on_dismiss(cx.listener(|this, _, window, cx| this.close(window, cx))),
+                    .on_dismiss(cx.listener(|this, _, window, cx| this.close(window, cx)))
+                    .on_submit(cx.listener(|this, _, _, cx| this.apply(cx))),
             )
             .into_any_element()
     }

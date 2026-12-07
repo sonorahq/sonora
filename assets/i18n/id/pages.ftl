@@ -91,7 +91,6 @@ artist-filter-singles = Single
 artist-filter-eps = EP
 artist-appears-on = Muncul di
 album-also-like = Anda mungkin juga suka
-album-tab-artists = Artis
 album-label = ℗ { $label }
 
 # user profile page

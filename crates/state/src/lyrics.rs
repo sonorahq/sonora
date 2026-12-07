@@ -4,9 +4,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{App, Context, Entity, Task};
-use logic::lyrics::{awaits_better, gather, ordered};
+use logic::lyrics::{awaits_better, gather, ordered_with_romanizer};
 use lyrics::LOCAL;
-use music::{LyricsHit, LyricsProvider, LyricsQuery, Track, TrackId, TrackKey};
+use lyrics::romanize::{Romanizer, Scripts};
+use music::{LyricsHit, LyricsProvider, LyricsQuery, Track, TrackId, TrackKey, WritingSystem};
 
 use crate::sheets::{Sheets, Unsaved};
 use crate::{AppSettings, Io, Playback, Queue, QueuePosition, Session, SessionEvent, join};
@@ -34,10 +35,10 @@ pub struct Lyrics {
     picked: bool,
     settled: bool,
     revision: u64,
-    following: Option<String>,
+    following: Option<TrackId>,
     following_query: Option<LyricsQuery>,
     /// The answers looked at most recently, newest first.
-    recent: VecDeque<(String, Found)>,
+    recent: VecDeque<(TrackId, Found)>,
     store: Sheets,
     /// Answers found since the last save, written together once lookups go quiet.
     unsaved: Vec<Unsaved>,
@@ -53,13 +54,23 @@ pub struct Lyrics {
     priority: Vec<String>,
     /// Whether the answer on show was ranked with word-by-word lyrics ahead of the source order.
     worded_first: bool,
+    /// The writing systems the listener reads romanized. Sheets are romanized in these when they
+    /// are ranked for the screen, and turning one on romanizes the sheets on screen again.
+    scripts: Scripts,
     playback: Entity<Playback>,
+    queue: Entity<Queue>,
     session: Entity<Session>,
     settings: Entity<AppSettings>,
     io: Io,
     task: Option<Task<()>>,
     ahead: Option<Task<()>>,
-    ahead_of: Option<String>,
+    ahead_of: Option<TrackId>,
+    /// Rankings being made off the main thread for answers held in memory, by track and stamp.
+    preparing: Vec<(TrackId, u64, Task<()>)>,
+    romanizing: Option<Task<()>>,
+    /// The stamp last given to an answer held in memory, which tells a ranking made ahead of it
+    /// apart from one of an answer it replaced.
+    stamp: u64,
     save: Option<Task<()>>,
     /// Moves the old lyrics.json into the cache database, once.
     _migration: Task<()>,
@@ -92,10 +103,10 @@ impl Lyrics {
             if !matches!(event, SessionEvent::LocalChanged) {
                 return;
             }
-            this.recent.retain(|(id, _)| !music::is_local_id(id));
+            this.recent.retain(|(id, _)| !id.is_local());
             this.ahead = None;
             this.ahead_of = None;
-            if this.following.as_deref().is_some_and(music::is_local_id) {
+            if this.following.as_ref().is_some_and(TrackId::is_local) {
                 this.forget(cx);
                 this.follow(cx);
             }
@@ -109,6 +120,9 @@ impl Lyrics {
             let worded_first = settings.lyrics_word_synced_first();
             let local_online = settings.lyrics_for_local_files();
             let offline = settings.offline_mode();
+            let scripts = scripts_of(settings);
+            let turned_on = !this.scripts.covers(scripts);
+            this.scripts = scripts;
             if on == this.enabled
                 && enabled == this.enabled_providers
                 && priority == this.priority
@@ -116,6 +130,9 @@ impl Lyrics {
                 && local_online == this.local_online
                 && offline == this.offline
             {
+                if turned_on {
+                    this.reromanize(cx);
+                }
                 return;
             }
             this.enabled = on;
@@ -127,6 +144,7 @@ impl Lyrics {
             this.task = None;
             this.ahead = None;
             this.ahead_of = None;
+            this.preparing.clear();
             this.forget(cx);
             this.follow(cx);
         })
@@ -135,6 +153,7 @@ impl Lyrics {
         let enabled_providers = settings.read(cx).lyrics_providers().to_vec();
         let priority = settings.read(cx).lyrics_provider_priority();
         let worded_first = settings.read(cx).lyrics_word_synced_first();
+        let scripts = scripts_of(settings.read(cx));
         let store = Sheets::new(storage::Cache::standard());
         let moving = store.clone();
         let migration = cx
@@ -159,13 +178,18 @@ impl Lyrics {
             offline: settings.read(cx).offline_mode(),
             priority,
             worded_first,
+            scripts,
             playback,
+            queue,
             session,
             settings,
             io,
             task: None,
             ahead: None,
             ahead_of: None,
+            preparing: Vec::new(),
+            romanizing: None,
+            stamp: 0,
             save: None,
             _migration: migration,
         }
@@ -175,8 +199,8 @@ impl Lyrics {
         &self.state
     }
 
-    pub fn following(&self) -> Option<&str> {
-        self.following.as_deref()
+    pub fn following(&self) -> Option<&TrackId> {
+        self.following.as_ref()
     }
 
     pub fn hits(&self) -> &[LyricsHit] {
@@ -190,13 +214,16 @@ impl Lyrics {
     /// Looks up the lyrics for a song without changing the sheet the player follows.
     pub(crate) fn for_song(
         &self,
-        id: &str,
+        id: &TrackId,
         track: &Track,
         cx: &App,
     ) -> Task<Result<music::Lyrics, LyricsState>> {
         let query = self.query(track, id, cx);
-        if self.following.as_deref() == Some(id)
-            && self.following_query.as_ref() == Some(&query)
+        if self.following.as_ref() == Some(id)
+            && self
+                .following_query
+                .as_ref()
+                .is_some_and(|following| following.asks_same(&query))
             && self.state == LyricsState::Ready
             && let Some(hit) = self.current()
         {
@@ -206,6 +233,7 @@ impl Lyrics {
         let settings = self.settings.read(cx);
         let priority = settings.lyrics_provider_priority();
         let worded_first = settings.lyrics_word_synced_first();
+        let scripts = scripts_of(settings);
         let (enabled, asked) = self.sources(id, cx);
         let cached = match self.recent.iter().find(|(held, _)| held == id) {
             Some((_, found)) => Task::ready(Some(found.clone())),
@@ -237,7 +265,9 @@ impl Lyrics {
             }
 
             let instrumental = lyrics::instrumental(&query, &hits);
-            let ranked = ordered(&query, hits, &priority, worded_first);
+            let mut romanizer = Romanizer::new(scripts);
+            let ranked =
+                ordered_with_romanizer(&query, hits, &priority, worded_first, &mut romanizer);
             let state = state_for(&ranked, instrumental);
             if all_failed && state == LyricsState::Missing {
                 return Err(LyricsState::Failed(
@@ -275,23 +305,24 @@ impl Lyrics {
         if !self.enabled {
             return self.forget(cx);
         }
+        // playback ticks twice a second, almost always with the same track
+        if self.still_following(cx) {
+            return;
+        }
         let shown = self.playback.read(cx).shown_track(cx);
         let Some(track) = shown.as_ref() else {
             return self.forget(cx);
         };
-        // the lyrics cache keys a track by its text form, as it was stored
-        let Some(id) = track
-            .id
-            .as_ref()
-            .filter(|id| !id.is_station())
-            .map(TrackId::to_string)
-        else {
+        let Some(id) = track.id.as_ref().filter(|id| !id.is_station()) else {
             return self.forget(cx);
         };
-        let id = id.as_str();
         let query = self.query(track, id, cx);
-        if self.following.as_deref() == Some(id) {
-            if self.following_query.as_ref() == Some(&query) {
+        if self.following.as_ref() == Some(id) {
+            if self
+                .following_query
+                .as_ref()
+                .is_some_and(|following| following.asks_same(&query))
+            {
                 return;
             }
             self.task = None;
@@ -312,39 +343,231 @@ impl Lyrics {
         if !self.reads_file(&id, cx)
             && let Some(found) = self.recall(&id)
             && found.usable(&query, &self.enabled_providers)
-            && self
+        {
+            let covered = self
                 .asked(&id, cx)
                 .iter()
-                .all(|provider| found.covers(provider))
-        {
-            self.show(&found, &query, cx);
+                .all(|provider| found.covers(provider));
+            let ahead = match self.ahead_of.as_ref() == Some(&id) {
+                true => {
+                    self.ahead_of = None;
+                    self.ahead.take()
+                }
+                false => None,
+            };
+            self.show(&id, &found, &query, cx);
+            // A source that has not answered yet, such as one that failed last time, is asked
+            // again behind the held answer, which stays up unless that source beats it. The
+            // lookup ranks the held answer along with what arrives, so it takes over from a
+            // ranking `show` started.
+            if !covered {
+                self.settled = false;
+                self.task = Some(ahead.unwrap_or_else(|| self.fetch(id, track, cx)));
+            }
             return;
         }
         self.load(id, track, cx);
     }
 
-    /// Puts what `found` holds from the enabled sources on screen as the settled answer.
-    fn show(&mut self, found: &Found, query: &LyricsQuery, cx: &mut Context<Self>) {
-        let settings = self.settings.read(cx);
-        let hits: Vec<LyricsHit> = found
-            .hits
-            .iter()
-            .filter(|hit| settings.lyrics_provider_enabled(hit.source))
-            .cloned()
-            .collect();
-        let priority = settings.lyrics_provider_priority();
-        let worded_first = settings.lyrics_word_synced_first();
-        let instrumental = lyrics::instrumental(query, &hits);
+    /// Checks the local track against the current query without cloning it. Steered tracks
+    /// return false so [`Self::follow`] can compare their snapshots.
+    fn still_following(&self, cx: &App) -> bool {
+        let (Some(following), Some(query)) =
+            (self.following.as_ref(), self.following_query.as_ref())
+        else {
+            return false;
+        };
+        let playback = self.playback.read(cx);
+        if playback.steered(cx).is_some() {
+            return false;
+        }
+        let Some(track) = playback.track() else {
+            return false;
+        };
+        track
+            .id
+            .as_ref()
+            .is_some_and(|id| !id.is_station() && *id == *following)
+            && asks(
+                query,
+                track,
+                self.session.read(cx).track_slug(following),
+                following,
+            )
+    }
+
+    /// Puts the held answer on screen as ranked for the current settings. Without that ranking
+    /// it ranks one off the main thread and keeps a ranking of the same sources up meanwhile.
+    fn show(&mut self, id: &TrackId, found: &Found, query: &LyricsQuery, cx: &mut Context<Self>) {
+        let ranking = self.ranking(query.clone());
+        if let Some(shown) = found.shown.as_ref().filter(|shown| {
+            shown.ranking.query.asks_same(&ranking.query)
+                && shown.ranking.enabled == ranking.enabled
+        }) {
+            if shown.ranking.ranks_like(&ranking) {
+                log::debug!("lyrics: showing the answer ranked ahead");
+                return self.put(shown, cx);
+            }
+            self.hits = shown.hits.clone();
+            self.state = state_for(&self.hits, shown.instrumental);
+        } else {
+            self.hits.clear();
+            self.state = LyricsState::Loading;
+        }
+        cx.notify();
+        let (hits, stamp, id) = (found.hits.clone(), found.stamp, id.to_owned());
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let shown = cx
+                .background_executor()
+                .spawn(async move { Arc::new(ranking.show(&hits)) })
+                .await;
+            this.update(cx, |this, cx| {
+                this.remember(&id, stamp, shown.clone());
+                if this.finished(&id) {
+                    this.put(&shown, cx);
+                }
+            })
+            .ok();
+        }));
+    }
+
+    /// Puts a settled ranking on screen.
+    fn put(&mut self, shown: &Shown, cx: &mut Context<Self>) {
         self.task = None;
         self.settled = true;
-        self.hits = ordered(query, hits, &priority, worded_first);
-        self.state = state_for(&self.hits, instrumental);
+        self.pin(shown.hits.clone(), None);
+        self.state = state_for(&self.hits, shown.instrumental);
         cx.notify();
+        self.catch_up(shown.ranking.scripts, cx);
         self.prefetch(cx);
     }
 
+    /// Ranks the answer held for `id` off the main thread and keeps the ranking with it, so the
+    /// track shows its lyrics the moment it starts, whether it comes up next or is played again.
+    fn prepare(&mut self, id: &TrackId, query: &LyricsQuery, cx: &mut Context<Self>) {
+        let ranking = self.ranking(query.clone());
+        let Some((_, found)) = self.recent.iter().find(|(held, _)| held == id) else {
+            return;
+        };
+        let stamp = found.stamp;
+        let ranked = found
+            .shown
+            .as_ref()
+            .is_some_and(|shown| shown.ranking.ranks_like(&ranking));
+        let ranking_now = self
+            .preparing
+            .iter()
+            .any(|(held, at, _)| held == id && *at == stamp);
+        if ranked || ranking_now {
+            return;
+        }
+        let (hits, key) = (found.hits.clone(), id.to_owned());
+        let task = cx.spawn(async move |this, cx| {
+            let shown = cx
+                .background_executor()
+                .spawn(async move { Arc::new(ranking.show(&hits)) })
+                .await;
+            this.update(cx, |this, _| {
+                this.preparing
+                    .retain(|(held, at, _)| *held != key || *at != stamp);
+                this.remember(&key, stamp, shown);
+            })
+            .ok();
+        });
+        self.preparing.push((id.to_owned(), stamp, task));
+    }
+
+    /// Keeps a ranking with the answer held for `id`, unless another answer took its place.
+    fn remember(&mut self, id: &TrackId, stamp: u64, shown: Arc<Shown>) {
+        if let Some((_, found)) = self
+            .recent
+            .iter_mut()
+            .find(|(held, found)| held == id && found.stamp == stamp)
+        {
+            found.shown = Some(shown);
+        }
+    }
+
+    /// What a ranking for the screen is made with now, for `query`: the settings this entity
+    /// follows, which its settings observer keeps current.
+    fn ranking(&self, query: LyricsQuery) -> Ranking {
+        Ranking {
+            query,
+            enabled: self.enabled_providers.clone(),
+            priority: self.priority.clone(),
+            worded_first: self.worded_first,
+            scripts: self.scripts,
+        }
+    }
+
+    /// Whether `ranking` is what [`Self::ranking`] makes now for `track` under `id`, compared
+    /// field by field instead of built.
+    fn ranks_now(&self, ranking: &Ranking, track: &Track, id: &TrackId, cx: &App) -> bool {
+        ranking.enabled == self.enabled_providers
+            && ranking.priority == self.priority
+            && ranking.worded_first == self.worded_first
+            && ranking.scripts == self.scripts
+            && asks(
+                &ranking.query,
+                track,
+                self.session.read(cx).track_slug(id),
+                id,
+            )
+    }
+
+    /// Romanizes the sheets on screen again when they were ranked for fewer scripts than the
+    /// listener reads now, which happens when one is turned on while they are ranked.
+    fn catch_up(&mut self, romanized: Scripts, cx: &mut Context<Self>) {
+        if !romanized.covers(self.scripts) {
+            self.reromanize(cx);
+        }
+    }
+
+    /// Romanizes the current sheets in the background. Applies the result only when the same
+    /// sheets are still on screen and at least one gained a romanization.
+    fn reromanize(&mut self, cx: &mut Context<Self>) {
+        if self.hits.is_empty() {
+            return;
+        }
+        let shown = self.hits.clone();
+        let mut hits = shown.clone();
+        let scripts = self.scripts;
+        self.romanizing = Some(cx.spawn(async move |this, cx| {
+            let hits = cx
+                .background_executor()
+                .spawn(async move {
+                    Romanizer::new(scripts).hits(&mut hits);
+                    hits
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                let current = this.hits.len() == shown.len()
+                    && this
+                        .hits
+                        .iter()
+                        .zip(&shown)
+                        .all(|(now, then)| unchanged(&now.lyrics, &then.lyrics));
+                // a script turned on that no sheet on screen is written in changes nothing, and
+                // must not put the sheet up again
+                let fresh = hits
+                    .iter()
+                    .zip(&shown)
+                    .any(|(romanized, then)| !unchanged(&romanized.lyrics, &then.lyrics));
+                if !current || !fresh {
+                    return;
+                }
+                for (now, romanized) in this.hits.iter_mut().zip(hits) {
+                    now.lyrics = romanized.lyrics;
+                }
+                this.revision = this.revision.wrapping_add(1);
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
     /// The answer held in memory for `id`, which becomes the most recently used.
-    fn recall(&mut self, id: &str) -> Option<Found> {
+    fn recall(&mut self, id: &TrackId) -> Option<Found> {
         let index = self.recent.iter().position(|(held, _)| held == id)?;
         let entry = self.recent.remove(index)?;
         let found = entry.1.clone();
@@ -352,19 +575,23 @@ impl Lyrics {
         Some(found)
     }
 
-    fn recalls(&self, id: &str) -> bool {
+    fn recalls(&self, id: &TrackId) -> bool {
         self.recent.iter().any(|(held, _)| held == id)
     }
 
-    /// Holds `found` in memory as the newest answer, letting the oldest go past `RECENT`.
-    fn hold(&mut self, id: String, found: Found) {
+    /// Holds `found` in memory as the newest answer, letting the oldest go past `RECENT`, and
+    /// returns the stamp it is held under.
+    fn hold(&mut self, id: TrackId, mut found: Found) -> u64 {
+        self.stamp += 1;
+        found.stamp = self.stamp;
         self.recent.retain(|(held, _)| *held != id);
         self.recent.push_front((id, found));
         self.recent.truncate(RECENT);
+        self.stamp
     }
 
     /// Reads the answer stored for `id` off the main thread.
-    fn stored(&self, id: &str, track: &Track, cx: &App) -> Task<Option<Found>> {
+    fn stored(&self, id: &TrackId, track: &Track, cx: &App) -> Task<Option<Found>> {
         let key = self.key(id, track, cx);
         let known: Vec<&'static str> = self
             .providers
@@ -373,21 +600,24 @@ impl Lyrics {
             .collect();
         let store = self.store.clone();
         cx.background_executor().spawn(async move {
-            store
-                .get(&key, &known)
-                .map(|(hits, answered)| Found { hits, answered })
+            store.get(&key, &known).map(|(hits, answered)| Found {
+                hits,
+                answered,
+                stamp: 0,
+                shown: None,
+            })
         })
     }
 
     /// One key per track. The stored answer covers every service that has replied, whichever
     /// are enabled now, and the selection is applied when it is shown. Services that replied
     /// empty are asked again while the stored answer holds nothing usable.
-    fn key(&self, id: &str, track: &Track, cx: &App) -> String {
-        let key = match self.session.read(cx).slug_for(id) {
+    fn key(&self, id: &TrackId, track: &Track, cx: &App) -> String {
+        let key = match self.session.read(cx).track_slug(id) {
             Some(slug) => format!("{slug}:{id}:lyrics"),
             None => format!("{id}:lyrics"),
         };
-        if !music::is_local_id(id) {
+        if !id.is_local() {
             return key;
         }
         let mut hash = std::collections::hash_map::DefaultHasher::new();
@@ -397,7 +627,7 @@ impl Lyrics {
 
     /// The providers a lookup for `id` may ask. The file's own lyrics are read only for a local
     /// file, and the services only when its metadata may go online.
-    fn asked(&self, id: &str, cx: &App) -> Vec<Arc<dyn LyricsProvider>> {
+    fn asked(&self, id: &TrackId, cx: &App) -> Vec<Arc<dyn LyricsProvider>> {
         let online = self.online(id, cx);
         let reads_file = self.reads_file(id, cx);
         let settings = self.settings.read(cx);
@@ -413,7 +643,7 @@ impl Lyrics {
     }
 
     /// Sources whose cached sheets may be shown and sources this lookup may contact.
-    fn sources(&self, id: &str, cx: &App) -> (Vec<&'static str>, Vec<Arc<dyn LyricsProvider>>) {
+    fn sources(&self, id: &TrackId, cx: &App) -> (Vec<&'static str>, Vec<Arc<dyn LyricsProvider>>) {
         let settings = self.settings.read(cx);
         let enabled = self
             .providers
@@ -428,31 +658,36 @@ impl Lyrics {
         (enabled, asked)
     }
 
-    fn query(&self, track: &Track, id: &str, cx: &App) -> LyricsQuery {
-        let key = self.session.read(cx).slug_for(id).map(|provider| TrackKey {
-            provider,
-            id: id.to_owned(),
-        });
+    fn query(&self, track: &Track, id: &TrackId, cx: &App) -> LyricsQuery {
+        let key = self
+            .session
+            .read(cx)
+            .provider_for(id)
+            .map(|provider| TrackKey {
+                provider: provider.slug(),
+                kind: provider.kind(),
+                id: id.to_string(),
+            });
         query_for(track, key)
     }
 
     /// Whether the services may be asked about this track, which a local file only allows when
     /// the user lets its metadata go online.
-    fn online(&self, id: &str, cx: &App) -> bool {
-        !music::is_local_id(id) || self.settings.read(cx).lyrics_for_local_files()
+    fn online(&self, id: &TrackId, cx: &App) -> bool {
+        !id.is_local() || self.settings.read(cx).lyrics_for_local_files()
     }
 
-    fn reads_file(&self, id: &str, cx: &App) -> bool {
-        music::is_local_id(id) && self.settings.read(cx).lyrics_provider_enabled(LOCAL)
+    fn reads_file(&self, id: &TrackId, cx: &App) -> bool {
+        id.is_local() && self.settings.read(cx).lyrics_provider_enabled(LOCAL)
     }
 
     /// Ends a lookup's bookkeeping; true when it was for the track on screen.
-    fn finished(&mut self, id: &str) -> bool {
-        let current = self.following.as_deref() == Some(id);
+    fn finished(&mut self, id: &TrackId) -> bool {
+        let current = self.following.as_ref() == Some(id);
         if current {
             self.task = None;
         }
-        if self.ahead_of.as_deref() == Some(id) {
+        if self.ahead_of.as_ref() == Some(id) {
             self.ahead_of = None;
         }
         current
@@ -474,12 +709,12 @@ impl Lyrics {
         cx.notify();
     }
 
-    fn load(&mut self, id: String, track: Track, cx: &mut Context<Self>) {
+    fn load(&mut self, id: TrackId, track: Track, cx: &mut Context<Self>) {
         self.hits.clear();
         self.state = LyricsState::Loading;
         cx.notify();
 
-        if self.ahead_of.as_deref() == Some(id.as_str()) && self.ahead.is_some() {
+        if self.ahead_of.as_ref() == Some(&id) && self.ahead.is_some() {
             self.task = self.ahead.take();
             self.ahead_of = None;
             return;
@@ -488,60 +723,100 @@ impl Lyrics {
     }
 
     fn prefetch(&mut self, cx: &mut Context<Self>) {
-        if !self.enabled || self.task.is_some() {
+        if !self.enabled || self.task.is_some() || self.ahead_settled(cx) {
             return;
         }
         let queue = self.playback.read(cx).shown_queue(cx);
         let Some(track) = queue.track(QueuePosition::Upcoming(0), cx) else {
             return;
         };
-        let Some(id) = track
-            .id
-            .as_ref()
-            .filter(|id| !id.is_station())
-            .map(TrackId::to_string)
-        else {
+        let Some(id) = track.id.clone().filter(|id| !id.is_station()) else {
             return;
         };
-        if self.ahead_of.as_deref() == Some(id.as_str()) || self.recalls(&id) {
+        if self.ahead_of.as_ref() == Some(&id) {
+            return;
+        }
+        if self.recalls(&id) {
+            // an answer held from an earlier play is ranked ahead like one looked up for it,
+            // except a file's own lyrics, which are read again on every play
+            if !self.reads_file(&id, cx) {
+                let query = self.query(&track, &id, cx);
+                self.prepare(&id, &query, cx);
+            }
             return;
         }
         self.ahead_of = Some(id.clone());
         self.ahead = Some(self.fetch(id, track, cx));
     }
 
-    /// Looks a track up: in memory, then in the cache database, then with the providers. Only
-    /// the services that have not answered for this track are asked, unless nothing usable is
-    /// stored, and a file's own lyrics are read again on every play. What the cache holds is
-    /// shown alongside the new answers.
-    fn fetch(&mut self, id: String, track: Track, cx: &mut Context<Self>) -> Task<()> {
-        let settings = self.settings.read(cx);
-        let priority = settings.lyrics_provider_priority();
-        let worded_first = settings.lyrics_word_synced_first();
+    /// Checks the local queue for an upcoming track that still needs a lookup or ranking.
+    /// Steered queues return false so [`Self::prefetch`] can read their snapshots.
+    fn ahead_settled(&self, cx: &App) -> bool {
+        if self.playback.read(cx).steered(cx).is_some() {
+            return false;
+        }
+        let Some(track) = self.queue.read(cx).upcoming().next() else {
+            return true;
+        };
+        let Some(id) = track.id.as_ref().filter(|id| !id.is_station()) else {
+            return true;
+        };
+        self.ahead_of.as_ref().is_some_and(|ahead| id == ahead)
+            || self.recent.iter().any(|(held, found)| {
+                id == held
+                    && (found
+                        .shown
+                        .as_ref()
+                        .is_some_and(|shown| self.ranks_now(&shown.ranking, track, held, cx))
+                        || self.reads_file(held, cx)
+                        || self
+                            .preparing
+                            .iter()
+                            .any(|(at, stamp, _)| at == held && *stamp == found.stamp))
+            })
+    }
+
+    /// Looks in memory and on disk before asking providers for missing answers or fresh file
+    /// tags. Ranks cached and incoming sheets together in the background as replies arrive.
+    fn fetch(&mut self, id: TrackId, track: Track, cx: &mut Context<Self>) -> Task<()> {
         let (enabled, asked) = self.sources(&id, cx);
         let key = self.key(&id, &track, cx);
         let remembered = self.recall(&id);
         let stored = remembered.is_none().then(|| self.stored(&id, &track, cx));
         let query = self.query(&track, &id, cx);
+        let ranking = Arc::new(self.ranking(query.clone()));
         let io = self.io.clone();
         cx.spawn(async move |this, cx| {
             let cached = match stored {
                 Some(stored) => stored.await,
                 None => remembered,
             };
-            if let Some(found) = &cached {
-                let held = found.clone();
-                let id = id.clone();
-                this.update(cx, |this, _| this.hold(id, held)).ok();
+            let mut cached = cached;
+            if let Some(found) = cached.as_mut() {
+                let (held, id, query) = (found.clone(), id.clone(), query.clone());
+                // the copy shown below has to carry the stamp, so its ranking is kept with it
+                let stamp = this.update(cx, |this, cx| {
+                    let stamp = this.hold(id.clone(), held);
+                    // An answer read ahead of its song is ranked for the screen at once, so a
+                    // skip to it finds it ready while a source is still being asked.
+                    if this.following.as_ref() != Some(&id) {
+                        this.prepare(&id, &query, cx);
+                    }
+                    stamp
+                });
+                if let Ok(stamp) = stamp {
+                    found.stamp = stamp;
+                }
             }
             let cached = cached.unwrap_or_default();
             let providers = cached.pending(asked, &query, &enabled);
             if providers.is_empty() {
-                this.update(cx, |this, cx| {
-                    if this.finished(&id) {
+                this.update(cx, |this, cx| match this.finished(&id) {
+                    true => {
                         log::debug!("lyrics: showing the stored answer");
-                        this.show(&cached, &query, cx);
+                        this.show(&id, &cached, &query, cx);
                     }
+                    false => this.prepare(&id, &query, cx),
                 })
                 .ok();
                 return;
@@ -553,18 +828,33 @@ impl Lyrics {
             if !held.is_empty() {
                 sender.send((None, held)).ok();
             }
-            let mut pending: Vec<&'static str> =
+            let requested: Vec<&'static str> =
                 providers.iter().map(|provider| provider.name()).collect();
-            let ranking = query.clone();
+            let mut pending = requested.clone();
             let worker = io.spawn(async move { gather(providers, query, sender).await });
+            let background = cx.background_executor().clone();
+            let mut romanizer = Romanizer::new(ranking.scripts);
             let mut hits = Vec::new();
+            let mut ranked = Vec::new();
+            let mut instrumental = false;
             let mut displayed: Option<LyricsHit> = None;
             let mut synced = false;
 
-            while let Some((from, mut found)) = incoming.recv().await {
+            while let Some((from, found)) = incoming.recv().await {
                 pending.retain(|name| Some(*name) != from);
-                hits.append(&mut found);
-                let ranked = ordered(&ranking, hits.clone(), &priority, worded_first);
+                // Reshaping a karaoke sheet and romanizing what survives the ranking can take
+                // milliseconds, so it never runs on the main thread. The romanizer goes along,
+                // so a sheet seen in an earlier ranking is not romanized again.
+                let order = ranking.clone();
+                (hits, ranked, instrumental, romanizer) = background
+                    .spawn(async move {
+                        let mut hits = hits;
+                        hits.extend(found);
+                        let instrumental = lyrics::instrumental(&order.query, &hits);
+                        let ranked = order.order(hits.clone(), &mut romanizer);
+                        (hits, ranked, instrumental, romanizer)
+                    })
+                    .await;
                 let Some(best) = ranked.first().cloned() else {
                     continue;
                 };
@@ -573,14 +863,20 @@ impl Lyrics {
                     displayed = Some(best);
                 }
                 let waiting = displayed.as_ref().is_some_and(|displayed| {
-                    awaits_better(&ranking, displayed, &pending, &priority, worded_first)
+                    awaits_better(
+                        &ranking.query,
+                        displayed,
+                        &pending,
+                        &ranking.priority,
+                        ranking.worded_first,
+                    )
                 });
-                let anchor = displayed.clone();
+                let (painted, anchor) = (ranked.clone(), displayed.clone());
                 this.update(cx, |this, cx| {
-                    if this.following.as_deref() != Some(id.as_str()) {
+                    if this.following.as_ref() != Some(&id) {
                         return;
                     }
-                    this.paint(ranked, anchor.as_ref(), waiting, cx);
+                    this.paint(painted, anchor.as_ref(), waiting, ranking.scripts, cx);
                 })
                 .ok();
             }
@@ -592,11 +888,41 @@ impl Lyrics {
                 match answered {
                     Ok(answered) => {
                         crate::Network::reached(cx);
-                        this.keep(id, key, cached, &hits, answered, cx);
+                        // Failed requests can leave old sheets in the cache that this ranking
+                        // did not see.
+                        let reusable = !this.reads_file(&id, cx)
+                            && !cached.hits.iter().any(|hit| {
+                                enabled.contains(&hit.source)
+                                    && requested.contains(&hit.source)
+                                    && !answered.contains(&hit.source)
+                            });
+                        let stamp = this.keep(id.clone(), key, cached, &hits, answered, cx);
+                        match stamp {
+                            Some(stamp) if reusable => this.remember(
+                                &id,
+                                stamp,
+                                Arc::new(Shown {
+                                    hits: ranked.clone(),
+                                    instrumental,
+                                    ranking: ranking.as_ref().clone(),
+                                }),
+                            ),
+                            // An answer a source left out of is still ranked for the screen
+                            // with everything held, and that source is asked again when it
+                            // shows.
+                            Some(_) if !this.reads_file(&id, cx) => {
+                                this.prepare(&id, &ranking.query, cx);
+                            }
+                            _ => {}
+                        }
                         if current {
-                            let instrumental = lyrics::instrumental(&ranking, &hits);
-                            let ranked = ordered(&ranking, hits, &priority, worded_first);
-                            this.settle(ranked, displayed.as_ref(), instrumental, cx);
+                            this.settle(
+                                ranked,
+                                displayed.as_ref(),
+                                instrumental,
+                                ranking.scripts,
+                                cx,
+                            );
                         }
                     }
                     Err(error) => {
@@ -613,17 +939,14 @@ impl Lyrics {
         })
     }
 
-    /// Shows an answer that arrived while others are still being looked for.
-    ///
-    /// A synced sheet settles the question the moment it turns up, unless `waiting` says a
-    /// source that could still beat it has not answered yet. Short of that, the first synced
-    /// answer is put up and nothing replaces it until the question settles, and an untimed one
-    /// is not shown at all while something better could still arrive.
+    /// Shows the first synced sheet as replies arrive. A synced sheet settles the lookup when
+    /// no pending source can beat it.
     fn paint(
         &mut self,
         ranked: Vec<LyricsHit>,
         displayed: Option<&LyricsHit>,
         waiting: bool,
+        romanized: Scripts,
         cx: &mut Context<Self>,
     ) {
         if self.settled {
@@ -643,6 +966,7 @@ impl Lyrics {
             true => log::debug!("lyrics: showing the first synced answer while the rest arrive"),
         }
         self.apply(ranked, displayed, cx);
+        self.catch_up(romanized, cx);
     }
 
     fn apply(
@@ -673,24 +997,25 @@ impl Lyrics {
             .or_else(|| ranked.first())
     }
 
-    /// Replaces each successful source's stored answer with what it said in this lookup, including
-    /// a source retried after an empty answer. Failed sources keep their previous answers.
+    /// Stores fresh answers and retains the previous answers from failed sources.
+    /// Returns the cache stamp when the lookup can be held in memory.
     fn keep(
         &mut self,
-        id: String,
+        id: TrackId,
         key: String,
         mut found: Found,
         hits: &[LyricsHit],
         answered: Vec<&'static str>,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Option<u64> {
         // A file's own lyrics are read again on every play, so they are never kept.
         if !self.online(&id, cx) {
-            return;
+            return None;
         }
         let answered: Vec<&'static str> =
             answered.into_iter().filter(|name| *name != LOCAL).collect();
         if !answered.is_empty() {
+            found.shown = None;
             found.hits.retain(|hit| !answered.contains(&hit.source));
             found.hits.extend(
                 hits.iter()
@@ -708,7 +1033,7 @@ impl Lyrics {
                 self.schedule_save(cx);
             }
         }
-        self.hold(id, found);
+        Some(self.hold(id, found))
     }
 
     /// Puts up the answer once every source has replied. Unless a word-by-word sheet already
@@ -718,6 +1043,7 @@ impl Lyrics {
         ranked: Vec<LyricsHit>,
         displayed: Option<&LyricsHit>,
         instrumental: bool,
+        romanized: Scripts,
         cx: &mut Context<Self>,
     ) {
         if !self.settled {
@@ -725,6 +1051,7 @@ impl Lyrics {
             self.settled = true;
             self.pin(ranked, displayed);
             self.state = state_for(&self.hits, instrumental);
+            self.catch_up(romanized, cx);
         }
         cx.notify();
         self.prefetch(cx);
@@ -789,6 +1116,12 @@ fn same(left: &LyricsHit, right: &LyricsHit) -> bool {
 struct Found {
     hits: Vec<LyricsHit>,
     answered: Vec<&'static str>,
+    /// Given when the answer is held in memory, so a ranking made ahead is only kept with the
+    /// answer it was made from.
+    stamp: u64,
+    /// The answer as last ranked for the screen, made off the main thread, so showing it again
+    /// with the same settings costs nothing.
+    shown: Option<Arc<Shown>>,
 }
 
 impl Found {
@@ -832,6 +1165,105 @@ impl Found {
     }
 }
 
+/// What ranks hits for the screen besides the hits: the track asked about, the sources the
+/// listener has on and their order, whether word-by-word lyrics come first, and the scripts read
+/// romanized.
+#[derive(Clone, PartialEq)]
+struct Ranking {
+    query: LyricsQuery,
+    enabled: Vec<String>,
+    priority: Vec<String>,
+    worded_first: bool,
+    scripts: Scripts,
+}
+
+impl Ranking {
+    /// Whether `other` ranks the same way for a query that asks the same, so a ranking made
+    /// before the decoder corrected the song's length still stands.
+    fn ranks_like(&self, other: &Ranking) -> bool {
+        self.query.asks_same(&other.query)
+            && self.enabled == other.enabled
+            && self.priority == other.priority
+            && self.worded_first == other.worded_first
+            && self.scripts == other.scripts
+    }
+
+    /// `hits` in the order and shape they are shown in.
+    fn order(&self, hits: Vec<LyricsHit>, romanizer: &mut Romanizer) -> Vec<LyricsHit> {
+        ordered_with_romanizer(
+            &self.query,
+            hits,
+            &self.priority,
+            self.worded_first,
+            romanizer,
+        )
+    }
+
+    /// What `held` has from the enabled sources, ranked for the screen.
+    fn show(&self, held: &[LyricsHit]) -> Shown {
+        let hits: Vec<LyricsHit> = held
+            .iter()
+            .filter(|hit| self.enabled.iter().any(|name| name == hit.source))
+            .cloned()
+            .collect();
+        let instrumental = lyrics::instrumental(&self.query, &hits);
+        Shown {
+            hits: self.order(hits, &mut Romanizer::new(self.scripts)),
+            instrumental,
+            ranking: self.clone(),
+        }
+    }
+}
+
+/// A held answer ranked for the screen, whether it says the track is instrumental, and what it
+/// was ranked with.
+struct Shown {
+    hits: Vec<LyricsHit>,
+    instrumental: bool,
+    ranking: Ranking,
+}
+
+/// The writing systems the listener reads romanized, none while romanization is off.
+fn scripts_of(settings: &AppSettings) -> Scripts {
+    match settings.romanized_lyrics() {
+        true => {
+            let scripts = settings.romanization_scripts();
+            WritingSystem::ALL
+                .into_iter()
+                .filter(|system| scripts.contains(*system))
+                .collect()
+        }
+        false => Scripts::NONE,
+    }
+}
+
+/// Whether `query` asks what [`query_for`] makes of `track` with the key of `provider` and `id`,
+/// compared field by field instead of built and with the length's slack of
+/// [`LyricsQuery::fits_length`].
+fn asks(query: &LyricsQuery, track: &Track, provider: Option<&'static str>, id: &TrackId) -> bool {
+    query.title == track.name
+        && *query.artist == *track.artists
+        && query.album.as_deref() == (!track.album.is_empty()).then_some(&*track.album)
+        && query.fits_length(track.duration)
+        && match (&query.track, provider) {
+            (Some(key), Some(provider)) => key.provider == provider && *id == *key.id,
+            (None, None) => true,
+            _ => false,
+        }
+}
+
+/// Whether a sheet on screen is still the one a romanization was started from: the same lines,
+/// or the same text.
+fn unchanged(now: &music::Lyrics, then: &music::Lyrics) -> bool {
+    match (now, then) {
+        (music::Lyrics::Synced { lines: now }, music::Lyrics::Synced { lines: then }) => {
+            Arc::ptr_eq(now, then)
+        }
+        (now @ music::Lyrics::Plain { .. }, then @ music::Lyrics::Plain { .. }) => now == then,
+        _ => false,
+    }
+}
+
 fn state_for(hits: &[LyricsHit], instrumental: bool) -> LyricsState {
     match (hits.is_empty(), instrumental) {
         (false, _) => LyricsState::Ready,
@@ -843,8 +1275,8 @@ fn state_for(hits: &[LyricsHit], instrumental: bool) -> LyricsState {
 fn query_for(track: &Track, key: Option<TrackKey>) -> LyricsQuery {
     LyricsQuery {
         title: track.name.clone(),
-        artist: track.artists.clone(),
-        album: (!track.album.is_empty()).then(|| track.album.clone()),
+        artist: track.artists.to_string(),
+        album: (!track.album.is_empty()).then(|| track.album.to_string()),
         duration: track.duration,
         track: key,
     }

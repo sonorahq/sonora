@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use music::{Lyrics as Sheet, LyricsHit};
 use serde::{Deserialize, Serialize};
 
-const VERSION: u32 = 6;
+const VERSION: u32 = 7;
 const PASSING: bool = cfg!(debug_assertions);
 const CAPACITY: usize = 500;
 

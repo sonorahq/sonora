@@ -3,7 +3,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, Context, Entity, FontWeight, Render, SharedString, Window, div, svg};
 use i18n::t;
 use state::{Change, Equalizer, FLOAT_BITS, OutputLevel, Signal};
-use ui::{ActiveTheme as _, Button, LevelMeter, Perch, Text, Tipped as _};
+use ui::{ActiveTheme as _, Button, Label, LevelMeter, Perch, Text, Tipped as _};
 
 use super::rows::figure;
 
@@ -28,6 +28,16 @@ pub(super) struct OutputMeter {
     /// The status as last drawn, so the signal's spectrum ticks that leave it as it was draw
     /// nothing.
     status: Status,
+    /// The status's verdict and tooltip as last spelled out, with the status and the language
+    /// they were spelled for, so the meter's reads redraw the strip without formatting them again.
+    said: Option<(Status, i18n::Language, Said)>,
+}
+
+/// The status's short verdict and the tooltip that lists every change.
+#[derive(Clone)]
+struct Said {
+    text: SharedString,
+    tip: SharedString,
 }
 
 /// The clip warning as drawn: the over in tenths of a decibel, and whether lowering the preamp
@@ -93,6 +103,7 @@ impl OutputMeter {
             level,
             status: status(signal.read(cx)),
             warning: None,
+            said: None,
         };
         meter.warning = meter.warning(cx);
         meter
@@ -108,42 +119,32 @@ impl OutputMeter {
         })
     }
 
+    /// The status's verdict and tooltip, spelled out again only once the status or the language
+    /// changed since they last were.
+    fn said(&mut self) -> Said {
+        let language = i18n::language();
+        if let Some((status, spelled, said)) = &self.said
+            && *status == self.status
+            && *spelled == language
+        {
+            return said.clone();
+        }
+        let said = spell(&self.status);
+        self.said = Some((self.status.clone(), language, said.clone()));
+        said
+    }
+
     /// The icon and short verdict at the strip's end, with every change in its tooltip.
     /// Nothing while idle.
-    fn status_element(&self, cx: &App) -> Option<AnyElement> {
+    fn status_element(&mut self, cx: &App) -> Option<AnyElement> {
         let theme = cx.theme();
         let size = theme.text(Text::Small);
-        let (icon, color, text, tip) = match &self.status {
+        let (icon, color) = match &self.status {
             Status::Idle => return None,
-            Status::Perfect { server } => (
-                "icons/circle-check.svg",
-                theme.primary,
-                t!("equalizer-status-bit-perfect"),
-                lines(
-                    std::iter::once(t!("equalizer-status-bit-perfect-detail"))
-                        .chain(server.map(|rate| t!("equalizer-status-server", khz = khz(rate)))),
-                ),
-            ),
-            Status::Altered(changes) => {
-                let labels: Vec<SharedString> = changes.iter().copied().map(label).collect();
-                let mut text = labels
-                    .iter()
-                    .take(INLINE)
-                    .map(SharedString::as_ref)
-                    .collect::<Vec<_>>()
-                    .join(&t!("equalizer-status-separator"));
-                if labels.len() > INLINE {
-                    text.push(' ');
-                    text.push_str(&t!("common-more-count", count = labels.len() - INLINE));
-                }
-                (
-                    "icons/info.svg",
-                    theme.muted_foreground,
-                    text.into(),
-                    lines(std::iter::once(t!("equalizer-status-altered")).chain(labels)),
-                )
-            }
+            Status::Perfect { .. } => ("icons/circle-check.svg", theme.primary),
+            Status::Altered(_) => ("icons/info.svg", theme.muted_foreground),
         };
+        let Said { text, tip } = self.said();
         Some(
             div()
                 .id("equalizer-signal-status")
@@ -205,13 +206,11 @@ impl Render for OutputMeter {
                         .text_color(theme.danger),
                 )
                 .child(
-                    ui::spoken(
-                        "equalizer-overload",
-                        match warning.db < SLIGHT_OVERLOAD {
-                            true => t!("equalizer-overload-slight"),
-                            false => t!("equalizer-overload", db = figure(warning.db, 1)),
-                        },
-                    )
+                    Label::new(match warning.db < SLIGHT_OVERLOAD {
+                        true => t!("equalizer-overload-slight"),
+                        false => t!("equalizer-overload", db = figure(warning.db, 1)),
+                    })
+                    .spoken("equalizer-overload")
                     .min_w_0()
                     .truncate()
                     .font_weight(FontWeight::MEDIUM)
@@ -235,6 +234,25 @@ impl Render for OutputMeter {
     }
 }
 
+impl Alter {
+    /// The short label of the change.
+    fn label(self) -> SharedString {
+        match self {
+            Self::Direct => t!("equalizer-status-direct"),
+            Self::Rounded(from) => t!("equalizer-status-bits", from = from, to = FLOAT_BITS),
+            Self::Normalized => t!("equalizer-status-normalized"),
+            Self::Resampled(from, to) => {
+                t!("equalizer-status-rate", from = khz(from), to = khz(to))
+            }
+            Self::Equalized => t!("equalizer-status-equalized"),
+            Self::Volume => t!("equalizer-status-volume"),
+            Self::Remixed(from, to) => t!("equalizer-status-channels", from = from, to = to),
+            Self::Requantized(Some(from), to) => t!("equalizer-status-bits", from = from, to = to),
+            Self::Requantized(None, to) => t!("equalizer-status-float", to = to),
+        }
+    }
+}
+
 impl From<Change> for Alter {
     fn from(change: Change) -> Self {
         match change {
@@ -250,6 +268,40 @@ impl From<Change> for Alter {
     }
 }
 
+/// The verdict and the tooltip `status` reads as in the language shown. Idle says nothing.
+fn spell(status: &Status) -> Said {
+    match status {
+        Status::Idle => Said {
+            text: SharedString::default(),
+            tip: SharedString::default(),
+        },
+        Status::Perfect { server } => Said {
+            text: t!("equalizer-status-bit-perfect"),
+            tip: lines(
+                std::iter::once(t!("equalizer-status-bit-perfect-detail"))
+                    .chain(server.map(|rate| t!("equalizer-status-server", khz = khz(rate)))),
+            ),
+        },
+        Status::Altered(changes) => {
+            let labels: Vec<SharedString> = changes.iter().copied().map(Alter::label).collect();
+            let mut text = labels
+                .iter()
+                .take(INLINE)
+                .map(SharedString::as_ref)
+                .collect::<Vec<_>>()
+                .join(&t!("equalizer-status-separator"));
+            if labels.len() > INLINE {
+                text.push(' ');
+                text.push_str(&t!("common-more-count", count = labels.len() - INLINE));
+            }
+            Said {
+                text: text.into(),
+                tip: lines(std::iter::once(t!("equalizer-status-altered")).chain(labels)),
+            }
+        }
+    }
+}
+
 /// What the strip says of the signal path right now.
 fn status(signal: &Signal) -> Status {
     let Some(path) = signal.path().filter(|path| path.track.is_some()) else {
@@ -261,22 +313,6 @@ fn status(signal: &Signal) -> Status {
             server: path.server_rate(),
         },
         false => Status::Altered(changes.into_iter().map(Alter::from).collect()),
-    }
-}
-
-fn label(alter: Alter) -> SharedString {
-    match alter {
-        Alter::Direct => t!("equalizer-status-direct"),
-        Alter::Rounded(from) => t!("equalizer-status-bits", from = from, to = FLOAT_BITS),
-        Alter::Normalized => t!("equalizer-status-normalized"),
-        Alter::Resampled(from, to) => {
-            t!("equalizer-status-rate", from = khz(from), to = khz(to))
-        }
-        Alter::Equalized => t!("equalizer-status-equalized"),
-        Alter::Volume => t!("equalizer-status-volume"),
-        Alter::Remixed(from, to) => t!("equalizer-status-channels", from = from, to = to),
-        Alter::Requantized(Some(from), to) => t!("equalizer-status-bits", from = from, to = to),
-        Alter::Requantized(None, to) => t!("equalizer-status-float", to = to),
     }
 }
 

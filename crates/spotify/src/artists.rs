@@ -3,14 +3,16 @@ use std::collections::{HashMap, HashSet};
 use crate::session::Session;
 use anyhow::{Context as _, Result};
 use futures::{StreamExt as _, stream};
+use jiff::civil::Date;
 use spotifyapis::proto::extended_metadata::{
-    AlbumGroup, AlbumType, Artist as ArtistMessage, Image, RelatedCreators, RelatedEntities,
-    Reputation, VisualIdentity,
+    Album as AlbumMessage, AlbumGroup, AlbumType, Artist as ArtistMessage, ArtistHeadline, Image,
+    RelatedCreators, RelatedEntities, Reputation, VisualIdentity,
 };
 
 use crate::{albums, collection, collection::take, wire};
 use music::{
-    Album, AlbumCatalogue, Artist, ArtistCatalogue, ArtistProfile, SUGGESTIONS, SavedArtist, Track,
+    Album, AlbumCatalogue, Artist, ArtistCatalogue, ArtistProfile, ItemId, ReleaseDate,
+    SUGGESTIONS, SavedArtist, Track, UpcomingRelease,
 };
 use spotifyapis::proto::extended_metadata::{ExtensionKind, MetadataKey, MetadataPayload};
 
@@ -18,10 +20,13 @@ const ARTIST_PREFIX: &str = "spotify:artist:";
 const ALBUM_PREFIX: &str = "spotify:album:";
 const UNKNOWN: &str = "Unknown";
 const OVERVIEW_RELEASES: usize = 24;
+/// How many releases of each own group a feed read hydrates in its first round.
+const FEED_HEAD: usize = 8;
 const ARTIST_OVERVIEW: &[ExtensionKind] = &[
     ExtensionKind::ArtistV4,
     ExtensionKind::VisualIdentity,
     ExtensionKind::OnPlatformReputation,
+    ExtensionKind::ArtistHeadline,
 ];
 
 /// Reads the profile and official ranking before hydrating tracks and releases together.
@@ -48,8 +53,17 @@ pub async fn artist(session: &Session, artist_id: &str) -> Result<Artist> {
         .into_iter()
         .take(OVERVIEW_RELEASES)
         .collect::<Vec<_>>();
+    let promoted = take::<ArtistHeadline>(&mut data, ExtensionKind::ArtistHeadline, &uri)
+        .and_then(|headline| headline.release)
+        .map(|release| release.uri)
+        .filter(|uri| {
+            uri.strip_prefix(ALBUM_PREFIX)
+                .and_then(spotifyapis::id::raw_id)
+                .is_some()
+        });
     let ranked = ranked_tracks(session, &artist).await;
-    let (top_tracks, albums) = overview_cards(session, &ranked, &releases).await?;
+    let (top_tracks, albums, upcoming_release) =
+        overview_cards(session, &ranked, &releases, promoted.as_deref()).await?;
     Ok(Artist {
         name: profile.name,
         cover_large: profile.cover_large,
@@ -62,6 +76,7 @@ pub async fn artist(session: &Session, artist_id: &str) -> Result<Artist> {
             .and_then(|stats| audience_count(stats.total_established_user_relationships)),
         top_tracks,
         albums,
+        upcoming_release,
     })
 }
 
@@ -99,6 +114,155 @@ pub async fn catalogue(
         }
     }
     Ok(catalogue_from(&releases, &appearances, &known, top_tracks))
+}
+
+/// Reads the feed releases of several artists in one metadata request per round, one answer per
+/// id in order. Spotify lists an artist's own albums, singles and compilations newest first but
+/// leaves their dates out of the artist record, so each group is hydrated from its head, `FEED_HEAD`
+/// releases at first and twice as many each round, until one older than `since` turns up.
+/// Appearances come in no order, so they are hydrated whole and only when `appearances` asks.
+pub(crate) async fn releases_since(
+    session: &Session,
+    artist_ids: &[String],
+    since: Date,
+    appearances: bool,
+) -> Result<Vec<Result<(ArtistCatalogue, bool)>>> {
+    let uris: Vec<_> = artist_ids
+        .iter()
+        .map(|id| format!("{ARTIST_PREFIX}{id}"))
+        .collect();
+    let mut artists = collection::project(
+        session,
+        &uris,
+        ExtensionKind::ArtistV4,
+        uris.len().max(1),
+        |_, artist: ArtistMessage| Some(artist),
+    )
+    .await
+    .context("cannot read artist metadata")?;
+    let mut feeds: Vec<_> = uris
+        .iter()
+        .map(|uri| {
+            artists
+                .remove(uri)
+                .map(|artist| Feed::new(&artist, appearances))
+        })
+        .collect();
+
+    let mut known = HashMap::new();
+    let mut head = FEED_HEAD;
+    let mut first = true;
+    loop {
+        let mut wanted = Vec::new();
+        for feed in feeds.iter_mut().flatten() {
+            for group in feed.groups.iter().filter(|group| !group.done) {
+                wanted.extend(group.uris[group.read..].iter().take(head).cloned());
+            }
+            if first {
+                wanted.extend(feed.appearances.iter().cloned());
+            }
+        }
+        if wanted.is_empty() {
+            break;
+        }
+        known.extend(albums::metadata(session, &wanted).await?);
+        for feed in feeds.iter_mut().flatten() {
+            feed.advance(head, since, &known);
+        }
+        first = false;
+        head *= 2;
+    }
+
+    Ok(feeds
+        .into_iter()
+        .zip(artist_ids)
+        .map(|(feed, id)| {
+            let feed =
+                feed.with_context(|| format!("Spotify omitted the metadata of artist {id}"))?;
+            let releases: Vec<_> = feed
+                .groups
+                .iter()
+                .flat_map(|group| &group.uris[..group.read])
+                .cloned()
+                .collect();
+            // Appearances keep every release, since two artists' records can share a title.
+            let catalogue = ArtistCatalogue {
+                albums: newest_first(releases.iter().filter_map(|uri| known.get(uri).cloned())),
+                appears_on: feed
+                    .appearances
+                    .iter()
+                    .filter_map(|uri| known.get(uri).cloned())
+                    .collect(),
+                top_tracks: Vec::new(),
+            };
+            Ok((catalogue, feed.older))
+        })
+        .collect())
+}
+
+/// One artist's feed read: its own groups, each read from the head, and its appearances.
+struct Feed {
+    groups: [FeedGroup; 3],
+    appearances: Vec<String>,
+    /// Whether a group reached a release older than the cutoff.
+    older: bool,
+}
+
+/// One of an artist's own release groups, newest first, and how far it has been read.
+struct FeedGroup {
+    uris: Vec<String>,
+    read: usize,
+    done: bool,
+}
+
+impl Feed {
+    fn new(artist: &ArtistMessage, appearances: bool) -> Self {
+        let mut seen = HashSet::new();
+        let groups = [
+            &artist.album_group,
+            &artist.single_group,
+            &artist.compilation_group,
+        ]
+        .map(|groups| {
+            let uris: Vec<_> = group_uris(groups)
+                .filter(|uri| seen.insert(uri.clone()))
+                .collect();
+            FeedGroup {
+                done: uris.is_empty(),
+                uris,
+                read: 0,
+            }
+        });
+        let appearances = match appearances {
+            true => group_uris(&artist.appears_on_group)
+                .filter(|uri| !seen.contains(uri))
+                .collect(),
+            false => Vec::new(),
+        };
+        Self {
+            groups,
+            appearances,
+            older: false,
+        }
+    }
+
+    /// Moves each unfinished group past the `head` releases just hydrated, closing it at the end
+    /// of the group or at a release older than `since`.
+    fn advance(&mut self, head: usize, since: Date, known: &HashMap<String, Album>) {
+        for group in self.groups.iter_mut().filter(|group| !group.done) {
+            let end = (group.read + head).min(group.uris.len());
+            let crossed = group.uris[group.read..end].iter().any(|uri| {
+                known
+                    .get(uri)
+                    .and_then(|album| album.release_date)
+                    .and_then(ReleaseDate::full_day)
+                    .is_some_and(|day| day < since)
+            });
+            group.read = end;
+            group.done = crossed || end == group.uris.len();
+            self.older |= crossed;
+        }
+    }
 }
 
 fn catalogue_from(
@@ -217,19 +381,22 @@ async fn ranked_tracks(session: &Session, artist: &ArtistMessage) -> Vec<String>
     fallback
 }
 
-/// Hydrates tracks, play counts, and album cards in one request per batch.
+/// Hydrates tracks, play counts, and release cards in one request per batch.
 async fn overview_cards(
     session: &Session,
     ranked: &[String],
     releases: &[String],
-) -> Result<(Vec<Track>, Vec<Album>)> {
+    promoted: Option<&str>,
+) -> Result<(Vec<Track>, Vec<Album>, Option<UpcomingRelease>)> {
     let requests = ranked
         .iter()
         .map(|uri| (uri.as_str(), collection::TRACK_DETAILS))
         .chain(
             releases
                 .iter()
-                .map(|uri| (uri.as_str(), &[ExtensionKind::AlbumV4][..])),
+                .map(String::as_str)
+                .chain(promoted)
+                .map(|uri| (uri, &[ExtensionKind::AlbumV4][..])),
         )
         .collect::<Vec<_>>();
     let mut data = collection::extended_batch(session, &requests).await?;
@@ -237,8 +404,18 @@ async fn overview_cards(
         .iter()
         .filter_map(|uri| collection::take_track(&mut data, uri))
         .collect();
+    let upcoming = promoted.and_then(|uri| {
+        let album: AlbumMessage = data
+            .get(&(ExtensionKind::AlbumV4, uri.to_owned()))?
+            .decode()
+            .ok()?;
+        Some(UpcomingRelease {
+            album: albums::album_from(uri, &album),
+            release_at: albums::prerelease_end(&album)?,
+        })
+    });
     let albums = newest_first(release_cards(releases, &mut data));
-    Ok((ranked, albums))
+    Ok((ranked, albums, upcoming))
 }
 
 fn release_cards<'a>(
@@ -381,7 +558,7 @@ pub(super) async fn cards(
     .context("cannot read artist portraits")?;
     Ok(cards
         .into_values()
-        .map(|card| (card.id.clone(), card))
+        .map(|card| (card.id.to_string(), card))
         .collect())
 }
 
@@ -395,7 +572,7 @@ pub(super) fn artist_card(uri: &str, message: &ArtistMessage) -> Option<SavedArt
         name => name,
     };
     Some(SavedArtist {
-        id: id.to_owned(),
+        id: ItemId::provider(id),
         name: name.to_owned(),
         cover,
         added_at: None,

@@ -36,6 +36,13 @@ pub(crate) struct FilterStage {
     state: [[State; SLOTS]; MAX_CHANNELS],
     /// Whether anything runs. While nothing does, samples pass through untouched.
     active: bool,
+    /// Whether a slot or the preamp may still move, so `begin` steps them. Once everything rests
+    /// on its target a frame costs no look at the slots until the next snapshot.
+    settling: bool,
+    /// Whether every filter's state is exactly zero, as after a reset or once silence has rung
+    /// out. A silent sample then comes out silent without running the filters, which is what
+    /// running them would give, so a paused or idle player costs nothing here.
+    hushed: bool,
     frame: u32,
     /// Set for a stream with more channels than there is state for, which passes through.
     bypass: bool,
@@ -101,6 +108,8 @@ impl FilterStage {
             preamp: Ramp::new(0.),
             state: [[State::default(); SLOTS]; MAX_CHANNELS],
             active: false,
+            settling: false,
+            hushed: true,
             frame: 0,
             bypass: false,
         };
@@ -130,18 +139,58 @@ impl FilterStage {
         self.preamp.snap();
         self.reset();
         self.active = self.recount();
+        self.settling = false;
         self.frame = 0;
     }
 
     /// Once per frame, before its first sample: picks up a new curve and moves every
-    /// transition one frame on.
+    /// transition one frame on. Once nothing moves, only a new snapshot has it look again.
     pub(crate) fn begin(&mut self) {
         if let Some((seq, snapshot)) = self.reader.poll(self.seen) {
             self.seen = seq;
             self.take(&snapshot);
+            self.settling = true;
         } else if !self.active && !self.preamp.waiting() {
             return;
         }
+        if self.settling {
+            self.step();
+        }
+        self.frame = self.frame.wrapping_add(1);
+        if self.frame.is_multiple_of(FLUSH_EVERY) {
+            self.flush();
+        }
+    }
+
+    #[inline]
+    pub(crate) fn process(&mut self, channel: usize, sample: f32) -> f32 {
+        if !self.active || self.bypass {
+            return sample;
+        }
+        // Silence into filters at rest comes out as the same silence, bit for bit. Any other
+        // zero leaves them at rest too, so only a sound wakes them.
+        if self.hushed && sample.to_bits() == 0 {
+            return sample;
+        }
+        self.hushed &= sample == 0.;
+        let mut x = f64::from(sample) * self.preamp.current;
+        let states = &mut self.state[channel];
+        for (slot, state) in self.slots[..self.used].iter().zip(states.iter_mut()) {
+            if slot.running {
+                x = state.tick(&slot.current, x);
+            }
+        }
+        x as f32
+    }
+
+    /// Forgets what the filters have heard, for a seek or a format change.
+    pub(crate) fn reset(&mut self) {
+        self.state = [[State::default(); SLOTS]; MAX_CHANNELS];
+        self.hushed = true;
+    }
+
+    /// Moves every slot and the preamp one frame on, and notes whether any of them still moves.
+    fn step(&mut self) {
         for (index, slot) in self.slots.iter_mut().enumerate() {
             if slot.advance(self.rate, self.steps) {
                 for channel in &mut self.state {
@@ -156,30 +205,7 @@ impl FilterStage {
         }
         self.preamp.advance();
         self.active = self.recount();
-        self.frame = self.frame.wrapping_add(1);
-        if self.frame.is_multiple_of(FLUSH_EVERY) {
-            self.flush();
-        }
-    }
-
-    #[inline]
-    pub(crate) fn process(&mut self, channel: usize, sample: f32) -> f32 {
-        if !self.active || self.bypass {
-            return sample;
-        }
-        let mut x = f64::from(sample) * self.preamp.current;
-        let states = &mut self.state[channel];
-        for (slot, state) in self.slots[..self.used].iter().zip(states.iter_mut()) {
-            if slot.running {
-                x = state.tick(&slot.current, x);
-            }
-        }
-        x as f32
-    }
-
-    /// Forgets what the filters have heard, for a seek or a format change.
-    pub(crate) fn reset(&mut self) {
-        self.state = [[State::default(); SLOTS]; MAX_CHANNELS];
+        self.settling = self.preamp.moving() || self.slots.iter().any(Slot::moving);
     }
 
     /// Retargets every slot and the preamp from a snapshot. Before the first format the targets
@@ -224,12 +250,16 @@ impl FilterStage {
         self.used > 0 || self.preamp.current != 1. || self.preamp.left > 0
     }
 
+    /// Sweeps the state of every running filter, and notes whether all of it has rung out.
     fn flush(&mut self) {
+        let mut hushed = true;
         for channel in &mut self.state[..self.channels.min(MAX_CHANNELS)] {
             for state in &mut channel[..self.used] {
                 flush(state);
+                hushed &= *state == State::default();
             }
         }
+        self.hushed = hushed;
     }
 }
 
@@ -350,6 +380,11 @@ impl Slot {
         }
     }
 
+    /// Whether the slot is in a transition, which `begin` has to move on every frame.
+    fn moving(&self) -> bool {
+        !matches!(self.phase, Phase::Settled)
+    }
+
     /// Lands on the target at once, for a new format.
     fn settle(&mut self, rate: f64) {
         self.current = self.target.map_or(Coefficients::IDENTITY, |shape| {
@@ -402,6 +437,11 @@ impl Ramp {
         self.target_db = target_db;
         self.target_inverse = amplitude(-target_db);
         self.left = 0;
+    }
+
+    /// Whether the ramp is moving or waiting to, so it has to be looked at every frame.
+    fn moving(&self) -> bool {
+        self.left > 0 || self.waiting()
     }
 
     /// Whether the ramp is off its target and not moving.

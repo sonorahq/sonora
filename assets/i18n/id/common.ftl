@@ -47,7 +47,6 @@ unit-bpm = { $value } BPM
 unit-kbps = { $value } kbps
 unit-gb = { $value } GB
 unit-mb = { $value } MB
-unit-fps = { $value } FPS
 unit-px = { $value } px
 runtime-seconds = { $seconds }d
 runtime-minutes = { $minutes }m { $seconds }d
@@ -244,7 +243,6 @@ nav-return-top = Kembali ke atas
 # power
 wake-reason = Musik sedang diputar
 
-account-service-server = { $service } · { $server }
 nav-radio = Radio
 filter-stations = Filter stasiun radio
 stations-empty = Tambahkan stasiun melalui alamat streaming, atau impor playlist stasiun.

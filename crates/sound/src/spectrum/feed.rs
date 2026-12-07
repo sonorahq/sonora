@@ -79,11 +79,7 @@ impl Feed {
     /// Declares the format of the frames from the next one on, finishing the frame under way
     /// with silence. Its room was taken when it was let in.
     pub(crate) fn format(&mut self, rate: u32, channels: u16) {
-        while self.owed > 0 && self.samples.push(0.).is_ok() {
-            self.pushed += 1;
-            self.owed -= 1;
-        }
-        self.owed = 0;
+        self.finish();
         self.layout = Some(Layout { rate, channels });
         self.announced = false;
     }
@@ -94,16 +90,26 @@ impl Feed {
     }
 
     /// Takes one sample, `channel` being its place in its frame. A frame's first sample decides
-    /// whether the whole frame fits.
+    /// whether the whole frame fits, and finishes one a cleared chunk cut short with silence.
     #[inline]
     pub(crate) fn push(&mut self, channel: u16, sample: f32) {
         if channel == 0 {
+            self.finish();
             self.owed = self.admit();
         }
         if self.owed > 0 && self.samples.push(sample).is_ok() {
             self.pushed += 1;
             self.owed -= 1;
         }
+    }
+
+    /// Pads the frame under way with silence, into the room taken when it was let in.
+    fn finish(&mut self) {
+        while self.owed > 0 && self.samples.push(0.).is_ok() {
+            self.pushed += 1;
+            self.owed -= 1;
+        }
+        self.owed = 0;
     }
 
     /// The samples a frame starting now may send: all its channels, or none when they do not

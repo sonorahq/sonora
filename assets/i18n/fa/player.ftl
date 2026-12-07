@@ -25,6 +25,8 @@ player-mute = بی‌صدا
 player-unmute = لغو بی‌صدا
 player-previous = آهنگ قبلی
 player-next = آهنگ بعدی
+player-previous-station = ایستگاه قبلی
+player-next-station = ایستگاه بعدی
 player-fullscreen = در حال پخش
 player-fullscreen-leave = خروج از صفحه در حال پخش
 player-time-left = -{ $time }
@@ -86,6 +88,7 @@ fullscreen-panels = نماهای در حال پخش
 
 # play button
 play-pause = مکث
+play-stop = توقف
 play-resume = ادامه پخش
 signal-path-codec-alac = ALAC
 signal-path-codec-pcm = PCM
@@ -103,5 +106,4 @@ lyrics-copy = کپی کردن متن آهنگ
 lyrics-source = متن ترانه از { $source }
 lyrics-source-local = متن ترانه از فایل محلی
 lyrics-writers = نوشته‌شده توسط { $writers }
-lyrics-via = از { $service }
 lyrics-instrumental-break = بخش بی‌کلام
