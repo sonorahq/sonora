@@ -167,7 +167,8 @@ impl TrackTable for Entity<TableState<TrackSource>> {
     }
 
     fn play(&self, display: usize, cx: &mut App) {
-        let (queued, start) = queue(self, Some(display), cx);
+        let row = self.read(cx).delegate().row(display);
+        let (queued, start) = queue(self, Some(row), cx);
         let Some(start) = start else {
             return;
         };
@@ -229,17 +230,16 @@ impl TrackTable for Entity<TableState<TrackSource>> {
     }
 }
 
-/// The songs the filters keep in display order, and where among them the song on display row
-/// `display` sits. A search that hides some of them leaves them in the queue.
+/// The songs the filters keep in display order, and where among them the song on source row
+/// `picked` sits. A search that hides some of them leaves them in the queue.
 fn queue(
     table: &Entity<TableState<TrackSource>>,
-    display: Option<usize>,
+    picked: Option<usize>,
     cx: &App,
 ) -> (Vec<Track>, Option<usize>) {
     let state = table.read(cx);
     let delegate = state.delegate();
     let source = delegate.source();
-    let picked = display.map(|display| delegate.row(display));
 
     let mut start = None;
     let mut tracks = Vec::with_capacity(delegate.kept().len());
@@ -741,7 +741,6 @@ impl TrackSource {
         let table = self.table.clone();
         let whence = self.whence.clone();
         let row = cell.row;
-        let display = cell.display;
         index
             .preload(Box::new(move |cx| {
                 let Some(track) = source.tracks(cx).get(at).cloned() else {
@@ -751,9 +750,12 @@ impl TrackSource {
             }))
             .toggles(&self.playback, move |playback, cx| {
                 let from = whence.as_ref().and_then(|whence| whence(cx));
-                match table.as_ref().and_then(|table| table.upgrade()) {
-                    Some(table) => playback.start(table.ordered(cx), display, from, cx),
-                    None => playback.start(provider.tracks(cx).to_vec(), row, from, cx),
+                let Some(table) = table.as_ref().and_then(|table| table.upgrade()) else {
+                    playback.start(provider.tracks(cx).to_vec(), row, from, cx);
+                    return;
+                };
+                if let (queued, Some(start)) = queue(&table, Some(row), cx) {
+                    playback.start(queued, start, from, cx);
                 }
             })
             .into_any_element()

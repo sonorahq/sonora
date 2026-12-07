@@ -888,15 +888,35 @@ impl<S: TableSource> TableDelegate<S> {
     /// Lays the rows out again after a change to the source, its filters, the sort or the
     /// limit.
     fn reorder(&mut self, cx: &App) {
-        self.kept = self.arrange("", cx);
+        let every = !self.source.filtered(cx);
+        let mut kept: Vec<usize> = (0..self.source.rows(cx))
+            .filter(|row| {
+                self.source.listed(*row, cx) && (every || self.source.matches(*row, "", cx))
+            })
+            .collect();
+
+        if let Some((field, direction)) = self.sort {
+            self.source.sort(field, direction, &mut kept, cx);
+        }
+        kept.sort_by_key(|row| !self.source.leads(*row, cx));
+        if let Some(limit) = self.limit {
+            kept.truncate(limit);
+        }
+        self.kept = kept;
         self.search(cx);
     }
 
-    /// Lays the rows out again after a change to the search alone, which leaves `kept` as it was.
+    /// Lays the rows out again after a change to the search alone. The rows shown are the kept
+    /// rows that match it, so every one of them is in the queue a play starts.
     fn search(&mut self, cx: &App) {
-        let order = match self.query.is_empty() {
+        let order: Vec<usize> = match self.query.is_empty() {
             true => self.kept.clone(),
-            false => self.arrange(&self.query, cx),
+            false => self
+                .kept
+                .iter()
+                .copied()
+                .filter(|&row| self.source.matches(row, &self.query, cx))
+                .collect(),
         };
 
         self.unnumbered = order
@@ -912,25 +932,6 @@ impl<S: TableSource> TableDelegate<S> {
         };
         self.revision = self.revision.wrapping_add(1);
         self.prune_selection();
-    }
-
-    /// The source rows that match `query` and the filters, sorted and capped at the limit.
-    fn arrange(&self, query: &str, cx: &App) -> Vec<usize> {
-        let every = query.is_empty() && !self.source.filtered(cx);
-        let mut order: Vec<usize> = (0..self.source.rows(cx))
-            .filter(|row| {
-                self.source.listed(*row, cx) && (every || self.source.matches(*row, query, cx))
-            })
-            .collect();
-
-        if let Some((field, direction)) = self.sort {
-            self.source.sort(field, direction, &mut order, cx);
-        }
-        order.sort_by_key(|row| !self.source.leads(*row, cx));
-        if let Some(limit) = self.limit {
-            order.truncate(limit);
-        }
-        order
     }
 
     /// Keeps marks on rows the table shows and moves the caret if its mark is dropped.
