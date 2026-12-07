@@ -206,8 +206,11 @@ impl SearchView {
         let library = Sonora::global(cx).library.clone();
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
         let history = Sonora::global(cx).search_history.clone();
-        cx.observe(&history, |_, _, cx| cx.notify()).detach();
-        history.update(cx, |history, cx| history.refresh(cx));
+        cx.observe(&history, |this, _, cx| {
+            this.keep_pick(cx);
+            cx.notify();
+        })
+        .detach();
         let current_playback = playback_status(&playback, cx);
         cx.observe(&playback, |this, playback, cx| {
             let current = playback_status(&playback, cx);
@@ -257,10 +260,6 @@ impl SearchView {
     pub(crate) fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.dismissed = true;
         self.pick = None;
-        Sonora::global(cx)
-            .search_history
-            .clone()
-            .update(cx, |history, cx| history.refresh(cx));
         self.input.update(cx, |input, cx| input.focus(window, cx));
         cx.notify();
     }

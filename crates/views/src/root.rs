@@ -1222,6 +1222,10 @@ impl Root {
             }
             Destination::Search => {
                 self.screens.genres.update(cx, |genres, cx| genres.load(cx));
+                Sonora::global(cx)
+                    .search_history
+                    .clone()
+                    .update(cx, |history, cx| history.refresh(cx));
                 self.screens.search.clone().into()
             }
             Destination::Equalizer => {

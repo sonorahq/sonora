@@ -24,6 +24,11 @@ pub struct SearchHistory {
     /// The last change sent to the provider. Each change waits for the one before it, so the
     /// provider sees them in the order they were made.
     write: Option<Task<()>>,
+    /// How many changes were sent and how many the provider has answered. A read starts only
+    /// when the two match, and is thrown away when a change was sent while it ran, since it may
+    /// predate that change.
+    sent: u64,
+    answered: u64,
 }
 
 impl SearchHistory {
@@ -38,6 +43,8 @@ impl SearchHistory {
                 this.load = None;
                 this.write = None;
                 this.loaded_at = None;
+                this.sent = 0;
+                this.answered = 0;
             }
             SessionEvent::Reconnected | SessionEvent::WentOffline | SessionEvent::LocalChanged => {}
         })
@@ -49,25 +56,27 @@ impl SearchHistory {
             load: None,
             loaded_at: None,
             write: None,
+            sent: 0,
+            answered: 0,
         }
     }
 
-    /// Reads the provider's history again unless a read is under way or one landed within the
-    /// last minute. The entity notifies once the picks are replaced.
+    /// Reads the provider's history again unless a read or a change is under way or a read
+    /// landed within the last minute. The entity notifies once the picks are replaced.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        if self.load.is_some() || self.loaded_at.is_some_and(|at| at.elapsed() < FRESH) {
+        if self.load.is_some()
+            || self.answered != self.sent
+            || self.loaded_at.is_some_and(|at| at.elapsed() < FRESH)
+        {
             return;
         }
         let session = self.session.read(cx);
         let (Some(history), Some(slug)) = (provider(session), session.streaming_slug()) else {
             return;
         };
-        let pending = self.write.take();
+        let asked = self.sent;
         let io = self.io.clone();
         self.load = Some(cx.spawn(async move |this, cx| {
-            if let Some(pending) = pending {
-                pending.await;
-            }
             let read = join(io.spawn(async move { history.searched().await })).await;
             this.update(cx, |this, cx| {
                 this.load = None;
@@ -78,6 +87,9 @@ impl SearchHistory {
                         return;
                     }
                 };
+                if this.sent != asked {
+                    return;
+                }
                 this.loaded_at = Some(Instant::now());
                 let entries = picks(entries, jiff::Timestamp::now().as_millisecond());
                 this.settings
@@ -110,7 +122,8 @@ impl SearchHistory {
         };
         let previous = self.write.take();
         let io = self.io.clone();
-        self.write = Some(cx.spawn(async move |_, _| {
+        self.sent += 1;
+        self.write = Some(cx.spawn(async move |this, cx| {
             if let Some(previous) = previous {
                 previous.await;
             }
@@ -124,6 +137,7 @@ impl SearchHistory {
             if let Err(error) = sent {
                 log::warn!("search history: {error:#}");
             }
+            this.update(cx, |this, _| this.answered += 1).ok();
         }));
     }
 }
