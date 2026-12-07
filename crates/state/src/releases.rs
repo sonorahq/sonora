@@ -599,8 +599,11 @@ impl Releases {
                 // Answers stored by an earlier read are as old as that read, so the newest
                 // releases are no fresher than the oldest of them.
                 let read = this.oldest.unwrap_or_else(now);
-                let newest = (this.state == ReleasesState::Ready).then(|| {
-                    this.latest_saved = Some(read);
+                // A read some artists failed shows only part of what is new. It never replaces
+                // a whole read's releases, and it is neither stored nor counted as fresh, so
+                // the next visit to Home reads again.
+                let whole = this.failed.is_empty();
+                if this.state == ReleasesState::Ready && (whole || this.latest.is_empty()) {
                     this.latest = Rc::new(
                         this.releases
                             .iter()
@@ -609,6 +612,9 @@ impl Releases {
                             .map(|release| release.album.clone())
                             .collect(),
                     );
+                }
+                let newest = (this.state == ReleasesState::Ready && whole).then(|| {
+                    this.latest_saved = Some(read);
                     (this.latest.clone(), read)
                 });
                 cx.notify();
