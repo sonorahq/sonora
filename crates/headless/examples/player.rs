@@ -127,6 +127,7 @@ async fn main() -> Result<()> {
     let mut mark = Duration::ZERO;
     let mut paused = false;
     let mut played = 0usize;
+    let mut unavailable = 0usize;
     let mut failure = None;
 
     println!("commands: p pause/resume · n next · b back · q quit");
@@ -135,7 +136,10 @@ async fn main() -> Result<()> {
         tokio::select! {
             event = events.next() => {
                 let Some(event) = event else {
+                    // Every other way out of the loop says what happened first, so the engine
+                    // dropping its stream here means playback stopped before it was done.
                     println!("the engine is gone");
+                    failure = Some(anyhow::anyhow!("the engine stopped before playback ended"));
                     break;
                 };
                 match event {
@@ -166,6 +170,7 @@ async fn main() -> Result<()> {
                         println!("  … ignoring an unavailable event for a track that no longer plays");
                     }
                     PlaybackEvent::Unavailable { timed_out, .. } => {
+                        unavailable += 1;
                         println!(
                             "— {} unavailable{}",
                             current_name(&order),
@@ -173,6 +178,13 @@ async fn main() -> Result<()> {
                         );
                         if !step(&mut order, player.as_ref())? {
                             println!("queue finished");
+                            // A queue that only ever answered "unavailable" never played
+                            // anything, which a smoke test has to report as a failure.
+                            if played == 0 {
+                                failure = Some(anyhow::anyhow!(
+                                    "no track could be played: {unavailable} unavailable"
+                                ));
+                            }
                             break;
                         }
                         paused = false;
