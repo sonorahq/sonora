@@ -12,7 +12,7 @@ use anyhow::{Context as _, Result, bail};
 use async_trait::async_trait;
 use engine::Loudness;
 use music::cover::{self, CoverLimits};
-use music::features::{CollectionRadio, PlaylistCovers, Radio};
+use music::features::{CollectionRadio, PlaylistCovers, PlaylistOrder, Radio};
 use music::{
     AccountChoice, Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile,
     ArtistRef, Encoding, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, ItemId, MediaKind,
@@ -1947,6 +1947,47 @@ impl CollectionRadio for DeezerClient {
             .await
             .context("cannot load the artist radio")?;
         Ok((wire::track_list(&page), None))
+    }
+}
+
+#[async_trait]
+impl PlaylistOrder for DeezerClient {
+    /// Deezer takes a playlist's whole order in one write, the way its web player sends a drag.
+    async fn reorder_playlist(
+        &self,
+        playlist_id: &str,
+        seen: &[String],
+        wanted: &[String],
+    ) -> Result<()> {
+        let mut listed = Vec::new();
+        loop {
+            let results = self
+                .gw(
+                    "playlist.getSongs",
+                    json!({ "playlist_id": playlist_id, "start": listed.len(), "nb": LIBRARY_PAGE }),
+                )
+                .await
+                .context("cannot load the playlist")?;
+            let rows = results["data"]
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            listed.extend(rows.iter().map(|row| row.get("SNG_ID").and_then(wire::id)));
+            let total = wire::number(&results, &["total"]).map_or(0, |total| total as usize);
+            if rows.is_empty() || listed.len() >= total {
+                break;
+            }
+        }
+        let listed: Vec<Option<&str>> = listed.iter().map(Option::as_deref).collect();
+        music::order::confirm(&listed, seen)?;
+        music::order::moves(seen, wanted)?;
+        self.gw(
+            "playlist.updateOrder",
+            json!({ "playlist_id": playlist_id, "position": "0", "order": wanted }),
+        )
+        .await
+        .context("cannot reorder the playlist")?;
+        Ok(())
     }
 }
 
