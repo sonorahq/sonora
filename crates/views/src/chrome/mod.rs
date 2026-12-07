@@ -319,6 +319,17 @@ impl Chrome {
         }
     }
 
+    /// Like [`sides`](Self::sides), with the padding either side of the shift on whole pixels.
+    pub fn snapped_sides(pad: Pixels, window: &Window, cx: &App) -> Sides {
+        let margin = Self::margin(window, cx);
+        let shift = Self::shift(margin, window, cx);
+        let pad = window.pixel_snap(pad + margin);
+        Sides {
+            left: pad + shift,
+            right: pad - shift,
+        }
+    }
+
     /// Classifies chrome that spans the whole window, including the space under sidebars.
     pub fn window_room(window: &Window) -> Room {
         Room::of(window.viewport_size().width)

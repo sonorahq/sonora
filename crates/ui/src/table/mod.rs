@@ -21,6 +21,7 @@ use crate::drag::{Edge, drop_gap, drop_marker};
 use crate::filters::FilterChange;
 use crate::glass::{bar_surface, blurring, popover_surface};
 use crate::input::SelectAll;
+use crate::layout::Steady;
 use crate::menu::{Menu, MenuItem};
 use crate::metrics::{Metrics, Text, snapped, text_width};
 use crate::motion::Glowing as _;
@@ -379,7 +380,7 @@ enum Slot {
 pub struct TableDelegate<S: TableSource> {
     source: S,
     columns: Vec<Resolved<S::Field>>,
-    width: Pixels,
+    width: Steady,
     layout: Layout,
     heads: Vec<Pixels>,
     measured: Option<(i18n::Language, Pixels, SharedString)>,
@@ -422,7 +423,7 @@ impl<S: TableSource> TableDelegate<S> {
         let mut delegate = Self {
             source,
             columns,
-            width,
+            width: Steady::new(width),
             layout: Layout::default(),
             heads,
             measured: None,
@@ -498,9 +499,14 @@ impl<S: TableSource> TableDelegate<S> {
         self
     }
 
-    pub fn set_width(&mut self, width: Pixels, cx: &App) {
-        self.width = width;
+    /// Lays the columns out for `width`. A change under half a pixel is rounding noise and
+    /// leaves them alone, and the answer says whether they were laid out again.
+    pub fn set_width(&mut self, width: Pixels, cx: &App) -> bool {
+        if !self.width.follow(width) {
+            return false;
+        }
         self.relayout(cx);
+        true
     }
 
     fn rebuild(&mut self, cx: &App) {
@@ -703,7 +709,7 @@ impl<S: TableSource> TableDelegate<S> {
 
         self.columns = resolve(
             self.source.columns(),
-            self.width,
+            self.width.get(),
             cx.theme().metrics,
             &self.layout,
             &self.heads,
@@ -2810,6 +2816,8 @@ pub trait Listing {
     fn filtering(&self, cx: &App) -> bool;
     fn narrowed(&self, cx: &App) -> bool;
     fn toggles(&self, cx: &App) -> Vec<Toggle>;
+    /// Fits the columns to `width`. A change under half a pixel does nothing, so a page may
+    /// call it every frame.
     fn set_width(&self, width: Pixels, cx: &mut App);
     fn set_query(&self, query: &str, cx: &mut App);
     fn set_viewport(&self, viewport: Viewport, cx: &mut App);
@@ -2904,8 +2912,9 @@ impl<S: TableSource> Listing for Entity<TableState<S>> {
 
     fn set_width(&self, width: Pixels, cx: &mut App) {
         self.update(cx, |table, cx| {
-            table.delegate_mut().set_width(width, cx);
-            table.refresh(cx);
+            if table.delegate_mut().set_width(width, cx) {
+                table.refresh(cx);
+            }
         });
     }
 

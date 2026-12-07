@@ -92,76 +92,120 @@ pub(crate) trait Tracks: 'static {
     }
 }
 
-pub(crate) fn first_playable(table: &Entity<TableState<TrackSource>>, cx: &App) -> Option<usize> {
-    let state = table.read(cx);
-    let delegate = state.delegate();
-
-    (0..delegate.row_count()).find(|display| {
-        delegate
-            .source()
-            .peek(delegate.row(*display), cx)
-            .is_some_and(|track| track.playable)
-    })
-}
-
-pub(crate) fn holds(table: &Entity<TableState<TrackSource>>, id: &TrackId, cx: &App) -> bool {
-    let state = table.read(cx);
-    let delegate = state.delegate();
-
-    (0..delegate.row_count()).any(|display| {
-        delegate
-            .source()
-            .peek(delegate.row(display), cx)
-            .is_some_and(|track| track.id.as_ref() == Some(id))
-    })
-}
-
-pub(crate) fn whence(table: &Entity<TableState<TrackSource>>, cx: &App) -> Option<Origin> {
-    table.read(cx).delegate().source().whence(cx)
-}
-
-pub(crate) fn ordered(table: &Entity<TableState<TrackSource>>, cx: &App) -> Vec<Track> {
-    let state = table.read(cx);
-    let delegate = state.delegate();
-
-    (0..delegate.row_count())
-        .filter_map(|display| delegate.source().at(delegate.row(display), cx))
-        .collect()
-}
-
-pub(crate) fn drop_picked(table: &Entity<TableState<TrackSource>>, cx: &mut App) {
-    drop_picked_if(table, |_| true, cx);
-}
-
-/// Drops the picked rows that `keep` holds to, and leaves the rest of the pick alone. It runs
-/// without asking, since every removal it makes is reported in a toast with an Undo.
-pub(crate) fn drop_picked_if(
-    table: &Entity<TableState<TrackSource>>,
-    keep: impl Fn(&Track) -> bool,
-    cx: &mut App,
-) {
-    let rows = table.read(cx).delegate().picked();
-    if rows.is_empty() {
-        return;
+/// What a track table answers and does about the songs it shows, in the order it shows them.
+/// Display rows are positions in that order, after sorting and filtering.
+pub(crate) trait TrackTable {
+    /// The first display row that can play, if any can.
+    fn first_playable(&self, cx: &App) -> Option<usize>;
+    /// Whether the table shows the song `id`.
+    fn holds(&self, id: &TrackId, cx: &App) -> bool;
+    /// Where playback started from this table says it came from.
+    fn whence(&self, cx: &App) -> Option<Origin>;
+    /// The shown songs in display order, the queue a play from this table starts.
+    fn ordered(&self, cx: &App) -> Vec<Track>;
+    /// Starts the shown songs from `display`. A row that cannot play while the network is gone
+    /// stays inert, with its tooltip saying why.
+    fn play(&self, display: usize, cx: &mut App);
+    /// Pauses or resumes when `display` is the song already playing, and plays it otherwise.
+    fn play_or_toggle(&self, display: usize, cx: &mut App);
+    /// Drops every picked row. See `drop_picked_if`.
+    fn drop_picked(&self, cx: &mut App) {
+        self.drop_picked_if(|_| true, cx);
     }
-    let (tracks, playlist, history) = {
-        let state = table.read(cx);
-        let source = state.delegate().source();
-        let tracks: Vec<Track> = rows
-            .iter()
-            .filter_map(|&row| source.at(row, cx))
-            .filter(|track| keep(track))
-            .collect();
-        (tracks, source.playlist.clone(), source.history.clone())
-    };
-    if tracks.is_empty() {
-        return;
+    /// Drops the picked rows that `keep` holds to, and leaves the rest of the pick alone. It
+    /// runs without asking, since every removal it makes is reported in a toast with an Undo.
+    fn drop_picked_if(&self, keep: impl Fn(&Track) -> bool, cx: &mut App);
+}
+
+impl TrackTable for Entity<TableState<TrackSource>> {
+    fn first_playable(&self, cx: &App) -> Option<usize> {
+        let state = self.read(cx);
+        let delegate = state.delegate();
+
+        (0..delegate.row_count()).find(|display| {
+            delegate
+                .source()
+                .peek(delegate.row(*display), cx)
+                .is_some_and(|track| track.playable)
+        })
     }
-    forget(&tracks, playlist.as_ref(), history.as_ref(), cx);
-    table.update(cx, |table, cx| {
-        table.delegate_mut().clear_selection();
-        cx.notify();
-    });
+
+    fn holds(&self, id: &TrackId, cx: &App) -> bool {
+        let state = self.read(cx);
+        let delegate = state.delegate();
+
+        (0..delegate.row_count()).any(|display| {
+            delegate
+                .source()
+                .peek(delegate.row(display), cx)
+                .is_some_and(|track| track.id.as_ref() == Some(id))
+        })
+    }
+
+    fn whence(&self, cx: &App) -> Option<Origin> {
+        self.read(cx).delegate().source().whence(cx)
+    }
+
+    fn ordered(&self, cx: &App) -> Vec<Track> {
+        let state = self.read(cx);
+        let delegate = state.delegate();
+
+        (0..delegate.row_count())
+            .filter_map(|display| delegate.source().at(delegate.row(display), cx))
+            .collect()
+    }
+
+    fn play(&self, display: usize, cx: &mut App) {
+        let queued = self.ordered(cx);
+        let playback = self.read(cx).delegate().source().playback.clone();
+        let unreachable = queued
+            .get(display)
+            .and_then(|track| playback.read(cx).unreachable_reason(track, cx));
+        if unreachable.is_some() {
+            return;
+        }
+        let from = self.whence(cx);
+        playback.update(cx, |playback, cx| playback.start(queued, display, from, cx));
+    }
+
+    fn play_or_toggle(&self, display: usize, cx: &mut App) {
+        let queued = self.ordered(cx);
+        let Some(track) = queued.get(display).filter(|track| track.playable) else {
+            return;
+        };
+        let playback = self.read(cx).delegate().source().playback.clone();
+        let current = playback.read(cx).track();
+        let same = current.and_then(|track| track.id.as_ref()) == track.id.as_ref();
+        match same {
+            true => playback.update(cx, |playback, cx| playback.toggle_play(cx)),
+            false => self.play(display, cx),
+        }
+    }
+
+    fn drop_picked_if(&self, keep: impl Fn(&Track) -> bool, cx: &mut App) {
+        let rows = self.read(cx).delegate().picked();
+        if rows.is_empty() {
+            return;
+        }
+        let (tracks, playlist, history) = {
+            let state = self.read(cx);
+            let source = state.delegate().source();
+            let tracks: Vec<Track> = rows
+                .iter()
+                .filter_map(|&row| source.at(row, cx))
+                .filter(|track| keep(track))
+                .collect();
+            (tracks, source.playlist.clone(), source.history.clone())
+        };
+        if tracks.is_empty() {
+            return;
+        }
+        forget(&tracks, playlist.as_ref(), history.as_ref(), cx);
+        self.update(cx, |table, cx| {
+            table.delegate_mut().clear_selection();
+            cx.notify();
+        });
+    }
 }
 
 fn forget(
@@ -651,7 +695,7 @@ impl TrackSource {
                 let press = cells::toggle(&self.playback, playing, move |playback, cx| {
                     let from = whence.as_ref().and_then(|whence| whence(cx));
                     match table.as_ref().and_then(|table| table.upgrade()) {
-                        Some(table) => playback.start(ordered(&table, cx), display, from, cx),
+                        Some(table) => playback.start(table.ordered(cx), display, from, cx),
                         None => playback.start(provider.tracks(cx).to_vec(), row, from, cx),
                     }
                 });
