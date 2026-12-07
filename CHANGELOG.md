@@ -9,6 +9,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Create and edit the transitions of a mixed Spotify playlist.
+- Mixed Spotify playlists now play with their transitions.
+- See which Spotify playlists have Mix enabled and which transitions go between their songs.
 - Copy a cover's image address from the full-size cover view.
 - Rearrange the title bar, sidebar and player bar: right-click the title bar and pick Customize panels, then drag buttons between the bars, back onto the page to remove them, or in from the page to add new ones like Equalizer, Quick search and Members.
 - Turn on Open at login in Settings → General to have Sonora start when you log in to your computer.

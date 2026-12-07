@@ -8,7 +8,7 @@ use gpui::{
 };
 use gpui::{Window, deferred, div, linear_color_stop, linear_gradient};
 use input::WORKSPACE_CONTEXT;
-use state::{AppSettings, Playback, Queue, SideTab, Sonora};
+use state::{AppSettings, Detail, Playback, Queue, SideTab, Sonora};
 use ui::{
     Activate, ActiveTheme as _, Deselect, Entrance, Listing, PageDown, PageUp, Remove,
     SelectAllRows, SelectFirst, SelectLast, SelectNext, SelectPrevious, Sprung, VeilEdge, VeilRamp,
@@ -101,6 +101,7 @@ impl Workspace {
     ) -> Self {
         let sidebar = cx.new(SidebarLeft::new);
         let sidebar_right = cx.new(|cx| SidebarRight::new(queue.clone(), playback.clone(), cx));
+        cx.observe(&sidebar_right, |_, _, cx| cx.notify()).detach();
         let player_bar = cx.new(|cx| PlayerBar::new(playback.clone(), queue, cx));
         // The island holds still under the pointer and moves on once it leaves.
         cx.subscribe(&player_bar, |_, _, _: &Held, cx| cx.notify())
@@ -169,6 +170,16 @@ impl Workspace {
 
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         window.focus(&self.focus, cx);
+    }
+
+    pub(crate) fn edit_playlist_transitions(
+        &mut self,
+        detail: Entity<Detail>,
+        cx: &mut Context<Self>,
+    ) {
+        self.sidebar_right.update(cx, |sidebar, cx| {
+            sidebar.edit_playlist_transitions(detail, cx)
+        });
     }
 
     pub fn focus_handle(&self) -> FocusHandle {
@@ -259,13 +270,13 @@ impl Shell for Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let reserved = self.sidebar_right.read(cx).reserved_width();
+        let reserved = self.sidebar_right.read(cx).reserved_width(window, cx);
         self.sidebar
             .update(cx, |sidebar, cx| sidebar.adapt(reserved, window, cx));
         let overlay_width = self.sidebar.read(cx).overlay_width();
         // Each sidebar beside the page slides out and back, and the page gives way as it goes.
         let left_target = self.sidebar.read(cx).occupied_width();
-        let right_target = self.sidebar_right.read(cx).occupied_width(window);
+        let right_target = self.sidebar_right.read(cx).occupied_width(window, cx);
         let left_slides = self.sidebar.read(cx).slides();
         let right_slides = self.sidebar_right.read(cx).slides();
         let left = self.left_slide.follow(left_target, left_slides, window, cx);
@@ -353,12 +364,17 @@ impl Render for Workspace {
         // The header is cached at the height it last measured, so a page that redraws every
         // frame leaves it be. Until it has measured itself it is laid out as it is.
         let top = crate::screens::settings::Layout::of(window, cx);
-        let header = self.header.clone().map(|header| match top.measured {
-            true => header
-                .cached(StyleRefinement::default().w_full().h(top.top))
-                .into_any_element(),
-            false => header.into_any_element(),
-        });
+        let editor = self.sidebar_right.read(cx).expanded_transition(window, cx);
+        let header = self
+            .header
+            .clone()
+            .filter(|_| editor.is_none())
+            .map(|header| match top.measured {
+                true => header
+                    .cached(StyleRefinement::default().w_full().h(top.top))
+                    .into_any_element(),
+                false => header.into_any_element(),
+            });
         // An island centred on the page stands over the sheet as it is this frame, sliding with
         // it as a sidebar comes and goes, and reaches over a sidebar only when the sheet is too
         // narrow for it. One centred on the window takes the whole window for its sheet. A bar
@@ -426,9 +442,12 @@ impl Render for Workspace {
         // the width published above after this frame, and would be laid out again at the new
         // size with the widths it worked out for an earlier one.
         let sliding = left != left_target || right != right_target;
-        let content = match (dissolving && hidden > 0.) || !self.cached || sliding {
-            true => self.content.clone().into_any_element(),
-            false => self
+        let content = match editor {
+            Some(editor) => editor.into_any_element(),
+            None if (dissolving && hidden > 0.) || !self.cached || sliding => {
+                self.content.clone().into_any_element()
+            }
+            None => self
                 .content
                 .clone()
                 .cached(StyleRefinement::default().size_full())

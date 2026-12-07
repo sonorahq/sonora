@@ -293,10 +293,14 @@ struct Heard {
     duration: Option<Duration>,
 }
 
+/// A song Soloist plays that Sonora's queue has not loaded yet.
 struct Drift {
     uri: String,
     duration: Option<Duration>,
     until: Instant,
+    /// Soloist moved on to it from the song before, through a mix or a repeat, so it plays on
+    /// from where it is rather than from where the queue asks.
+    segue: bool,
 }
 
 impl Desk {
@@ -648,7 +652,7 @@ impl Desk {
         };
         // the song Soloist already moved to plays on, so the join has no gap
         if let Some(drift) = self.drift.take_if(|drift| drift.uri == want.uri) {
-            return self.keep(want, drift.duration);
+            return self.keep(want, drift.duration, drift.segue);
         }
         let sounding = self.drift.take().is_some()
             || self
@@ -669,7 +673,8 @@ impl Desk {
     }
 
     /// Takes the song Soloist already plays as `want`, without starting it again.
-    fn keep(&mut self, mut want: Want, duration: Option<Duration>) {
+    /// A song it segued into keeps its place, as a mix starts the next song partway in.
+    fn keep(&mut self, mut want: Want, duration: Option<Duration>, segue: bool) {
         // the queue Soloist reported belongs to the song before, so it is read again, and the
         // answer to a reorder made for that song no longer counts
         self.queue = None;
@@ -695,7 +700,7 @@ impl Desk {
                 duration,
             });
         }
-        if self.ready && asked.abs_diff(heard) > KEPT_SEEK {
+        if self.ready && !segue && asked.abs_diff(heard) > KEPT_SEEK {
             self.seeking = true;
             let millis = asked.as_millis() as u64;
             self.command(
@@ -1064,12 +1069,13 @@ impl Desk {
                 let follows = self.follows(want, &heard.uri);
                 match (near_end, follows) {
                     // Soloist moved on to the song Sonora's queue plays next, which plays on
-                    // while the queue loads it
-                    (true, true) => {
+                    // while the queue loads it. A mixed playlist moves on seconds before the end.
+                    (_, true) => {
                         self.drift = Some(Drift {
                             uri: heard.uri,
                             duration: heard.duration,
                             until: Instant::now() + SEGUE_GRACE,
+                            segue: true,
                         });
                         self.ended();
                     }
@@ -1142,6 +1148,7 @@ impl Desk {
             uri: heard.uri,
             duration: heard.duration,
             until: Instant::now() + HANDOVER_GRACE,
+            segue: false,
         });
         self.emit(PlaybackEvent::Commanded(Command::Start(Start {
             state: Arc::new(state),
@@ -1212,6 +1219,7 @@ impl Desk {
                 uri: uri.clone(),
                 duration: want.duration,
                 until: Instant::now() + SEGUE_GRACE,
+                segue: true,
             });
             return self.ended();
         }

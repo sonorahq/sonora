@@ -653,6 +653,12 @@ async fn head_file(file_id: &str) -> Option<Bytes> {
     }
 }
 
+/// Resolves the catalogue version with audio in this account's market, without playing it.
+pub(crate) async fn playable_id(session: &Session, id: &str) -> Result<String> {
+    let media = resolve_media(session, id, Quality::High).await?;
+    spotifyapis::id::base62(&media.track).context("cannot identify the playable Spotify track")
+}
+
 /// Resolves the track and its playable file for playback or saving.
 async fn resolve_media(session: &Session, id: &str, quality: Quality) -> Result<ResolvedMedia> {
     let requested = format!("spotify:track:{id}");

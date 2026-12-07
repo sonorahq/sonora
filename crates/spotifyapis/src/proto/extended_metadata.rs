@@ -473,8 +473,66 @@ pub struct TrackDescriptor {
 pub struct AudioAttributes {
     #[prost(double, tag = "1")]
     pub bpm: f64,
-    // #[prost(bytes = "bytes", optional, tag = "2")]
-    // pub key: Option<Bytes>,
+    #[prost(message, optional, tag = "2")]
+    pub key: Option<MusicalKey>,
+}
+
+/// The service's description of a track's key and its Camelot equivalent.
+#[derive(prost::Message)]
+pub struct MusicalKey {
+    #[prost(string, tag = "1")]
+    pub name: String,
+    #[prost(message, optional, tag = "3")]
+    pub camelot: Option<CamelotKey>,
+}
+
+/// Camelot notation and the service's RGB badge color.
+#[derive(prost::Message)]
+pub struct CamelotKey {
+    #[prost(string, tag = "1")]
+    pub name: String,
+    #[prost(string, tag = "2")]
+    pub color: String,
+}
+
+/// Beat grid for a playable track version.
+#[derive(prost::Message)]
+pub struct Beats {
+    #[prost(uint32, tag = "1")]
+    pub beats_per_bar: u32,
+    #[prost(message, repeated, tag = "2")]
+    pub beats: Vec<Beat>,
+    #[prost(string, tag = "3")]
+    pub hash: String,
+}
+
+/// One timed beat with a one-based position in its bar.
+#[derive(prost::Message)]
+pub struct Beat {
+    #[prost(float, tag = "1")]
+    pub time: f32,
+    #[prost(uint32, tag = "3")]
+    pub value: u32,
+}
+
+/// Packed low, mid and high frequency amplitudes of a playable track.
+#[derive(prost::Message)]
+pub struct ThreeBandWaveforms {
+    #[prost(uint32, tag = "2")]
+    pub period_ms: u32,
+    #[prost(uint32, repeated, packed = "true", tag = "3")]
+    pub low: Vec<u32>,
+    #[prost(uint32, repeated, packed = "true", tag = "4")]
+    pub mid: Vec<u32>,
+    #[prost(uint32, repeated, packed = "true", tag = "5")]
+    pub high: Vec<u32>,
+}
+
+/// Whether Spotify can mix the referenced track.
+#[derive(prost::Message)]
+pub struct Mixability {
+    #[prost(bool, tag = "1")]
+    pub mixable: bool,
 }
 
 /// A ranked list of entities returned by the related releases extension.
@@ -620,7 +678,10 @@ pub enum ExtensionKind {
     OnPlatformReputation = 185,
     ListMetadataV2 = 205,
     ArtistHeadline = 206,
+    Beats = 217,
+    Mixability = 219,
     AudioAttributesV2 = 222,
+    ThreeBandWaveforms = 237,
     SearchGenreMetadata = 280,
 }
 
