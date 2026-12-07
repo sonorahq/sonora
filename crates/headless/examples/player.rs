@@ -154,6 +154,7 @@ async fn main() -> Result<()> {
                             println!("queue finished");
                             break;
                         }
+                        paused = false;
                         mark = Duration::ZERO;
                     }
                     PlaybackEvent::Unavailable { timed_out, .. } => {
@@ -166,6 +167,7 @@ async fn main() -> Result<()> {
                             println!("queue finished");
                             break;
                         }
+                        paused = false;
                         mark = Duration::ZERO;
                     }
                     PlaybackEvent::Refused
@@ -192,6 +194,7 @@ async fn main() -> Result<()> {
                         }
                         "n" => {
                             if step(&mut order, player.as_ref())? {
+                                paused = false;
                                 mark = Duration::ZERO;
                             } else {
                                 println!("queue finished");
@@ -202,6 +205,7 @@ async fn main() -> Result<()> {
                             Some(track) => {
                                 announce(&track);
                                 cue(player.as_ref(), &track)?;
+                                paused = false;
                                 mark = Duration::ZERO;
                             }
                             None => println!("nothing plays before this"),
