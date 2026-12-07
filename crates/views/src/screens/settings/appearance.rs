@@ -311,10 +311,12 @@ impl SettingsView {
             Label::new(font_px(look.font))
                 .steady([font_px(MIN_FONT), font_px(MAX_FONT)])
                 .spoken("settings-font-value"),
+            [
+                ("font-smaller", t!("settings-font-smaller"), step(-1.)),
+                ("font-larger", t!("settings-font-larger"), step(1.)),
+            ],
         )
         .group("settings-font-size", t!("settings-font"))
-        .lower("font-smaller", t!("settings-font-smaller"), step(-1.))
-        .higher("font-larger", t!("settings-font-larger"), step(1.))
         .on_step(cx.listener(move |this, wanted: &f32, _, cx| {
             let font = *wanted;
             this.settings

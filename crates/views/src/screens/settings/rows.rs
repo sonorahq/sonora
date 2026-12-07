@@ -17,13 +17,8 @@ const DASH: Pixels = px(6.);
 const DASH_GAP: Pixels = px(4.);
 const DASH_WIDTH: Pixels = px(1.);
 
-/// One row of a group: the label at the start and the control at the end. A description waits
-/// behind an info mark after the label, a warning behind a red mark before the control, and
-/// both show their words the moment the pointer reaches them. Only a live status, as the
-/// state of the update check, stays written under the label. It stands at least one list row
-/// tall, with no inset, so labels line up with group headings. The label is text in the
-/// accessibility tree and the marks are images named by their words, but nothing ties them to
-/// the control, so the caller names a switch, picker or segmented control after the row as well.
+/// A setting label and control with optional hints, warning and live status.
+/// The caller names and disables the control separately from the label.
 #[derive(IntoElement)]
 pub(crate) struct Row {
     title: SharedString,
@@ -185,33 +180,25 @@ impl RenderOnce for Row {
 /// What a stepper does with the value a button steps to.
 type OnStep<V> = Rc<dyn Fn(&V, &mut Window, &mut App) + 'static>;
 
-/// A value between a minus and a plus button that step it, for the end of a row. Each button
-/// carries the value it steps to and hands it to `on_step`, and one with nowhere to step is
-/// disabled. Screen readers hear each button by its name and the value as text, all inside one
-/// group once `group` names it.
+/// A value between two step buttons. A missing next value disables its button.
 #[derive(IntoElement)]
 pub(super) struct Stepper<V: Copy + 'static> {
     value: SpokenLabel,
     group: Option<(ElementId, SharedString)>,
-    lower: Option<Step<V>>,
-    higher: Option<Step<V>>,
+    steps: [(ElementId, SharedString, Option<V>); 2],
     on_step: Option<OnStep<V>>,
 }
 
-/// One of a stepper's buttons and the value it steps to, `None` while it cannot step further.
-struct Step<V> {
-    id: ElementId,
-    name: SharedString,
-    next: Option<V>,
-}
-
 impl<V: Copy + 'static> Stepper<V> {
-    pub(super) fn new(value: SpokenLabel) -> Self {
+    /// Takes the lower button first and the higher button second, each as id, name and next value.
+    pub(super) fn new(
+        value: SpokenLabel,
+        steps: [(impl Into<ElementId>, SharedString, Option<V>); 2],
+    ) -> Self {
         Self {
             value,
             group: None,
-            lower: None,
-            higher: None,
+            steps: steps.map(|(id, name, next)| (id.into(), name, next)),
             on_step: None,
         }
     }
@@ -219,36 +206,6 @@ impl<V: Copy + 'static> Stepper<V> {
     /// Gathers the buttons and the value into a group that screen readers hear as `name`.
     pub(super) fn group(mut self, id: impl Into<ElementId>, name: SharedString) -> Self {
         self.group = Some((id.into(), name));
-        self
-    }
-
-    /// The minus button, which screen readers hear as `name` and which steps to `next`.
-    pub(super) fn lower(
-        mut self,
-        id: impl Into<ElementId>,
-        name: SharedString,
-        next: Option<V>,
-    ) -> Self {
-        self.lower = Some(Step {
-            id: id.into(),
-            name,
-            next,
-        });
-        self
-    }
-
-    /// The plus button, which screen readers hear as `name` and which steps to `next`.
-    pub(super) fn higher(
-        mut self,
-        id: impl Into<ElementId>,
-        name: SharedString,
-        next: Option<V>,
-    ) -> Self {
-        self.higher = Some(Step {
-            id: id.into(),
-            name,
-            next,
-        });
         self
     }
 
@@ -264,18 +221,17 @@ impl<V: Copy + 'static> RenderOnce for Stepper<V> {
         let Self {
             value,
             group,
-            lower,
-            higher,
+            steps: [lower, higher],
             on_step,
         } = self;
-        let button = |step: Step<V>, label: &'static str| {
-            let handler = step.next.zip(on_step.clone());
-            Button::new(step.id)
+        let button = |(id, name, next): (_, _, Option<V>), label: &'static str| {
+            let handler = next.zip(on_step.clone());
+            Button::new(id)
                 .label(label)
-                .name(step.name)
+                .name(name)
                 .small()
                 .outline()
-                .disabled(step.next.is_none())
+                .disabled(next.is_none())
                 .when_some(handler, |button, (next, on_step)| {
                     button.on_click(move |_, window, cx| on_step(&next, window, cx))
                 })
@@ -284,9 +240,9 @@ impl<V: Copy + 'static> RenderOnce for Stepper<V> {
             .flex()
             .items_center()
             .gap_2()
-            .children(lower.map(|step| button(step, "\u{2212}")))
+            .child(button(lower, "\u{2212}"))
             .child(value)
-            .children(higher.map(|step| button(step, "+")));
+            .child(button(higher, "+"));
 
         match group {
             Some((id, name)) => steps
@@ -330,11 +286,8 @@ pub(super) trait Announced: StatefulInteractiveElement + Sized {
 
 impl Announced for OptionCard {}
 
-/// A dashed outline over its parent's edge, rounded by `radius`, for a card standing for
-/// something not set up yet. GPUI's dashed border sizes its dashes by its width, which leaves a
-/// hairline dotted, so the outline is stroked here with longer dashes. The parent is
-/// positioned and keeps a transparent border of the line's width, so nothing moves when the
-/// outline gives way to a border.
+/// Draws long dashes over a positioned parent's transparent border without moving its content.
+/// GPUI scales border dashes by width, making thin borders look dotted.
 #[derive(IntoElement)]
 pub(super) struct DashedOutline {
     color: Hsla,

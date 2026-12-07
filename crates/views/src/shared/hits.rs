@@ -119,7 +119,10 @@ impl HitCard for Hit {
             Hit::Album(album) => SharedString::from(album.artists.clone()),
             Hit::Artist(artist) => match compact {
                 true => Kind::Artist.noun(),
-                false => held(artist.saved),
+                false => match artist.saved {
+                    0 => Kind::Artist.noun(),
+                    count => t!("search-saved", count = count),
+                },
             },
             Hit::Playlist(list) => match list.owner.is_empty() {
                 true => Kind::Playlist.noun(),
@@ -171,27 +174,21 @@ impl HitActions for Hit {
     }
 
     fn open_page(&self, cx: &mut App) {
-        match self {
-            Hit::Song(track) => {
-                if let Some(id) = &track.id {
-                    navigate(Destination::Song(SharedString::from(id.to_string())), cx);
-                }
-            }
-            Hit::Artist(artist) => {
-                if let Some(id) = &artist.id {
-                    navigate(Destination::Artist(SharedString::from(id.text())), cx);
-                }
-            }
-            Hit::Album(album) => {
-                navigate(Destination::Album(SharedString::from(album.id.text())), cx);
-            }
-            Hit::Playlist(list) => {
-                navigate(
-                    Destination::Playlist(SharedString::from(list.id.text())),
-                    cx,
-                );
-            }
-            Hit::Station(_) => navigate(Destination::Radio, cx),
+        let destination = match self {
+            Hit::Song(track) => track
+                .id
+                .as_ref()
+                .map(|id| Destination::Song(id.to_string().into())),
+            Hit::Artist(artist) => artist
+                .id
+                .as_ref()
+                .map(|id| Destination::Artist(id.text().into())),
+            Hit::Album(album) => Some(Destination::Album(album.id.text().into())),
+            Hit::Playlist(list) => Some(Destination::Playlist(list.id.text().into())),
+            Hit::Station(_) => Some(Destination::Radio),
+        };
+        if let Some(destination) = destination {
+            navigate(destination, cx);
         }
     }
 
@@ -303,11 +300,4 @@ fn subtitle(hit: &Hit, place: usize, compact: bool, theme: &Theme) -> AnyElement
             this.child(div().flex_none().child(BULLET)).child(album)
         })
         .into_any_element()
-}
-
-fn held(saved: usize) -> SharedString {
-    match saved {
-        0 => Kind::Artist.noun(),
-        count => t!("search-saved", count = count),
-    }
 }

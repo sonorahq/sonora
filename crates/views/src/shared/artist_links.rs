@@ -1,4 +1,4 @@
-use gpui::{App, Hsla, MouseDownEvent, SharedString, Window};
+use gpui::{Hsla, SharedString};
 use music::{ArtistRef, SavedArtist};
 use router::{Destination, navigate};
 use state::Sonora;
@@ -38,7 +38,24 @@ impl ArtistLinks for InlineLinks {
             color,
         )
         .on_click(|id, cx| navigate(Destination::Artist(id), cx))
-        .on_secondary(artist_menu_at)
+        .on_secondary(|link, event, window, cx| {
+            let Some(id) = link.value.as_deref().map(routed) else {
+                return;
+            };
+            let sonora = Sonora::global(cx);
+            let artist = sonora
+                .library
+                .read(cx)
+                .artist(&id)
+                .cloned()
+                .unwrap_or_else(|| SavedArtist {
+                    id,
+                    name: link.label.to_string(),
+                    ..SavedArtist::default()
+                });
+            let playback = sonora.playback.clone();
+            CardMenu::opener(Item::Artist(artist), playback)(event, window, cx);
+        })
         .pin_with(|link, cx| {
             let id = routed(link.value.as_deref()?);
             let library = Sonora::global(cx).library.read(cx);
@@ -46,24 +63,4 @@ impl ArtistLinks for InlineLinks {
             Some(Pin::new(PinKind::Artist, id.to_string(), link.label.as_ref()).cover(cover))
         })
     }
-}
-
-/// Opens an artist's menu where the pointer is, for a right click on the artist's name.
-fn artist_menu_at(link: &InlineLink, event: &MouseDownEvent, window: &mut Window, cx: &mut App) {
-    let Some(id) = link.value.as_deref().map(routed) else {
-        return;
-    };
-    let sonora = Sonora::global(cx);
-    let artist = sonora
-        .library
-        .read(cx)
-        .artist(&id)
-        .cloned()
-        .unwrap_or_else(|| SavedArtist {
-            id,
-            name: link.label.to_string(),
-            ..SavedArtist::default()
-        });
-    let playback = sonora.playback.clone();
-    CardMenu::opener(Item::Artist(artist), playback)(event, window, cx);
 }

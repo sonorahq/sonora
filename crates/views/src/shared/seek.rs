@@ -35,10 +35,7 @@ pub(crate) fn clock_ems(total: Duration, time_left: bool) -> f32 {
     }
 }
 
-/// The clock on the right of a seek bar. The player bar and the fullscreen player both use it,
-/// so they count down the same way. With `time_left` it reads the time still to play with a
-/// minus sign, and `spoken` holds what a screen reader says for it. Otherwise it reads the
-/// track's length and has no spoken form.
+/// The right seek clock, with a spoken countdown when showing time left.
 #[derive(Default)]
 pub(crate) struct EndClock {
     pub(crate) text: SharedString,

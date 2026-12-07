@@ -213,10 +213,12 @@ impl SettingsView {
             Label::new(current.label())
                 .steady(Saver::ALL.map(Saver::label))
                 .spoken("settings-saver-value"),
+            [
+                ("saver-lower", t!("settings-saver-lower"), lower),
+                ("saver-higher", t!("settings-saver-higher"), higher),
+            ],
         )
         .group("settings-saver-stepper", t!("settings-saver"))
-        .lower("saver-lower", t!("settings-saver-lower"), lower)
-        .higher("saver-higher", t!("settings-saver-higher"), higher)
         .on_step(cx.listener(|this, saver: &Saver, _, cx| {
             this.settings
                 .update(cx, |settings, cx| settings.set_saver(*saver, cx));

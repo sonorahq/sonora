@@ -60,6 +60,7 @@ pub struct SpokenLabel {
     said: Option<SharedString>,
 }
 
+/// The text size, weight and spacing a label draws with.
 #[derive(Clone, Copy, Default, PartialEq)]
 enum Look {
     #[default]
@@ -115,9 +116,8 @@ impl Label {
         self
     }
 
-    /// Keeps the width of the widest of `widths`, centred in tabular digits, so the buttons
-    /// either side of a stepper stay put as the value changes. `widths` should hold every value
-    /// the label can show, or at least the longest ones. Only the text reaches screen readers.
+    /// Reserves the widest text, centred with tabular digits, to keep stepper buttons still.
+    /// Supply every possible value or the longest ones, which remain hidden from screen readers.
     pub fn steady(mut self, widths: impl IntoIterator<Item = SharedString>) -> Self {
         self.widths = widths.into_iter().collect();
         self
@@ -128,15 +128,12 @@ impl Label {
         self.voiced(id, Voice::Label)
     }
 
-    /// Lets screen readers reach the text under `id` and list it among the page's headings at
-    /// `level`, one for a page title and two for a section. Screen readers read it as written
-    /// rather than in the capitals an eyebrow is drawn in.
+    /// Announces the text as a heading at `level`, one for a page and two for a section.
     pub fn heading(self, id: impl Into<ElementId>, level: usize) -> SpokenLabel {
         self.voiced(id, Voice::Heading(level))
     }
 
-    /// Lets screen readers reach the text under `id` as a status, which they announce as it
-    /// appears, for the line an empty page shows in place of its content.
+    /// Announces the text as a status when it appears or changes.
     pub fn status(self, id: impl Into<ElementId>) -> SpokenLabel {
         self.voiced(id, Voice::Status)
     }

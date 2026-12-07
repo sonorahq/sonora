@@ -127,16 +127,18 @@ impl SettingsView {
             Label::new(percent(scale))
                 .steady([percent(MIN_LYRICS_SCALE), percent(MAX_LYRICS_SCALE)])
                 .spoken(SharedString::from(format!("{id}-value"))),
-        )
-        .lower(
-            SharedString::from(format!("{id}-smaller")),
-            t!("settings-font-smaller"),
-            step(-0.1),
-        )
-        .higher(
-            SharedString::from(format!("{id}-larger")),
-            t!("settings-font-larger"),
-            step(0.1),
+            [
+                (
+                    SharedString::from(format!("{id}-smaller")),
+                    t!("settings-font-smaller"),
+                    step(-0.1),
+                ),
+                (
+                    SharedString::from(format!("{id}-larger")),
+                    t!("settings-font-larger"),
+                    step(0.1),
+                ),
+            ],
         )
         .on_step(cx.listener(move |this, wanted: &f32, _, cx| {
             this.settings

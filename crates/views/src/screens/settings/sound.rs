@@ -117,18 +117,22 @@ impl SettingsView {
         let rate = match current.filter(|_| rates.len() > 1 && !following) {
             Some(current) => {
                 let (lower, higher) = steps(current, &rates, locked);
-                Stepper::new(rate)
-                    .lower("sample-rate-lower", t!("settings-sample-rate-lower"), lower)
-                    .higher(
-                        "sample-rate-higher",
-                        t!("settings-sample-rate-higher"),
-                        higher,
-                    )
-                    .on_step(cx.listener(|this, rate: &u32, _, cx| {
-                        this.outputs
-                            .update(cx, |outputs, cx| outputs.set_rate(*rate, cx));
-                    }))
-                    .into_any_element()
+                Stepper::new(
+                    rate,
+                    [
+                        ("sample-rate-lower", t!("settings-sample-rate-lower"), lower),
+                        (
+                            "sample-rate-higher",
+                            t!("settings-sample-rate-higher"),
+                            higher,
+                        ),
+                    ],
+                )
+                .on_step(cx.listener(|this, rate: &u32, _, cx| {
+                    this.outputs
+                        .update(cx, |outputs, cx| outputs.set_rate(*rate, cx));
+                }))
+                .into_any_element()
             }
             None => rate.into_any_element(),
         };
@@ -205,14 +209,18 @@ impl SettingsView {
         let buffer = match current.filter(|_| buffers.len() > 1) {
             Some(current) => {
                 let (lower, higher) = steps(current, &buffers, locked);
-                Stepper::new(buffer)
-                    .lower("buffer-lower", t!("settings-buffer-smaller"), lower)
-                    .higher("buffer-higher", t!("settings-buffer-larger"), higher)
-                    .on_step(cx.listener(|this, frames: &u32, _, cx| {
-                        this.outputs
-                            .update(cx, |outputs, cx| outputs.set_buffer(*frames, cx));
-                    }))
-                    .into_any_element()
+                Stepper::new(
+                    buffer,
+                    [
+                        ("buffer-lower", t!("settings-buffer-smaller"), lower),
+                        ("buffer-higher", t!("settings-buffer-larger"), higher),
+                    ],
+                )
+                .on_step(cx.listener(|this, frames: &u32, _, cx| {
+                    this.outputs
+                        .update(cx, |outputs, cx| outputs.set_buffer(*frames, cx));
+                }))
+                .into_any_element()
             }
             None => buffer.into_any_element(),
         };
