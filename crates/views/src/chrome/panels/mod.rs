@@ -1600,6 +1600,7 @@ fn tile(
     let name = i18n::lookup(label(item), None);
     let shape = Shape::of(variant);
     let measured = Rc::new(Cell::new(Bounds::default()));
+    let reach = spacing(window);
     // An item flying into its place hides its tile until it lands, without taking it out of
     // reach, so it can be picked up again mid-flight.
     let lands = landing_at(item, slot, index, cx);
@@ -1650,7 +1651,9 @@ fn tile(
         )
         .on_drag_move(move |event: &DragMoveEvent<DraggedItem>, _, cx| {
             let (bounds, position) = (event.bounds, event.event.position);
-            if !bounds.contains(&position) || !event.drag(cx).item.fits(slot) {
+            // A tile also answers for the room between it and the next, so a pointer resting
+            // there still places the hole beside it rather than leaving it at the slot's end.
+            if !bounds.dilate(reach).contains(&position) || !event.drag(cx).item.fits(slot) {
                 return;
             }
             // The pointer past a tile's middle puts the hole after it. The tile then takes the
