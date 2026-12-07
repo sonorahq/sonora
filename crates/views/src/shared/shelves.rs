@@ -441,6 +441,16 @@ fn heading_line(window: &Window, cx: &App) -> Pixels {
     )
 }
 
+/// How far below the middle of a title's capitals the middle of its lowercase letters sits. A
+/// glyph centred on the title's line moves down by this much to sit on the lowercase, which is
+/// what the eye reads as the middle of a mostly lowercase title.
+fn lowercase_drop(window: &Window, cx: &App) -> Pixels {
+    let size = cx.theme().text(Text::Title);
+    let text = window.text_system();
+    let font = text.resolve_font(&window.text_style().font());
+    window.pixel_snap((text.cap_height(font, size) - text.x_height(font, size)) / 2.)
+}
+
 fn head(window: &Window, cx: &App) -> Pixels {
     let theme = *cx.theme();
 
@@ -727,6 +737,8 @@ impl RenderOnce for PagedHead {
                         .path(icons::path("icons/chevron-right.svg"))
                         .size(theme.text(Text::Large))
                         .flex_none()
+                        .relative()
+                        .top(lowercase_drop(window, cx))
                         .text_color(theme.muted_foreground)
                         .group_hover(MORE, move |style| style.text_color(theme.foreground)),
                 )
