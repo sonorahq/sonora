@@ -34,7 +34,7 @@ use crate::shared::confirm::Confirm;
 use crate::shared::menus::CardMenu;
 use crate::shared::playlist_editor::PlaylistEditor;
 use crate::shared::powerbar::{Powerbar, PowerbarEvent};
-use crate::shared::shell_swap::{Backdrops, CoverAway, CoverFade, CoverRoom, ShellSwap};
+use crate::shared::shell_swap::{Phase, ShellSwap};
 use crate::shared::shelved::routed;
 use crate::shared::smart_playlist::SmartPlaylistEditor;
 use crate::shared::soloist::SoloistSetup;
@@ -953,9 +953,12 @@ impl Root {
             if moving && !cx.reduce_motion() {
                 // Set here rather than in render, so the cached player bar hears of it before
                 // the first frame of the move draws.
-                cx.set_global(match next {
-                    RootView::Fullscreen => ShellSwap::Opening,
-                    RootView::Workspace => ShellSwap::Closing,
+                cx.set_global(ShellSwap {
+                    phase: match next {
+                        RootView::Fullscreen => Phase::Opening,
+                        RootView::Workspace => Phase::Closing,
+                    },
+                    ..ShellSwap::global(cx)
                 });
                 match next {
                     RootView::Fullscreen => self.shell_zoom = Some(Sprung::at(1.)),
@@ -1514,9 +1517,6 @@ impl Render for Root {
         let left = self.fullscreen_left(window, cx);
         let away = (zooming > 0. || left.is_some_and(|left| left > 0.))
             && self.shells.fullscreen.read(cx).cover_flies(window);
-        if cx.try_global::<CoverAway>().is_none_or(|was| was.0 != away) {
-            cx.set_global(CoverAway(away));
-        }
         // A player opening on its artwork tab below `Room::Wide` tucks the bar's cover away as
         // it fades in, and one closing from there brings it back as it fades out, so the player
         // bar under the fade moves along with the player's. The player is read only while it is
@@ -1529,23 +1529,14 @@ impl Render for Root {
                 RootView::Workspace => left.map_or(1., |left| 1. - left),
             },
         };
-        if cx.try_global::<CoverRoom>().is_none_or(|was| was.0 != room) {
-            cx.set_global(CoverRoom(room));
-        }
         let fade = 1. - zooming;
-        if cx.try_global::<CoverFade>().is_none_or(|was| was.0 != fade) {
-            cx.set_global(CoverFade(fade));
-        }
         // The fullscreen button swaps in place for the whole move, the workspace's entrance
         // included, since that scrim would otherwise dim the player bar's button once it is back.
         let swap = match self.view {
-            RootView::Fullscreen if zooming > 0. => ShellSwap::Opening,
-            RootView::Workspace if left.is_some() || hidden > 0. => ShellSwap::Closing,
-            _ => ShellSwap::Settled,
+            RootView::Fullscreen if zooming > 0. => Phase::Opening,
+            RootView::Workspace if left.is_some() || hidden > 0. => Phase::Closing,
+            _ => Phase::Settled,
         };
-        if cx.try_global::<ShellSwap>().is_none_or(|was| *was != swap) {
-            cx.set_global(swap);
-        }
         let viewport = window.viewport_size();
         let reach = f32::from(viewport.width.max(viewport.height));
         // Below `Room::Wide` the player keeps its controls where the player bar has them, so it
@@ -1560,11 +1551,15 @@ impl Render for Root {
             true => (1. - spread).clamp(0., 1.),
             false => 1.,
         };
-        if cx
-            .try_global::<Backdrops>()
-            .is_none_or(|was| was.0 != backdrops)
-        {
-            cx.set_global(Backdrops(backdrops));
+        let swap = ShellSwap {
+            phase: swap,
+            away,
+            room,
+            fade,
+            backdrops,
+        };
+        if cx.try_global::<ShellSwap>().is_none_or(|was| *was != swap) {
+            cx.set_global(swap);
         }
         // A settled player replays while the ambient field under it drifts. Every move between
         // the shells renders it whole, since a cached view would replay the opacity and zoom it
