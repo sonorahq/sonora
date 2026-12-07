@@ -1,6 +1,6 @@
 //! Cover art for a track whose own art cannot be handed to someone else, such as a local file:
-//! a lookup in public catalogues by name, or an upload to a temporary public host. Discord's
-//! rich presence is what asks for it.
+//! a lookup in public catalogues by the MusicBrainz release its tags name or by name, or an
+//! upload to a temporary public host. Discord's rich presence is what asks for it.
 
 use std::time::Duration;
 
@@ -8,8 +8,8 @@ use anyhow::{Context as _, Result};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-use music::Track;
 use music::cover::{CoverLimits, square_jpeg};
+use music::{MusicBrainzRelease, Track};
 
 const ALBUMS: &str = "https://api.deezer.com/search/album";
 const TRACKS: &str = "https://api.deezer.com/search/track";
@@ -22,7 +22,7 @@ const MUSICBRAINZ: &str = "https://musicbrainz.org/ws/2/release-group";
 const MUSICBRAINZ_RESULTS: &str = "5";
 /// The lowest score MusicBrainz may give a release group for its art to be trusted.
 const MUSICBRAINZ_SCORE: u32 = 90;
-const COVER_ART: &str = "https://coverartarchive.org/release-group";
+const COVER_ART: &str = "https://coverartarchive.org";
 /// Sonora's own cover server, which keeps an upload for three hours and takes it the way Uguu
 /// does, so any Uguu instance can stand in for it.
 const OFFICIAL_SERVER: &str = "https://covers.sonorahq.org/upload";
@@ -43,11 +43,11 @@ const AGENT: &str = concat!(
     " (https://github.com/sonorahq/sonora)"
 );
 
-/// Finds cover art by name in public catalogues that need no account and serve every image from
-/// a public https url: Deezer first, then iTunes, then MusicBrainz with the Cover Art Archive. A
-/// catalogue that lacks the album, or refuses or cannot be reached, hands over to the next. It is
-/// for a track whose own art cannot be handed to someone else, so a miss is `None` rather than an
-/// error.
+/// Finds cover art in public catalogues that need no account and serve every image from a public
+/// https url: the Cover Art Archive by the MusicBrainz release the tags name, then by name on
+/// Deezer, iTunes and MusicBrainz with the Cover Art Archive. A catalogue that lacks the album,
+/// or refuses or cannot be reached, hands over to the next. It is for a track whose own art
+/// cannot be handed to someone else, so a miss is `None` rather than an error.
 #[derive(Clone, Default)]
 pub struct ArtworkSearch {
     http: reqwest::Client,
@@ -63,6 +63,8 @@ pub struct ArtworkQuery {
     /// The album or title as the track names it, brackets and all, so an edition the track does
     /// not name is never taken for it.
     wanted: String,
+    /// The release the track's tags name, asked for by id before any search by name.
+    musicbrainz: MusicBrainzRelease,
 }
 
 #[derive(Deserialize)]
@@ -89,13 +91,15 @@ struct FoundTrack {
 /// A catalogue `ArtworkSearch` asks, in the order it asks them.
 #[derive(Clone, Copy, Debug)]
 enum Source {
+    /// The Cover Art Archive asked by the ids the tags name, which needs no match by name.
+    Tagged,
     Deezer,
     Itunes,
     MusicBrainz,
 }
 
 impl Source {
-    const ALL: [Self; 3] = [Self::Deezer, Self::Itunes, Self::MusicBrainz];
+    const ALL: [Self; 4] = [Self::Tagged, Self::Deezer, Self::Itunes, Self::MusicBrainz];
 }
 
 /// A cover server's answer to an upload, in Uguu's shape.
@@ -178,6 +182,7 @@ impl ArtworkQuery {
             album,
             title,
             wanted,
+            musicbrainz: track.meta.musicbrainz.clone(),
         })
     }
 }
@@ -195,6 +200,8 @@ impl ArtworkSearch {
         let mut failure = None;
         for source in Source::ALL {
             let found = match source {
+                Source::Tagged if query.musicbrainz.is_empty() => continue,
+                Source::Tagged => self.tagged(&query.musicbrainz).await,
                 Source::Deezer => self.deezer(query).await,
                 Source::Itunes => self.itunes(query).await,
                 // MusicBrainz knows albums only, so a query by title never asks it
@@ -316,18 +323,40 @@ impl ArtworkSearch {
             .map(|group| {
                 (
                     group.title,
-                    Some(format!("{COVER_ART}/{}/front-500", group.id)),
+                    Some(format!("{COVER_ART}/release-group/{}/front-500", group.id)),
                 )
             });
-        let Some(cover) = closest(candidates, &query.wanted, true) else {
-            return Ok(None);
-        };
+        match closest(candidates, &query.wanted, true) {
+            Some(cover) => self.front_cover(&cover).await,
+            None => Ok(None),
+        }
+    }
 
+    /// The front cover the Cover Art Archive holds for the release the tags name, and failing
+    /// that for its release group, such as a single's art when the release has none of its own.
+    async fn tagged(&self, release: &MusicBrainzRelease) -> Result<Option<String>> {
+        for (kind, id) in [
+            ("release", &release.release),
+            ("release-group", &release.group),
+        ] {
+            if !is_mbid(id) {
+                continue;
+            }
+            let cover = format!("{COVER_ART}/{kind}/{id}/front-500");
+            if let Some(found) = self.front_cover(&cover).await? {
+                return Ok(Some(found));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The final https address of a Cover Art Archive image, `None` when it holds none.
+    async fn front_cover(&self, cover: &str) -> Result<Option<String>> {
         // the archive answers a group without art with 404, and a found one with a redirect to
         // the image, whose final address is the one that never moves again
         let response = self
             .http
-            .head(&cover)
+            .head(cover)
             .header(reqwest::header::USER_AGENT, AGENT)
             .send()
             .await
@@ -523,6 +552,16 @@ fn searchable(text: &str) -> String {
     kept.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Whether `id` is shaped like a MusicBrainz id, a lowercase or uppercase UUID, so text from a
+/// file's tags never reaches a url unchecked.
+fn is_mbid(id: &str) -> bool {
+    id.len() == 36
+        && id.char_indices().all(|(at, c)| match at {
+            8 | 13 | 18 | 23 => c == '-',
+            _ => c.is_ascii_hexdigit(),
+        })
+}
+
 /// `text` made safe inside a quoted Lucene term, which MusicBrainz searches are.
 fn quoted(text: &str) -> String {
     text.replace('\\', "\\\\").replace('"', "\\\"")
@@ -579,4 +618,17 @@ fn upload_url(server: &str) -> Option<reqwest::Url> {
         url.set_path("/upload");
     }
     Some(url)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_uuid_counts_as_a_musicbrainz_id() {
+        assert!(is_mbid("f5093c06-23e3-404f-aeaa-40f72885ee3a"));
+        assert!(!is_mbid(""));
+        assert!(!is_mbid("f5093c06-23e3-404f-aeaa-40f72885ee3a/../x"));
+        assert!(!is_mbid("f5093c06x23e3-404f-aeaa-40f72885ee3a"));
+    }
 }

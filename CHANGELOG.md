@@ -15,6 +15,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Pick the small picture on your Discord status: the service the song came from, the artist's picture or Sonora's icon. Click the badge on the status preview under Settings → Discord to choose.
 - Long song lists mark the playing song on the scrollbar while it is off screen, and clicking the mark scrolls to it.
 - Turn off Show album under Settings → Discord to leave the album line out of your Discord status.
+- Local files tagged with a MusicBrainz release show that release's own cover on your Discord status, from the Cover Art Archive, so a single no longer borrows its album's art.
 - On Deezer artist pages, your favorite songs include the ones the artist features on, and an Appears on row shows the releases they guest on.
 - Hover a title, artist or any other name cut short with an ellipsis to read it in full.
 - Create Plex smart playlists and edit the rules of the ones you already have from the playlists menu.

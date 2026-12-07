@@ -255,6 +255,23 @@ pub struct TrackMeta {
     /// and the other services answer through [`crate::features::AiMarks`].
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub ai: bool,
+    /// The MusicBrainz release the file's tags name. Left out of a stored row when unknown.
+    #[serde(skip_serializing_if = "MusicBrainzRelease::is_empty")]
+    pub musicbrainz: MusicBrainzRelease,
+}
+
+/// The MusicBrainz release and release group a track's tags name, each empty when they name
+/// none. A cover lookup asks the Cover Art Archive for them before searching by name.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct MusicBrainzRelease {
+    pub release: String,
+    pub group: String,
+}
+
+impl MusicBrainzRelease {
+    pub fn is_empty(&self) -> bool {
+        self.release.is_empty() && self.group.is_empty()
+    }
 }
 
 /// What a track with no [`TrackMeta`] reads as.
@@ -268,6 +285,10 @@ static NO_META: TrackMeta = TrackMeta {
     languages: Vec::new(),
     work: None,
     ai: false,
+    musicbrainz: MusicBrainzRelease {
+        release: String::new(),
+        group: String::new(),
+    },
 };
 
 impl TrackMeta {
@@ -1297,6 +1318,7 @@ mod tests {
                 languages: vec!["en".to_owned()],
                 work: None,
                 ai: false,
+                musicbrainz: MusicBrainzRelease::default(),
             }
             .into(),
         }
