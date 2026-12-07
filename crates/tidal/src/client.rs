@@ -1102,7 +1102,11 @@ impl TidalClient {
                     })
                     .collect();
                 let title = wire::text(module, "title")?.to_owned();
-                (!items.is_empty()).then_some(GenreSection { title, items })
+                (!items.is_empty()).then_some(GenreSection {
+                    title,
+                    items,
+                    more: None,
+                })
             })
             .collect();
         Ok(HomeFeed {
@@ -2022,6 +2026,7 @@ fn genre_sections(
             (!items.is_empty()).then(|| GenreSection {
                 title: title.to_owned(),
                 items,
+                more: None,
             })
         })
         .collect()

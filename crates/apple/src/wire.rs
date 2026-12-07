@@ -193,6 +193,8 @@ pub struct Attributes<'a> {
     pub in_favorites: Leaf<'a>,
     /// What a recommendation group is, such as `recently-played`.
     pub kind: Leaf<'a>,
+    /// Whether a recommendation group has a page of its own that lists more than its shelf.
+    pub has_see_all: Leaf<'a>,
     #[serde(deserialize_with = "loose")]
     pub genre_names: Vec<Leaf<'a>>,
     /// Present whenever Apple sent play parameters, which is what makes a song streamable. Apple

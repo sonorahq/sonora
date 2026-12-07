@@ -874,12 +874,14 @@ impl MusicApi for LocalClient {
             sections.push(GenreSection {
                 title: "nav-albums".to_owned(),
                 items,
+                more: None,
             });
         }
         if !tracks.is_empty() {
             sections.push(GenreSection {
                 title: "search-songs".to_owned(),
                 items: tracks.into_iter().cloned().map(GenreItem::Track).collect(),
+                more: None,
             });
         }
         Ok(GenreDetail {
@@ -963,6 +965,7 @@ impl MusicApi for LocalClient {
             sections.push(GenreSection {
                 title: "home-recently-added".to_owned(),
                 items: recent_items,
+                more: None,
             });
         }
 
@@ -975,6 +978,7 @@ impl MusicApi for LocalClient {
                     .take(15)
                     .map(GenreItem::Playlist)
                     .collect(),
+                more: None,
             });
         }
 
@@ -987,6 +991,7 @@ impl MusicApi for LocalClient {
                     .take(15)
                     .map(GenreItem::Album)
                     .collect(),
+                more: None,
             });
         }
 
@@ -1000,6 +1005,7 @@ impl MusicApi for LocalClient {
                     .take(15)
                     .map(GenreItem::Artist)
                     .collect(),
+                more: None,
             });
         }
 
@@ -1013,6 +1019,7 @@ impl MusicApi for LocalClient {
                     .take(15)
                     .map(GenreItem::Album)
                     .collect(),
+                more: None,
             });
         }
 

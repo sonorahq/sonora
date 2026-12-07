@@ -1,12 +1,14 @@
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Axis, ClickEvent, Context, Div, ElementId, Entity, Pixels, SharedString,
-    StyleRefinement, WeakEntity, Window, div, linear_color_stop, linear_gradient, px,
+    StyleRefinement, WeakEntity, Window, div, linear_color_stop, linear_gradient, px, svg,
 };
 use std::hash::{DefaultHasher, Hash, Hasher as _};
 use std::rc::Rc;
 
-use music::{GenreItem, GenreSection};
+use i18n::t;
+use music::{GenreItem, GenreSection, SectionLink};
+use router::{Destination, Link as _};
 use state::Playback;
 use ui::{
     ActiveTheme as _, Button, Card, Deck, Hold, Label, Mode, RailScroll, Skeleton, Text, snapped,
@@ -27,6 +29,8 @@ const HEADING_GAP: Pixels = px(12.);
 const LEADING: f32 = 1.4;
 const HEADING: Pixels = px(140.);
 const RAIL_STATE: SharedString = SharedString::new_static("rail-state");
+/// The hover group of a shelf heading that opens a page, which lights its chevron.
+const MORE: &str = "shelf-more";
 
 pub(crate) struct Shelves {
     id: &'static str,
@@ -202,6 +206,7 @@ impl Shelves {
             .child(
                 PagedHead::new(self.id, i18n::translate(&section.title))
                     .place(place)
+                    .more(section.more.as_ref().map(destination))
                     .h(head(window, cx)),
             )
             .child(spread(cards, lanes))
@@ -243,6 +248,7 @@ impl Shelves {
             .child(
                 PagedHead::new(self.id, i18n::translate(&section.title))
                     .place(place)
+                    .more(section.more.as_ref().map(destination))
                     .h(head(window, cx)),
             )
             .child(div().flex().flex_col().gap(RAIL_GAP).children(rows))
@@ -265,6 +271,7 @@ impl Shelves {
 
         CardRail::new(self.id, place, i18n::translate(&section.title), width)
             .subject(self.generation)
+            .more(section.more.as_ref().map(destination))
             .cards(section.items.len(), move |index, _, cx| {
                 let view = drawn.upgrade()?;
                 let item = feed.get(place)?.items.get(index)?;
@@ -473,6 +480,8 @@ pub(crate) struct CardRail {
     subject: u64,
     /// Whether the rail holds featured picks, which stand larger and wear an eyebrow.
     featured: bool,
+    /// The page the rail is the first row of, which its title opens.
+    more: Option<Destination>,
 }
 
 /// A section title with optional previous and next paging arrows centred on its line.
@@ -483,6 +492,9 @@ pub(crate) struct PagedHead {
     title: SharedString,
     base: Div,
     arrows: Option<[(bool, Option<PagingClick>); 2]>,
+    /// The page the section is the first row of. With one, the title and a chevron after it
+    /// are the link that opens it.
+    more: Option<Destination>,
 }
 
 impl CardRail {
@@ -498,6 +510,7 @@ impl CardRail {
             cards: None,
             subject: 0,
             featured: false,
+            more: None,
         }
     }
 
@@ -507,6 +520,12 @@ impl CardRail {
         let mut hasher = DefaultHasher::new();
         subject.hash(&mut hasher);
         self.subject = hasher.finish();
+        self
+    }
+
+    /// Makes the rail's title the link to `more`, the page the rail is the first row of.
+    pub(crate) fn more(mut self, more: Option<Destination>) -> Self {
+        self.more = more;
         self
     }
 
@@ -538,6 +557,7 @@ impl RenderOnce for CardRail {
             cards,
             subject,
             featured,
+            more,
         } = self;
         let layout = CardGrid::layout(width, window);
         let (card, columns) = match featured {
@@ -557,6 +577,7 @@ impl RenderOnce for CardRail {
         let rail = div().flex().flex_col().gap_3();
         let head = PagedHead::new(tag, title)
             .place(place)
+            .more(more)
             .px(inset)
             .h(head(window, cx));
         let Some((count, draw)) = cards else {
@@ -632,12 +653,19 @@ impl PagedHead {
             title: title.into(),
             base: div(),
             arrows: None,
+            more: None,
         }
     }
 
     /// Suffixes the heading and arrow element ids with `place` so stacked shelves stay distinct.
     pub(crate) fn place(mut self, place: usize) -> Self {
         self.place = Some(place);
+        self
+    }
+
+    /// Makes the title the link to `more`, the page the section is the first row of.
+    pub(crate) fn more(mut self, more: Option<Destination>) -> Self {
+        self.more = more;
         self
     }
 
@@ -666,18 +694,41 @@ impl RenderOnce for PagedHead {
             title,
             mut base,
             arrows,
+            more,
         } = self;
         let overrides = std::mem::take(base.style());
+        let theme = *cx.theme();
+        let heading = Label::new(title.clone())
+            .title()
+            .heading(part(tag, "heading", place), 2);
+        let heading = match more {
+            None => heading.into_any_element(),
+            Some(more) => div()
+                .id(part(tag, "more", place))
+                .group(MORE)
+                .flex()
+                .items_center()
+                .gap_1()
+                .min_w_0()
+                .link(more)
+                .aria_label(t!("common-open-named", name = title.as_ref()))
+                .child(heading)
+                .child(
+                    svg()
+                        .path(icons::path("icons/chevron-right.svg"))
+                        .size(theme.text(Text::Large))
+                        .flex_none()
+                        .text_color(theme.muted_foreground)
+                        .group_hover(MORE, move |style| style.text_color(theme.foreground)),
+                )
+                .into_any_element(),
+        };
         let mut head = base
             .flex()
             .items_end()
             .justify_between()
             .gap_4()
-            .child(
-                Label::new(title)
-                    .title()
-                    .heading(part(tag, "heading", place), 2),
-            )
+            .child(heading)
             .when_some(arrows, |head, [back, forward]| {
                 head.child(
                     div()
@@ -743,6 +794,15 @@ fn keyed(tag: &str, place: usize, subject: u64) -> u64 {
     let mut hasher = DefaultHasher::new();
     (tag, place, subject).hash(&mut hasher);
     hasher.finish()
+}
+
+/// The page a shelf's heading opens.
+fn destination(link: &SectionLink) -> Destination {
+    match link {
+        SectionLink::Releases => Destination::Releases,
+        SectionLink::Picks => Destination::Picks,
+        SectionLink::Shelf(id) => Destination::Shelf(SharedString::from(id.clone())),
+    }
 }
 
 fn slot(kind: &'static str, place: usize) -> ElementId {

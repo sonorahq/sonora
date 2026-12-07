@@ -126,6 +126,7 @@ pub(super) async fn page(
                     .iter()
                     .map(|uri| GenreItem::Playlist(playlists[uri].clone()))
                     .collect(),
+                more: None,
             })
             .collect();
         if !ready.is_empty() {
@@ -203,7 +204,11 @@ fn shelf_cards(
         .into_iter()
         .filter_map(|(title, uris)| {
             let items = resolve_cards(uris, cards);
-            (!items.is_empty()).then_some(GenreSection { title, items })
+            (!items.is_empty()).then_some(GenreSection {
+                title,
+                items,
+                more: None,
+            })
         })
         .collect()
 }

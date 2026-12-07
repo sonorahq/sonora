@@ -424,6 +424,7 @@ fn pruned(sections: &[GenreSection]) -> Vec<GenreSection> {
             (!items.is_empty()).then(|| GenreSection {
                 title: section.title.clone(),
                 items,
+                more: section.more.clone(),
             })
         })
         .collect()

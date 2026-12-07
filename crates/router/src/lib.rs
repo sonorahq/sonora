@@ -399,6 +399,8 @@ pub enum Destination {
     Genre(SharedString),
     /// The provider's page of what its editors picked as new.
     Picks,
+    /// A shelf of the provider's home feed in full, by the provider's id of the shelf.
+    Shelf(SharedString),
     /// The internet radio stations Sonora and the signed-in server keep.
     Radio,
     Search,

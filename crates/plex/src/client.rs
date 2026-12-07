@@ -1347,12 +1347,14 @@ impl MusicApi for PlexClient {
             sections.push(GenreSection {
                 title: "home-recently-added".to_owned(),
                 items: newest,
+                more: None,
             });
         }
         if !played.is_empty() {
             sections.push(GenreSection {
                 title: "home-recently-played".to_owned(),
                 items: played,
+                more: None,
             });
         }
         let random = random.unwrap_or_default();
@@ -1413,6 +1415,7 @@ impl MusicApi for PlexClient {
                 false => vec![GenreSection {
                     title: name.clone(),
                     items,
+                    more: None,
                 }],
             },
             name,

@@ -1673,18 +1673,21 @@ impl MusicApi for SubsonicClient {
             sections.push(GenreSection {
                 title: "home-recently-added".to_owned(),
                 items: added.into_iter().map(GenreItem::Album).collect(),
+                more: None,
             });
         }
         if !releases.is_empty() {
             sections.push(GenreSection {
                 title: "home-newest-releases".to_owned(),
                 items: releases.into_iter().map(GenreItem::Album).collect(),
+                more: None,
             });
         }
         if !frequent.is_empty() {
             sections.push(GenreSection {
                 title: "Most played albums".to_owned(),
                 items: frequent.into_iter().map(GenreItem::Album).collect(),
+                more: None,
             });
         }
 
@@ -1725,18 +1728,21 @@ impl MusicApi for SubsonicClient {
             sections.push(GenreSection {
                 title: "nav-albums".to_owned(),
                 items: albums.into_iter().map(GenreItem::Album).collect(),
+                more: None,
             });
         }
         if !songs.is_empty() {
             sections.push(GenreSection {
                 title: "nav-songs".to_owned(),
                 items: songs.into_iter().map(GenreItem::Track).collect(),
+                more: None,
             });
         }
         if !artists.is_empty() {
             sections.push(GenreSection {
                 title: "nav-artists".to_owned(),
                 items: artists.into_iter().map(GenreItem::Artist).collect(),
+                more: None,
             });
         }
         Ok(GenreDetail {

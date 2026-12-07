@@ -119,6 +119,15 @@ pub trait EditorsPicks: Send + Sync {
     async fn editors_picks(&self) -> Result<GenreDetail>;
 }
 
+/// The provider shows a shelf of its home feed in full on a page of its own. Such a shelf names
+/// that page in [`crate::GenreSection::more`], as a [`crate::SectionLink::Shelf`].
+#[async_trait]
+pub trait ShelfPages: Send + Sync {
+    /// Everything the home shelf with the provider's id `shelf` holds, named the way the shelf
+    /// is. The id is whatever the home feed last gave, and a provider may stop knowing it.
+    async fn shelf_page(&self, shelf: &str) -> Result<GenreDetail>;
+}
+
 /// The provider keeps sidebar pins of its own. Without it a pin lives in Sonora's settings alone.
 #[async_trait]
 pub trait Pins: Send + Sync {
@@ -342,6 +351,7 @@ impl Feature for dyn Radio {}
 impl Feature for dyn CollectionRadio {}
 impl Feature for dyn NewReleases {}
 impl Feature for dyn EditorsPicks {}
+impl Feature for dyn ShelfPages {}
 impl Feature for dyn Pins {}
 impl Feature for dyn PlaylistCovers {}
 impl Feature for dyn PlaylistOrder {}

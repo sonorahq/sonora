@@ -187,8 +187,13 @@ impl Render for GenreView {
         };
         let sections = detail.sections();
         let empty = !loading && sections.is_empty() && detail.featured().is_empty();
-        // A provider whose picks are only a shelf or two shows what they hold in full.
-        let whole = picks && sections.len() <= SPARSE;
+        // A provider whose picks are only a shelf or two shows what they hold in full, and a
+        // home shelf opened as a page is there to be seen whole.
+        let whole = match detail.page() {
+            Some(BrowsePage::Picks) => sections.len() <= SPARSE,
+            Some(BrowsePage::Shelf(_)) => true,
+            _ => false,
+        };
         let shelves = match category_directory(&sections) {
             Some(categories) => vec![shelves::categories(
                 "genre-directory",

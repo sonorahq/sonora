@@ -835,7 +835,7 @@ impl Root {
                 let detail = self.screens.artist_detail.clone()?;
                 Box::new(move |cx| detail.read(cx).is_loading())
             }
-            Destination::Genre(_) | Destination::Picks => {
+            Destination::Genre(_) | Destination::Picks | Destination::Shelf(_) => {
                 let detail = self.screens.genre_detail.clone()?;
                 Box::new(move |cx| detail.read(cx).is_loading())
             }
@@ -904,7 +904,7 @@ impl Root {
                     detail.update(cx, |detail, cx| detail.refresh(cx));
                 }
             }
-            Destination::Genre(_) | Destination::Picks => {
+            Destination::Genre(_) | Destination::Picks | Destination::Shelf(_) => {
                 if let Some(detail) = self.screens.genre_detail.clone() {
                     detail.update(cx, |detail, cx| detail.refresh(cx));
                 }
@@ -1227,6 +1227,13 @@ impl Root {
             Destination::Picks => {
                 let (genre, detail) = self.genre(cx);
                 detail.update(cx, |detail, cx| detail.open(&BrowsePage::Picks, cx));
+                toolbar = Some(genre.read(cx).toolbar());
+                genre.into()
+            }
+            Destination::Shelf(id) => {
+                let (genre, detail) = self.genre(cx);
+                let page = BrowsePage::Shelf(id.to_string());
+                detail.update(cx, |detail, cx| detail.open(&page, cx));
                 toolbar = Some(genre.read(cx).toolbar());
                 genre.into()
             }

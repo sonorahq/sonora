@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui::{Context, Entity, Task};
-use music::features::EditorsPicks;
+use music::features::{EditorsPicks, ShelfPages};
 use music::{Featured, Genre, GenreDetail, GenreSection, ItemId, MusicApi};
 use serde::Deserialize;
 use tokio::task::AbortHandle;
@@ -242,6 +242,9 @@ pub enum BrowsePage {
     /// The page of what the streaming provider's editors picked as new, which only a provider
     /// with [`EditorsPicks`] has.
     Picks,
+    /// A shelf of the streaming provider's home feed in full, by the provider's id of the
+    /// shelf, which only a provider with [`ShelfPages`] shows.
+    Shelf(String),
 }
 
 impl BrowsePage {
@@ -249,7 +252,7 @@ impl BrowsePage {
     pub fn shelf(&self) -> Shelf {
         match self {
             Self::Genre(id) => Shelf::of(id),
-            Self::Picks => Shelf::Streaming,
+            Self::Picks | Self::Shelf(_) => Shelf::Streaming,
         }
     }
 }
@@ -364,18 +367,25 @@ impl GenreDetails {
     fn load(&mut self, page: BrowsePage, cx: &mut Context<Self>) {
         match page {
             BrowsePage::Genre(id) => self.load_genre(id, cx),
-            BrowsePage::Picks => self.load_picks(cx),
+            page => self.load_featured(page, cx),
         }
     }
 
-    /// Fetches the editors' picks from the streaming provider, which has to offer them.
-    fn load_picks(&mut self, cx: &mut Context<Self>) {
-        let picks = self
-            .session
-            .read(cx)
-            .features_of(Shelf::Streaming)
-            .get::<dyn EditorsPicks>();
-        let Some(picks) = picks else {
+    /// Fetches the editors' picks or a home shelf in full from the streaming provider, which
+    /// has to offer the feature behind the page.
+    fn load_featured(&mut self, page: BrowsePage, cx: &mut Context<Self>) {
+        let features = self.session.read(cx).features_of(Shelf::Streaming);
+        let request = match &page {
+            BrowsePage::Picks => features
+                .get::<dyn EditorsPicks>()
+                .map(|picks| self.io.spawn(async move { picks.editors_picks().await })),
+            BrowsePage::Shelf(shelf) => features.get::<dyn ShelfPages>().map(|pages| {
+                let shelf = shelf.clone();
+                self.io.spawn(async move { pages.shelf_page(&shelf).await })
+            }),
+            BrowsePage::Genre(_) => None,
+        };
+        let Some(request) = request else {
             cx.notify();
             return;
         };
@@ -383,13 +393,12 @@ impl GenreDetails {
         self.loading = true;
         cx.notify();
 
-        let request = self.io.spawn(async move { picks.editors_picks().await });
         self.request = Some(request.abort_handle());
         self.task = Some(cx.spawn(async move |this, cx| {
             let loaded = join(request).await;
 
             this.update(cx, |this, cx| {
-                if this.page != Some(BrowsePage::Picks) {
+                if this.page.as_ref() != Some(&page) {
                     return;
                 }
 

@@ -21,13 +21,13 @@ use engine::Loudness;
 use futures::stream::{self, StreamExt as _, TryStreamExt as _};
 use music::features::{
     EditableLibrary, EditorsPicks, NewReleases, Pins, PlaylistFolders, PlaylistOrder,
-    PlaylistVisibility, Radio,
+    PlaylistVisibility, Radio, ShelfPages,
 };
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Found, Genre,
     GenreDetail, GenreItem, GenreSection, HomeFeed, ItemId, MediaKind, MusicApi, OutlineEntry,
     Page, Pages, PinOutcome, PinTarget, PinTargetKind, Playlist, PlaylistDetail, PlaylistFolder,
-    SavedArtist, Track, UserProfile, escape,
+    SavedArtist, SectionLink, Track, UserProfile, escape,
 };
 use serde::de::IgnoredAny;
 use serde_json::Value;
@@ -131,6 +131,12 @@ const LISTEN_NOW_TYPES: &str = "activities,albums,apple-curators,artists,concert
      editorial-items,library-albums,library-playlists,music-movies,music-videos,playlists,\
      social-profiles,social-upsells,songs,stations,tv-episodes,tv-shows,uploaded-audios,\
      uploaded-videos";
+
+/// How many rows a Listen Now shelf in full is asked for, which is what the web player asks.
+const SEE_ALL_LIMIT: &str = "100";
+
+/// The Fluent key that titles what a shelf in full holds from before the weeks Apple names.
+const EARLIER: &str = "shelf-earlier";
 
 /// The shelf designs the web player says it can draw on its Listen Now page.
 const LISTEN_NOW_SHELVES: &str = "MusicCircleCoverShelf,MusicConcertsEmptyShelf,MusicCoverGrid,\
@@ -1317,6 +1323,75 @@ impl AppleClient {
         }
     }
 
+    /// A Listen Now shelf in full, the page the web player opens from the shelf's heading.
+    /// Apple answers with the group's rows, or for a group such as the new releases with
+    /// smaller groups of them: the ones Apple titles, this week's and last week's, become
+    /// shelves of their own, and the untitled ones after them one shelf of everything earlier.
+    async fn listen_now_shelf(&self, shelf: &str) -> Result<GenreDetail> {
+        let path = format!(
+            "/me/recommendations/{}/view/see-all",
+            escape::component(shelf)
+        );
+        let timezone = utc_offset();
+        let body = self
+            .get(
+                &path,
+                &[
+                    ("name", "listen-now"),
+                    ("platform", "web"),
+                    ("timezone", &timezone),
+                    ("types", LISTEN_NOW_TYPES),
+                    ("with", "library"),
+                    ("include[personal-recommendation]", "contents"),
+                    ("limit[contents]", SEE_ALL_LIMIT),
+                    ALBUM_ARTISTS,
+                    TRACK_COUNT,
+                ],
+            )
+            .await?;
+        let answered: wire::Answer = wire::answer(&body);
+        let group = answered
+            .data
+            .first()
+            .context("Apple Music has no page for this shelf")?;
+        let name = group_title(group).unwrap_or_default().to_owned();
+
+        let mut sections = Vec::new();
+        let mut earlier = Vec::new();
+        for part in group.relationships.contents.rows() {
+            if part.kind.as_str() != Some("personal-recommendation") {
+                continue;
+            }
+            let items = group_items(part);
+            match group_title(part) {
+                Some(title) if !items.is_empty() => sections.push(GenreSection {
+                    title: title.to_owned(),
+                    items,
+                    more: None,
+                }),
+                _ => earlier.extend(items),
+            }
+        }
+        // A group of plain rows has no parts, and its rows are the whole page.
+        let (title, rest) = match sections.is_empty() && earlier.is_empty() {
+            true => (name.clone(), group_items(group)),
+            false => (EARLIER.to_owned(), earlier),
+        };
+        if !rest.is_empty() {
+            sections.push(GenreSection {
+                title,
+                items: rest,
+                more: None,
+            });
+        }
+
+        Ok(GenreDetail {
+            name,
+            featured: Vec::new(),
+            sections,
+        })
+    }
+
     /// The page the web player calls New: the picks of the carousel at its top, then the
     /// editors' shelves of new releases, new songs and updated playlists for the storefront. A
     /// shelf with nothing Sonora can show is left out.
@@ -1360,7 +1435,11 @@ impl AppleClient {
                         _ => None,
                     })
                     .collect();
-                (!items.is_empty()).then_some(GenreSection { title, items })
+                (!items.is_empty()).then_some(GenreSection {
+                    title,
+                    items,
+                    more: None,
+                })
             })
             .collect::<Vec<_>>();
         // The carousel at the top is a shelf of shelves: each of its children names one pick
@@ -1426,6 +1505,7 @@ impl AppleClient {
                 sections.push(GenreSection {
                     title: title.to_owned(),
                     items,
+                    more: None,
                 });
             }
         }
@@ -2329,8 +2409,7 @@ impl MusicApi for AppleClient {
     /// charts underneath so the page is never empty.
     async fn home(&self) -> Result<HomeFeed> {
         let (mut sections, recents) = {
-            // Apple refuses the Listen Now page without the computer's UTC offset, as `+01:00`.
-            let timezone = jiff::ZonedDateTime::now().strftime("%:z").to_string();
+            let timezone = utc_offset();
             let body = self
                 .get(
                     "/me/recommendations",
@@ -2350,37 +2429,21 @@ impl MusicApi for AppleClient {
             let mut sections = Vec::new();
             let mut recents = Vec::new();
             for group in &answered.data {
-                let title = group
-                    .attributes
-                    .as_ref()
-                    .and_then(|attributes| attributes.title.string_for_display.as_str())
-                    .unwrap_or("For you")
-                    .to_owned();
+                let title = group_title(group).unwrap_or("For you").to_owned();
                 log_left_out(&title, group.relationships.contents.rows(), |kind| {
                     matches!(
                         kind,
                         "playlists" | "library-playlists" | "albums" | "library-albums" | "artists"
                     )
                 });
-                let items: Vec<GenreItem> = group
-                    .relationships
-                    .contents
-                    .rows()
-                    .iter()
-                    .filter_map(|row| match row.kind.as_str() {
-                        Some("playlists") => wire::playlist(row).map(GenreItem::Playlist),
-                        Some("library-playlists") => {
-                            wire::library_playlist(row, OWNER).map(GenreItem::Playlist)
-                        }
-                        Some("albums") => wire::album(row).map(GenreItem::Album),
-                        Some("library-albums") => wire::library_album(row).map(GenreItem::Album),
-                        Some("artists") => wire::saved_artist(row).map(GenreItem::Artist),
-                        _ => None,
-                    })
-                    .collect();
+                let items = group_items(group);
                 match is_recents(group) {
                     true => recents = items,
-                    false if !items.is_empty() => sections.push(GenreSection { title, items }),
+                    false if !items.is_empty() => sections.push(GenreSection {
+                        title,
+                        items,
+                        more: see_all(group),
+                    }),
                     false => {}
                 }
             }
@@ -2403,6 +2466,7 @@ impl MusicApi for AppleClient {
                 GenreSection {
                     title: "home-recently-added".to_owned(),
                     items,
+                    more: None,
                 },
             ),
             Ok(_) => {}
@@ -2422,6 +2486,7 @@ impl MusicApi for AppleClient {
                 GenreSection {
                     title: "home-recently-played".to_owned(),
                     items: containers.clone(),
+                    more: None,
                 },
             );
         }
@@ -2514,6 +2579,13 @@ impl NewReleases for AppleClient {
 impl EditorsPicks for AppleClient {
     async fn editors_picks(&self) -> Result<GenreDetail> {
         self.editors_page().await
+    }
+}
+
+#[async_trait]
+impl ShelfPages for AppleClient {
+    async fn shelf_page(&self, shelf: &str) -> Result<GenreDetail> {
+        self.listen_now_shelf(shelf).await
     }
 }
 
@@ -2908,6 +2980,53 @@ fn is_recents(group: &Resource) -> bool {
         .as_ref()
         .and_then(|attributes| attributes.kind.as_str())
         == Some("recently-played")
+}
+
+/// The page a recommendation group's heading opens: the group in full, for a group Apple says
+/// has more to show than its shelf.
+fn see_all(group: &Resource) -> Option<SectionLink> {
+    let more = group
+        .attributes
+        .as_ref()
+        .and_then(|attributes| attributes.has_see_all.as_bool())
+        .unwrap_or(false);
+    let id = group.id.as_str().filter(|_| more)?;
+
+    Some(SectionLink::Shelf(id.to_owned()))
+}
+
+/// The title Apple gives a recommendation group, in the storefront's language.
+fn group_title<'a>(group: &'a Resource) -> Option<&'a str> {
+    group
+        .attributes
+        .as_ref()
+        .and_then(|attributes| attributes.title.string_for_display.as_str())
+}
+
+/// The rows of a recommendation group that a shelf can show, as its cards.
+fn group_items(group: &Resource) -> Vec<GenreItem> {
+    group
+        .relationships
+        .contents
+        .rows()
+        .iter()
+        .filter_map(|row| match row.kind.as_str() {
+            Some("playlists") => wire::playlist(row).map(GenreItem::Playlist),
+            Some("library-playlists") => {
+                wire::library_playlist(row, OWNER).map(GenreItem::Playlist)
+            }
+            Some("albums") => wire::album(row).map(GenreItem::Album),
+            Some("library-albums") => wire::library_album(row).map(GenreItem::Album),
+            Some("artists") => wire::saved_artist(row).map(GenreItem::Artist),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The computer's offset from UTC as Apple's Listen Now pages want it, `+01:00`. Apple
+/// refuses them without one.
+fn utc_offset() -> String {
+    jiff::ZonedDateTime::now().strftime("%:z").to_string()
 }
 
 /// Logs what a shelf of the home page holds that the page does not show: each row whose kind

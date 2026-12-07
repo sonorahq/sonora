@@ -10,6 +10,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - With Apple Music and Spotify, add Editors' Picks from Customize panels to see what the service's editors picked as new: fresh albums, new songs and updated playlists, with Apple's featured picks in a larger row at the top.
+- With Apple Music, a Home shelf that has more to show, such as New Releases for you, opens in full from its title.
 - Copy a cover's image address from the full-size cover view.
 - Rearrange the title bar, sidebar and player bar: right-click the title bar and pick Customize panels, then drag buttons between the bars, back onto the page to remove them, or in from the page to add new ones like Equalizer, Quick search and Members.
 - Turn on Open at login in Settings → General to have Sonora start when you log in to your computer.
