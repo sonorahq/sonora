@@ -26,6 +26,7 @@ type DrawTable = Box<dyn FnOnce(bool, &App) -> AnyElement>;
 /// below it.
 #[derive(IntoElement)]
 pub(crate) struct Page {
+    id: ElementId,
     scroller: Scroller,
     bar: Entity<Scrollbar>,
     side: Pixels,
@@ -56,7 +57,9 @@ pub(crate) struct Seat {
 impl Page {
     #[track_caller]
     pub(crate) fn new(id: impl Into<ElementId>, bar: &Entity<Scrollbar>) -> Self {
+        let id = id.into();
         Self {
+            id: id.clone(),
             scroller: Scroller::new(id, bar),
             bar: bar.clone(),
             side: Pixels::ZERO,
@@ -190,6 +193,13 @@ impl RenderOnce for Page {
                     framed,
                 };
                 seat.follow(table.as_ref(), &self.bar, window, cx);
+                // The table is measured where last frame laid it out, so when a child that comes
+                // or goes above it moves it to another place, the next frame measures it again.
+                let laid = window.use_keyed_state((self.id.clone(), "table"), cx, |_, _| *place);
+                if *laid.read(cx) != *place {
+                    laid.update(cx, |laid, _| *laid = *place);
+                    window.request_animation_frame();
+                }
                 below_head(window, cx)
             }
             None => Chrome::sheet_corners(cx).top_right,
