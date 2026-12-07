@@ -108,19 +108,20 @@ pub(crate) trait Tracks: 'static {
     }
 }
 
-/// What a track table answers and does about the songs it shows, in the order it shows them.
-/// Display rows are positions in that order, after sorting and filtering.
+/// What a track table answers and does about its songs. Display rows are positions in the order
+/// the table shows, after sorting, filtering and searching. A search only finds songs, so the
+/// queue a play starts is every song the filters keep, in the order shown.
 pub(crate) trait TrackTable {
-    /// The first display row that can play, if any can.
+    /// The first song in the queue that can play, if any can.
     fn first_playable(&self, cx: &App) -> Option<usize>;
-    /// Whether the table shows the song `id`.
+    /// Whether the queue a play from this table starts holds the song `id`.
     fn holds(&self, id: &TrackId, cx: &App) -> bool;
     /// Where playback started from this table says it came from.
     fn whence(&self, cx: &App) -> Option<Origin>;
-    /// The shown songs in display order, the queue a play from this table starts.
+    /// The songs the filters keep in display order, the queue a play from this table starts.
     fn ordered(&self, cx: &App) -> Vec<Track>;
-    /// Starts the shown songs from `display`. A row that cannot play while the network is gone
-    /// stays inert, with its tooltip saying why.
+    /// Starts the queue from the song on display row `display`. A row that cannot play while
+    /// the network is gone stays inert, with its tooltip saying why.
     fn play(&self, display: usize, cx: &mut App);
     /// Pauses or resumes when `display` is the song already playing, and plays it otherwise.
     fn play_or_toggle(&self, display: usize, cx: &mut App);
@@ -137,23 +138,22 @@ impl TrackTable for Entity<TableState<TrackSource>> {
     fn first_playable(&self, cx: &App) -> Option<usize> {
         let state = self.read(cx);
         let delegate = state.delegate();
+        let source = delegate.source();
 
-        (0..delegate.row_count()).find(|display| {
-            delegate
-                .source()
-                .peek(delegate.row(*display), cx)
-                .is_some_and(|track| track.playable)
-        })
+        delegate
+            .kept()
+            .iter()
+            .position(|&row| source.peek(row, cx).is_some_and(|track| track.playable))
     }
 
     fn holds(&self, id: &TrackId, cx: &App) -> bool {
         let state = self.read(cx);
         let delegate = state.delegate();
+        let source = delegate.source();
 
-        (0..delegate.row_count()).any(|display| {
-            delegate
-                .source()
-                .peek(delegate.row(display), cx)
+        delegate.kept().iter().any(|&row| {
+            source
+                .peek(row, cx)
                 .is_some_and(|track| track.id.as_ref() == Some(id))
         })
     }
@@ -163,33 +163,39 @@ impl TrackTable for Entity<TableState<TrackSource>> {
     }
 
     fn ordered(&self, cx: &App) -> Vec<Track> {
-        let state = self.read(cx);
-        let delegate = state.delegate();
-
-        (0..delegate.row_count())
-            .filter_map(|display| delegate.source().at(delegate.row(display), cx))
-            .collect()
+        queue(self, None, cx).0
     }
 
     fn play(&self, display: usize, cx: &mut App) {
-        let queued = self.ordered(cx);
+        let row = self.read(cx).delegate().row(display);
+        let (queued, start) = queue(self, Some(row), cx);
+        let Some(start) = start else {
+            return;
+        };
         let playback = self.read(cx).delegate().source().playback.clone();
         let unreachable = queued
-            .get(display)
+            .get(start)
             .and_then(|track| playback.read(cx).unreachable_reason(track, cx));
         if unreachable.is_some() {
             return;
         }
         let from = self.whence(cx);
-        playback.update(cx, |playback, cx| playback.start(queued, display, from, cx));
+        playback.update(cx, |playback, cx| playback.start(queued, start, from, cx));
     }
 
     fn play_or_toggle(&self, display: usize, cx: &mut App) {
-        let queued = self.ordered(cx);
-        let Some(track) = queued.get(display).filter(|track| track.playable) else {
+        let (track, playback) = {
+            let state = self.read(cx);
+            let delegate = state.delegate();
+            let source = delegate.source();
+            (
+                source.peek(delegate.row(display), cx).cloned(),
+                source.playback.clone(),
+            )
+        };
+        let Some(track) = track.filter(|track| track.playable) else {
             return;
         };
-        let playback = self.read(cx).delegate().source().playback.clone();
         let current = playback.read(cx).track();
         let same = current.and_then(|track| track.id.as_ref()) == track.id.as_ref();
         match same {
@@ -222,6 +228,31 @@ impl TrackTable for Entity<TableState<TrackSource>> {
             cx.notify();
         });
     }
+}
+
+/// The songs the filters keep in display order, and where among them the song on source row
+/// `picked` sits. A search that hides some of them leaves them in the queue.
+fn queue(
+    table: &Entity<TableState<TrackSource>>,
+    picked: Option<usize>,
+    cx: &App,
+) -> (Vec<Track>, Option<usize>) {
+    let state = table.read(cx);
+    let delegate = state.delegate();
+    let source = delegate.source();
+
+    let mut start = None;
+    let mut tracks = Vec::with_capacity(delegate.kept().len());
+    for &row in delegate.kept() {
+        let Some(track) = source.at(row, cx) else {
+            continue;
+        };
+        if start.is_none() && picked == Some(row) {
+            start = Some(tracks.len());
+        }
+        tracks.push(track);
+    }
+    (tracks, start)
 }
 
 fn forget(
@@ -710,7 +741,6 @@ impl TrackSource {
         let table = self.table.clone();
         let whence = self.whence.clone();
         let row = cell.row;
-        let display = cell.display;
         index
             .preload(Box::new(move |cx| {
                 let Some(track) = source.tracks(cx).get(at).cloned() else {
@@ -720,9 +750,12 @@ impl TrackSource {
             }))
             .toggles(&self.playback, move |playback, cx| {
                 let from = whence.as_ref().and_then(|whence| whence(cx));
-                match table.as_ref().and_then(|table| table.upgrade()) {
-                    Some(table) => playback.start(table.ordered(cx), display, from, cx),
-                    None => playback.start(provider.tracks(cx).to_vec(), row, from, cx),
+                let Some(table) = table.as_ref().and_then(|table| table.upgrade()) else {
+                    playback.start(provider.tracks(cx).to_vec(), row, from, cx);
+                    return;
+                };
+                if let (queued, Some(start)) = queue(&table, Some(row), cx) {
+                    playback.start(queued, start, from, cx);
                 }
             })
             .into_any_element()
