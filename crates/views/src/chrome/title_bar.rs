@@ -7,12 +7,13 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, SharedString, Window, div, px};
 use gpui::{
     AnyView, Context, Entity, EventEmitter, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Rems, Render,
+    MouseUpEvent, Pixels, Point, Rems, Render,
 };
 use ui::TrafficLightControls;
 use ui::WindowControls;
 use ui::{
-    ActiveTheme as _, Badge, Button, Menu, MenuItem, Picker, Popovers, Slots, Spin, SubmenuState,
+    ActiveTheme as _, Badge, Button, Menu, MenuItem, Picker, Popovers, Popup, Slots, Spin,
+    SubmenuState,
 };
 
 use crate::chrome::SidebarRight;
@@ -105,6 +106,17 @@ pub(crate) struct TitleBar {
     /// The account menu's submenu for each provider with several accounts, by the provider's
     /// slug, kept between frames so an open one stays open.
     providers: HashMap<&'static str, SubmenuState>,
+    /// The menu a right click on the bar opened, where it opened and over which of the bar's
+    /// items, if any.
+    context_menu: Option<(Option<Aimed>, Point<Pixels>)>,
+}
+
+/// An item of the bar a right click landed on: its slot, its index there and what it is.
+#[derive(Clone, Copy)]
+struct Aimed {
+    slot: Slot,
+    index: usize,
+    item: Item,
 }
 
 impl EventEmitter<TitleBarEvent> for TitleBar {}
@@ -133,6 +145,7 @@ impl TitleBar {
             downloads: cx.new(DownloadsButton::new),
             popovers: Popovers::default(),
             providers: HashMap::new(),
+            context_menu: None,
         }
     }
 
@@ -205,18 +218,102 @@ impl TitleBar {
         }
         let drawn = panels::items(slot, cx)
             .into_iter()
-            .map(|item| {
+            .enumerate()
+            .map(|(index, item)| {
                 let element = match item {
                     Item::Refresh => self.refresh(slot, turn, window, cx),
                     item => panels::control(item, slot, slot.variant(), window, cx),
                 };
+                // A right click on an item opens the bar's menu with what can be done to it.
+                let aimed = Aimed { slot, index, item };
+                let element = element.map(|element| {
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                                cx.stop_propagation();
+                                this.open_menu(Some(aimed), event.position, cx);
+                            }),
+                        )
+                        .child(element)
+                        .into_any_element()
+                });
                 (item, element)
             })
             .collect();
         base.role(Role::Toolbar)
             .aria_label(i18n::lookup(slot.key(), None))
-            .children(panels::tidy(slot, drawn, cx))
+            .children(panels::lay_out(slot, drawn, cx))
             .into_any_element()
+    }
+
+    /// Opens the bar's menu at `position`, over `aimed` when the click landed on an item. The
+    /// bars have nothing to offer while they are being arranged.
+    fn open_menu(&mut self, aimed: Option<Aimed>, position: Point<Pixels>, cx: &mut Context<Self>) {
+        if panels::tiled(cx) || !self.options.navigation {
+            return;
+        }
+        self.context_menu = Some((aimed, position));
+        cx.notify();
+    }
+
+    /// The menu a right click on the bar opened: what can be done to the item under it, the
+    /// sidebars to show or hide, and the way to the customize page.
+    fn menu(&self, window: &Window, cx: &mut Context<Self>) -> Option<Popup> {
+        let (aimed, position) = self.context_menu?;
+        let mut items = Vec::new();
+        if let Some(Aimed { slot, index, item }) = aimed {
+            let name = i18n::lookup(panels::label(item), None);
+            items.push(
+                MenuItem::new("toolbar-remove", t!("panels-remove", name = name.as_ref()))
+                    .icon("icons/x.svg")
+                    .on_click(move |_, _, cx| panels::remove(slot, index, cx)),
+            );
+            if Item::Separator.fits(slot) {
+                items.push(
+                    MenuItem::new("toolbar-separator", t!("panels-add-separator"))
+                        .icon("icons/minus.svg")
+                        .on_click(move |_, _, cx| panels::add_separator(slot, index + 1, cx)),
+                );
+            }
+            items.push(MenuItem::separator("toolbar-item-rule"));
+        }
+        items.push(
+            MenuItem::new("toolbar-sidebar", t!("toolbar-sidebar"))
+                .checked(self.options.sidebar_open)
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(TitleBarEvent::ToggleSidebar))),
+        );
+        if let Some(open) = self
+            .options
+            .sidebar_right
+            .filter(|_| SidebarRight::available(window))
+        {
+            items.push(
+                MenuItem::new("toolbar-sidebar-right", t!("toolbar-sidebar-right"))
+                    .checked(open)
+                    .on_click(
+                        cx.listener(|_, _, _, cx| cx.emit(TitleBarEvent::ToggleSidebarRight)),
+                    ),
+            );
+        }
+        items.push(MenuItem::separator("toolbar-rule"));
+        items.push(
+            MenuItem::new("toolbar-customize", t!("panels-customize"))
+                .icon("icons/pencil.svg")
+                .on_click(|_, _, cx| navigate(Destination::Customize, cx)),
+        );
+        let menu = Menu::new("toolbar-menu")
+            .name(t!("toolbar-menu"))
+            .items(items);
+        Some(
+            Popup::new(position, menu).on_close(cx.listener(|this, _, _, cx| {
+                this.context_menu = None;
+                cx.notify();
+            })),
+        )
     }
 
     fn lyrics_toggle(&self, open: bool, cx: &mut Context<Self>) -> impl IntoElement {
@@ -372,11 +469,6 @@ impl TitleBar {
                     )
                     .item(MenuItem::separator("account-pages"))
                     .item(
-                        MenuItem::new("account-customize", t!("panels-customize"))
-                            .icon("icons/pencil.svg")
-                            .on_click(|_, _, cx| navigate(Destination::Customize, cx)),
-                    )
-                    .item(
                         MenuItem::new("account-settings", t!("nav-settings"))
                             .icon("icons/settings.svg")
                             .on_click(|_, _, cx| open_settings(cx)),
@@ -430,6 +522,7 @@ impl Render for TitleBar {
         let start = self.items(Slot::TitleStart, turn, window, cx);
         let end = self.items(Slot::TitleEnd, turn, window, cx);
         self.slots.settle();
+        let menu = self.menu(window, cx);
         let theme = cx.theme();
         let height = ui::snapped(theme.metrics.title_bar, window);
         let navigation = self.options.navigation;
@@ -503,6 +596,12 @@ impl Render for TitleBar {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _, _| this.grabbed = false),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                    this.open_menu(None, event.position, cx);
+                }),
             )
             .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _, _| this.grabbed = false))
             .on_mouse_move(cx.listener(|this, _: &MouseMoveEvent, window, _| {
@@ -602,6 +701,7 @@ impl Render for TitleBar {
                         .child(window_controls(false, traffic_light)),
                 )
             })
+            .children(menu)
     }
 }
 
