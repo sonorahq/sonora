@@ -177,6 +177,8 @@ impl Item {
     pub fn fits(self, slot: Slot) -> bool {
         match self {
             Self::Refresh => matches!(slot, Slot::TitleStart | Slot::TitleEnd),
+            // The player bar keeps a fullscreen button of its own.
+            Self::Fullscreen => slot != Slot::Player,
             Self::Sessions => slot == Slot::Player,
             Self::Separator => slot != Slot::Player,
             _ => true,

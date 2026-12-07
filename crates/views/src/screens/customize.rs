@@ -89,11 +89,14 @@ impl Render for CustomizeView {
             .map(|(index, item)| self.tile(item, index, count, cx))
             .collect();
 
-        div()
+        // The tiles scroll in a window too small for them, while the held and flying items draw
+        // over the whole window from outside the scrolled part.
+        let page = div()
             .id("customize")
             .role(Role::Region)
             .aria_label(t!("panels-title"))
             .size_full()
+            .overflow_y_scroll()
             .flex()
             .flex_col()
             .items_center()
@@ -137,7 +140,11 @@ impl Render for CustomizeView {
                             .gap(gap)
                             .children(tiles),
                     ),
-            )
+            );
+        div()
+            .relative()
+            .size_full()
+            .child(page)
             .children(flying(window, cx))
             .children(held(window, cx))
             .child(panels::catcher())

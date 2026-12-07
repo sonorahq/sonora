@@ -14,7 +14,7 @@ use gpui::{
 };
 use gpui::{Window, div, px};
 use music::{ItemId, Shape, Track};
-use router::{Destination, NavEntry, Navigation, NavigationEvent, navigate};
+use router::{Destination, Navigation, NavigationEvent, navigate};
 use state::{
     AppSettings, Leaving, Library, Origin, PinSort, Pins, Playback, Shelf, Slot, Sonora, Variant,
 };
@@ -416,10 +416,6 @@ impl SidebarLeft {
 
     /// The pinned section: its header, and its entries once it is expanded.
     fn pins(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        if !self.settings.read(cx).nav_shown(NavEntry::Pins.id()) {
-            return Vec::new();
-        }
-
         let header = self.pins_header(cx);
         if !self.pinned_open {
             return vec![header];

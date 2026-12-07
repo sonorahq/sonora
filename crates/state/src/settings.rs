@@ -2758,10 +2758,6 @@ impl AppSettings {
         self.schedule_state_save(cx);
     }
 
-    pub fn nav_shown(&self, entry: &str) -> bool {
-        !self.values.hidden_nav.iter().any(|hidden| hidden == entry)
-    }
-
     pub fn requirement_silenced(&self, slug: &str) -> bool {
         self.values
             .silenced_requirements

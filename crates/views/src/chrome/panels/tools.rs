@@ -3,10 +3,7 @@
 //! that arranges them ask the tool rather than knowing the item.
 
 use gpui::{App, Window};
-use input::{
-    OpenSearch, Refresh as RefreshPage, ShowMembers, ToggleFullscreen, ToggleLyrics,
-    TogglePowerbar, ToggleQueue,
-};
+use input::{OpenSearch, ShowMembers, ToggleFullscreen, ToggleLyrics, TogglePowerbar, ToggleQueue};
 use router::{Destination, LibraryTab, NavEntry, SettingsPage, navigate, open_settings};
 use state::{Item, SideTab, Sonora};
 
@@ -243,6 +240,11 @@ impl Tool for Equalizer {
     fn route(&self) -> Option<Destination> {
         Some(Destination::Equalizer)
     }
+
+    /// Lit on the equalizer alone, since it counts as part of Settings for every other item.
+    fn on(&self, cx: &App) -> Option<bool> {
+        Some(router::trail(cx).read(cx).current() == Destination::Equalizer)
+    }
 }
 
 struct Back;
@@ -285,7 +287,7 @@ impl Tool for Forward {
     }
 }
 
-/// Reloads the current page. The title bar draws its own, which turns while the page reloads.
+/// Reloads the current page. The title bar draws it, since it turns while the page reloads.
 struct Refresh;
 
 impl Tool for Refresh {
@@ -297,8 +299,8 @@ impl Tool for Refresh {
         "icons/refresh-cw.svg"
     }
 
-    fn press(&self, window: &mut Window, cx: &mut App) {
-        window.dispatch_action(Box::new(RefreshPage), cx);
+    fn pressable(&self) -> bool {
+        false
     }
 }
 
