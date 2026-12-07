@@ -11,7 +11,6 @@ use crate::chrome::{Chrome, Searchable, Tool, Toolbar, Tooled};
 use crate::shared::menus::{ItemMenu, liked_menu, new_playlist_menu};
 use crate::shared::playlist_editor::{Edit, PlaylistEditor};
 
-use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Context, ElementId, Entity, FontWeight, MouseButton, Pixels, Point, Render,
@@ -26,9 +25,9 @@ use state::{
     Playback, Scan, Shelf, Sonora,
 };
 use ui::{
-    ActiveTheme as _, Button, Card, Deck, FilterChange, LEADING, Mode, Pin, Pinnable, Popovers,
-    Popup, Scrollbar, Sort, SortAxis, TableDelegate, TableEvent, TableSource, TableState, Text,
-    Vacancy, heading, runtime, scrolled, snapped,
+    ActiveTheme as _, Button, Card, Deck, FilterChange, LEADING, Label, Mode, Pin, Pinnable,
+    Popovers, Popup, Scrollbar, Sort, SortAxis, TableDelegate, TableEvent, TableSource, TableState,
+    Text, Vacancy, runtime, scrolled, snapped,
 };
 
 use crate::shared::album_grid::{AlbumTiles, CardGrid, TileLook};
@@ -1086,7 +1085,7 @@ impl LibraryView {
 
                                 div()
                                     .px(inset)
-                                    .children(label.map(|label| head(*display, label, cx)))
+                                    .children(label.map(|label| head(*display, label)))
                                     .into_any_element()
                             }
                             DeckRow::Cards(cards) => {
@@ -1540,12 +1539,10 @@ fn deck_row(rows: &[DeckRow], key: DeckKey) -> Option<usize> {
     })
 }
 
-fn head(display: usize, label: SharedString, cx: &App) -> AnyElement {
-    heading(label.clone(), cx)
-        .id(("library-group", display))
-        .role(Role::Heading)
-        .aria_level(2)
-        .aria_label(label)
+fn head(display: usize, label: SharedString) -> AnyElement {
+    Label::new(label)
+        .title()
+        .heading(("library-group", display), 2)
         .w_full()
         .pt_2()
         .line_height(relative(LEADING))

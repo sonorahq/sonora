@@ -1,12 +1,12 @@
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, Entity, FontWeight, Pixels, Render, ScrollHandle, SharedString,
-    WeakEntity, Window, div, px,
+    AnyElement, App, Context, Entity, FontWeight, Pixels, Render, ScrollHandle, WeakEntity, Window,
+    div, px,
 };
 use i18n::t;
 use state::{AppSettings, GenreDetails, Playback, Shelf, Sonora};
-use ui::{ActiveTheme as _, Mode, Popovers, Scrollbar, Skeleton, Steady, Text, vacant};
+use ui::{ActiveTheme as _, Label, Mode, Popovers, Scrollbar, Skeleton, Steady, Text};
 
 use crate::chrome::{Chrome, Tool, Toolbar, Tooled, tools};
 use crate::shared::cells;
@@ -183,16 +183,11 @@ impl Render for GenreView {
                                 )
                             })
                             .when_some(title, |this, title| {
-                                let name = SharedString::from(title);
                                 this.child(
-                                    div()
-                                        .id("genre-title")
-                                        .role(Role::Heading)
-                                        .aria_level(1)
-                                        .aria_label(name.clone())
+                                    Label::new(title)
+                                        .heading("genre-title", 1)
                                         .text_size(theme.text(Text::Display))
-                                        .font_weight(FontWeight::BOLD)
-                                        .child(name),
+                                        .font_weight(FontWeight::BOLD),
                                 )
                             })
                             .when(empty, |this| {
@@ -202,7 +197,7 @@ impl Render for GenreView {
                                         .id("genre-empty")
                                         .role(Role::Status)
                                         .aria_label(label.clone())
-                                        .child(vacant(label, cx)),
+                                        .child(Label::new(label).vacant()),
                                 )
                             })
                             .children(shelves),

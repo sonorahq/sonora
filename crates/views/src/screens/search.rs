@@ -21,9 +21,8 @@ use state::{
 use ui::ActiveTheme as _;
 use ui::{
     Activate, Button, Card, Cascade, Deck, Deselect, Dismiss, Dropdown, InlineLink, InlineLinks,
-    Pinnable, Popup, Room, Scrollbar, Scroller, SelectLeft, SelectNext, SelectPrevious,
-    SelectRight, Separator, Submit, Text, Theme, Unfold, VAST, clock, eyebrow, scrolled, snapped,
-    tabular, vacant,
+    Label, Pinnable, Popup, Room, Scrollbar, Scroller, SelectLeft, SelectNext, SelectPrevious,
+    SelectRight, Separator, Submit, Text, Theme, Unfold, VAST, clock, scrolled, snapped, tabular,
 };
 
 use crate::shared::cards;
@@ -500,11 +499,9 @@ impl SearchView {
             false => t!("search-results"),
         };
         let title = (recalling && !offers.is_empty()).then(|| {
-            eyebrow(heading.clone(), cx)
-                .id("search-recent-heading")
-                .role(Role::Heading)
-                .aria_level(2)
-                .aria_label(heading.clone())
+            Label::new(heading.clone())
+                .eyebrow()
+                .heading("search-recent-heading", 2)
                 .px(cx.theme().metrics.pad)
                 .pt_1()
                 .pb_2()
@@ -1041,11 +1038,9 @@ impl SearchView {
                 .gap_2()
                 .child({
                     let label = t!("search-best-match");
-                    eyebrow(label.clone(), cx)
-                        .id("search-best-heading")
-                        .role(Role::Heading)
-                        .aria_level(2)
-                        .aria_label(label)
+                    Label::new(label)
+                        .eyebrow()
+                        .heading("search-best-heading", 2)
                         .pb_1()
                 })
                 .child(card)
@@ -1109,7 +1104,6 @@ impl SearchView {
         title: SharedString,
         body: AnyElement,
         gutter: Pixels,
-        cx: &Context<Self>,
     ) -> AnyElement {
         div()
             .flex()
@@ -1118,15 +1112,7 @@ impl SearchView {
             .min_w_0()
             .min_h_0()
             .gap_1()
-            .child(
-                div()
-                    .id(id)
-                    .role(Role::Heading)
-                    .aria_level(2)
-                    .aria_label(title.clone())
-                    .pl(gutter)
-                    .child(eyebrow(title, cx).pb_1()),
-            )
+            .child(Label::new(title).eyebrow().heading(id, 2).pl(gutter).pb_1())
             .child(body)
             .into_any_element()
     }
@@ -1157,7 +1143,7 @@ impl SearchView {
         };
         let body = self.deck(only, rail, None, title.clone(), window, cx);
 
-        self.shell(id, title, body, RAIL, cx)
+        self.shell(id, title, body, RAIL)
     }
 
     fn browse(&self, gutter: Sides, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -1173,13 +1159,9 @@ impl SearchView {
             .flex_1()
             .min_h_0()
             .child(div().map(|this| gutter.pad(this)).child({
-                let label = t!("search-browse");
-                div()
-                    .id("search-browse-heading")
-                    .role(Role::Heading)
-                    .aria_level(2)
-                    .aria_label(label.clone())
-                    .child(eyebrow(label, cx))
+                Label::new(t!("search-browse"))
+                    .eyebrow()
+                    .heading("search-browse-heading", 2)
             }))
             .child(
                 Scroller::new("search-browse", &self.browsing)
@@ -1202,11 +1184,9 @@ impl SearchView {
             .children(self.best(cx))
             .child({
                 let label = t!("search-results");
-                eyebrow(label.clone(), cx)
-                    .id("search-results-heading")
-                    .role(Role::Heading)
-                    .aria_level(2)
-                    .aria_label(label)
+                Label::new(label)
+                    .eyebrow()
+                    .heading("search-results-heading", 2)
                     .pb_1()
             })
             .into_any_element();
@@ -1271,7 +1251,7 @@ impl SearchView {
                 .role(Role::Status)
                 .aria_label(title.clone())
                 .flex_none()
-                .child(vacant(title, cx));
+                .child(Label::new(title).vacant());
             return match lead {
                 Some(lead) => div()
                     .flex()

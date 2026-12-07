@@ -3,7 +3,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Context, Entity, Render, ScrollHandle, SharedString, Window, div};
 use i18n::t;
 use state::{Playback, Profile, Shelf};
-use ui::{ActiveTheme as _, Card, Scrollbar, Steady, heading, vacant};
+use ui::{ActiveTheme as _, Card, Label, Scrollbar, Steady};
 
 use crate::chrome::Chrome;
 use crate::shared::album_grid::CardGrid;
@@ -116,11 +116,9 @@ impl UserView {
             .gap_4()
             .child({
                 let label = t!("user-playlists");
-                heading(label.clone(), cx)
-                    .id("user-playlists-heading")
-                    .role(Role::Heading)
-                    .aria_level(2)
-                    .aria_label(label)
+                Label::new(label)
+                    .title()
+                    .heading("user-playlists-heading", 2)
             })
             .when(empty, |this| {
                 let label = t!("user-playlists-empty");
@@ -129,7 +127,7 @@ impl UserView {
                         .id("user-playlists-empty")
                         .role(Role::Status)
                         .aria_label(label.clone())
-                        .child(vacant(label, cx)),
+                        .child(Label::new(label).vacant()),
                 )
             })
             .when(!empty, |this| {

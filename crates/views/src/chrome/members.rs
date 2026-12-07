@@ -11,7 +11,7 @@ use i18n::t;
 use music::Contributor;
 use music::connect::JamMember;
 use state::{Devices, Listening, Sonora};
-use ui::{ActiveTheme as _, Button, Glowing as _, Text, eyebrow, snapped, vacant};
+use ui::{ActiveTheme as _, Button, Glowing as _, Label, Text, snapped};
 
 use crate::chrome::{jam, session};
 
@@ -146,7 +146,7 @@ impl Render for Members {
             // The title starts where the queue's section labels do.
             .pl_4()
             .pr_2()
-            .child(eyebrow(t!("members-title"), cx));
+            .child(Label::new(t!("members-title")).eyebrow());
         let root = div()
             .id("members")
             .role(Role::Complementary)
@@ -160,10 +160,9 @@ impl Render for Members {
 
         let Some((gathering, people)) = self.gathering(cx) else {
             return root.child(
-                vacant(t!("members-empty"), cx)
-                    .id("members-empty")
-                    .role(Role::Label)
-                    .aria_value(t!("members-empty"))
+                Label::new(t!("members-empty"))
+                    .vacant()
+                    .spoken("members-empty")
                     .flex_1(),
             );
         };

@@ -12,6 +12,7 @@ use i18n::t;
 use music::{AccountChoices, SignIn, SignInPrompt};
 use state::{ProviderInfo, Session, SessionState, Sonora, Usage};
 use ui::ActiveTheme as _;
+use ui::Label;
 use ui::{
     Button, Checkbox, Hint, Input, LEADING, Lattice, Modal, Scrollbar, Scroller, Separator, Text,
     mix,
@@ -291,14 +292,10 @@ impl LoginView {
             .gap_2()
             .child(img(APP_ICON).size(ICON).mb_2())
             .child(
-                div()
-                    .id("login-title")
-                    .role(Role::Heading)
-                    .aria_level(1)
-                    .aria_label(title.clone())
+                Label::new(title)
+                    .heading("login-title", 1)
                     .text_size(theme.text(Text::Title))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(title),
+                    .font_weight(FontWeight::SEMIBOLD),
             )
             .child(
                 div()

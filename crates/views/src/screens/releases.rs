@@ -11,7 +11,7 @@ use i18n::t;
 use state::{
     NewRelease, Playback, ReleaseDay, ReleaseKind, Releases, ReleasesState, Sonora, release_days,
 };
-use ui::{ActiveTheme as _, Button, Card, Deck, Scrollbar, Steady, Text, Vacancy, snapped};
+use ui::{ActiveTheme as _, Button, Card, Deck, Label, Scrollbar, Steady, Text, Vacancy, snapped};
 
 use crate::chrome::Chrome;
 use crate::shared::album_grid::CardGrid;
@@ -323,18 +323,13 @@ impl Render for ReleasesView {
 /// The heading over one day's releases, its date spelled out.
 fn day_heading(day: music::ReleaseDate, cx: &App) -> AnyElement {
     let theme = cx.theme();
-    let label = release_date_label(day);
-    div()
-        .id(SharedString::from(format!("releases-day-{day}")))
-        .role(Role::Heading)
-        .aria_level(2)
-        .aria_label(label.clone())
+    Label::new(release_date_label(day))
+        .heading(SharedString::from(format!("releases-day-{day}")), 2)
         .size_full()
         .flex()
         .items_end()
         .text_size(theme.text(Text::Title))
         .font_weight(FontWeight::BOLD)
-        .child(label)
         .into_any_element()
 }
 

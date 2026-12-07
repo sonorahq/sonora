@@ -8,7 +8,7 @@ use music::drm::Origin;
 use music::features::{AiMarks, SkipSegments, Transcodes};
 use music::{Codec, Encoding, Offer, Quality, Transcode};
 use state::{CdmState, Shelf, Sleep, SoloistState};
-use ui::{ActiveTheme as _, Button, MenuItem, OptionCard, Picker, Scrubber, Switch, Text};
+use ui::{ActiveTheme as _, Button, Label, MenuItem, OptionCard, Picker, Scrubber, Switch, Text};
 
 use super::rows::{Announced as _, grid, segmented};
 use super::{Group, SettingsView, Slot};
@@ -166,7 +166,8 @@ impl SettingsView {
             .items_center()
             .gap_3()
             .child(
-                ui::spoken("settings-cache-size-value", t!("unit-gb", value = current))
+                Label::new(t!("unit-gb", value = current))
+                    .spoken("settings-cache-size-value")
                     .flex_none()
                     .w(theme.metrics.cover * SLEEP_LABEL)
                     .whitespace_nowrap()
@@ -220,7 +221,8 @@ impl SettingsView {
 
         self.row(
             i18n::lookup(quality_key(current), None),
-            ui::spoken("settings-stream-quality-encoding", encoding)
+            Label::new(encoding)
+                .spoken("settings-stream-quality-encoding")
                 .text_color(theme.muted_foreground)
                 .text_size(theme.text(Text::Label))
                 .into_any_element(),
@@ -362,7 +364,8 @@ impl SettingsView {
             .items_center()
             .gap_3()
             .child(
-                ui::spoken("settings-sleep-value", sleep_label(current))
+                Label::new(sleep_label(current))
+                    .spoken("settings-sleep-value")
                     .flex_none()
                     .w(theme.metrics.cover * SLEEP_LABEL)
                     .whitespace_nowrap()
@@ -429,10 +432,7 @@ impl SettingsView {
             .gap_2()
             .text_color(theme.muted_foreground)
             .text_size(theme.text(Text::Label))
-            .child(ui::spoken(
-                "settings-widevine-note",
-                i18n::lookup(note, None),
-            ))
+            .child(Label::new(i18n::lookup(note, None)).spoken("settings-widevine-note"))
             .when(offerable, |row| {
                 row.child(
                     Button::new("fetch-widevine")
@@ -503,7 +503,7 @@ impl SettingsView {
             .gap_2()
             .text_color(theme.muted_foreground)
             .text_size(theme.text(Text::Label))
-            .child(ui::spoken("settings-soloist-note", note))
+            .child(Label::new(note).spoken("settings-soloist-note"))
             .when(state == SoloistState::Off, |row| {
                 row.child(
                     Button::new("setup-soloist")

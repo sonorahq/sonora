@@ -22,10 +22,10 @@ use state::{
     Shelf, SideTab, Sonora, Whence,
 };
 use ui::{
-    ActiveTheme as _, Avatar, Button, Card, ClippedText, DraggedPin, Edge, Glowing as _, Initials,
-    Motion, Motioned as _, PREFETCH_REACH, Perch, Pin, Pinnable as _, Popup, Scrollbar, Scroller,
-    Spot, Springs, Tails as _, Text, Vacancy, drop_gap, drop_marker, ease_out_cubic, ease_out_expo,
-    eyebrow, faint, mix, prefetch, snapped, vacant,
+    ActiveTheme as _, Avatar, Button, Card, ClippedText, DraggedPin, Edge, Faint as _,
+    Glowing as _, Initials, Label, Motion, Motioned as _, PREFETCH_REACH, Perch, Pin,
+    Pinnable as _, Popup, Scrollbar, Scroller, Spot, Springs, Tails as _, Text, Vacancy, drop_gap,
+    drop_marker, ease_out_cubic, ease_out_expo, mix, prefetch, snapped,
 };
 use unicode_bidi::{BidiClass, Direction};
 
@@ -1187,14 +1187,14 @@ impl Aside {
             .pl_4()
             .pr_2()
             .when(self.titled, |this| {
-                this.child(eyebrow(
-                    match self.tab {
+                this.child(
+                    Label::new(match self.tab {
                         SideTab::Queue => t!("queue-title"),
                         SideTab::Lyrics => t!("lyrics-title"),
                         SideTab::Members => t!("members-title"),
-                    },
-                    cx,
-                ))
+                    })
+                    .eyebrow(),
+                )
             })
             .when(!self.titled, |this| {
                 this.justify_end().pr(theme.metrics.control + px(8.))
@@ -1443,12 +1443,10 @@ impl Aside {
         }
         self.showed = shown;
 
-        let empty = |key: &'static str, cx: &mut Context<Self>| {
-            let text = i18n::lookup(key, None);
-            vacant(text.clone(), cx)
-                .id(key)
-                .role(Role::Label)
-                .aria_value(text)
+        let empty = |key: &'static str| {
+            Label::new(i18n::lookup(key, None))
+                .vacant()
+                .spoken(key)
                 .flex_1()
                 .into_any_element()
         };
@@ -2035,8 +2033,8 @@ impl Aside {
                     _ => vec![wordless("lyrics-missing", "icons/mic-off.svg")],
                 }
             }
-            (None, LyricsState::Idle) => vec![empty("lyrics-idle", cx)],
-            (None, LyricsState::Loading) => vec![empty("lyrics-loading", cx)],
+            (None, LyricsState::Idle) => vec![empty("lyrics-idle")],
+            (None, LyricsState::Loading) => vec![empty("lyrics-loading")],
             (None, LyricsState::Instrumental) => {
                 vec![wordless("lyrics-instrumental", "icons/audio-lines.svg")]
             }
@@ -2046,7 +2044,7 @@ impl Aside {
             (None, LyricsState::Failed(reason)) => {
                 match Network::lost(cx) || music::trouble::offline(reason) {
                     true => vec![wordless("trouble-offline", "icons/wifi-off.svg")],
-                    false => vec![empty("lyrics-failed", cx)],
+                    false => vec![empty("lyrics-failed")],
                 }
             }
         };
@@ -2083,9 +2081,11 @@ impl Aside {
                         .on_click(move |_, _, cx| cx.open_url(url))
                         .child(from)
                         .into_any_element(),
-                    None => ui::spoken("lyrics-credit-source", from).into_any_element(),
+                    None => Label::new(from)
+                        .spoken("lyrics-credit-source")
+                        .into_any_element(),
                 })
-                .children(by.map(|by| ui::spoken("lyrics-credit-writers", by)));
+                .children(by.map(|by| Label::new(by).spoken("lyrics-credit-writers")));
             body.push(adrift(note, translation, false, window));
         }
         if drifting {
@@ -2529,7 +2529,11 @@ impl Aside {
                                         .text_color(cx.theme().muted_foreground)
                                         .child(BULLET),
                                 )
-                                .child(faint(cx).child(ui::spoken("queue-from", t!("queue-from"))))
+                                .child(
+                                    div()
+                                        .faint(cx)
+                                        .child(Label::new(t!("queue-from")).spoken("queue-from")),
+                                )
                                 .child(source_link(name, place, cx))
                                 .into_any_element(),
                             _ => label.into_any_element(),
@@ -2678,10 +2682,9 @@ impl Render for Aside {
                     })
                     .when(self.tab == SideTab::Queue && empty, |this| {
                         this.child(
-                            vacant(t!("queue-empty"), cx)
-                                .id("queue-empty")
-                                .role(Role::Label)
-                                .aria_value(t!("queue-empty"))
+                            Label::new(t!("queue-empty"))
+                                .vacant()
+                                .spoken("queue-empty")
                                 .flex_1(),
                         )
                     })

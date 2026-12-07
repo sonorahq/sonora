@@ -9,8 +9,8 @@ use music::{Credit, CreditSection, ItemId, Lyrics, Track};
 use router::{Destination, Link as _};
 use state::{LyricsState, Outcome, Playback, Shelf, SongDetail, SongPageChanged, Sonora, Toasts};
 use ui::{
-    ActiveTheme as _, Avatar, Button, Fact, Glowing as _, InfoCard, Initials, Popup, Scrollbar,
-    Skeleton, Tails as _, Text, clock,
+    ActiveTheme as _, Avatar, Button, Fact, Glowing as _, InfoCard, Initials, Label, Popup,
+    Scrollbar, Skeleton, Tails as _, Text, clock,
 };
 
 use crate::shared::about::{AboutArtist, about_modal};
@@ -390,13 +390,10 @@ impl SongView {
             if sectioned && previous != Some(credit.section) {
                 let label = i18n::lookup(section_key(credit.section), None);
                 children.push(
-                    div()
-                        .id(("song-credit-section", credit.section as usize))
-                        .role(Role::Heading)
-                        .aria_level(3)
-                        .aria_label(label.clone())
+                    Label::new(label)
+                        .eyebrow()
+                        .heading(("song-credit-section", credit.section as usize), 3)
                         .when(previous.is_some(), |this| this.pt_2())
-                        .child(ui::eyebrow(label, cx))
                         .into_any_element(),
                 );
             }
@@ -761,7 +758,8 @@ impl Render for SongView {
                                 }),
                                 |this, copyright| {
                                     this.child(
-                                        ui::spoken("song-copyright", copyright_notice(&copyright))
+                                        Label::new(copyright_notice(&copyright))
+                                            .spoken("song-copyright")
                                             .pt_5()
                                             .min_w_0()
                                             .text_size(theme.text(Text::Tiny))

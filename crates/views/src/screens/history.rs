@@ -5,8 +5,8 @@ use i18n::t;
 use music::Track;
 use state::{History, HistoryState, Playback, Sonora};
 use ui::{
-    ActiveTheme as _, Button, Listing as _, Modal, Scrollbar, TableDelegate, TableEvent,
-    TableState, runtime, vacant,
+    ActiveTheme as _, Button, Label, Listing as _, Modal, Scrollbar, TableDelegate, TableEvent,
+    TableState, runtime,
 };
 
 use crate::chrome::{Searchable, Tool, Toolbar, Tooled};
@@ -187,7 +187,7 @@ impl Render for HistoryView {
                         .id("history-empty")
                         .role(Role::Status)
                         .aria_label(note.clone())
-                        .child(vacant(note, cx)),
+                        .child(Label::new(note).vacant()),
                 )
             });
 

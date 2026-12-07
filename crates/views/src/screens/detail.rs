@@ -16,8 +16,8 @@ use state::{
     Progress, Reorder, Shelf, Sonora, Toasts,
 };
 use ui::{
-    ActiveTheme as _, ArrowRing, Button, InlineLink, InlineLinks, Menu, Picker, Popovers, Popup,
-    SortAxis,
+    ActiveTheme as _, ArrowRing, Button, InlineLink, InlineLinks, Label, Menu, Picker, Popovers,
+    Popup, SortAxis,
 };
 use ui::{
     ColumnSpec, FilterChange, Listing as _, MIN_CONTENT, Pending, Pin, PinKind, Scrollbar,
@@ -839,7 +839,7 @@ impl DetailView {
                     notices
                         .into_iter()
                         .enumerate()
-                        .map(|(index, notice)| ui::spoken(("detail-notice", index), notice)),
+                        .map(|(index, notice)| Label::new(notice).spoken(("detail-notice", index))),
                 )
                 .into_any_element(),
         )

@@ -20,7 +20,7 @@ use state::{
     AppSettings, Cover, FullscreenControlsAutohide, Playback, PlaybackState, Queue, SideTab, Sonora,
 };
 use ui::{
-    ActiveTheme as _, Artwork, Badge, Button, Flight, Motion, Motioned as _, Popup, Room,
+    ActiveTheme as _, Artwork, Badge, Button, Flight, Label, Motion, Motioned as _, Popup, Room,
     Scrollbar, Scrubber, ScrubberState, Springs, Sprung, TabBar, Text, Visualizer, Zoom, clock,
     entering, snapped,
 };
@@ -1150,7 +1150,8 @@ impl FullscreenView {
             .map(|at| (at, clock(total.mul_f32(at))));
 
         let label = move |id: &'static str, value: SharedString, align_end: bool| {
-            ui::spoken(id, value)
+            Label::new(value)
+                .spoken(id)
                 .w(width)
                 .flex_none()
                 .whitespace_nowrap()
@@ -1192,7 +1193,7 @@ impl FullscreenView {
             )
             .child(
                 label("fullscreen-total", end.text, false)
-                    .when_some(end.spoken, |this, spoken| this.aria_value(spoken)),
+                    .when_some(end.spoken, |this, spoken| this.said(spoken)),
             )
     }
 

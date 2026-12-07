@@ -10,7 +10,7 @@ use gpui::{
 };
 use i18n::t;
 use state::{AppSettings, Playback, Sonora};
-use ui::{Scrubber, ScrubberState, clock, tabular};
+use ui::{Label, Scrubber, ScrubberState, clock, tabular};
 
 use crate::chrome::player_bar::LINE_DROP;
 use crate::shared::transport::{clock_ems, end_clock, fraction, moved};
@@ -250,7 +250,8 @@ impl Render for Timeline {
             .map(|at| (at, clock(total.mul_f32(at))));
 
         let clock_label = |id: &'static str, text: SharedString, align_end: bool| {
-            ui::spoken(id, text)
+            Label::new(text)
+                .spoken(id)
                 .w(clock_width)
                 .flex_none()
                 .whitespace_nowrap()
@@ -267,7 +268,7 @@ impl Render for Timeline {
             true => {
                 let end = end_clock(elapsed, total, time_left);
                 clock_label("player-time-left", end.text, align_end)
-                    .when_some(end.spoken, |this, spoken| this.aria_value(spoken))
+                    .when_some(end.spoken, |this, spoken| this.said(spoken))
             }
             false => clock_label("player-duration", clock(total), align_end),
         };

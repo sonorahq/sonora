@@ -3,7 +3,7 @@ use gpui::{AnyElement, App, Context, SharedString, div};
 use i18n::t;
 use music::features::{Keeps, PlainDownloads};
 use state::{Network, Shelf, Sonora};
-use ui::{ActiveTheme as _, Button, Switch};
+use ui::{ActiveTheme as _, Button, Label, Switch};
 
 use super::rows::outward;
 use super::{Group, SettingsView, Slot};
@@ -49,7 +49,11 @@ impl SettingsView {
             .flex()
             .items_center()
             .gap_3()
-            .child(ui::spoken("cache-used", size(used)).text_color(theme.muted_foreground))
+            .child(
+                Label::new(size(used))
+                    .spoken("cache-used")
+                    .text_color(theme.muted_foreground),
+            )
             .child(
                 Button::new("clear-cache")
                     .label(t!("settings-cache-clear"))
@@ -116,7 +120,11 @@ impl SettingsView {
             .flex()
             .items_center()
             .gap_3()
-            .child(ui::spoken("downloads-used", size(used)).text_color(theme.muted_foreground))
+            .child(
+                Label::new(size(used))
+                    .spoken("downloads-used")
+                    .text_color(theme.muted_foreground),
+            )
             .child(
                 Button::new("remove-downloads")
                     .label(t!("settings-downloads-remove"))

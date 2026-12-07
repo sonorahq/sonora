@@ -7,7 +7,7 @@ use gpui::{
     point, px,
 };
 use i18n::t;
-use ui::{ActiveTheme as _, Button, OptionCard, Room, TabBar};
+use ui::{ActiveTheme as _, Button, Label, OptionCard, Room, TabBar};
 
 use super::SettingsView;
 
@@ -140,12 +140,10 @@ impl RenderOnce for Row {
                             .gap_1p5()
                             .min_w_0()
                             .child(
-                                ui::spoken(
-                                    SharedString::from(format!("settings-row-{title}")),
-                                    title.clone(),
-                                )
-                                .min_w_0()
-                                .truncate(),
+                                Label::new(title.clone())
+                                    .spoken(SharedString::from(format!("settings-row-{title}")))
+                                    .min_w_0()
+                                    .truncate(),
                             )
                             .children(info),
                     )

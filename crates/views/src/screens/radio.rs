@@ -10,9 +10,9 @@ use i18n::t;
 use music::Track;
 use state::{Listed, Playback, RadioStations, Sonora};
 use ui::{
-    ActiveTheme as _, Button, Card, DraggedPin, Flight, Listing as _, Menu, MenuItem, Mode,
+    ActiveTheme as _, Button, Card, DraggedPin, Flight, Label, Listing as _, Menu, MenuItem, Mode,
     Pinnable as _, Popovers, Popup, Scrollbar, Spot, TableDelegate, TableEvent, TableState,
-    snapped, vacant,
+    snapped,
 };
 
 use crate::chrome::{Chrome, Searchable, Tool, Toolbar, Tooled, tools};
@@ -422,7 +422,7 @@ impl Render for RadioView {
                         .id("radio-empty")
                         .role(Role::Status)
                         .aria_label(note.clone())
-                        .child(vacant(note, cx)),
+                        .child(Label::new(note).vacant()),
                 )
             });
 

@@ -4,14 +4,14 @@ use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FontWeight, MouseButton,
-    MouseDownEvent, Pixels, Rems, SharedString, Stateful, Window, div, px, relative, rems,
+    MouseDownEvent, Pixels, Rems, SharedString, Window, div, px, relative, rems,
 };
 use i18n::t;
 use music::{Album, Track, TrackId};
 use state::{Origin, Playback};
 use ui::{
-    ActiveTheme as _, Artwork, Badge, Button, Flight, LEADING, MenuItem, Perch, Pin, Pinnable as _,
-    Skeleton, TableState, Tails as _, Text, Theme, Tipped as _, spoken,
+    ActiveTheme as _, Artwork, Badge, Button, Flight, LEADING, Label, MenuItem, Perch, Pin,
+    Pinnable as _, Skeleton, TableState, Tails as _, Text, Theme, Tipped as _,
 };
 
 use crate::shared::tracks::{TrackSource, TrackTable as _};
@@ -121,7 +121,8 @@ impl RenderOnce for HeroMetaStrip {
 
         for (index, item) in self.items.into_iter().enumerate() {
             let item = match item {
-                MetaItem::Text(text) => spoken(("hero-meta", index), text)
+                MetaItem::Text(text) => Label::new(text)
+                    .spoken(("hero-meta", index))
                     .flex_none()
                     .into_any_element(),
                 MetaItem::Element(item) => item,
@@ -534,7 +535,11 @@ impl RenderOnce for PageHero {
                         .justify_end()
                         .gap_2()
                         .line_height(relative(LEADING))
-                        .children(self.eyebrow.map(|eyebrow| eyebrow_label(eyebrow, cx)))
+                        .children(
+                            self.eyebrow.map(|eyebrow| {
+                                Label::new(eyebrow).eyebrow().spoken("hero-eyebrow")
+                            }),
+                        )
                         .child(
                             skeleton_line(theme.text(Text::Display)).child(
                                 Skeleton::new()
@@ -636,7 +641,10 @@ impl RenderOnce for PageHero {
                     .justify_end()
                     .gap_2()
                     .line_height(relative(LEADING))
-                    .children(self.eyebrow.map(|eyebrow| eyebrow_label(eyebrow, cx)))
+                    .children(
+                        self.eyebrow
+                            .map(|eyebrow| Label::new(eyebrow).eyebrow().spoken("hero-eyebrow")),
+                    )
                     .child(
                         div()
                             .flex()
@@ -677,20 +685,6 @@ impl RenderOnce for PageHero {
                     .children(self.actions.map(|actions| div().pt_1().child(actions))),
             )
     }
-}
-
-/// The kind of page above the hero title, which screen readers reach as a label.
-fn eyebrow_label(label: SharedString, cx: &App) -> Stateful<Div> {
-    let theme = cx.theme();
-
-    div()
-        .id("hero-eyebrow")
-        .role(Role::Label)
-        .aria_value(label.clone())
-        .text_size(theme.text(Text::Small))
-        .text_color(theme.muted_foreground)
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(label)
 }
 
 /// A row as tall as one line of text at `size`, so the skeleton bar inside it takes the room of

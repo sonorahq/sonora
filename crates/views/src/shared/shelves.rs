@@ -1,17 +1,14 @@
-use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Axis, Context, Div, ElementId, Entity, EntityId, Pixels, ScrollEvent,
-    ScrollHandle, SharedString, Stateful, WeakEntity, Window, div, linear_color_stop,
-    linear_gradient, point, px,
+    ScrollHandle, SharedString, WeakEntity, Window, div, linear_color_stop, linear_gradient, point,
+    px,
 };
 use std::rc::Rc;
 
 use music::{GenreItem, GenreSection};
 use state::Playback;
-use ui::{
-    ActiveTheme as _, Button, Card, Deck, Glide, Hold, Mode, Skeleton, Text, heading, snapped,
-};
+use ui::{ActiveTheme as _, Button, Card, Deck, Glide, Hold, Label, Mode, Skeleton, Text, snapped};
 
 use crate::shared::album_grid::{CardGrid, CardLayout};
 use crate::shared::cards;
@@ -193,15 +190,11 @@ impl Shelves {
             .px(cx.theme().metrics.inset)
             .gap_3()
             .child(
-                div()
-                    .flex()
-                    .items_end()
-                    .h(head(window, cx))
-                    .child(shelf_heading(
-                        self.tag("heading", place),
-                        i18n::translate(&section.title),
-                        cx,
-                    )),
+                div().flex().items_end().h(head(window, cx)).child(
+                    Label::new(i18n::translate(&section.title))
+                        .title()
+                        .heading(self.tag("heading", place), 2),
+                ),
             )
             .child(spread(cards, lanes))
             .into_any_element()
@@ -248,11 +241,11 @@ impl Shelves {
                     .justify_between()
                     .gap_4()
                     .h(head(window, cx))
-                    .child(shelf_heading(
-                        self.tag("heading", place),
-                        i18n::translate(&section.title),
-                        cx,
-                    ))
+                    .child(
+                        Label::new(i18n::translate(&section.title))
+                            .title()
+                            .heading(self.tag("heading", place), 2),
+                    )
                     .when(crowded, |this| {
                         this.child(self.arrows(place, page, line, &handle, &glide, me))
                     }),
@@ -629,11 +622,11 @@ impl Rail {
                     .justify_between()
                     .gap_4()
                     .h(head(window, cx))
-                    .child(shelf_heading(
-                        SharedString::from(format!("{tag}-heading-{place}")),
-                        title,
-                        cx,
-                    ))
+                    .child(
+                        Label::new(title)
+                            .title()
+                            .heading(SharedString::from(format!("{tag}-heading-{place}")), 2),
+                    )
                     .children(arrows),
             )
             .child(Hold::new(
@@ -690,11 +683,10 @@ impl Rail {
                     .px(inset)
                     .items_end()
                     .h(head(window, cx))
-                    .child(shelf_heading(
-                        SharedString::from(format!("rail-pending-heading-{title}")),
-                        title,
-                        cx,
-                    )),
+                    .child({
+                        let id = SharedString::from(format!("rail-pending-heading-{title}"));
+                        Label::new(title).title().heading(id, 2)
+                    }),
             )
             .child(
                 div()
@@ -801,14 +793,4 @@ fn slot(kind: &'static str, place: usize) -> ElementId {
 /// trackpad scrolls the rail itself and a vertical notch belongs to the page.
 fn sideways(event: &ScrollEvent) -> bool {
     !event.delta.precise() && event.delta.pixel_delta(px(1.)).x != Pixels::ZERO
-}
-
-/// A shelf or rail title as a level two heading, so screen readers can jump from one shelf to
-/// the next. `id` has to be unique on the page.
-fn shelf_heading(id: impl Into<ElementId>, title: SharedString, cx: &App) -> Stateful<Div> {
-    heading(title.clone(), cx)
-        .id(id)
-        .role(Role::Heading)
-        .aria_level(2)
-        .aria_label(title)
 }

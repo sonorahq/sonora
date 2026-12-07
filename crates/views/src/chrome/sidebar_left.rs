@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use ui::{
-    ActiveTheme as _, Card, Deck, DraggedPin, Edge, MenuItem, Panel, Picker, Pin, PinKind,
+    ActiveTheme as _, Card, Deck, DraggedPin, Edge, Label, MenuItem, Panel, Picker, Pin, PinKind,
     Pinnable as _, Popup, SNUG, Scroller, Shield, Side, Spot, Text, Vacancy, drop_gap, drop_into,
     drop_marker,
 };
@@ -393,7 +393,11 @@ impl SidebarLeft {
             .h(theme.metrics.control_small)
             .pl(ROW_INSET)
             .mt(theme.metrics.pad)
-            .child(ui::eyebrow(i18n::lookup(key, None), cx).font_weight(FontWeight::MEDIUM))
+            .child(
+                Label::new(i18n::lookup(key, None))
+                    .eyebrow()
+                    .font_weight(FontWeight::MEDIUM),
+            )
             .into_any_element()
     }
 
@@ -558,7 +562,8 @@ impl SidebarLeft {
                     .text_color(theme.muted_foreground),
             )
             .child(
-                ui::eyebrow(i18n::lookup("nav-pinned", None), cx)
+                Label::new(i18n::lookup("nav-pinned", None))
+                    .eyebrow()
                     .min_w_0()
                     .truncate(),
             )
@@ -1047,7 +1052,11 @@ fn hint(cx: &App) -> AnyElement {
         .text_size(theme.text(Text::Small))
         .text_color(theme.muted_foreground)
         .text_center()
-        .child(ui::spoken("sidebar-pin-hint", i18n::lookup("nav-pin-hint", None)).min_w_0())
+        .child(
+            Label::new(i18n::lookup("nav-pin-hint", None))
+                .spoken("sidebar-pin-hint")
+                .min_w_0(),
+        )
         .into_any_element()
 }
 
