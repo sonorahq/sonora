@@ -467,10 +467,10 @@ impl SmartPlaylistEditor {
             }
             let key = key_of(&path);
             if let Some(name) = self.names.get(&key) {
-                let typed = name.read(cx).text().trim().to_lowercase();
-                if strict && typed.is_empty() {
-                    sound = false;
-                    name.update(cx, |input, cx| input.set_invalid(true, cx));
+                let typed = name.read(cx).text().trim().to_owned();
+                if strict {
+                    sound &= !typed.is_empty();
+                    name.update(cx, |input, cx| input.set_invalid(typed.is_empty(), cx));
                 }
                 if let Some(condition) = condition_at_mut(rules, &path) {
                     condition.field = typed;
