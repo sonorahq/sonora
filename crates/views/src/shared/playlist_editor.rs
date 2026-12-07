@@ -244,14 +244,15 @@ impl PlaylistEditor {
     }
 
     /// The other ways to start a blank new playlist, from a playlist file or from a folder of
-    /// music. Both land on the local shelf, so they show only once a music folder is there. They
-    /// take a row of their own that wraps, so a long translation never squeezes the title.
-    fn imports(&self, edit: &Edit, cx: &mut Context<Self>) -> Option<Div> {
-        let Edit::Create { addition, .. } = edit else {
+    /// music. Both land on the local shelf, so they show only once a music folder is there and,
+    /// when the dialog offers a choice of shelf, only while the local one is chosen. They take a
+    /// row of their own that wraps, so a long translation never squeezes the title.
+    fn imports(&self, edit: &Edit, choosing: bool, cx: &mut Context<Self>) -> Option<Div> {
+        let Edit::Create { addition, shelf } = edit else {
             return None;
         };
         let configured = !Sonora::global(cx).session.read(cx).local_paths().is_empty();
-        if !addition.is_empty() || !configured {
+        if !addition.is_empty() || !configured || (choosing && *shelf != Shelf::Local) {
             return None;
         }
         let import = |id: &'static str, icon: &'static str, label, run: fn(&mut App)| {
@@ -361,7 +362,7 @@ impl Render for PlaylistEditor {
             Edit::Again { .. } => t!("playlist-again-title"),
         };
         let shelves = self.shelves(&edit, cx);
-        let imports = self.imports(&edit, cx);
+        let imports = self.imports(&edit, shelves.is_some(), cx);
         let detail = match &edit {
             Edit::Delete(playlist) => Some(t!("confirm-delete-named", name = &playlist.name)),
             Edit::Again { playlist, .. } => {
