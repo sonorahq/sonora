@@ -5,8 +5,6 @@ use gpui::{
     SharedString, Task, WeakEntity, Window, div,
 };
 
-use std::rc::Rc;
-
 use i18n::t;
 use music::features::PlaylistArrival;
 use music::{Album, AlbumDetail, Arrival, ItemId, Playlist, ReleaseType, Track};
@@ -40,7 +38,7 @@ use crate::shared::hero::{
 };
 use crate::shared::page::Page;
 use crate::shared::shelved::Shelved;
-use crate::shared::shelves::{Rail, RailSpec};
+use crate::shared::shelves::CardRail;
 use crate::shared::table_memory::TableMemory;
 use crate::shared::tracks::{
     PlaybackStatus, TrackField, TrackSource, TrackTable as _, Tracks, playback_status,
@@ -117,9 +115,6 @@ pub(crate) struct DetailView {
     popovers: Popovers,
     sliders: Sliders,
     me: WeakEntity<Self>,
-    /// The recommendation rails under the table, in page order: releases, then similar
-    /// artists.
-    rails: Vec<Rail>,
 }
 
 impl DetailView {
@@ -185,7 +180,6 @@ impl DetailView {
             if this.shown != shown {
                 this.shown = shown;
                 this.moved = None;
-                this.rails.clear();
                 this.scrollbar
                     .read(cx)
                     .scroll()
@@ -320,7 +314,6 @@ impl DetailView {
             popovers: Popovers::default(),
             sliders: Sliders::default(),
             me: me.downgrade(),
-            rails: Vec::new(),
         };
         view.restore_filters(cx);
         view
@@ -723,15 +716,9 @@ impl DetailView {
     /// The recommendation rails under the table, on album pages only: related releases,
     /// then similar artists, each shown while its list holds something. While nothing of
     /// either is up yet, a pending releases rail stands in for both.
-    fn recommended(
-        &self,
-        window: &Window,
-        notify: &Rc<dyn Fn(&mut App)>,
-        cx: &mut App,
-    ) -> Vec<AnyElement> {
-        let grid = CardGrid::layout(self.width - cx.theme().metrics.inset * 2., window);
-        let card = grid.card;
-        let columns = grid.columns.max(1);
+    fn recommended(&self, window: &Window, cx: &mut App) -> Vec<AnyElement> {
+        let width = self.width - cx.theme().metrics.inset * 2.;
+        let card = CardGrid::layout(width, window).card;
         let detail = self.detail.read(cx);
         let Some(album) = detail.album() else {
             return Vec::new();
@@ -745,75 +732,60 @@ impl DetailView {
         let artists = detail.similar().len();
         if albums == 0 && artists == 0 {
             return match filling {
-                true => vec![Rail::pending(title, card, columns, window, cx)],
+                true => vec![CardRail::new("detail-also-like", 0, title, width).into_any_element()],
                 false => Vec::new(),
             };
         }
 
+        let subject = SharedString::from(album.id.text());
         let mut rails = Vec::new();
         if albums > 0 {
             let opened = self.me.clone();
-            rails.push(self.rails[0].render(
-                RailSpec {
-                    tag: "detail-also-like",
-                    place: 0,
-                    title,
-                    count: albums,
-                    tile: card,
-                    columns,
-                },
-                window,
-                cx,
-                notify,
-                move |position, _, cx| {
-                    let Some(view) = opened.upgrade() else {
-                        return div().into_any_element();
-                    };
-                    let held = view.read(cx);
-                    let Some(album) = held.detail.read(cx).also_like().get(position) else {
-                        return div().into_any_element();
-                    };
-                    let id = SharedString::from(format!("detail-also-like-{}", album.id));
-                    cards::album_card(id, album, &held.playback, cx)
-                        .tile(card)
-                        .flat()
-                        .aria_position_in_set(position + 1)
-                        .aria_size_of_set(albums)
-                        .into_any_element()
-                },
-            ));
+            rails.push(
+                CardRail::new("detail-also-like", 0, title, width)
+                    .subject(subject.clone())
+                    .cards(albums, move |position, _, cx| {
+                        let Some(view) = opened.upgrade() else {
+                            return div().into_any_element();
+                        };
+                        let held = view.read(cx);
+                        let Some(album) = held.detail.read(cx).also_like().get(position) else {
+                            return div().into_any_element();
+                        };
+                        let id = SharedString::from(format!("detail-also-like-{}", album.id));
+                        cards::album_card(id, album, &held.playback, cx)
+                            .tile(card)
+                            .flat()
+                            .aria_position_in_set(position + 1)
+                            .aria_size_of_set(albums)
+                            .into_any_element()
+                    })
+                    .into_any_element(),
+            );
         }
         if artists > 0 {
             let opened = self.me.clone();
-            rails.push(self.rails[1].render(
-                RailSpec {
-                    tag: "detail-similar",
-                    place: 1,
-                    title: t!("album-similar-artists"),
-                    count: artists,
-                    tile: card,
-                    columns,
-                },
-                window,
-                cx,
-                notify,
-                move |position, _, cx| {
-                    let Some(view) = opened.upgrade() else {
-                        return div().into_any_element();
-                    };
-                    let held = view.read(cx);
-                    let Some(artist) = held.detail.read(cx).similar().get(position) else {
-                        return div().into_any_element();
-                    };
-                    let id = SharedString::from(format!("detail-similar-{}", artist.id));
-                    cards::artist_card(id, artist, &held.playback, cx)
-                        .tile(card)
-                        .flat()
-                        .aria_position_in_set(position + 1)
-                        .aria_size_of_set(artists)
-                        .into_any_element()
-                },
-            ));
+            rails.push(
+                CardRail::new("detail-similar", 1, t!("album-similar-artists"), width)
+                    .subject(subject)
+                    .cards(artists, move |position, _, cx| {
+                        let Some(view) = opened.upgrade() else {
+                            return div().into_any_element();
+                        };
+                        let held = view.read(cx);
+                        let Some(artist) = held.detail.read(cx).similar().get(position) else {
+                            return div().into_any_element();
+                        };
+                        let id = SharedString::from(format!("detail-similar-{}", artist.id));
+                        cards::artist_card(id, artist, &held.playback, cx)
+                            .tile(card)
+                            .flat()
+                            .aria_position_in_set(position + 1)
+                            .aria_size_of_set(artists)
+                            .into_any_element()
+                    })
+                    .into_any_element(),
+            );
         }
         rails
     }
@@ -896,17 +868,7 @@ impl Render for DetailView {
             )
         });
 
-        while self.rails.len() < 2 {
-            self.rails.push(Rail::new(cx.entity_id()));
-        }
-        for rail in &self.rails {
-            rail.sync();
-        }
-        let weak = cx.entity().downgrade();
-        let notify: Rc<dyn Fn(&mut App)> = Rc::new(move |cx: &mut App| {
-            weak.update(cx, |_, cx| cx.notify()).ok();
-        });
-        let rails = self.recommended(window, &notify, cx);
+        let rails = self.recommended(window, cx);
         let release_at = self
             .detail
             .read(cx)
@@ -942,7 +904,7 @@ impl Render for DetailView {
                             .flex()
                             .flex_col()
                             .gap_10()
-                            .children(rails),
+                            .children(rails.into_iter().map(|rail| div().mx(-inset).child(rail))),
                     ),
             )
             .when_some(context_menu, |this, menu| this.child(menu))

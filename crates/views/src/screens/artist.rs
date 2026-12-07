@@ -36,7 +36,7 @@ use crate::shared::menus::{ItemMenu, artist_menu};
 use crate::shared::page::{Page, Seat};
 use crate::shared::picks::{Picks, Shape};
 use crate::shared::shelved::Shelved;
-use crate::shared::shelves::{Rail, RailSpec};
+use crate::shared::shelves::CardRail;
 use crate::shared::table_memory::TableMemory;
 use crate::shared::tracks::{
     PlaybackStatus, TrackSource, TrackTable as _, Tracks, playback_status,
@@ -157,8 +157,6 @@ pub(crate) struct ArtistView {
     /// place rather than slide the cards under the user.
     release_columns: usize,
     release_tile: Pixels,
-    /// The recommendation rails under the releases, in page order: appears-on.
-    rails: Vec<Rail>,
     cover_viewer: Entity<CoverViewer>,
     countdown_tick: Option<Task<()>>,
 }
@@ -236,7 +234,6 @@ impl ArtistView {
                 this.release_padding_offset = Pixels::ZERO;
                 this.about_open = false;
                 this.favorites_open = false;
-                this.rails.clear();
                 this.show(LISTED, cx);
                 this.scrollbar.update(cx, |bar, cx| {
                     bar.set_max_offset(None, cx);
@@ -315,7 +312,6 @@ impl ArtistView {
             release_lead: Rc::new(Cell::new(None)),
             release_columns: 0,
             release_tile: Pixels::ZERO,
-            rails: Vec::new(),
             cover_viewer,
             countdown_tick: None,
         }
@@ -944,43 +940,40 @@ impl ArtistView {
 
     /// The recommendation rail under the releases: what the artist guests on. A rail
     /// still on its way reads as skeletons only while nothing of it is up.
-    fn recommended(
-        &self,
-        window: &Window,
-        notify: &Rc<dyn Fn(&mut App)>,
-        cx: &mut App,
-    ) -> Vec<AnyElement> {
-        let grid = CardGrid::layout(self.width.get(), window);
-        let card = grid.card;
-        let columns = grid.columns.max(1);
+    fn recommended(&self, window: &Window, cx: &mut App) -> Vec<AnyElement> {
+        let subject = self
+            .artist_id
+            .as_ref()
+            .map(|id| SharedString::from(id.text()))
+            .unwrap_or_default();
+        let inset = cx.theme().metrics.inset;
+        let card = CardGrid::layout(self.width.get(), window).card;
         let detail = self.detail.read(cx);
         let filling = detail.is_filling();
         let appears = detail.appears_on().len();
 
         vec![match appears {
-            0 if filling => Some(Rail::pending(
-                t!("artist-appears-on"),
-                card,
-                columns,
-                window,
-                cx,
-            )),
+            0 if filling => Some(
+                CardRail::new(
+                    "artist-appears",
+                    0,
+                    t!("artist-appears-on"),
+                    self.width.get(),
+                )
+                .into_any_element(),
+            ),
             0 => None,
             _ => {
                 let opened = self.me.clone();
-                Some(self.rails[0].render(
-                    RailSpec {
-                        tag: "artist-appears",
-                        place: 0,
-                        title: t!("artist-appears-on"),
-                        count: appears,
-                        tile: card,
-                        columns,
-                    },
-                    window,
-                    cx,
-                    notify,
-                    move |index, _, cx| {
+                Some(
+                    CardRail::new(
+                        "artist-appears",
+                        0,
+                        t!("artist-appears-on"),
+                        self.width.get(),
+                    )
+                    .subject(subject)
+                    .cards(appears, move |index, _, cx| {
                         let Some(view) = opened.upgrade() else {
                             return div().into_any_element();
                         };
@@ -996,13 +989,14 @@ impl ArtistView {
                             .aria_position_in_set(index + 1)
                             .aria_size_of_set(appears)
                             .into_any_element()
-                    },
-                ))
+                    })
+                    .into_any_element(),
+                )
             }
         }]
         .into_iter()
         .flatten()
-        .map(|rail| div().pt_6().child(rail).into_any_element())
+        .map(|rail| div().pt_6().mx(-inset).child(rail).into_any_element())
         .collect()
     }
 
@@ -1402,17 +1396,7 @@ impl Render for ArtistView {
         let upcoming = self.upcoming_release(cx);
         let grid = self.releases(window, cx);
         let about = self.about(cx);
-        while self.rails.is_empty() {
-            self.rails.push(Rail::new(cx.entity_id()));
-        }
-        for rail in &self.rails {
-            rail.sync();
-        }
-        let weak = cx.entity().downgrade();
-        let notify: Rc<dyn Fn(&mut App)> = Rc::new(move |cx: &mut App| {
-            weak.update(cx, |_, cx| cx.notify()).ok();
-        });
-        let rails = self.recommended(window, &notify, cx);
+        let rails = self.recommended(window, cx);
         let page = Scroller::new("artist-page", &self.scrollbar)
             .bottom_inset(crate::chrome::Chrome::track_bottom(cx))
             .top_inset(crate::chrome::Chrome::sheet_corners(cx).top_right)
