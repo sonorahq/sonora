@@ -1787,10 +1787,26 @@ impl MusicApi for DeezerClient {
             .with_context(|| format!("cannot load the playlist {playlist_id}"))?;
         let user_id = self.user_id().await;
         let data = &results["DATA"];
-        let tracks = results
-            .get("SONGS")
-            .map(wire::track_list)
-            .unwrap_or_default();
+        let songs = &results["SONGS"];
+        let mut tracks = wire::track_list(songs);
+        let mut fetched = songs["data"].as_array().map_or(0, Vec::len);
+        let total = wire::number(songs, &["total"]).map_or(0, |total| total as usize);
+        // The page holds the first rows only, and a playlist can run to 5000 songs.
+        while fetched < total {
+            let page = self
+                .gw(
+                    "playlist.getSongs",
+                    json!({ "playlist_id": playlist_id, "start": fetched, "nb": LIBRARY_PAGE }),
+                )
+                .await
+                .with_context(|| format!("cannot load the playlist {playlist_id}"))?;
+            let rows = page["data"].as_array().map_or(0, Vec::len);
+            if rows == 0 {
+                break;
+            }
+            fetched += rows;
+            tracks.extend(wire::track_list(&page));
+        }
         let mut playlist = wire::playlist(data, &user_id)
             .with_context(|| format!("cannot read the playlist {playlist_id}"))?;
         if playlist.track_count == 0 {

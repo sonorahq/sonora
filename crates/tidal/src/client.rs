@@ -658,7 +658,10 @@ impl TidalClient {
         let from = match music::order::confirm(&listed, seen) {
             Ok(()) => seen,
             Err(_) if wrote.load(Ordering::Relaxed) => {
-                resumed = listed.iter().map(|id| id.unwrap_or_default().to_owned()).collect();
+                resumed = listed
+                    .iter()
+                    .map(|id| id.unwrap_or_default().to_owned())
+                    .collect();
                 &resumed
             }
             Err(error) => return Err(error.context(Stale)),
