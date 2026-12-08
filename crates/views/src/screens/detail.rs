@@ -905,11 +905,11 @@ impl Render for DetailView {
 impl DetailView {
     /// The room the cover's banner adds above the hero, and the banner itself: the cover washed
     /// down to its colours behind the hero, bled to the edges of the content area. Without a
-    /// cover, or with `backdrops` off in settings.toml, the hero keeps its place and nothing
-    /// lies behind it.
+    /// cover, with blurs off, or with `backdrops` off in settings.toml, the hero keeps its place
+    /// and nothing lies behind it.
     fn banner(&self, window: &Window, cx: &App) -> (Pixels, Option<Banner>) {
         let header = self.detail.read(cx).header();
-        let shown = Sonora::global(cx).settings.read(cx).backdrops();
+        let shown = Sonora::global(cx).settings.read(cx).backdrops() && ui::effects();
         let Some(cover) = header
             .and_then(|header| header.cover.clone())
             .filter(|_| shown)
