@@ -169,7 +169,7 @@ toast-download-cancelled = { $name } indirmesi iptal edildi
 toast-downloads-cancelled = { $count ->
    *[other] { $count } parçanın indirmesi iptal edildi
 }
-toast-settings-broken = Değişiklikleri kaydetmek için settings.json dosyasındaki { $name }. satırı düzelt
+toast-settings-broken = Değişiklikleri kaydetmek için settings.toml dosyasındaki { $name }. satırı düzelt
 toast-tray-unavailable = Simgeyi koyacak bir sistem tepsisi yok
 toast-link-copied = Bağlantı kopyalandı
 toast-lyrics-copied = Şarkı sözleri kopyalandı
@@ -181,7 +181,7 @@ toast-theme-install-failed = { $name } kurulamadı
 toast-theme-delete-failed = { $name } silinemedi
 toast-code-copied = Kod kopyalandı
 toast-settings-save-failed = Ayarlar kaydedilemedi
-toast-settings-overwritten = settings.json diskte değişti, bu yüzden son değişikliğin kaydedilmedi
+toast-settings-overwritten = settings.toml diskte değişti, bu yüzden son değişikliğin kaydedilmedi
 toast-widevine-download-failed = Widevine indirilemedi
 toast-widevine-install-failed = Widevine kurulamadı
 toast-widevine-remove-failed = Widevine kaldırılamadı

@@ -7,6 +7,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Album and playlist pages show their blurred cover behind the header.
+
+### Changed
+
+- Library playlists open instantly and update in the background.
+- Settings live in a commented `settings.toml` holding only what you changed.
+- Equalizer profiles are saved as one file each in the `equalizer` folder.
+- The Nix `programs.sonora.settings` option takes `settings.toml` tables, like `playback.gapless`.
+- `theme_overrides` is gone from settings; put colours in a theme file instead.
+
+### Fixed
+
+- The buttons on the Customize panels page sit centred in full rows instead of leaning to one side.
+
 ## [0.53.0] - 2026-12-08
 
 ### Added

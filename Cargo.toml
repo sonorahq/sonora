@@ -230,6 +230,7 @@ symphonia = { version = "0.6.1", default-features = false, features = [
     "isomp4",
 ] }
 tempfile = "3.27"
+toml_edit = "0.25"
 tray-icon = { version = "0.27", default-features = false }
 unic-langid = { version = "0.9", features = ["macros"] }
 unicode-bidi = "0.3"
