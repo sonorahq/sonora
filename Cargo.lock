@@ -5795,6 +5795,7 @@ dependencies = [
  "image",
  "jellyfin",
  "local",
+ "logic",
  "lyric-sources",
  "lyrics",
  "music",
