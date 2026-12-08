@@ -180,6 +180,7 @@ toast-downloads-cancelled = { $count ->
    *[other] { $count }트랙 다운로드 취소됨
 }
 toast-settings-broken = 변경 사항을 저장하려면 settings.toml의 { $name }번째 줄을 수정하세요.
+toast-settings-unmoved = 설정을 유지하려면 { $name }을(를) 수정하고 Sonora를 다시 시작하세요.
 toast-tray-unavailable = 아이콘을 표시할 시스템 트레이가 없습니다.
 toast-autostart-failed = 로그인 시 Sonora 실행 설정을 변경하지 못했습니다.
 toast-link-copied = 링크가 복사되었습니다.
