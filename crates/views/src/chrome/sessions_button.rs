@@ -50,7 +50,8 @@ impl SessionsButton {
         self.popovers.shows(KEY)
     }
 
-    /// The account's other devices, with the one that plays marked.
+    /// The account's other devices, with the one that plays marked. The paired Soloist player is
+    /// this computer, so it never shows among them.
     fn connect_items(&self, elsewhere: Option<&Elsewhere>, cx: &App) -> Vec<MenuItem> {
         let state = self.devices.read(cx);
         let theme = cx.theme();
@@ -58,17 +59,18 @@ impl SessionsButton {
         let devices = self.devices.clone();
 
         let mut items = Vec::new();
-        if let Some(local) = state.local_device() {
-            let id = local.id.clone();
-            items.push(
-                MenuItem::new("device-here", local.name.clone())
-                    .icon(icon(local.kind))
-                    .selected(elsewhere.is_none_or(|remote| remote.device.id == id))
-                    .on_click({
-                        let devices = devices.clone();
-                        move |_, _, cx| devices.update(cx, |devices, cx| devices.transfer(&id, cx))
-                    }),
-            );
+        if state.observes() {
+            // Soloist plays as this computer, so it is only offered to bring playback back here
+            if elsewhere.is_some() {
+                items.push(
+                    MenuItem::new("device-here", t!("devices-this-computer"))
+                        .icon(icon(DeviceKind::Computer))
+                        .on_click({
+                            let devices = devices.clone();
+                            move |_, _, cx| devices.update(cx, |devices, cx| devices.take_back(cx))
+                        }),
+                );
+            }
         } else if state.can_transfer_here() {
             items.push(
                 MenuItem::new("device-here", t!("devices-this-computer"))

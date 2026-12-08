@@ -4,12 +4,10 @@
 //! `state::Links` holds the offer and does the installing. This only draws it.
 
 use gpui::prelude::*;
-use gpui::{Context, Entity, FocusHandle, Pixels, Render, Window, div, px};
+use gpui::{Context, Entity, Pixels, Render, Window, div, px};
 use i18n::t;
 use state::{Links, Sonora};
-use ui::{
-    ActiveTheme as _, Button, Dismiss, FORM_CONTEXT, Look, Modal, Submit, Text, Theme, ThemeKind,
-};
+use ui::{ActiveTheme as _, Button, Look, Modal, ModalFocus, Text, Theme, ThemeKind};
 
 use crate::shared::theme_miniature::{SLICES, framed, sliced};
 
@@ -22,9 +20,7 @@ const PREVIEW: f32 = 2.;
 /// offer, wherever the listener is in the app, and either answer hands the offer back.
 pub(crate) struct ThemeInvite {
     links: Entity<Links>,
-    focus: FocusHandle,
-    restore: Option<FocusHandle>,
-    shown: bool,
+    focus: ModalFocus,
 }
 
 impl ThemeInvite {
@@ -33,20 +29,18 @@ impl ThemeInvite {
         cx.observe(&links, |_, _, cx| cx.notify()).detach();
         Self {
             links,
-            focus: cx.focus_handle(),
-            restore: None,
-            shown: false,
+            focus: ModalFocus::new(cx),
         }
     }
 
     fn decline(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.release(window, cx);
+        self.focus.release(window, cx);
         self.links.update(cx, |links, cx| links.decline_theme(cx));
     }
 
     /// Installs the theme and fades the window into it, the way choosing a card does.
     fn install(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.release(window, cx);
+        self.focus.release(window, cx);
         if !self.links.update(cx, |links, cx| links.install_theme(cx)) {
             return;
         }
@@ -63,13 +57,6 @@ impl ThemeInvite {
             cx,
         );
     }
-
-    fn release(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(focus) = self.restore.take() {
-            window.focus(&focus, cx);
-        }
-        self.shown = false;
-    }
 }
 
 impl Render for ThemeInvite {
@@ -80,16 +67,10 @@ impl Render for ThemeInvite {
             .theme_offer()
             .map(|offer| offer.family.clone())
         else {
-            if self.shown {
-                self.release(window, cx);
-            }
+            self.focus.leave(window, cx);
             return div().into_any_element();
         };
-        if !self.shown {
-            self.restore = window.focused(cx);
-            window.focus(&self.focus, cx);
-            self.shown = true;
-        }
+        self.focus.enter(window, cx);
 
         let theme = *cx.theme();
         let frame = framed(PREVIEW);
@@ -129,43 +110,30 @@ impl Render for ThemeInvite {
                 )
             });
 
-        div()
-            .absolute()
-            .inset_0()
-            .key_context(FORM_CONTEXT)
-            .track_focus(&self.focus)
-            .on_action(cx.listener(|this, _: &Dismiss, window, cx| {
-                cx.stop_propagation();
-                this.decline(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &Submit, window, cx| {
-                cx.stop_propagation();
-                this.install(window, cx);
-            }))
-            .child(
-                Modal::new(
-                    "theme-install",
-                    t!("theme-install-title", name = &family.name),
-                )
-                // the modal pads its body by twice `pad` on each side, so the preview lines up with
-                // the title and the buttons
-                .w(frame.width + theme.metrics.pad * 4. + BORDER * 2.)
-                .detail(t!("theme-install-detail"))
-                .child(preview)
-                .action(
-                    Button::new("decline-theme")
-                        .ghost()
-                        .label(t!("common-cancel"))
-                        .on_click(cx.listener(|this, _, window, cx| this.decline(window, cx))),
-                )
-                .action(
-                    Button::new("install-theme")
-                        .primary()
-                        .label(t!("theme-install-confirm"))
-                        .on_click(cx.listener(|this, _, window, cx| this.install(window, cx))),
-                )
-                .on_dismiss(cx.listener(|this, _, window, cx| this.decline(window, cx))),
-            )
-            .into_any_element()
+        Modal::new(
+            "theme-install",
+            t!("theme-install-title", name = &family.name),
+        )
+        .focus(self.focus.handle())
+        // the modal pads its body by twice `pad` on each side, so the preview lines up with
+        // the title and the buttons
+        .w(frame.width + theme.metrics.pad * 4. + BORDER * 2.)
+        .detail(t!("theme-install-detail"))
+        .child(preview)
+        .action(
+            Button::new("decline-theme")
+                .ghost()
+                .label(t!("common-cancel"))
+                .on_click(cx.listener(|this, _, window, cx| this.decline(window, cx))),
+        )
+        .action(
+            Button::new("install-theme")
+                .primary()
+                .label(t!("theme-install-confirm"))
+                .on_click(cx.listener(|this, _, window, cx| this.install(window, cx))),
+        )
+        .on_dismiss(cx.listener(|this, _, window, cx| this.decline(window, cx)))
+        .on_submit(cx.listener(|this, _, window, cx| this.install(window, cx)))
+        .into_any_element()
     }
 }

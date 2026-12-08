@@ -1,8 +1,10 @@
 //! Deezer: sign-in with the browser's `arl` cookie, catalog over the public REST api, and
 //! account data and stream urls over the web gateway the official player uses.
 
+mod ai;
 mod auth;
 mod client;
+mod ddex;
 mod decrypt;
 mod links;
 mod playback;
@@ -12,13 +14,16 @@ use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
+use music::features::{
+    AiMarks, CollectionRadio, Downloads, Keeps, PlaylistCovers, PlaylistOrder, PublicService,
+    Qualities, Radio, ServiceIds,
+};
 use music::{
-    AccountChoice, AccountChoices, AccountKind, Capabilities, InputSource, MusicApi as _,
-    MusicProvider, PlaybackFactory, PromptSink, ProviderSession, RadioSeed, Shape, SignIn,
-    SignInPrompt, WebSignIn,
+    AccountChoice, AccountChoices, AccountKind, Features, InputSource, MusicApi as _,
+    MusicProvider, PlaybackFactory, PromptSink, ProviderSession, Shape, SignIn, SignInPrompt,
+    WebSignIn,
 };
 
-use crate::playback::Factory;
 pub use auth::arl;
 pub use client::DeezerClient;
 pub use decrypt::Striped;
@@ -40,6 +45,12 @@ pub struct DeezerProvider;
 impl DeezerProvider {
     pub fn new() -> Self {
         Self
+    }
+
+    /// A smaller copy of a Deezer cover that still covers `edge` physical pixels, for the
+    /// artwork cache. `None` for a url Deezer's image server did not hand out.
+    pub fn thumbnail_at(cover: &str, edge: u32) -> Option<String> {
+        wire::thumbnail_at(cover, edge)
     }
 
     /// Signs in with pasted or captured cookies. An account on a family plan asks which of
@@ -90,19 +101,27 @@ impl DeezerProvider {
 }
 
 fn session(client: DeezerClient, profile: music::UserProfile) -> ProviderSession {
+    let api = Arc::new(client.clone());
+    let marks = Arc::new(ai::Marks::new(client.clone()));
     ProviderSession {
         profile,
-        api: Arc::new(client.clone()),
-        playback: Arc::new(Factory::new(client)),
+        playback: playback::factory(client),
         shape: Shape::Saved,
         authenticated: true,
-        capabilities: Capabilities {
-            collection_radio: &[RadioSeed::Artist],
-            playcounts: false,
-            playlist_covers: true,
-            qualities: client::QUALITIES,
-            ..Capabilities::ALL
-        },
+        features: Features::default()
+            .with::<dyn Radio>(api.clone())
+            .with::<dyn CollectionRadio>(api.clone())
+            .with::<dyn PlaylistCovers>(api.clone())
+            .with::<dyn PlaylistOrder>(api.clone())
+            .with::<dyn AiMarks>(marks)
+            .fact(Keeps)
+            .fact(Downloads)
+            .fact(Qualities(client::QUALITIES))
+            .fact(PublicService {
+                domain: "deezer.com",
+                ids: ServiceIds::Page,
+            }),
+        api,
     }
 }
 
@@ -167,7 +186,7 @@ impl MusicProvider for DeezerProvider {
         let client = DeezerClient::offline(&remembered.arl)
             .inspect_err(|error| log::warn!("deezer: cannot build an offline client: {error:#}"))
             .ok()?;
-        Some(Arc::new(Factory::new(client)))
+        Some(playback::factory(client))
     }
 
     async fn restore(&self) -> Result<Option<ProviderSession>> {

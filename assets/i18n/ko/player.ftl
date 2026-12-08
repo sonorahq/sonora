@@ -12,6 +12,7 @@ queue-added-by = { $name }님이 추가함
 queue-empty = 재생 목록이 비어 있습니다.
 queue-similar = 비슷한 트랙
 queue-radio = 비슷한 트랙 자동 재생
+queue-recommended = 스마트 셔플 추천 곡
 queue-return-playing = 지금 재생 중인 곡으로 돌아가기
 
 # player bar
@@ -24,11 +25,14 @@ player-mute = 음소거
 player-unmute = 음소거 해제
 player-previous = 이전 트랙
 player-next = 다음 트랙
+player-previous-station = 이전 방송국
+player-next-station = 다음 방송국
 player-fullscreen = 전체 화면 플레이어
 player-fullscreen-leave = 전체 화면 플레이어 나가기
 player-time-left = -{ $time }
 player-time-left-spoken = { $time } 남음
 devices-this-computer = 이 컴퓨터
+devices-connecting = 연결 중…
 devices-jam-join = Jam 참여…
 devices-jam-join-title = Jam 참여
 devices-jam-join-detail = 친구가 공유한 링크를 붙여넣으세요.
@@ -81,6 +85,7 @@ fullscreen-panels = 재생 화면 보기
 
 # play button
 play-pause = 일시정지
+play-stop = 정지
 play-resume = 다시 재생
 signal-path-codec-alac = ALAC
 signal-path-codec-pcm = PCM
@@ -94,8 +99,8 @@ lyrics-missing = 죄송합니다. 가사를 찾을 수 없습니다.
 lyrics-instrumental = 연주곡입니다.
 lyrics-failed = 가사 서비스에 연결할 수 없습니다.
 lyrics-follow = 곡 진행에 맞춰 가사 따라가기
+lyrics-copy = 가사 복사
 lyrics-source = 가사 제공: { $source }
 lyrics-source-local = 로컬 파일의 가사
 lyrics-writers = 작사: { $writers }
-lyrics-via = { $service } 경유
 lyrics-instrumental-break = 간주 중

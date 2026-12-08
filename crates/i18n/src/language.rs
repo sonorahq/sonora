@@ -12,6 +12,7 @@ pub enum Language {
     English,
     German,
     Spanish,
+    Catalan,
     French,
     Italian,
     Indonesian,
@@ -27,13 +28,15 @@ pub enum Language {
     Turkish,
     Albanian,
     Vietnamese,
+    Persian,
 }
 
 impl Language {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 20] = [
         Self::English,
         Self::German,
         Self::Spanish,
+        Self::Catalan,
         Self::French,
         Self::Italian,
         Self::Indonesian,
@@ -49,6 +52,7 @@ impl Language {
         Self::Turkish,
         Self::Albanian,
         Self::Vietnamese,
+        Self::Persian,
     ];
 
     pub fn id(self) -> &'static str {
@@ -56,6 +60,7 @@ impl Language {
             Self::English => "en-US",
             Self::German => "de",
             Self::Spanish => "es",
+            Self::Catalan => "ca",
             Self::French => "fr",
             Self::Italian => "it",
             Self::Indonesian => "id",
@@ -71,6 +76,7 @@ impl Language {
             Self::Turkish => "tr",
             Self::Albanian => "sq",
             Self::Vietnamese => "vi",
+            Self::Persian => "fa",
         }
     }
 
@@ -79,6 +85,7 @@ impl Language {
             Self::English => "English",
             Self::German => "Deutsch",
             Self::Spanish => "Español",
+            Self::Catalan => "Català",
             Self::French => "Français",
             Self::Italian => "Italiano",
             Self::Indonesian => "Bahasa Indonesia",
@@ -94,6 +101,7 @@ impl Language {
             Self::Turkish => "Türkçe",
             Self::Albanian => "Shqip",
             Self::Vietnamese => "Tiếng Việt",
+            Self::Persian => "فارسی",
         }
     }
 
@@ -127,6 +135,7 @@ impl Language {
             Self::English => langid!("en-US"),
             Self::German => langid!("de"),
             Self::Spanish => langid!("es"),
+            Self::Catalan => langid!("ca"),
             Self::French => langid!("fr"),
             Self::Italian => langid!("it"),
             Self::Indonesian => langid!("id"),
@@ -142,6 +151,7 @@ impl Language {
             Self::Turkish => langid!("tr"),
             Self::Albanian => langid!("sq"),
             Self::Vietnamese => langid!("vi"),
+            Self::Persian => langid!("fa"),
         }
     }
 

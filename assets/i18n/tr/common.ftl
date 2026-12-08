@@ -43,21 +43,24 @@ unit-percent = { $value }%
 unit-db = { $value } dB
 unit-hz = { $value } Hz
 unit-khz = { $value } kHz
+unit-bpm = { $value } BPM
 unit-kbps = { $value } kbps
 unit-gb = { $value } GB
 unit-mb = { $value } MB
-unit-fps = { $value } FPS
 unit-px = { $value } px
 runtime-seconds = { $seconds } sn
 runtime-minutes = { $minutes } dk { $seconds } sn
 runtime-hours = { $hours } sa { $minutes } dk
 
 # navigation
-nav-history = Geçmiş
+nav-history = Son çalınanlar
 nav-home = Ana sayfa
 nav-search = Ara
 nav-library = Kitaplığın
+sidebar-library = Kitaplık
 nav-settings = Ayarlar
+account-manage = Hesapları yönet
+account-label-numbered = { $label } ({ $number })
 nav-songs = Şarkılar
 nav-albums = Albümler
 nav-playlists = Çalma listeleri
@@ -65,6 +68,7 @@ nav-artists = Sanatçılar
 nav-local = Yerel Müzik
 nav-back = Geri
 nav-forward = İleri
+nav-trail = Gezinme geçmişi
 nav-sidebar = Kenar çubuğunu aç veya kapat
 nav-sidebar-right = Şarkı sözlerini ve sırayı göster veya gizle
 nav-pinned = Sabitlenenler
@@ -91,6 +95,18 @@ library-local-unconfigured = Yerel kitaplığını yapılandır
 
 # app menu
 app-refresh = Yenile
+app-dev-badge = dev
+app-dev-build = Geliştirme yapısı
+app-dev-build-branch = { $branch } dalının geliştirme yapısı
+downloads-active = İndiriliyor
+downloads-left = { $count ->
+    [one] { $count } şarkı kaldı
+   *[other] { $count } şarkı kaldı
+}
+downloads-eta = Yaklaşık { $minutes } dk kaldı
+downloads-paused = Servis duraklattı, { $seconds } sn sonra sürecek
+downloads-cancel = İndirmeyi iptal et
+downloads-cancel-all = Tüm indirmeleri iptal et
 app-sign-out = Oturumu Kapat
 app-quit = Çık
 app-settings = Ayarlar…
@@ -103,6 +119,8 @@ app-window = Pencere
 app-close-window = Pencereyi Kapat
 app-minimize = Simge Durumuna Küçült
 app-zoom = Yakınlaştır
+window-maximize = Ekranı kapla
+window-restore = Önceki boyutuna dön
 
 # tray menu
 tray-show = Sonora'yı Göster
@@ -117,6 +135,8 @@ column-artist = Sanatçı
 column-album = Albüm
 column-genre = Tür
 column-date-added = Eklenme tarihi
+column-date-liked = Beğenilme tarihi
+column-random = Rastgele
 column-added-by = Ekleyen
 column-modified = Değiştirilme
 column-length = Süre
@@ -138,10 +158,13 @@ filter-album = Albüm parçalarını süz
 filter-reset = Süzgeçleri sıfırla
 filter-duration = Süre
 filter-year = Yıl
+filter-tracks = Parçalar
 filter-hide-explicit = Müstehcenleri gizle
 filter-favorites = Yalnızca favoriler
 filter-downloaded = İndirilenler
 filter-owned = Senin
+filter-local-only = Yalnızca yerel dosyalar
+filter-streaming-only = Yalnızca yayın
 
 # view
 view-list = Liste
@@ -150,6 +173,7 @@ view-cards = Izgara
 # toolbar
 tool-sort = Sırala
 tool-filters = Süzgeçler
+tool-account = Hesap
 
 # release kinds
 release-album = Albüm
@@ -197,6 +221,7 @@ date-minutes-ago = { $count } dakika önce
 date-today = Bugün { $time }
 date-yesterday = Dün { $time }
 date-time = { $date }, { $time }
+date-month-year = { $month } { $year }
 date-full = { $day } { $month } { $year }
 month-1 = Oca
 month-2 = Şub
@@ -220,21 +245,3 @@ nav-return-top = Başa dön
 
 # power
 wake-reason = Müzik çalıyor
-
-sidebar-library = Kitaplık
-account-manage = Hesapları yönet
-nav-trail = Gezinme geçmişi
-downloads-active = İndiriliyor
-downloads-left = { $count ->
-    [one] { $count } şarkı kaldı
-   *[other] { $count } şarkı kaldı
-}
-downloads-eta = Yaklaşık { $minutes } dk kaldı
-downloads-cancel = İndirmeyi iptal et
-downloads-cancel-all = Tüm indirmeleri iptal et
-window-maximize = Ekranı kapla
-window-restore = Önceki boyutuna dön
-column-date-liked = Beğenilme tarihi
-filter-local-only = Yalnızca yerel dosyalar
-filter-streaming-only = Yalnızca yayın
-tool-account = Hesap

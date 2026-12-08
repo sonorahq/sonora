@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result, bail, ensure};
 
@@ -33,6 +33,11 @@ const LIFE: Duration = Duration::from_secs(90 * 24 * 60 * 60);
 /// Refresh builds two weeks before expiration.
 const KEEP: Duration = Duration::from_secs(76 * 24 * 60 * 60);
 
+/// How long a program that just ran may stay locked before it is copied into place instead.
+const SETTLE_PATIENCE: Duration = Duration::from_secs(15);
+const SETTLE_FIRST: Duration = Duration::from_millis(100);
+const SETTLE_LAST: Duration = Duration::from_secs(1);
+
 /// Serializes installation and removal.
 static STORE: Mutex<()> = Mutex::new(());
 
@@ -41,6 +46,10 @@ static REMOVALS: AtomicU64 = AtomicU64::new(0);
 
 /// Exit code for an expired build.
 pub(crate) const EXPIRED: i32 = 10;
+
+/// How long a refresh waits after it found Spotify still publishing a refused build before it
+/// downloads the current one again.
+const REFUSED_RECHECK: Duration = DAY;
 
 /// The build of the installed program, read from its `--version`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,6 +65,16 @@ impl Build {
         let end = self.built? + LIFE;
         let left = end.duration_since(SystemTime::now()).unwrap_or_default();
         Some(left.as_secs() / DAY.as_secs())
+    }
+
+    /// Whether the build takes `--audio-device`, which Soloist added in 1.4. An unreadable version
+    /// counts as too old, since an unknown flag stops Soloist from starting.
+    pub(crate) fn takes_audio_device(&self) -> bool {
+        let mut parts = self.version.split('.').map(str::parse::<u32>);
+        match (parts.next(), parts.next()) {
+            (Some(Ok(major)), Some(Ok(minor))) => (major, minor) >= (1, 4),
+            _ => false,
+        }
     }
 
     /// Whether the build is old enough to replace.
@@ -128,14 +147,68 @@ pub fn installed() -> Option<Build> {
         .ok()
 }
 
-/// Downloads a replacement and installs it only after it runs.
+/// Downloads the build Spotify publishes now and installs it once it runs, whatever its version.
 pub async fn fetch() -> Result<Build> {
+    get(false).await
+}
+
+/// Replaces a build close to its end with the one Spotify publishes now, unless that is the
+/// version Sonora went back from because it stopped songs.
+pub async fn refresh() -> Result<Build> {
+    let waited = std::fs::metadata(refused_path())
+        .and_then(|refused| refused.modified())
+        .ok()
+        .and_then(|checked| checked.elapsed().ok())
+        .is_none_or(|elapsed| elapsed >= REFUSED_RECHECK);
+    ensure!(
+        waited,
+        "spotify still published the refused build less than a day ago"
+    );
+    get(true).await
+}
+
+/// Puts the build kept from before the last update back in place of the installed one, and
+/// remembers the installed version so a refresh leaves it alone. Called with the daemon stopped.
+/// Blocks on disk I/O and on the builds it runs.
+pub(crate) fn roll_back() -> Result<Build> {
+    let _held = STORE.lock().unwrap_or_else(PoisonError::into_inner);
+    let earlier = earlier().context("no earlier soloist build to go back to")?;
+    let current = probe(&path())?;
+    let (path, previous) = (path(), previous_path());
+    let swap = store().join(format!("soloist-swap{}", std::env::consts::EXE_SUFFIX));
+    settle(&path, &swap)?;
+    if let Err(error) = settle(&previous, &path) {
+        settle(&swap, &path).ok();
+        return Err(error);
+    }
+    settle(&swap, &previous)?;
+    std::fs::write(refused_path(), &current.version)
+        .context("cannot remember the refused build")?;
+    Ok(earlier)
+}
+
+/// The build kept from before the last update, when it still runs and is neither the installed
+/// version nor one Sonora went back from. Blocks on the builds it runs.
+pub(crate) fn earlier() -> Option<Build> {
+    let previous = previous_path();
+    if !previous.is_file() {
+        return None;
+    }
+    let earlier = probe(&previous).ok()?;
+    let current = probe(&path()).ok()?;
+    let refused = refused();
+    (earlier.version != current.version && refused.as_deref() != Some(&earlier.version))
+        .then_some(earlier)
+}
+
+/// Downloads and installs the current build. `choosy` leaves out a version Sonora went back from.
+async fn get(choosy: bool) -> Result<Build> {
     let name = archive().context("spotify builds no soloist for this computer")?;
     let url = format!("{CDN}/{name}");
     log::info!("soloist: fetching {name} from spotify");
     let removals = REMOVALS.load(Ordering::Relaxed);
     let bytes = download(&url).await?;
-    let build = tokio::task::spawn_blocking(move || install(&bytes, name, removals))
+    let build = tokio::task::spawn_blocking(move || install(&bytes, name, removals, choosy))
         .await
         .context("the soloist install stopped")??;
     log::info!("soloist: {} is installed", build.version);
@@ -190,8 +263,9 @@ pub(super) fn uninstall() -> Result<()> {
     super::clear(&store())
 }
 
-/// Tests the unpacked binary before installing it, unless removal came first.
-fn install(bytes: &[u8], name: &str, removals: u64) -> Result<Build> {
+/// Tests the unpacked binary before installing it, unless removal came first. The installed
+/// build is kept as the earlier one. `choosy` turns down a version Sonora went back from.
+fn install(bytes: &[u8], name: &str, removals: u64, choosy: bool) -> Result<Build> {
     let _held = STORE.lock().unwrap_or_else(PoisonError::into_inner);
     ensure!(
         REMOVALS.load(Ordering::Relaxed) == removals,
@@ -206,10 +280,89 @@ fn install(bytes: &[u8], name: &str, removals: u64) -> Result<Build> {
     std::fs::write(&part, program).with_context(|| format!("cannot write {}", part.display()))?;
     runnable(&part)?;
     let build = probe(&part)?;
-    let path = path();
-    std::fs::rename(&part, &path)
-        .with_context(|| format!("cannot move the program into {}", path.display()))?;
+    if refused().as_deref() == Some(&build.version) {
+        if choosy {
+            // the next refresh waits a day from now before it downloads again
+            std::fs::write(refused_path(), &build.version).ok();
+            bail!(
+                "spotify still publishes soloist {}, which stopped songs here",
+                build.version
+            );
+        }
+        std::fs::remove_file(refused_path()).ok();
+    }
+    keep(&build);
+    settle(&part, &path())?;
     Ok(build)
+}
+
+/// Copies the installed build aside as the earlier one before `build` replaces it, when it
+/// still runs and is another version.
+fn keep(build: &Build) {
+    let path = path();
+    let Ok(current) = probe(&path) else {
+        return;
+    };
+    if current.version == build.version {
+        return;
+    }
+    if let Err(error) = std::fs::copy(&path, previous_path()) {
+        log::warn!("soloist: cannot keep build {}: {error}", current.version);
+    }
+}
+
+/// Where the build kept from before the last update lives.
+fn previous_path() -> PathBuf {
+    store().join(format!("soloist-previous{}", std::env::consts::EXE_SUFFIX))
+}
+
+/// The file naming the version Sonora went back from. Its time says when a refresh last found
+/// Spotify publishing it.
+fn refused_path() -> PathBuf {
+    store().join("refused")
+}
+
+fn refused() -> Option<String> {
+    let refused = std::fs::read_to_string(refused_path()).ok()?;
+    let refused = refused.trim();
+    (!refused.is_empty()).then(|| refused.to_owned())
+}
+
+/// Moves the probed program into place. Antivirus on Windows holds a program that just ran
+/// open while it scans it, so a locked file is retried for a while and then copied instead.
+fn settle(part: &Path, path: &Path) -> Result<()> {
+    let started = Instant::now();
+    let mut wait = SETTLE_FIRST;
+    let error = loop {
+        match std::fs::rename(part, path) {
+            Ok(()) => return Ok(()),
+            Err(error) if locked(&error) && started.elapsed() < SETTLE_PATIENCE => {
+                std::thread::sleep(wait);
+                wait = (wait * 2).min(SETTLE_LAST);
+            }
+            Err(error) => break error,
+        }
+    };
+    if !locked(&error) {
+        return Err(error)
+            .with_context(|| format!("cannot move the program into {}", path.display()));
+    }
+    log::warn!("soloist: the new program stayed locked, copying it instead: {error}");
+    std::fs::copy(part, path)
+        .map(drop)
+        .with_context(|| format!("cannot copy the program into {}", path.display()))
+}
+
+/// Whether Windows refused a file because another process has it open.
+fn locked(error: &std::io::Error) -> bool {
+    const ACCESS_DENIED: i32 = 5;
+    const SHARING_VIOLATION: i32 = 32;
+    const LOCK_VIOLATION: i32 = 33;
+    cfg!(windows)
+        && matches!(
+            error.raw_os_error(),
+            Some(ACCESS_DENIED | SHARING_VIOLATION | LOCK_VIOLATION)
+        )
 }
 
 #[cfg(unix)]
@@ -274,4 +427,24 @@ fn complaint(stderr: &[u8]) -> String {
 /// Platform executable name.
 fn program() -> String {
     format!("soloist{}", std::env::consts::EXE_SUFFIX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read;
+
+    #[test]
+    fn audio_device_needs_soloist_1_4() {
+        let takes = |line: &str| read(line).takes_audio_device();
+        assert!(!takes(
+            "soloist 1.3.10.2 build 1790000000 (20260920) (linux/x86_64)"
+        ));
+        assert!(takes(
+            "soloist 1.4.0.33 build 1796213020 (20261202) (linux/x86_64)"
+        ));
+        assert!(takes(
+            "soloist 2.0.0.7 build 1796623275 (20261207) (linux/x86_64)"
+        ));
+        assert!(!takes("soloist"));
+    }
 }

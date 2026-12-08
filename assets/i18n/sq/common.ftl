@@ -29,6 +29,13 @@ common-not-now = Jo tani
 common-not-connected = E palidhur
 common-sonora = Sonora
 common-more-count = +{ $count }
+option-variants = Variantet e { $name }
+table-sorted-ascending = Renditur në rritje
+table-sorted-descending = Renditur në zbritje
+range-from = Nga
+range-to = Deri
+rail-back = Rrëshqit mbrapa
+rail-forward = Rrëshqit përpara
 number-group = { "." }
 
 # units
@@ -36,21 +43,24 @@ unit-percent = { $value }%
 unit-db = { $value } dB
 unit-hz = { $value } Hz
 unit-khz = { $value } kHz
+unit-bpm = { $value } BPM
 unit-kbps = { $value } kbps
 unit-gb = { $value } GB
 unit-mb = { $value } MB
-unit-fps = { $value } FPS
 unit-px = { $value } px
 runtime-seconds = { $seconds } s
 runtime-minutes = { $minutes } min { $seconds } s
 runtime-hours = { $hours } orë { $minutes } min
 
 # navigation
-nav-history = Historiku
+nav-history = Të fundit
 nav-home = Kryefaqja
 nav-search = Kërko
 nav-library = Biblioteka jote
+sidebar-library = Biblioteka
 nav-settings = Cilësimet
+account-manage = Menaxho llogaritë
+account-label-numbered = { $label } ({ $number })
 nav-songs = Këngë
 nav-albums = Albume
 nav-playlists = Lista luajtjeje
@@ -58,6 +68,7 @@ nav-artists = Artistë
 nav-local = Muzikë lokale
 nav-back = Mbrapa
 nav-forward = Përpara
+nav-trail = Historiku i navigimit
 nav-sidebar = Shfaq ose fshih shiritin anësor
 nav-sidebar-right = Shfaq ose fshih tekstet dhe radhën
 nav-pinned = Të fiksuara
@@ -84,6 +95,18 @@ library-local-unconfigured = Konfiguro bibliotekën lokale
 
 # app menu
 app-refresh = Rifresko
+app-dev-badge = dev
+app-dev-build = Ndërtim zhvillimi
+app-dev-build-branch = Ndërtim zhvillimi i { $branch }
+downloads-active = Duke shkarkuar
+downloads-left = { $count ->
+    [one] { $count } këngë mbetet
+   *[other] { $count } këngë mbeten
+}
+downloads-eta = Rreth { $minutes } min të mbetura
+downloads-paused = Pezulluar nga shërbimi, vazhdon pas { $seconds } s
+downloads-cancel = Anulo shkarkimin
+downloads-cancel-all = Anulo të gjitha shkarkimet
 app-sign-out = Dil
 app-quit = Dil nga aplikacioni
 app-settings = Cilësimet…
@@ -96,6 +119,8 @@ app-window = Dritarja
 app-close-window = Mbyll dritaren
 app-minimize = Minimizo
 app-zoom = Zmadho
+window-maximize = Maksimizo
+window-restore = Rikthe
 
 # tray menu
 tray-show = Shfaq Sonora
@@ -110,6 +135,8 @@ column-artist = Artisti
 column-album = Albumi
 column-genre = Zhanri
 column-date-added = Data e shtimit
+column-date-liked = Data e pëlqimit
+column-random = Rastësisht
 column-added-by = Shtuar nga
 column-modified = Ndryshuar
 column-length = Kohëzgjatja
@@ -131,10 +158,13 @@ filter-album = Filtro këngët e albumit
 filter-reset = Rivendos filtrat
 filter-duration = Kohëzgjatja
 filter-year = Viti
+filter-tracks = Këngë
 filter-hide-explicit = Fshih eksplicitet
 filter-favorites = Vetëm të preferuarat
 filter-downloaded = Të shkarkuara
 filter-owned = Nga ti
+filter-local-only = Vetëm lokale
+filter-streaming-only = Vetëm transmetim
 
 # view
 view-list = Listë
@@ -143,6 +173,7 @@ view-cards = Rrjetë
 # toolbar
 tool-sort = Rendit
 tool-filters = Filtra
+tool-account = Llogaria
 
 # release kinds
 release-album = Album
@@ -192,6 +223,7 @@ date-minutes-ago = { $count } minuta më parë
 date-today = Sot në { $time }
 date-yesterday = Dje në { $time }
 date-time = { $date }, { $time }
+date-month-year = { $month } { $year }
 date-full = { $day } { $month } { $year }
 month-1 = Jan
 month-2 = Shk

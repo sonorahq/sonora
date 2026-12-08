@@ -1,15 +1,18 @@
 use std::collections::HashSet;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result};
 use gpui::{App, Context, Entity, Task};
-use music::{ArtistRef, Track};
+use music::{ArtistRef, ItemId, Track, TrackId};
 use rusqlite::types::Value;
 use rusqlite::{Connection, params, params_from_iter};
 use storage::Database;
 
 use crate::playback::PlaybackEvent;
-use crate::{Io, Outcome, Playback, Session, SessionEvent, SessionState, Toast, Toasts, join};
+use crate::{
+    Io, Outcome, Playback, Session, SessionEvent, SessionState, Toast, Toasts, Whence, join,
+};
 
 /// How many plays of one account the history keeps, on disk and in the list.
 const LOCAL_LIMIT: usize = 5000;
@@ -45,7 +48,7 @@ impl Store {
     }
 
     fn save(&self, scope: &str, provider: &str, track: &Track, played_at: i64) -> Result<()> {
-        let Some(track_id) = track.id.as_deref() else {
+        let Some(track_id) = track.id.as_ref().map(TrackId::to_string) else {
             return Ok(());
         };
         let artist_refs = serde_json::to_string(&track.artist_refs)
@@ -66,7 +69,7 @@ impl Store {
                     track.artists,
                     artist_refs,
                     track.album,
-                    track.album_id,
+                    track.album_id.as_ref().map(ItemId::as_str),
                     track.cover,
                     track.duration.as_millis().min(i64::MAX as u128) as i64,
                     track.explicit,
@@ -108,7 +111,9 @@ impl Store {
     /// Deletes the plays of `track` in the second the list shows for it, and returns the rows
     /// it deleted.
     fn take(&self, scope: &str, track: &Track) -> Result<Vec<Row>> {
-        let (Some(track_id), Some(played_at)) = (track.id.as_deref(), track.added_at) else {
+        let (Some(track_id), Some(played_at)) =
+            (track.id.as_ref().map(TrackId::to_string), track.added_at)
+        else {
             return Ok(Vec::new());
         };
         let played_at = played_at.saturating_mul(1_000);
@@ -186,17 +191,17 @@ impl Store {
         let rows = query
             .query_map(params![scope, LOCAL_LIMIT as i64], |row| {
                 let refs = row.get_ref(5)?.as_str()?;
-                let artist_refs: Vec<ArtistRef> = serde_json::from_str(refs).unwrap_or_default();
+                let artist_refs: Arc<[ArtistRef]> = serde_json::from_str(refs).unwrap_or_default();
                 let played_at: i64 = row.get(1)?;
                 let duration: i64 = row.get(9)?;
                 Ok(Track {
-                    id: Some(row.get(0)?),
+                    id: Some(TrackId::from(row.get::<_, String>(0)?)),
                     name: row.get(2)?,
                     playable: row.get(3)?,
                     artists: row.get(4)?,
                     artist_refs,
                     album: row.get(6)?,
-                    album_id: row.get(7)?,
+                    album_id: row.get::<_, Option<String>>(7)?.map(|id| ItemId::read(&id)),
                     cover: row.get(8)?,
                     duration: std::time::Duration::from_millis(duration.max(0) as u64),
                     added_at: Some(played_at / 1_000),
@@ -248,7 +253,7 @@ pub struct History {
     state: HistoryState,
     tracks: Vec<Track>,
     pending: Vec<Track>,
-    active: Option<(String, String)>,
+    active: Option<(String, TrackId)>,
     task: Option<Task<()>>,
     /// Edits waiting for the batch under way to finish.
     edits: Vec<Edit>,
@@ -554,6 +559,8 @@ impl History {
         }));
     }
 
+    /// Adds the track now playing to the history and tells its provider. A radio station is no
+    /// song, so it is never recorded.
     fn record(&mut self, cx: &mut Context<Self>) {
         let Some(scope) = self.scope(cx) else {
             return;
@@ -561,10 +568,12 @@ impl History {
         let Some(mut track) = self.playback.read(cx).track().cloned() else {
             return;
         };
-        let Some(track_id) = track.id.clone() else {
+        let Some(track_id) = track.id.clone().filter(|id| !id.is_station()) else {
+            // the song played before the station counts again once it comes back
+            self.active = None;
             return;
         };
-        let Some(provider) = self.session.read(cx).slug_for(&track_id) else {
+        let Some(provider) = self.session.read(cx).track_slug(&track_id) else {
             return;
         };
         let key = (provider.to_owned(), track_id.clone());
@@ -575,11 +584,12 @@ impl History {
 
         let played_at = now();
         track.added_at = Some(played_at / 1_000);
+        // the oldest play goes first, so a full list never grows its buffer to take the newest
+        self.tracks.truncate(LOCAL_LIMIT.saturating_sub(1));
         self.tracks.insert(0, track.clone());
         if self.task.is_some() {
             self.pending.push(track.clone());
         }
-        self.tracks.truncate(LOCAL_LIMIT);
         self.state = HistoryState::Ready;
         cx.notify();
 
@@ -602,16 +612,21 @@ impl History {
 
     /// Reports the play to the provider that owns the track, fire-and-forget. A failure is
     /// logged and dropped, never touching what the listener hears.
-    fn report(&self, track_id: &str, cx: &Context<Self>) {
-        if music::is_local_id(track_id) {
+    fn report(&self, track_id: &TrackId, cx: &Context<Self>) {
+        let Some(track_id) = track_id.provider().map(str::to_owned) else {
             return;
-        }
+        };
         let Some(client) = self.session.read(cx).client() else {
             return;
         };
-        let track_id = track_id.to_owned();
+        let playlist_id = self
+            .playback
+            .read(cx)
+            .origin(cx)
+            .filter(|origin| origin.whence == Whence::Playlist)
+            .map(|origin| origin.id.to_string());
         self.io.spawn(async move {
-            if let Err(error) = client.report_play(&track_id).await {
+            if let Err(error) = client.report_play(&track_id, playlist_id.as_deref()).await {
                 log::warn!("history: cannot report the play to the provider: {error:#}");
             }
         });
@@ -668,13 +683,11 @@ fn merge_recent(recent: Result<Vec<Track>>, mut local: Vec<Track>, limit: usize)
     });
     local.truncate(limit);
     let fresh: Vec<bool> = {
-        let mut seen: HashSet<&str> = local
-            .iter()
-            .filter_map(|track| track.id.as_deref())
-            .collect();
+        let mut seen: HashSet<&TrackId> =
+            local.iter().filter_map(|track| track.id.as_ref()).collect();
         recent
             .iter()
-            .map(|track| track.id.as_deref().is_some_and(|id| seen.insert(id)))
+            .map(|track| track.id.as_ref().is_some_and(|id| seen.insert(id)))
             .collect()
     };
     let mut fresh = fresh.into_iter();
@@ -691,7 +704,7 @@ fn dedupe(plays: &mut Vec<Track>) {
         let mut seen = HashSet::new();
         plays
             .iter()
-            .map(|track| seen.insert((track.id.as_deref(), track.added_at)))
+            .map(|track| seen.insert((track.id.as_ref(), track.added_at)))
             .collect()
     };
     let mut first = first.into_iter();

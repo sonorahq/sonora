@@ -18,12 +18,16 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use anyhow::{Context as _, Result, anyhow, bail};
 use async_trait::async_trait;
 use engine::Loudness;
-use futures::future::try_join_all;
 use futures::stream::{self, StreamExt as _, TryStreamExt as _};
+use music::features::{
+    EditableLibrary, EditorsPicks, FolderEdits, NewReleases, Pins, PlaylistFolders, PlaylistOrder,
+    PlaylistVisibility, Radio, ShelfPages,
+};
 use music::{
-    Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Found, Genre,
-    GenreDetail, GenreItem, GenreSection, HomeFeed, MediaKind, MusicApi, Page, Pages, PinOutcome,
-    PinTarget, PinTargetKind, Playlist, PlaylistDetail, SavedArtist, Track, UserProfile, escape,
+    Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Filed, Found,
+    Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, ItemId, MediaKind, MusicApi,
+    OutlineEntry, Page, Pages, PinOutcome, PinTarget, PinTargetKind, Playlist, PlaylistDetail,
+    PlaylistFolder, SavedArtist, SectionLink, Track, UserProfile, escape,
 };
 use serde::de::IgnoredAny;
 use serde_json::Value;
@@ -47,22 +51,36 @@ const BEACON_BUILD: &str = "AppleMusic/1.0 Linux/0.0 model/Linux x86_64 build/26
 /// The user-agent the web player reports in the beacon body, alongside the build string.
 const BEACON_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:156.0) Gecko/20100101 Firefox/156.0";
 
+/// Container type 2 is a playlist, the surface a play from a playlist is reported from.
+const CONTAINER_PLAYLIST: u8 = 2;
 /// Container type 3 is an album: the surface a catalog play is reported from.
 const CONTAINER_ALBUM: u8 = 3;
 
 /// How many rows a library or track listing asks for at a time, which is Apple's maximum.
 const PAGE: usize = 100;
+/// The library folder every playlist and folder sits under.
+const PLAYLISTS_ROOT: &str = "p.playlistsroot";
+/// The resource type of a library folder among a folder's children.
+const FOLDER_KIND: &str = "library-playlist-folders";
 
 /// How many seconds Apple's clock may run behind ours when a new playlist is looked up by the
 /// time it was made.
 const CLOCK_SKEW: i64 = 120;
 
+/// How many followed artists one feed read asks about at once. The feed reads two batches at a
+/// time, so Apple sees four artists and at most eight page requests in flight.
+const RELEASES_AT_ONCE: usize = 2;
 /// How many search hits to ask for. Apple refuses a search page larger than this outright.
 const HITS: usize = 25;
 
-/// How many pages one listing will walk before it stops. A library of a hundred thousand songs
-/// is not something to pull into memory in one go.
-const PAGES: usize = 40;
+/// How many pages one listing will walk before it stops. Apple keeps at most a hundred thousand
+/// songs in a library, so this reaches the end of any real listing and only stops one whose
+/// `next` link never runs out.
+const PAGES: usize = 1_000;
+/// How many times a reorder reads the playlist while waiting for Apple's listing to catch up
+/// with an earlier write, and how long it waits between reads.
+const LISTING_READS: usize = 6;
+const LISTING_RETRY: Duration = Duration::from_secs(1);
 
 /// How many pages of one listing are in flight at once, after the first.
 ///
@@ -78,12 +96,10 @@ const FAN: usize = 12;
 ///
 /// A library song carries no date of its own, on any route or with any `extend`. Apple lists
 /// songs by name unless told otherwise, so the listing asks to be sorted by date added, newest
-/// first, and a Date added sort follows that order. Newest first means the [`PAGES`] cap drops
-/// the oldest songs of a huge library rather than its latest additions. The songs still ask for
-/// the library album they sit under, so a song with no catalog copy keeps its album, cut down
-/// to one field. The include is scoped to the library rows on purpose: an untyped
-/// `include=catalog` would expand the catalog of every included album too, and a page grows
-/// fivefold.
+/// first, and a Date added sort follows that order. The songs still ask for the library album
+/// they sit under, so a song with no catalog copy keeps its album, cut down to one field. The
+/// include is scoped to the library rows on purpose: an untyped `include=catalog` would expand
+/// the catalog of every included album too, and a page grows fivefold.
 const SONGS: &str = "/me/library/songs";
 const ALBUMS: &str = "/me/library/albums";
 const ARTISTS: &str = "/me/library/artists";
@@ -106,6 +122,29 @@ const CONNECT: Duration = Duration::from_secs(8);
 /// the typed form reaches albums inside a view or under a library row.
 pub(crate) const ALBUM_ARTISTS: (&str, &str) = ("include[albums]", "artists");
 
+/// Asks for a playlist's `trackCount`, which Apple leaves out of a playlist unless extended.
+const TRACK_COUNT: (&str, &str) = ("extend", "trackCount");
+
+/// The kinds of thing the web player asks its Listen Now page for. Asked without them, Apple
+/// answers with a shorter page that leaves out shelves such as Replay.
+const LISTEN_NOW_TYPES: &str = "activities,albums,apple-curators,artists,concerts,curators,\
+     editorial-items,library-albums,library-playlists,music-movies,music-videos,playlists,\
+     social-profiles,social-upsells,songs,stations,tv-episodes,tv-shows,uploaded-audios,\
+     uploaded-videos";
+
+/// The module type of the Listen Now group of new releases Apple picks for the listener.
+const NEW_RELEASES_MODULE: &str = "9";
+
+/// How many rows a Listen Now shelf in full is asked for, which is what the web player asks.
+const SEE_ALL_LIMIT: &str = "100";
+
+/// The Fluent key that titles what a shelf in full holds from before the weeks Apple names.
+const EARLIER: &str = "shelf-earlier";
+
+/// The shelf designs the web player says it can draw on its Listen Now page.
+const LISTEN_NOW_SHELVES: &str = "MusicCircleCoverShelf,MusicConcertsEmptyShelf,MusicCoverGrid,\
+     MusicCoverShelf,MusicNotesHeroShelf,MusicSocialCardShelf,MusicSuperHeroShelf";
+
 /// The listener's pins with everything a sidebar row shows, as the web player asks for them.
 /// The resources come back as one map rather than inline, and a library artist's artwork only
 /// exists on the catalog artist behind it.
@@ -115,6 +154,14 @@ const PINS_QUERY: &[(&str, &str)] = &[
     ("include[library-albums]", "catalog"),
     ("include[library-artists]", "catalog"),
     ("fields[artists]", "artwork"),
+];
+
+/// A library album with everything that leads to its catalog album: its own link, and its
+/// tracks' catalog songs with their albums for an album whose own link Apple dropped.
+const LINKED_QUERY: &[(&str, &str)] = &[
+    ("include", "catalog,tracks"),
+    ("include[library-songs]", "catalog"),
+    ("include[songs]", "albums"),
 ];
 
 /// How many pins Apple keeps, songs and videos included. It refuses the next one with a 400.
@@ -196,11 +243,21 @@ type Sink<'a, T> = (
 );
 
 /// The last pin list as the client remembers it: the library id behind each pin Sonora shows,
-/// by uri, and how many pins Apple holds in all.
+/// by its kind and id, and how many pins Apple holds in all. `links` keeps, by library id, the catalog
+/// album found for each pinned album the list did not link, so it is looked up once.
 #[derive(Default)]
 struct Pinned {
-    ids: HashMap<String, String>,
+    ids: HashMap<(PinTargetKind, ItemId), String>,
     count: usize,
+    links: HashMap<String, Option<wire::PinLink>>,
+}
+
+/// One row of a library playlist as a reorder writes it back: Apple's own id and type for the
+/// row, and the id the playlist page shows for it, none for a row the page leaves out.
+struct PlaylistRow {
+    id: String,
+    kind: String,
+    shown: Option<String>,
 }
 
 /// One listing fetched, or still being fetched, and when it was first asked for.
@@ -483,6 +540,12 @@ impl AppleClient {
         self.send(reqwest::Method::POST, path, query, body).await
     }
 
+    async fn put(&self, path: &str, body: Value) -> Result<()> {
+        self.send(reqwest::Method::PUT, path, &[], Some(body))
+            .await
+            .map(|_| ())
+    }
+
     async fn patch(&self, path: &str, body: Value) -> Result<()> {
         self.send(reqwest::Method::PATCH, path, &[], Some(body))
             .await
@@ -493,6 +556,32 @@ impl AppleClient {
         self.send(reqwest::Method::DELETE, path, query, None)
             .await
             .map(|_| ())
+    }
+
+    /// The container ids a play from `playlist_id` is reported under. Apple lists a play in the
+    /// recently played only through a catalog playlist id, so a library playlist adds the catalog
+    /// copy it was shared as, and one that was never shared gives `None`.
+    async fn playlist_container(&self, playlist_id: Option<&str>) -> Option<Value> {
+        let playlist_id = playlist_id?;
+        if !Self::is_mine(playlist_id) {
+            return Some(serde_json::json!({ "global-playlist-id": playlist_id }));
+        }
+        let path = format!("/me/library/playlists/{}", escape::component(playlist_id));
+        let body = self.get(&path, &[]).await.ok()?;
+        let answered: wire::Answer = wire::answer(&body);
+        let global = answered
+            .data
+            .first()?
+            .attributes
+            .as_ref()?
+            .play_params
+            .as_ref()?
+            .global_id
+            .as_str()?;
+        Some(serde_json::json!({
+            "global-playlist-id": global,
+            "universal-library-id": playlist_id,
+        }))
     }
 
     /// Posts a play-activity beacon to Apple's activity service, once. This is a different host
@@ -525,7 +614,10 @@ impl AppleClient {
     /// recent plays came from, read the way the web player's own shelf reads them.
     async fn recent_items(&self) -> Result<Vec<GenreItem>> {
         let body = self
-            .get("/me/recent/played", &[("limit", "10"), ALBUM_ARTISTS])
+            .get(
+                "/me/recent/played",
+                &[("limit", "10"), ALBUM_ARTISTS, TRACK_COUNT],
+            )
             .await?;
         let answered: wire::Answer = wire::answer(&body);
         Ok(answered
@@ -548,7 +640,12 @@ impl AppleClient {
         let body = self
             .get(
                 "/me/library/recently-added",
-                &[("limit", "10"), ("include", "catalog"), ALBUM_ARTISTS],
+                &[
+                    ("limit", "10"),
+                    ("include", "catalog"),
+                    ALBUM_ARTISTS,
+                    TRACK_COUNT,
+                ],
             )
             .await?;
         let answered: wire::Answer = wire::answer(&body);
@@ -698,8 +795,8 @@ impl AppleClient {
         }
     }
 
-    /// Fetches every page of a listing and hands back their bodies in order. Stops at
-    /// [`PAGES`] pages so one enormous library cannot run away with the process.
+    /// Fetches every page of a listing and hands back their bodies in order, up to [`PAGES`]
+    /// pages.
     ///
     /// Only the first page is asked for on its own. A library listing answers it with
     /// `meta.total`, which says exactly how many pages are left, and they all go out together,
@@ -790,13 +887,16 @@ impl AppleClient {
     /// Keeps the library resources of one kind the listener has favorited, out of `items`
     /// paired with their library ids.
     ///
-    /// Apple keeps a favorite as a personal rating of 1 on the library resource and never
-    /// inlines it into a listing, so it is a second request over the listing's ids, asked
-    /// `batch` at a time: `/me/library?ids[library-albums]=…&fields[library-albums]=personalRating`,
-    /// which is how the web player draws its stars. Only the rated resources come back.
+    /// Ask for favorite status over the listing's ids, `batch` at a time. Apple can report
+    /// `inFavorites` for artists and reports a personal rating of 1 on older responses. At
+    /// most [`FAN`] batches are in flight at once.
     async fn rated<T>(&self, kind: &str, batch: usize, items: Vec<(String, T)>) -> Result<Vec<T>> {
         let key = format!("ids[library-{kind}]");
         let field = format!("fields[library-{kind}]");
+        let fields = match kind {
+            "artists" => "inFavorites,personalRating",
+            _ => "personalRating",
+        };
         let batches: Vec<String> = items
             .chunks(batch)
             .map(|batch| {
@@ -807,14 +907,15 @@ impl AppleClient {
                     .join(",")
             })
             .collect();
-        let answers = try_join_all(batches.iter().map(|ids| {
-            let query = [
-                (key.as_str(), ids.as_str()),
-                (field.as_str(), "personalRating"),
-            ];
-            async move { self.get("/me/library", &query).await }
-        }))
-        .await?;
+        let (key, field) = (key.as_str(), field.as_str());
+        let answers: Vec<String> = stream::iter(batches)
+            .map(|ids| async move {
+                let query = [(key, ids.as_str()), (field, fields)];
+                self.get("/me/library", &query).await
+            })
+            .buffer_unordered(FAN)
+            .try_collect()
+            .await?;
         let mut loved = HashSet::new();
         for body in &answers {
             let answered: wire::Answer = wire::answer(body);
@@ -823,10 +924,12 @@ impl AppleClient {
                     .data
                     .iter()
                     .filter(|row| {
-                        row.attributes
-                            .as_ref()
-                            .and_then(|attributes| attributes.personal_rating.as_i64())
-                            == Some(1)
+                        row.attributes.as_ref().is_some_and(|attributes| {
+                            attributes
+                                .in_favorites
+                                .as_bool()
+                                .unwrap_or_else(|| attributes.personal_rating.as_i64() == Some(1))
+                        })
                     })
                     .filter_map(library_id),
             );
@@ -838,12 +941,19 @@ impl AppleClient {
             .collect())
     }
 
-    /// Favorites or unfavorites one catalog resource, the way the web player's star does: the
-    /// id is posted to `/me/favorites` and deleted from there, and neither answer has a body.
-    /// Apple itself adds a favorited song to the library when the account's Add Favorite Songs
-    /// to Library setting is on, which it is by default. Removing a favorite never touches it.
+    /// Favorites or unfavorites one resource, the way the web player's star does: the id is
+    /// posted to `/me/favorites` and deleted from there, and neither answer has a body.
+    ///
+    /// A catalog song or album is added to the library first, as Apple Music does when its Add
+    /// Favorite Songs setting is on, so the two agree whatever the setting says. Removing a
+    /// favorite leaves the library alone. Removing from the library drops the favorite on
+    /// Apple's side by itself.
     async fn favorite(&self, kind: &str, id: &str, saved: bool) -> Result<()> {
-        let key = match Self::is_mine(id) {
+        let mine = Self::is_mine(id);
+        if saved && !mine && matches!(kind, "songs" | "albums") {
+            self.add(kind, id).await?;
+        }
+        let key = match mine {
             true => format!("ids[library-{kind}]"),
             false => format!("ids[{kind}]"),
         };
@@ -851,6 +961,81 @@ impl AppleClient {
         match saved {
             true => self.post("/me/favorites", &query, None).await.map(|_| ()),
             false => self.delete("/me/favorites", &query).await,
+        }
+    }
+
+    /// Adds one catalog song or album to the library. Apple answers at once and fills the
+    /// library a moment later.
+    async fn add(&self, kind: &str, id: &str) -> Result<()> {
+        let key = format!("ids[{kind}]");
+        self.post("/me/library", &[(key.as_str(), id)], None)
+            .await
+            .map(|_| ())
+    }
+
+    /// The catalog id behind a library song or album, so a library copy can be added back
+    /// after it was removed. `None` when Apple no longer knows the copy or matches it to
+    /// nothing in the catalog.
+    pub(crate) async fn catalog_copy(&self, kind: &str, id: &str) -> Result<Option<String>> {
+        let path = format!("/me/library/{kind}/{}", escape::component(id));
+        let query = match kind {
+            "albums" => LINKED_QUERY,
+            _ => CATALOG_QUERY,
+        };
+        let body = match self.get(&path, query).await {
+            Ok(body) => body,
+            Err(error) if error.is::<Missing>() => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let answered: wire::Answer = wire::answer(&body);
+        let Some(found) = answered.data.first() else {
+            return Ok(None);
+        };
+        let linked = match kind {
+            "albums" => wire::catalog_album(found),
+            _ => wire::catalog(found),
+        };
+        Ok(linked
+            .and_then(|linked| linked.id.as_str())
+            .map(str::to_owned))
+    }
+
+    /// Links every pinned album the pin list names only by its library id to the catalog album
+    /// behind it, the way an album page opened from that pin reads it. Without this a pin made
+    /// from the album page could never be found in the list again. Each album is looked up once
+    /// and the answer kept in `links`. A failed lookup leaves the pin as it was and is tried
+    /// again on the next read.
+    async fn link_pins(
+        &self,
+        pins: &mut [(String, PinTarget)],
+        links: &mut HashMap<String, Option<wire::PinLink>>,
+    ) {
+        links.retain(|id, _| pins.iter().any(|(pinned, _)| pinned == id));
+        for (id, target) in pins.iter_mut() {
+            let unlinked = Self::is_mine(target.id.as_str());
+            if target.kind != PinTargetKind::Album || !unlinked {
+                continue;
+            }
+            if !links.contains_key(id) {
+                let path = format!("/me/library/albums/{}", escape::component(id));
+                let body = match self.get(&path, LINKED_QUERY).await {
+                    Ok(body) => body,
+                    Err(error) => {
+                        log::debug!("apple: cannot link the pinned album {id}: {error:#}");
+                        continue;
+                    }
+                };
+                let answered: wire::Answer = wire::answer(&body);
+                let link = answered
+                    .data
+                    .first()
+                    .and_then(wire::catalog_album)
+                    .and_then(wire::pin_link);
+                links.insert(id.clone(), link);
+            }
+            if let Some(Some(link)) = links.get(id) {
+                link.apply(target);
+            }
         }
     }
 
@@ -994,6 +1179,55 @@ impl AppleClient {
         Ok((tracks, next, total))
     }
 
+    /// Every row of one of the listener's playlists, with the id its page shows. Fails when Apple
+    /// counts more rows than it lists, so a write of the whole order never drops one.
+    async fn playlist_rows(&self, path: &str) -> Result<Vec<PlaylistRow>> {
+        let limit = PAGE.to_string();
+        let mut rows = Vec::new();
+        let mut total = None;
+        for page in 0..PAGES {
+            let offset = (page * PAGE).to_string();
+            let body = self
+                .get(
+                    path,
+                    &[
+                        ("limit", &limit),
+                        ("offset", &offset),
+                        ("include[songs]", "artists,albums"),
+                        ("include[library-songs]", "catalog,albums,artists"),
+                    ],
+                )
+                .await
+                .context("cannot load the playlist")?;
+            let outline = wire::outline(&body);
+            total = outline.meta.total.as_u64().or(total);
+            for row in outline.rows() {
+                let (Some(id), Some(kind)) = (row.id.as_str(), row.kind.as_str()) else {
+                    bail!("apple listed a playlist row with no id");
+                };
+                rows.push(PlaylistRow {
+                    id: id.to_owned(),
+                    kind: kind.to_owned(),
+                    shown: wire::playlist_track(&row, &self.root_genre)
+                        .and_then(|track| track.id)
+                        .map(|id| id.to_string()),
+                });
+            }
+            if outline.data.is_empty() || !outline.next.is_present() {
+                break;
+            }
+        }
+        if let Some(total) = total
+            && total != rows.len() as u64
+        {
+            bail!(
+                "apple counts {total} rows in the playlist but listed {}",
+                rows.len()
+            );
+        }
+        Ok(rows)
+    }
+
     /// The catalog id of an artist, looked up through the library when `artist_id` is a
     /// library id. Fails for a library artist the catalog has no page for.
     pub(crate) async fn catalog_artist(&self, artist_id: &str) -> Result<String> {
@@ -1092,6 +1326,153 @@ impl AppleClient {
         }
     }
 
+    /// A Listen Now shelf in full, the page the web player opens from the shelf's heading.
+    /// Apple answers with the group's rows, or for a group it splits by week with smaller
+    /// groups of them: the ones Apple titles become shelves of their own, and the untitled ones
+    /// after them one shelf of everything earlier.
+    async fn listen_now_shelf(&self, shelf: &str) -> Result<GenreDetail> {
+        let path = format!(
+            "/me/recommendations/{}/view/see-all",
+            escape::component(shelf)
+        );
+        let timezone = utc_offset();
+        let body = self
+            .get(
+                &path,
+                &[
+                    ("name", "listen-now"),
+                    ("platform", "web"),
+                    ("timezone", &timezone),
+                    ("types", LISTEN_NOW_TYPES),
+                    ("with", "library"),
+                    ("include[personal-recommendation]", "contents"),
+                    ("limit[contents]", SEE_ALL_LIMIT),
+                    ALBUM_ARTISTS,
+                    TRACK_COUNT,
+                ],
+            )
+            .await?;
+        let answered: wire::Answer = wire::answer(&body);
+        let group = answered
+            .data
+            .first()
+            .context("Apple Music has no page for this shelf")?;
+        let name = group_title(group).unwrap_or_default().to_owned();
+
+        let mut sections = Vec::new();
+        let mut earlier = Vec::new();
+        for part in group.relationships.contents.rows() {
+            if part.kind.as_str() != Some("personal-recommendation") {
+                continue;
+            }
+            let items = group_items(part);
+            match group_title(part) {
+                Some(title) if !items.is_empty() => sections.push(GenreSection {
+                    title: title.to_owned(),
+                    items,
+                    more: None,
+                }),
+                _ => earlier.extend(items),
+            }
+        }
+        // A group of plain rows has no parts, and its rows are the whole page.
+        let (title, rest) = match sections.is_empty() && earlier.is_empty() {
+            true => (name.clone(), group_items(group)),
+            false => (EARLIER.to_owned(), earlier),
+        };
+        if !rest.is_empty() {
+            sections.push(GenreSection {
+                title,
+                items: rest,
+                more: None,
+            });
+        }
+
+        Ok(GenreDetail {
+            name,
+            featured: Vec::new(),
+            sections,
+        })
+    }
+
+    /// The page the web player calls New: the picks of the carousel at its top, then the
+    /// editors' shelves of new releases, new songs and updated playlists for the storefront. A
+    /// shelf with nothing Sonora can show is left out.
+    async fn editors_page(&self) -> Result<GenreDetail> {
+        let path = format!(
+            "/editorial/{}/groupings",
+            escape::component(&self.storefront)
+        );
+        let body = self
+            .get(
+                &path,
+                &[
+                    ("name", "music"),
+                    ("platform", "web"),
+                    ("art[url]", "f"),
+                    ("include[albums]", "artists"),
+                    ("include[songs]", "artists,albums"),
+                ],
+            )
+            .await?;
+        let answered: wire::Answer = wire::answer(&body);
+        let shelves = answered
+            .data
+            .first()
+            .and_then(|grouping| grouping.relationships.tabs.rows().first())
+            .map(|tab| tab.relationships.children.rows())
+            .unwrap_or_default();
+        let sections = shelves
+            .iter()
+            .filter_map(|shelf| {
+                let title = wire::text(&shelf.attributes.as_ref()?.name)?;
+                let items: Vec<GenreItem> = shelf
+                    .relationships
+                    .contents
+                    .rows()
+                    .iter()
+                    .filter_map(|row| match row.kind.as_str() {
+                        Some("albums") => wire::album(row).map(GenreItem::Album),
+                        Some("playlists") => wire::playlist(row).map(GenreItem::Playlist),
+                        Some("songs") => wire::song(row, &self.root_genre).map(GenreItem::Track),
+                        _ => None,
+                    })
+                    .collect();
+                (!items.is_empty()).then_some(GenreSection {
+                    title,
+                    items,
+                    more: None,
+                })
+            })
+            .collect::<Vec<_>>();
+        // The carousel at the top is a shelf of shelves: each of its children names one pick
+        // and the badge over it. A pick Sonora cannot open, such as a link, is left out.
+        let featured = shelves
+            .iter()
+            .flat_map(|shelf| shelf.relationships.children.rows())
+            .filter_map(|pick| {
+                let badge = wire::text(&pick.attributes.as_ref()?.design_badge)?;
+                let row = pick.relationships.contents.rows().first()?;
+                let item = match row.kind.as_str() {
+                    Some("albums") => wire::album(row).map(GenreItem::Album),
+                    Some("playlists") => wire::playlist(row).map(GenreItem::Playlist),
+                    _ => None,
+                }?;
+                Some(music::Featured { badge, item })
+            })
+            .collect::<Vec<_>>();
+        log::debug!(
+            "apple: the new page has {} picks and {} shelves",
+            featured.len(),
+            sections.len()
+        );
+        Ok(GenreDetail {
+            name: String::new(),
+            featured,
+            sections,
+        })
+    }
+
     /// Charts for the whole storefront or one genre, as sections a page can draw.
     async fn charts(&self, genre: Option<&str>) -> Result<Vec<GenreSection>> {
         let limit = "12";
@@ -1100,6 +1481,7 @@ impl AppleClient {
             ("limit", limit),
             ("include[songs]", "artists,albums"),
             ALBUM_ARTISTS,
+            TRACK_COUNT,
         ];
         if let Some(genre) = genre {
             query.push(("genre", genre));
@@ -1126,6 +1508,7 @@ impl AppleClient {
                 sections.push(GenreSection {
                     title: title.to_owned(),
                     items,
+                    more: None,
                 });
             }
         }
@@ -1140,7 +1523,7 @@ impl AppleClient {
                 &[
                     (
                         "views",
-                        "top-songs,full-albums,live-albums,compilation-albums,singles",
+                        "top-songs,full-albums,live-albums,compilation-albums,singles,latest-release",
                     ),
                     ("include[songs]", "artists,albums"),
                     ALBUM_ARTISTS,
@@ -1200,34 +1583,22 @@ impl AppleClient {
         Ok(artist)
     }
 
-    /// The library-only releases of an artist that the listener uploaded or synced, matched
-    /// either by catalog artist id or artist name.
-    pub(crate) async fn artist_library_albums(
-        &self,
-        artist_id: &str,
-        artist_name: &str,
-    ) -> Vec<Album> {
-        let albums = match self
+    /// Every library-only release the listener uploaded or synced, from a walk of the whole
+    /// album library. A walk that fails yields none, since these only add to a page.
+    pub(crate) async fn uploaded_albums(&self) -> Vec<Album> {
+        match self
             .walk(ALBUMS, PAGE, ALBUMS_QUERY, wire::library_album)
             .await
         {
-            Ok(albums) => albums,
+            Ok(albums) => albums
+                .into_iter()
+                .filter(|album| Self::is_mine(album.id.as_str()))
+                .collect(),
             Err(error) => {
-                log::warn!("apple: cannot walk library albums for {artist_id}: {error}");
-                return Vec::new();
+                log::warn!("apple: cannot walk library albums: {error:#}");
+                Vec::new()
             }
-        };
-        albums
-            .into_iter()
-            .filter(|album| {
-                Self::is_mine(&album.id)
-                    && (album
-                        .artist_refs
-                        .iter()
-                        .any(|artist| artist.id.as_deref() == Some(artist_id))
-                        || album.artists.eq_ignore_ascii_case(artist_name))
-            })
-            .collect()
+        }
     }
 }
 
@@ -1344,7 +1715,12 @@ impl MusicApi for AppleClient {
         let body = self
             .get(
                 &self.catalog("/search"),
-                &[("term", query), ("types", "playlists"), ("limit", &limit)],
+                &[
+                    ("term", query),
+                    ("types", "playlists"),
+                    ("limit", &limit),
+                    TRACK_COUNT,
+                ],
             )
             .await?;
         let answered: wire::Answer<wire::Search> = wire::answer(&body);
@@ -1370,6 +1746,7 @@ impl MusicApi for AppleClient {
                     ("limit", &limit),
                     ("include[songs]", "artists,albums"),
                     ALBUM_ARTISTS,
+                    TRACK_COUNT,
                 ],
             )
             .await;
@@ -1439,13 +1816,38 @@ impl MusicApi for AppleClient {
             .with_context(|| format!("cannot read the apple song {track_id}"))
     }
 
+    /// A catalog song's credits sheet. A library song reads the sheet of the catalog song it
+    /// plays as, and an upload with no catalog copy gets none.
+    async fn credits(&self, track_id: &str) -> Result<Vec<music::Credit>> {
+        let catalog_id = match Self::is_mine(track_id) {
+            true => {
+                let path = format!("/me/library/songs/{}", escape::component(track_id));
+                let body: Value = serde_json::from_str(&self.get(&path, &[]).await?)
+                    .context("cannot read the apple library song")?;
+                let Some(id) = body
+                    .pointer("/data/0/attributes/playParams/catalogId")
+                    .and_then(Value::as_str)
+                else {
+                    return Ok(Vec::new());
+                };
+                id.to_owned()
+            }
+            false => track_id.to_owned(),
+        };
+        let path = self.catalog(&format!(
+            "/songs/{}/credits",
+            escape::component(&catalog_id)
+        ));
+        Ok(crate::credits::credits(&self.get(&path, &[]).await?))
+    }
+
     /// Reports a play to Apple's play-activity service, so the track reaches the account's
     /// recently played on every device. It mirrors the web player's `JSPLAY` PLAY_START event;
     /// only a catalog id counts, and a failure is logged and dropped, never breaking playback.
     ///
     /// The field shape is read off music.apple.com's MusicKit rather than documented: the
     /// service silently drops a beacon missing the tokens and client identity it expects.
-    async fn report_play(&self, track_id: &str) -> Result<()> {
+    async fn report_play(&self, track_id: &str, playlist_id: Option<&str>) -> Result<()> {
         if Self::is_mine(track_id) {
             return Ok(());
         }
@@ -1506,8 +1908,11 @@ impl MusicApi for AppleClient {
             "user-token": self.user_token.as_ref(),
             "utc-offset-in-seconds": 0,
         });
-        // The album container is set only when the lookup gave one.
-        if let Some(album) = album {
+        // The playlist a play came from wins over its album, which is reported only without one.
+        if let Some(ids) = self.playlist_container(playlist_id).await {
+            item["container-type"] = serde_json::json!(CONTAINER_PLAYLIST);
+            item["container-ids"] = ids;
+        } else if let Some(album) = album {
             item["container-type"] = serde_json::json!(CONTAINER_ALBUM);
             item["container-ids"] = serde_json::json!({ "album-adam-id": album });
         }
@@ -1612,77 +2017,10 @@ impl MusicApi for AppleClient {
     }
 
     async fn playlists(&self) -> Result<Vec<Playlist>> {
-        self.walk("/me/library/playlists", PAGE, &[], |row| {
+        self.walk("/me/library/playlists", PAGE, &[TRACK_COUNT], |row| {
             wire::library_playlist(row, OWNER)
         })
         .await
-    }
-
-    /// The listener's pins in pin order, all of them pinned. The rest of the library is left
-    /// out, and `pin_uri` names anything else that can be pinned.
-    async fn pin_targets(&self) -> Result<Option<Vec<PinTarget>>> {
-        let limit = PAGE.to_string();
-        let mut query = PINS_QUERY.to_vec();
-        query.push(("limit", &limit));
-        let body = self.get(PINS, &query).await?;
-        let answered: wire::Answer = wire::answer(&body);
-        let pins = wire::pins(&answered, OWNER);
-        *self.remembered() = Pinned {
-            ids: pins
-                .iter()
-                .map(|(id, target)| (target.uri.clone(), id.clone()))
-                .collect(),
-            count: answered.data.len(),
-        };
-        Ok(Some(pins.into_iter().map(|(_, target)| target).collect()))
-    }
-
-    /// Pins or unpins through Apple's own pins, which only hold what is in the library. A pin
-    /// already listed reuses its library id, and a catalog id is resolved to one. Anything not
-    /// in the library comes back as `Outside`, and a pin past Apple's limit as `LimitReached`.
-    async fn set_pinned(&self, uri: &str, pinned: bool) -> Result<PinOutcome> {
-        let (_, rest) = uri
-            .split_once(':')
-            .context("cannot pin an item without a provider")?;
-        let (kind, id) = rest
-            .split_once(':')
-            .context("cannot pin an item without a kind")?;
-        let kind = match kind {
-            "playlist" => "playlists",
-            "album" => "albums",
-            "artist" => "artists",
-            _ => bail!("that kind of item cannot be pinned"),
-        };
-        if pinned && self.remembered().count >= PIN_LIMIT {
-            return Ok(PinOutcome::LimitReached);
-        }
-        let listed = self.remembered().ids.get(uri).cloned();
-        let item = match (listed, Self::is_mine(id), kind) {
-            (Some(item), _, _) => Some(item),
-            (None, true, _) => Some(id.to_owned()),
-            (None, false, "artists") => self.library_artist(id).await?,
-            (None, false, _) => self.mine(kind, id).await?,
-        };
-        let Some(item) = item else {
-            return Ok(PinOutcome::Outside);
-        };
-        let path = format!("{PINS}/{item}");
-        if !pinned {
-            return self.delete(&path, &[]).await.map(|_| PinOutcome::Updated);
-        }
-        match self.post(&path, &[], None).await {
-            Ok(_) => Ok(PinOutcome::Updated),
-            // A pin made elsewhere since the last look can fill the list, so a refusal is
-            // measured against a fresh one.
-            Err(error) => match self.pin_targets().await {
-                Ok(_) if self.remembered().count >= PIN_LIMIT => Ok(PinOutcome::LimitReached),
-                _ => Err(error),
-            },
-        }
-    }
-
-    fn pin_uri(&self, kind: PinTargetKind, id: &str) -> Option<String> {
-        wire::pin_uri(kind, id)
     }
 
     async fn set_track_saved(&self, track_id: &str, saved: bool) -> Result<()> {
@@ -1695,46 +2033,6 @@ impl MusicApi for AppleClient {
 
     async fn set_artist_saved(&self, artist_id: &str, saved: bool) -> Result<()> {
         self.favorite("artists", artist_id, saved).await
-    }
-
-    /// Adding works on a catalog id. Removing needs the library id, which only the catalog
-    /// resource can point at, so it is one request to find and one to remove.
-    async fn set_in_library(&self, kind: MediaKind, id: &str, present: bool) -> Result<()> {
-        let kind = match kind {
-            MediaKind::Track => "songs",
-            MediaKind::Album => "albums",
-            MediaKind::Artist => {
-                bail!("apple music derives the library artists from the music added")
-            }
-            MediaKind::Playlist => bail!("a playlist joins the library through its own call"),
-        };
-        match present {
-            true if Self::is_mine(id) => {
-                bail!("apple music cannot add a removed library copy {id} back")
-            }
-            true => {
-                let key = format!("ids[{kind}]");
-                self.post("/me/library", &[(key.as_str(), id)], None)
-                    .await
-                    .map(|_| ())
-            }
-            false => {
-                let mine = match Self::is_mine(id) {
-                    true => Some(id.to_owned()),
-                    false => self.mine(kind, id).await?,
-                };
-                match mine {
-                    Some(mine) => {
-                        self.delete(
-                            &format!("/me/library/{kind}/{}", escape::component(&mine)),
-                            &[],
-                        )
-                        .await
-                    }
-                    None => Ok(()),
-                }
-            }
-        }
     }
 
     async fn album(&self, album_id: &str) -> Result<AlbumDetail> {
@@ -1779,7 +2077,18 @@ impl MusicApi for AppleClient {
         };
         let album = album.context("cannot read the apple album")?;
         album.date_tracks(&mut tracks);
-        Ok(AlbumDetail { album, tracks })
+        // A pre-added album sits in the library, and only its catalog copy says it is not out yet.
+        let release_at = wire::release_at(match Self::is_mine(album_id) {
+            true => wire::catalog_album(found).unwrap_or(found),
+            false => found,
+        });
+        let mut detail = AlbumDetail {
+            album,
+            tracks,
+            release_at,
+        };
+        detail.hold_unreleased();
+        Ok(detail)
     }
 
     async fn album_tracks(&self, album_id: &str) -> Result<Vec<Track>> {
@@ -1797,12 +2106,7 @@ impl MusicApi for AppleClient {
     async fn artist(&self, artist_id: &str) -> Result<Artist> {
         match Self::is_mine(artist_id) {
             true => self.library_artist_page(artist_id).await,
-            false => {
-                let mut artist = self.catalog_artist_page(artist_id).await?;
-                let library_albums = self.artist_library_albums(artist_id, &artist.name).await;
-                artist.albums = wire::merge_albums(artist.albums, library_albums);
-                Ok(artist)
-            }
+            false => self.catalog_artist_page(artist_id).await,
         }
     }
 
@@ -1871,7 +2175,7 @@ impl MusicApi for AppleClient {
             false => self.catalog(&format!("/playlists/{}", escape::component(playlist_id))),
         };
         let playlist = {
-            let body = self.get(&path, &[]).await?;
+            let body = self.get(&path, &[TRACK_COUNT]).await?;
             let answered: wire::Answer = wire::answer(&body);
             let found = answered
                 .data
@@ -1888,7 +2192,7 @@ impl MusicApi for AppleClient {
         // way, so the count does not climb a page at a time.
         Ok(PlaylistDetail {
             playlist: Playlist {
-                track_count: total.unwrap_or(tracks.len() as u32),
+                track_count: total.unwrap_or_else(|| playlist.track_count.max(tracks.len() as u32)),
                 ..playlist
             },
             tracks,
@@ -2013,14 +2317,6 @@ impl MusicApi for AppleClient {
         .await
     }
 
-    async fn set_playlist_public(&self, playlist_id: &str, public: bool) -> Result<()> {
-        self.patch(
-            &format!("/me/library/playlists/{}", escape::component(playlist_id)),
-            serde_json::json!({ "attributes": { "isPublic": public } }),
-        )
-        .await
-    }
-
     async fn add_playlist_to_library(&self, playlist_id: &str) -> Result<()> {
         self.post("/me/library", &[("ids[playlists]", playlist_id)], None)
             .await
@@ -2116,33 +2412,41 @@ impl MusicApi for AppleClient {
     /// charts underneath so the page is never empty.
     async fn home(&self) -> Result<HomeFeed> {
         let (mut sections, recents) = {
+            let timezone = utc_offset();
             let body = self
-                .get("/me/recommendations", &[("limit", "12"), ALBUM_ARTISTS])
+                .get(
+                    "/me/recommendations",
+                    &[
+                        ("name", "listen-now"),
+                        ("platform", "web"),
+                        ("timezone", &timezone),
+                        ("types", LISTEN_NOW_TYPES),
+                        ("with", "friendsMix,library,social"),
+                        ("displayFilter[kind]", LISTEN_NOW_SHELVES),
+                        ALBUM_ARTISTS,
+                        TRACK_COUNT,
+                    ],
+                )
                 .await?;
             let answered: wire::Answer = wire::answer(&body);
             let mut sections = Vec::new();
             let mut recents = Vec::new();
-            for group in &answered.data {
-                let title = group
-                    .attributes
-                    .as_ref()
-                    .and_then(|attributes| attributes.title.string_for_display.as_str())
-                    .unwrap_or("For you")
-                    .to_owned();
-                let items: Vec<GenreItem> = group
-                    .relationships
-                    .contents
-                    .rows()
-                    .iter()
-                    .filter_map(|row| match row.kind.as_str() {
-                        Some("playlists") => wire::playlist(row).map(GenreItem::Playlist),
-                        Some("albums") => wire::album(row).map(GenreItem::Album),
-                        _ => None,
-                    })
-                    .collect();
+            for group in answered.data.iter().filter(|group| !is_new_releases(group)) {
+                let title = group_title(group).unwrap_or("For you").to_owned();
+                log_left_out(&title, group.relationships.contents.rows(), |kind| {
+                    matches!(
+                        kind,
+                        "playlists" | "library-playlists" | "albums" | "library-albums" | "artists"
+                    )
+                });
+                let items = group_items(group);
                 match is_recents(group) {
                     true => recents = items,
-                    false if !items.is_empty() => sections.push(GenreSection { title, items }),
+                    false if !items.is_empty() => sections.push(GenreSection {
+                        title,
+                        items,
+                        more: see_all(group),
+                    }),
                     false => {}
                 }
             }
@@ -2165,6 +2469,7 @@ impl MusicApi for AppleClient {
                 GenreSection {
                     title: "home-recently-added".to_owned(),
                     items,
+                    more: None,
                 },
             ),
             Ok(_) => {}
@@ -2184,6 +2489,7 @@ impl MusicApi for AppleClient {
                 GenreSection {
                     title: "home-recently-played".to_owned(),
                     items: containers.clone(),
+                    more: None,
                 },
             );
         }
@@ -2209,7 +2515,7 @@ impl MusicApi for AppleClient {
                     return None;
                 }
                 Some(Genre {
-                    id: row.id.as_str()?.to_owned(),
+                    id: ItemId::provider(row.id.as_str()?),
                     name: wire::text(&attributes.name)?,
                     cover: None,
                 })
@@ -2234,6 +2540,7 @@ impl MusicApi for AppleClient {
             .to_owned();
         Ok(GenreDetail {
             name,
+            featured: Vec::new(),
             sections: self.charts(Some(genre_id)).await?,
         })
     }
@@ -2250,7 +2557,43 @@ impl MusicApi for AppleClient {
             .flat_map(wire::Relation::rows)
             .find_map(|row| wire::album(row)?.cover))
     }
+}
 
+#[async_trait]
+impl NewReleases for AppleClient {
+    async fn releases_since(
+        &self,
+        artist_ids: &[String],
+        since: jiff::civil::Date,
+        appearances: bool,
+    ) -> Result<Vec<Result<(ArtistCatalogue, bool)>>> {
+        let reads: Vec<_> = artist_ids
+            .iter()
+            .map(|id| recommend::artist_releases(self, id, since, appearances))
+            .collect();
+        Ok(stream::iter(reads)
+            .buffered(RELEASES_AT_ONCE)
+            .collect()
+            .await)
+    }
+}
+
+#[async_trait]
+impl EditorsPicks for AppleClient {
+    async fn editors_picks(&self) -> Result<GenreDetail> {
+        self.editors_page().await
+    }
+}
+
+#[async_trait]
+impl ShelfPages for AppleClient {
+    async fn shelf_page(&self, shelf: &str) -> Result<GenreDetail> {
+        self.listen_now_shelf(shelf).await
+    }
+}
+
+#[async_trait]
+impl Radio for AppleClient {
     /// The station a track seeds, as a queue's worth of tracks.
     ///
     /// Asked again for the same track, this carries on through the station it already built
@@ -2287,12 +2630,303 @@ impl MusicApi for AppleClient {
         }
         // A station is free to come back to a song, and the seed is already playing.
         let mut seen = HashSet::new();
-        tracks.retain(|track| match track.id.as_deref() {
+        tracks.retain(|track| match track.provider_id() {
             Some(id) => id != track_id && seen.insert(id.to_owned()),
             None => false,
         });
         log::debug!("apple: station {station} gave {} tracks", tracks.len());
         Ok((tracks, None))
+    }
+}
+
+#[async_trait]
+impl Pins for AppleClient {
+    /// The listener's pins in pin order, all of them pinned. The rest of the library is left
+    /// out, and `set_pinned` takes anything else that can be pinned.
+    async fn pin_targets(&self) -> Result<Vec<PinTarget>> {
+        let limit = PAGE.to_string();
+        let mut query = PINS_QUERY.to_vec();
+        query.push(("limit", &limit));
+        let body = self.get(PINS, &query).await?;
+        let answered: wire::Answer = wire::answer(&body);
+        let mut pins = wire::pins(&answered, OWNER);
+        let count = answered.data.len();
+        let mut links = self.remembered().links.clone();
+        self.link_pins(&mut pins, &mut links).await;
+        *self.remembered() = Pinned {
+            ids: pins
+                .iter()
+                .map(|(id, target)| ((target.kind, target.id.clone()), id.clone()))
+                .collect(),
+            count,
+            links,
+        };
+        Ok(pins.into_iter().map(|(_, target)| target).collect())
+    }
+
+    /// Pins or unpins through Apple's own pins, which only hold what is in the library. A pin
+    /// already listed reuses its library id, and a catalog id is resolved to one. Anything not
+    /// in the library comes back as `Outside`, and a pin past Apple's limit as `LimitReached`.
+    async fn set_pinned(&self, kind: PinTargetKind, id: &str, pinned: bool) -> Result<PinOutcome> {
+        let Some(library_kind) = wire::pin_kind(kind) else {
+            return Ok(PinOutcome::Outside);
+        };
+        if pinned && self.remembered().count >= PIN_LIMIT {
+            return Ok(PinOutcome::LimitReached);
+        }
+        let key = (kind, ItemId::provider(id));
+        let listed = self.remembered().ids.get(&key).cloned();
+        let item = match (listed, Self::is_mine(id), kind) {
+            (Some(item), _, _) => Some(item),
+            (None, true, _) => Some(id.to_owned()),
+            (None, false, PinTargetKind::Artist) => self.library_artist(id).await?,
+            (None, false, _) => self.mine(library_kind, id).await?,
+        };
+        let Some(item) = item else {
+            return Ok(PinOutcome::Outside);
+        };
+        let path = format!("{PINS}/{item}");
+        if !pinned {
+            return self.delete(&path, &[]).await.map(|_| PinOutcome::Updated);
+        }
+        match self.post(&path, &[], None).await {
+            Ok(_) => Ok(PinOutcome::Updated),
+            // A pin made elsewhere since the last look can fill the list, so a refusal is
+            // measured against a fresh one.
+            Err(error) => match self.pin_targets().await {
+                Ok(_) if self.remembered().count >= PIN_LIMIT => Ok(PinOutcome::LimitReached),
+                _ => Err(error),
+            },
+        }
+    }
+
+    fn pins(&self, kind: PinTargetKind, _id: &str) -> bool {
+        wire::pin_kind(kind).is_some()
+    }
+}
+
+#[async_trait]
+impl EditableLibrary for AppleClient {
+    /// Adding works on a catalog id, so a library copy, such as the one an album page opened
+    /// from a pin holds, is first looked up for the catalog id behind it. Apple then brings the
+    /// same library copy back. Removing needs the library id, which only the catalog resource
+    /// can point at, so it is one request to find and one to remove.
+    async fn set_in_library(&self, kind: MediaKind, id: &str, present: bool) -> Result<()> {
+        let kind = match kind {
+            MediaKind::Track => "songs",
+            MediaKind::Album => "albums",
+            MediaKind::Artist => {
+                bail!("apple music derives the library artists from the music added")
+            }
+            MediaKind::Playlist => bail!("a playlist joins the library through its own call"),
+        };
+        match present {
+            true if Self::is_mine(id) => {
+                let Some(catalog) = self.catalog_copy(kind, id).await? else {
+                    bail!("apple music has no catalog copy of {id} to add back");
+                };
+                self.add(kind, &catalog).await
+            }
+            true => self.add(kind, id).await,
+            false => {
+                let mine = match Self::is_mine(id) {
+                    true => Some(id.to_owned()),
+                    false => self.mine(kind, id).await?,
+                };
+                match mine {
+                    Some(mine) => {
+                        self.delete(
+                            &format!("/me/library/{kind}/{}", escape::component(&mine)),
+                            &[],
+                        )
+                        .await
+                    }
+                    None => Ok(()),
+                }
+            }
+        }
+    }
+}
+
+#[async_trait]
+impl PlaylistFolders for AppleClient {
+    async fn playlist_outline(&self) -> Result<Vec<OutlineEntry>> {
+        self.folder_entries(PLAYLISTS_ROOT).await
+    }
+}
+
+#[async_trait]
+impl FolderEdits for AppleClient {
+    async fn create_folder(&self, name: &str, parent: Option<&ItemId>) -> Result<ItemId> {
+        let mut body = serde_json::json!({ "attributes": { "name": name } });
+        if let Some(parent) = parent {
+            body["relationships"] = serde_json::json!({ "parent": folder_link(parent.as_str()) });
+        }
+        let answered = self
+            .post("/me/library/playlist-folders", &[], Some(body))
+            .await
+            .context("cannot create the folder")?;
+        wire::answer::<IgnoredAny>(&answered)
+            .data
+            .first()
+            .and_then(|row| row.id.as_str())
+            .map(ItemId::provider)
+            .context("apple music named no new folder")
+    }
+
+    async fn rename_folder(&self, folder: &ItemId, name: &str) -> Result<()> {
+        self.patch(
+            &format!(
+                "/me/library/playlist-folders/{}",
+                escape::component(folder.as_str())
+            ),
+            serde_json::json!({ "attributes": { "name": name } }),
+        )
+        .await
+        .context("cannot rename the folder")
+    }
+
+    async fn delete_folder(&self, folder: &ItemId) -> Result<()> {
+        self.delete(
+            &format!(
+                "/me/library/playlist-folders/{}",
+                escape::component(folder.as_str())
+            ),
+            &[],
+        )
+        .await
+        .context("cannot delete the folder")
+    }
+
+    /// Points the entry's parent at `folder`, the one write Apple takes for it. The folder
+    /// listings show the move only minutes later.
+    async fn move_to_folder(&self, entry: &Filed, folder: Option<&ItemId>) -> Result<()> {
+        let kind = match entry {
+            Filed::Playlist(_) => "playlists",
+            Filed::Folder(_) => "playlist-folders",
+        };
+        let path = format!(
+            "/me/library/{kind}/{}/parent",
+            escape::component(entry.id().as_str())
+        );
+        let folder = folder.map_or(PLAYLISTS_ROOT, ItemId::as_str);
+        self.send(reqwest::Method::PUT, &path, &[], Some(folder_link(folder)))
+            .await
+            .context("cannot move into the folder")
+            .map(|_| ())
+    }
+
+    /// A playlist just added from the catalog keeps its catalog id until the library is read
+    /// again, and Apple files only library ids.
+    fn files(&self, entry: &Filed) -> bool {
+        Self::is_mine(entry.id().as_str())
+    }
+}
+
+impl AppleClient {
+    /// What sits directly in the library folder `id`, each folder read in turn with what it
+    /// holds. Read past the listing cache, so a folder changed in the Music app shows on the
+    /// next library load.
+    fn folder_entries<'a>(
+        &'a self,
+        id: &'a str,
+    ) -> futures::future::BoxFuture<'a, Result<Vec<OutlineEntry>>> {
+        Box::pin(async move {
+            let path = format!(
+                "/me/library/playlist-folders/{}/children",
+                escape::component(id)
+            );
+            // Apple answers an empty folder with a 404
+            let bodies = match self.pages::<()>(&path, PAGE, &[], None).await {
+                Ok(bodies) => bodies,
+                Err(error) if error.is::<Missing>() => return Ok(Vec::new()),
+                Err(error) => return Err(error),
+            };
+            let rows = bodies.read(&|row| {
+                let id = row.id.as_str()?.to_owned();
+                let folder = row.kind.as_str()? == FOLDER_KIND;
+                let name = wire::text(&row.attributes.as_ref()?.name).unwrap_or_default();
+                Some((id, folder, name))
+            });
+
+            let mut entries = Vec::with_capacity(rows.len());
+            for (id, folder, name) in rows {
+                entries.push(match folder {
+                    true => OutlineEntry::Folder(PlaylistFolder {
+                        entries: self.folder_entries(&id).await?,
+                        id: ItemId::provider(&id),
+                        name,
+                    }),
+                    false => OutlineEntry::Playlist(ItemId::provider(&id)),
+                });
+            }
+            Ok(entries)
+        })
+    }
+}
+
+#[async_trait]
+impl PlaylistOrder for AppleClient {
+    /// Apple has no call that moves one row, so the whole order goes back in one write, the way
+    /// its web player sends it. The listing trails a write by a second or so, so it is read again
+    /// until it shows what the listener saw. A listing shorter than the total Apple counts is
+    /// refused, since the write would drop the rows it left out.
+    async fn reorder_playlist(
+        &self,
+        playlist_id: &str,
+        seen: &[String],
+        wanted: &[String],
+    ) -> Result<()> {
+        if !Self::is_mine(playlist_id) {
+            bail!("only a playlist in your library can be reordered");
+        }
+        let path = format!(
+            "/me/library/playlists/{}/tracks",
+            escape::component(playlist_id)
+        );
+        let mut reads = 1;
+        let mut rows = loop {
+            let rows = self.playlist_rows(&path).await?;
+            let caught_up = rows
+                .iter()
+                .filter_map(|row| row.shown.as_deref())
+                .eq(seen.iter().map(String::as_str));
+            if caught_up || reads == LISTING_READS {
+                break rows;
+            }
+            reads += 1;
+            tokio::time::sleep(LISTING_RETRY).await;
+        };
+        let shown: Vec<usize> = (0..rows.len())
+            .filter(|&index| rows[index].shown.is_some())
+            .collect();
+        let listed: Vec<Option<&str>> = shown
+            .iter()
+            .map(|&index| rows[index].shown.as_deref())
+            .collect();
+        music::order::confirm(&listed, seen)?;
+        let steps = music::order::moves(seen, wanted)?;
+        for placement in music::order::placements(rows.len(), &shown, &steps)? {
+            music::order::move_item(&mut rows, placement.from, placement.to());
+        }
+        let data: Vec<Value> = rows
+            .iter()
+            .map(|row| serde_json::json!({ "id": row.id, "type": row.kind }))
+            .collect();
+        self.put(&path, serde_json::json!({ "data": data }))
+            .await
+            .context("cannot reorder the playlist")
+    }
+}
+
+#[async_trait]
+impl PlaylistVisibility for AppleClient {
+    async fn set_playlist_public(&self, playlist_id: &str, public: bool) -> Result<()> {
+        self.patch(
+            &format!("/me/library/playlists/{}", escape::component(playlist_id)),
+            serde_json::json!({ "attributes": { "isPublic": public } }),
+        )
+        .await
     }
 }
 
@@ -2352,15 +2986,15 @@ fn recent_mix(containers: Vec<GenreItem>, songs: Vec<Track>) -> Vec<GenreItem> {
     let played = |album: &str| {
         songs
             .iter()
-            .filter(|song| song.album_id.as_deref() == Some(album))
+            .filter(|song| song.album_id.as_ref().map(ItemId::as_str) == Some(album))
             .count()
     };
     let mut mixed: Vec<GenreItem> = containers
         .into_iter()
         .map(|item| match &item {
-            GenreItem::Album(album) if played(&album.id) == 1 => songs
+            GenreItem::Album(album) if played(album.id.as_str()) == 1 => songs
                 .iter()
-                .find(|song| song.album_id.as_deref() == Some(album.id.as_str()))
+                .find(|song| song.album_id.as_ref().map(ItemId::as_str) == Some(album.id.as_str()))
                 .map(|song| GenreItem::Track(song.clone()))
                 .unwrap_or(item),
             _ => item,
@@ -2369,8 +3003,12 @@ fn recent_mix(containers: Vec<GenreItem>, songs: Vec<Track>) -> Vec<GenreItem> {
     let covered: HashSet<String> = mixed
         .iter()
         .filter_map(|item| match item {
-            GenreItem::Album(album) => Some(album.id.clone()),
-            GenreItem::Track(track) => track.album_id.clone(),
+            GenreItem::Album(album) => Some(album.id.to_string()),
+            GenreItem::Track(track) => track
+                .album_id
+                .as_ref()
+                .map(ItemId::as_str)
+                .map(str::to_owned),
             _ => None,
         })
         .collect();
@@ -2381,6 +3019,7 @@ fn recent_mix(containers: Vec<GenreItem>, songs: Vec<Track>) -> Vec<GenreItem> {
             .filter(|song| {
                 song.album_id
                     .as_ref()
+                    .map(ItemId::as_str)
                     .is_none_or(|album| !covered.contains(album))
             })
             .filter(|song| song.id.clone().is_some_and(|id| seen.insert(id)))
@@ -2397,10 +3036,17 @@ fn past_mixes(sections: &[GenreSection]) -> usize {
         .iter()
         .rposition(|section| {
             section.items.iter().any(|item| {
-                matches!(item, GenreItem::Playlist(playlist) if playlist.id.starts_with("pl.pm-"))
+                matches!(item, GenreItem::Playlist(playlist) if playlist.id.as_str().starts_with("pl.pm-"))
             })
         })
         .map_or(0, |at| at + 1)
+}
+
+/// Whether a recommendation group is Apple's own pick of new releases for the listener. Home
+/// leaves it out, since Sonora's New Releases shelf of the followed artists stands in its place
+/// with every provider.
+fn is_new_releases(group: &Resource) -> bool {
+    group.meta.metrics.module_type.as_str() == Some(NEW_RELEASES_MODULE)
 }
 
 /// Whether a recommendation group is the account's recently played one, which the live
@@ -2412,6 +3058,85 @@ fn is_recents(group: &Resource) -> bool {
         .as_ref()
         .and_then(|attributes| attributes.kind.as_str())
         == Some("recently-played")
+}
+
+/// The page a recommendation group's heading opens: the group in full, for a group Apple says
+/// has more to show than its shelf.
+fn see_all(group: &Resource) -> Option<SectionLink> {
+    let more = group
+        .attributes
+        .as_ref()
+        .and_then(|attributes| attributes.has_see_all.as_bool())
+        .unwrap_or(false);
+    let id = group.id.as_str().filter(|_| more)?;
+
+    Some(SectionLink::Shelf(id.to_owned()))
+}
+
+/// The title Apple gives a recommendation group, in the storefront's language.
+fn group_title<'a>(group: &'a Resource) -> Option<&'a str> {
+    group
+        .attributes
+        .as_ref()
+        .and_then(|attributes| attributes.title.string_for_display.as_str())
+}
+
+/// The rows of a recommendation group that a shelf can show, as its cards.
+fn group_items(group: &Resource) -> Vec<GenreItem> {
+    group
+        .relationships
+        .contents
+        .rows()
+        .iter()
+        .filter_map(|row| match row.kind.as_str() {
+            Some("playlists") => wire::playlist(row).map(GenreItem::Playlist),
+            Some("library-playlists") => {
+                wire::library_playlist(row, OWNER).map(GenreItem::Playlist)
+            }
+            Some("albums") => wire::album(row).map(GenreItem::Album),
+            Some("library-albums") => wire::library_album(row).map(GenreItem::Album),
+            Some("artists") => wire::saved_artist(row).map(GenreItem::Artist),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The computer's offset from UTC as Apple's Listen Now pages want it, `+01:00`. Apple
+/// refuses them without one.
+fn utc_offset() -> String {
+    jiff::ZonedDateTime::now().strftime("%:z").to_string()
+}
+
+/// Logs what a shelf of the home page holds that the page does not show: each row whose kind
+/// `shown` turns down, by kind, id and name.
+fn log_left_out(title: &str, rows: &[Resource], shown: impl Fn(&str) -> bool) {
+    if !log::log_enabled!(log::Level::Debug) {
+        return;
+    }
+    let left_out: Vec<String> = rows
+        .iter()
+        .filter(|row| !row.kind.as_str().is_some_and(&shown))
+        .map(|row| {
+            let name = row
+                .attributes
+                .as_ref()
+                .and_then(|attributes| attributes.name.as_str())
+                .unwrap_or("unnamed");
+            format!(
+                "{} {} ({name})",
+                row.kind.as_str().unwrap_or("untyped"),
+                row.id.as_str().unwrap_or("no id")
+            )
+        })
+        .collect();
+    if !left_out.is_empty() {
+        log::debug!("apple: home shelf {title:?} leaves out {left_out:?}");
+    }
+}
+
+/// The relationship body that names the library folder `id`.
+fn folder_link(id: &str) -> Value {
+    serde_json::json!({ "data": [{ "id": id, "type": FOLDER_KIND }] })
 }
 
 #[cfg(test)]

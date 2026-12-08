@@ -4,7 +4,7 @@ members = ["crates/*"]
 exclude = ["vendor"]
 
 [workspace.package]
-version = "0.50.3"
+version = "0.52.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/sonorahq/sonora"
@@ -74,8 +74,8 @@ fastrand = "2.5"
 futures = "0.3"
 gethostname = "1.1"
 fluent-bundle = "0.16"
-gpui = { git = "https://github.com/sonorahq/gpui", rev = "9f6b3c8da26b00a367e688e3fedc0b5710bfc8eb" }
-gpui_platform = { git = "https://github.com/sonorahq/gpui", rev = "9f6b3c8da26b00a367e688e3fedc0b5710bfc8eb", features = [
+gpui = { git = "https://github.com/sonorahq/gpui", rev = "027d9dbe0f27eb0508e833b09f446667a9c797f6" }
+gpui_platform = { git = "https://github.com/sonorahq/gpui", rev = "027d9dbe0f27eb0508e833b09f446667a9c797f6", features = [
     "font-kit",
     "wayland",
     "x11",
@@ -86,6 +86,7 @@ x11rb = { version = "0.14", features = ["allow-unsafe-code"] }
 windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
+    "Win32_Storage_FileSystem",
     "Win32_System_Com",
     "Win32_System_LibraryLoader",
     "Win32_System_Registry",
@@ -111,7 +112,8 @@ image = { version = "0.25", default-features = false, features = [
     "png",
     "webp",
 ] }
-jiff = { version = "0.2", default-features = false, features = [
+fast_image_resize = { version = "6.2", default-features = false, features = ["image"] }
+jiff = { version = "1.0", default-features = false, features = [
     "std",
     "tz-system",
     "tzdb-bundle-platform",
@@ -122,19 +124,20 @@ ksni = { version = "0.3", default-features = false, features = [
     "async-io",
     "blocking",
 ] }
-zbus = { version = "6", default-features = false, features = [
-    "proxy",
-    "tokio",
-] }
+# zbus 6 dropped its workarounds for xdg-dbus-proxy older than 0.1.6, which Ubuntu 24.04 and Linux
+# Mint 22 still ship, so every Flatpak bus connection fails its handshake there. Stay on zbus 5
+# until those releases carry a newer proxy.
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
 libc = "0.2"
-lofty = "0.25"
+lofty = "0.26"
 log = "0.4"
 md-5 = "0.11"
 mdns-sd = "0.22"
 moka = { version = "0.12", features = ["future", "sync"] }
-mpris-server = "0.11"
-notify = "8.2"
+mpris-server = "0.10"
+notify = "9.0"
 open = "5.4"
+pinyin = { version = "0.11", default-features = false, features = ["with_tone"] }
 block2 = "0.6"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = [
@@ -173,8 +176,9 @@ objc2-io-kit = { version = "0.3", default-features = false, features = [
     "std",
     "pwr_mgt",
 ] }
-ashpd = { version = "0.14", default-features = false, features = [
+ashpd = { version = "0.13", default-features = false, features = [
     "async-io",
+    "background",
     "inhibit",
     "settings",
 ] }
@@ -199,12 +203,13 @@ rodio = { version = "0.22", default-features = false, features = [
 rtrb = "0.4"
 rusqlite = { version = "0.43", features = ["bundled"] }
 # Pinned exactly: a young crate, and the decoder every HE-AAC stream goes through.
-rusty_aac = { version = "=1.1.2", default-features = false }
+rusty_aac = { version = "=2.3.0", default-features = false }
 rustfft = "6.4"
 rustls = { version = "0.23", default-features = false, features = [
     "ring",
     "std",
 ] }
+rustls-platform-verifier = "0.7"
 serde = { version = "1.0", features = ["derive", "rc"] }
 serde_json = { version = "1.0", features = ["raw_value"] }
 serde-saphyr = { version = "2.2", default-features = false, features = [
@@ -215,29 +220,34 @@ sha2 = "0.11"
 smallvec = { version = "1.16", features = ["union"] }
 souvlaki = "0.9"
 sys-locale = "0.3"
-symphonia = { version = "0.5.5", default-features = false, features = [
+# `id3v2` lets the probe skip an ID3v2 tag, so an MP3 whose cover art outgrows the 1 MiB
+# probe window still opens.
+symphonia = { version = "0.6.1", default-features = false, features = [
     "aac",
+    "id3v2",
     "mkv",
     "ogg",
     "isomp4",
 ] }
 tempfile = "3.27"
-tray-icon = { version = "0.26", default-features = false }
+tray-icon = { version = "0.27", default-features = false }
 unic-langid = { version = "0.9", features = ["macros"] }
 unicode-bidi = "0.3"
 unicode-segmentation = "1.13"
-ytmusic = { git = "https://github.com/sonorahq/ytmusic-rs", rev = "22ee5d4" }
+ytmusic = { git = "https://github.com/sonorahq/ytmusic-rs", rev = "f625709" }
 
 percent-encoding = "2.3"
 prost = "0.14"
 prost-types = "0.14"
 pulseaudio = "0.3.2"
 # Without a provider of its own, so reqwest stops compiling aws-lc-rs beside the ring every client
-# uses. The fork adds the feature (sonorahq/opensubsonic-rs, branch tls-features).
+# uses. The fork's sonora branch adds the feature, which upstream PR #12 (branch tls-features)
+# proposes, and several music folders per request (sonorahq/opensubsonic-rs, branch sonora).
 opensubsonic = { version = "0.7", default-features = false, features = ["rustls-no-provider"] }
 tokio = { version = "1.54", features = [
     "rt-multi-thread",
     "net",
+    "fs",
     "io-util",
     "macros",
     "process",
@@ -254,8 +264,26 @@ tokio-tungstenite = { version = "0.30", default-features = false, features = [
 ] }
 
 [patch.crates-io]
-rodio = { git = "https://github.com/RustAudio/rodio", rev = "880aaba54b00aead53651ed1ccbdb672d1375a95" }
-opensubsonic = { git = "https://github.com/sonorahq/opensubsonic-rs", rev = "486fe6bec8eb7464e084c21e251d776d6ee48db0" }
+# Symphonia 0.6.1 plus a fix that decodes the 33-bit side channel of 32-bit stereo FLAC. Every
+# Symphonia crate comes from the fork, so the codec traits rodio and Sonora share stay one type.
+symphonia = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
+symphonia-core = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
+symphonia-common = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
+symphonia-metadata = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
+symphonia-bundle-flac = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
+symphonia-bundle-mp3 = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
+symphonia-codec-aac = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
+symphonia-codec-alac = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
+symphonia-codec-pcm = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
+symphonia-codec-vorbis = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
+symphonia-format-isomp4 = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
+symphonia-format-mkv = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
+symphonia-format-ogg = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
+symphonia-format-riff = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
+# RustAudio/rodio#920, which moves rodio to Symphonia 0.6, with its seeks fixed to keep the channel
+# order and to end the track when a seek lands past what the demuxer can reach.
+rodio = { git = "https://github.com/sonorahq/rodio", rev = "aae5ad20127b258f293c1a073d3692bfa81c52ac" }
+opensubsonic = { git = "https://github.com/sonorahq/opensubsonic-rs", rev = "addaa7a4a17b796cc3b6d4bcdea2aa9559d6132c" }
 
 [workspace.lints.clippy]
 redundant_clone = "warn"

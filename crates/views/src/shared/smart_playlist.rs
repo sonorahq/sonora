@@ -12,14 +12,15 @@ use gpui::{
     Subscription, Window, div, px,
 };
 use i18n::t;
+use music::features::SmartPlaylists;
 use music::{
     Condition, FieldKind, Operand, OperandShape, Operator, Playlist, Problem, Rule, RuleGroup,
-    SmartPlaylistUpdate, SmartRules, field_kind, parse_number,
+    RuleVocabulary, SmartPlaylistUpdate, SmartRules, field_kind, parse_number,
 };
 use state::{LibraryEvent, SessionEvent, Shelf, Sonora};
 use ui::{
-    ActiveTheme as _, Button, Dismiss, FORM_CONTEXT, Input, MenuItem, Modal, NextField, Notice,
-    Picker, Popovers, PreviousField, Submit, step_focus,
+    ActiveTheme as _, Button, Input, MenuItem, Modal, ModalFocus, NextField, Notice, Picker,
+    Popovers, PreviousField, step_focus,
 };
 
 /// What the editor is doing: making a new smart playlist, or changing the rules of one the
@@ -35,6 +36,22 @@ pub(crate) enum SmartEdit {
 enum Pick {
     Field(String),
     Operator(String),
+}
+
+impl Pick {
+    fn key(&self) -> &'static str {
+        match self {
+            Self::Field(_) => FIELD_PICKER,
+            Self::Operator(_) => OPERATOR_PICKER,
+        }
+    }
+
+    fn button_id(&self) -> SharedString {
+        match self {
+            Self::Field(key) => SharedString::from(format!("smart-field-{key}")),
+            Self::Operator(key) => SharedString::from(format!("smart-operator-{key}")),
+        }
+    }
 }
 
 /// One flattened row of the rules tree. A path is the rule's index chain down from the root
@@ -62,6 +79,8 @@ struct RowInputs {
 
 pub(crate) struct SmartPlaylistEditor {
     edit: Option<SmartEdit>,
+    /// What the open edit's provider takes, which limits the fields and operators offered.
+    vocabulary: RuleVocabulary,
     name: Entity<Input>,
     /// The working tree; `None` while the provider's answer is still out.
     rules: Option<SmartRules>,
@@ -77,6 +96,9 @@ pub(crate) struct SmartPlaylistEditor {
     /// Each condition row's value fields by path key, remade from the tree after a
     /// structural change.
     values: HashMap<String, RowInputs>,
+    /// The typed field name of each condition row whose field is off the provider's list, by
+    /// path key, remade with `values`.
+    names: HashMap<String, Entity<Input>>,
     sort: Entity<Input>,
     limit: Entity<Input>,
     /// The sort direction once set: `Some(true)` ascends, `Some(false)` descends, and `None`
@@ -84,8 +106,7 @@ pub(crate) struct SmartPlaylistEditor {
     order_asc: Option<bool>,
     popovers: Popovers,
     scroll: ScrollHandle,
-    focus: FocusHandle,
-    restore: Option<FocusHandle>,
+    focus: ModalFocus,
     _listen: Subscription,
     _listen_session: Subscription,
 }
@@ -97,36 +118,10 @@ impl Global for Installed {}
 /// The room the rule list keeps around its rows, so the scroll area does not cut off the ring
 /// a focused field wears outside its edge.
 const RING_ROOM: Pixels = px(4.);
+/// The width of a condition's text fields, its typed field name included.
+const FIELD_WIDTH: Pixels = px(140.);
 const FIELD_PICKER: &str = "smart-rules-field";
 const OPERATOR_PICKER: &str = "smart-rules-operator";
-
-/// The fields the picker offers. A rule can still name any tag a scan has seen: the server
-/// takes it, so an existing rule on one keeps it.
-const FIELDS: &[&str] = &[
-    "title",
-    "album",
-    "artist",
-    "albumartist",
-    "genre",
-    "year",
-    "playcount",
-    "rating",
-    "loved",
-    "comment",
-    "path",
-    "dateadded",
-    "dateloved",
-    "lastplayed",
-    "bpm",
-    "compilation",
-    "duration",
-    "tracknumber",
-    "discnumber",
-    "bitrate",
-    "size",
-    "missing",
-    "hascoverart",
-];
 
 /// The path's key spelling, `root` for the top group and `0-2` style chains under it.
 fn key_of(path: &[usize]) -> String {
@@ -217,11 +212,57 @@ fn blank_condition() -> Rule {
     })
 }
 
+/// Points `condition` at `field` and reshapes its operator and operand to what the field takes.
+fn fit_field(condition: &mut Condition, field: &str, vocabulary: &RuleVocabulary) {
+    condition.field = field.to_owned();
+    // A field the provider tests with other operators starts from its first one.
+    if !vocabulary.allows(field, condition.operator)
+        && let Some(&first) = (vocabulary.operators)(field).first()
+    {
+        condition.value = fresh_operand(first, field);
+        condition.operator = first;
+    }
+    // A boolean field tested with `is` takes the truth toggle's operand.
+    if field_kind(field) == FieldKind::Boolean
+        && matches!(condition.operator, Operator::Is | Operator::IsNot)
+        && !matches!(condition.value, Operand::Boolean(_))
+    {
+        condition.value = Operand::Boolean(true);
+    }
+}
+
 /// An ordinary playlist that had no rules starts from one blank condition. While that
 /// condition stays untouched a save keeps the manual tracks, even when only the sort, order
 /// or limit changed, since those alone would turn the playlist into one that matches nothing.
 fn is_untouched_placeholder(rules: &SmartRules) -> bool {
     rules.group == RuleGroup::All(vec![blank_condition()])
+}
+
+/// The vocabulary of the provider behind `shelf`, Navidrome's when it names none.
+fn vocabulary_of(shelf: Shelf, cx: &App) -> RuleVocabulary {
+    Sonora::global(cx)
+        .session
+        .read(cx)
+        .features_of(shelf)
+        .get::<dyn SmartPlaylists>()
+        .map_or(RuleVocabulary::NAVIDROME, |smart| smart.vocabulary())
+}
+
+/// The value a condition starts from once its operator takes another shape.
+fn fresh_operand(operator: Operator, field: &str) -> Operand {
+    match operator.operand_shape() {
+        OperandShape::Truth => Operand::Boolean(true),
+        OperandShape::Range => Operand::Range(0.into(), 100.into()),
+        OperandShape::Days => Operand::Number(30.into()),
+        OperandShape::Playlist => Operand::Text(String::new()),
+        OperandShape::Compared => match field_kind(field) {
+            FieldKind::Boolean if matches!(operator, Operator::Is | Operator::IsNot) => {
+                Operand::Boolean(true)
+            }
+            FieldKind::Number => Operand::Number(0.into()),
+            _ => Operand::Text(String::new()),
+        },
+    }
 }
 
 /// The operand's spelling for a fresh text field, or its pair for a range.
@@ -291,6 +332,7 @@ impl SmartPlaylistEditor {
                 });
                 Self {
                     edit: None,
+                    vocabulary: RuleVocabulary::NAVIDROME,
                     name: cx.new(|cx| Input::new("playlist-name-placeholder", cx)),
                     rules: None,
                     had_rules: false,
@@ -300,13 +342,13 @@ impl SmartPlaylistEditor {
                     failed: None,
                     picking: None,
                     values: HashMap::new(),
+                    names: HashMap::new(),
                     sort: cx.new(|cx| Input::new("smart-rules-sort-placeholder", cx).compact()),
                     limit: cx.new(|cx| Input::new("smart-rules-limit-placeholder", cx).compact()),
                     order_asc: None,
                     popovers: Popovers::default(),
                     scroll: ScrollHandle::new(),
-                    focus: cx.focus_handle(),
-                    restore: None,
+                    focus: ModalFocus::new(cx),
                     _listen: listen,
                     _listen_session: listen_session,
                 }
@@ -322,14 +364,19 @@ impl SmartPlaylistEditor {
     }
 
     fn show(&mut self, edit: SmartEdit, window: &mut Window, cx: &mut Context<Self>) {
-        self.restore = window.focused(cx);
         self.saving = false;
         self.picking = None;
         self.values.clear();
+        self.names.clear();
         self.failed = None;
         self.had_rules = false;
         self.synced = false;
         self.order_asc = None;
+        let shelf = match &edit {
+            SmartEdit::Create { shelf } => *shelf,
+            SmartEdit::Rules { playlist } => Shelf::of(&playlist.id),
+        };
+        self.vocabulary = vocabulary_of(shelf, cx);
         self.sort.update(cx, |input, cx| input.set_text("", cx));
         self.limit.update(cx, |input, cx| input.set_text("", cx));
         match &edit {
@@ -349,7 +396,8 @@ impl SmartPlaylistEditor {
                 library.update(cx, |library, cx| library.open_smart_playlist(id, shelf, cx));
             }
         }
-        self.name.update(cx, |input, cx| input.focus(window, cx));
+        let target = self.name.read(cx).focus_handle(cx);
+        self.focus.take(&target, window, cx);
         self.edit = Some(edit);
         cx.notify();
     }
@@ -395,6 +443,7 @@ impl SmartPlaylistEditor {
                     )
                 });
                 self.values.clear();
+                self.names.clear();
                 self.rules = Some(rules);
             }
             Err(problem) => self.failed = Some(problem),
@@ -405,11 +454,8 @@ impl SmartPlaylistEditor {
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let library = Sonora::global(cx).library.clone();
         library.update(cx, |library, cx| library.close_smart_playlist(cx));
-        let restore = self.restore.take();
+        self.focus.release(window, cx);
         self.reset(cx);
-        if let Some(focus) = restore {
-            window.focus(&focus, cx);
-        }
     }
 
     /// Drops the open edit and every working value. A session change calls this directly,
@@ -424,7 +470,8 @@ impl SmartPlaylistEditor {
         self.failed = None;
         self.picking = None;
         self.values.clear();
-        self.restore = None;
+        self.names.clear();
+        self.focus.clear();
         cx.notify();
     }
 
@@ -449,6 +496,26 @@ impl SmartPlaylistEditor {
                 continue;
             }
             let key = key_of(&path);
+            if let Some(name) = self.names.get(&key).cloned() {
+                let typed = name.read(cx).text().trim().to_owned();
+                if strict {
+                    sound &= !typed.is_empty();
+                    name.update(cx, |input, cx| input.set_invalid(typed.is_empty(), cx));
+                }
+                if let Some(condition) = condition_at_mut(rules, &path)
+                    && condition.field != typed
+                {
+                    let before = condition.value.clone();
+                    fit_field(condition, &typed, &self.vocabulary);
+                    // A name that reshapes the operand, such as a boolean field taking the
+                    // truth toggle, holds the save back once so the row shows that control.
+                    sound &= !strict || condition.value == before;
+                }
+                // A name that spells a listed field hands the row back to the picker.
+                if self.vocabulary.fields.contains(&typed.as_str()) {
+                    self.names.remove(&key);
+                }
+            }
             let Some(inputs) = self.values.get(&key) else {
                 continue;
             };
@@ -491,26 +558,16 @@ impl SmartPlaylistEditor {
     /// Remakes the rows' text fields from the tree, after the tree's shape changed.
     fn rebuild(&mut self) {
         self.values.clear();
+        self.names.clear();
         self.picking = None;
     }
 
-    fn add_condition(&mut self, path: Vec<usize>, cx: &mut Context<Self>) {
+    fn push_rule(&mut self, path: Vec<usize>, rule: Rule, cx: &mut Context<Self>) {
         if !self.collect_values(false, None, cx) {
             return;
         }
         if let Some(rules) = &mut self.rules {
-            group_at(rules, &path).push(blank_condition());
-        }
-        self.rebuild();
-        cx.notify();
-    }
-
-    fn add_group(&mut self, path: Vec<usize>, cx: &mut Context<Self>) {
-        if !self.collect_values(false, None, cx) {
-            return;
-        }
-        if let Some(rules) = &mut self.rules {
-            group_at(rules, &path).push(Rule::All(vec![blank_condition()]));
+            group_at(rules, &path).push(rule);
         }
         self.rebuild();
         cx.notify();
@@ -563,17 +620,59 @@ impl SmartPlaylistEditor {
         if let Some(rules) = &mut self.rules
             && let Some(condition) = condition_at_mut(rules, &path)
         {
-            condition.field = field.to_owned();
-            // A boolean field tested with `is` takes the truth toggle's operand.
-            if field_kind(field) == FieldKind::Boolean
-                && matches!(condition.operator, Operator::Is | Operator::IsNot)
-                && !matches!(condition.value, Operand::Boolean(_))
-            {
-                condition.value = Operand::Boolean(true);
-            }
+            fit_field(condition, field, &self.vocabulary);
         }
         self.rebuild();
         cx.notify();
+    }
+
+    /// Turns a condition onto a field typed by hand and focuses its name. A condition already
+    /// on an unlisted field keeps the name it has.
+    fn choose_custom_field(
+        &mut self,
+        path: Vec<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let typed = |this: &Self| {
+            this.rules
+                .as_ref()
+                .and_then(|rules| condition_at(rules, &path))
+                .is_some_and(|condition| this.is_typed(&condition.field))
+        };
+        match typed(self) {
+            true => {
+                self.picking = None;
+                cx.notify();
+            }
+            false => self.set_field(path.clone(), "", cx),
+        }
+        // A value that does not parse keeps the old field, and the row stays as it was.
+        if !typed(self) {
+            return;
+        }
+        let name = self.name_input(&key_of(&path), "", cx);
+        name.update(cx, |input, cx| input.focus(window, cx));
+    }
+
+    /// Whether a condition on `field` names it by hand, off the provider's list.
+    fn is_typed(&self, field: &str) -> bool {
+        self.vocabulary.custom_fields && !self.vocabulary.fields.contains(&field)
+    }
+
+    /// The typed field name of the row `key`, made with `field` as its text on first use.
+    fn name_input(&mut self, key: &str, field: &str, cx: &mut Context<Self>) -> Entity<Input> {
+        self.names
+            .entry(key.to_owned())
+            .or_insert_with(|| {
+                cx.new(|cx| {
+                    let mut input =
+                        Input::new("smart-rules-custom-field-placeholder", cx).compact();
+                    input.set_text(field.to_owned(), cx);
+                    input
+                })
+            })
+            .clone()
     }
 
     fn set_operator(&mut self, path: Vec<usize>, operator: Operator, cx: &mut Context<Self>) {
@@ -589,21 +688,7 @@ impl SmartPlaylistEditor {
             // A shape change starts the value over; within one shape the typed value stays.
             condition.value = match reshaped {
                 false => collected,
-                true => match operator.operand_shape() {
-                    OperandShape::Truth => Operand::Boolean(true),
-                    OperandShape::Range => Operand::Range(0.into(), 100.into()),
-                    OperandShape::Days => Operand::Number(30.into()),
-                    OperandShape::Playlist => Operand::Text(String::new()),
-                    OperandShape::Compared => match field_kind(&condition.field) {
-                        FieldKind::Boolean
-                            if matches!(operator, Operator::Is | Operator::IsNot) =>
-                        {
-                            Operand::Boolean(true)
-                        }
-                        FieldKind::Number => Operand::Number(0.into()),
-                        _ => Operand::Text(String::new()),
-                    },
-                },
+                true => fresh_operand(operator, &condition.field),
             };
         }
         self.rebuild();
@@ -644,6 +729,7 @@ impl SmartPlaylistEditor {
             return;
         }
         if !self.collect_values(true, None, cx) {
+            cx.notify();
             return;
         }
         let Some(rules) = &self.rules else {
@@ -651,6 +737,7 @@ impl SmartPlaylistEditor {
         };
         let problems = rules.problems();
         if !problems.is_empty() {
+            cx.notify();
             return;
         }
         let sort = self.sort.read(cx).text().trim().to_owned();
@@ -676,33 +763,29 @@ impl SmartPlaylistEditor {
         self.saving = true;
 
         let editor = cx.entity();
+        let finish =
+            move |library: &mut state::Library, success: bool, cx: &mut Context<state::Library>| {
+                if success {
+                    library.close_smart_playlist(cx);
+                }
+                let editor = editor.downgrade();
+                cx.defer(move |cx| {
+                    editor
+                        .update(cx, |this, cx| {
+                            this.saving = false;
+                            match success {
+                                true => this.reset(cx),
+                                false => cx.notify(),
+                            }
+                        })
+                        .ok();
+                });
+            };
         let library = Sonora::global(cx).library.clone();
         match edit {
             SmartEdit::Create { shelf } => {
                 library.update(cx, |library, cx| {
-                    library.create_smart_playlist(
-                        name,
-                        built_rules,
-                        shelf,
-                        move |library, success, cx| {
-                            if success {
-                                library.close_smart_playlist(cx);
-                            }
-                            let editor = editor.downgrade();
-                            cx.defer(move |cx| {
-                                editor
-                                    .update(cx, |this, cx| {
-                                        this.saving = false;
-                                        match success {
-                                            true => this.reset(cx),
-                                            false => cx.notify(),
-                                        }
-                                    })
-                                    .ok();
-                            });
-                        },
-                        cx,
-                    );
+                    library.create_smart_playlist(name, built_rules, shelf, finish, cx);
                 });
             }
             SmartEdit::Rules { playlist } => {
@@ -723,33 +806,23 @@ impl SmartPlaylistEditor {
                     return;
                 }
                 library.update(cx, |library, cx| {
-                    library.save_smart_playlist(
-                        playlist_id,
-                        update,
-                        move |library, success, cx| {
-                            if success {
-                                library.close_smart_playlist(cx);
-                            }
-                            let editor = editor.downgrade();
-                            cx.defer(move |cx| {
-                                editor
-                                    .update(cx, |this, cx| {
-                                        this.saving = false;
-                                        match success {
-                                            true => this.reset(cx),
-                                            false => cx.notify(),
-                                        }
-                                    })
-                                    .ok();
-                            });
-                        },
-                        cx,
-                    );
+                    library.save_smart_playlist(playlist_id, update, finish, cx);
                 });
             }
         }
         cx.notify();
     }
+}
+
+/// One condition of the rules as its row shows it.
+struct ConditionRow {
+    path: Vec<usize>,
+    key: String,
+    field: String,
+    operator: Operator,
+    low: String,
+    high: String,
+    truth: Option<bool>,
 }
 
 /// What a row needs to render, lifted out of the tree so the inputs map can be borrowed
@@ -762,15 +835,7 @@ enum RowData {
         root: bool,
         empty: bool,
     },
-    Condition {
-        path: Vec<usize>,
-        key: String,
-        field: String,
-        operator: Operator,
-        low: String,
-        high: String,
-        truth: Option<bool>,
-    },
+    Condition(ConditionRow),
     Unknown {
         path: Vec<usize>,
         key: String,
@@ -833,11 +898,16 @@ impl Render for SmartPlaylistEditor {
                             .icon("icons/info.svg"),
                         );
                     }
-                    // An empty group already says so in place and holds Save back, so the list
-                    // leaves it out.
+                    // An empty group already says so in place and holds Save back, and so does an
+                    // empty typed field name, so the list leaves both out.
+                    let typed_names = self.vocabulary.custom_fields;
                     for problem in problems
                         .into_iter()
-                        .filter(|problem| !matches!(problem.problem, Problem::EmptyGroup))
+                        .filter(|problem| match problem.problem {
+                            Problem::EmptyGroup => false,
+                            Problem::MissingField => !typed_names,
+                            _ => true,
+                        })
                     {
                         column = column.child(div().text_sm().text_color(theme.danger).child(
                             format!("{}: {}", problem.path, problem_text(&problem.problem)),
@@ -858,14 +928,6 @@ impl Render for SmartPlaylistEditor {
         div()
             .absolute()
             .inset_0()
-            .key_context(FORM_CONTEXT)
-            .track_focus(&self.focus)
-            .on_action(cx.listener(|this, _: &Dismiss, window, cx| {
-                cx.stop_propagation();
-                if !this.saving {
-                    this.close(window, cx);
-                }
-            }))
             .on_action(cx.listener(|this, _: &NextField, window, cx| {
                 cx.stop_propagation();
                 step_focus(&this.tab_order(cx), 1, window, cx);
@@ -873,10 +935,6 @@ impl Render for SmartPlaylistEditor {
             .on_action(cx.listener(|this, _: &PreviousField, window, cx| {
                 cx.stop_propagation();
                 step_focus(&this.tab_order(cx), -1, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &Submit, window, cx| {
-                cx.stop_propagation();
-                this.apply(window, cx);
             }))
             .child(
                 Modal::new(
@@ -886,6 +944,7 @@ impl Render for SmartPlaylistEditor {
                         false => t!("smart-rules-edit-title"),
                     },
                 )
+                .focus(self.focus.handle())
                 .w(theme.metrics.cover * 4.2)
                 .child(body)
                 .action(
@@ -910,7 +969,8 @@ impl Render for SmartPlaylistEditor {
                     if !this.saving {
                         this.close(window, cx);
                     }
-                })),
+                }))
+                .on_submit(cx.listener(|this, _, window, cx| this.apply(window, cx))),
             )
             .into_any_element()
     }
@@ -942,16 +1002,21 @@ impl SmartPlaylistEditor {
             return order;
         }
         for row in self.row_data() {
-            let RowData::Condition {
+            let RowData::Condition(ConditionRow {
                 key,
                 field,
                 operator,
                 truth,
                 ..
-            } = row
+            }) = row
             else {
                 continue;
             };
+            if self.is_typed(&field)
+                && let Some(name) = self.names.get(&key)
+            {
+                order.push(name.read(cx).focus_handle(cx));
+            }
             let Some(inputs) = self.values.get(&key) else {
                 continue;
             };
@@ -1009,7 +1074,7 @@ impl SmartPlaylistEditor {
                         Operand::Boolean(truth) => Some(*truth),
                         _ => None,
                     };
-                    Some(RowData::Condition {
+                    Some(RowData::Condition(ConditionRow {
                         key: key_of(&path),
                         path,
                         field: condition.field.clone(),
@@ -1017,7 +1082,7 @@ impl SmartPlaylistEditor {
                         low,
                         high,
                         truth,
-                    })
+                    }))
                 }
                 Row::Unknown { path, text } => Some(RowData::Unknown {
                     key: key_of(&path),
@@ -1090,25 +1155,22 @@ impl SmartPlaylistEditor {
                         .small()
                         .icon(icon)
                         .label(label)
-                        .on_click(cx.listener(move |this, _, _, cx| match add_group {
-                            true => this.add_group(path.clone(), cx),
-                            false => this.add_condition(path.clone(), cx),
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let rule = match add_group {
+                                true => Rule::All(vec![blank_condition()]),
+                                false => blank_condition(),
+                            };
+                            this.push_rule(path.clone(), rule, cx);
                         })),
                     );
                 }
                 if !root {
-                    header = header.child(
-                        Button::new(gpui::ElementId::Name(SharedString::from(format!(
-                            "smart-remove-group-{key}"
-                        ))))
-                        .ghost()
-                        .small()
-                        .icon("icons/x.svg")
-                        .tooltip("smart-rules-remove-group")
-                        .on_click(
-                            cx.listener(move |this, _, _, cx| this.remove_rule(path.clone(), cx)),
-                        ),
-                    );
+                    header = header.child(self.remove_button(
+                        format!("smart-remove-group-{key}"),
+                        "smart-rules-remove-group",
+                        path,
+                        cx,
+                    ));
                 }
                 let mut column = div().flex().flex_col().gap_1().child(header);
                 if empty {
@@ -1122,18 +1184,10 @@ impl SmartPlaylistEditor {
                 }
                 column.into_any_element()
             }
-            RowData::Condition {
-                path,
-                key,
-                field,
-                operator,
-                low,
-                high,
-                truth,
-            } => self.condition_row(path, key, field, operator, low, high, truth, cx),
+            RowData::Condition(row) => self.condition_row(row, cx),
             RowData::Unknown { path, key, text } => {
                 let indent = path.len().saturating_sub(1);
-                let mut row = div()
+                div()
                     .flex()
                     .items_center()
                     .gap_2()
@@ -1151,45 +1205,92 @@ impl SmartPlaylistEditor {
                             .text_xs()
                             .text_color(theme.muted_foreground)
                             .child(t!("smart-rules-unknown-note")),
-                    );
-                row = row.child(
-                    Button::new(gpui::ElementId::Name(SharedString::from(format!(
-                        "smart-remove-unknown-{key}"
-                    ))))
-                    .ghost()
-                    .small()
-                    .icon("icons/x.svg")
-                    .tooltip("smart-rules-remove-condition")
-                    .on_click(
-                        cx.listener(move |this, _, _, cx| this.remove_rule(path.clone(), cx)),
-                    ),
-                );
-                row.into_any_element()
+                    )
+                    .child(self.remove_button(
+                        format!("smart-remove-unknown-{key}"),
+                        "smart-rules-remove-condition",
+                        path,
+                        cx,
+                    ))
+                    .into_any_element()
             }
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn condition_row(
-        &mut self,
+    fn remove_button(
+        &self,
+        id: String,
+        tooltip: &'static str,
         path: Vec<usize>,
-        key: String,
-        field: String,
-        operator: Operator,
-        low: String,
-        high: String,
-        truth: Option<bool>,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
+    ) -> Button {
+        Button::new(gpui::ElementId::Name(SharedString::from(id)))
+            .ghost()
+            .small()
+            .icon("icons/x.svg")
+            .tooltip(tooltip)
+            .on_click(cx.listener(move |this, _, _, cx| this.remove_rule(path.clone(), cx)))
+    }
+
+    fn picker_cell(
+        &self,
+        pick: Pick,
+        label: impl Into<SharedString>,
+        items: impl FnOnce() -> Vec<MenuItem>,
+        cx: &Context<Self>,
     ) -> gpui::AnyElement {
+        let key = pick.key();
+        let label = label.into();
+        if self.picking.as_ref() == Some(&pick) {
+            return Picker::new(key, &self.popovers, label)
+                .name(i18n::lookup(key, None))
+                .ghost()
+                .w(Picker::REGULAR)
+                .items(items())
+                .into_any_element();
+        }
+        Button::new(gpui::ElementId::Name(pick.button_id()))
+            .ghost()
+            .small()
+            .label(label)
+            .tooltip(key)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.picking = Some(pick.clone());
+                this.popovers.open(key);
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
+    fn condition_row(&mut self, row: ConditionRow, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let ConditionRow {
+            path,
+            key,
+            field,
+            operator,
+            low,
+            high,
+            truth,
+        } = row;
         let theme = *cx.theme();
         let indent = path.len().saturating_sub(1);
         let view = cx.entity().downgrade();
 
+        // A field off the provider's list is one typed by hand, shown as a name field beside
+        // the picker when the provider takes such fields.
+        let custom = self.is_typed(&field);
+        let field_label: SharedString = match custom {
+            true => t!("smart-rules-custom-field"),
+            false => field.clone().into(),
+        };
+
         // The field picker, or the button that opens it. Only one row's picker renders at a
         // time, so the two static keys never collide.
-        let field_control = match &self.picking {
-            Some(Pick::Field(open)) if *open == key => {
-                let items = FIELDS.iter().map(|&name| {
+        let field_control = self.picker_cell(
+            Pick::Field(key.clone()),
+            field_label,
+            || {
+                let listed = self.vocabulary.fields.iter().map(|&name| {
                     let path = path.clone();
                     let view = view.clone();
                     MenuItem::new(
@@ -1202,70 +1303,58 @@ impl SmartPlaylistEditor {
                             .ok();
                     })
                 });
-                Picker::new(FIELD_PICKER, &self.popovers, field.clone())
-                    .name(t!("smart-rules-field"))
-                    .ghost()
-                    .w(Picker::REGULAR)
-                    .items(items)
-                    .into_any_element()
-            }
-            _ => Button::new(gpui::ElementId::Name(SharedString::from(format!(
-                "smart-field-{key}"
-            ))))
-            .ghost()
-            .small()
-            .label(field.clone())
-            .tooltip("smart-rules-field")
-            .on_click({
-                let key = key.clone();
-                cx.listener(move |this, _, _, cx| {
-                    this.picking = Some(Pick::Field(key.clone()));
-                    this.popovers.open(FIELD_PICKER);
-                    cx.notify();
-                })
-            })
-            .into_any_element(),
-        };
-
-        let operator_control = match &self.picking {
-            Some(Pick::Operator(open)) if *open == key => {
-                let items = Operator::ALL.iter().map(|&option| {
+                let typed = self.vocabulary.custom_fields.then(|| {
                     let path = path.clone();
                     let view = view.clone();
-                    MenuItem::new(
-                        gpui::SharedString::from(format!("smart-operator-{}", option.wire_name())),
-                        option.label(),
-                    )
-                    .checked(option == operator)
-                    .on_click(move |_, _, cx| {
-                        view.update(cx, |this, cx| this.set_operator(path.clone(), option, cx))
-                            .ok();
-                    })
+                    [
+                        MenuItem::separator("smart-field-custom-separator"),
+                        MenuItem::new("smart-field-custom", t!("smart-rules-custom-field-pick"))
+                            .checked(custom)
+                            .on_click(move |_, window, cx| {
+                                view.update(cx, |this, cx| {
+                                    this.choose_custom_field(path.clone(), window, cx)
+                                })
+                                .ok();
+                            }),
+                    ]
                 });
-                Picker::new(OPERATOR_PICKER, &self.popovers, operator.label())
-                    .name(t!("smart-rules-operator"))
-                    .ghost()
-                    .w(Picker::REGULAR)
-                    .items(items)
-                    .into_any_element()
-            }
-            _ => Button::new(gpui::ElementId::Name(SharedString::from(format!(
-                "smart-operator-{key}"
-            ))))
-            .ghost()
-            .small()
-            .label(operator.label())
-            .tooltip("smart-rules-operator")
-            .on_click({
-                let key = key.clone();
-                cx.listener(move |this, _, _, cx| {
-                    this.picking = Some(Pick::Operator(key.clone()));
-                    this.popovers.open(OPERATOR_PICKER);
-                    cx.notify();
-                })
-            })
-            .into_any_element(),
-        };
+                listed.chain(typed.into_iter().flatten()).collect()
+            },
+            cx,
+        );
+
+        let operator_control = self.picker_cell(
+            Pick::Operator(key.clone()),
+            operator.label(),
+            || {
+                // A field the provider has no list for, such as a tag a scan found, keeps
+                // every operator so its rule stays editable.
+                let offered = match (self.vocabulary.operators)(&field) {
+                    [] => Operator::ALL,
+                    offered => offered,
+                };
+                offered
+                    .iter()
+                    .map(|&option| {
+                        let path = path.clone();
+                        let view = view.clone();
+                        MenuItem::new(
+                            gpui::SharedString::from(format!(
+                                "smart-operator-{}",
+                                option.wire_name()
+                            )),
+                            option.label(),
+                        )
+                        .checked(option == operator)
+                        .on_click(move |_, _, cx| {
+                            view.update(cx, |this, cx| this.set_operator(path.clone(), option, cx))
+                                .ok();
+                        })
+                    })
+                    .collect()
+            },
+            cx,
+        );
 
         // The operand: a truth toggle where the server reads a boolean, text fields
         // everywhere else, two of them for a range.
@@ -1291,19 +1380,11 @@ impl SmartPlaylistEditor {
             }
             _ => {
                 let inputs = self.values.entry(key.clone()).or_insert_with(|| RowInputs {
-                    low: cx.new(|cx| {
-                        let mut input = Input::new("smart-rules-value-placeholder", cx).compact();
-                        input.set_text(low.clone(), cx);
-                        input
-                    }),
-                    high: cx.new(|cx| {
-                        let mut input = Input::new("smart-rules-value-placeholder", cx).compact();
-                        input.set_text(high.clone(), cx);
-                        input
-                    }),
+                    low: value_input(low.clone(), cx),
+                    high: value_input(high.clone(), cx),
                 });
                 let mut fields = div().flex().items_center().gap_1();
-                fields = fields.child(div().w(px(140.)).child(inputs.low.clone()));
+                fields = fields.child(div().w(FIELD_WIDTH).child(inputs.low.clone()));
                 if shape == OperandShape::Range {
                     fields = fields.child(
                         div()
@@ -1311,7 +1392,7 @@ impl SmartPlaylistEditor {
                             .text_color(theme.muted_foreground)
                             .child(t!("smart-rules-range-and")),
                     );
-                    fields = fields.child(div().w(px(140.)).child(inputs.high.clone()));
+                    fields = fields.child(div().w(FIELD_WIDTH).child(inputs.high.clone()));
                 }
                 fields.into_any_element()
             }
@@ -1323,19 +1404,19 @@ impl SmartPlaylistEditor {
             .gap_2()
             .pl(px(indent as f32 * 18.))
             .child(field_control)
+            .when_some(
+                custom.then(|| self.name_input(&key, &field, cx)),
+                |row, name| row.child(div().w(FIELD_WIDTH).child(name)),
+            )
             .child(operator_control)
             .child(value_control)
             .child(div().flex_1())
-            .child(
-                Button::new(gpui::ElementId::Name(SharedString::from(format!(
-                    "smart-remove-condition-{key}"
-                ))))
-                .ghost()
-                .small()
-                .icon("icons/x.svg")
-                .tooltip("smart-rules-remove-condition")
-                .on_click(cx.listener(move |this, _, _, cx| this.remove_rule(path.clone(), cx))),
-            )
+            .child(self.remove_button(
+                format!("smart-remove-condition-{key}"),
+                "smart-rules-remove-condition",
+                path,
+                cx,
+            ))
             .into_any_element()
     }
 
@@ -1374,6 +1455,14 @@ impl SmartPlaylistEditor {
             )
             .child(div().w(px(96.)).child(self.limit.clone()))
     }
+}
+
+fn value_input(text: String, cx: &mut Context<SmartPlaylistEditor>) -> Entity<Input> {
+    cx.new(|cx| {
+        let mut input = Input::new("smart-rules-value-placeholder", cx).compact();
+        input.set_text(text, cx);
+        input
+    })
 }
 
 #[cfg(test)]

@@ -4,6 +4,10 @@ name: nix
 # to sonora.cachix.org. A push to main caches main. release.yml runs it for every stable tag, moving
 # the `stable` branch to the tag once every build is cached, and for every nightly. So a channel
 # only ever points at a commit the cache already holds.
+#
+# Cachix evicts the least recently used paths once the cache is full, and a build of main lands on
+# almost every merge. So stable and nightly are pinned per system with a bounded number of
+# revisions. The current ones survive the churn of main and older ones become collectable.
 
 on:
   push:
@@ -28,6 +32,14 @@ on:
         description: Branch to move to `ref` once every build is cached
         type: string
         default: ""
+      pin:
+        description: Cachix pin that keeps the build, suffixed with the system
+        type: string
+        default: ""
+      keep:
+        description: Revisions of the pin to keep
+        type: number
+        default: 1
     secrets:
       CACHIX_AUTH_TOKEN:
         required: true
@@ -41,6 +53,14 @@ on:
         description: Branch to move to `ref` once every build is cached
         type: string
         default: ""
+      pin:
+        description: Cachix pin that keeps the build, suffixed with the system
+        type: string
+        default: ""
+      keep:
+        description: Revisions of the pin to keep
+        type: number
+        default: 1
 
 # A push to main never cancels the build before it, or merges landing faster than a build
 # finishes would leave the cache without any of them. A queued run still gives way to a newer one.
@@ -71,9 +91,9 @@ jobs:
         with:
           ref: ${{ inputs.ref || github.sha }}
 
-      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
 
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: sonora
           authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
@@ -81,7 +101,23 @@ jobs:
       # `--fallback` builds a path from source when its download from a cache breaks off, so a
       # connection to cachix dropping halfway slows the build down instead of failing it.
       - name: build
-        run: nix build --print-build-logs --fallback --no-link --print-out-paths .#packages.${{ matrix.system }}.default
+        id: build
+        run: |
+          out="$(nix build --print-build-logs --fallback --no-link --print-out-paths .#packages.${{ matrix.system }}.default)"
+          echo "out=$out" >> "$GITHUB_OUTPUT"
+
+      # The cachix action pushes in the background, so the closure is pushed here first, since a pin
+      # refuses a path the cache does not hold yet.
+      - name: pin
+        if: inputs.pin != ''
+        env:
+          CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+          OUT: ${{ steps.build.outputs.out }}
+          PIN: ${{ inputs.pin }}-${{ matrix.system }}
+          KEEP: ${{ inputs.keep }}
+        run: |
+          cachix push sonora "$OUT"
+          cachix pin sonora "$PIN" "$OUT" --keep-revisions "$KEEP"
 
   # A plain push, so a branch that would not fast-forward fails here instead of being rewound.
   promote:

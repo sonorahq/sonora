@@ -57,11 +57,8 @@ impl MiniPlayer {
         cx.observe(&settings, |_, _, cx| cx.notify()).detach();
         cx.observe(&devices, |_, _, cx| cx.notify()).detach();
         cx.observe(&cover, |_, _, cx| cx.notify()).detach();
-        let aside = cx.new(|cx| {
-            let mut lyrics = Aside::new(queue.clone(), playback.clone(), SideTab::Lyrics, cx);
-            lyrics.compact();
-            lyrics
-        });
+        let aside =
+            cx.new(|cx| Aside::new(queue.clone(), playback.clone(), SideTab::Lyrics, false, cx));
         let timeline = cx.new(|cx| Timeline::new(playback.clone(), cx));
         cx.subscribe(&timeline, |this, _, _: &Released, cx| this.wake(cx))
             .detach();
@@ -125,7 +122,7 @@ impl MiniPlayer {
                         .truncate()
                         .text_size(theme.text(Text::Small))
                         .text_color(theme.muted_foreground)
-                        .child(track.artists),
+                        .child(gpui::SharedString::from(track.artists)),
                 )
             })
     }
@@ -243,7 +240,7 @@ impl MiniPlayer {
     fn artwork(&self, fill: bool, cx: &App) -> impl IntoElement {
         let theme = *cx.theme();
         let cover = self.playback.read(cx).shown_track(cx).and_then(|track| {
-            let local = track.id.as_deref().is_some_and(music::is_local_id)
+            let local = track.id.as_ref().is_some_and(music::TrackId::is_local)
                 || track
                     .cover
                     .as_deref()
@@ -252,9 +249,9 @@ impl MiniPlayer {
                 true => track.cover,
                 false => track
                     .album_id
-                    .as_deref()
+                    .as_ref()
                     .and_then(|album| self.cover.read(cx).large_for(album))
-                    .map(str::to_owned)
+                    .map(Into::into)
                     .or(track.cover),
             }
         });
@@ -313,7 +310,10 @@ impl Render for MiniPlayer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *cx.theme();
         window.set_rem_size(theme.font_size);
-        let font = ui_font(Sonora::global(cx).settings.read(cx).font());
+        let font = ui_font(
+            Sonora::global(cx).settings.read(cx).font(),
+            i18n::language() == i18n::Language::Persian,
+        );
         let artwork_only = self.panel.is_none() && self.settled;
         let root = div()
             .id("mini-player")

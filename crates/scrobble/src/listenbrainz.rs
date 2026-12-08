@@ -1,16 +1,25 @@
+use std::time::{Duration, Instant};
+
 use anyhow::{Context as _, Result, bail};
 use async_trait::async_trait;
 use reqwest::header::AUTHORIZATION;
 use serde::{Deserialize, Serialize};
 
-use super::{Account, Link, Play, Secret, Service, host, root};
+use super::musicbrainz::{self, Identity};
+use super::{Account, Link, Play, Rejected, Secret, Service, SourceIds, host, root};
 
 /// The public instance, used whenever the account names no `server` of its own.
 const API: &str = "https://api.listenbrainz.org";
 const SETTINGS: &str = "https://listenbrainz.org/settings/";
 /// How many listens the endpoint takes in one call.
 const BATCH: usize = 50;
+/// How long one submission may spend asking MusicBrainz about its listens. MusicBrainz answers
+/// once a second, so a long backlog would otherwise wait minutes, and the listens past the budget
+/// go with only the answers already known.
+const LOOKUP_BUDGET: Duration = Duration::from_secs(10);
 const CLIENT: &str = "Sonora";
+/// The version both the player and the submitting client report, since Sonora is both.
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub struct ListenBrainz;
 
@@ -26,6 +35,10 @@ impl Service for ListenBrainz {
 
     fn signup(&self) -> Option<&'static str> {
         Some(SETTINGS)
+    }
+
+    fn batch(&self) -> usize {
+        BATCH
     }
 
     async fn connect(&self, secret: Secret) -> Result<Account> {
@@ -70,14 +83,38 @@ impl Service for ListenBrainz {
         })
     }
 
-    async fn now_playing(&self, account: &Account, play: &Play) -> Result<()> {
-        submit(account, "playing_now", &[listen(play, false)]).await
+    async fn now_playing(&self, account: &Account, play: &Play, _: Duration) -> Result<()> {
+        let identity = musicbrainz::identify(play).await;
+        submit(
+            account,
+            "playing_now",
+            &[listen(play, false, identity.as_ref())],
+        )
+        .await
     }
 
     async fn scrobble(&self, account: &Account, plays: &[Play]) -> Result<()> {
+        let deadline = Instant::now() + LOOKUP_BUDGET;
         for batch in plays.chunks(BATCH) {
-            let listens: Vec<Listen<'_>> = batch.iter().map(|play| listen(play, true)).collect();
-            submit(account, "single", &listens).await?;
+            let mut identities = Vec::with_capacity(batch.len());
+            for play in batch {
+                let identity = match Instant::now() < deadline {
+                    true => musicbrainz::identify(play).await,
+                    false => musicbrainz::known(play),
+                };
+                identities.push(identity);
+            }
+            let listens: Vec<Listen<'_>> = batch
+                .iter()
+                .zip(&identities)
+                .map(|(play, identity)| listen(play, true, identity.as_ref()))
+                .collect();
+            // `single` carries exactly one listen, and several go as an `import`
+            let kind = match listens.len() {
+                1 => "single",
+                _ => "import",
+            };
+            submit(account, kind, &listens).await?;
         }
         Ok(())
     }
@@ -118,11 +155,20 @@ async fn submit(account: &Account, kind: &str, payload: &[Listen<'_>]) -> Result
     }
     let status = answer.status();
     let body = answer.text().await.unwrap_or_default();
+    // a bad request names a listen the server will never take, unlike a refused token or an
+    // outage
+    if status == reqwest::StatusCode::BAD_REQUEST {
+        return Err(Rejected(format!("listenbrainz ({status}): {body}")).into());
+    }
     bail!("listenbrainz refused the request ({status}): {body}");
 }
 
 /// Builds one listen. `timed` is false for the now-playing report, which carries no start time.
-fn listen(play: &Play, timed: bool) -> Listen<'_> {
+/// `identity` adds the MusicBrainz ids, so the server need not match the listen by its text.
+fn listen<'a>(play: &'a Play, timed: bool, identity: Option<&'a Identity>) -> Listen<'a> {
+    let source = play.source.as_ref();
+    let ids = source.map(|source| &source.ids);
+    let spotify = matches!(ids, Some(SourceIds::Spotify { .. }));
     Listen {
         listened_at: timed.then(|| play.timestamp()),
         track_metadata: Metadata {
@@ -130,9 +176,46 @@ fn listen(play: &Play, timed: bool) -> Listen<'_> {
             track_name: &play.title,
             release_name: play.release(),
             additional_info: Extra {
-                duration_ms: play.duration.as_millis().min(u64::MAX as u128) as u64,
+                duration_ms: (!play.duration.is_zero())
+                    .then(|| play.duration.as_millis().min(u64::MAX as u128) as u64),
                 media_player: CLIENT,
+                media_player_version: VERSION,
                 submission_client: CLIENT,
+                submission_client_version: VERSION,
+                isrc: identity
+                    .and_then(|found| found.isrc.as_deref())
+                    .or_else(|| play.isrc.as_deref().filter(|isrc| !isrc.is_empty())),
+                recording_mbid: identity.map(|found| found.recording.as_str()),
+                release_mbid: identity.and_then(|found| found.release.as_deref()),
+                artist_mbids: identity
+                    .and_then(|found| found.artist.as_deref())
+                    .into_iter()
+                    .collect(),
+                release_group_mbid: identity.and_then(|found| found.release_group.as_deref()),
+                track_mbid: identity.and_then(|found| found.track.as_deref()),
+                artist_names: play.artists.iter().map(String::as_str).collect(),
+                tracknumber: play.track_number,
+                discnumber: play.disc_number,
+                music_service: source.map(|source| source.domain.as_str()),
+                music_service_name: source
+                    .map(|source| source.name.as_str())
+                    .filter(|name| !name.is_empty()),
+                origin_url: source.map(|source| source.url.as_str()),
+                spotify_id: source.map(|source| source.url.as_str()).filter(|_| spotify),
+                spotify_album_id: match ids {
+                    Some(SourceIds::Spotify { album, .. }) => album.as_deref(),
+                    _ => None,
+                },
+                spotify_artist_ids: match ids {
+                    Some(SourceIds::Spotify { artists, .. }) => {
+                        artists.iter().map(String::as_str).collect()
+                    }
+                    _ => Vec::new(),
+                },
+                youtube_id: match ids {
+                    Some(SourceIds::YouTube(video)) => Some(video.as_str()),
+                    _ => None,
+                },
             },
         },
     }
@@ -164,12 +247,119 @@ struct Metadata<'a> {
     track_name: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     release_name: Option<&'a str>,
-    additional_info: Extra,
+    additional_info: Extra<'a>,
 }
 
 #[derive(Serialize)]
-struct Extra {
-    duration_ms: u64,
+struct Extra<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    duration_ms: Option<u64>,
     media_player: &'static str,
+    media_player_version: &'static str,
     submission_client: &'static str,
+    submission_client_version: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    isrc: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recording_mbid: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    release_mbid: Option<&'a str>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    artist_mbids: Vec<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    release_group_mbid: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    track_mbid: Option<&'a str>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    artist_names: Vec<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tracknumber: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    discnumber: Option<u32>,
+    /// The canonical domain of the streaming service the track played from. A file or a server
+    /// of the listener's own names none, nor an `origin_url`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    music_service: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    music_service_name: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    origin_url: Option<&'a str>,
+    /// Spotify's link to the track, the same as `origin_url`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    spotify_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    spotify_album_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    spotify_artist_ids: Vec<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    youtube_id: Option<&'a str>,
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, SystemTime};
+
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::Source;
+
+    fn play(source: Option<Source>) -> Play {
+        Play {
+            artist: "Artist".into(),
+            title: "Title".into(),
+            album: None,
+            duration: Duration::from_secs(200),
+            at: SystemTime::UNIX_EPOCH,
+            isrc: None,
+            artists: vec!["Artist".into(), "Guest".into()],
+            track_number: Some(3),
+            disc_number: None,
+            source,
+        }
+    }
+
+    fn info(play: &Play) -> Value {
+        let listen = serde_json::to_value(listen(play, true, None)).unwrap();
+        listen["track_metadata"]["additional_info"].clone()
+    }
+
+    #[test]
+    fn only_a_streaming_service_names_itself() {
+        let own = info(&play(None));
+        assert_eq!(own["artist_names"], json!(["Artist", "Guest"]));
+        assert_eq!(own["tracknumber"], json!(3));
+        for key in ["discnumber", "music_service", "origin_url", "spotify_id"] {
+            assert!(
+                own.get(key).is_none(),
+                "{key} sent for a library of the listener's own"
+            );
+        }
+
+        let spotify = info(&play(Some(Source {
+            domain: "spotify.com".into(),
+            name: "Spotify".into(),
+            url: "https://open.spotify.com/track/t".into(),
+            ids: SourceIds::Spotify {
+                album: Some("https://open.spotify.com/album/a".into()),
+                artists: vec!["https://open.spotify.com/artist/r".into()],
+            },
+        })));
+        assert_eq!(spotify["music_service"], json!("spotify.com"));
+        assert_eq!(spotify["spotify_id"], spotify["origin_url"]);
+        assert_eq!(
+            spotify["spotify_album_id"],
+            json!("https://open.spotify.com/album/a")
+        );
+        assert!(spotify.get("youtube_id").is_none());
+
+        let youtube = info(&play(Some(Source {
+            domain: "music.youtube.com".into(),
+            name: "YouTube Music".into(),
+            url: "https://music.youtube.com/watch?v=v".into(),
+            ids: SourceIds::YouTube("v".into()),
+        })));
+        assert_eq!(youtube["youtube_id"], json!("v"));
+        assert!(youtube.get("spotify_id").is_none());
+    }
 }

@@ -1,8 +1,10 @@
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock};
 
 use anyhow::{Context as _, Result};
-use rusqlite::{OptionalExtension as _, params};
+use rusqlite::{Connection, OptionalExtension as _, params};
+
+use crate::{File, Pooled};
 
 const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS snapshots (
@@ -23,38 +25,50 @@ const SCHEMA: &str = "
         parent TEXT NOT NULL,
         mtime INTEGER NOT NULL,
         cover TEXT,
-        portrait TEXT
+        portrait TEXT,
+        banner TEXT
     );
     CREATE TABLE IF NOT EXISTS lyrics (
         key TEXT PRIMARY KEY,
         version INTEGER NOT NULL,
         stored INTEGER NOT NULL,
         value TEXT NOT NULL
-    );";
+    );
+    CREATE INDEX IF NOT EXISTS lyrics_stored ON lyrics (stored DESC);";
 
-/// A key to text store for data the app can always fetch again. It lives in the cache directory
-/// rather than in [`crate::Database`], so deleting it costs a reload and never a favorite, a play
-/// or a playlist. Every call opens its own connection, which is what makes it safe to use from a
-/// blocking thread.
+const READ: &str = "SELECT value FROM snapshots WHERE key = ?";
+const WRITE: &str = "INSERT INTO snapshots (key, value, saved_at) VALUES (?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, saved_at = excluded.saved_at
+     WHERE NOT ? OR excluded.saved_at > snapshots.saved_at";
+/// Drops all but the most recently stored lyrics, walking `lyrics_stored` rather than sorting.
+const TRIM_LYRICS: &str = "DELETE FROM lyrics WHERE key NOT IN
+     (SELECT key FROM lyrics ORDER BY stored DESC LIMIT ?)";
+
+/// The cache every part of the app shares, so they share its connections too.
+static STANDARD: LazyLock<Cache> = LazyLock::new(|| {
+    let dir = dirs::cache_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("sonora");
+    Cache::at(dir.join("cache.sqlite"))
+});
+
+/// Stores data Sonora can fetch or reconstruct in the cache directory.
+/// Calls borrow independent SQLite connections and use write-ahead logging where available.
 #[derive(Clone)]
 pub struct Cache {
-    path: PathBuf,
-    ready: Arc<Mutex<bool>>,
+    file: Arc<File>,
 }
 
 impl Cache {
-    /// `$XDG_CACHE_HOME/sonora/cache.sqlite` and equivalent on Windows.
+    /// `$XDG_CACHE_HOME/sonora/cache.sqlite` and equivalent on Windows. Every caller gets the same
+    /// one, so the file is prepared once and its connections are shared.
     pub fn standard() -> Self {
-        let dir = dirs::cache_dir()
-            .unwrap_or_else(std::env::temp_dir)
-            .join("sonora");
-        Self::at(dir.join("cache.sqlite"))
+        STANDARD.clone()
     }
 
     pub fn at(path: PathBuf) -> Self {
         Self {
-            path,
-            ready: Arc::new(Mutex::new(false)),
+            file: Arc::new(File::new(path, SCHEMA, Some(migrate), "the cache")),
         }
     }
 
@@ -63,23 +77,74 @@ impl Cache {
     pub fn read<T>(&self, key: &str, read: impl FnOnce(&str) -> T) -> Result<Option<T>> {
         let connection = self.open()?;
         connection
-            .query_row(
-                "SELECT value FROM snapshots WHERE key = ?",
-                params![key],
-                |row| Ok(read(row.get_ref(0)?.as_str()?)),
-            )
+            .prepare_cached(READ)
+            .context("cannot read a cached value")?
+            .query_row(params![key], |row| Ok(read(row.get_ref(0)?.as_str()?)))
             .optional()
             .context("cannot read a cached value")
     }
 
+    /// The value under each of `keys`, in order, as `read` makes of it, read over one connection
+    /// and from one snapshot of the file.
+    pub fn read_all<T>(
+        &self,
+        keys: &[String],
+        mut read: impl FnMut(&str) -> T,
+    ) -> Result<Vec<Option<T>>> {
+        let connection = self.open()?;
+        let transaction = connection
+            .unchecked_transaction()
+            .context("cannot read cached values")?;
+        let mut statement = transaction
+            .prepare_cached(READ)
+            .context("cannot read cached values")?;
+        let values = keys
+            .iter()
+            .map(|key| {
+                statement
+                    .query_row(params![key], |row| Ok(read(row.get_ref(0)?.as_str()?)))
+                    .optional()
+                    .context("cannot read a cached value")
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(values)
+    }
+
     pub fn write(&self, key: &str, value: &str, saved_at: i64) -> Result<()> {
+        self.write_snapshot(key, value, saved_at, false)
+    }
+
+    /// Writes a snapshot only if its load started after any snapshot already stored for the key.
+    pub fn write_newer(&self, key: &str, value: &str, started_at: i64) -> Result<()> {
+        self.write_snapshot(key, value, started_at, true)
+    }
+
+    /// Writes every `(key, value)` of `entries` in one transaction, each only if its load started
+    /// after any snapshot already stored for the key, as [`Self::write_newer`] does.
+    pub fn write_all_newer(&self, entries: &[(String, String)], started_at: i64) -> Result<()> {
+        let mut connection = self.open()?;
+        let transaction = connection
+            .transaction()
+            .context("cannot start writing cached values")?;
+        {
+            let mut write = transaction
+                .prepare_cached(WRITE)
+                .context("cannot write a cached value")?;
+            for (key, value) in entries {
+                write
+                    .execute(params![key, value, started_at, true])
+                    .context("cannot write a cached value")?;
+            }
+        }
+        transaction.commit().context("cannot save cached values")
+    }
+
+    fn write_snapshot(&self, key: &str, value: &str, saved_at: i64, ordered: bool) -> Result<()> {
         let connection = self.open()?;
         connection
-            .execute(
-                "INSERT INTO snapshots (key, value, saved_at) VALUES (?, ?, ?)
-                 ON CONFLICT(key) DO UPDATE SET value = excluded.value, saved_at = excluded.saved_at",
-                params![key, value, saved_at],
-            )
+            .prepare_cached(WRITE)
+            .context("cannot write a cached value")?
+            .execute(params![key, value, saved_at, ordered])
             .context("cannot write a cached value")?;
         Ok(())
     }
@@ -100,11 +165,9 @@ impl Cache {
     pub fn lyrics(&self, key: &str, version: u32) -> Result<Option<String>> {
         let connection = self.open()?;
         connection
-            .query_row(
-                "SELECT value FROM lyrics WHERE key = ? AND version = ?",
-                params![key, version],
-                |row| row.get(0),
-            )
+            .prepare_cached("SELECT value FROM lyrics WHERE key = ? AND version = ?")
+            .context("cannot read cached lyrics")?
+            .query_row(params![key, version], |row| row.get(0))
             .optional()
             .context("cannot read cached lyrics")
     }
@@ -138,17 +201,44 @@ impl Cache {
             }
         }
         transaction
-            .execute(
-                "DELETE FROM lyrics WHERE key NOT IN
-                     (SELECT key FROM lyrics ORDER BY stored DESC LIMIT ?)",
-                params![keep as i64],
-            )
+            .execute(TRIM_LYRICS, params![keep as i64])
             .context("cannot trim cached lyrics")?;
         transaction.commit().context("cannot save cached lyrics")
     }
-    /// A connection with every cache table in place. The local scan index reaches for this
-    /// directly, the way local playlists do with [`crate::Database`].
-    pub fn open(&self) -> Result<rusqlite::Connection> {
-        crate::connect(&self.path, SCHEMA, &self.ready, "the cache")
+
+    /// Deletes every sheet stored by a format other than `version`, which a reader would skip
+    /// anyway.
+    pub fn drop_lyrics_except(&self, version: u32) -> Result<()> {
+        let connection = self.open()?;
+        connection
+            .execute("DELETE FROM lyrics WHERE version <> ?", params![version])
+            .context("cannot drop outdated cached lyrics")?;
+        Ok(())
     }
+
+    /// A connection with every cache table in place, lent from the pool until it is dropped. The
+    /// local scan index reaches for this directly, the way local playlists do with
+    /// [`crate::Database`].
+    pub fn open(&self) -> Result<Pooled> {
+        self.file.pooled()
+    }
+}
+
+/// Adds the banner column to an older folder index and drops its rows so the next scan lists
+/// every folder once to pick up existing artist banners.
+fn migrate(connection: &Connection) -> Result<()> {
+    let has_banner: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('local_dirs') WHERE name = 'banner')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !has_banner {
+        connection.execute_batch(
+            "BEGIN;
+             ALTER TABLE local_dirs ADD COLUMN banner TEXT;
+             DELETE FROM local_dirs;
+             COMMIT;",
+        )?;
+    }
+    Ok(())
 }

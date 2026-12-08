@@ -46,6 +46,8 @@ pub enum Naming {
 /// A particular occurrence of a provider track in the queue, stable as it moves through playback.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct QueuedTrack {
+    /// The provider's own id. The queue report leaves files and stations out, so no other id
+    /// reaches a provider here.
     pub id: String,
     pub uid: String,
     pub queued: bool,
@@ -167,7 +169,8 @@ pub enum Command {
     Shuffle(bool),
     Repeat(Repeat),
     /// Adds a track to the end of the hand-made queue, with the id of whoever queued it when
-    /// the provider says who that is. Sent to another device, `added_by` is left out.
+    /// the provider says who that is. Sent to another device, `added_by` is left out. The id is
+    /// the provider's own, since a file or a station never goes to another device.
     Enqueue {
         id: String,
         added_by: Option<String>,
@@ -216,10 +219,17 @@ pub struct Elsewhere {
 /// Available devices and the playback Sonora is observing.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Roster {
-    /// A local player that registers independently of Sonora.
-    pub local: Option<Device>,
     pub devices: Vec<Device>,
     pub elsewhere: Option<Elsewhere>,
+}
+
+/// What a device in pairing mode asks of the account that signs it in: its own OAuth client,
+/// and the PKCE challenge and DPoP key thumbprint the code it receives has to be bound to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pairing {
+    pub client_id: String,
+    pub challenge: String,
+    pub jkt: String,
 }
 
 /// One person in a group session.
@@ -305,8 +315,6 @@ pub enum Request {
     Publish(Option<std::sync::Arc<Snapshot>>),
     Transfer(String),
     Control(String, Command),
-    /// Controls the separately registered player on this computer.
-    ControlLocal(Command),
     /// Advances within the remote queue to a specific occurrence.
     Jump {
         device: String,

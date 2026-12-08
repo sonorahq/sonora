@@ -12,6 +12,7 @@ queue-added-by = 由 { $name } 添加
 queue-empty = 播放队列为空
 queue-similar = 相似歌曲
 queue-radio = 自动播放相似歌曲
+queue-recommended = 由智能随机播放推荐
 queue-return-playing = 返回正在播放
 
 # player bar
@@ -24,9 +25,12 @@ player-mute = 静音
 player-unmute = 取消静音
 player-previous = 上一首
 player-next = 下一首
-player-fullscreen = 全屏
-player-fullscreen-leave = 退出全屏
+player-fullscreen = 正在播放
+player-fullscreen-leave = 退出正在播放
+player-time-left = -{ $time }
+player-time-left-spoken = 剩余 { $time }
 devices-this-computer = 此电脑
+devices-connecting = 正在连接…
 devices-jam-join = 加入 Jam…
 devices-jam-join-title = 加入 Jam
 devices-jam-join-detail = 粘贴好友分享给你的链接
@@ -42,6 +46,10 @@ devices-jam-end = 结束 Jam
 devices-jam-host = 主持人
 devices-jam-you = 你
 devices-jam-remove = 移除
+devices-jam-people = { $count ->
+   *[other] 此 Jam 中有 { $count } 人
+    }
+devices-jam-remove-member = 移除 { $name }
 devices-jam-invite-title = 加入 { $host } 的 Jam？
 devices-jam-invite-title-anonymous = 加入此 Jam？
 devices-jam-invite-detail = { $count ->
@@ -49,7 +57,27 @@ devices-jam-invite-detail = { $count ->
    *[other] 已有 { $count } 人在此 Jam 中。
 }
 devices-jam-invite-join = 加入
+player-sessions = 一起听
+devices-spotify-jams = Spotify Jam
+devices-session-start = 发起一起听
+devices-session-join = 加入一起听…
+devices-session-join-title = 加入一起听
+devices-session-join-detail = 输入好友分享给你的代码
+devices-session-join-confirm = 加入
+devices-session-code = 一起听代码
+devices-session-code-menu = 显示一起听代码
+devices-session-code-title = 你的一起听代码
+devices-session-code-detail = 任何登录了 { $provider } 的人都可以用此代码加入
+devices-session-code-close = 完成
+devices-session-copy = 复制代码
+devices-session-leave = 退出一起听
+devices-session-end = 结束一起听
+devices-session-reconnecting = 正在重新连接…
+devices-session-people = { $count ->
+   *[other] { $count } 人正在一起听
+    }
 fullscreen-artwork = 封面
+fullscreen-panels = 正在播放视图
 
 # play button
 play-pause = 暂停
@@ -66,6 +94,8 @@ lyrics-missing = 抱歉，未找到歌词！
 lyrics-instrumental = 这首歌是纯音乐
 lyrics-failed = 无法连接到歌词服务
 lyrics-follow = 重新跟随歌曲
+lyrics-copy = 复制歌词
 lyrics-source = 歌词来自 { $source }
 lyrics-source-local = 歌词来自本地文件
 lyrics-writers = 由 { $writers } 创作
+lyrics-instrumental-break = 间奏

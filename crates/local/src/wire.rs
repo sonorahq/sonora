@@ -3,7 +3,9 @@ use std::collections::HashSet;
 use std::collections::hash_map::DefaultHasher;
 use std::ffi::OsStr;
 use std::hash::{Hash, Hasher};
+use std::io::{Read, Seek, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use lofty::file::{AudioFile, TaggedFileExt};
 use lofty::picture::{MimeType, Picture, PictureType};
@@ -11,16 +13,15 @@ use lofty::prelude::Accessor;
 use lofty::probe::Probe;
 use lofty::tag::{ItemKey, Tag};
 use music::{
-    Album, ArtistRef, Credit, LOCAL_ALBUM_PREFIX, LOCAL_ARTIST_PREFIX, LOCAL_TRACK_PREFIX,
-    ReleaseType, Track,
+    Album, ArtistRef, Credit, ItemId, LOCAL_ALBUM_PREFIX, LOCAL_ARTIST_PREFIX, LOCAL_TRACK_PREFIX,
+    ReleaseType, Track, TrackId, TrackMeta,
 };
 use serde::{Deserialize, Serialize};
+use symphonia::core::codecs::CodecParameters;
 use symphonia::core::formats::FormatOptions;
+use symphonia::core::formats::probe::Hint;
 use symphonia::core::io::MediaSourceStream;
-use symphonia::core::meta::{MetadataOptions, StandardTagKey};
-use symphonia::core::probe::Hint;
-
-use super::id3;
+use symphonia::core::meta::{MetadataContainer, MetadataOptions, StandardTag};
 
 const COVER_NAMES: &[&str] = &[
     "cover.jpg",
@@ -48,11 +49,34 @@ const ARTIST_NAMES: &[&str] = &[
     "cover.webp",
 ];
 
+const BANNER_NAMES: &[&str] = &["banner.jpg", "banner.jpeg", "banner.png", "banner.webp"];
+
 /// The cache folder that pictures taken out of tags are copied into, named by their hash.
 const EMBEDDED_COVERS: &str = "local-covers";
+/// How long a picture taken out of tags is kept after a file last took it out, before a scan may
+/// delete it for no file of the library holding it. A song opened from outside the library takes
+/// its cover out each time it opens, so the queue and history keep it for about this long.
+const UNUSED_COVERS: Duration = Duration::from_secs(14 * 24 * 60 * 60);
+/// How old the mark on a kept picture is before taking it out again marks it anew, so the tracks
+/// of one album, all taken out in one scan, do not each write to it.
+const MARKED_AGAIN: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// The credit of an album whose tracks name no album artist and share no artist either.
 const VARIOUS_ARTISTS: &str = "Various Artists";
+/// The tags that credit someone beyond the artists, with the role each credits them in.
+const CREDITED: &[(ItemKey, &str)] = &[
+    (ItemKey::Composer, "Composer"),
+    (ItemKey::Lyricist, "Lyricist"),
+    (ItemKey::Writer, "Writer"),
+    (ItemKey::Arranger, "Arranger"),
+    (ItemKey::Conductor, "Conductor"),
+    (ItemKey::Performer, "Performer"),
+    (ItemKey::Remixer, "Remixer"),
+    (ItemKey::Producer, "Producer"),
+    (ItemKey::Engineer, "Engineer"),
+    (ItemKey::MixEngineer, "Mixing engineer"),
+    (ItemKey::MixDj, "DJ mixer"),
+];
 
 const PLAYABLE_EXTENSIONS: &[&str] = &[
     "mp3", "flac", "m4a", "mp4", "aac", "ogg", "oga", "wav", "aiff", "aif", "aifc", "opus", "webm",
@@ -73,8 +97,8 @@ fn is_playable(path: &Path) -> bool {
         })
 }
 
-pub fn track_id(path: &Path) -> String {
-    format!("{LOCAL_TRACK_PREFIX}{}", path.display())
+pub fn track_id(path: &Path) -> TrackId {
+    TrackId::Local(path.to_path_buf())
 }
 
 pub fn path_from_track_id(id: &str) -> Option<&Path> {
@@ -86,13 +110,20 @@ pub fn path_from_track_id(id: &str) -> Option<&Path> {
 /// frame (`WXXX` from gamerip tools is the one seen in the wild) that both `symphonia` and
 /// `lofty` refuse to parse, which otherwise makes the whole file fail to open for decoding.
 pub fn id3v2_end(path: &Path) -> u64 {
-    use std::io::Read;
-
     let Ok(mut file) = std::fs::File::open(path) else {
         return 0;
     };
+    id3v2_end_in(&mut file, path)
+}
+
+/// [`id3v2_end`] for a file already open, read from its start. It leaves the file anywhere, so a
+/// caller seeks before it reads on. `path` only names the file in the log.
+pub fn id3v2_end_in(file: &mut (impl Read + Seek), path: &Path) -> u64 {
     let mut header = [0u8; 10];
-    if file.read_exact(&mut header).is_err() || &header[0..3] != b"ID3" {
+    if file.seek(SeekFrom::Start(0)).is_err()
+        || file.read_exact(&mut header).is_err()
+        || &header[0..3] != b"ID3"
+    {
         return 0;
     }
 
@@ -114,14 +145,9 @@ pub fn id3v2_end(path: &Path) -> u64 {
 }
 
 /// True when the first MPEG frame past `skip` carries a Xing/Info VBR header whose declared
-/// frame count is `0` instead of omitted
-pub fn has_lying_xing_frame_count(path: &Path, skip: u64) -> bool {
-    use std::io::{Read, Seek, SeekFrom};
-
-    let Ok(mut file) = std::fs::File::open(path) else {
-        return false;
-    };
-    if skip > 0 && file.seek(SeekFrom::Start(skip)).is_err() {
+/// frame count is `0` instead of omitted. It reads the open `file` and leaves it anywhere.
+pub fn has_lying_xing_frame_count(file: &mut (impl Read + Seek), skip: u64) -> bool {
+    if file.seek(SeekFrom::Start(skip)).is_err() {
         return false;
     }
 
@@ -164,7 +190,7 @@ pub fn artist_id(name: &str) -> String {
 /// A navigable local artist, keyed without regard to capitalization.
 pub fn artist_ref(name: &str) -> ArtistRef {
     ArtistRef {
-        id: Some(artist_id(name)),
+        id: Some(ItemId::local(artist_id(name))),
         name: name.to_owned(),
         channel: false,
     }
@@ -223,16 +249,18 @@ fn infer_from_stem(stem: &str) -> (Option<String>, Option<String>) {
             if right.chars().all(|c| c.is_ascii_digit()) {
                 return (Some(left.to_owned()), None);
             }
-            let title = numbered(left).unwrap_or_else(|| left.to_owned());
+            let title = numbered(left).map_or_else(|| left.to_owned(), |(_, title)| title);
             return (Some(title), Some(right.to_owned()));
         }
     }
     numbered(stem)
-        .map(|title| (Some(title), None))
+        .map(|(_, title)| (Some(title), None))
         .unwrap_or((None, None))
 }
 
-fn numbered(stem: &str) -> Option<String> {
+/// Splits a leading track number of up to three digits off a file name, as in `11 - Title` or
+/// `03. Title`, and answers the number and the title after it.
+fn numbered(stem: &str) -> Option<(u32, String)> {
     let stem = stem.trim();
     for sep in [".", " - ", " \u{2013} ", " \u{2014} ", " \u{ff0d} "] {
         if let Some((digits, rest)) = stem.split_once(sep)
@@ -242,7 +270,7 @@ fn numbered(stem: &str) -> Option<String> {
         {
             let rest = rest.trim();
             if !rest.is_empty() {
-                return Some(rest.to_owned());
+                return Some((digits.parse().ok()?, rest.to_owned()));
             }
         }
     }
@@ -264,7 +292,9 @@ pub struct Tagged {
     pub album_artist: Option<String>,
     /// The individual album artists, empty when no album artist is tagged.
     pub album_artists: Vec<ArtistRef>,
-    pub year: Option<i32>,
+    /// The year the tags date the track by, 0 when they give none. Not an `Option`, so a row an
+    /// older build stored without a year is read again and picks up a full date it missed.
+    pub year: i32,
     /// The release type the tags name, `None` when they name neither a type nor a compilation.
     pub release: Option<ReleaseType>,
     /// The record label the tags name, empty when they name none. Not an `Option`: serde would
@@ -279,10 +309,13 @@ impl Tagged {
         if self.track.album_artist.is_empty()
             && let Some(artist) = &self.album_artist
         {
-            self.track.album_artist.clone_from(artist);
+            self.track.album_artist = artist.as_str().into();
         }
-        if self.track.genres.is_empty() {
-            self.track.genres = std::mem::take(&mut self.track.tags);
+        if self.track.genres.is_empty() && !self.track.meta.tags.is_empty() {
+            let genres = &mut self.track.genres;
+            self.track
+                .meta
+                .edit(|meta| *genres = std::mem::take(&mut meta.tags));
         }
         self
     }
@@ -301,7 +334,8 @@ struct FallbackProbe {
     genres: Vec<String>,
     moods: Vec<String>,
     bpm: Option<f32>,
-    composers: Vec<String>,
+    /// Everyone the tags credit beyond the artists, as a role and a name.
+    people: Vec<(&'static str, String)>,
     languages: Vec<String>,
     label: Option<String>,
     compilation: bool,
@@ -334,28 +368,33 @@ fn probe_symphonia_at(path: &Path, skip: u64) -> Option<FallbackProbe> {
     if let Some(ext) = path.extension().and_then(|ext| ext.to_str()) {
         hint.with_extension(ext);
     }
-    let fmt_opts = FormatOptions::default();
-    let meta_opts = MetadataOptions::default();
-    let mut probed = symphonia::default::get_probe()
-        .format(&hint, mss, &fmt_opts, &meta_opts)
+    let mut format = symphonia::default::get_probe()
+        .probe(
+            &hint,
+            mss,
+            FormatOptions::default(),
+            MetadataOptions::default(),
+        )
         .ok()?;
 
     let mut duration = std::time::Duration::ZERO;
-    for track in probed.format.tracks() {
-        if track.codec_params.codec == symphonia::core::codecs::CODEC_TYPE_NULL {
+    for track in format.tracks() {
+        let Some(CodecParameters::Audio(params)) = &track.codec_params else {
             continue;
-        }
-        if let (Some(n_frames), Some(tb)) =
-            (track.codec_params.n_frames, track.codec_params.time_base)
+        };
+        if let Some(time) = track
+            .time_base
+            .zip(track.duration)
+            .and_then(|(tb, length)| tb.calc_duration(length))
         {
-            let time = tb.calc_time(n_frames);
-            duration = std::time::Duration::from_secs(time.seconds)
-                .saturating_add(std::time::Duration::from_secs_f64(time.frac));
+            let (seconds, nanos) = time.parts();
+            duration = u64::try_from(seconds)
+                .map(|seconds| std::time::Duration::new(seconds, nanos))
+                .unwrap_or_default();
             if !duration.is_zero() {
                 break;
             }
-        } else if let (Some(n_frames), Some(rate)) =
-            (track.codec_params.n_frames, track.codec_params.sample_rate)
+        } else if let (Some(n_frames), Some(rate)) = (track.num_frames, params.sample_rate)
             && rate > 0
         {
             duration = std::time::Duration::from_secs_f64(n_frames as f64 / rate as f64);
@@ -376,88 +415,77 @@ fn probe_symphonia_at(path: &Path, skip: u64) -> Option<FallbackProbe> {
     let mut genres = Vec::new();
     let mut moods = Vec::new();
     let mut bpm = None;
-    let mut composers = Vec::new();
+    let mut people = Vec::new();
     let mut languages = Vec::new();
     let mut label = None;
     let mut compilation = false;
     let mut cover_data = None;
 
-    let mut collect_metadata = |rev: &symphonia::core::meta::MetadataRevision| {
-        for tag in rev.tags() {
-            let clean_val = |v: &symphonia::core::meta::Value| {
-                let s = v.to_string();
-                let trimmed = s.trim();
-                if trimmed.is_empty() {
-                    None
-                } else {
-                    Some(trimmed.to_owned())
-                }
+    let mut collect_metadata = |container: &MetadataContainer| {
+        for tag in &container.tags {
+            let Some(std) = &tag.std else { continue };
+            let text = || {
+                let trimmed = tag.raw.value.to_string().trim().to_owned();
+                (!trimmed.is_empty()).then_some(trimmed)
             };
-            match tag.std_key {
-                Some(StandardTagKey::TrackTitle) if title.is_none() => {
-                    title = clean_val(&tag.value);
+            match std {
+                StandardTag::TrackTitle(_) if title.is_none() => title = text(),
+                StandardTag::Artist(_) if artist.is_none() => artist = text(),
+                StandardTag::Album(_) if album.is_none() => album = text(),
+                StandardTag::AlbumArtist(_) if album_artist.is_none() => album_artist = text(),
+                StandardTag::TrackNumber(n) if track_number == 0 => {
+                    track_number = u32::try_from(*n).unwrap_or_default();
                 }
-                Some(StandardTagKey::Artist) if artist.is_none() => {
-                    artist = clean_val(&tag.value);
+                StandardTag::DiscNumber(n) if disc_number == 0 => {
+                    disc_number = u32::try_from(*n).unwrap_or_default();
                 }
-                Some(StandardTagKey::Album) if album.is_none() => {
-                    album = clean_val(&tag.value);
+                StandardTag::MusicBrainzReleaseType(_) => release.extend(text()),
+                StandardTag::Genre(_) => genres.extend(text()),
+                StandardTag::Mood(_) => moods.extend(text()),
+                StandardTag::Bpm(_) if bpm.is_none() => {
+                    bpm = parse_bpm(&tag.raw.value.to_string());
                 }
-                Some(StandardTagKey::AlbumArtist) if album_artist.is_none() => {
-                    album_artist = clean_val(&tag.value);
+                StandardTag::Composer(_) => people.extend(text().map(|name| ("Composer", name))),
+                StandardTag::Lyricist(_) => people.extend(text().map(|name| ("Lyricist", name))),
+                StandardTag::Writer(_) => people.extend(text().map(|name| ("Writer", name))),
+                StandardTag::Arranger(_) => people.extend(text().map(|name| ("Arranger", name))),
+                StandardTag::Conductor(_) => {
+                    people.extend(text().map(|name| ("Conductor", name)));
                 }
-                Some(StandardTagKey::TrackNumber) if track_number == 0 => {
-                    if let Ok(n) = tag.value.to_string().parse() {
-                        track_number = n;
-                    }
+                StandardTag::Performer(_) => {
+                    people.extend(text().map(|name| ("Performer", name)));
                 }
-                Some(StandardTagKey::DiscNumber) if disc_number == 0 => {
-                    if let Ok(n) = tag.value.to_string().parse() {
-                        disc_number = n;
-                    }
+                StandardTag::Remixer(_) => people.extend(text().map(|name| ("Remixer", name))),
+                StandardTag::Producer(_) => people.extend(text().map(|name| ("Producer", name))),
+                StandardTag::Engineer(_) => people.extend(text().map(|name| ("Engineer", name))),
+                StandardTag::MixEngineer(_) => {
+                    people.extend(text().map(|name| ("Mixing engineer", name)));
                 }
-                Some(StandardTagKey::MusicBrainzReleaseType) => {
-                    release.extend(clean_val(&tag.value));
-                }
-                Some(StandardTagKey::Genre) => {
-                    genres.extend(clean_val(&tag.value));
-                }
-                Some(StandardTagKey::Mood) => {
-                    moods.extend(clean_val(&tag.value));
-                }
-                Some(StandardTagKey::Bpm) if bpm.is_none() => {
-                    bpm = parse_bpm(&tag.value.to_string());
-                }
-                Some(StandardTagKey::Composer) => {
-                    composers.extend(clean_val(&tag.value));
-                }
-                Some(StandardTagKey::Language) => {
-                    languages.extend(clean_val(&tag.value));
-                }
-                Some(StandardTagKey::Label) if label.is_none() => {
-                    label = clean_val(&tag.value);
-                }
-                Some(StandardTagKey::Compilation) => {
-                    compilation |= flagged(&tag.value.to_string());
-                }
-                Some(StandardTagKey::Date) if release_date.is_none() => {
-                    release_date = music::ReleaseDate::parse(&tag.value.to_string());
+                StandardTag::MixDj(_) => people.extend(text().map(|name| ("DJ mixer", name))),
+                StandardTag::Language(_) => languages.extend(text()),
+                StandardTag::Label(_) if label.is_none() => label = text(),
+                StandardTag::CompilationFlag(on) => compilation |= *on,
+                StandardTag::RecordingDate(_) | StandardTag::ReleaseDate(_)
+                    if release_date.is_none() =>
+                {
+                    release_date = music::ReleaseDate::parse(&tag.raw.value.to_string());
                 }
                 _ => {}
             }
         }
         if cover_data.is_none()
-            && let Some(visual) = rev.visuals().first()
+            && let Some(visual) = container.visuals.first()
         {
-            cover_data = Some((visual.data.to_vec(), visual.media_type.clone()));
+            let media_type = visual.media_type.clone().unwrap_or_default();
+            cover_data = Some((visual.data.to_vec(), media_type));
         }
     };
 
-    if let Some(meta) = probed.metadata.get().as_ref().and_then(|m| m.current()) {
-        collect_metadata(meta);
-    }
-    if let Some(meta) = probed.format.metadata().current() {
-        collect_metadata(meta);
+    if let Some(revision) = format.metadata().current() {
+        collect_metadata(&revision.media);
+        for track in &revision.per_track {
+            collect_metadata(&track.metadata);
+        }
     }
 
     Some(FallbackProbe {
@@ -473,7 +501,7 @@ fn probe_symphonia_at(path: &Path, skip: u64) -> Option<FallbackProbe> {
         genres,
         moods,
         bpm,
-        composers,
+        people,
         languages,
         label,
         compilation,
@@ -526,19 +554,12 @@ pub fn track_from_file(
         duration = fb.duration;
     }
 
-    // Last resort: `lofty` failed to open the tag at all, which also means `probe_symphonia`'s
-    // own text-frame reading gave up on it (its id3v2-skip retry above only ever recovers
-    // duration, never metadata, since that retry starts past the whole tag on purpose). This
-    // hand-rolled reader skips a frame it doesn't understand by its declared size alone, so it
-    // can still recover the other, perfectly well-formed frames around it.
-    let lenient = tag.is_none().then(|| id3::read(path)).flatten();
-    let readable = tagged.is_some() || fallback.is_some() || lenient.is_some();
+    let readable = tagged.is_some() || fallback.is_some();
 
     let (inferred_title, inferred_artist) = infer_from_stem(&file_stem(path));
 
     let name = clean(tag.and_then(Accessor::title))
         .or_else(|| fallback.as_ref().and_then(|fb| fb.title.clone()))
-        .or_else(|| lenient.as_ref().and_then(|l| l.title.clone()))
         .or(inferred_title)
         .unwrap_or_else(|| file_stem(path));
 
@@ -546,7 +567,6 @@ pub fn track_from_file(
     let artist = (!artist_names.is_empty())
         .then(|| artist_names.join(", "))
         .or_else(|| fallback.as_ref().and_then(|fb| fb.artist.clone()))
-        .or_else(|| lenient.as_ref().and_then(|l| l.artist.clone()))
         .or_else(|| artist_hint.map(str::to_owned))
         .or(inferred_artist)
         .unwrap_or_else(|| "Unknown Artist".to_owned());
@@ -555,15 +575,13 @@ pub fn track_from_file(
     let album_artist_names = one_or_many(tag, Field::AlbumArtist);
     let album_artist = (!album_artist_names.is_empty())
         .then(|| album_artist_names.join(", "))
-        .or_else(|| fallback.as_ref().and_then(|fb| fb.album_artist.clone()))
-        .or_else(|| lenient.as_ref().and_then(|l| l.album_artist.clone()));
+        .or_else(|| fallback.as_ref().and_then(|fb| fb.album_artist.clone()));
     let album_artists = album_artist
         .as_deref()
         .map_or_else(Vec::new, |name| artist_refs(name, album_artist_names));
 
     let album_name = clean(tag.and_then(Accessor::album))
         .or_else(|| fallback.as_ref().and_then(|fb| fb.album.clone()))
-        .or_else(|| lenient.as_ref().and_then(|l| l.album.clone()))
         .or_else(|| album_hint.map(str::to_owned))
         .unwrap_or_default();
 
@@ -575,7 +593,7 @@ pub fn track_from_file(
                 .map(|fb| fb.track_number)
                 .filter(|n| *n > 0)
         })
-        .or_else(|| lenient.as_ref().and_then(|l| l.track_number))
+        .or_else(|| numbered(&file_stem(path)).map(|(number, _)| number))
         .unwrap_or(0);
 
     let disc_number = tag
@@ -586,19 +604,12 @@ pub fn track_from_file(
                 .map(|fb| fb.disc_number)
                 .filter(|n| *n > 0)
         })
-        .or_else(|| lenient.as_ref().and_then(|l| l.disc_number))
         .unwrap_or(0);
 
     let mut cover = extract_cover(tag, cache_dir);
     if cover.is_none()
         && let Some(ref fb) = fallback
         && let Some((ref data, ref mime)) = fb.cover_data
-    {
-        cover = cache_image_data(data, mime, cache_dir);
-    }
-    if cover.is_none()
-        && let Some(ref l) = lenient
-        && let Some((ref data, ref mime)) = l.cover
     {
         cover = cache_image_data(data, mime, cache_dir);
     }
@@ -618,9 +629,8 @@ pub fn track_from_file(
                 i32::from(date.day.unwrap_or_default()),
             )
         })
-        .or_else(|| fallback.as_ref()?.release_date)
-        .or_else(|| music::ReleaseDate::from_parts(lenient.as_ref()?.year?, 0, 0));
-    let year = release_date.map(|date| date.year() as i32);
+        .or_else(|| fallback.as_ref()?.release_date);
+    let year = release_date.map_or(0, |date| date.year() as i32);
 
     let release = match tag {
         Some(tag) => release_type(
@@ -633,7 +643,7 @@ pub fn track_from_file(
             .and_then(|fb| release_type(fb.release.iter().map(String::as_str), fb.compilation)),
     };
 
-    let (genres, moods, bpm, composers, languages, label) = match (tag, fallback) {
+    let (genres, moods, bpm, languages, label) = match (tag, fallback) {
         (Some(tag), _) => {
             let listed = |key| clean_multiple(tag.get_strings(key));
             (
@@ -642,7 +652,6 @@ pub fn track_from_file(
                 [ItemKey::Bpm, ItemKey::IntegerBpm]
                     .into_iter()
                     .find_map(|key| parse_bpm(tag.get_string(key)?)),
-                listed(ItemKey::Composer),
                 listed(ItemKey::Language),
                 listed(ItemKey::Label)
                     .into_iter()
@@ -655,57 +664,38 @@ pub fn track_from_file(
             fb.genres,
             fb.moods,
             fb.bpm,
-            fb.composers,
             fb.languages,
             fb.label.unwrap_or_default(),
         ),
         (None, None) => Default::default(),
     };
-    // The view credits the track artists itself only while the track has no credits at all.
-    let credits = match composers.is_empty() {
-        true => Vec::new(),
-        false => track_artist_refs
-            .iter()
-            .map(|artist| Credit {
-                name: artist.name.clone(),
-                role: "Main artist".to_owned(),
-                id: artist.id.clone(),
-            })
-            .chain(composers.into_iter().map(|name| Credit {
-                name,
-                role: "Composer".to_owned(),
-                id: None,
-            }))
-            .collect(),
-    };
-
     Some(Tagged {
         track: Track {
             id: Some(track_id(path)),
             name,
+            subtitle_len: 0,
             playable: is_playable(path),
-            artists: artist,
-            artist_refs: track_artist_refs,
-            album: album_name,
-            album_artist: album_artist.clone().unwrap_or_default(),
-            album_id,
-            cover,
+            artists: artist.into(),
+            artist_refs: track_artist_refs.into(),
+            album: album_name.into(),
+            album_artist: album_artist.as_deref().unwrap_or_default().into(),
+            album_id: album_id.map(ItemId::local),
+            cover: cover.map(Into::into),
             duration,
             added_at: modified_at(path),
-            added_by: None,
-            playcount: None,
             popularity: 0,
             explicit: false,
             track_number,
             disc_number,
-            isrc: None,
             release_date,
             genres,
-            tags: Vec::new(),
-            moods,
-            bpm,
-            languages: languages.iter().map(|code| language_code(code)).collect(),
-            credits,
+            meta: TrackMeta {
+                moods,
+                bpm,
+                languages: languages.iter().map(|code| language_code(code)).collect(),
+                ..TrackMeta::default()
+            }
+            .into(),
         },
         fingerprint: None,
         readable,
@@ -742,9 +732,11 @@ pub fn album_from_tracks(
         .map(|artist| artist.name.as_str())
         .collect::<Vec<_>>()
         .join(", ");
-    let cover = tracks.iter().find_map(|track| track.cover.clone());
+    let cover = tracks
+        .iter()
+        .find_map(|track| track.cover.as_deref().map(str::to_owned));
     Album {
-        id: id.to_owned(),
+        id: ItemId::local(id),
         name: name.to_owned(),
         artists,
         artist_refs: artist_refs.to_vec(),
@@ -797,6 +789,12 @@ pub(super) fn artists(tag: &Tag) -> Vec<String> {
     one_or_many(Some(tag), Field::TrackArtist)
 }
 
+/// The individual album artists, preferring ALBUMARTISTS over ALBUMARTIST without splitting any
+/// value.
+pub(super) fn album_artists(tag: &Tag) -> Vec<String> {
+    one_or_many(Some(tag), Field::AlbumArtist)
+}
+
 /// The folder an untagged track's album is keyed by. A disc folder such as `CD1` or `Disc 2`
 /// stands for the album folder above it, so a multi-disc rip still makes one album.
 pub(super) fn album_folder(path: &Path) -> &Path {
@@ -844,12 +842,14 @@ fn folder_cover(dir: &Path) -> Option<String> {
     cover_among(&images)
 }
 
-/// Whether a file of this name could be a folder's album art or artist portrait, ignoring case.
+/// Whether a file of this name could be a folder's album art, artist portrait or artist banner,
+/// ignoring case.
 pub(super) fn is_art(name: &OsStr) -> bool {
     let name = name.to_string_lossy();
     COVER_NAMES
         .iter()
         .chain(ARTIST_NAMES)
+        .chain(BANNER_NAMES)
         .any(|known| name.eq_ignore_ascii_case(known))
 }
 
@@ -861,6 +861,11 @@ pub(super) fn cover_among(images: &[PathBuf]) -> Option<String> {
 /// The artist portrait among a folder's `images`, by the first of [`ARTIST_NAMES`] one matches.
 pub(super) fn portrait_among(images: &[PathBuf]) -> Option<String> {
     among(images, ARTIST_NAMES)
+}
+
+/// The artist banner among a folder's `images`, by the first of [`BANNER_NAMES`] one matches.
+pub(super) fn banner_among(images: &[PathBuf]) -> Option<String> {
+    among(images, BANNER_NAMES)
 }
 
 fn among(images: &[PathBuf], names: &[&str]) -> Option<String> {
@@ -928,12 +933,90 @@ fn cache_image_data(data: &[u8], media_type_or_ext: &str, cache_dir: &Path) -> O
     let hash = hasher.finish();
 
     let dir = cache_dir.join(EMBEDDED_COVERS);
-    std::fs::create_dir_all(&dir).ok()?;
     let dest = dir.join(format!("{hash:016x}.{extension}"));
-    if !dest.exists() {
-        std::fs::write(&dest, data).ok()?;
+    match std::fs::metadata(&dest) {
+        Ok(kept) => mark_used(&dest, &kept),
+        Err(_) => keep_whole(&dir, &dest, data)
+            .inspect_err(|error| log::warn!("local: cannot keep a cover: {error}"))
+            .ok()?,
     }
     Some(format!("file://{}", dest.display()))
+}
+
+/// Marks a kept picture as taken out again, so [`forget_unused_covers`] counts its age from now.
+/// A mark younger than [`MARKED_AGAIN`] is left as it is.
+fn mark_used(dest: &Path, kept: &std::fs::Metadata) {
+    let fresh = kept
+        .modified()
+        .ok()
+        .and_then(|modified| modified.elapsed().ok())
+        .is_some_and(|age| age < MARKED_AGAIN);
+    if fresh {
+        return;
+    }
+    let marked = std::fs::File::options()
+        .write(true)
+        .open(dest)
+        .and_then(|file| file.set_modified(SystemTime::now()));
+    if let Err(error) = marked {
+        log::debug!("local: cannot mark a cover used: {error}");
+    }
+}
+
+/// Writes `data` to `dest` in `dir` through a file of its own that is renamed into place, so the
+/// scan threads that find the same cover in every track of an album never read one half written.
+/// The folder is made only when it is missing, which is once.
+fn keep_whole(dir: &Path, dest: &Path, data: &[u8]) -> std::io::Result<()> {
+    let mut file = match tempfile::NamedTempFile::new_in(dir) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            std::fs::create_dir_all(dir)?;
+            tempfile::NamedTempFile::new_in(dir)?
+        }
+        Err(error) => return Err(error),
+    };
+    file.write_all(data)?;
+    match file.persist(dest) {
+        Ok(_) => Ok(()),
+        // another thread put the same picture there first, which Windows will not replace
+        Err(_) if dest.exists() => Ok(()),
+        Err(error) => Err(error.error),
+    }
+}
+
+/// Deletes the pictures taken out of tags that no file of the library holds any more and that
+/// are older than [`UNUSED_COVERS`]. `kept` are the covers of every file the index keeps, as the
+/// tracks carry them.
+pub(super) fn forget_unused_covers<'a>(cache_dir: &Path, kept: impl Iterator<Item = &'a str>) {
+    let dir = cache_dir.join(EMBEDDED_COVERS);
+    let prefix = format!("file://{}", dir.display());
+    let kept: HashSet<&str> = kept
+        .filter_map(|cover| cover.strip_prefix(&prefix))
+        .map(|name| name.trim_start_matches(['/', '\\']))
+        .collect();
+    let Ok(listing) = std::fs::read_dir(&dir) else {
+        return;
+    };
+    let Some(before) = SystemTime::now().checked_sub(UNUSED_COVERS) else {
+        return;
+    };
+    let mut forgotten = 0;
+    for entry in listing.flatten() {
+        let name = entry.file_name();
+        if name.to_str().is_some_and(|name| kept.contains(name)) {
+            continue;
+        }
+        let old = entry
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .is_ok_and(|modified| modified < before);
+        if old && std::fs::remove_file(entry.path()).is_ok() {
+            forgotten += 1;
+        }
+    }
+    if forgotten > 0 {
+        log::debug!("local: forgot {forgotten} covers no file holds any more");
+    }
 }
 
 /// The release type MusicBrainz tags name, `None` when they name no type and no compilation flag.
@@ -977,6 +1060,56 @@ fn language_code(code: &str) -> String {
     short.to_owned()
 }
 
+/// Everyone a file's tags credit beyond its artists, read from the file itself since the
+/// index keeps no credits. A file that cannot be read credits nobody.
+pub fn credits(path: &Path) -> Vec<Credit> {
+    let tagged = Probe::open(path).ok().and_then(|file| file.read().ok());
+    let tag = tagged
+        .as_ref()
+        .and_then(|file| file.primary_tag().or_else(|| file.first_tag()));
+    let people = match tag {
+        Some(tag) => CREDITED
+            .iter()
+            .flat_map(|(key, role)| {
+                clean_multiple(tag.get_strings(*key))
+                    .into_iter()
+                    .map(move |name| (*role, name))
+            })
+            .collect(),
+        None => probe_symphonia(path)
+            .map(|probe| probe.people)
+            .unwrap_or_default(),
+    };
+    people
+        .into_iter()
+        .map(|(role, name)| {
+            let (name, role) = match role {
+                "Performer" => performer(name),
+                role => (name, role.to_owned()),
+            };
+            Credit {
+                name,
+                role,
+                id: None,
+                section: None,
+            }
+        })
+        .collect()
+}
+
+/// A performer tag as a name and a role. Taggers write the instrument after the name, as in
+/// `Finn Guest (guitar)`, and a tag without one credits a plain performer.
+fn performer(tag: String) -> (String, String) {
+    if let Some((name, instrument)) = tag
+        .strip_suffix(')')
+        .and_then(|rest| rest.rsplit_once(" ("))
+        .filter(|(name, instrument)| !name.trim().is_empty() && !instrument.trim().is_empty())
+    {
+        return (name.trim().to_owned(), Credit::role_name(instrument));
+    }
+    (tag, "Performer".to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -993,16 +1126,16 @@ mod tests {
             },
             "album_artist": "New Order",
             "album_artists": [],
-            "year": null,
+            "year": 0,
             "release": null,
             "label": "",
         });
         let tagged: Tagged = serde_json::from_value(row).unwrap();
-        assert_eq!(tagged.track.album_artist, "");
+        assert_eq!(&*tagged.track.album_artist, "");
         let restored = tagged.restored().track;
-        assert_eq!(restored.album_artist, "New Order");
+        assert_eq!(&*restored.album_artist, "New Order");
         assert_eq!(restored.genres, ["Synth-pop"]);
-        assert!(restored.tags.is_empty());
+        assert!(restored.meta.tags.is_empty());
     }
 
     #[test]
@@ -1017,6 +1150,30 @@ mod tests {
         let (title, artist) = infer_from_stem("01 - Bohemian Rhapsody");
         assert_eq!(title.as_deref(), Some("Bohemian Rhapsody"));
         assert_eq!(artist, None);
+    }
+
+    #[test]
+    fn a_file_without_a_track_tag_takes_its_number_from_its_name() {
+        let root = tempfile::tempdir().unwrap();
+        let tagged = |name: &str, comments: &[&str]| {
+            let path = root.path().join(name);
+            crate::tags::tests::flac(&path, comments);
+            track_from_file(&path, None, None, root.path())
+                .unwrap()
+                .track
+        };
+
+        let untagged = tagged(
+            "11 - Ain't She Sweet (Remastered).flac",
+            &["TITLE=Ain't She Sweet (Remastered)", "ALBUM=Anthology 1"],
+        );
+        assert_eq!(untagged.track_number, 11);
+
+        let tagged = tagged(
+            "11 - Free As A Bird.flac",
+            &["TITLE=Free As A Bird", "TRACKNUMBER=2"],
+        );
+        assert_eq!(tagged.track_number, 2);
     }
 
     #[test]
@@ -1116,7 +1273,7 @@ mod tests {
             .track;
         assert!(track.playable);
         assert_eq!(track.name, "Chann Vi Gawah");
-        assert_eq!(track.artists, "Madhav Mahajan");
+        assert_eq!(&*track.artists, "Madhav Mahajan");
         assert_eq!(track.duration.as_secs(), 252);
     }
 

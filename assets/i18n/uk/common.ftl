@@ -29,6 +29,13 @@ common-not-now = Не зараз
 common-not-connected = Не підключено
 common-sonora = Sonora
 common-more-count = +{ $count }
+option-variants = Варіанти: { $name }
+table-sorted-ascending = Сортування за зростанням
+table-sorted-descending = Сортування за спаданням
+range-from = Від
+range-to = До
+rail-back = Прокрутити назад
+rail-forward = Прокрутити вперед
 number-group = { "\u00A0" }
 
 # units
@@ -36,21 +43,24 @@ unit-percent = { $value }%
 unit-db = { $value } дБ
 unit-hz = { $value } Гц
 unit-khz = { $value } кГц
+unit-bpm = { $value } BPM
 unit-kbps = { $value } кбіт/с
 unit-gb = { $value } ГБ
 unit-mb = { $value } МБ
-unit-fps = { $value } FPS
 unit-px = { $value } px
 runtime-seconds = { $seconds } с
 runtime-minutes = { $minutes } хв { $seconds } с
 runtime-hours = { $hours } год { $minutes } хв
 
 # navigation
-nav-history = Історія
+nav-history = Нещодавні
 nav-home = Головна
 nav-search = Пошук
 nav-library = Моя медіатека
+sidebar-library = Медіатека
 nav-settings = Налаштування
+account-manage = Мої акаунти
+account-label-numbered = { $label } ({ $number })
 nav-songs = Треки
 nav-albums = Альбоми
 nav-playlists = Плейлисти
@@ -58,6 +68,7 @@ nav-artists = Виконавці
 nav-local = Локальна музика
 nav-back = Назад
 nav-forward = Вперед
+nav-trail = Історія переходів
 nav-sidebar = Показати або сховати бічну панель
 nav-sidebar-right = Показати або сховати текст і чергу
 nav-pinned = Закріплене
@@ -84,6 +95,20 @@ library-local-unconfigured = Налаштуйте локальну бібліо�
 
 # app menu
 app-refresh = Оновити
+app-dev-badge = dev
+app-dev-build = Складання для розробки
+app-dev-build-branch = Складання для розробки з гілки { $branch }
+downloads-active = Завантаження
+downloads-left = { $count ->
+    [one] Лишився { $count } трек
+    [few] Лишилося { $count } треки
+    [many] Лишилося { $count } треків
+   *[other] Лишилося { $count } треку
+}
+downloads-eta = Лишилося близько { $minutes } хв
+downloads-paused = Сервіс призупинив завантаження, продовжимо за { $seconds } с
+downloads-cancel = Скасувати завантаження
+downloads-cancel-all = Скасувати всі завантаження
 app-sign-out = Вийти
 app-quit = Вихід
 app-settings = Налаштування…
@@ -96,6 +121,8 @@ app-window = Вікно
 app-close-window = Закрити вікно
 app-minimize = Згорнути
 app-zoom = Змінити масштаб
+window-maximize = Розгорнути
+window-restore = Відновити
 
 # tray menu
 tray-show = Показати Sonora
@@ -110,6 +137,8 @@ column-artist = Виконавець
 column-album = Альбом
 column-genre = Жанр
 column-date-added = Дата додавання
+column-date-liked = В улюбленому з
+column-random = Випадковий порядок
 column-added-by = Додав
 column-modified = Змінено
 column-length = Тривалість
@@ -131,18 +160,22 @@ filter-album = Фільтр треків альбому
 filter-reset = Скинути фільтри
 filter-duration = Тривалість
 filter-year = Рік
-filter-hide-explicit = Приховати з ненормативною лексикою
+filter-tracks = Треки
+filter-hide-explicit = Приховати 18+
 filter-favorites = Лише улюблене
 filter-downloaded = Завантажене
 filter-owned = Мої
+filter-local-only = Лише локальні
+filter-streaming-only = Лише стримінг
 
 # view
 view-list = Список
-view-cards = Картки
+view-cards = Сітка
 
 # toolbar
 tool-sort = Сортування
 tool-filters = Фільтри
+tool-account = Акаунт
 
 # release kinds
 release-album = Альбом
@@ -155,6 +188,7 @@ kind-song = Трек
 kind-artist = Виконавець
 kind-album = Альбом
 kind-playlist = Плейлист
+kind-folder = Папка
 
 # song languages
 language-ar = Арабська
@@ -186,6 +220,18 @@ count-tracks =
         [few] { $count } треки
        *[other] { $count } треків
     }
+count-playlists =
+    { $count ->
+        [one] { $count } плейлист
+        [few] { $count } плейлисти
+       *[other] { $count } плейлистів
+    }
+count-folders =
+    { $count ->
+        [one] { $count } папка
+        [few] { $count } папки
+       *[other] { $count } папок
+    }
 
 # dates
 date-just-now = Щойно
@@ -199,6 +245,7 @@ date-minutes-ago =
 date-today = Сьогодні о { $time }
 date-yesterday = Вчора о { $time }
 date-time = { $date }, { $time }
+date-month-year = { $month } { $year }
 date-full = { $day } { $month } { $year }
 month-1 = січ.
 month-2 = лют.

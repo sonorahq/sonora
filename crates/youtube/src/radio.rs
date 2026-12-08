@@ -90,8 +90,7 @@ fn panel(response: &Value, key: &str) -> (Vec<Track>, Option<String>) {
         .items(&["contents"])
         .iter()
         .filter_map(parse::panel_track)
-        .enumerate()
-        .map(|(index, track)| wire::track(track, index as u32))
+        .map(wire::track)
         .collect();
     let next = panel
         .items(&["continuations"])

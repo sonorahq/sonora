@@ -1,14 +1,24 @@
+members-title = Üyeler
+members-empty = Seninle birlikte kimlerin dinlediğini görmek için bir oturum başlat ya da bir oturuma katıl
+members-picked = Şu an çalan şarkıyı sıraya ekledi
+
 # login
 login-restoring = Kayıtlı oturumun denetleniyor…
 login-authorizing = Tarayıcında izin verilmesi bekleniyor…
+login-browser-confirmed = Oturum açıldı. Sonora'ya dönebilirsin.
 login-signed-in = { $name } olarak oturum açıldı
 login-failed-title = Oturum açılamadı
+login-window-title = { $provider } oturumu aç
 login-problem-region = Spotify, bulunduğun ülkeden oturum açılmasına izin vermiyor. Kendi ülkenden oturum aç ya da Spotify hesabındaki ülkeyi değiştir.
-login-problem-credentials = Kayıtlı Spotify oturumun artık geçerli değil. Sürdürmek için yeniden oturum aç.
+login-problem-credentials = Bu servis için kayıtlı oturumun artık geçerli değil. Sürdürmek için yeniden oturum aç.
+login-problem-password = Sunucu bu kullanıcı adını ve parolayı kabul etmedi. Bilgilerini denetleyip yeniden dene.
 login-problem-network = Sonora, müzik hizmetine ulaşamadı. İnternet bağlantını denetleyip yeniden dene.
-login-problem-cancelled = Oturum açmayı onaylamadan tarayıcı sayfasını kapattın. Bitirmek için yeniden başla.
+login-problem-blocked = Müzik servisi, ağından gelen bağlantıları reddediyor. VPN kullanıyorsan başka bir sunucu dene ya da VPN'i kapat.
+login-problem-cancelled = Oturum açma tarayıcıda onaylanmadı ya da süresi doldu. Bitirmek için yeniden başla.
 login-problem-refused = Spotify oturum açma isteğini geri çevirdi. Biraz bekleyip yeniden dene.
 login-problem-premium = Sonora, Spotify Premium üzerinden yayın yapar ve bu hesapta Premium yok. Sürdürmek için Premium bir hesapla oturum aç.
+login-problem-subscription = Bu Apple ID hesabında etkin abonelik yok.
+login-subscription-check = Apple Music'i denetle
 login-sign-in = { $provider } ile oturum aç
 login-connect-cookies = Çerezleri elle yapıştır
 login-cookie-open = { $provider } sitesini aç
@@ -34,15 +44,30 @@ login-guest-use = Konuk modunu kullan
 login-usage-consent = Sonora'yı kaç kişinin kullandığını tahmin etmemize yardımcı ol.
 login-device-code = Bu kodu { $url } adresinde gir
 login-server-title = Subsonic sunucuna bağlan
-login-server-detail = Herhangi bir Subsonic ya da OpenSubsonic sunucusunun (Navidrome, Airsonic, Gonic, …) adresini gir, sonra sunucu kullanıcı adın ve parolanla oturum aç. Oturum bu cihazda kalır.
+login-server-detail = Navidrome, Gonic ya da herhangi bir OpenSubsonic sunucusu.
 login-server-hint = https://muzik.ornek.com
+login-jellyfin-title = Jellyfin'e bağlan
+login-jellyfin-detail = Jellyfin hesabınla oturum aç.
+login-quick-connect = Quick Connect ile oturum aç
 login-username-hint = Kullanıcı adı
 login-password-hint = Parola
-login-server-submit = Bağlan
+login-server-submit = Oturum aç
 login-account-title = Bir hesap seç
 login-account-detail = Bu oturumda birden çok Google hesabı açık. Sonora'nın kullanacağı hesabı seç.
+login-profile-title = Profil seç
+login-profile-detail = Bu hesapta birden fazla profil var. Sonora'nın kullanacağı profili seç.
+login-server-pick-title = Bir sunucu seç
+login-server-pick-detail = Bu Plex hesabı birden fazla sunucu kullanabiliyor. Sonora'nın çalacağı sunucuyu seç.
+login-library-title = Bir müzik kitaplığı seç
+login-library-detail = Bu sunucuda birden fazla müzik kitaplığı var. Sonora'nın göstereceği kitaplığı seç.
 login-choose-title = { $provider } oturumu aç
 login-choose-detail = { $provider } için oturum açma yolunu seç.
+login-providers = Müzik servisleri
+login-welcome-title = Sonora'ya hoş geldin
+login-welcome-detail = Daha sonra Ayarlar'dan başka servisler ekleyebilirsin.
+login-or = veya
+login-offline-title = Çevrimdışı
+login-offline-use = Çevrimdışı sürdür
 
 # album and playlist pages
 
@@ -52,15 +77,23 @@ artist-monthly-listeners =
     { $count ->
        *[other] { $value } aylık dinleyici
     }
+artist-followers = { $count ->
+    [one] { $value } takipçi
+   *[other] { $value } takipçi
+}
 artist-popular = Popüler
 artist-popular-empty = Bu sanatçıdan çalınacak bir şey henüz yok
+artist-favorite-songs = Favori şarkıların
+artist-favorite-songs-count = { $count ->
+    [one] Favorilerinde { $count } şarkı
+   *[other] Favorilerinde { $count } şarkı
+}
 artist-releases = Yayınlar
 artist-filter-all = Tümü
 artist-filter-singles = Tekliler
 artist-filter-eps = EP'ler
 artist-appears-on = Yer aldığı yayınlar
 album-also-like = Bunları da sevebilirsin
-album-tab-artists = Sanatçılar
 album-label = ℗ { $label }
 
 # user profile page
@@ -80,15 +113,23 @@ user-playlists-empty = Henüz herkese açık çalma listesi yok
 home-quick-picks = Hızlı seçimler
 home-quick-picks-empty = Birkaç şarkı beğen, burada görünsünler
 home-recently-added = Son eklenenler
+home-newest-releases = En yeni yayınlar
 home-recently-played = Son çalınanlar
+home-most-played = En çok dinlenenler
 home-favorite-albums = Favori albümler
 home-artists = Sanatçılar
 home-collection-albums = Koleksiyonundaki albümler
 
+# powerbar (quick search)
+powerbar-title = Hızlı arama
+powerbar-open = Aç
+powerbar-song = Şarkıya git
+
 # search page
 search-placeholder = Ne dinlemek istersin?
-search-browse = Tümüne göz at
+search-browse = Göz at
 search-submit = Ara
+search-open-link = Bağlantıyı Sonora'da aç
 search-recent = Son aramalar
 search-forget = Geçmişten kaldır
 genre-empty = Burada henüz gösterilecek bir şey yok
@@ -108,6 +149,7 @@ song-eyebrow = Şarkı
 song-view-album = Albümü gör
 song-about = Bu şarkı hakkında
 song-album = Albüm
+song-album-artist = Albüm sanatçısı
 song-released = Yayınlanma
 song-streams = Dinlenme
 song-position = Sıra
@@ -119,14 +161,19 @@ song-credits = Katkıda bulunanlar
 song-performed-by = Seslendiren
 song-details = Türler ve ayrıntılar
 song-genres = Türler
+song-tempo = Tempo
+song-moods = Ruh hâlleri
+song-tags = Etiketler
 song-language = Dil
 song-content = İçerik
 song-explicit = Müstehcen
+song-local = Yerel dosya
 song-clean = Temiz
 artist-about = Sanatçı hakkında
 artist-about-fallback = Sanatçının popüler şarkılarını ve yayınlarını keşfet.
 artist-about-open = Sanatçıya git
 song-copyright = © { $notice }
+track-row-name = { $artists } – { $title }
 
 # tags
 tags-edit-title = Etiketleri düzenle
@@ -150,33 +197,3 @@ tags-composer = Besteci
 tags-publisher = Yayıncı
 tags-isrc = ISRC
 tags-comment = Yorum
-members-title = Üyeler
-members-empty = Seninle birlikte kimlerin dinlediğini görmek için bir oturum başlat ya da bir oturuma katıl
-login-problem-password = Sunucu bu kullanıcı adını ve parolayı kabul etmedi. Bilgilerini denetleyip yeniden dene.
-login-problem-subscription = Bu Apple ID hesabında etkin abonelik yok.
-login-subscription-check = Apple Music'i denetle
-login-jellyfin-title = Jellyfin'e bağlan
-login-jellyfin-detail = Jellyfin hesabınla oturum aç.
-login-quick-connect = Quick Connect ile oturum aç
-login-profile-title = Profil seç
-login-profile-detail = Bu hesapta birden fazla profil var. Sonora'nın kullanacağı profili seç.
-login-providers = Müzik servisleri
-login-welcome-title = Sonora'ya hoş geldin
-login-welcome-detail = Daha sonra Ayarlar'dan başka servisler ekleyebilirsin.
-login-or = veya
-artist-followers = { $count ->
-    [one] { $value } takipçi
-   *[other] { $value } takipçi
-}
-artist-favorite-songs = Favori şarkıların
-artist-favorite-songs-count = { $count ->
-    [one] Favorilerinde { $count } şarkı
-   *[other] Favorilerinde { $count } şarkı
-}
-home-most-played = En çok dinlenenler
-powerbar-title = Hızlı arama
-powerbar-open = Aç
-powerbar-song = Şarkıya git
-search-open-link = Bağlantıyı Sonora'da aç
-song-local = Yerel dosya
-track-row-name = { $artists } – { $title }

@@ -2,13 +2,16 @@
 //! file here holding the preview's own state and what draws it, framed by `framed`.
 //! The tab lays it across its column, under the page's title and above its first group.
 
+use music::ItemId;
 use std::cell::{Cell, RefCell};
 use std::hash::{BuildHasher as _, RandomState};
 use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::prelude::*;
-use gpui::{App, Context, Div, EdgesRefinement, Entity, Pixels, SharedString, Task, Window, div};
+use gpui::{
+    AnyElement, App, Context, EdgesRefinement, Entity, Pixels, SharedString, Task, Window, div,
+};
 use i18n::t;
 use state::Sonora;
 use ui::ActiveTheme as _;
@@ -55,12 +58,15 @@ pub(super) struct Stage {
 /// The track a preview shows, as much of it as the previews draw.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Sample {
-    pub(super) id: Option<String>,
+    pub(super) id: Option<music::TrackId>,
     pub(super) title: SharedString,
     pub(super) artist: SharedString,
     pub(super) album_artist: SharedString,
+    /// The first credited artist that has an artist page, whose picture the Discord badge can
+    /// show.
+    pub(super) artist_id: Option<ItemId>,
     pub(super) album: SharedString,
-    pub(super) album_id: Option<String>,
+    pub(super) album_id: Option<ItemId>,
     pub(super) cover: Option<String>,
     pub(super) duration: Duration,
 }
@@ -167,9 +173,14 @@ impl Sample {
             title: track.name.clone().into(),
             artist: track.artists.clone().into(),
             album_artist: track.album_artist.clone().into(),
+            artist_id: track
+                .artist_refs
+                .iter()
+                .filter(|artist| !artist.channel)
+                .find_map(|artist| artist.id.clone()),
             album: track.album.clone().into(),
             album_id: track.album_id.clone(),
-            cover: track.cover.clone(),
+            cover: track.cover.as_deref().map(str::to_owned),
             duration: track.duration,
         }
     }
@@ -181,6 +192,7 @@ impl Sample {
             title: t!("settings-preview-title"),
             artist: t!("settings-preview-artist"),
             album_artist: t!("settings-preview-artist"),
+            artist_id: None,
             album: t!("settings-preview-album"),
             album_id: None,
             cover: None,
@@ -191,7 +203,7 @@ impl Sample {
     /// The largest cover the app knows for the track, the one it was listed with otherwise.
     pub(super) fn large_cover(&self, cx: &App) -> Option<String> {
         self.album_id
-            .as_deref()
+            .as_ref()
             .and_then(|album| Sonora::global(cx).cover.read(cx).large_for(album))
             .map(str::to_owned)
             .or_else(|| self.cover.clone())
@@ -207,7 +219,7 @@ impl Tick {
         }
         let saved = match window.is_window_active() {
             true => None,
-            false => Sonora::global(cx).settings.read(cx).saver().interval(),
+            false => Sonora::global(cx).settings.read(cx).battery_saver(),
         };
         let wait = wait.max(saved.unwrap_or_default());
         self.pending.set(true);
@@ -224,45 +236,61 @@ impl Tick {
 /// rectangle, so a ring in the page colour, reaching a little past the frame, hides whatever
 /// `content` paints into the corners outside the rounding. The ring paints over the frame's
 /// neighbours by `CORNER_REACH` of the radius, which only ever lands on empty page.
-pub(super) fn framed(content: impl IntoElement, cx: &App) -> Div {
-    let theme = cx.theme();
-    // a ring whose inner edge is the frame's rounded outline covers each corner once its outer
-    // corner, rounded by the radius plus the reach, starts past the frame's own corner
-    let reach = theme.radius * CORNER_REACH;
-    let mut ring = div()
-        .absolute()
-        .top(-reach)
-        .left(-reach)
-        .right(-reach)
-        .bottom(-reach)
-        .rounded(theme.radius + reach)
-        .border_color(theme.background);
-    ring.style().border_widths = EdgesRefinement {
-        top: Some(reach.into()),
-        right: Some(reach.into()),
-        bottom: Some(reach.into()),
-        left: Some(reach.into()),
-    };
+#[derive(IntoElement)]
+pub(super) struct PreviewFrame {
+    content: AnyElement,
+}
 
-    div()
-        .relative()
-        .w_full()
-        .child(
-            div()
-                .w_full()
-                .overflow_hidden()
-                .rounded(theme.radius)
-                .child(content),
-        )
-        .when(reach > Pixels::ZERO, |this| this.child(ring))
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .rounded(theme.radius)
-                .border_1()
-                .border_color(theme.border),
-        )
+impl PreviewFrame {
+    pub(super) fn new(content: impl IntoElement) -> Self {
+        Self {
+            content: content.into_any_element(),
+        }
+    }
+}
+
+impl RenderOnce for PreviewFrame {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let content = self.content;
+        let theme = cx.theme();
+        // a ring whose inner edge is the frame's rounded outline covers each corner once its outer
+        // corner, rounded by the radius plus the reach, starts past the frame's own corner
+        let reach = theme.radius * CORNER_REACH;
+        let mut ring = div()
+            .absolute()
+            .top(-reach)
+            .left(-reach)
+            .right(-reach)
+            .bottom(-reach)
+            .rounded(theme.radius + reach)
+            .border_color(theme.background);
+        ring.style().border_widths = EdgesRefinement {
+            top: Some(reach.into()),
+            right: Some(reach.into()),
+            bottom: Some(reach.into()),
+            left: Some(reach.into()),
+        };
+
+        div()
+            .relative()
+            .w_full()
+            .child(
+                div()
+                    .w_full()
+                    .overflow_hidden()
+                    .rounded(theme.radius)
+                    .child(content),
+            )
+            .when(reach > Pixels::ZERO, |this| this.child(ring))
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(theme.radius)
+                    .border_1()
+                    .border_color(theme.border),
+            )
+    }
 }
 
 /// A fresh random number from the standard library's own seeding.

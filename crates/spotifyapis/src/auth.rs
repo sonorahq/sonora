@@ -484,6 +484,42 @@ impl OAuth {
         self.token().await.map(drop)
     }
 
+    /// Trades the account's bearer for a single-use authorization code that signs the Connect
+    /// device behind `client_id` in as this account. Spotify binds the code to the device's
+    /// PKCE `challenge` and DPoP key thumbprint `jkt`, so only that device can redeem it.
+    pub(crate) async fn pairing_code(
+        self: &Arc<Self>,
+        client_id: &str,
+        challenge: &str,
+        jkt: &str,
+    ) -> Result<String> {
+        let token = self.token().await?;
+        let response = exchange([
+            (
+                "grant_type",
+                "urn:ietf:params:oauth:grant-type:token-exchange",
+            ),
+            ("subject_token", &token),
+            (
+                "subject_token_type",
+                "urn:ietf:params:oauth:token-type:access_token",
+            ),
+            (
+                "requested_token_type",
+                "urn:spotify:params:oauth:authorization_code",
+            ),
+            ("client_id", &self.client_id),
+            ("resource", "urn:spotify:resources:connect"),
+            ("scope", "streaming"),
+            ("audience", client_id),
+            ("code_challenge", challenge),
+            ("code_challenge_method", "S256"),
+            ("dpop_jkt", jkt),
+        ])
+        .await?;
+        Ok(response.access_token)
+    }
+
     /// Uses the cached bearer until it expires. Rotated refresh grants are persisted atomically.
     pub(crate) async fn token(self: &Arc<Self>) -> Result<String> {
         let auth = self.clone();

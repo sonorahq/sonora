@@ -1,32 +1,37 @@
 mod layout;
 
-use std::cell::Cell as StdCell;
+use std::cell::{Cell as StdCell, RefCell};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
-use std::ops::Range;
+use std::ops::{Range, RangeInclusive};
+use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
     AbsoluteLength, AnyElement, App, Context, Corners, Div, DragMoveEvent, Empty, Entity,
-    EventEmitter, FocusHandle, Focusable, Global, Interactivity, MouseButton, MouseDownEvent,
-    MouseUpEvent, Pixels, Point, ScrollHandle, SharedString, Stateful, StyleRefinement, TextAlign,
-    Window, actions, div, point, px, svg,
+    EventEmitter, FocusHandle, Focusable, FontWeight, Global, Interactivity, MouseButton,
+    MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollHandle, SharedString, Stateful,
+    StyleRefinement, TextAlign, WeakEntity, Window, actions, div, point, px, rems, svg,
 };
 
 use i18n::t;
 
-use crate::artwork::{PREFETCH_REACH, Prefetch};
+use crate::artwork::{PREFETCH_REACH, Prefetch, artwork_epoch};
 use crate::drag::{Edge, drop_gap, drop_marker};
 use crate::filters::FilterChange;
-use crate::glass::{bar_surface, blurring, popover_surface};
+use crate::glass::{Glass as _, blurring};
+use crate::input::SelectAll;
+use crate::layout::Steady;
 use crate::menu::{Menu, MenuItem};
-use crate::metrics::{snapped, text_width};
+use crate::metrics::{Metrics, Text, snapped, text_width};
 use crate::motion::Glowing as _;
 use crate::pin::{DraggedPin, Pin, Pinnable, Spot};
 use crate::popup::Popup;
+use crate::scrollbar::Scrollbar;
+use crate::scroller::MiddleScrolling as _;
 use crate::skeleton::Skeleton;
 use crate::theme::ActiveTheme as _;
-use crate::tooltip::{Perch, Tipped as _};
+use crate::tooltip::{ClippedText, Perch, Tipped as _};
 use crate::{Filter, SortAxis};
 
 pub use layout::{ColumnSpec, Layout, Sort, Sorting, Width, rank};
@@ -37,6 +42,11 @@ actions!(
     [
         SelectNext,
         SelectPrevious,
+        PageDown,
+        PageUp,
+        SelectFirst,
+        SelectLast,
+        SelectAllRows,
         Deselect,
         Activate,
         Remove,
@@ -47,21 +57,37 @@ actions!(
 
 pub const TABLE_CONTEXT: &str = "Table";
 
+/// The hover group of a column head, which shows the sort arrow of an unsorted column.
+const HEAD_GROUP: &str = "table-head";
+const SORT_ARROW: Pixels = px(12.);
 const MIN_CELL: Pixels = px(24.);
 const GRIP: Pixels = px(9.);
 /// Rows kept ready past the visible ones: two below, and one above so a row emerging
 /// from behind the head is already drawn rather than popping in as the head lifts.
 const OVERSCAN: usize = 2;
 const OVERSCAN_ABOVE: usize = 1;
-/// How tall a skeleton bar stands against its row.
+/// How tall a skeleton bar stands against a single-line row.
 const SKELETON_BAR: f32 = 0.3;
+/// How much of its text line a skeleton bar fills when the cell stacks two lines.
+const SKELETON_LINE: f32 = 0.8;
+/// How far the bar for the folded line under a title reaches against the title's bar.
+const SKELETON_UNDER: f32 = 0.6;
 /// How far a skeleton bar reaches across its cell, stepped by row and column so the column
 /// edges do not line up into a grid.
 const SKELETON_REACH: [f32; 5] = [0.6, 0.85, 0.45, 0.7, 0.55];
+/// The widest a skeleton bar's cell counts as, in body text ems, so a bar in a wide column stays
+/// about as long as the text that will replace it.
+const SKELETON_TEXT: f32 = 16.;
 
 pub const ROW_GROUP: &str = "table-row";
+/// The line height, in ems, of a title and of the folded line under it, tighter than body text
+/// so the two read as one entry.
+pub const STACKED_LEADING: f32 = 1.1;
 /// The rule under a row, which its own height includes.
 const ROW_RULE: Pixels = px(1.);
+/// The share of its slot a section heading leaves empty above itself, so it sits against the
+/// rows it heads rather than reading as one more row.
+const HEADING_LIFT: f32 = 0.35;
 /// The list a row dragged within its own table names, so a drop on another row can tell it
 /// from a pin dragged in from elsewhere.
 const ROWS: &str = "table-rows";
@@ -87,6 +113,19 @@ pub struct Cell<F> {
     pub align: TextAlign,
     pub display: usize,
     pub row: usize,
+    /// The folded column this cell draws on a second line under its own value.
+    pub carries: Option<F>,
+    /// Whether the row shows a tooltip of its own, which the cell's clipped text leaves alone.
+    pub tipped: bool,
+    /// Whether the row folds a column under its title, so a text column can step down a size and
+    /// let the title lead.
+    pub stacked: bool,
+    /// Whether section headings stand over the rows, so a cell can leave out what its heading
+    /// already says.
+    pub sectioned: bool,
+    /// The row's place among the shown rows the source numbers, from zero. It equals `display`
+    /// unless rows the source leaves unnumbered, such as folders, come before it.
+    pub place: usize,
 }
 
 impl<F> Cell<F> {
@@ -100,6 +139,23 @@ impl<F> Cell<F> {
 
     pub fn middle(&self) -> Div {
         self.box_of(div()).flex().items_center()
+    }
+
+    /// The same cell without its field, for an element that picks its frame only as it renders.
+    pub fn bare(&self) -> Cell<()> {
+        Cell {
+            field: (),
+            width: self.width,
+            height: self.height,
+            align: self.align,
+            display: self.display,
+            row: self.row,
+            carries: self.carries.as_ref().map(|_| ()),
+            tipped: self.tipped,
+            stacked: self.stacked,
+            sectioned: self.sectioned,
+            place: self.place,
+        }
     }
 
     fn box_of(&self, base: Div) -> Div {
@@ -135,6 +191,13 @@ pub trait TableSource: 'static {
     fn sorts_by(&self, field: Self::Field, cx: &App) -> bool {
         self.populated(field, cx)
     }
+
+    /// Whether sorting by a field has a direction. A field that shuffles the rows says no, and the
+    /// Sort menu draws no arrow for it and a click only turns it on or off.
+    fn directed(&self, _field: Self::Field) -> bool {
+        true
+    }
+
     fn cell(&self, cell: Cell<Self::Field>, cx: &mut App) -> AnyElement;
 
     fn picking(&self) -> bool {
@@ -179,8 +242,53 @@ pub trait TableSource: 'static {
         None
     }
 
+    /// The section source `row` belongs to, such as the disc an album track sits on. A table
+    /// shown in the source's own order draws a heading over the first row of every run of rows
+    /// with one section.
+    fn section(&self, _row: usize, _cx: &App) -> Option<u32> {
+        None
+    }
+
+    /// The text of the heading over `section`, read every frame the heading is in view.
+    fn heading(&self, _section: u32, _cx: &App) -> SharedString {
+        SharedString::default()
+    }
+
+    /// The icon drawn in the first column of the heading over `section`.
+    fn heading_icon(&self, _section: u32, _cx: &App) -> Option<&'static str> {
+        None
+    }
+
     fn compare(&self, _field: Self::Field, a: usize, b: usize, _cx: &App) -> Ordering {
         a.cmp(&b)
+    }
+
+    /// Puts `rows` in `direction` order by `field`, keeping rows that tie in the order given.
+    /// The default compares pairs through `compare`. A source whose comparison reads entities
+    /// overrides this to read what it needs once per sort.
+    fn sort(&self, field: Self::Field, direction: Sort, rows: &mut [usize], cx: &App) {
+        match direction {
+            Sort::Ascending => rows.sort_by(|&a, &b| self.compare(field, a, b, cx)),
+            Sort::Descending => rows.sort_by(|&a, &b| self.compare(field, b, a, cx)),
+        }
+    }
+
+    /// Whether `row` shows at all, before any search or filter. A row that belongs elsewhere,
+    /// as a playlist listed inside its folder, answers `false`.
+    fn listed(&self, _row: usize, _cx: &App) -> bool {
+        true
+    }
+
+    /// Whether `row` comes before every row that does not, whichever way the table is sorted,
+    /// as a folder leads the playlists beside it.
+    fn leads(&self, _row: usize, _cx: &App) -> bool {
+        false
+    }
+
+    /// Whether `row` takes a number in the index column. A row that does not, as a folder
+    /// among playlists, leaves the count to the rows after it.
+    fn numbered(&self, _row: usize, _cx: &App) -> bool {
+        true
     }
 
     fn matches(&self, _row: usize, _query: &str, _cx: &App) -> bool {
@@ -210,6 +318,12 @@ pub trait TableSource: 'static {
         false
     }
 
+    /// Whether every row stands as tall as a stacked one at these `metrics`, even when no column
+    /// folded under the title, so a row that names more under its title fits like its neighbours.
+    fn tall(&self, _metrics: &Metrics) -> bool {
+        false
+    }
+
     /// The skeleton rows to draw while the source has no rows yet, so the page keeps the
     /// height it is about to have. A loading source fills the viewport by default, and `None`
     /// leaves the table empty while it waits.
@@ -227,19 +341,86 @@ fn frame(width: Pixels, align: TextAlign) -> Div {
         .text_align(align)
 }
 
+/// Keeps a sortable head's label clear of its arrow. The label still lines up with the cells
+/// below, and a centred label moves left by `shift` only when it is too wide for the arrow to fit
+/// beside it.
+fn reserve(frame: Div, align: TextAlign, sortable: bool, shift: Pixels) -> Div {
+    match (sortable, align) {
+        (false, _) => frame,
+        (true, TextAlign::Center) => frame.ml(-shift),
+        (true, TextAlign::Right) => frame.pl(SORT_ROOM),
+        (true, _) => frame.pr(SORT_ROOM),
+    }
+}
+
+/// How far a centred label `head` wide moves left so its arrow still fits inside the column.
+/// It never moves past the column's left edge.
+fn centred_shift(width: Pixels, inner: Pixels, head: Pixels) -> Pixels {
+    let gap = SORT_ROOM - SORT_ARROW;
+    let reach = PADDING + inner / 2. + head.min(inner) / 2. + gap + SORT_ARROW;
+    (reach - width).clamp(Pixels::ZERO, PADDING)
+}
+
+/// Where a head's sort arrow starts, from the column's left edge. It sits at the far end of a
+/// left-aligned label, before a right-aligned one and after a centred one, so it never moves
+/// the label.
+fn arrow_at(align: TextAlign, width: Pixels, inner: Pixels, room: Pixels, head: Pixels) -> Pixels {
+    let gap = SORT_ROOM - SORT_ARROW;
+    let end = PADDING + inner;
+    match align {
+        TextAlign::Right => end - head.min(inner - room) - gap - SORT_ARROW,
+        TextAlign::Center => {
+            let shift = centred_shift(width, inner, head);
+            (PADDING + inner / 2. - shift + head.min(inner) / 2. + gap).min(width - SORT_ARROW)
+        }
+        _ => end - SORT_ARROW,
+    }
+}
+
+/// A heading over the first displayed row of a section. It takes a row's height, so the
+/// table lays rows and headings out as one run of equal slots.
+struct Heading {
+    /// The displayed row the heading stands over.
+    display: usize,
+    /// The slot the heading takes, which is its row's place plus the headings above it.
+    slot: usize,
+    section: u32,
+}
+
+/// What one slot of the table holds.
+enum Slot {
+    /// The heading at this index of the delegate's headings.
+    Heading(usize),
+    Row(usize),
+}
+
 pub struct TableDelegate<S: TableSource> {
     source: S,
     columns: Vec<Resolved<S::Field>>,
-    width: Pixels,
+    width: Steady,
     layout: Layout,
     heads: Vec<Pixels>,
     measured: Option<(i18n::Language, Pixels, SharedString)>,
+    /// Whether the columns were laid out for rows with room for a second line, so a change of
+    /// row height lays them out again.
+    stacks: bool,
     selected: Option<usize>,
     anchor: Option<usize>,
     marked: HashSet<usize>,
     sort: Option<(S::Field, Sort)>,
     query: String,
+    /// Set when a search was cleared, so the next render scrolls whatever row is selected by
+    /// then back into view. A new search before that render drops it.
+    pending_reveal: bool,
+    /// The source rows in display order with the filters and the limit applied but not the
+    /// search. `order` is these rows while nothing is searched.
+    kept: Vec<usize>,
     order: Vec<usize>,
+    /// The displayed places of the rows the source leaves unnumbered, in order.
+    unnumbered: Vec<usize>,
+    /// The headings drawn between the rows, in display order. Only the source's own order has
+    /// any, since sorting scatters a section across the table.
+    headings: Vec<Heading>,
     /// The most rows the table shows, counted after sorting so a shorter list is the head of
     /// the longer one in the same order.
     limit: Option<usize>,
@@ -262,16 +443,21 @@ impl<S: TableSource> TableDelegate<S> {
         let mut delegate = Self {
             source,
             columns,
-            width,
+            width: Steady::new(width),
             layout: Layout::default(),
             heads,
             measured: None,
+            stacks: cx.theme().metrics.stacks,
             selected: None,
             anchor: None,
             marked: HashSet::new(),
             sort: None,
             query: String::new(),
+            pending_reveal: false,
+            kept: Vec::new(),
             order: Vec::new(),
+            unnumbered: Vec::new(),
+            headings: Vec::new(),
             limit: None,
             revision: 0,
             locked: None,
@@ -281,6 +467,11 @@ impl<S: TableSource> TableDelegate<S> {
     }
 
     fn measure(&mut self, window: &Window, cx: &App) {
+        let stacks = cx.theme().metrics.stacks;
+        if self.stacks != stacks {
+            self.stacks = stacks;
+            self.relayout(cx);
+        }
         let stamp = (
             i18n::language(),
             window.rem_size(),
@@ -295,7 +486,10 @@ impl<S: TableSource> TableDelegate<S> {
             .source
             .columns()
             .iter()
-            .map(|spec| text_width(spec.label(), window))
+            .map(|spec| match spec.icon {
+                Some(_) => cx.theme().text(Text::Body),
+                None => text_width(spec.label(), window),
+            })
             .collect();
         if heads == self.heads {
             return;
@@ -326,9 +520,14 @@ impl<S: TableSource> TableDelegate<S> {
         self
     }
 
-    pub fn set_width(&mut self, width: Pixels, cx: &App) {
-        self.width = width;
+    /// Lays the columns out for `width`. A change under half a pixel is rounding noise and
+    /// leaves them alone, and the answer says whether they were laid out again.
+    pub fn set_width(&mut self, width: Pixels, cx: &App) -> bool {
+        if !self.width.follow(width) {
+            return false;
+        }
         self.relayout(cx);
+        true
     }
 
     fn rebuild(&mut self, cx: &App) {
@@ -344,18 +543,53 @@ impl<S: TableSource> TableDelegate<S> {
         self.selected
     }
 
+    /// Returns marked rows in display order, followed by any hidden marks. Returns the caret's
+    /// row if there are no marks.
     pub fn picked(&self) -> Vec<usize> {
-        let mut rows: Vec<usize> = self.marked.iter().copied().collect();
-        if rows.is_empty() {
+        if self.marked.is_empty() {
             return self.selected.into_iter().collect();
         }
-        rows.sort_by_key(|row| self.display_of(*row).unwrap_or(usize::MAX));
+        let mut rows: Vec<usize> = self
+            .order
+            .iter()
+            .copied()
+            .filter(|row| self.marked.contains(row))
+            .collect();
+        if rows.len() < self.marked.len() {
+            let shown: HashSet<usize> = rows.iter().copied().collect();
+            let mut unshown: Vec<usize> = self
+                .marked
+                .iter()
+                .copied()
+                .filter(|row| !shown.contains(row))
+                .collect();
+            unshown.sort_unstable();
+            rows.extend(unshown);
+        }
         rows
     }
 
     /// Picks source row `row` alone, as a click on it would.
     pub fn select(&mut self, row: usize) {
         self.pick(row, false, false);
+    }
+
+    /// Marks every row the table shows, leaving out what a search, filter or limit holds back.
+    /// The caret lands on the last of them and the anchor on the first, so a shift-walk carries
+    /// on from the end. Answers whether anything was marked, which a source that takes one row
+    /// at a time, or one with no rows, refuses.
+    pub fn pick_every(&mut self) -> bool {
+        if !self.source.picking() {
+            return false;
+        }
+        let (Some(&first), Some(&last)) = (self.order.first(), self.order.last()) else {
+            return false;
+        };
+
+        self.marked = self.order.iter().copied().collect();
+        self.anchor = Some(first);
+        self.selected = Some(last);
+        true
     }
 
     pub fn clear_selection(&mut self) {
@@ -431,15 +665,59 @@ impl<S: TableSource> TableDelegate<S> {
         self.source.group(field, self.row(display), cx)
     }
 
+    /// How many slots the rows and the headings between them take together.
+    fn slots(&self) -> usize {
+        self.order.len() + self.headings.len()
+    }
+
+    /// The slot displayed row `display` sits in, below every heading over it or an earlier row.
+    fn slot_of(&self, display: usize) -> usize {
+        display
+            + self
+                .headings
+                .partition_point(|heading| heading.display <= display)
+    }
+
+    /// The displayed row at or right after `slot`, so a run of slots maps onto the rows in it.
+    fn display_at(&self, slot: usize) -> usize {
+        slot - self.headings.partition_point(|heading| heading.slot < slot)
+    }
+
+    fn at_slot(&self, slot: usize) -> Slot {
+        let above = self
+            .headings
+            .partition_point(|heading| heading.slot <= slot);
+        match above.checked_sub(1) {
+            Some(ix) if self.headings[ix].slot == slot => Slot::Heading(ix),
+            _ => Slot::Row(slot - above),
+        }
+    }
+
     pub fn row_count(&self) -> usize {
         self.order.len()
     }
 
+    /// The fields the rows show, a folded one included, since it still draws under the title.
     fn visible(&self) -> Vec<S::Field> {
         self.columns
             .iter()
-            .map(|column| column.spec.field)
+            .flat_map(|column| {
+                [
+                    Some(column.spec.field),
+                    column.carries.map(|spec| spec.field),
+                ]
+            })
+            .flatten()
             .collect()
+    }
+
+    /// How tall a row stands, a little taller once a column folded under the title or the source
+    /// asks for tall rows.
+    fn row_height(&self, metrics: Metrics) -> Pixels {
+        match self.stacked() || self.source.tall(&metrics) {
+            true => metrics.table_stack,
+            false => metrics.table_row,
+        }
     }
 
     fn relayout(&mut self, cx: &App) {
@@ -452,7 +730,7 @@ impl<S: TableSource> TableDelegate<S> {
 
         self.columns = resolve(
             self.source.columns(),
-            self.width,
+            self.width.get(),
             cx.theme().metrics,
             &self.layout,
             &self.heads,
@@ -515,7 +793,7 @@ impl<S: TableSource> TableDelegate<S> {
             .map(|spec| Toggle {
                 key: spec.key,
                 label: spec.label(),
-                visible: !self.layout.hides(spec),
+                visible: !self.layout.hides(spec, cx.theme().metrics.stacks),
             })
             .collect()
     }
@@ -532,16 +810,14 @@ impl<S: TableSource> TableDelegate<S> {
             .collect()
     }
 
-    /// Steps a column through its first order, the reverse, then unsorted.
+    /// Steps a column through its first order, the reverse, then unsorted. A column with no
+    /// direction skips the reverse.
     pub fn cycle(&mut self, column: &str, cx: &App) {
-        let first = self
-            .source
-            .columns()
-            .iter()
-            .find(|spec| spec.key == column)
-            .map_or(Sort::Ascending, |spec| spec.first);
+        let spec = self.source.columns().iter().find(|spec| spec.key == column);
+        let first = spec.map_or(Sort::Ascending, |spec| spec.first);
+        let directed = spec.is_none_or(|spec| self.source.directed(spec.field));
         let next = match self.sorting() {
-            Some(current) if current.column == column => match current.order == first {
+            Some(current) if current.column == column => match current.order == first && directed {
                 true => Some(first.reversed()),
                 false => None,
             },
@@ -571,17 +847,29 @@ impl<S: TableSource> TableDelegate<S> {
                     .as_ref()
                     .filter(|it| it.column == spec.key)
                     .map(|it| it.order),
+                directed: self.source.directed(spec.field),
             })
             .collect()
     }
 
     pub fn set_query(&mut self, query: &str, cx: &App) {
+        let searching = !self.query.is_empty();
         self.query = query.trim().to_lowercase();
-        self.reorder(cx);
+        self.search(cx);
+        match self.query.is_empty() {
+            true => self.pending_reveal |= searching,
+            false => self.pending_reveal = false,
+        }
     }
 
     pub fn query(&self) -> &str {
         &self.query
+    }
+
+    /// The source rows in display order with the filters applied but not the search. A search
+    /// only finds rows, so whatever acts on the whole list, as a play does, reads these.
+    pub fn kept(&self) -> &[usize] {
+        &self.kept
     }
 
     /// Changes whenever rows are rebuilt, filtered or sorted, including updates to their data.
@@ -589,43 +877,80 @@ impl<S: TableSource> TableDelegate<S> {
         self.revision
     }
 
+    /// Where displayed row `display` falls among the numbered rows shown.
+    fn place(&self, display: usize) -> usize {
+        display
+            - self
+                .unnumbered
+                .partition_point(|&skipped| skipped < display)
+    }
+
+    /// Lays the rows out again after a change to the source, its filters, the sort or the
+    /// limit.
     fn reorder(&mut self, cx: &App) {
-        let mut order: Vec<usize> = (0..self.source.rows(cx))
+        let every = !self.source.filtered(cx);
+        let mut kept: Vec<usize> = (0..self.source.rows(cx))
             .filter(|row| {
-                (self.query.is_empty() && !self.source.filtered(cx))
-                    || self.source.matches(*row, &self.query, cx)
+                self.source.listed(*row, cx) && (every || self.source.matches(*row, "", cx))
             })
             .collect();
 
         if let Some((field, direction)) = self.sort {
-            match direction {
-                Sort::Ascending => order.sort_by(|&a, &b| self.source.compare(field, a, b, cx)),
-                Sort::Descending => order.sort_by(|&a, &b| self.source.compare(field, b, a, cx)),
-            }
+            self.source.sort(field, direction, &mut kept, cx);
         }
+        kept.sort_by_key(|row| !self.source.leads(*row, cx));
         if let Some(limit) = self.limit {
-            order.truncate(limit);
+            kept.truncate(limit);
         }
+        self.kept = kept;
+        self.search(cx);
+    }
 
+    /// Lays the rows out again after a change to the search alone. The rows shown are the kept
+    /// rows that match it, so every one of them is in the queue a play starts.
+    fn search(&mut self, cx: &App) {
+        let order: Vec<usize> = match self.query.is_empty() {
+            true => self.kept.clone(),
+            false => self
+                .kept
+                .iter()
+                .copied()
+                .filter(|&row| self.source.matches(row, &self.query, cx))
+                .collect(),
+        };
+
+        self.unnumbered = order
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| !self.source.numbered(**row, cx))
+            .map(|(display, _)| display)
+            .collect();
         self.order = order;
+        self.headings = match self.sort {
+            Some(_) => Vec::new(),
+            None => headings(&self.source, &self.order, cx),
+        };
         self.revision = self.revision.wrapping_add(1);
         self.prune_selection();
     }
 
+    /// Keeps marks on rows the table shows and moves the caret if its mark is dropped.
     fn prune_selection(&mut self) {
-        let visible: HashSet<usize> = self
-            .marked
-            .iter()
-            .copied()
-            .filter(|row| self.display_of(*row).is_some())
-            .collect();
-        self.marked = visible;
+        if !self.marked.is_empty() {
+            let shown: HashSet<usize> = self.order.iter().copied().collect();
+            self.marked.retain(|row| shown.contains(row));
+        }
         if self.selected.is_some_and(|row| !self.marked.contains(&row)) {
             self.selected = self.marked.iter().copied().next();
         }
         if self.anchor.is_some_and(|row| !self.marked.contains(&row)) {
             self.anchor = self.selected;
         }
+    }
+
+    /// Whether a column folded under the title, which makes every row two lines tall.
+    fn stacked(&self) -> bool {
+        self.columns.iter().any(|column| column.carries.is_some())
     }
 
     fn inner_width(&self, col_ix: usize) -> Pixels {
@@ -677,6 +1002,10 @@ pub struct Viewport {
     /// The band at the bottom of the viewport that chrome such as a see-through player bar
     /// covers. Rows under it are still drawn but a keyboard step scrolls them out from under it.
     pub covered: Pixels,
+    /// The band at the top of the viewport that the page above the table, such as an album
+    /// hero, still takes while the table has yet to reach the top edge. The rows are seen
+    /// through that much less of the viewport, so a keyboard step counts it out.
+    pub lead: Pixels,
 }
 
 impl Viewport {
@@ -688,6 +1017,8 @@ impl Viewport {
                 false => window.viewport_size().height,
             },
             covered: Pixels::ZERO,
+            // A top above the table's own is how far the page above it still reaches down.
+            lead: (-top).max(Pixels::ZERO),
         }
     }
 
@@ -775,12 +1106,83 @@ pub struct TableState<S: TableSource> {
     stuck: Corners<Pixels>,
     focus: FocusHandle,
     scroll: Option<ScrollHandle>,
+    /// The scrolling region the table sits in, which a page key glides instead of cutting to.
+    bar: Option<Entity<Scrollbar>>,
     context_menu: Option<OpenMenu>,
     moving: Option<(usize, usize)>,
+    /// The head the left button went down on. Only a release on that same head sorts, so a
+    /// press elsewhere on the page that ends over the head leaves the order alone.
+    pressed: Option<usize>,
     sizing: Option<Sizing>,
     column_menu: Option<Point<Pixels>>,
     /// The gap a dragged row would land in, counted in displayed rows.
     drop_gap: Option<usize>,
+    /// The row views drawn since the last sweep, by source row, with the turn each was drawn on.
+    drawn_rows: HashMap<usize, (Entity<TableRow<S>>, u64)>,
+    /// Counts the renders, so a row view knows whether the table drew it since the last one.
+    turn: u64,
+    /// Counts the table's notifies. Whatever its cells show and its rows cannot see notifies
+    /// the table, so a row drawn under another generation is built again.
+    generation: u64,
+    /// The rows past the edge whose covers were all ready when last prefetched, so a render
+    /// that would prefetch the same rows under the same cache leaves them out.
+    prefetched: Rc<RefCell<Option<Upcoming>>>,
+}
+
+/// What the thumbnails prefetched past the drawn rows depend on. Two renders with the same one
+/// lay out the same covers.
+#[derive(Clone, PartialEq)]
+struct Upcoming {
+    drawn: Range<usize>,
+    reach: usize,
+    count: usize,
+    row_height: Pixels,
+    widths: Vec<Pixels>,
+    revision: u64,
+    generation: u64,
+    epoch: u64,
+}
+
+/// One row of a table drawn as a cached view of its own, so a scroll moves the rows it drew
+/// before instead of building them again. It builds its row from its table, which draws it
+/// without its cache whenever what the row shows changed.
+pub struct TableRow<S: TableSource> {
+    table: WeakEntity<TableState<S>>,
+    look: RowLook,
+}
+
+/// Everything a row shows that can change while its data stays, compared by its table each
+/// frame to tell a row that only moved from one that has to be built again.
+#[derive(Clone, PartialEq)]
+struct RowLook {
+    slot: usize,
+    display: usize,
+    row: usize,
+    head: Pixels,
+    row_height: Pixels,
+    count: usize,
+    selected: bool,
+    caret: bool,
+    playing: bool,
+    tail: bool,
+    /// The table's bottom corners, which round the last row.
+    corners: (Pixels, Pixels),
+    ruled: bool,
+    marker: Option<Edge>,
+    moves: RowMoves,
+    revision: u64,
+    generation: u64,
+    widths: Vec<Pixels>,
+}
+
+impl<S: TableSource> Render for TableRow<S> {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(table) = self.table.upgrade() else {
+            return Empty.into_any_element();
+        };
+        let look = self.look.clone();
+        table.update(cx, |table, cx| table.row(&look, window, cx))
+    }
 }
 
 impl<S: TableSource> EventEmitter<TableEvent> for TableState<S> {}
@@ -793,6 +1195,7 @@ impl<S: TableSource> Focusable for TableState<S> {
 
 impl<S: TableSource> TableState<S> {
     pub fn new(delegate: TableDelegate<S>, cx: &mut Context<Self>) -> Self {
+        cx.observe_self(|this, _| this.generation += 1).detach();
         Self {
             delegate,
             viewport: Viewport::default(),
@@ -800,11 +1203,17 @@ impl<S: TableSource> TableState<S> {
             stuck: Corners::default(),
             focus: cx.focus_handle(),
             scroll: None,
+            bar: None,
             context_menu: None,
             moving: None,
+            pressed: None,
             sizing: None,
             column_menu: None,
             drop_gap: None,
+            drawn_rows: HashMap::new(),
+            turn: 0,
+            generation: 0,
+            prefetched: Rc::default(),
         }
     }
 
@@ -875,8 +1284,11 @@ impl<S: TableSource> TableState<S> {
         }
     }
 
-    pub fn follow(mut self, scroll: ScrollHandle) -> Self {
-        self.scroll = Some(scroll);
+    /// Hands the table the scrolling region it sits in, so a keyboard walk brings the row it
+    /// reaches into view and a page key glides there.
+    pub fn follow(mut self, bar: &Entity<Scrollbar>, cx: &App) -> Self {
+        self.scroll = Some(bar.read(cx).scroll().clone());
+        self.bar = Some(bar.clone());
         self
     }
 
@@ -890,6 +1302,37 @@ impl<S: TableSource> TableState<S> {
 
     fn select_previous(&mut self, _: &SelectPrevious, window: &mut Window, cx: &mut Context<Self>) {
         self.step(-1, window, cx);
+    }
+
+    fn page_down(&mut self, _: &PageDown, window: &mut Window, cx: &mut Context<Self>) {
+        self.page(1, window, cx);
+    }
+
+    fn page_up(&mut self, _: &PageUp, window: &mut Window, cx: &mut Context<Self>) {
+        self.page(-1, window, cx);
+    }
+
+    fn select_first(&mut self, _: &SelectFirst, window: &mut Window, cx: &mut Context<Self>) {
+        self.end(false, window, cx);
+    }
+
+    fn select_last(&mut self, _: &SelectLast, window: &mut Window, cx: &mut Context<Self>) {
+        self.end(true, window, cx);
+    }
+
+    fn select_all_rows(&mut self, _: &SelectAllRows, _: &mut Window, cx: &mut Context<Self>) {
+        if self.delegate.pick_every() {
+            cx.notify();
+        }
+    }
+
+    /// Answers the platform's own select-all, which the Edit menu sends to whatever holds the
+    /// focus. Only the table itself standing focused counts: a text field of its own answers
+    /// first and the action carries on up to here, where its rows are not what was meant.
+    fn select_all(&mut self, _: &SelectAll, window: &mut Window, cx: &mut Context<Self>) {
+        if self.focus.is_focused(window) && self.delegate.pick_every() {
+            cx.notify();
+        }
     }
 
     fn deselect(&mut self, _: &Deselect, _: &mut Window, cx: &mut Context<Self>) {
@@ -942,7 +1385,7 @@ impl<S: TableSource> TableState<S> {
             return;
         };
         cx.emit(TableEvent::Moved { from, to });
-        self.reveal(to, window, cx);
+        self.reveal(to, false, window, cx);
     }
 
     fn fire_activate(&mut self, cx: &mut Context<Self>) {
@@ -971,44 +1414,220 @@ impl<S: TableSource> TableState<S> {
             return;
         }
 
-        let display = match self
-            .delegate
-            .selected
-            .and_then(|row| self.delegate.display_of(row))
-        {
+        let display = match self.caret(Pixels::ZERO, window, cx) {
             Some(current) => current.saturating_add_signed(delta).min(count - 1),
             None if delta < 0 => count - 1,
             None => 0,
         };
 
+        self.walk(display, false, window, cx);
+    }
+
+    /// Walks the pick a screenful of rows at a time, for the page keys. The rows glide past
+    /// rather than being cut to, since the whole view changes at once.
+    fn page(&mut self, pages: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let count = self.delegate.row_count();
+        if count == 0 {
+            return;
+        }
+
+        let ahead = self.ahead(true, cx);
+        let reach = pages.saturating_mul(self.page_rows(ahead, window, cx) as isize);
+        // Nothing picked and nothing playing: the page starts at the edge of what the reader is
+        // looking at, so the first press walks a screen from there rather than landing on a
+        // row they can already see.
+        let from = self
+            .caret(ahead, window, cx)
+            .or_else(|| self.edge(pages, ahead, window, cx));
+        let display = match from {
+            Some(current) => current.saturating_add_signed(reach).min(count - 1),
+            None if pages < 0 => count - 1,
+            None => 0,
+        };
+
+        self.walk(display, true, window, cx);
+    }
+
+    /// Walks the pick to one end of the list, for the home and end keys. The trip glides, long
+    /// as it may be, so the rows the list holds are still read on the way past.
+    fn end(&mut self, last: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let count = self.delegate.row_count();
+        if count == 0 {
+            return;
+        }
+
+        let display = match last {
+            true => count - 1,
+            false => 0,
+        };
+
+        self.walk(display, true, window, cx);
+    }
+
+    /// The displayed row a keyboard walk starts from: the one picked, or, while nothing is
+    /// picked, the row that is playing, since that row already stands marked and a walk from
+    /// anywhere else reads as a jump. Only a playing row in view counts, both because a walk
+    /// from one the reader cannot see is a jump of its own, and because asking every row of a
+    /// long list what it plays costs as much as drawing one.
+    fn caret(&self, ahead: Pixels, window: &Window, cx: &App) -> Option<usize> {
+        if let Some(display) = self
+            .delegate
+            .selected
+            .and_then(|row| self.delegate.display_of(row))
+        {
+            return Some(display);
+        }
+
+        self.in_view(ahead, window, cx)?
+            .find_map(|slot| match self.delegate.at_slot(slot) {
+                Slot::Row(display) => self
+                    .delegate
+                    .source
+                    .playing(self.delegate.row(display), cx)
+                    .then_some(display),
+                Slot::Heading(_) => None,
+            })
+    }
+
+    /// How many rows a page key walks: the rows seen through the viewport, less one kept as the
+    /// landmark the reader carries over, and never fewer than one.
+    fn page_rows(&self, ahead: Pixels, window: &Window, cx: &App) -> usize {
+        let metrics = cx.theme().metrics;
+        let row = snapped(self.delegate.row_height(metrics), window);
+        let seen = self.seen(snapped(metrics.header, window), ahead);
+        let band = seen.end - seen.start;
+
+        ((band / row).floor() as usize).saturating_sub(1).max(1)
+    }
+
+    /// The displayed row at the near edge of what is on screen: the first row fully in view
+    /// walking down, the last one walking up, and none while no row is in view at all.
+    fn edge(&self, pages: isize, ahead: Pixels, window: &Window, cx: &App) -> Option<usize> {
+        let mut slots = self.in_view(ahead, window, cx)?;
+        let found = |slot| match self.delegate.at_slot(slot) {
+            Slot::Row(display) => Some(display),
+            Slot::Heading(_) => None,
+        };
+
+        match pages < 0 {
+            true => slots.rev().find_map(found),
+            false => slots.find_map(found),
+        }
+    }
+
+    /// The slots standing in view: the first row fully under the head through the last one fully
+    /// clear of the covered band, headings among them, and none while no row is in view at all.
+    fn in_view(&self, ahead: Pixels, window: &Window, cx: &App) -> Option<RangeInclusive<usize>> {
+        let metrics = cx.theme().metrics;
+        let row = snapped(self.delegate.row_height(metrics), window);
+        let head = snapped(metrics.header, window);
+        let seen = self.seen(head, ahead);
+        if seen.end <= seen.start {
+            return None;
+        }
+
+        let first = ((seen.start - head) / row).ceil().max(0.) as usize;
+        let last = (((seen.end - head) / row).floor() as usize)
+            .min(self.delegate.slots())
+            .checked_sub(1)?;
+
+        (first <= last).then_some(first..=last)
+    }
+
+    /// The stretch of the table's own content the rows are seen through: from under the head
+    /// down to the chrome the viewport's bottom is covered by. `ahead` carries the viewport
+    /// along by as far as a glide under way still has to travel, which the measurement it was
+    /// taken from has yet to follow.
+    fn seen(&self, head: Pixels, ahead: Pixels) -> Range<Pixels> {
+        // Only one of the two can stand: the table has either reached the top edge, leaving
+        // `top` of its rows above it, or the page above it still takes `lead` of the viewport.
+        let reach = self.viewport.top - self.viewport.lead + ahead;
+        let under_head = reach.max(Pixels::ZERO) + head;
+
+        under_head..(reach + self.viewport.height - self.viewport.covered)
+    }
+
+    /// How far a glide under way still has to travel. A walk that will glide counts from where
+    /// the scroll is headed rather than where it stands, so a page key pressed again mid-flight
+    /// carries on from the page it was already going to.
+    fn ahead(&self, glided: bool, cx: &App) -> Pixels {
+        let Some((bar, scroll)) = self
+            .bar
+            .as_ref()
+            .zip(self.scroll.as_ref())
+            .filter(|_| glided)
+        else {
+            return Pixels::ZERO;
+        };
+
+        scroll.offset().y - bar.read(cx).goal()
+    }
+
+    /// Picks displayed row `display` and brings it into view, as a keyboard walk does. `shift`
+    /// held extends the pick, the way a shift-click would.
+    fn walk(&mut self, display: usize, glided: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.delegate
             .pick(self.delegate.row(display), window.modifiers().shift, false);
-        self.reveal(display, window, cx);
+        self.reveal(display, glided, window, cx);
         cx.notify();
     }
 
-    fn reveal(&self, display: usize, window: &Window, cx: &App) {
+    /// Brings displayed row `display` into view, moving the region as little as that takes.
+    fn reveal(&self, display: usize, glided: bool, window: &mut Window, cx: &mut App) {
         let Some(scroll) = &self.scroll else {
             return;
         };
 
         let metrics = cx.theme().metrics;
-        let row = snapped(metrics.row, window);
+        let row = snapped(self.delegate.row_height(metrics), window);
         let head = snapped(metrics.header, window);
-        let top = head + row * display as f32;
-        let above = self.viewport.top + head;
-        let below = self.viewport.top + self.viewport.height - self.viewport.covered;
+        let top = head + row * self.delegate.slot_of(display) as f32;
+        let ahead = self.ahead(glided, cx);
+        let seen = self.seen(head, ahead);
 
-        let delta = if top < above {
-            top - above
-        } else if top + row > below {
-            top + row - below
+        let delta = if top < seen.start {
+            top - seen.start
+        } else if top + row > seen.end {
+            top + row - seen.end
         } else {
             return;
         };
 
         let offset = scroll.offset();
-        scroll.set_offset(point(offset.x, offset.y - delta));
+        // Where the scroll is headed, which is where it stands unless a glide is under way.
+        let at = offset.y - ahead;
+        match self.bar.as_ref().filter(|_| glided) {
+            Some(bar) => bar.update(cx, |bar, _| bar.aim(at - delta, window)),
+            None => scroll.set_offset(point(offset.x, at - delta)),
+        }
+    }
+
+    /// Scrolls the selected row back into view once after a search was cleared. The owner
+    /// measured the viewport and the scrollbar synced its glide before this render, so both
+    /// follow the jump by hand or the rows draw from the old spot and the next wheel tick
+    /// snaps back to it.
+    fn reveal_after_clear(&mut self, window: &mut Window, cx: &mut App) {
+        let Some(scroll) = self.scroll.clone() else {
+            return;
+        };
+        if !std::mem::take(&mut self.delegate.pending_reveal) {
+            return;
+        }
+        let Some(display) = self
+            .delegate
+            .selected
+            .and_then(|row| self.delegate.display_of(row))
+        else {
+            return;
+        };
+        let before = scroll.offset().y;
+        self.reveal(display, false, window, cx);
+        let reach = self.viewport.top - self.viewport.lead + before - scroll.offset().y;
+        self.viewport.top = reach.max(Pixels::ZERO);
+        self.viewport.lead = (-reach).max(Pixels::ZERO);
+        if let Some(bar) = &self.bar {
+            bar.read(cx).sync();
+        }
     }
 
     fn height(&self, head: Pixels, row: Pixels, count: usize) -> Pixels {
@@ -1040,7 +1659,8 @@ impl<S: TableSource> TableState<S> {
         let theme = cx.theme();
         let first = self.viewport.first(head, row_height);
         let last = (first + self.viewport.rows(row_height)).min(count);
-        let bar = row_height * SKELETON_BAR;
+        let bar = theme.metrics.table_row * SKELETON_BAR;
+        let text = theme.text(Text::Body) * SKELETON_TEXT;
 
         (first..last)
             .map(|display| {
@@ -1062,12 +1682,14 @@ impl<S: TableSource> TableState<S> {
                             .enumerate()
                             .map(|(ix, column)| {
                                 let inner = self.delegate.inner_width(ix);
-                                let skeleton = match column.spec.width {
-                                    Width::Thumb => Skeleton::new().size(theme.metrics.thumb),
-                                    _ => Skeleton::new()
-                                        .w(inner
-                                            * SKELETON_REACH[(display + ix) % SKELETON_REACH.len()])
-                                        .h(bar),
+                                let reach = inner.min(text)
+                                    * SKELETON_REACH[(display + ix) % SKELETON_REACH.len()];
+                                let skeleton = match (column.spec.width, column.carries) {
+                                    (Width::Thumb, _) => Skeleton::new()
+                                        .size(theme.metrics.table_thumb)
+                                        .into_any_element(),
+                                    (_, Some(_)) => stacked_skeleton(reach, cx),
+                                    _ => Skeleton::new().w(reach).h(bar).into_any_element(),
                                 };
                                 div()
                                     .w(inner + PADDING * 2.)
@@ -1122,7 +1744,6 @@ impl<S: TableSource> TableState<S> {
 
         let key = column.spec.key;
         self.delegate.cycle(key, cx);
-        self.delegate.rebuild(cx);
         cx.emit(TableEvent::SortChanged);
         cx.notify();
     }
@@ -1152,6 +1773,7 @@ impl<S: TableSource> TableState<S> {
                 spec: column.spec,
                 width: *width,
                 floor: column.floor,
+                carries: column.carries,
             })
             .collect();
         let Some(widths) = stretch(&anchor, resize.column, to - resize.origin.get()) else {
@@ -1184,7 +1806,7 @@ impl<S: TableSource> TableState<S> {
             return;
         };
         let mut layout = self.delegate.layout.clone();
-        layout.toggle(spec);
+        layout.toggle(spec, cx.theme().metrics.stacks);
         self.delegate.set_layout(layout, cx);
         cx.emit(TableEvent::LayoutChanged);
         cx.notify();
@@ -1213,6 +1835,7 @@ impl<S: TableSource> TableState<S> {
 
     fn finish_column_drag(&mut self, cx: &mut Context<Self>) {
         self.sizing = None;
+        self.pressed = None;
         let Some((from, to)) = self.moving.take() else {
             return;
         };
@@ -1249,12 +1872,24 @@ impl<S: TableSource> TableState<S> {
                     true => SORT_ROOM,
                     false => Pixels::ZERO,
                 };
+                let inner = self.delegate.inner_width(ix);
+                let head = self
+                    .delegate
+                    .source
+                    .columns()
+                    .iter()
+                    .position(|spec| std::ptr::eq(spec, column.spec))
+                    .and_then(|at| self.delegate.heads.get(at).copied())
+                    .unwrap_or_default();
                 (
                     ix,
                     column.width,
-                    self.delegate.inner_width(ix) - room,
+                    inner,
+                    arrow_at(column.spec.align, column.width, inner, room, head),
+                    centred_shift(column.width, inner, head),
                     column.spec.align,
                     column.spec.label(),
+                    column.spec.icon,
                     sortable,
                     self.delegate.direction(column.spec.field),
                     !column.spec.anchored,
@@ -1286,10 +1921,10 @@ impl<S: TableSource> TableState<S> {
             .when_else(
                 blurring(cx),
                 // The menu material is nearly opaque, so a see-through window takes the
-                // player bar's thin fill instead and the head stays as clear as the page.
+                // player bar's surface instead and the head stays as clear as the page.
                 |this| match theme.transparent {
-                    true => bar_surface(this, cx),
-                    false => popover_surface(this, cx),
+                    true => this.bar_surface(cx),
+                    false => this.popover_surface(cx),
                 },
                 |this| this.bg(theme.table_head),
             )
@@ -1320,10 +1955,23 @@ impl<S: TableSource> TableState<S> {
                 cx.listener(|this, _: &MouseUpEvent, _, cx| this.finish_column_drag(cx)),
             )
             .children(heads.into_iter().map(
-                |(ix, width, inner, align, header, sortable, direction, movable)| {
+                |(
+                    ix,
+                    width,
+                    inner,
+                    arrow,
+                    shift,
+                    align,
+                    header,
+                    icon,
+                    sortable,
+                    direction,
+                    movable,
+                )| {
                     let dragged = self.moving.is_some_and(|(from, _)| from == ix);
                     div()
                         .id(("head", ix))
+                        .group(HEAD_GROUP)
                         .role(gpui::accesskit::Role::ColumnHeader)
                         .aria_label(header.clone())
                         .when_some(direction, |this, direction| {
@@ -1336,7 +1984,6 @@ impl<S: TableSource> TableState<S> {
                         .flex()
                         .flex_none()
                         .items_center()
-                        .gap_1()
                         .w(width)
                         .h_full()
                         .px(PADDING)
@@ -1344,6 +1991,12 @@ impl<S: TableSource> TableState<S> {
                         .when(dragged, |this| this.bg(theme.table_active))
                         .when(sortable, |this| {
                             this.cursor_pointer()
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _: &MouseDownEvent, _, _| {
+                                        this.pressed = Some(ix);
+                                    }),
+                                )
                                 .glow_text(
                                     theme.table_head_foreground,
                                     theme.foreground,
@@ -1353,7 +2006,10 @@ impl<S: TableSource> TableState<S> {
                                 .on_mouse_up(
                                     MouseButton::Left,
                                     cx.listener(move |this, _: &MouseUpEvent, _, cx| {
-                                        if this.moving.is_some() || this.sizing.is_some() {
+                                        if this.pressed.take() != Some(ix)
+                                            || this.moving.is_some()
+                                            || this.sizing.is_some()
+                                        {
                                             return;
                                         }
                                         this.toggle_sort(ix, cx);
@@ -1389,17 +2045,50 @@ impl<S: TableSource> TableState<S> {
                                 },
                             )
                         })
-                        .child(frame(inner, align).child(header))
+                        .child(match icon {
+                            Some(icon) => frame(inner, align)
+                                .map(|this| reserve(this, align, sortable, shift))
+                                .flex()
+                                .map(|this| match align {
+                                    TextAlign::Right => this.justify_end(),
+                                    TextAlign::Center => this.justify_center(),
+                                    _ => this,
+                                })
+                                .child(
+                                    svg()
+                                        .path(icons::path(icon))
+                                        .size(theme.text(Text::Body))
+                                        .flex_none()
+                                        .text_color(theme.table_head_foreground),
+                                ),
+                            None => frame(inner, align)
+                                .map(|this| reserve(this, align, sortable, shift))
+                                .child(header),
+                        })
                         .when(sortable, |this| {
                             this.child(
-                                svg()
-                                    .path(icons::path(sort_icon(direction)))
-                                    .size(px(12.))
-                                    .flex_none()
-                                    .text_color(match direction {
-                                        Some(_) => theme.foreground,
-                                        None => theme.table_head_foreground,
-                                    }),
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .bottom_0()
+                                    .left(arrow)
+                                    .flex()
+                                    .items_center()
+                                    .child(
+                                        svg()
+                                            .path(icons::path(sort_icon(direction)))
+                                            .size(SORT_ARROW)
+                                            .flex_none()
+                                            .text_color(match direction {
+                                                Some(_) => theme.foreground,
+                                                None => theme.table_head_foreground,
+                                            })
+                                            .when(direction.is_none(), |this| {
+                                                this.invisible().group_hover(HEAD_GROUP, |style| {
+                                                    style.visible()
+                                                })
+                                            }),
+                                    ),
                             )
                         })
                 },
@@ -1422,19 +2111,18 @@ impl<S: TableSource> TableState<S> {
             })
     }
 
+    /// The rows and headings on screen, each row through a [`TableRow`] that replays moved
+    /// while its look holds and renders when it changed.
     fn rows(
-        &self,
+        &mut self,
         head: Pixels,
         row_height: Pixels,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let theme = *cx.theme();
         let count = self.delegate.order.len();
         let first = self.viewport.first(head, row_height);
-        let last = (first + self.viewport.rows(row_height)).min(count);
+        let last = (first + self.viewport.rows(row_height)).min(self.delegate.slots());
         let bottom = self.corners.bottom_left.max(self.corners.bottom_right);
-        let marked = &self.delegate.marked;
         // Focus stays on the table while the arrow keys walk its rows, so the row they reached
         // claims the focus a screen reader reports.
         let caret = self.delegate.selected;
@@ -1442,153 +2130,334 @@ impl<S: TableSource> TableState<S> {
         let gap = self
             .drop_gap
             .filter(|_| moves == RowMoves::On && cx.has_active_drag());
+        let revision = self.delegate.revision();
+        let generation = self.generation;
+        let widths: Vec<Pixels> = (0..self.delegate.columns.len())
+            .map(|ix| self.delegate.inner_width(ix))
+            .collect();
+        let turn = self.turn;
+        let table = cx.entity().downgrade();
+        let plain = crate::prefetching();
 
         let mut rows: Vec<AnyElement> = (first..last)
-            .map(|display| {
+            .map(|slot| {
+                let display = match self.delegate.at_slot(slot) {
+                    Slot::Row(display) => display,
+                    Slot::Heading(ix) => return self.heading(ix, slot, head, row_height, cx),
+                };
                 let row = self.delegate.row(display);
                 let tail = display + 1 == count;
-                let ruled = !tail || bottom == Pixels::ZERO;
-                // A ruled row keeps its last pixel for the rule, so its cells centre their text
-                // on what is left above it.
-                let inner = match ruled {
-                    true => row_height - ROW_RULE,
-                    false => row_height,
+                let look = RowLook {
+                    slot,
+                    display,
+                    row,
+                    head,
+                    row_height,
+                    count,
+                    selected: self.delegate.marked.contains(&row),
+                    caret: caret == Some(row),
+                    playing: self.delegate.source.playing(row, cx),
+                    tail,
+                    corners: (self.corners.bottom_left, self.corners.bottom_right),
+                    ruled: !tail || bottom == Pixels::ZERO,
+                    marker: match gap {
+                        Some(gap) if gap == display => Some(Edge::Above),
+                        Some(gap) if gap == display + 1 && tail => Some(Edge::Below),
+                        _ => None,
+                    },
+                    moves,
+                    revision,
+                    generation,
+                    widths: widths.clone(),
                 };
-                let selected = marked.contains(&row);
-                let playing = self.delegate.source.playing(row, cx);
-                let cells: Vec<AnyElement> = (0..self.delegate.columns.len())
-                    .map(|ix| {
-                        let column = &self.delegate.columns[ix];
-                        let cell = Cell {
-                            field: column.spec.field,
-                            width: self.delegate.inner_width(ix),
-                            height: inner,
-                            align: column.spec.align,
-                            display,
-                            row,
-                        };
-                        self.delegate.source.cell(cell, cx)
-                    })
-                    .collect();
-
-                div()
-                    .id(("row", row))
-                    .role(gpui::accesskit::Role::Row)
-                    .when_some(self.delegate.source.name(row, cx), |this, name| {
-                        this.aria_label(name)
-                    })
-                    .when(caret == Some(row), |this| this.aria_active_descendant())
-                    .aria_selected(selected)
-                    .aria_row_index(display)
-                    .aria_position_in_set(display + 1)
-                    .aria_size_of_set(count)
-                    .group(ROW_GROUP)
+                let place = StyleRefinement::default()
                     .absolute()
-                    .top(head + row_height * display as f32)
+                    .top(head + row_height * slot as f32)
                     .left_0()
                     .w_full()
-                    .flex()
-                    .items_center()
-                    .h(row_height)
-                    .when(tail, |this| {
-                        this.rounded_bl(self.corners.bottom_left)
-                            .rounded_br(self.corners.bottom_right)
-                    })
-                    .when(ruled, |this| {
-                        this.border_b_1().border_color(theme.table_row_border)
-                    })
-                    .when(playing, |this| this.bg(theme.muted))
-                    .when(selected, |this| this.bg(theme.table_active))
-                    .when(!selected, |this| this.glow(theme.table_hover, window, cx))
-                    .when_some(self.delegate.source.pin(row, cx), |this, pin| match moves {
-                        RowMoves::Off => this.pin(pin),
-                        // Rows only move in the source's order, where a displayed row is its
-                        // source row.
-                        RowMoves::Refused | RowMoves::On => this
-                            .pin_from(pin, Spot::new(ROWS, row))
-                            .on_drag_move(cx.listener(
-                                move |this, event: &DragMoveEvent<DraggedPin>, _, cx| {
-                                    this.hover_gap(event, display, cx)
-                                },
-                            ))
-                            .on_drop(cx.listener(move |this, dragged: &DraggedPin, _, cx| {
-                                this.land(dragged, display, cx)
-                            })),
-                    })
-                    .when_some(self.delegate.source.tip(row, cx), |this, text| {
-                        this.tip_label(text, Perch::Follow)
-                    })
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                            window.focus(&this.focus.clone(), cx);
-                            this.delegate.pick(
-                                row,
-                                event.modifiers.shift,
-                                event.modifiers.secondary(cx) && !event.modifiers.shift,
-                            );
-                            if event.click_count >= 2 {
-                                cx.emit(TableEvent::DoubleClicked(display));
-                            }
-                            cx.notify();
-                        }),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                            if !this.delegate.holds(row) {
-                                this.delegate.pick(row, false, false);
-                            }
-                            let rows = this.delegate.picked();
-                            let visible = this.delegate.visible();
-                            if this
-                                .delegate
-                                .source
-                                .context_menu(&rows, &visible, cx)
-                                .is_some()
-                            {
-                                this.delegate.source.context_menu_will_open(&rows, cx);
-                                window.focus(&this.focus.clone(), cx);
-                                window.prevent_default();
-                                cx.stop_propagation();
-                                this.column_menu = None;
-                                this.context_menu = Some(OpenMenu::new(
-                                    rows,
-                                    event.position,
-                                    &this.delegate.source,
-                                    cx,
-                                ));
-                                cx.notify();
-                            }
-                        }),
-                    )
-                    .children(cells)
-                    .map(|this| match gap {
-                        Some(gap) if gap == display => this.child(drop_marker(Edge::Above, cx)),
-                        Some(gap) if gap == display + 1 && tail => {
-                            this.child(drop_marker(Edge::Below, cx))
-                        }
-                        _ => this,
-                    })
-                    .into_any_element()
+                    .h(row_height);
+                let (view, changed) = match self.drawn_rows.get_mut(&row) {
+                    Some((view, drawn)) if *drawn != turn => {
+                        *drawn = turn;
+                        let changed = view.update(cx, |view, _| {
+                            let changed = view.look != look;
+                            view.look = look;
+                            changed
+                        });
+                        (view.clone(), changed)
+                    }
+                    _ => {
+                        let view = cx.new(|_| TableRow {
+                            table: table.clone(),
+                            look,
+                        });
+                        self.drawn_rows.insert(row, (view.clone(), turn));
+                        (view, false)
+                    }
+                };
+                match plain || changed {
+                    true => {
+                        let mut wrapper = div();
+                        *wrapper.style() = place;
+                        wrapper.child(view).into_any_element()
+                    }
+                    false => view.cached(place).movable().into_any_element(),
+                }
             })
             .collect();
-        rows.push(
-            self.upcoming(first..last, row_height, cx)
-                .into_any_element(),
+        rows.extend(
+            self.upcoming(
+                self.delegate.display_at(first)..self.delegate.display_at(last),
+                row_height,
+                cx,
+            )
+            .map(IntoElement::into_any_element),
         );
+        self.drawn_rows.retain(|_, (_, drawn)| *drawn == turn);
+        self.turn += 1;
         rows
     }
 
+    /// The row `look` describes, filling the row view that draws it.
+    fn row(&self, look: &RowLook, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let theme = *cx.theme();
+        let RowLook {
+            display,
+            row,
+            row_height,
+            count,
+            selected,
+            caret,
+            playing,
+            tail,
+            ruled,
+            marker,
+            moves,
+            ..
+        } = look.clone();
+        let sectioned = !self.delegate.headings.is_empty();
+        // A ruled row keeps its last pixel for the rule, so its cells centre their text on
+        // what is left above it.
+        let inner = match ruled {
+            true => row_height - ROW_RULE,
+            false => row_height,
+        };
+        let stacked = self.delegate.stacked();
+        let tip = self.delegate.source.tip(row, cx);
+        let cells: Vec<AnyElement> = (0..self.delegate.columns.len())
+            .map(|ix| {
+                let column = &self.delegate.columns[ix];
+                let cell = Cell {
+                    field: column.spec.field,
+                    width: self.delegate.inner_width(ix),
+                    height: inner,
+                    align: column.spec.align,
+                    display,
+                    row,
+                    carries: column.carries.map(|spec| spec.field),
+                    tipped: tip.is_some(),
+                    stacked,
+                    sectioned,
+                    place: self.delegate.place(display),
+                };
+                self.delegate.source.cell(cell, cx)
+            })
+            .collect();
+
+        div()
+            .id(("row", row))
+            .role(gpui::accesskit::Role::Row)
+            .when_some(self.delegate.source.name(row, cx), |this, name| {
+                this.aria_label(name)
+            })
+            .when(caret, |this| this.aria_active_descendant())
+            .aria_selected(selected)
+            .aria_row_index(display)
+            .aria_position_in_set(display + 1)
+            .aria_size_of_set(count)
+            .group(ROW_GROUP)
+            .size_full()
+            .flex()
+            .items_center()
+            .when(tail, |this| {
+                this.rounded_bl(look.corners.0).rounded_br(look.corners.1)
+            })
+            .when(ruled, |this| {
+                this.border_b_1().border_color(theme.table_row_border)
+            })
+            .when(playing, |this| this.bg(theme.muted))
+            .when(selected, |this| this.bg(theme.table_active))
+            .when(!selected, |this| this.glow(theme.table_hover, window, cx))
+            .when_some(self.delegate.source.pin(row, cx), |this, pin| match moves {
+                RowMoves::Off => this.pin(pin),
+                // Rows only move in the source's order, where a displayed row is its source
+                // row.
+                RowMoves::Refused | RowMoves::On => this
+                    .pin_from(pin, Spot::new(ROWS, row))
+                    .on_drag_move(cx.listener(
+                        move |this, event: &DragMoveEvent<DraggedPin>, _, cx| {
+                            this.hover_gap(event, display, cx)
+                        },
+                    ))
+                    .on_drop(cx.listener(move |this, dragged: &DraggedPin, _, cx| {
+                        this.land(dragged, display, cx)
+                    })),
+            })
+            .when_some(tip, |this, text| this.tip_label(text, Perch::Follow))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    window.focus(&this.focus.clone(), cx);
+                    this.delegate.pick(
+                        row,
+                        event.modifiers.shift,
+                        event.modifiers.secondary(cx) && !event.modifiers.shift,
+                    );
+                    if event.click_count >= 2 {
+                        cx.emit(TableEvent::DoubleClicked(display));
+                    }
+                    cx.notify();
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    if !this.delegate.holds(row) {
+                        this.delegate.pick(row, false, false);
+                    }
+                    let rows = this.delegate.picked();
+                    let visible = this.delegate.visible();
+                    if this
+                        .delegate
+                        .source
+                        .context_menu(&rows, &visible, cx)
+                        .is_some()
+                    {
+                        this.delegate.source.context_menu_will_open(&rows, cx);
+                        window.focus(&this.focus.clone(), cx);
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        this.column_menu = None;
+                        this.context_menu = Some(OpenMenu::new(
+                            rows,
+                            event.position,
+                            &this.delegate.source,
+                            cx,
+                        ));
+                        cx.notify();
+                    }
+                }),
+            )
+            .children(cells)
+            .children(marker.map(|edge| drop_marker(edge, cx)))
+            .into_any_element()
+    }
+
+    /// The heading at index `ix` of the delegate's headings, laid in `slot` like a row and
+    /// announced to screen readers as a heading. When the first column is an anchored one such
+    /// as the row number, the source's heading icon sits in it and the text lines up with the
+    /// next column. Otherwise the icon leads the text.
+    fn heading(
+        &self,
+        ix: usize,
+        slot: usize,
+        head: Pixels,
+        row_height: Pixels,
+        cx: &App,
+    ) -> AnyElement {
+        let theme = cx.theme();
+        let section = self.delegate.headings[ix].section;
+        let label = self.delegate.source.heading(section, cx);
+        let glyph = self.delegate.source.heading_icon(section, cx).map(|icon| {
+            svg()
+                .path(icons::path(icon))
+                .flex_none()
+                .size(theme.text(Text::Body))
+                .text_color(theme.muted_foreground)
+        });
+        let lead = self
+            .delegate
+            .columns
+            .first()
+            .filter(|column| column.spec.anchored && self.delegate.columns.len() > 1)
+            .map(|column| (column.width, column.spec.align));
+        let (lead_glyph, inline_glyph) = match lead {
+            Some(_) => (glyph, None),
+            None => (None, glyph),
+        };
+        div()
+            .id(("heading", ix))
+            .role(gpui::accesskit::Role::Heading)
+            .aria_label(label.clone())
+            .absolute()
+            .top(head + row_height * slot as f32)
+            .left_0()
+            .w_full()
+            .h(row_height)
+            .flex()
+            .items_center()
+            .pt(row_height * HEADING_LIFT)
+            .text_size(theme.text(Text::Body))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(theme.muted_foreground)
+            .when_some(lead, |this, (width, align)| {
+                this.child(
+                    div()
+                        .w(width)
+                        .flex_none()
+                        .px(PADDING)
+                        .flex()
+                        .map(|this| match align {
+                            TextAlign::Right => this.justify_end(),
+                            TextAlign::Center => this.justify_center(),
+                            _ => this,
+                        })
+                        .children(lead_glyph),
+                )
+            })
+            .child(
+                div()
+                    .min_w_0()
+                    .px(PADDING)
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .children(inline_glyph)
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .child(ClippedText::new("label", label)),
+                    ),
+            )
+            .into_any_element()
+    }
+
     /// The thumbnail cells of the rows within `PREFETCH_REACH` of the drawn ones, laid out
-    /// unseen so their covers are loading before they scroll in.
-    fn upcoming(&self, drawn: Range<usize>, row_height: Pixels, cx: &mut App) -> Prefetch {
+    /// unseen so their covers are loading before they scroll in. None when the last of them
+    /// found every cover ready and neither the rows nor the cover cache changed since.
+    fn upcoming(&self, drawn: Range<usize>, row_height: Pixels, cx: &mut App) -> Option<Prefetch> {
         let count = self.delegate.order.len();
         let reach = (self.viewport.height * PREFETCH_REACH / row_height)
             .ceil()
             .max(0.) as usize;
         let before = drawn.start.saturating_sub(reach)..drawn.start;
         let after = drawn.end..(drawn.end + reach).min(count);
+        let key = Upcoming {
+            drawn,
+            reach,
+            count,
+            row_height,
+            widths: (0..self.delegate.columns.len())
+                .map(|ix| self.delegate.inner_width(ix))
+                .collect(),
+            revision: self.delegate.revision(),
+            generation: self.generation,
+            epoch: artwork_epoch(),
+        };
+        if self.prefetched.borrow().as_ref() == Some(&key) {
+            return None;
+        }
 
         let mut cells = Vec::new();
         for display in before.chain(after) {
@@ -1604,11 +2473,19 @@ impl<S: TableSource> TableState<S> {
                     align: column.spec.align,
                     display,
                     row,
+                    carries: None,
+                    tipped: false,
+                    stacked: false,
+                    sectioned: false,
+                    place: self.delegate.place(display),
                 };
                 cells.push(self.delegate.source.cell(cell, cx));
             }
         }
-        Prefetch::new(cells)
+        let prefetched = self.prefetched.clone();
+        Some(Prefetch::new(cells).on_settled(move |ready| {
+            *prefetched.borrow_mut() = ready.then_some(key);
+        }))
     }
 }
 
@@ -1680,6 +2557,36 @@ fn radii(style: &StyleRefinement, rem: Pixels) -> Corners<Pixels> {
     }
 }
 
+/// A loading stand-in for a title with a folded line under it: two bars in lines as tall as the
+/// real ones, so the bars sit where the text will land.
+fn stacked_skeleton(reach: Pixels, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let under = theme.text(Text::Small) * STACKED_LEADING;
+    let line = |height: AbsoluteLength, bar: AbsoluteLength, width: Pixels| {
+        div()
+            .h(height)
+            .flex()
+            .items_center()
+            .child(Skeleton::new().w(width).h(bar))
+    };
+    div()
+        .flex()
+        .flex_col()
+        .justify_center()
+        .gap_1p5()
+        .child(line(
+            rems(STACKED_LEADING).into(),
+            rems(STACKED_LEADING * SKELETON_LINE).into(),
+            reach,
+        ))
+        .child(line(
+            under.into(),
+            (under * SKELETON_LINE).into(),
+            reach * SKELETON_UNDER,
+        ))
+        .into_any_element()
+}
+
 fn sort_icon(direction: Option<Sort>) -> &'static str {
     match direction {
         Some(Sort::Ascending) => "icons/chevron-up.svg",
@@ -1688,15 +2595,35 @@ fn sort_icon(direction: Option<Sort>) -> &'static str {
     }
 }
 
+/// The headings of rows shown in `order`: one over every row whose section differs from the
+/// row above it, and none over a row outside any section.
+fn headings<S: TableSource>(source: &S, order: &[usize], cx: &App) -> Vec<Heading> {
+    let mut headings = Vec::new();
+    let mut last = None;
+    for (display, &row) in order.iter().enumerate() {
+        let section = source.section(row, cx);
+        if let Some(section) = section.filter(|_| section != last) {
+            headings.push(Heading {
+                display,
+                slot: display + headings.len(),
+                section,
+            });
+        }
+        last = section;
+    }
+    headings
+}
+
 impl<S: TableSource> Render for TableState<S> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.delegate.measure(window, cx);
+        self.reveal_after_clear(window, cx);
 
         let metrics = cx.theme().metrics;
-        let row = snapped(metrics.row, window);
+        let row = snapped(self.delegate.row_height(metrics), window);
         let head = snapped(metrics.header, window);
         let placeholders = self.placeholders(row, cx);
-        let height = self.height(head, row, self.delegate.row_count().max(placeholders));
+        let height = self.height(head, row, self.delegate.slots().max(placeholders));
         let pinned = snapped(self.viewport.top.clamp(Pixels::ZERO, height - head), window);
         // The head takes the page's corners only once it sticks to the top of the viewport,
         // since anywhere lower it sits square in the middle of the page.
@@ -1719,6 +2646,12 @@ impl<S: TableSource> Render for TableState<S> {
             false => pinned + head,
         };
         let column_menu = self.column_menu.map(|at| self.column_menu(at, cx));
+        let playing_slot = self
+            .delegate
+            .order
+            .iter()
+            .position(|row| self.delegate.source.playing(*row, cx))
+            .map(|display| self.delegate.slot_of(display));
         let context_menu = self.context_menu.clone().and_then(|open| {
             let visible = self.delegate.visible();
             self.delegate
@@ -1733,6 +2666,24 @@ impl<S: TableSource> Render for TableState<S> {
         });
 
         div()
+            .when_some(self.bar.clone(), |this, bar| {
+                let scroll = bar.read(cx).scroll().clone();
+                let covered = self.viewport.covered;
+                this.on_children_prepainted(move |bounds, _, cx| {
+                    let marker = playing_slot.and_then(|slot| {
+                        bounds.first().map(|bounds| {
+                            let top =
+                                bounds.top() - masked - scroll.bounds().top() - scroll.offset().y;
+                            crate::RowMarker {
+                                center: top + head + row * (slot as f32 + 0.5),
+                                covered_top: head,
+                                covered_bottom: covered,
+                            }
+                        })
+                    });
+                    bar.update(cx, |bar, cx| bar.set_table_marker(marker, cx));
+                })
+            })
             // The table has to be a node for the row the arrow keys reached to claim focus.
             .id("table")
             .role(gpui::accesskit::Role::Table)
@@ -1742,6 +2693,12 @@ impl<S: TableSource> Render for TableState<S> {
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::select_next))
             .on_action(cx.listener(Self::select_previous))
+            .on_action(cx.listener(Self::page_down))
+            .on_action(cx.listener(Self::page_up))
+            .on_action(cx.listener(Self::select_first))
+            .on_action(cx.listener(Self::select_last))
+            .on_action(cx.listener(Self::select_all_rows))
+            .on_action(cx.listener(Self::select_all))
             .on_action(cx.listener(Self::deselect))
             .on_action(cx.listener(Self::activate))
             .on_action(cx.listener(Self::remove))
@@ -1761,6 +2718,11 @@ impl<S: TableSource> Render for TableState<S> {
                     return;
                 }
                 if this.delegate.selected.is_none() && this.delegate.marked.is_empty() {
+                    return;
+                }
+                // A click into the page filter, or on its clear button, keeps what the search
+                // found picked, so clearing the search can scroll back to it.
+                if !this.delegate.query.is_empty() {
                     return;
                 }
                 this.delegate.clear_selection();
@@ -1792,14 +2754,17 @@ impl<S: TableSource> Render for TableState<S> {
                             .right_0()
                             .h(height)
                             .children(match placeholders {
-                                0 => self.rows(head, row, window, cx),
+                                0 => self.rows(head, row, cx),
                                 count => self.skeletons(head, row, count, cx),
                             }),
                     ),
             )
+            // The head blocks the pointer from the scroller behind it, so it starts the
+            // scroller's middle-button auto-scroll itself.
             .child(
                 div()
                     .block_mouse_except_scroll()
+                    .when_some(self.bar.clone(), |this, bar| this.middle_scroll(&bar))
                     .absolute()
                     .top(pinned)
                     .left_0()
@@ -1895,6 +2860,8 @@ pub trait Listing {
     fn filtering(&self, cx: &App) -> bool;
     fn narrowed(&self, cx: &App) -> bool;
     fn toggles(&self, cx: &App) -> Vec<Toggle>;
+    /// Fits the columns to `width`. A change under half a pixel does nothing, so a page may
+    /// call it every frame.
     fn set_width(&self, width: Pixels, cx: &mut App);
     fn set_query(&self, query: &str, cx: &mut App);
     fn set_viewport(&self, viewport: Viewport, cx: &mut App);
@@ -1905,8 +2872,17 @@ pub trait Listing {
     fn claim(&self, cx: &mut App) {
         show_listing(self.boxed(), cx);
     }
+    /// Hands the rows the keyboard focus, so they answer the keys themselves from here on. A
+    /// walk does not take it on its own: a filter field walks the list while the query is still
+    /// being typed, and the field has to keep it.
+    fn focus(&self, window: &mut Window, cx: &mut App);
     fn select_next(&self, window: &mut Window, cx: &mut App);
     fn select_previous(&self, window: &mut Window, cx: &mut App);
+    fn page_down(&self, window: &mut Window, cx: &mut App);
+    fn page_up(&self, window: &mut Window, cx: &mut App);
+    fn select_first(&self, window: &mut Window, cx: &mut App);
+    fn select_last(&self, window: &mut Window, cx: &mut App);
+    fn select_all(&self, window: &mut Window, cx: &mut App);
     fn deselect(&self, cx: &mut App);
     fn activate(&self, cx: &mut App);
     fn remove(&self, cx: &mut App);
@@ -1980,8 +2956,9 @@ impl<S: TableSource> Listing for Entity<TableState<S>> {
 
     fn set_width(&self, width: Pixels, cx: &mut App) {
         self.update(cx, |table, cx| {
-            table.delegate_mut().set_width(width, cx);
-            table.refresh(cx);
+            if table.delegate_mut().set_width(width, cx) {
+                table.refresh(cx);
+            }
         });
     }
 
@@ -2012,17 +2989,39 @@ impl<S: TableSource> Listing for Entity<TableState<S>> {
         Box::new(self.clone())
     }
 
+    fn focus(&self, window: &mut Window, cx: &mut App) {
+        self.update(cx, |table, cx| window.focus(&table.focus.clone(), cx));
+    }
+
     fn select_next(&self, window: &mut Window, cx: &mut App) {
-        self.update(cx, |table, cx| {
-            window.focus(&table.focus.clone(), cx);
-            table.step(1, window, cx);
-        });
+        self.update(cx, |table, cx| table.step(1, window, cx));
     }
 
     fn select_previous(&self, window: &mut Window, cx: &mut App) {
+        self.update(cx, |table, cx| table.step(-1, window, cx));
+    }
+
+    fn page_down(&self, window: &mut Window, cx: &mut App) {
+        self.update(cx, |table, cx| table.page(1, window, cx));
+    }
+
+    fn page_up(&self, window: &mut Window, cx: &mut App) {
+        self.update(cx, |table, cx| table.page(-1, window, cx));
+    }
+
+    fn select_first(&self, window: &mut Window, cx: &mut App) {
+        self.update(cx, |table, cx| table.end(false, window, cx));
+    }
+
+    fn select_last(&self, window: &mut Window, cx: &mut App) {
+        self.update(cx, |table, cx| table.end(true, window, cx));
+    }
+
+    fn select_all(&self, _: &mut Window, cx: &mut App) {
         self.update(cx, |table, cx| {
-            window.focus(&table.focus.clone(), cx);
-            table.step(-1, window, cx);
+            if table.delegate.pick_every() {
+                cx.notify();
+            }
         });
     }
 
@@ -2040,5 +3039,192 @@ impl<S: TableSource> Listing for Entity<TableState<S>> {
 
     fn remove(&self, cx: &mut App) {
         self.update(cx, |table, cx| table.fire_remove(cx));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{ScrollHandle, TestAppContext, VisualTestContext};
+
+    use super::*;
+    use crate::theme::Theme;
+
+    #[derive(Clone, Copy, PartialEq)]
+    struct Name;
+
+    /// A bare list of rows where any search keeps only the odd ones.
+    struct Rows;
+
+    static COLUMNS: &[ColumnSpec<Name>] = &[ColumnSpec {
+        key: "title",
+        ..ColumnSpec::filling(Name)
+    }];
+
+    impl TableSource for Rows {
+        type Field = Name;
+
+        fn columns(&self) -> &'static [ColumnSpec<Self::Field>] {
+            COLUMNS
+        }
+
+        fn rows(&self, _cx: &App) -> usize {
+            1000
+        }
+
+        fn cell(&self, _cell: Cell<Self::Field>, _cx: &mut App) -> AnyElement {
+            div().into_any_element()
+        }
+
+        fn matches(&self, row: usize, query: &str, _cx: &App) -> bool {
+            query.is_empty() || row % 2 == 1
+        }
+    }
+
+    /// A table of 1000 rows seen through 400px from its top, following a scroll handle the test
+    /// reads back, with the row and head heights it draws at.
+    fn table(
+        cx: &mut TestAppContext,
+    ) -> (
+        Entity<TableState<Rows>>,
+        ScrollHandle,
+        &mut VisualTestContext,
+        Pixels,
+        Pixels,
+    ) {
+        cx.update(|cx| cx.set_global(Theme::dark()));
+        let scroll = ScrollHandle::new();
+        let followed = scroll.clone();
+        let (view, cx) = cx.add_window_view(move |_, cx| {
+            let bar = cx.new(|_| Scrollbar::new(followed));
+            let mut table =
+                TableState::new(TableDelegate::new(Rows, px(800.), cx), cx).follow(&bar, cx);
+            table.set_viewport(seen_from(px(0.)));
+            table
+        });
+        let (row, head) = view.update_in(cx, |table, window, cx| {
+            let metrics = cx.theme().metrics;
+            (
+                snapped(table.delegate.row_height(metrics), window),
+                snapped(metrics.header, window),
+            )
+        });
+        (view, scroll, cx, row, head)
+    }
+
+    /// Searches, picks source row `pick` and clears the search, all before the next render.
+    fn search_pick_clear(view: &Entity<TableState<Rows>>, pick: usize, cx: &mut VisualTestContext) {
+        view.update(cx, |table, cx| {
+            table.delegate.set_query("odd", cx);
+            table.delegate.pick(pick, false, false);
+            table.delegate.set_query("", cx);
+            cx.notify();
+        });
+    }
+
+    #[gpui::test]
+    async fn only_a_new_search_drops_a_pending_reveal(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            cx.set_global(Theme::dark());
+            let mut table = TableDelegate::new(Rows, px(800.), cx);
+            table.set_query("", cx);
+            assert!(!table.pending_reveal);
+            table.set_query("odd", cx);
+            table.set_query("", cx);
+            table.set_query("", cx);
+            assert!(table.pending_reveal);
+            table.set_query("ev", cx);
+            assert!(!table.pending_reveal);
+        });
+    }
+
+    #[gpui::test]
+    async fn a_search_narrows_the_shown_rows_but_not_the_kept_ones(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            cx.set_global(Theme::dark());
+            let mut table = TableDelegate::new(Rows, px(800.), cx);
+            table.set_query("odd", cx);
+            assert_eq!(table.row_count(), 500);
+            assert_eq!(table.kept().len(), 1000);
+            assert_eq!(table.kept()[..3], [0, 1, 2]);
+        });
+    }
+
+    #[gpui::test]
+    async fn a_cleared_search_scrolls_down_to_a_hidden_selection(cx: &mut TestAppContext) {
+        let (view, scroll, cx, row, head) = table(cx);
+        let hero = px(200.);
+        view.update(cx, |table, _| {
+            table.set_viewport(Viewport {
+                lead: hero,
+                ..seen_from(px(0.))
+            })
+        });
+        search_pick_clear(&view, 999, cx);
+        cx.run_until_parked();
+
+        let shown = -scroll.offset().y - hero;
+        let top = head + row * 999.;
+        assert!(
+            shown + head <= top && top + row <= shown + px(400.),
+            "row 999 at {top:?} is outside {shown:?}..{:?}",
+            shown + px(400.)
+        );
+        let viewport = view.read_with(cx, |table, _| table.viewport);
+        assert_eq!((viewport.top, viewport.lead), (shown, px(0.)));
+    }
+
+    #[gpui::test]
+    async fn a_cleared_search_scrolls_up_once(cx: &mut TestAppContext) {
+        let (view, scroll, cx, row, _) = table(cx);
+        scroll.set_offset(point(px(0.), -row * 20.));
+        view.update(cx, |table, _| table.set_viewport(seen_from(row * 20.)));
+        search_pick_clear(&view, 1, cx);
+        cx.run_until_parked();
+        assert_eq!(scroll.offset().y, -row);
+
+        scroll.set_offset(point(px(0.), px(0.)));
+        view.update(cx, |table, cx| {
+            table.set_viewport(seen_from(px(0.)));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(scroll.offset().y, px(0.));
+    }
+
+    #[gpui::test]
+    async fn a_cleared_search_leaves_a_visible_selection_alone(cx: &mut TestAppContext) {
+        let (view, scroll, cx, _, _) = table(cx);
+        search_pick_clear(&view, 1, cx);
+        cx.run_until_parked();
+        assert_eq!(scroll.offset().y, px(0.));
+    }
+
+    #[gpui::test]
+    async fn a_pick_after_the_clear_moves_the_reveal(cx: &mut TestAppContext) {
+        let (view, scroll, cx, row, head) = table(cx);
+        view.update(cx, |table, cx| {
+            table.delegate.set_query("odd", cx);
+            table.delegate.pick(999, false, false);
+            table.delegate.set_query("", cx);
+            table.delegate.pick(500, false, false);
+            cx.notify();
+        });
+        cx.run_until_parked();
+
+        let shown = -scroll.offset().y;
+        let top = head + row * 500.;
+        assert!(
+            shown + head <= top && top + row <= shown + px(400.),
+            "row 500 at {top:?} is outside {shown:?}..{:?}",
+            shown + px(400.)
+        );
+    }
+
+    fn seen_from(top: Pixels) -> Viewport {
+        Viewport {
+            top,
+            height: px(400.),
+            ..Viewport::default()
+        }
     }
 }

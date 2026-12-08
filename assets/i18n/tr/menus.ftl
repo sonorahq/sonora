@@ -3,6 +3,7 @@ menu-new-playlist = Yeni çalma listesi
 menu-import-playlist = Çalma listesini içe aktar…
 menu-no-playlists = Çalma listesi yok
 menu-search-playlists = Çalma listesi ara
+menu-save-library = Kitaplık
 menu-add-to-library = Favorilere ekle
 menu-remove-from-library = Favorilerden çıkar
 menu-remove-tracks-from-playlist = { $count } parçayı çalma listesinden çıkar
@@ -10,8 +11,10 @@ menu-remove-tracks-from-history = { $count } parçayı geçmişten kaldır
 menu-download = İndir
 menu-remove-download = İndirmeyi kaldır
 menu-downloading = İndiriliyor. Durdurmak için tıkla
+menu-start-radio = Radyo başlat
 menu-go-to-album = Albüme git
 menu-go-to-artist = Sanatçıya git
+menu-go-to-playlist = Çalma listesine git
 menu-view-details = Ayrıntıları gör
 menu-copy-link = Bağlantıyı kopyala
 menu-select-all = Tümünü seç
@@ -26,8 +29,6 @@ menu-play-artist = Sanatçıyı çal
 # playlist editor
 menu-copy-link-none = Bunun paylaşılacak bir bağlantısı yok
 menu-copy-link-local = Yerel sanatçıların ve çalma listelerinin bağlantısı yok
-menu-save-library = Kitaplık
-menu-go-to-playlist = Çalma listesine git
 menu-play-next = { $count ->
     [1] Sıradaki olarak çal
    *[other] { $count } parçayı sıradaki olarak çal
@@ -95,19 +96,21 @@ smart-rules-problem-bad-order = Sıralama yönü asc veya desc olmalı
 # playlist editor
 playlist-name-placeholder = Çalma listesi adı
 playlist-create-title = Çalma listesi oluştur
+playlist-create-shelf = Kaydedilecek yer
 playlist-edit-title = Çalma listesini düzenle
 playlist-cover-choose = Resim seç
 playlist-cover-remove = Kapağı kaldır
 playlist-cover-unopenable = Sonora bu dosyayı açamıyor
 playlist-cover-too-large = Bu resim 40 MB’tan büyük
 playlist-cover-not-a-picture = Bu dosya JPEG, PNG veya WebP resmi değil
+
+# cover viewer
 playlist-delete-title = Çalma listesini sil
 playlist-again-title = Yeniden eklensin mi?
 playlist-again-confirm = Bu parça zaten “{ $name }” içinde. Bir kopya daha eklensin mi?
 playlist-again-add = Yeniden ekle
 
 # confirm
-playlist-create-shelf = Kaydedilecek yer
 
 # cover viewer
 cover-view = Kapağı görüntüle
@@ -117,11 +120,17 @@ cover-zoom-fit = Pencereye sığdır
 
 # confirm
 confirm-delete-track-files-title = Parça dosyaları silinsin mi?
-confirm-delete-track-files = Dosyalar diskten kalıcı olarak silinir. Bu işlem geri alınamaz.
+confirm-delete-track-files = { $count ->
+    [one] Dosya diskten kalıcı olarak silinir. Bu işlem geri alınamaz.
+   *[other] { $count } dosya diskten kalıcı olarak silinir. Bu işlem geri alınamaz.
+    }
 confirm-uninstall-widevine-title = Widevine modülü kaldırılsın mı?
 confirm-uninstall-widevine = Sonora, Google'dan indirdiği kopyayı siler. Apple Music parçaları, modül yeniden indirilene kadar çalmaz.
-confirm-remove-downloads-title = Tüm indirmeler kaldırılsın mı?
-confirm-remove-downloads = İndirdiğin her şarkı, her servisten, bu bilgisayardan silinir. Yeniden indirene kadar internetten çalınırlar.
 confirm-remove-soloist-title = Soloist kaldırılsın mı?
 confirm-remove-soloist = Sonora, Soloist uygulamasını, API anahtarını ve Soloist oturumunu siler. Spotify yeniden yerleşik oynatıcıyı kullanır.
+confirm-remove-downloads-title = Tüm indirmeler kaldırılsın mı?
+confirm-remove-downloads = İndirdiğin her şarkı, her servisten, bu bilgisayardan silinir. Yeniden indirene kadar internetten çalınırlar.
 confirm-delete-named = “{ $name }” silinsin mi? Bu işlem geri alınamaz.
+confirm-open-website-title = Web sitesi açılsın mı?
+confirm-open-website = { $url } tarayıcınızda açılacak.
+confirm-continue = Devam

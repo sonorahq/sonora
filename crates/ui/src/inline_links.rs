@@ -3,9 +3,12 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Div, Element, ElementId, GlobalElementId, Hsla,
-    InspectorElementId, LayoutId, Pixels, SharedString, Size, Stateful, Style, StyleRefinement,
-    Window, div, px,
+    InspectorElementId, LayoutId, MouseButton, MouseDownEvent, Pixels, SharedString, Size,
+    Stateful, Style, StyleRefinement, Window, div, px,
 };
+
+use crate::pin::{Pin, Pinnable};
+use crate::tooltip::{ClippedText, Perch, Tipped as _};
 
 /// What a truncated line puts between its links.
 const SEPARATOR: &str = ", ";
@@ -34,6 +37,21 @@ impl InlineLink {
 }
 
 type ClickHandler = Rc<dyn Fn(SharedString, &mut App) + 'static>;
+type SecondaryHandler = Rc<dyn Fn(&InlineLink, &MouseDownEvent, &mut Window, &mut App) + 'static>;
+type PinFor = Rc<dyn Fn(&InlineLink, &App) -> Option<Pin> + 'static>;
+
+/// What a link does when it is clicked, right-clicked and dragged.
+#[derive(Clone, Default)]
+struct Handlers {
+    click: Option<ClickHandler>,
+    secondary: Option<SecondaryHandler>,
+    pin: Option<PinFor>,
+    /// The pin of each link, by its place in the line, resolved from `pin` once a render.
+    pins: Rc<[Option<Pin>]>,
+    /// Whether a cut-short link or the closing "…" keeps its full text to itself, for a line
+    /// under an element whose own tooltip says more.
+    quiet: bool,
+}
 
 /// A comma-separated line of links, such as a track's artists. A truncated line shows the leading
 /// links that fit whole and ends in ", …" when some are left out, and when not even the first
@@ -47,7 +65,7 @@ pub struct InlineLinks {
     color: Hsla,
     text_size: Option<Pixels>,
     clip: bool,
-    on_click: Option<ClickHandler>,
+    handlers: Handlers,
 }
 
 impl InlineLinks {
@@ -65,7 +83,7 @@ impl InlineLinks {
             color,
             text_size: None,
             clip: false,
-            on_click: None,
+            handlers: Handlers::default(),
         }
     }
 
@@ -79,8 +97,31 @@ impl InlineLinks {
         self
     }
 
+    /// With `quiet`, a truncated line shows no tooltip with what it cut, for a line under an
+    /// element whose own tooltip says more.
+    pub fn quiet(mut self, quiet: bool) -> Self {
+        self.handlers.quiet = quiet;
+        self
+    }
+
     pub fn on_click(mut self, handler: impl Fn(SharedString, &mut App) + 'static) -> Self {
-        self.on_click = Some(Rc::new(handler));
+        self.handlers.click = Some(Rc::new(handler));
+        self
+    }
+
+    /// What a right click on a link with a value does, in place of the menu of whatever holds the
+    /// line.
+    pub fn on_secondary(
+        mut self,
+        handler: impl Fn(&InlineLink, &MouseDownEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.handlers.secondary = Some(Rc::new(handler));
+        self
+    }
+
+    /// The pin a link with a value hauls when it is dragged, in place of whatever holds the line.
+    pub fn pin_with(mut self, pin: impl Fn(&InlineLink, &App) -> Option<Pin> + 'static) -> Self {
+        self.handlers.pin = Some(Rc::new(pin));
         self
     }
 }
@@ -92,7 +133,7 @@ impl Styled for InlineLinks {
 }
 
 impl RenderOnce for InlineLinks {
-    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let Self {
             mut base,
             id,
@@ -101,8 +142,15 @@ impl RenderOnce for InlineLinks {
             color,
             text_size,
             clip,
-            on_click,
+            handlers,
         } = self;
+        let handlers = Handlers {
+            pins: items
+                .iter()
+                .map(|item| handlers.pin.as_ref().and_then(|pin| pin(item, cx)))
+                .collect(),
+            ..handlers
+        };
         let overrides = std::mem::take(base.style());
 
         // A clipped list ellipsizes its text rather than hiding overflow, so a text shadow
@@ -123,20 +171,25 @@ impl RenderOnce for InlineLinks {
                     .role(gpui::accesskit::Role::Label)
                     .aria_value(fallback.clone());
                 match clip {
-                    true => links.child(spoken.min_w_0().text_ellipsis().child(fallback)),
+                    true => links.child(
+                        spoken
+                            .min_w_0()
+                            .text_ellipsis()
+                            .child(ClippedText::new("label", fallback).quiet(handlers.quiet)),
+                    ),
                     false => links.child(spoken.child(fallback)),
                 }
             }
             (1, _) => links.children(items.into_iter().map(|item| {
-                link(&id, 0, 1, item, on_click.clone(), clip)
+                link(&id, 0, 1, item, handlers.clone(), clip, None)
                     .flex_shrink(1.)
                     .into_any_element()
             })),
-            (_, true) => links.child(Fitted::new(id, items, on_click)),
+            (_, true) => links.child(Fitted::new(id, items, handlers)),
             (_, false) => links.children(items.into_iter().enumerate().map(|(index, item)| {
                 joined(
                     index,
-                    link(&id, index, count, item, on_click.clone(), false),
+                    link(&id, index, count, item, handlers.clone(), false, None),
                 )
             })),
         };
@@ -164,7 +217,7 @@ enum Fit {
 struct Fitted {
     id: SharedString,
     items: Vec<InlineLink>,
-    on_click: Option<ClickHandler>,
+    handlers: Handlers,
     child: Option<AnyElement>,
 }
 
@@ -178,11 +231,11 @@ struct Measured {
 }
 
 impl Fitted {
-    fn new(id: SharedString, items: Vec<InlineLink>, on_click: Option<ClickHandler>) -> Self {
+    fn new(id: SharedString, items: Vec<InlineLink>, handlers: Handlers) -> Self {
         Self {
             id,
             items,
-            on_click,
+            handlers,
             child: None,
         }
     }
@@ -206,14 +259,26 @@ impl Fitted {
             .w(size.width)
             .h(size.height)
             .children(self.items[..shown].iter().enumerate().map(|(index, item)| {
+                // the link cut short is the last that shows, so its tooltip names the left-out
+                // links after it too
+                let cut = matches!(fit, Fit::First(_))
+                    || matches!(fit, Fit::Partial(lead, _) if index == lead);
+                let left_out = cut && !hidden.is_empty();
+                let tip = left_out
+                    .then(|| SharedString::from(format!("{}{SEPARATOR}{hidden}", item.label)));
+                // a screen reader hears the left-out links here, as it does on a closing "…"
                 let link = link(
                     &self.id,
                     index,
                     count,
                     item.clone(),
-                    self.on_click.clone(),
+                    self.handlers.clone(),
                     true,
-                );
+                    tip,
+                )
+                .when(left_out, |this| {
+                    this.aria_description(SharedString::from(hidden.clone()))
+                });
                 match fit {
                     Fit::First(width) => link.flex_shrink(1.).max_w(width).into_any_element(),
                     Fit::Partial(lead, width) if index == lead => div()
@@ -231,9 +296,18 @@ impl Fitted {
                     div()
                         .id((ElementId::Name(self.id.clone()), "more"))
                         .role(gpui::accesskit::Role::Label)
-                        .aria_value(hidden)
+                        .aria_value(hidden.clone())
                         .flex_none()
-                        .child(MORE),
+                        .map(|this| match self.handlers.quiet {
+                            true => this.child(MORE),
+                            // keyed by the names, so a new line never shows the old ones
+                            false => this.child(
+                                div()
+                                    .id(ElementId::Name(hidden.clone().into()))
+                                    .child(MORE)
+                                    .tip_label(hidden, Perch::Below),
+                            ),
+                        }),
                 )
             })
             .into_any_element()
@@ -264,7 +338,8 @@ impl Measured {
         for lead in (1..=whole).rev() {
             let rest = width - self.lead(lead) - self.separator;
             if rest + SLACK >= self.stubs[lead] {
-                return Fit::Partial(lead, rest);
+                // cut short even when it would fit whole, so the line still ends in "…"
+                return Fit::Partial(lead, rest.min(self.labels[lead] - SLACK));
             }
             if self.lead(lead) + self.more <= room {
                 return Fit::Lead(lead);
@@ -360,17 +435,27 @@ impl Element for Fitted {
     }
 }
 
-/// One link of the line, a link when it has a value and a click handler, a label otherwise.
+/// One link of the line, a link when it has a value and a click handler, a label otherwise. A
+/// clipped label cut short shows `tip` in its tooltip when given, or else its own text.
 fn link(
     id: &SharedString,
     index: usize,
     count: usize,
     item: InlineLink,
-    on_click: Option<ClickHandler>,
+    handlers: Handlers,
     clip: bool,
+    tip: Option<SharedString>,
 ) -> Stateful<Div> {
     let InlineLink { label, value } = item;
-    let linking = on_click.is_some();
+    let linking = handlers.click.is_some();
+    let quiet = handlers.quiet;
+    let shown = move |label: SharedString| match clip {
+        true => ClippedText::new("label", label)
+            .quiet(quiet)
+            .tip(tip.clone())
+            .into_any_element(),
+        false => label.into_any_element(),
+    };
     let item = div()
         .id(ElementId::NamedInteger(id.clone(), index as u64))
         .aria_position_in_set(index + 1)
@@ -389,17 +474,26 @@ fn link(
             })
             .hover(|style| style.underline())
             .cursor_pointer()
-            .when_some(on_click, |this, handler| {
+            .when_some(handlers.pins.get(index).cloned().flatten(), Pinnable::pin)
+            .when_some(handlers.secondary, |this, handler| {
+                let link = InlineLink::new(label.clone(), Some(value.clone()));
+                this.on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                    cx.stop_propagation();
+                    window.prevent_default();
+                    handler(&link, event, window, cx);
+                })
+            })
+            .when_some(handlers.click, |this, handler| {
                 this.on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     handler(value.clone(), cx);
                 })
             })
-            .child(label),
+            .child(shown(label)),
         None => item
             .role(gpui::accesskit::Role::Label)
             .aria_value(label.clone())
-            .child(label),
+            .child(shown(label)),
     }
 }
 

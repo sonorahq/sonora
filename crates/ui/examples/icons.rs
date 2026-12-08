@@ -5,7 +5,9 @@ use gpui::{
     App, Bounds, Context, Entity, EntityId, Pixels, ScrollHandle, SharedString, Window,
     WindowBounds, WindowOptions, div, px, size, svg,
 };
-use ui::{ActiveTheme as _, Look, Rounding, Scrollbar, Scroller, Text, Theme, ThemeKind, eyebrow};
+use ui::{
+    ActiveTheme as _, Label, Look, Rounding, RowSize, Scrollbar, Scroller, Text, Theme, ThemeKind,
+};
 
 const INTER: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -40,7 +42,12 @@ impl Gallery {
             .gap_4()
             .border_b_1()
             .border_color(theme.table_row_border)
-            .child(div().w(NAME).flex_none().child(eyebrow("icon", cx)))
+            .child(
+                div()
+                    .w(NAME)
+                    .flex_none()
+                    .child(Label::new("icon").eyebrow()),
+            )
             .children(icons::packs().map(|pack| {
                 div()
                     .w(CELL)
@@ -137,6 +144,7 @@ fn main() {
                     kind: ThemeKind::Dark,
                     rounding: Rounding::Rounded,
                     font: 14.,
+                    rows: RowSize::default(),
                     transparent: false,
                     transparency: 0.,
                     blur: false,

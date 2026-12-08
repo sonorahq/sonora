@@ -10,11 +10,12 @@ use futures::{StreamExt as _, stream};
 use music::connect::Connect;
 use music::cover::{self, CoverLimits};
 use music::escape;
+use music::features::{CollectionRadio, PlaylistCovers, PlaylistOrder, PlaylistVisibility, Radio};
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Codec, CoverSize,
-    Encoding, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, MediaKind, MusicApi, Page,
-    Pages, Playlist, PlaylistDetail, RadioSeed, Report, SUGGESTIONS, SavedArtist, SignInFailure,
-    SignInProblem, Track, Transcode, UserProfile, distinct_covers,
+    Encoding, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, ItemId, MediaKind, MusicApi,
+    Page, Pages, Playlist, PlaylistDetail, RadioSeed, Report, SUGGESTIONS, SavedArtist,
+    SignInFailure, SignInProblem, Track, TrackId, Transcode, UserProfile, distinct_covers,
 };
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE};
 use reqwest::{Method, StatusCode};
@@ -26,13 +27,16 @@ use crate::wire::{self, Covers, Item, Items, Permission, PlaylistInfo};
 
 /// How many items one library request asks for, so a large library arrives in pages.
 const LIBRARY_PAGE: usize = 500;
+/// How long the server's name is waited for. It only labels the account, so a slow server is
+/// not worth holding up a sign-in or a launch for.
+const SERVER_NAME_WAIT: Duration = Duration::from_secs(5);
 /// How many tracks, albums, artists and playlists a search lists.
 const SEARCH_TRACKS: usize = 50;
 const SEARCH_OTHERS: usize = 30;
 /// The fields every listing asks for beyond what Jellyfin sends anyway.
 const FIELDS: &str = "ChildCount,DateCreated,Genres";
 /// The fields of a single track, which add who wrote it and what its file holds.
-const TRACK_FIELDS: &str = "ChildCount,DateCreated,Genres,People,MediaStreams";
+const TRACK_FIELDS: &str = "ChildCount,DateCreated,Genres,MediaStreams";
 /// The fields of an album page, which add the label.
 const ALBUM_FIELDS: &str = "ChildCount,DateCreated,Genres,Studios";
 /// The fields an artist page asks for, which add the biography.
@@ -199,7 +203,27 @@ pub(crate) fn account(
         username: user.name.unwrap_or_else(|| username.to_owned()),
         token,
         device_id: device_id.to_owned(),
+        server_name: None,
     })
+}
+
+/// The name the server at `server` goes by, from the public part of its system info that any
+/// client may read. `None` when it cannot be asked or names nothing.
+pub async fn server_name(server: &str) -> Option<String> {
+    let answer: serde_json::Value = reqwest::Client::new()
+        .get(format!("{server}/System/Info/Public"))
+        .timeout(SERVER_NAME_WAIT)
+        .send()
+        .await
+        .ok()?
+        .json()
+        .await
+        .ok()?;
+    answer["ServerName"]
+        .as_str()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
 }
 
 impl JellyfinClient {
@@ -280,7 +304,11 @@ impl JellyfinClient {
                 Some("MusicArtist") => self.artist_tracks(id).await?,
                 _ => continue,
             };
-            songs.extend(tracks.into_iter().filter_map(|track| track.id));
+            songs.extend(
+                tracks
+                    .into_iter()
+                    .filter_map(|track| track.id.and_then(TrackId::into_provider)),
+            );
         }
         Ok(songs)
     }
@@ -289,7 +317,10 @@ impl JellyfinClient {
     pub(crate) async fn instant_mix(&self, seed: &str) -> Result<Vec<String>> {
         let (mix, _) = self.track_radio(seed, None).await?;
         Ok(std::iter::once(seed.to_owned())
-            .chain(mix.into_iter().filter_map(|track| track.id))
+            .chain(
+                mix.into_iter()
+                    .filter_map(|track| track.id.and_then(TrackId::into_provider)),
+            )
             .collect())
     }
 
@@ -575,7 +606,7 @@ impl JellyfinClient {
     /// Who may change a playlist: the owner and any user it is shared with for editing. A
     /// playlist the server will not say anything about is read-only to this account.
     async fn playlist_rights(&self, mut playlist: Playlist) -> Playlist {
-        let id = escape::component(&playlist.id);
+        let id = escape::component(playlist.id.as_str());
         let user = escape::component(&self.user_id);
         let (info_path, permission_path) = (
             format!("/Playlists/{id}"),
@@ -692,7 +723,10 @@ impl JellyfinClient {
     /// what the user plays most.
     async fn albums_of(&self, tracks: &[Track]) -> Vec<GenreItem> {
         let mut ids: Vec<&str> = Vec::new();
-        for id in tracks.iter().filter_map(|track| track.album_id.as_deref()) {
+        for id in tracks
+            .iter()
+            .filter_map(|track| track.album_id.as_ref().map(ItemId::as_str))
+        {
             if !ids.contains(&id) && ids.len() < HOME_SHELF {
                 ids.push(id);
             }
@@ -781,6 +815,7 @@ impl MusicApi for JellyfinClient {
             Vec::new()
         });
         Ok(Artist {
+            upcoming_release: None,
             cover_large: self.covers.artist_large(&artist),
             biography: artist.overview.clone().filter(|bio| !bio.trim().is_empty()),
             name: artist.name.unwrap_or_default(),
@@ -799,7 +834,7 @@ impl MusicApi for JellyfinClient {
             self.albums_by("ContributingArtistIds", artist_id),
         );
         let own = own?;
-        let mine: HashSet<String> = own.iter().map(|album| album.id.clone()).collect();
+        let mine: HashSet<ItemId> = own.iter().map(|album| album.id.clone()).collect();
         let appears_on = guest
             .unwrap_or_default()
             .into_iter()
@@ -854,7 +889,7 @@ impl MusicApi for JellyfinClient {
             .into_iter()
             .filter_map(|item| {
                 let artist = self.covers.artist(item);
-                Some((artist.id, artist.cover?))
+                Some((artist.id.to_string(), artist.cover?))
             })
             .collect())
     }
@@ -893,6 +928,11 @@ impl MusicApi for JellyfinClient {
     async fn track(&self, track_id: &str) -> Result<Track> {
         let item = self.item_with(track_id, TRACK_FIELDS, "song").await?;
         Ok(self.covers.track(item))
+    }
+
+    async fn credits(&self, track_id: &str) -> Result<Vec<music::Credit>> {
+        let item = self.item_with(track_id, "People", "song").await?;
+        Ok(wire::credits(&item))
     }
 
     /// Tells the server what plays, through the session reports every Jellyfin client sends.
@@ -997,44 +1037,6 @@ impl MusicApi for JellyfinClient {
     }
 
     async fn add_playlist_to_library(&self, _playlist_id: &str) -> Result<()> {
-        Ok(())
-    }
-
-    /// A public playlist is open to every user of the server.
-    async fn set_playlist_public(&self, playlist_id: &str, public: bool) -> Result<()> {
-        let path = format!("/Playlists/{}", escape::component(playlist_id));
-        self.send(
-            Method::POST,
-            &path,
-            &Query::default(),
-            Some(serde_json::json!({ "IsPublic": public })),
-        )
-        .await
-        .context("cannot change the playlist visibility")?;
-        Ok(())
-    }
-
-    /// Uploads the picture as the playlist's primary image, base64 in the body as Jellyfin
-    /// takes it. Taking it off brings back the collage Jellyfin draws from the tracks.
-    async fn set_playlist_cover(&self, playlist_id: &str, image: Option<&[u8]>) -> Result<()> {
-        let path = format!("/Items/{}/Images/Primary", escape::component(playlist_id));
-        let url = format!("{}{path}", self.server);
-        let request = match image {
-            Some(image) => {
-                let jpeg = cover::square_jpeg(image, PLAYLIST_COVER)?;
-                self.http
-                    .post(url)
-                    .header(CONTENT_TYPE, "image/jpeg")
-                    .body(base64::engine::general_purpose::STANDARD.encode(jpeg))
-            }
-            None => self.http.delete(url),
-        };
-        let response = request
-            .header(AUTHORIZATION, &self.header)
-            .send()
-            .await
-            .map_err(lost)?;
-        checked(response, &path).context("cannot change the playlist cover")?;
         Ok(())
     }
 
@@ -1155,7 +1157,11 @@ impl MusicApi for JellyfinClient {
         if album.track_count == 0 {
             album.track_count = tracks.len() as u32;
         }
-        Ok(AlbumDetail { album, tracks })
+        Ok(AlbumDetail {
+            album,
+            tracks,
+            release_at: None,
+        })
     }
 
     async fn album_tracks(&self, album_id: &str) -> Result<Vec<Track>> {
@@ -1189,7 +1195,7 @@ impl MusicApi for JellyfinClient {
         if let (Err(error), Err(_)) = (&more_by, &similar_albums) {
             return Err(anyhow::anyhow!("{error:#}").context("cannot read any recommendations"));
         }
-        let mut seen = HashSet::from([album_id.to_owned()]);
+        let mut seen = HashSet::from([ItemId::provider(album_id)]);
         let also_like = more_by
             .unwrap_or_default()
             .into_iter()
@@ -1217,7 +1223,9 @@ impl MusicApi for JellyfinClient {
         let mut playlist = self.playlist_rights(self.covers.playlist(playlist)).await;
         playlist.track_count = tracks.len() as u32;
         if playlist.cover.is_none() {
-            playlist.cover = tracks.iter().find_map(|track| track.cover.clone());
+            playlist.cover = tracks
+                .iter()
+                .find_map(|track| track.cover.as_deref().map(str::to_owned));
         }
         Ok(PlaylistDetail {
             playlist,
@@ -1240,43 +1248,6 @@ impl MusicApi for JellyfinClient {
     async fn playlist_covers(&self, playlist_id: &str, wanted: usize) -> Result<Vec<String>> {
         let tracks = self.playlist_tracks(playlist_id).await?;
         Ok(distinct_covers(&tracks, wanted))
-    }
-
-    /// Jellyfin's instant mix: songs that share the seed's genres, artists and album. It comes
-    /// in one list, so there is never a continuation.
-    async fn track_radio(
-        &self,
-        track_id: &str,
-        _from: Option<&str>,
-    ) -> Result<(Vec<Track>, Option<String>)> {
-        let path = format!("/Items/{}/InstantMix", escape::component(track_id));
-        let found: Items = self
-            .get(
-                &path,
-                &self.user().with("Fields", FIELDS).limit(RADIO_COUNT),
-            )
-            .await
-            .context("cannot load the instant mix")?;
-        Ok((
-            found
-                .items
-                .into_iter()
-                .filter(|item| item.id != track_id)
-                .map(|item| self.covers.track(item))
-                .collect(),
-            None,
-        ))
-    }
-
-    /// The instant mix of a whole album, playlist or artist, which Jellyfin serves through the
-    /// same endpoint as a track's.
-    async fn collection_radio(
-        &self,
-        _seed: RadioSeed,
-        id: &str,
-        from: Option<&str>,
-    ) -> Result<(Vec<Track>, Option<String>)> {
-        self.track_radio(id, from).await
     }
 
     async fn search(&self, query: &str) -> Result<Vec<Track>> {
@@ -1372,7 +1343,7 @@ impl MusicApi for JellyfinClient {
         );
         let most_played = self.albums_of(&frequent).await;
         let mut picks: Vec<Track> = frequent.into_iter().take(HOME_SONGS / 2).collect();
-        let mut seen: HashSet<Option<String>> =
+        let mut seen: HashSet<Option<TrackId>> =
             picks.iter().map(|track| track.id.clone()).collect();
         picks.extend(
             random
@@ -1386,6 +1357,7 @@ impl MusicApi for JellyfinClient {
             (!items.is_empty()).then(|| GenreSection {
                 title: title.to_owned(),
                 items,
+                more: None,
             })
         };
         let latest = latest
@@ -1471,9 +1443,17 @@ impl MusicApi for JellyfinClient {
         ]
         .into_iter()
         .filter(|(_, items)| !items.is_empty())
-        .map(|(title, items)| GenreSection { title, items })
+        .map(|(title, items)| GenreSection {
+            title,
+            items,
+            more: None,
+        })
         .collect();
-        Ok(GenreDetail { name, sections })
+        Ok(GenreDetail {
+            name,
+            featured: Vec::new(),
+            sections,
+        })
     }
 
     /// The genre's own picture when it has one, else the cover of its most played album.
@@ -1497,6 +1477,156 @@ impl MusicApi for JellyfinClient {
         Ok(found
             .into_iter()
             .find_map(|item| self.covers.album(item).cover))
+    }
+}
+
+#[async_trait]
+impl Radio for JellyfinClient {
+    /// Jellyfin's instant mix: songs that share the seed's genres, artists and album. It comes
+    /// in one list, so there is never a continuation.
+    async fn track_radio(
+        &self,
+        track_id: &str,
+        _from: Option<&str>,
+    ) -> Result<(Vec<Track>, Option<String>)> {
+        let path = format!("/Items/{}/InstantMix", escape::component(track_id));
+        let found: Items = self
+            .get(
+                &path,
+                &self.user().with("Fields", FIELDS).limit(RADIO_COUNT),
+            )
+            .await
+            .context("cannot load the instant mix")?;
+        Ok((
+            found
+                .items
+                .into_iter()
+                .filter(|item| item.id != track_id)
+                .map(|item| self.covers.track(item))
+                .collect(),
+            None,
+        ))
+    }
+}
+
+#[async_trait]
+impl CollectionRadio for JellyfinClient {
+    fn seeds(&self) -> &'static [RadioSeed] {
+        &[RadioSeed::Album, RadioSeed::Playlist, RadioSeed::Artist]
+    }
+
+    /// The instant mix of a whole album, playlist or artist, which Jellyfin serves through the
+    /// same endpoint as a track's.
+    async fn collection_radio(
+        &self,
+        _seed: RadioSeed,
+        id: &str,
+        from: Option<&str>,
+    ) -> Result<(Vec<Track>, Option<String>)> {
+        self.track_radio(id, from).await
+    }
+}
+
+#[async_trait]
+impl PlaylistOrder for JellyfinClient {
+    /// Moves one entry at a time with Jellyfin's move call, which takes the index the entry has
+    /// once it has moved. Entries that are not songs stay out of the page, so they keep their
+    /// neighbours.
+    async fn reorder_playlist(
+        &self,
+        playlist_id: &str,
+        seen: &[String],
+        wanted: &[String],
+    ) -> Result<()> {
+        let path = format!("/Playlists/{}/Items", escape::component(playlist_id));
+        let found: Items = self
+            .get(&path, &self.user().with("Fields", FIELDS))
+            .await
+            .context("cannot load the playlist")?;
+        let rows: Vec<usize> = (0..found.items.len())
+            .filter(|&index| found.items[index].is_audio())
+            .collect();
+        let listed: Vec<Option<&str>> = rows
+            .iter()
+            .map(|&index| Some(found.items[index].id.as_str()))
+            .collect();
+        music::order::confirm(&listed, seen)?;
+        let steps = music::order::moves(seen, wanted)?;
+        let placements = music::order::placements(found.items.len(), &rows, &steps)?;
+        let mut entries: Vec<&str> = found
+            .items
+            .iter()
+            .map(|item| {
+                item.playlist_item_id
+                    .as_deref()
+                    .context("the playlist names no entry to move")
+            })
+            .collect::<Result<_>>()?;
+        for placement in placements {
+            let to = placement.to();
+            let path = format!(
+                "/Playlists/{}/Items/{}/Move/{to}",
+                escape::component(playlist_id),
+                escape::component(entries[placement.from]),
+            );
+            self.send(Method::POST, &path, &Query::default(), None)
+                .await
+                .context("cannot move the track")?;
+            music::order::move_item(&mut entries, placement.from, to);
+        }
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl PlaylistVisibility for JellyfinClient {
+    /// A public playlist is open to every user of the server.
+    async fn set_playlist_public(&self, playlist_id: &str, public: bool) -> Result<()> {
+        let path = format!("/Playlists/{}", escape::component(playlist_id));
+        self.send(
+            Method::POST,
+            &path,
+            &Query::default(),
+            Some(serde_json::json!({ "IsPublic": public })),
+        )
+        .await
+        .context("cannot change the playlist visibility")?;
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl PlaylistCovers for JellyfinClient {
+    /// Uploads the picture as the playlist's primary image, base64 in the body as Jellyfin
+    /// takes it. Taking it off brings back the collage Jellyfin draws from the tracks.
+    async fn edit_playlist_appearance(
+        &self,
+        playlist_id: &str,
+        name: Option<&str>,
+        image: Option<&[u8]>,
+    ) -> Result<Option<String>> {
+        let path = format!("/Items/{}/Images/Primary", escape::component(playlist_id));
+        let url = format!("{}{path}", self.server);
+        let request = match image {
+            Some(image) => {
+                let jpeg = cover::square_jpeg(image, PLAYLIST_COVER)?;
+                self.http
+                    .post(url)
+                    .header(CONTENT_TYPE, "image/jpeg")
+                    .body(base64::engine::general_purpose::STANDARD.encode(jpeg))
+            }
+            None => self.http.delete(url),
+        };
+        let response = request
+            .header(AUTHORIZATION, &self.header)
+            .send()
+            .await
+            .map_err(lost)?;
+        checked(response, &path).context("cannot change the playlist cover")?;
+        if let Some(name) = name {
+            self.rename_playlist(playlist_id, name).await?;
+        }
+        Ok(music::features::current_cover(self, playlist_id).await)
     }
 }
 
@@ -1597,6 +1727,7 @@ mod tests {
                 username: "liam".to_owned(),
                 token: "secret-token".to_owned(),
                 device_id: "sonora-test".to_owned(),
+                server_name: None,
             })
         }
     }
@@ -1781,7 +1912,7 @@ mod tests {
         let artists = mock.client().all_artists().await.unwrap();
 
         assert_eq!(artists.len(), 2);
-        assert_eq!(artists[0].id, "a1");
+        assert_eq!(artists[0].id.as_str(), "a1");
         assert_eq!(artists[0].name, "Björk");
         assert_eq!(
             artists[0].cover.as_deref(),
@@ -1827,10 +1958,13 @@ mod tests {
 
         assert_eq!(albums.len(), 1);
         let album = &albums[0];
-        assert_eq!(album.id, "al1");
+        assert_eq!(album.id.as_str(), "al1");
         assert_eq!(album.name, "Homogenic");
         assert_eq!(album.artists, "Björk");
-        assert_eq!(album.artist_refs[0].id.as_deref(), Some("a1"));
+        assert_eq!(
+            album.artist_refs[0].id.as_ref().map(ItemId::as_str),
+            Some("a1")
+        );
         assert_eq!(album.year, 1997);
         assert_eq!(album.track_count, 10);
         assert!(
@@ -1864,7 +1998,7 @@ mod tests {
         assert_eq!(first.total, Some(total));
         assert_eq!(first.items.len(), LIBRARY_PAGE);
         assert_eq!(second.items.len(), 1);
-        assert_eq!(second.items[0].id, format!("al{LIBRARY_PAGE}"));
+        assert_eq!(second.items[0].id.as_str(), format!("al{LIBRARY_PAGE}"));
         assert!(pages.recv().await.is_none());
         let starts: Vec<String> = mock
             .seen()
@@ -1903,9 +2037,9 @@ mod tests {
         assert_eq!(detail.album.name, "Homogenic");
         assert_eq!(detail.tracks.len(), 1);
         let track = &detail.tracks[0];
-        assert_eq!(track.id.as_deref(), Some("t1"));
+        assert_eq!(track.provider_id(), Some("t1"));
         assert_eq!(track.duration, Duration::from_millis(255_000));
-        assert_eq!(track.artists, "Björk");
+        assert_eq!(&*track.artists, "Björk");
         assert!(
             track
                 .cover
@@ -2069,7 +2203,7 @@ mod tests {
 
         let track = mock.client().track("t1").await.unwrap();
 
-        assert_eq!(track.id.as_deref(), Some("t1"));
+        assert_eq!(track.provider_id(), Some("t1"));
         assert_eq!(track.name, "");
         assert_eq!(track.duration, Duration::ZERO);
         assert_eq!(track.cover, None);

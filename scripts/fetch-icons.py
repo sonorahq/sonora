@@ -19,8 +19,10 @@ PACKS = {
 }
 
 MAP = {
+    "audio-lines": ("voice", "soundwave-linear", "voiceprint-line"),
     "arrow-right-left": (None, "transfer-horizontal-linear", "arrow-left-right-line"),
     "arrow-up-down": ("sort", "sort-linear", "arrow-up-down-line"),
+    "bell": ("bell", "bell-linear", "notification-3-line"),
     "blend": ("color-filter", None, "color-filter-line"),
     "check": ("check", None, "check-line"),
     "chevron-down": ("nav-arrow-down", "alt-arrow-down-linear", "arrow-down-s-line"),
@@ -32,6 +34,7 @@ MAP = {
     "circle-check": ("check-circle", "check-circle-linear", "checkbox-circle-line"),
     "circle-user-round": ("profile-circle", "user-circle-linear", "account-circle-line"),
     "clipboard-paste": ("paste-clipboard", "clipboard-linear", "clipboard-line"),
+    "clock": ("clock", "clock-circle-linear", "time-line"),
     "columns-3": ("view-columns-3", None, "layout-column-line"),
     "copy": ("copy", "copy-linear", "file-copy-line"),
     "disc-3": ("compact-disc", "vinyl-record-linear", "disc-line"),
@@ -126,6 +129,14 @@ MIRROR = {
     "redo-2": "undo-2",
 }
 
+# Lucide icons the pack has no counterpart for, redrawn at the pack's own stroke width.
+RESTROKE = {"guitar"}
+
+STROKE = {
+    "iconoir": 1.5,
+    "solar": 1.5,
+}
+
 SLASH = {
     "library-big-off": "library-big",
     "mic-off": "mic-vocal",
@@ -181,6 +192,12 @@ def flipped(sheet, icon):
     return render(sheet, {**icon, "body": body})
 
 
+def restroked(name, width):
+    """The Lucide icon `name` with its stroke width set to `width`."""
+    lucide = (ICONS / BASE / f"{name}.svg").read_text(encoding="utf-8")
+    return re.sub(r'stroke-width="[\d.]+"', f'stroke-width="{width}"', lucide, count=1)
+
+
 def render(sheet, icon):
     return TEMPLATE.format(
         width=icon.get("width", sheet.get("width", 24)),
@@ -234,6 +251,13 @@ def main():
             if icon is None:
                 continue
             (folder / f"{name}.svg").write_text(flipped(answer, icon), encoding="utf-8")
+            written += 1
+
+        width = STROKE.get(pack)
+        for name in sorted(RESTROKE):
+            if width is None or name in picked:
+                continue
+            (folder / f"{name}.svg").write_text(restroked(name, width), encoding="utf-8")
             written += 1
 
         print(f"{pack}: {written}/{len(kept)} icons, {len(kept) - written} fall back to {BASE}")

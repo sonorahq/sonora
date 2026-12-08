@@ -1,14 +1,19 @@
-//! Pairs Soloist through Spotify Connect on the local network.
+//! Pairs Soloist with the account Sonora uses, or through Spotify Connect on the local network
+//! when that cannot be done.
 
+use std::convert::Infallible;
 use std::ffi::OsStr;
 use std::mem::DropGuard;
 use std::path::Path;
+use std::process::ExitStatus;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
-use tokio::sync::oneshot;
+use tokio::sync::{Notify, oneshot};
 
 use super::daemon::{RUNNING, launch};
+use super::zeroconf::{self, Signer};
 use super::{
     binary, clear, data, enable, home, keep_key, paired_in, pairing, recheck, same_account,
 };
@@ -25,6 +30,17 @@ static ADOPTING: Mutex<()> = Mutex::new(());
 /// Log prefix for the TCP pairing port.
 const LISTENING: &str = "Started ZeroConf service on port ";
 
+/// Logged once the sign-in is in Soloist's store.
+const STORED: &str = "pairing complete, credentials stored";
+
+/// How watching the pairing program ended.
+enum Ended {
+    /// It exited, or reported a refused key and gave no status.
+    Exited(std::io::Result<Option<ExitStatus>>),
+    /// It stored the sign-in Sonora offered.
+    Stored,
+}
+
 /// Why pairing did not finish.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Trouble {
@@ -39,10 +55,16 @@ pub enum Trouble {
 }
 
 /// Pairs the expected account, reports the TCP port, and replaces saved credentials on success.
+///
+/// With a `signer` and an `account`, Soloist is signed in as that account straight away, with no
+/// Spotify app involved. When that cannot be done, `manual` fires and the device waits to be
+/// picked from a Spotify app instead.
 pub async fn pair(
     key: String,
     account: Option<String>,
+    signer: Option<Signer>,
     listening: oneshot::Sender<u16>,
+    manual: oneshot::Sender<()>,
 ) -> Result<(), Trouble> {
     let key = key.trim().to_owned();
     if key.is_empty() {
@@ -54,27 +76,73 @@ pub async fn pair(
 
     blocking(fresh).await??;
     let flags = ["--pair", "--verbose"].map(OsStr::new);
-    let mut child = launch(&key, &pairing(), &flags).map_err(failed)?;
+    let mut child = launch(&key, &pairing(), &flags).await.map_err(failed)?;
     let mut listening = Some(listening);
-    let watched = tokio::time::timeout(
-        PATIENCE,
-        child.wait(|line| {
-            if let Some(port) = port_in(line)
-                && let Some(listening) = listening.take()
-            {
-                listening.send(port).ok();
+    let (found, port) = oneshot::channel();
+    let mut found = Some(found);
+    // Soloist can log the stored sign-in before its answer to the offer arrives, so whichever
+    // of the two comes second wakes `stored`.
+    let (offered, seen) = (AtomicBool::new(false), AtomicBool::new(false));
+    let stored = Notify::new();
+    let own = async {
+        let signed = match (port.await, account.as_deref(), signer) {
+            (Ok(port), Some(account), Some(signer)) => zeroconf::offer(port, account, signer).await,
+            _ => Err(anyhow::anyhow!("sonora has no spotify sign-in to offer")),
+        };
+        match signed {
+            Ok(()) => {
+                log::info!("soloist: signed in as the account sonora uses");
+                offered.store(true, Ordering::SeqCst);
+                if seen.load(Ordering::SeqCst) {
+                    stored.notify_one();
+                }
             }
-        }),
-    )
+            Err(error) => {
+                log::warn!(
+                    "soloist: cannot sign in on its own, waiting for a spotify app: {error:#}"
+                );
+                manual.send(()).ok();
+            }
+        }
+        std::future::pending::<Infallible>().await
+    };
+    let watched = tokio::time::timeout(PATIENCE, async {
+        tokio::select! {
+            ended = child.wait(|line| {
+                if let Some(port) = port_in(line) {
+                    if let Some(listening) = listening.take() {
+                        listening.send(port).ok();
+                    }
+                    if let Some(found) = found.take() {
+                        found.send(port).ok();
+                    }
+                }
+                if line.contains(STORED) {
+                    seen.store(true, Ordering::SeqCst);
+                    if offered.load(Ordering::SeqCst) {
+                        stored.notify_one();
+                    }
+                }
+            }) => Ended::Exited(ended),
+            () = stored.notified() => Ended::Stored,
+            never = own => match never {},
+        }
+    })
     .await;
     let code = match watched {
-        Ok(Ok(Some(status))) => status.code(),
+        Ok(Ended::Exited(Ok(Some(status)))) => status.code(),
+        // Soloist only waits for a Spotify app to settle its playback now, and none is there.
+        // It exits cleanly when stopped after storing the sign-in.
+        Ok(Ended::Stored) => {
+            child.stop().await;
+            Some(0)
+        }
         other => {
             child.stop().await;
             return Err(match other {
-                Ok(Ok(_)) => Trouble::Key,
-                Ok(Err(error)) => failed(error),
-                Err(_) => Trouble::Waited,
+                Ok(Ended::Exited(Ok(_))) => Trouble::Key,
+                Ok(Ended::Exited(Err(error))) => failed(error),
+                Ok(Ended::Stored) | Err(_) => Trouble::Waited,
             });
         }
     };

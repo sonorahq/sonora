@@ -126,8 +126,9 @@ pub struct Album {
     // pub localized_name: Vec<LocalizedName>,
     // #[prost(int64, optional, tag = "30")]
     // pub index_version: Option<i64>,
-    // #[prost(int64, optional, tag = "42")]
-    // pub prerelease_end_date: Option<i64>,
+    /// The instant a countdown ends, in Unix seconds.
+    #[prost(int64, optional, tag = "42")]
+    pub prerelease_end_date: Option<i64>,
     // #[prost(message, optional, tag = "44")]
     // pub content_access_status: Option<ContentAccessStatus>,
 }
@@ -382,9 +383,23 @@ pub struct Reputation {
     // pub chart_position: Option<ChartPosition>,
     // #[prost(message, optional, tag = "8")]
     // pub rating: Option<Rating>,
-    // #[prost(message, optional, tag = "9")]
-    // pub verification: Option<Verification>,
+    #[prost(message, optional, tag = "9")]
+    pub verification: Option<Verification>,
 }
+
+/// What Spotify says it verified about an artist.
+#[derive(prost::Message)]
+pub struct Verification {
+    /// Present when Spotify believes the artist's identity is made by AI, the badge its apps
+    /// show as an AI persona.
+    #[prost(message, optional, tag = "3")]
+    pub ai_persona: Option<AiPersona>,
+}
+
+/// Spotify's judgement that an artist is an AI persona. It says whether it confirmed that or
+/// only finds it likely, and Sonora treats both alike, so the message reads as present or not.
+#[derive(prost::Message)]
+pub struct AiPersona {}
 
 /// Catalogue artwork in the aspect ratios supplied by the visual identity extension.
 #[derive(prost::Message)]
@@ -604,8 +619,23 @@ pub enum ExtensionKind {
     VisualIdentity = 179,
     OnPlatformReputation = 185,
     ListMetadataV2 = 205,
+    ArtistHeadline = 206,
     AudioAttributesV2 = 222,
     SearchGenreMetadata = 280,
+}
+
+/// A promoted release on the artist's page, when Spotify supplies one.
+#[derive(prost::Message)]
+pub struct ArtistHeadline {
+    #[prost(message, optional, tag = "1")]
+    pub release: Option<HeadlineRelease>,
+}
+
+/// The album reached from the headline.
+#[derive(prost::Message)]
+pub struct HeadlineRelease {
+    #[prost(string, tag = "1")]
+    pub uri: String,
 }
 
 // #[derive(prost::Message)]

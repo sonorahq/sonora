@@ -2,13 +2,13 @@
 //! only the sheets something asks for are ever read into memory.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use music::{Lyrics as Sheet, LyricsHit};
 use serde::{Deserialize, Serialize};
 
-const VERSION: u32 = 5;
+const VERSION: u32 = 7;
 const PASSING: bool = cfg!(debug_assertions);
 const CAPACITY: usize = 500;
 
@@ -115,17 +115,17 @@ impl Sheets {
         }
     }
 
-    /// Deletes the old `lyrics.json`. Its sheets were filed by which services were enabled, so
-    /// none of them can be read as one track's answer.
+    /// Deletes the token file of a lyrics source Sonora no longer asks, in every build. Release
+    /// builds also delete the old `lyrics.json` and every sheet stored by an older format, since
+    /// sheets from before version 6 can hold lyrics from that source.
     pub(crate) fn migrate(&self) {
+        remove(&dropped_token_path());
         if PASSING {
             return;
         }
-        let path = legacy_path();
-        match fs::remove_file(&path) {
-            Ok(()) => log::info!("lyrics: removed the old cached sheets"),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => log::warn!("lyrics: cannot remove {}: {error}", path.display()),
+        remove(&legacy_path());
+        if let Err(error) = self.cache.drop_lyrics_except(VERSION) {
+            log::warn!("lyrics: cannot drop outdated cached sheets: {error:#}");
         }
     }
 
@@ -176,6 +176,23 @@ fn legacy_path() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
         .join("sonora")
         .join("lyrics.json")
+}
+
+/// The user token a removed lyrics source kept next to the cache.
+fn dropped_token_path() -> PathBuf {
+    dirs::cache_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("sonora")
+        .join("musixmatch.json")
+}
+
+/// Deletes `path`, logging anything but its absence.
+fn remove(path: &Path) {
+    match fs::remove_file(path) {
+        Ok(()) => log::info!("lyrics: removed {}", path.display()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => log::warn!("lyrics: cannot remove {}: {error}", path.display()),
+    }
 }
 
 fn now() -> u64 {

@@ -18,6 +18,7 @@ gpui.workspace = true
 i18n.workspace = true
 icons.workspace = true
 image.workspace = true
+jiff.workspace = true
 log.workspace = true
 logic.workspace = true
 lyrics.workspace = true
@@ -49,6 +50,7 @@ libc.workspace = true
 souvlaki.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = ["Media", "Storage_Streams", "Win32_System_WinRT"] }
 windows-sys.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]

@@ -23,6 +23,8 @@ equalizer-filters = Filtry
 equalizer-no-filters = Zatím žádné filtry. Přidej nějaký, vyber předvolbu výše nebo importuj profil.
 equalizer-add-filter = Přidat filtr
 equalizer-remove-filter = Odebrat filtr
+equalizer-filter = Filtr { $number }
+equalizer-filter-kind = Typ filtru { $number }
 equalizer-kind-peak = Špička
 equalizer-kind-low-shelf = Dolní shelf
 equalizer-kind-high-shelf = Horní shelf
@@ -74,6 +76,21 @@ equalizer-rule-other = Jakékoli jiné zařízení
 equalizer-rule-playing = Právě hraje
 equalizer-rule-replaces = Nahrazuje jeho pravidlo
 equalizer-rule-choose-device = Vyber zařízení
+equalizer-mode = Režim
+equalizer-preamp-level = Úroveň předzesílení
+equalizer-no-gain-spoken = Bez zisku
+equalizer-filter-frequency = Frekvence filtru { $number }
+equalizer-filter-gain = Zisk filtru { $number }
+equalizer-filter-width = Šířka filtru { $number }
+equalizer-graph = Frekvenční charakteristika
+equalizer-graph-detail = { $count ->
+    [0] Žádné filtry
+    [one] 1 filtr
+    [few] { $count } filtry
+    [many] { $count } filtru
+   *[other] { $count } filtrů
+    }, předzesílení { $db } dB
+equalizer-rule-device = Zařízení
 equalizer-rule-choose-sound = Vyber zvuk
 equalizer-rule-add = Přidat pravidlo
 equalizer-rule-remove = Odebrat pravidlo
@@ -96,6 +113,7 @@ equalizer-status-separator = {", "}
 equalizer-status-equalized = EQ
 equalizer-status-volume = Hlasitost
 equalizer-status-normalized = Normalizace
+equalizer-status-direct = Přehrává Soloist, mimo Sonoru
 equalizer-status-rate = { $from } → { $to } kHz
 equalizer-status-bits = { $from } → { $to } bit
 equalizer-status-float = Float → { $to } bit

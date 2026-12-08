@@ -92,6 +92,8 @@ pub struct Toast {
     /// Runs when the listener dismisses the toast by its cross or a swipe. Closing it from code
     /// or letting it expire runs nothing.
     dismissed: Option<Run>,
+    /// Runs when the toast's clock runs out. Closing it from code or by hand runs nothing.
+    expired: Option<Run>,
     /// How long the toast stays while nobody holds it, or `None` to stay until dismissed.
     linger: Option<Duration>,
     /// When the clock last started running.
@@ -115,6 +117,7 @@ impl Toast {
             cancel: None,
             progress: None,
             dismissed: None,
+            expired: None,
             single_line: false,
             linger: match outcome {
                 Outcome::Loading => None,
@@ -227,6 +230,12 @@ impl Toast {
     /// undo what the toast reports, such as a download under way.
     pub fn on_dismiss(mut self, run: impl Fn(&mut App) + 'static) -> Self {
         self.dismissed = Some(Rc::new(run));
+        self
+    }
+
+    /// Runs `run` when the toast's clock runs out, for work that waits out the chance to undo it.
+    pub fn on_expire(mut self, run: impl Fn(&mut App) + 'static) -> Self {
+        self.expired = Some(Rc::new(run));
         self
     }
 
@@ -492,7 +501,19 @@ impl Toasts {
         };
         let clock = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
-            this.update(cx, |this, cx| this.dismiss(id, cx)).ok();
+            this.update(cx, |this, cx| {
+                let expired = this
+                    .shown
+                    .iter()
+                    .find(|toast| toast.id == id)
+                    .and_then(|toast| toast.expired.clone());
+                this.dismiss(id, cx);
+                // outside the stack's update, so it may read or post toasts
+                if let Some(run) = expired {
+                    cx.defer(move |cx| run(cx));
+                }
+            })
+            .ok();
         });
         self.clocks.insert(id, clock);
     }

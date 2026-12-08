@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 use gpui::Decorations;
 use gpui::accesskit::Role;
@@ -5,22 +7,29 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, SharedString, Window, div, px};
 use gpui::{
     AnyView, Context, Entity, EventEmitter, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Render,
+    MouseUpEvent, Pixels, Point, Rems, Render,
 };
 use ui::TrafficLightControls;
 use ui::WindowControls;
-use ui::{ActiveTheme as _, Badge, Button, MenuItem, Picker, Popovers, Spin};
+use ui::{
+    ActiveTheme as _, Badge, Button, Menu, MenuItem, Picker, Popovers, Popup, Slots, Spin,
+    SubmenuState,
+};
 
 use crate::chrome::SidebarRight;
 use crate::chrome::downloads::DownloadsButton;
+use crate::chrome::panels;
+use crate::shared::marks::ProviderMark;
 use i18n::t;
 use input::Refresh;
 use router::{Destination, Navigation, Screen, SettingsPage, navigate, open_settings};
-use state::{AppSettings, Sonora};
+use state::{AppSettings, Item, ProviderInfo, Session, Slot, Sonora, Source};
 
 const SYSTEM_ZOOMS: bool = cfg!(target_os = "windows");
 /// The rule between the current screen's controls and the account and sidebar segment.
 const SEGMENT_RULE: Pixels = px(1.);
+/// The room between the back, forward and refresh buttons.
+const HISTORY_GAP: Rems = Rems(0.25);
 /// The branch a debug build was compiled from, as `build.rs` found it, or `None` when it found none.
 /// An empty `SONORA_BRANCH` set for the build reaches rustc as it is, so it counts as none.
 const BRANCH: Option<&str> = match option_env!("SONORA_BRANCH") {
@@ -90,9 +99,16 @@ pub(crate) struct TitleBar {
     busy: Option<Busy>,
     /// The refresh icon's turn, which springs back to rest once `busy` is gone.
     spin: Spin,
+    /// The place of the refresh button, which grows and folds as pages that reload come and go.
+    slots: Slots,
     downloads: Entity<DownloadsButton>,
     /// The account menu's group, so it closes when another of the bar's menus opens.
     popovers: Popovers,
+    /// The account menu's submenu for each provider with several accounts, by the provider's
+    /// slug, kept between frames so an open one stays open.
+    providers: HashMap<&'static str, SubmenuState>,
+    /// Where a right click on the bar opened its menu.
+    context_menu: Option<Point<Pixels>>,
 }
 
 impl EventEmitter<TitleBarEvent> for TitleBar {}
@@ -110,6 +126,11 @@ impl TitleBar {
         cx.observe(&settings, |_, _, cx| cx.notify()).detach();
         cx.observe(&Sonora::global(cx).session.clone(), |_, _, cx| cx.notify())
             .detach();
+        // Radio placed in the bar shows once there is a station.
+        cx.observe(&Sonora::global(cx).radio_stations.clone(), |_, _, cx| {
+            cx.notify()
+        })
+        .detach();
         Self {
             navigation,
             settings,
@@ -117,8 +138,11 @@ impl TitleBar {
             grabbed: false,
             busy: None,
             spin: Spin::default(),
+            slots: Slots::new(HISTORY_GAP),
             downloads: cx.new(DownloadsButton::new),
             popovers: Popovers::default(),
+            providers: HashMap::new(),
+            context_menu: None,
         }
     }
 
@@ -136,7 +160,9 @@ impl TitleBar {
         cx.notify();
     }
 
-    fn history(&mut self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Turns the refresh icon while a reloaded page waits for its data, and answers how far it
+    /// is turned now.
+    fn turn(&mut self, window: &Window, cx: &mut Context<Self>) -> f32 {
         if self.busy.as_ref().is_some_and(|busy| !busy(cx)) {
             self.busy = None;
         }
@@ -144,72 +170,113 @@ impl TitleBar {
             true => self.spin.start(),
             false => self.spin.stop(),
         }
-        let turn = self.spin.turn(window, cx);
-        let hover = cx.theme().sidebar_accent;
-        let navigation = self.navigation.read(cx);
-        let (can_back, can_forward) = (navigation.can_go_back(), navigation.can_go_forward());
-        let refreshes = navigation.current().refreshes();
-        let back = self.navigation.clone();
-        let forward = self.navigation.clone();
+        self.spin.turn(window, cx)
+    }
 
-        div()
-            .id("titlebar-history")
-            .role(Role::Toolbar)
-            .aria_label(i18n::lookup("nav-trail", None))
+    /// The refresh button, which grows into its place on a page that reloads and folds away on
+    /// one that does not.
+    fn refresh(
+        &mut self,
+        slot: Slot,
+        turn: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let refreshes = self.navigation.read(cx).current().refreshes();
+        let id = SharedString::from(format!("{}-refresh", slot.id()));
+        let button = panels::face(Item::Refresh, slot, slot.variant(), id.clone(), cx)
+            .turned(turn)
+            .on_click(|_, window, cx| window.dispatch_action(Box::new(Refresh), cx));
+        self.slots.slot(id, refreshes, button, window, cx)
+    }
+
+    /// The items of one of the bar's slots: working controls, or tiles while the bars are
+    /// arranged.
+    fn items(
+        &mut self,
+        slot: Slot,
+        turn: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let base = div()
+            .id(SharedString::from(format!("titlebar-{}", slot.id())))
             .flex()
             .flex_none()
             .items_center()
-            .gap_1()
+            .gap(panels::spacing(window))
             .occlude()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(
-                Button::new("history-back")
-                    .ghost()
-                    .icon("icons/chevron-left.svg")
-                    .tooltip("nav-back")
-                    .disabled(!can_back)
-                    .size_8()
-                    .px_0()
-                    .when(can_back, |button| {
-                        button
-                            .hover(move |style| style.bg(hover))
-                            .active(move |style| style.bg(hover))
-                    })
-                    .on_click(move |_, _, cx| {
-                        back.update(cx, |navigation, cx| navigation.back(cx))
-                    }),
-            )
-            .child(
-                Button::new("history-forward")
-                    .ghost()
-                    .icon("icons/chevron-right.svg")
-                    .tooltip("nav-forward")
-                    .disabled(!can_forward)
-                    .size_8()
-                    .px_0()
-                    .when(can_forward, |button| {
-                        button
-                            .hover(move |style| style.bg(hover))
-                            .active(move |style| style.bg(hover))
-                    })
-                    .on_click(move |_, _, cx| {
-                        forward.update(cx, |navigation, cx| navigation.forward(cx))
-                    }),
-            )
-            .when(refreshes, |history| {
-                history.child(
-                    Button::new("history-refresh")
-                        .ghost()
-                        .icon("icons/refresh-cw.svg")
-                        .turned(turn)
-                        .tooltip("app-refresh")
-                        .size_8()
-                        .px_0()
-                        .hover(move |style| style.bg(hover))
-                        .active(move |style| style.bg(hover))
-                        .on_click(|_, window, cx| window.dispatch_action(Box::new(Refresh), cx)),
-                )
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+        if panels::tiled(cx) {
+            let tiles = panels::tiles(slot, slot.variant(), window, cx);
+            return panels::frame(slot, base, window, cx)
+                .children(tiles)
+                .into_any_element();
+        }
+        let drawn = panels::items(slot, cx)
+            .into_iter()
+            .map(|item| {
+                let element = match item {
+                    Item::Refresh => self.refresh(slot, turn, window, cx),
+                    item => panels::control(item, slot, slot.variant(), window, cx),
+                };
+                (item, element)
             })
+            .collect();
+        base.role(Role::Toolbar)
+            .aria_label(i18n::lookup(slot.key(), None))
+            .children(panels::lay_out(slot, drawn, cx))
+            .into_any_element()
+    }
+
+    /// Opens the bar's menu at `position`. The bars have nothing to offer while they are being
+    /// arranged.
+    fn open_menu(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        if panels::tiled(cx) || !self.options.navigation {
+            return;
+        }
+        self.context_menu = Some(position);
+        cx.notify();
+    }
+
+    /// The menu a right click on the bar opened: the sidebars to show or hide, and the way to the
+    /// customize page.
+    fn menu(&self, window: &Window, cx: &mut Context<Self>) -> Option<Popup> {
+        let position = self.context_menu?;
+        let mut items = Vec::new();
+        items.push(
+            MenuItem::new("toolbar-sidebar", t!("toolbar-sidebar"))
+                .checked(self.options.sidebar_open)
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(TitleBarEvent::ToggleSidebar))),
+        );
+        if let Some(open) = self
+            .options
+            .sidebar_right
+            .filter(|_| SidebarRight::available(window))
+        {
+            items.push(
+                MenuItem::new("toolbar-sidebar-right", t!("toolbar-sidebar-right"))
+                    .checked(open)
+                    .on_click(
+                        cx.listener(|_, _, _, cx| cx.emit(TitleBarEvent::ToggleSidebarRight)),
+                    ),
+            );
+        }
+        items.push(MenuItem::separator("toolbar-rule"));
+        items.push(
+            MenuItem::new("toolbar-customize", t!("panels-customize"))
+                .icon("icons/pencil.svg")
+                .on_click(|_, _, cx| navigate(Destination::Customize, cx)),
+        );
+        let menu = Menu::new("toolbar-menu")
+            .name(t!("toolbar-menu"))
+            .items(items);
+        Some(
+            Popup::new(position, menu).on_close(cx.listener(|this, _, _, cx| {
+                this.context_menu = None;
+                cx.notify();
+            })),
+        )
     }
 
     fn lyrics_toggle(&self, open: bool, cx: &mut Context<Self>) -> impl IntoElement {
@@ -235,65 +302,113 @@ impl TitleBar {
             )
     }
 
+    /// Keeps one submenu state for every provider that keeps an account per server and has one,
+    /// and drops the states of providers that no longer do.
+    fn keep_provider_menus(&mut self, cx: &App) {
+        let kinds: Vec<&'static str> = Sonora::global(cx)
+            .session
+            .read(cx)
+            .providers()
+            .filter(|info| info.spare || info.several)
+            .map(|info| info.kind)
+            .collect();
+        self.providers.retain(|kind, _| kinds.contains(kind));
+        for kind in kinds {
+            self.providers.entry(kind).or_default();
+        }
+    }
+
     /// The account button and the menu it opens: the connected services to switch between, a
-    /// stored guest session, offline, a way to manage them, then History and Settings. Guest mode
+    /// stored guest session, offline, a way to manage them, then Settings. Guest mode
     /// itself starts from its provider's sign-in.
     fn account(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let session = Sonora::global(cx).session.clone();
-        let local_only = session.read(cx).local_only();
-        let guest = session.read(cx).providers().find(|info| info.guest);
-        let mut services: Vec<MenuItem> = session
-            .read(cx)
-            .connected()
-            .map(|info| {
-                let slug = info.slug;
-                let session = session.clone();
-
-                MenuItem::new(SharedString::from(format!("account-{slug}")), info.name)
-                    .icon(crate::shared::provider_logo(slug))
-                    .selected(info.active)
-                    .on_click(move |_, _, cx| {
-                        let before = session.read(cx).provider_slug();
-                        session.update(cx, |session, cx| session.switch(slug, cx));
-                        if session.read(cx).provider_slug() != before {
-                            open_startup(cx);
-                        }
-                    })
-            })
-            .collect();
-        if let Some(info) = guest {
-            let slug = info.slug;
-            let session = session.clone();
-            services.push(
-                MenuItem::new("account-guest", t!("login-guest-title"))
+        let mut infos: Vec<ProviderInfo> = Vec::new();
+        let mut offline = None;
+        for source in session.read(cx).sources() {
+            match source {
+                Source::Account(info) => infos.push(info),
+                Source::Offline { active, .. } => offline = Some(active),
+            }
+        }
+        let guest = || {
+            infos.iter().find(|info| info.guest).map(|info| {
+                switch_item(&session, info.slug, t!("login-guest-title"), info.active)
                     .icon("icons/hat-glasses.svg")
-                    .selected(info.active)
-                    .on_click(move |_, _, cx| {
-                        let before = session.read(cx).provider_slug();
-                        session.update(cx, |session, cx| session.switch(slug, cx));
-                        if session.read(cx).provider_slug() != before {
-                            open_startup(cx);
-                        }
-                    }),
+            })
+        };
+        let stored: Vec<&ProviderInfo> = infos
+            .iter()
+            .filter(|info| info.stored && !info.guest)
+            .collect();
+        let mut groups: Vec<Vec<&ProviderInfo>> = Vec::new();
+        for &info in &stored {
+            match groups.iter_mut().find(|group| group[0].kind == info.kind) {
+                Some(group) => group.push(info),
+                None => groups.push(vec![info]),
+            }
+        }
+        let spares: Vec<(&'static str, &'static str)> = infos
+            .iter()
+            .filter(|info| info.spare)
+            .map(|info| (info.kind, info.slug))
+            .collect();
+        // A provider with accounts on several servers opens a submenu of them, each under the
+        // name that tells it apart, and a way to add another. One with a single account switches
+        // at once, like any other provider.
+        let mut services: Vec<MenuItem> = Vec::new();
+        for group in groups {
+            let (kind, name) = (group[0].kind, group[0].name);
+            let spare = spares
+                .iter()
+                .find(|(spared, _)| *spared == kind)
+                .map(|(_, slug)| *slug);
+            let Some(state) = self
+                .providers
+                .get(kind)
+                .filter(|_| group.len() > 1)
+                .cloned()
+            else {
+                services.extend(group.into_iter().map(|info| {
+                    switch_item(&session, info.slug, info.name.into(), info.active)
+                        .icon(ProviderMark::of(info.slug).logo())
+                }));
+                continue;
+            };
+            let active = group.iter().any(|info| info.active);
+            let accounts = group.iter().map(|info| {
+                let label = crate::shared::account_label(info)
+                    .unwrap_or_else(|| SharedString::from(info.name));
+                switch_item(&session, info.slug, label, info.active)
+            });
+            let add = spare.map(|spare| {
+                MenuItem::new(
+                    SharedString::from(format!("account-{kind}-add")),
+                    t!("settings-provider-add-server"),
+                )
+                .icon("icons/plus.svg")
+                .on_click(move |_, _, cx| crate::screens::settings::add_server(spare, cx))
+            });
+            let rule = add
+                .as_ref()
+                .map(|_| MenuItem::separator(SharedString::from(format!("account-{kind}-rule"))));
+            services.push(
+                MenuItem::new(SharedString::from(format!("account-{kind}-group")), name)
+                    .icon(ProviderMark::of(kind).logo())
+                    .selected(active)
+                    .submenu(
+                        Menu::new(SharedString::from(format!("account-{kind}-menu")))
+                            .w(Picker::REGULAR)
+                            .name(name)
+                            .items(accounts)
+                            .items(rule)
+                            .items(add),
+                        state,
+                    ),
             );
         }
-        services.push(
-            MenuItem::new("account-offline", t!("login-offline-title"))
-                .icon(crate::shared::blend::LOCAL_MARK)
-                .selected(local_only)
-                .on_click(move |_, _, cx| {
-                    if session.read(cx).local_only() {
-                        return;
-                    }
-                    match session.read(cx).local_paths().is_empty() {
-                        true => crate::shared::local::choose_offline_folder(open_startup, cx),
-                        false => {
-                            session.update(cx, |session, cx| session.use_local(cx));
-                            open_startup(cx);
-                        }
-                    }
-                }),
-        );
+        services.extend(guest());
+        services.extend(offline.map(|active| offline_item(&session, active)));
 
         div()
             .flex()
@@ -304,6 +419,7 @@ impl TitleBar {
             .child(
                 Picker::icon("account", &self.popovers, "icons/circle-user-round.svg")
                     .tooltip("tool-account")
+                    .name(t!("tool-account"))
                     .width(Picker::REGULAR)
                     .items(services)
                     .item(MenuItem::separator("account-services"))
@@ -315,11 +431,6 @@ impl TitleBar {
                             }),
                     )
                     .item(MenuItem::separator("account-pages"))
-                    .item(
-                        MenuItem::new("account-history", t!("nav-history"))
-                            .icon("icons/rotate-ccw-clock.svg")
-                            .on_click(|_, _, cx| navigate(Destination::History, cx)),
-                    )
                     .item(
                         MenuItem::new("account-settings", t!("nav-settings"))
                             .icon("icons/settings.svg")
@@ -368,6 +479,13 @@ impl TitleBar {
 
 impl Render for TitleBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.keep_provider_menus(cx);
+        panels::animate(window, cx);
+        let turn = self.turn(window, cx);
+        let start = self.items(Slot::TitleStart, turn, window, cx);
+        let end = self.items(Slot::TitleEnd, turn, window, cx);
+        self.slots.settle();
+        let menu = self.menu(window, cx);
         let theme = cx.theme();
         let height = ui::snapped(theme.metrics.title_bar, window);
         let navigation = self.options.navigation;
@@ -389,9 +507,11 @@ impl Render for TitleBar {
         let decorated = cfg!(not(target_os = "macos")) && controls;
         let leading = decorated && settings.controls_on_left();
         #[cfg(not(target_os = "macos"))]
-        let traffic_light = settings.traffic_light_controls();
+        let traffic_light = settings
+            .traffic_light_controls()
+            .then(|| settings.traffic_light_reversed());
         #[cfg(target_os = "macos")]
-        let traffic_light = false;
+        let traffic_light = None;
         #[cfg(any(target_os = "linux", target_os = "freebsd"))]
         let radius = crate::chrome::window_radius(settings, cx, window);
         #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
@@ -440,6 +560,12 @@ impl Render for TitleBar {
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _, _| this.grabbed = false),
             )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                    this.open_menu(event.position, cx);
+                }),
+            )
             .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _, _| this.grabbed = false))
             .on_mouse_move(cx.listener(|this, _: &MouseMoveEvent, window, _| {
                 if this.grabbed {
@@ -474,10 +600,20 @@ impl Render for TitleBar {
                     .flex()
                     .flex_1()
                     .min_w_0()
-                    .gap_1()
+                    .gap(panels::spacing(window))
                     .items_center()
-                    .when(navigation, |this| this.child(self.history(window, cx)))
-                    .when(cfg!(debug_assertions), |this| this.child(dev_badge()))
+                    .when(navigation, |this| this.child(start))
+                    .when(dev_badge_shown(), |this| {
+                        let shift = panels::carry(Slot::TitleStart, cx);
+                        this.child(
+                            div()
+                                .min_w_0()
+                                .when(shift != Pixels::ZERO, |badge| {
+                                    badge.layer_translate(gpui::point(shift, Pixels::ZERO))
+                                })
+                                .child(dev_badge()),
+                        )
+                    })
                     .child(div().flex_1())
                     .when(navigation, |this| {
                         this.child(
@@ -505,7 +641,9 @@ impl Render for TitleBar {
                         .items_center()
                         .gap_1()
                         .pr_3()
-                        .when(navigation, |this| this.child(self.account(cx)))
+                        // The end slot stands right beside the account button, past the rule after
+                        // the current screen's controls, so it stays put as they come and go.
+                        .when(navigation, |this| this.child(end).child(self.account(cx)))
                         .when_some(sidebar_right, |this, open| {
                             this.child(self.lyrics_toggle(open, cx))
                         }),
@@ -515,15 +653,18 @@ impl Render for TitleBar {
                 this.child(
                     div()
                         .flex_none()
-                        .when(cfg!(target_os = "windows") && !traffic_light, |this| {
-                            this.h_full().self_stretch()
-                        })
-                        .when(!cfg!(target_os = "windows") || traffic_light, |this| {
-                            this.pr_2()
-                        })
+                        .when(
+                            cfg!(target_os = "windows") && traffic_light.is_none(),
+                            |this| this.h_full().self_stretch(),
+                        )
+                        .when(
+                            !cfg!(target_os = "windows") || traffic_light.is_some(),
+                            |this| this.pr_2(),
+                        )
                         .child(window_controls(false, traffic_light)),
                 )
             })
+            .children(menu)
     }
 }
 
@@ -567,6 +708,14 @@ fn traffic_lights_inset(settings: &AppSettings, height: Pixels) -> Option<Pixels
     None
 }
 
+/// Whether the title bar shows the dev badge. A debug build shows it unless `SONORA_DEV_BADGE=0`
+/// hides it, for screenshots that should look like a release.
+fn dev_badge_shown() -> bool {
+    static SHOWN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    cfg!(debug_assertions)
+        && *SHOWN.get_or_init(|| std::env::var("SONORA_DEV_BADGE").as_deref() != Ok("0"))
+}
+
 /// The tag a debug build carries in its title bar, so it is never mistaken for a release. It names
 /// the branch the build came from, or says "dev" when the build saw no branch. A long branch is cut
 /// off at the badge's edge, which gives way before the bar's other controls do.
@@ -594,10 +743,14 @@ fn open_startup(cx: &mut App) {
     navigate(screen.destination(), cx);
 }
 
-fn window_controls(leading: bool, traffic_light: bool) -> AnyElement {
+/// The window controls Sonora draws. `traffic_light` holds whether the dots are reversed when
+/// they are drawn as traffic lights, and is `None` for the plain controls.
+fn window_controls(leading: bool, traffic_light: Option<bool>) -> AnyElement {
     match traffic_light {
-        true => TrafficLightControls::new(leading).into_any_element(),
-        false => WindowControls::new(leading).into_any_element(),
+        Some(reversed) => TrafficLightControls::new(leading)
+            .reversed(reversed)
+            .into_any_element(),
+        None => WindowControls::new(leading).into_any_element(),
     }
 }
 
@@ -608,4 +761,44 @@ fn titlebar_double_click(window: &Window) {
     window.titlebar_double_click();
     #[cfg(not(target_os = "macos"))]
     window.zoom_window();
+}
+
+/// The account menu row that switches to the account `slug`, and opens the start screen once the
+/// switch takes.
+fn switch_item(
+    session: &Entity<Session>,
+    slug: &'static str,
+    label: SharedString,
+    active: bool,
+) -> MenuItem {
+    let session = session.clone();
+    MenuItem::new(SharedString::from(format!("account-{slug}")), label)
+        .selected(active)
+        .on_click(move |_, _, cx| {
+            let before = session.read(cx).provider_slug();
+            session.update(cx, |session, cx| session.switch(slug, cx));
+            if session.read(cx).provider_slug() != before {
+                open_startup(cx);
+            }
+        })
+}
+
+/// The account menu's offline entry. Picking it with no music folder chosen asks for one first.
+fn offline_item(session: &Entity<Session>, active: bool) -> MenuItem {
+    let session = session.clone();
+    MenuItem::new("account-offline", t!("login-offline-title"))
+        .icon(crate::shared::blend::LOCAL_MARK)
+        .selected(active)
+        .on_click(move |_, _, cx| {
+            if session.read(cx).local_only() {
+                return;
+            }
+            match session.read(cx).local_paths().is_empty() {
+                true => crate::shared::local::choose_offline_folder(open_startup, cx),
+                false => {
+                    session.update(cx, |session, cx| session.use_local(cx));
+                    open_startup(cx);
+                }
+            }
+        })
 }

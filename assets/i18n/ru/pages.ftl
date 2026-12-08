@@ -1,17 +1,24 @@
 members-title = Участники
 members-empty = Начните сессию или присоединитесь к ней, чтобы увидеть, кто слушает вместе с вами
+members-picked = Добавил(а) трек, который сейчас играет
 
 # login
 login-restoring = Проверяем сохранённую сессию…
 login-authorizing = Ожидаем авторизацию в браузере…
+login-browser-confirmed = Вход выполнен. Можно вернуться в Sonora.
 login-signed-in = Вы вошли как { $name }
 login-failed-title = Не удалось войти
+login-window-title = Вход в { $provider }
 login-problem-region = Spotify не открывает сессию из страны, где вы находитесь. Войдите из домашней страны или смените страну в аккаунте Spotify.
-login-problem-credentials = Сохранённая сессия Spotify больше недействительна. Войдите заново.
+login-problem-credentials = Сохранённая сессия этого сервиса больше недействительна. Войдите заново, чтобы продолжить.
+login-problem-password = Сервер не принял это имя пользователя и пароль. Проверьте их и попробуйте снова.
 login-problem-network = Sonora не смогла связаться с музыкальным сервисом. Проверьте интернет-соединение и попробуйте снова.
-login-problem-cancelled = Вы закрыли страницу браузера, не подтвердив вход. Начните заново.
+login-problem-blocked = Музыкальный сервис отклоняет подключения из вашей сети. Если вы пользуетесь VPN, попробуйте другой сервер или выключите его.
+login-problem-cancelled = Вход не подтвердили в браузере, или время ожидания истекло. Начните заново, чтобы завершить вход.
 login-problem-refused = Spotify отклонил вход. Подождите немного и попробуйте снова.
 login-problem-premium = Sonora играет музыку через Spotify Premium, а у этого аккаунта его нет. Войдите в аккаунт с Premium, чтобы продолжить.
+login-problem-subscription = На этом Apple ID нет активной подписки.
+login-subscription-check = Проверить Apple Music
 login-sign-in = Войти через { $provider }
 login-connect-cookies = Вставить cookie вручную
 login-cookie-open = Открыть { $provider }
@@ -37,17 +44,36 @@ login-guest-use = Открыть гостевой режим
 login-usage-consent = Помогите нам оценить, сколько людей пользуется Sonora.
 login-device-code = Введите этот код на { $url }
 login-server-title = Подключитесь к своему серверу Subsonic
-login-server-detail = Введите адрес любого сервера Subsonic или OpenSubsonic (Navidrome, Airsonic, Gonic, …), затем войдите, указав имя пользователя и пароль сервера. Сессия остаётся на этом устройстве.
+login-server-detail = Navidrome, Gonic или любой сервер OpenSubsonic.
 login-server-hint = https://music.example.com
+login-jellyfin-title = Подключитесь к Jellyfin
+login-jellyfin-detail = Войдите в свой аккаунт Jellyfin.
+login-quick-connect = Войти через Quick Connect
 login-username-hint = Имя пользователя
 login-password-hint = Пароль
-login-server-submit = Подключиться
+login-server-submit = Войти
 login-account-title = Выберите аккаунт
 login-account-detail = В этой сессии выполнен вход в несколько аккаунтов Google. Выберите тот, который должна использовать Sonora.
+login-profile-title = Выберите профиль
+login-profile-detail = В этом аккаунте несколько профилей. Выберите тот, который должна использовать Sonora.
+login-server-pick-title = Выберите сервер
+login-server-pick-detail = Этому аккаунту Plex доступно несколько серверов. Выберите тот, с которого будет играть Sonora.
+login-library-title = Выберите музыкальную библиотеку
+login-library-detail = На этом сервере несколько музыкальных библиотек. Выберите ту, которую будет показывать Sonora.
 login-choose-title = Вход в { $provider }
 login-choose-detail = Выберите способ входа в { $provider }.
+login-providers = Музыкальные сервисы
+login-welcome-title = Добро пожаловать в Sonora
+login-welcome-detail = Другие сервисы можно добавить позже в настройках.
+login-or = или
+login-offline-title = Офлайн
+login-offline-use = Продолжить офлайн
 
 # album and playlist pages
+
+# playlist folder page
+folder-empty = Эта папка пуста
+folder-missing = Этой папки больше нет в вашей медиатеке
 
 # artist page
 artist-eyebrow = Исполнитель
@@ -56,15 +82,27 @@ artist-monthly-listeners = { $count ->
     [few] { $value } слушателя в месяц
    *[other] { $value } слушателей в месяц
 }
+artist-followers = { $count ->
+    [one] { $value } подписчик
+    [few] { $value } подписчика
+    [many] { $value } подписчиков
+   *[other] { $value } подписчика
+}
 artist-popular = Популярное
 artist-popular-empty = Пока нечего слушать у этого исполнителя
+artist-favorite-songs = Ваши любимые треки
+artist-favorite-songs-count = { $count ->
+    [one] { $count } трек в избранном
+    [few] { $count } трека в избранном
+    [many] { $count } треков в избранном
+   *[other] { $count } трека в избранном
+}
 artist-releases = Релизы
 artist-filter-all = Все
 artist-filter-singles = Синглы
 artist-filter-eps = EP
 artist-appears-on = Появляется в
 album-also-like = Вам также может понравиться
-album-tab-artists = Артисты
 album-label = ℗ { $label }
 
 # user profile page
@@ -86,15 +124,23 @@ user-playlists-empty = Пока нет публичных плейлистов
 home-quick-picks = Быстрый выбор
 home-quick-picks-empty = Добавьте несколько треков, и они появятся здесь
 home-recently-added = Недавно добавленные
+home-newest-releases = Новые релизы
 home-recently-played = Недавно прослушанные
+home-most-played = Чаще всего слушаете
 home-favorite-albums = Избранные альбомы
 home-artists = Исполнители
 home-collection-albums = Альбомы из вашей коллекции
 
+# powerbar (quick search)
+powerbar-title = Быстрый поиск
+powerbar-open = Открыть
+powerbar-song = Перейти к треку
+
 # search page
 search-placeholder = Что хотите послушать?
-search-browse = Всё подряд
+search-browse = Обзор
 search-submit = Найти
+search-open-link = Открыть ссылку в Sonora
 search-recent = Недавние запросы
 search-forget = Удалить из истории
 genre-empty = Здесь пока пусто
@@ -116,6 +162,7 @@ song-eyebrow = Трек
 song-view-album = Открыть альбом
 song-about = О треке
 song-album = Альбом
+song-album-artist = Исполнитель альбома
 song-released = Дата выхода
 song-streams = Прослушивания
 song-position = Позиция
@@ -127,6 +174,9 @@ song-credits = Авторы
 song-performed-by = Исполнение
 song-details = Жанры и детали
 song-genres = Жанры
+song-tempo = Темп
+song-moods = Настроение
+song-tags = Теги
 song-language = Язык
 song-content = Контент
 song-explicit = Ненормативная лексика
@@ -136,6 +186,7 @@ artist-about = Об исполнителе
 artist-about-fallback = Послушайте популярные треки и релизы исполнителя.
 artist-about-open = Перейти к исполнителю
 song-copyright = © { $notice }
+track-row-name = { $title } — { $artists }
 
 # tags
 tags-edit-title = Изменение тегов

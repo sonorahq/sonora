@@ -1,5 +1,8 @@
+mod ai_filter;
 mod artist;
+mod autostart;
 mod catalog;
+mod contributors;
 mod control;
 mod cover;
 mod detail;
@@ -8,6 +11,7 @@ mod discord;
 mod downloads;
 mod drm;
 mod equalizer;
+mod folder;
 mod genre;
 mod history;
 mod home;
@@ -18,13 +22,19 @@ mod logging;
 mod lyrics;
 mod mosaic;
 mod network;
+mod on_air;
+mod outline;
 mod outputs;
 mod overload;
+mod panels;
 mod pins;
 mod playback;
+mod portraits;
 mod potoken;
 mod profile;
 mod queue;
+mod radio_stations;
+mod releases;
 mod remote;
 mod requirements;
 mod scan;
@@ -46,7 +56,10 @@ mod vault;
 mod wake;
 mod window_shape;
 
+pub use ai_filter::AiFilter;
 pub use artist::{ArtistDetail, ArtistDetailEvent};
+pub use autostart::Autostart;
+pub use contributors::{Contributor, Contributors};
 pub use control::Control;
 pub use cover::Cover;
 pub use detail::{Collection, Detail, DetailEvent, Header, Reorder};
@@ -56,7 +69,8 @@ pub use downloads::{
 };
 pub use drm::{CdmState, Drm};
 pub use equalizer::{DeviceRule, Equalizer, RuleDevice, Sound};
-pub use genre::{GenreDetails, Genres};
+pub use folder::FolderShuffle;
+pub use genre::{BrowsePage, GenreDetails, Genres};
 pub use history::{History, HistoryState};
 pub use home::Home;
 pub use library::{
@@ -66,35 +80,45 @@ pub use library::{
 pub use links::{Links, Opened};
 pub use listening::{CODE_LENGTH as SESSION_CODE_LENGTH, Listening, Member as RoomMember, Room};
 pub use logging::log_file;
+pub use logic::live::ListenMode;
 pub use lyrics::{Lyrics, LyricsState};
 pub use music::connect::{Elsewhere, Repeat};
 pub use network::{Network, Reconnected};
+pub use outline::{Filed, Folder, Outline};
 pub use outputs::Outputs;
 pub use overload::OutputLevel;
-pub use pins::{PinSort, Pins};
+pub use panels::{Item, Panels, Slot, Variant};
+pub use pins::{PinSort, Pins, pinned_item, pinned_track, station_pin};
 pub use playback::{
     Origin, Playback, PlaybackState, PositionTick, Sleep, Unreachable, VOLUME_STEP, Whence,
 };
+pub use portraits::Portraits;
 pub use profile::Profile;
 pub use queue::{
     Queue, QueueKind, QueuePlacement, QueuePosition, QueueSections, QueueSlot, QueueView,
     RemoteQueuePick, Resume, Stub,
+};
+pub use radio_stations::{Keeper, Listed, RadioStations};
+pub use releases::{
+    NewRelease, ReleaseGroup, ReleaseKind, ReleasePeriod, Releases, ReleasesState,
+    groups as release_groups,
 };
 pub use remote::{Remote, attach as attach_remote};
 pub use requirements::{Requirement, Requirements};
 pub use scan::Scan;
 pub use scrobble::{ScrobbleRow, ScrobbleState, Scrobbling};
 pub use search::{AlbumHit, ArtistHit, Hit, Kind, PlaylistHit, Search};
-pub use session::{Failure, ProviderInfo, Session, SessionEvent, SessionState};
+pub use session::{Failure, ProviderInfo, Session, SessionEvent, SessionState, Source};
 pub use settings::{
-    AppSettings, ConnectName, DiscordName, FilterValue, FullscreenControlsAutohide, LYRICS_SOURCES,
-    PageWidth, PlayerBarLayout, Reloaded, RomanizationScripts, SYSTEM_FONT, SideTab, ThemeFamily,
-    ThemeOffer, ThemeVariant, VisualizerScreens, equalizer_profile_label, mini_player_placement,
-    remember_mini_player, remember_window, window_placement,
+    AppSettings, ConnectName, DiscordBadge, DiscordName, FilterValue, FullscreenControlsAutohide,
+    LYRICS_SOURCES, PageWidth, PlayerBarIsland, PlayerBarLayout, Reloaded, RomanizationScripts,
+    SYSTEM_FONT, SideTab, ThemeFamily, ThemeOffer, ThemeVariant, VisualizerScreens,
+    equalizer_profile_label, mini_player_placement, remember_mini_player, remember_window,
+    window_placement,
 };
 pub use signal::{Change, Equalizing, FLOAT_BITS, Following, Signal, SignalPath};
 pub use soloist::{Soloist, SoloistProblem, SoloistState, SoloistStep, SoloistSwitched};
-pub use song::SongDetail;
+pub use song::{SongDetail, SongPageChanged};
 pub use sponsorblock::SponsorBlock;
 pub use tags::{TagState, Tags};
 pub use toast::{Outcome, Target, Toast, ToastAction, Toasts};
@@ -116,8 +140,13 @@ use music::{LyricsProvider, MusicProvider};
 use tokio::runtime::Runtime;
 use tokio::task::JoinHandle;
 
+/// The shared runtime for network and blocking work in state.
 #[derive(Clone)]
-pub struct Io(Arc<Runtime>);
+pub struct Io {
+    runtime: Arc<Runtime>,
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    heap_trim: tokio::sync::watch::Sender<()>,
+}
 
 impl Global for Io {}
 
@@ -132,6 +161,9 @@ const BLOCKING: usize = 8;
 /// How long an idle blocking thread lingers before it exits. A burst of cover reads should not
 /// leave its threads parked for the default ten seconds.
 const LINGER: Duration = Duration::from_secs(2);
+/// How long library work can go quiet before its freed pages are returned to the kernel.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+const TRIM_QUIET: Duration = Duration::from_secs(2);
 
 impl Io {
     pub fn new() -> Result<Self> {
@@ -143,7 +175,17 @@ impl Io {
             .enable_all()
             .build()?;
 
-        Ok(Self(Arc::new(runtime)))
+        #[cfg(all(target_os = "linux", target_env = "gnu"))]
+        let heap_trim = {
+            let (requests, receiver) = tokio::sync::watch::channel(());
+            drop(runtime.spawn(trim_when_quiet(receiver)));
+            requests
+        };
+        Ok(Self {
+            runtime: Arc::new(runtime),
+            #[cfg(all(target_os = "linux", target_env = "gnu"))]
+            heap_trim,
+        })
     }
 
     pub fn global(cx: &App) -> Self {
@@ -151,7 +193,7 @@ impl Io {
     }
 
     pub fn handle(&self) -> tokio::runtime::Handle {
-        self.0.handle().clone()
+        self.runtime.handle().clone()
     }
 
     pub fn spawn<F>(&self, future: F) -> JoinHandle<F::Output>
@@ -159,7 +201,7 @@ impl Io {
         F: Future + Send + 'static,
         F::Output: Send + 'static,
     {
-        self.0.spawn(future)
+        self.runtime.spawn(future)
     }
 
     /// Loads on tokio and applies the result on the entity's thread. The caller retains the task.
@@ -181,7 +223,13 @@ impl Io {
         F: FnOnce() -> R + Send + 'static,
         R: Send + 'static,
     {
-        self.0.spawn_blocking(func)
+        self.runtime.spawn_blocking(func)
+    }
+
+    /// Schedules a single glibc heap trim when requests from library work stop arriving.
+    pub(crate) fn trim_heap_after_burst(&self) {
+        #[cfg(all(target_os = "linux", target_env = "gnu"))]
+        self.heap_trim.send_replace(());
     }
 }
 
@@ -189,9 +237,23 @@ pub(crate) async fn join<T>(handle: JoinHandle<Result<T>>) -> Result<T> {
     handle.await?
 }
 
-/// Hands the free pages of the malloc heap back to the kernel after a burst of short-lived
-/// allocations. The app runs on one malloc arena, which otherwise keeps what a burst freed resident.
-/// It locks the heap while it walks it, so call it off the main thread and only once a burst is over.
+/// Waits for library work to go quiet before taking the allocator lock on a blocking thread.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+async fn trim_when_quiet(mut requests: tokio::sync::watch::Receiver<()>) {
+    while requests.changed().await.is_ok() {
+        loop {
+            match tokio::time::timeout(TRIM_QUIET, requests.changed()).await {
+                Ok(Ok(())) => continue,
+                Ok(Err(_)) => return,
+                Err(_) => break,
+            }
+        }
+        tokio::task::spawn_blocking(trim_heap).await.ok();
+    }
+}
+
+/// Returns free glibc heap pages to the kernel. Call it off the main thread, since it locks the
+/// heap while it walks it.
 pub(crate) fn trim_heap() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     unsafe {
@@ -243,11 +305,19 @@ pub struct Sonora {
     pub outputs: Entity<Outputs>,
     pub pins: Entity<Pins>,
     pub playback: Entity<Playback>,
+    pub portraits: Entity<Portraits>,
     pub sponsorblock: Entity<SponsorBlock>,
+    /// Takes songs marked as made by AI out of the queue. Nothing reads it; it is held so that
+    /// it keeps watching the queue.
+    pub ai_filter: Entity<AiFilter>,
     /// The window that mints YouTube's proof-of-origin token. Nothing reads it; it is held so
     /// that it keeps ticking.
     pub potoken: Entity<potoken::PoToken>,
     pub queue: Entity<Queue>,
+    /// The internet radio stations of the Radio page.
+    pub radio_stations: Entity<RadioStations>,
+    /// The new releases of the followed artists.
+    pub releases: Entity<Releases>,
     pub requirements: Entity<Requirements>,
     pub scan: Entity<Scan>,
     pub scrobbling: Entity<Scrobbling>,
@@ -256,6 +326,7 @@ pub struct Sonora {
     pub updates: Entity<Updates>,
     pub usage: Entity<Usage>,
     pub wake: Entity<Wake>,
+    pub autostart: Entity<Autostart>,
 }
 
 impl Global for Sonora {}
@@ -279,6 +350,7 @@ pub fn init(
         let mut settings = AppSettings::load(database.clone());
         settings.watch_files(cx);
         settings.report_broken(cx);
+        settings.save_state_on_quit(cx);
         settings
     });
     let session =
@@ -325,10 +397,21 @@ pub fn init(
             cx,
         )
     });
+    let ai_filter = cx.new(|cx| {
+        AiFilter::new(
+            playback.clone(),
+            queue.clone(),
+            session.clone(),
+            settings.clone(),
+            &network,
+            cx,
+        )
+    });
     let downloads = cx.new(|cx| {
         Downloads::new(
             session.clone(),
             playback.clone(),
+            &library,
             &network,
             database.clone(),
             io.clone(),
@@ -347,12 +430,15 @@ pub fn init(
             cx,
         )
     });
+    let releases = cx.new(|cx| Releases::new(session.clone(), &library, io.clone(), cx));
     let scan = cx.new(|cx| Scan::new(session.clone(), cx));
     let scrobbling = cx.new(|cx| {
         Scrobbling::new(
             playback.clone(),
             session.clone(),
             settings.clone(),
+            &network,
+            database.clone(),
             io.clone(),
             cx,
         )
@@ -369,6 +455,7 @@ pub fn init(
         )
     });
     let cover = cx.new(|cx| Cover::new(session.clone(), playback.clone(), io.clone(), cx));
+    let portraits = cx.new(|cx| Portraits::new(session.clone(), io.clone(), cx));
     let drm = cx.new(|cx| Drm::new(session.clone(), io.clone(), cx));
     let soloist = cx.new(|cx| Soloist::new(session.clone(), io.clone(), cx));
     let updates = cx.new(|cx| Updates::new(settings.clone(), io.clone(), cx));
@@ -381,11 +468,14 @@ pub fn init(
             cx,
         )
     });
+    let radio_stations =
+        cx.new(|cx| RadioStations::new(session.clone(), database.clone(), io.clone(), cx));
     let usage = cx.new(|cx| Usage::new(session.clone(), database, io.clone(), cx));
     let pins = cx.new(|cx| Pins::new(settings.clone(), library.clone(), session.clone(), cx));
     let potoken = potoken::attach(cx);
     let signal = cx.new(|cx| Signal::new(playback.clone(), outputs.clone(), equalizer.clone(), cx));
     let wake = cx.new(|cx| Wake::new(settings.clone(), playback.clone(), io.clone(), cx));
+    let autostart = cx.new(|cx| Autostart::new(settings.clone(), io.clone(), cx));
     let devices = cx.new(|cx| {
         Devices::new(
             playback.clone(),
@@ -407,20 +497,14 @@ pub fn init(
             cx,
         )
     });
-    // Soloist lists itself as the local device. Sonora keeps following the other devices.
+    // Soloist is the account's device on this computer while it plays, so the app only observes
+    // the others then, and the track moves to whichever engine plays now.
     cx.subscribe(&soloist, {
         let playback = playback.clone();
         let devices = devices.clone();
         move |_, _: &SoloistSwitched, cx| {
-            let handoff = devices.read(cx).local_device_playback();
             devices.update(cx, |devices, cx| devices.apply(cx));
-            let handoff = handoff.filter(|_| !devices.read(cx).controls_local_device());
-            playback.update(cx, |playback, cx| {
-                playback.switch_engine(handoff.is_some(), cx)
-            });
-            if let Some(start) = handoff {
-                devices.update(cx, |devices, cx| devices.start(start, cx));
-            }
+            playback.update(cx, |playback, cx| playback.switch_engine(cx));
         }
     })
     .detach();
@@ -431,13 +515,14 @@ pub fn init(
         settings.clone(),
         session.clone(),
         cover.clone(),
+        portraits.clone(),
         devices.clone(),
-        io,
         cx,
     );
 
     cx.set_global(Sonora {
         sponsorblock,
+        ai_filter,
         session,
         control,
         cover,
@@ -455,8 +540,11 @@ pub fn init(
         outputs,
         pins,
         playback,
+        portraits,
         potoken,
         queue,
+        radio_stations,
+        releases,
         requirements,
         scan,
         scrobbling,
@@ -465,5 +553,6 @@ pub fn init(
         updates,
         usage,
         wake,
+        autostart,
     });
 }

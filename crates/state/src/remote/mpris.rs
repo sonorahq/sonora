@@ -202,7 +202,7 @@ async fn apply(player: &Player, update: Update) -> mpris_server::zbus::Result<()
 
 fn metadata(track: &Track, cover: Option<&str>, cx: &App) -> Metadata {
     let artists = match track.artist_refs.is_empty() {
-        true => vec![track.artists.clone()],
+        true => vec![track.artists.to_string()],
         false => track
             .artist_refs
             .iter()
@@ -213,16 +213,17 @@ fn metadata(track: &Track, cover: Option<&str>, cx: &App) -> Metadata {
         .trackid(track_id(track))
         .title(track.name.clone())
         .artist(artists)
-        .album(track.album.clone())
+        .album(&*track.album)
         .length(time(track.duration))
         .build();
     metadata.set_art_url(cover);
-    if let Some(id) = &track.id {
+    // a station's address may carry the listener's own token, so it is never published
+    if let Some(id) = track.id.as_ref().filter(|id| !id.is_station()) {
         let url = Sonora::global(cx)
             .session
             .read(cx)
-            .client_of(Shelf::of(id))
-            .and_then(|client| client.share_url(MediaKind::Track, id));
+            .client_of(Shelf::of_track(id))
+            .and_then(|client| client.share_url(MediaKind::Track, &id.to_string()));
         metadata.set_url(url);
     }
     metadata
@@ -232,7 +233,10 @@ fn metadata(track: &Track, cover: Option<&str>, cx: &App) -> Metadata {
 /// was aimed at. Provider ids carry characters a path cannot, so the path holds their hash.
 fn track_id(track: &Track) -> TrackId {
     let mut hasher = DefaultHasher::new();
-    track.id.as_ref().unwrap_or(&track.name).hash(&mut hasher);
+    match &track.id {
+        Some(id) => id.to_string().hash(&mut hasher),
+        None => track.name.hash(&mut hasher),
+    }
     TrackId::try_from(format!("/app/sonora/track/t{:016x}", hasher.finish()))
         .unwrap_or(TrackId::NO_TRACK)
 }

@@ -142,6 +142,17 @@ struct Song {
     album: String,
 }
 
+impl Song {
+    /// Whether this is the queried track, judged as the lookup judges the hits built from it.
+    fn is(&self, query: &LyricsQuery) -> bool {
+        lyrics::matches(query, &self.name, &self.singer, self.length())
+    }
+
+    fn length(&self) -> Option<Duration> {
+        (self.duration > 0).then(|| Duration::from_secs(self.duration))
+    }
+}
+
 #[derive(Deserialize)]
 struct CandidateAnswer {
     #[serde(default)]
@@ -172,7 +183,9 @@ impl LyricsProvider for Kugou {
         let songs = shortlist(self.songs(&wanted).await?, query.duration);
 
         let mut tasks = JoinSet::new();
-        for song in songs {
+        // a song the lookup would drop for not being the track is never opened, which saves
+        // its candidate list and up to two sheet downloads
+        for song in songs.into_iter().filter(|song| song.is(query)) {
             let kugou = Self {
                 http: self.http.clone(),
             };
@@ -277,7 +290,7 @@ fn hit(song: &Song, krc: &str, title: &str) -> Option<LyricsHit> {
         title: song.name.clone(),
         artist: song.singer.clone(),
         album: (!song.album.is_empty()).then(|| song.album.clone()),
-        duration: (song.duration > 0).then(|| Duration::from_secs(song.duration)),
+        duration: song.length(),
         writers: Vec::new(),
     })
 }

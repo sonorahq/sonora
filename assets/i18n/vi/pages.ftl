@@ -1,14 +1,19 @@
 members-title = Thành viên
 members-empty = Bắt đầu hoặc tham gia một phiên nghe để xem ai đang nghe cùng bạn
+members-picked = Đã thêm bài đang phát vào hàng đợi
 
 # login
 login-restoring = Đang kiểm tra phiên đã lưu…
 login-authorizing = Đang chờ cấp quyền trong trình duyệt…
+login-browser-confirmed = Đã đăng nhập xong. Bạn có thể quay lại Sonora.
 login-signed-in = Đã đăng nhập với tên { $name }
 login-failed-title = Đăng nhập thất bại
+login-window-title = Đăng nhập vào { $provider }
 login-problem-region = Spotify không mở phiên từ quốc gia bạn đang ở. Hãy đăng nhập từ quốc gia của bạn, hoặc đổi quốc gia trong tài khoản Spotify.
 login-problem-credentials = Phiên đã lưu cho dịch vụ này không còn hợp lệ. Hãy đăng nhập lại để tiếp tục.
+login-problem-password = Máy chủ không chấp nhận tên người dùng và mật khẩu đó. Hãy kiểm tra lại và thử lần nữa.
 login-problem-network = Sonora không kết nối được với dịch vụ nhạc. Hãy kiểm tra kết nối internet và thử lại.
+login-problem-blocked = Dịch vụ nhạc đang từ chối kết nối từ mạng của bạn. Nếu bạn dùng VPN, hãy thử máy chủ khác hoặc tắt VPN.
 login-problem-cancelled = Yêu cầu đăng nhập chưa được chấp thuận trong trình duyệt hoặc đã hết thời gian. Hãy bắt đầu lại để hoàn tất.
 login-problem-refused = Spotify đã từ chối đăng nhập. Hãy chờ một lát rồi thử lại.
 login-problem-premium = Sonora phát nhạc qua Spotify Premium, nhưng tài khoản này không có Premium. Hãy đăng nhập bằng tài khoản Premium để tiếp tục.
@@ -39,16 +44,30 @@ login-guest-use = Dùng chế độ khách
 login-usage-consent = Giúp chúng tôi ước tính số người dùng Sonora.
 login-device-code = Nhập mã này tại { $url }
 login-server-title = Kết nối với máy chủ Subsonic của bạn
-login-server-detail = Nhập địa chỉ của bất kỳ máy chủ Subsonic hoặc OpenSubsonic nào (Navidrome, Airsonic, Gonic, …), sau đó đăng nhập bằng tên người dùng và mật khẩu trên máy chủ. Phiên được lưu trên thiết bị này.
+login-server-detail = Navidrome, Gonic hoặc bất kỳ máy chủ OpenSubsonic nào.
 login-server-hint = https://music.example.com
+login-jellyfin-title = Kết nối với Jellyfin
+login-jellyfin-detail = Đăng nhập bằng tài khoản Jellyfin của bạn.
+login-quick-connect = Đăng nhập bằng Quick Connect
 login-username-hint = Tên người dùng
 login-password-hint = Mật khẩu
-login-server-submit = Kết nối
+login-server-submit = Đăng nhập
 login-account-title = Chọn tài khoản
 login-account-detail = Phiên này đã đăng nhập vào nhiều tài khoản Google. Hãy chọn tài khoản Sonora sẽ dùng.
+login-profile-title = Chọn hồ sơ
+login-profile-detail = Tài khoản này có nhiều hồ sơ. Hãy chọn hồ sơ Sonora sẽ dùng.
+login-server-pick-title = Chọn máy chủ
+login-server-pick-detail = Tài khoản Plex này có thể dùng nhiều máy chủ. Hãy chọn máy chủ Sonora sẽ phát nhạc.
+login-library-title = Chọn thư viện nhạc
+login-library-detail = Máy chủ này có nhiều thư viện nhạc. Hãy chọn thư viện Sonora sẽ hiển thị.
 login-choose-title = Đăng nhập vào { $provider }
 login-choose-detail = Chọn cách đăng nhập vào { $provider }.
 login-providers = Dịch vụ nhạc
+login-welcome-title = Chào mừng đến với Sonora
+login-welcome-detail = Bạn có thể thêm dịch vụ khác sau trong Cài đặt.
+login-or = hoặc
+login-offline-title = Ngoại tuyến
+login-offline-use = Tiếp tục ngoại tuyến
 
 # album and playlist pages
 
@@ -72,7 +91,6 @@ artist-filter-singles = Đĩa đơn
 artist-filter-eps = EP
 artist-appears-on = Xuất hiện trong
 album-also-like = Có thể bạn cũng thích
-album-tab-artists = Nghệ sĩ
 album-label = ℗ { $label }
 
 # user profile page
@@ -90,7 +108,9 @@ user-playlists-empty = Chưa có danh sách phát công khai nào
 home-quick-picks = Lựa chọn nhanh
 home-quick-picks-empty = Hãy thích vài bài hát và chúng sẽ xuất hiện ở đây
 home-recently-added = Mới thêm gần đây
+home-newest-releases = Bản phát hành mới nhất
 home-recently-played = Mới phát gần đây
+home-most-played = Phát nhiều nhất
 home-favorite-albums = Album yêu thích
 home-artists = Nghệ sĩ
 home-collection-albums = Album từ bộ sưu tập của bạn
@@ -102,7 +122,7 @@ powerbar-song = Chuyển đến bài hát
 
 # search page
 search-placeholder = Bạn muốn nghe gì?
-search-browse = Duyệt tìm tất cả
+search-browse = Duyệt
 search-submit = Tìm kiếm
 search-open-link = Mở liên kết trong Sonora
 search-recent = Tìm kiếm gần đây
@@ -124,6 +144,7 @@ song-eyebrow = Bài hát
 song-view-album = Xem album
 song-about = Giới thiệu bài hát
 song-album = Album
+song-album-artist = Nghệ sĩ album
 song-released = Phát hành
 song-streams = Lượt phát
 song-position = Vị trí
@@ -135,6 +156,9 @@ song-credits = Ghi công
 song-performed-by = Trình bày bởi
 song-details = Thể loại và chi tiết
 song-genres = Thể loại
+song-tempo = Nhịp độ
+song-moods = Tâm trạng
+song-tags = Thẻ
 song-language = Ngôn ngữ
 song-content = Nội dung
 song-explicit = Tục tĩu

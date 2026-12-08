@@ -6,6 +6,7 @@ use anyhow::{Context as _, Result, anyhow, bail};
 use deezer::DeezerProvider;
 use image::{DynamicImage, ImageFormat, RgbImage};
 use local::LocalProvider;
+use music::features::PlaylistCovers;
 use music::{MusicApi, MusicProvider, ProviderSession, SignIn};
 use spotify::SpotifyProvider;
 use storage::{Cache, Database};
@@ -19,25 +20,25 @@ const VERIFY_ATTEMPTS: usize = 30;
 #[tokio::test]
 #[ignore = "creates, changes, and deletes a playlist on the connected Spotify account"]
 async fn spotify_can_change_a_playlist_cover() -> Result<()> {
-    exercise(connected(&SpotifyProvider::from_env()).await?.api.as_ref()).await
+    exercise_session(connected(&SpotifyProvider::from_env()).await?).await
 }
 
 #[tokio::test]
 #[ignore = "creates, changes, and deletes a playlist on the connected YouTube Music account"]
 async fn youtube_can_change_a_playlist_cover() -> Result<()> {
-    exercise(connected(&YouTubeProvider::new()).await?.api.as_ref()).await
+    exercise_session(connected(&YouTubeProvider::new()).await?).await
 }
 
 #[tokio::test]
 #[ignore = "creates, changes, and deletes a playlist on the connected Deezer account"]
 async fn deezer_can_change_a_playlist_cover() -> Result<()> {
-    exercise(connected(&DeezerProvider::new()).await?.api.as_ref()).await
+    exercise_session(connected(&DeezerProvider::new()).await?).await
 }
 
 #[tokio::test]
 #[ignore = "creates, changes, and deletes a playlist on the connected Tidal account"]
 async fn tidal_can_change_a_playlist_cover() -> Result<()> {
-    exercise(connected(&TidalProvider::new()).await?.api.as_ref()).await
+    exercise_session(connected(&TidalProvider::new()).await?).await
 }
 
 /// Runs against the Navidrome in `SONORA_SUBSONIC_SERVER`, signed in with
@@ -57,12 +58,12 @@ async fn navidrome_can_change_a_playlist_cover() -> Result<()> {
         username,
         password,
         &signature,
-        None,
+        Vec::new(),
     )?;
     if !client.takes_playlist_covers().await {
         bail!("the server is not a Navidrome that takes playlist covers");
     }
-    exercise(&client).await
+    exercise(&client, &client).await
 }
 
 #[tokio::test]
@@ -78,7 +79,7 @@ async fn local_can_change_a_playlist_cover() -> Result<()> {
     let session = provider
         .sign_in(SignIn::Path(Vec::new()), Arc::new(|_| {}), input)
         .await?;
-    exercise(session.api.as_ref()).await
+    exercise_session(session).await
 }
 
 async fn connected(provider: &dyn MusicProvider) -> Result<ProviderSession> {
@@ -95,23 +96,33 @@ async fn connected(provider: &dyn MusicProvider) -> Result<ProviderSession> {
             provider.name()
         );
     }
-    if !session.capabilities.playlist_covers {
+    if !session.features.has::<dyn PlaylistCovers>() {
         bail!("{} does not offer playlist covers", provider.name());
     }
     Ok(session)
 }
 
+/// Runs [`exercise`] through the session's client and its playlist covers.
+async fn exercise_session(session: ProviderSession) -> Result<()> {
+    let covers = session
+        .features
+        .get::<dyn PlaylistCovers>()
+        .context("the provider does not offer playlist covers")?;
+    exercise(session.api.as_ref(), covers.as_ref()).await
+}
+
 /// Creates a playlist, gives it a cover, takes the cover off again and deletes it, checking
 /// the cover the provider reports after each change. A read that fails counts as not there
 /// yet, since YouTube cannot read a playlist for a moment after creating it.
-async fn exercise(api: &dyn MusicApi) -> Result<()> {
+async fn exercise(api: &dyn MusicApi, covers: &dyn PlaylistCovers) -> Result<()> {
     let playlist_id = api.create_playlist(NAME).await?;
 
     let exercise = async {
         let bare = wait_for(api, &playlist_id, |_| true)
             .await
             .context("the new playlist never became readable")?;
-        api.set_playlist_cover(&playlist_id, Some(&picture()))
+        covers
+            .edit_playlist_appearance(&playlist_id, None, Some(&picture()))
             .await
             .context("cannot set the cover")?;
         let custom = wait_for(api, &playlist_id, |now| now.is_some() && *now != bare)
@@ -119,7 +130,8 @@ async fn exercise(api: &dyn MusicApi) -> Result<()> {
             .context("the new cover never showed")?;
         println!("{playlist_id}: cover {bare:?} became {custom:?}");
 
-        api.set_playlist_cover(&playlist_id, None)
+        covers
+            .edit_playlist_appearance(&playlist_id, None, None)
             .await
             .context("cannot remove the cover")?;
         wait_for(api, &playlist_id, |now| *now == bare)

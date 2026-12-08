@@ -1,14 +1,24 @@
+members-title = Participantes
+members-empty = Inicia una Sesión o únete a una para ver quién escucha contigo
+members-picked = Añadió a la cola la canción que suena ahora
+
 # login
 login-restoring = Comprobando tu sesión guardada…
 login-authorizing = Esperando la autorización en tu navegador…
+login-browser-confirmed = Inicio de sesión completado. Ya puedes volver a Sonora.
 login-signed-in = Sesión iniciada como { $name }
 login-failed-title = No se pudo iniciar sesión
+login-window-title = Iniciar sesión en { $provider }
 login-problem-region = Spotify no abre una sesión desde el país en el que estás. Inicia sesión desde tu país de origen o cambia el país en tu cuenta de Spotify.
-login-problem-credentials = Tu sesión guardada de Spotify ya no es válida. Inicia sesión de nuevo para continuar.
+login-problem-credentials = Tu sesión guardada de este servicio ya no es válida. Inicia sesión de nuevo para continuar.
+login-problem-password = El servidor no aceptó ese nombre de usuario y contraseña. Revísalos e inténtalo de nuevo.
 login-problem-network = Sonora no pudo conectarse con el servicio de música. Revisa tu conexión a internet e inténtalo de nuevo.
-login-problem-cancelled = Cerraste la página del navegador antes de aprobar el inicio de sesión. Empieza de nuevo para terminar.
+login-problem-blocked = El servicio de música rechaza las conexiones desde tu red. Si usas una VPN, prueba otro servidor o desactívala.
+login-problem-cancelled = El inicio de sesión no se aprobó en el navegador o se agotó el tiempo. Empieza de nuevo para terminar.
 login-problem-refused = Spotify rechazó el inicio de sesión. Espera un momento e inténtalo de nuevo.
 login-problem-premium = Sonora reproduce a través de Spotify Premium y esta cuenta no lo tiene. Inicia sesión con una cuenta Premium para continuar.
+login-problem-subscription = Este ID de Apple no tiene ninguna suscripción activa.
+login-subscription-check = Comprobar Apple Music
 login-sign-in = Iniciar sesión con { $provider }
 login-connect-cookies = Pegar las cookies manualmente
 login-cookie-open = Abrir { $provider }
@@ -34,15 +44,30 @@ login-guest-use = Usar el modo invitado
 login-usage-consent = Ayúdanos a estimar cuánta gente usa Sonora.
 login-device-code = Introduce este código en { $url }
 login-server-title = Conéctate a tu servidor Subsonic
-login-server-detail = Introduce la dirección de cualquier servidor Subsonic u OpenSubsonic (Navidrome, Airsonic, Gonic, …) e inicia sesión con tu nombre de usuario y contraseña del servidor. La sesión permanece en este dispositivo.
+login-server-detail = Navidrome, Gonic o cualquier servidor OpenSubsonic.
 login-server-hint = https://music.example.com
+login-jellyfin-title = Conectar con Jellyfin
+login-jellyfin-detail = Inicia sesión con tu cuenta de Jellyfin.
+login-quick-connect = Iniciar sesión con Quick Connect
 login-username-hint = Nombre de usuario
 login-password-hint = Contraseña
-login-server-submit = Conectar
+login-server-submit = Iniciar sesión
 login-account-title = Elige una cuenta
 login-account-detail = Esta sesión tiene iniciada la sesión en más de una cuenta de Google. Elige la que debe usar Sonora.
+login-profile-title = Elige un perfil
+login-profile-detail = Esta cuenta tiene más de un perfil. Elige el que debe usar Sonora.
+login-server-pick-title = Elige un servidor
+login-server-pick-detail = Esta cuenta de Plex puede usar más de un servidor. Elige desde cuál debe reproducir Sonora.
+login-library-title = Elige una biblioteca de música
+login-library-detail = Este servidor tiene más de una biblioteca de música. Elige la que debe mostrar Sonora.
 login-choose-title = Iniciar sesión en { $provider }
 login-choose-detail = Elige cómo iniciar sesión en { $provider }.
+login-providers = Servicios de música
+login-welcome-title = Te damos la bienvenida a Sonora
+login-welcome-detail = Puedes añadir más servicios más tarde en Ajustes.
+login-or = o
+login-offline-title = Sin conexión
+login-offline-use = Continuar sin conexión
 
 # album and playlist pages
 
@@ -52,16 +77,56 @@ artist-monthly-listeners = { $count ->
     [one] { $value } oyente mensual
    *[other] { $value } oyentes mensuales
 }
+artist-followers = { $count ->
+    [one] { $value } seguidor
+   *[other] { $value } seguidores
+}
 artist-popular = Popular
 artist-popular-empty = Todavía no hay nada que reproducir de este artista
+artist-favorite-songs = Tus canciones favoritas
+artist-favorite-songs-count = { $count ->
+    [one] { $count } canción en tus Favoritos
+   *[other] { $count } canciones en tus Favoritos
+}
 artist-releases = Lanzamientos
+release-countdown-heading = Cuenta atrás para el lanzamiento
+release-countdown-left =
+    Sale en { $days ->
+        [one] { $days } día
+       *[other] { $days } días
+    }, { $hours ->
+        [one] { $hours } hora
+       *[other] { $hours } horas
+    }, { $minutes ->
+        [one] { $minutes } minuto
+       *[other] { $minutes } minutos
+    } y { $seconds ->
+        [one] { $seconds } segundo
+       *[other] { $seconds } segundos
+    }
+release-countdown-days = { $count ->
+        [one] Día
+       *[other] Días
+    }
+release-countdown-hours = { $count ->
+        [one] Hora
+       *[other] Horas
+    }
+release-countdown-minutes = { $count ->
+        [one] Minuto
+       *[other] Minutos
+    }
+release-countdown-seconds = { $count ->
+        [one] Segundo
+       *[other] Segundos
+    }
 artist-filter-all = Todo
 artist-filter-singles = Sencillos
 artist-filter-eps = EP
 artist-appears-on = Aparece en
 album-also-like = También te puede gustar
-album-tab-artists = Artistas
 album-label = ℗ { $label }
+album-disc = Disco { $number }
 
 # user profile page
 user-eyebrow = Perfil
@@ -79,15 +144,24 @@ user-playlists-empty = Todavía no hay listas públicas
 home-quick-picks = Selección rápida
 home-quick-picks-empty = Marca algunas canciones como favoritas y aparecerán aquí
 home-recently-added = Añadidos recientemente
+home-newest-releases = Lanzamientos más recientes
 home-recently-played = Reproducidos recientemente
+home-most-played = Lo más reproducido
 home-favorite-albums = Álbumes favoritos
 home-artists = Artistas
 home-collection-albums = Álbumes de tu colección
 
+# powerbar (quick search)
+powerbar-title = Búsqueda rápida
+powerbar-open = Abrir
+powerbar-queue = Añadir a la cola
+powerbar-song = Ir a la canción
+
 # search page
 search-placeholder = ¿Qué quieres escuchar?
-search-browse = Explorar todo
+search-browse = Explorar
 search-submit = Buscar
+search-open-link = Abrir el enlace en Sonora
 search-recent = Búsquedas recientes
 search-forget = Quitar del historial
 genre-empty = Todavía no hay nada que mostrar aquí
@@ -108,6 +182,7 @@ song-eyebrow = Canción
 song-view-album = Ver álbum
 song-about = Sobre esta canción
 song-album = Álbum
+song-album-artist = Artista del álbum
 song-released = Lanzamiento
 song-streams = Reproducciones
 song-position = Posición
@@ -117,16 +192,52 @@ song-disc-track = Disco { $disc }, pista { $track }
 song-track = Pista { $track }
 song-credits = Créditos
 song-performed-by = Interpretada por
+song-credits-performance = Intérpretes
+song-credits-writing = Composición y letra
+song-credits-production = Producción e ingeniería
+song-credits-sources = Fuentes
+song-role-main-artist = Artista principal
+song-role-featured-artist = Artista invitado
+song-role-performer = Intérprete
+song-role-remixer = Remezclador
+song-role-actor = Actor
+song-role-conductor = Director
+song-role-orchestra = Orquesta
+song-role-composer = Compositor
+song-role-lyricist = Letrista
+song-role-writer = Autor
+song-role-arranger = Arreglista
+song-role-producer = Productor
+song-role-co-producer = Coproductor
+song-role-mixing-engineer = Ingeniero de mezcla
+song-role-mastering-engineer = Ingeniero de masterización
+song-role-recording-engineer = Ingeniero de grabación
+song-role-engineer = Ingeniero
+song-role-publisher = Editorial
+song-role-assistant-engineer = Asistente de ingeniería
+song-role-executive-producer = Productor ejecutivo
+song-role-vocalist = Voz
+song-role-background-vocalist = Coros
+song-role-programmer = Programación
+song-role-soloist = Solista
+song-role-choir = Coro
+song-role-chorus-master = Director de coro
+song-role-concertmaster = Concertino
 song-details = Géneros y detalles
 song-genres = Géneros
+song-tempo = Tempo
+song-moods = Estados de ánimo
+song-tags = Etiquetas
 song-language = Idioma
 song-content = Contenido
 song-explicit = Explícito
+song-local = Archivo local
 song-clean = Sin contenido explícito
 artist-about = Sobre el artista
 artist-about-fallback = Descubre las canciones populares y los lanzamientos del artista.
 artist-about-open = Ir al artista
 song-copyright = © { $notice }
+track-row-name = { $title } de { $artists }
 
 # tags
 tags-edit-title = Editar etiquetas
@@ -144,9 +255,28 @@ tags-disc = Número de disco
 tags-disc-total = Discos del lanzamiento
 tags-album = Álbum
 tags-album-artist = Artista del álbum
+tags-album-artists = Artistas del álbum
 tags-year = Año
 tags-genre = Género
 tags-composer = Compositor
 tags-publisher = Editora
 tags-isrc = ISRC
 tags-comment = Comentario
+
+# Nuevos lanzamientos
+releases-eyebrow = De los artistas que sigues
+releases-checking = Consultando { $done } de { $total } artistas
+releases-filters = Tipos de lanzamiento
+releases-filter-albums = Álbumes
+releases-filter-singles = Sencillos y EP
+releases-filter-compilations = Recopilaciones
+releases-filter-appears-on = Colaboraciones
+releases-empty = Los artistas que sigues no tienen lanzamientos en este período.
+releases-no-artists = Sigue a artistas para ver aquí sus nuevos lanzamientos.
+releases-filtered = No hay lanzamientos de estos tipos.
+releases-not-loaded = No se pudieron cargar los nuevos lanzamientos.
+releases-load-more = Cargar más
+releases-unsupported = Este servicio aún no admite los nuevos lanzamientos.
+releases-guest = Nuevos lanzamientos no está disponible en modo invitado. Como no has iniciado sesión, Sonora no puede saber qué artistas sigues.
+releases-offline = Vuelve a conectarte para terminar de cargar los lanzamientos.
+releases-incomplete = No se pudieron cargar los lanzamientos de algunos artistas.

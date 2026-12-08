@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use anyhow::{Context as _, Result, ensure};
 
 use super::{albums, artists, auth::sign_in_error, collection, playlists, session::Session, wire};
-use music::{Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, Playlist};
+use music::{Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, ItemId, Playlist};
 use spotifyapis::proto::{
     casita::{Heading, Shelf},
     extended_metadata::{
@@ -21,6 +21,9 @@ const SPOKEN_WORD_DIRECTORIES: [&str; 2] = [
     "spotify:genre:0JQ5DArNBzkmxXHCqFLx3q", // Audiobooks
 ];
 const MADE_FOR_YOU: &str = "0JQ5DAt0tbjZptfcdMSKl3";
+/// The Browse hub of new releases: the editors' playlists of new music, then their pick of new
+/// albums. It is what Editors' Picks opens.
+pub(super) const NEW_RELEASES: &str = "0JQ5DAqbMKFz6FAsUtgAab";
 const ITEMS_PER_SHELF: usize = 10;
 const LIKED_SONGS_ART: &str = "https://misc.scdn.co/liked-songs/liked-songs-";
 
@@ -77,7 +80,7 @@ pub(super) async fn landing(session: &Session) -> Result<Vec<Genre>> {
             let directory = directories.remove(&uri);
             cards.remove(&uri).or_else(|| {
                 Some(Genre {
-                    id: uri.strip_prefix("spotify:genre:")?.to_owned(),
+                    id: ItemId::provider(uri.strip_prefix("spotify:genre:")?),
                     name: directory?,
                     cover: None,
                 })
@@ -123,11 +126,13 @@ pub(super) async fn page(
                     .iter()
                     .map(|uri| GenreItem::Playlist(playlists[uri].clone()))
                     .collect(),
+                more: None,
             })
             .collect();
         if !ready.is_empty() {
             let _ = preview.try_send(GenreDetail {
                 name: name.clone(),
+                featured: Vec::new(),
                 sections: ready,
             });
         }
@@ -147,6 +152,7 @@ pub(super) async fn page(
     };
     Ok(GenreDetail {
         name,
+        featured: Vec::new(),
         sections: shelf_cards(sections, &cards),
     })
 }
@@ -198,7 +204,11 @@ fn shelf_cards(
         .into_iter()
         .filter_map(|(title, uris)| {
             let items = resolve_cards(uris, cards);
-            (!items.is_empty()).then_some(GenreSection { title, items })
+            (!items.is_empty()).then_some(GenreSection {
+                title,
+                items,
+                more: None,
+            })
         })
         .collect()
 }
@@ -252,7 +262,7 @@ fn section_item((uri, target): (String, Option<String>)) -> Option<String> {
 fn genre_card(uri: &str, data: SearchGenreMetadata) -> Option<Genre> {
     let id = uri.strip_prefix("spotify:genre:")?;
     (!data.name.trim().is_empty()).then(|| Genre {
-        id: id.to_owned(),
+        id: ItemId::provider(id),
         name: data.name,
         cover: wire::playlist_image(&data.image_url),
     })

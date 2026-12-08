@@ -1,11 +1,14 @@
 pub mod auth;
 
+mod ai;
 mod albums;
 mod artists;
 mod client;
 mod collection;
 mod connect;
+mod credits;
 mod feeds;
+mod folders;
 mod links;
 mod lyrics;
 mod playback;
@@ -13,6 +16,7 @@ mod playlists;
 mod profiles;
 mod search;
 mod session;
+mod streams;
 mod wire;
 
 use std::sync::Arc;
@@ -21,9 +25,12 @@ use anyhow::Result;
 use async_trait::async_trait;
 
 use crate::playback::Factory;
-use music::{
-    Capabilities, MusicApi as _, MusicProvider, PlaybackFactory, ProviderSession, RadioSeed, Shape,
+use music::features::{
+    AiMarks, CollectionRadio, DownloadGap, Downloads, EditorsPicks, FolderEdits, Keeps,
+    NewReleases, Pins, Playcounts, PlaylistCovers, PlaylistFolders, PlaylistOrder,
+    PlaylistVisibility, PublicService, Qualities, Radio, ServiceIds,
 };
+use music::{Features, MusicApi as _, MusicProvider, PlaybackFactory, ProviderSession, Shape};
 
 pub use auth::AuthConfig;
 pub use client::SpotifyClient;
@@ -35,7 +42,9 @@ pub struct SpotifyProvider {
 }
 
 impl SpotifyProvider {
-    /// Selects a smaller Spotify album cover when it fits the physical thumbnail size.
+    /// A smaller copy of a Spotify cover, portrait or playlist picture that still covers `edge`
+    /// physical pixels, for the artwork cache. `None` for a url Spotify's image server did not
+    /// hand out.
     pub fn thumbnail_at(cover: &str, edge: u32) -> Option<String> {
         wire::thumbnail_at(cover, edge)
     }
@@ -63,24 +72,38 @@ impl SpotifyProvider {
     }
 
     async fn session(&self, session: session::Session) -> Result<ProviderSession> {
-        let client = SpotifyClient::new(session.clone());
+        let client = Arc::new(SpotifyClient::new(session.clone()));
         let profile = client.profile().await?;
-        let playback = Arc::new(Factory::new(session, client.connect_handle()));
+        let marks = Arc::new(ai::Marks::new(session.clone()));
+        let playback = Arc::new(Factory::new(session));
+        let features = Features::default()
+            .with::<dyn Radio>(client.clone())
+            .with::<dyn CollectionRadio>(client.clone())
+            .with::<dyn NewReleases>(client.clone())
+            .with::<dyn EditorsPicks>(client.clone())
+            .with::<dyn Pins>(client.clone())
+            .with::<dyn PlaylistCovers>(client.clone())
+            .with::<dyn PlaylistOrder>(client.clone())
+            .with::<dyn PlaylistVisibility>(client.clone())
+            .with::<dyn PlaylistFolders>(client.clone())
+            .with::<dyn FolderEdits>(client.clone())
+            .with::<dyn AiMarks>(marks)
+            .fact(Playcounts)
+            .fact(Keeps)
+            .fact(Downloads)
+            .fact(DownloadGap(playback::DOWNLOAD_GAP))
+            .fact(Qualities(playback::QUALITIES))
+            .fact(PublicService {
+                domain: "spotify.com",
+                ids: ServiceIds::Spotify,
+            });
         Ok(ProviderSession {
             profile,
-            api: Arc::new(client),
+            api: client,
             playback,
             shape: Shape::Saved,
             authenticated: true,
-            capabilities: Capabilities {
-                collection_radio: &[RadioSeed::Album, RadioSeed::Playlist, RadioSeed::Artist],
-                pins: true,
-                playlist_covers: true,
-                playlist_order: true,
-                download_gap: playback::DOWNLOAD_GAP,
-                qualities: playback::QUALITIES,
-                ..Capabilities::ALL
-            },
+            features,
         })
     }
 }
@@ -128,7 +151,7 @@ impl MusicProvider for SpotifyProvider {
         if !self.stored() {
             return None;
         }
-        Some(Arc::new(playback::OfflineFactory))
+        Some(playback::offline())
     }
 
     async fn restore(&self) -> Result<Option<ProviderSession>> {

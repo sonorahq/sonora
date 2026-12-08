@@ -20,6 +20,12 @@
 //! does on Linux. A direct device can also run at the rate of each track that plays. The hold
 //! belongs to `Hold`, not to a stream, so the stream reopening at a track's rate never lets the
 //! device go.
+//!
+//! Windows lists every device a second time under "Direct to hardware" too. Playing on one opens
+//! it in WASAPI's exclusive mode, through Sonora's own stream in `output_wasapi`, since cpal only
+//! opens shared ones. There the stream is the hold: it reopens at each track's rate, and another
+//! app can take the device in between. A device another app plays on cannot be taken, so the
+//! stream opens shared on it instead and `hold_failure` says why.
 
 #[cfg(target_os = "linux")]
 mod output_alsa;
@@ -27,10 +33,12 @@ mod output_hog;
 #[cfg(target_os = "linux")]
 mod output_host;
 mod output_rate;
+#[cfg(windows)]
+mod output_wasapi;
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -59,9 +67,18 @@ const BUFFERS: [u32; 6] = [128, 256, 512, 1024, 2048, 4096];
 /// The rate `BUFFER_FRAMES` and `BUFFERS` are counted at.
 const BUFFER_BASE_RATE: u32 = 48_000;
 
-/// How often an open stream checks that its device is still the one `resolve_device` names and
-/// still runs at the stream's rate, reads its sink again, and pauses once nothing plays on it.
+/// How often to check a running stream or one without device events. This also limits how
+/// often a burst of events can trigger checks.
 const DEVICE_POLL: Duration = Duration::from_millis(500);
+
+/// How often a paused stream is checked. Starting to play checks it first, and announced changes
+/// wake the watch at once.
+const IDLE_POLL: Duration = Duration::from_secs(5);
+
+/// How often a paused stream is checked while the sound server's events wake the watch for every
+/// change of its sinks, cards and default.
+#[cfg(target_os = "linux")]
+const HEARD_POLL: Duration = Duration::from_secs(60);
 
 /// How long a stream that has to reopen waits for the one it replaces to close, which the engines
 /// retire on their own thread. A device opened exclusively, such as a sound card's own, is busy
@@ -89,9 +106,18 @@ static HOLD: Mutex<Hold> = Mutex::new(Hold::new());
 /// Taken while the hold is being changed, which can take a while, so changes take turns.
 static SYNCING: Mutex<()> = Mutex::new(());
 
-/// What macOS puts before the id of a device that is played on directly, so the same device can
-/// be chosen shared and direct. Nothing else does.
+/// What macOS and Windows put before the id of a device that is played on directly, so the same
+/// device can be chosen shared and direct. Linux needs none, since a sound card's own device has
+/// an id of its own.
 const DIRECT: &str = "direct:";
+
+/// Whether every device is listed a second time with the `DIRECT` marker.
+const DIRECT_COPIES: bool = cfg!(any(target_os = "macos", windows));
+
+/// How long a device that is in use is tried again before it is opened shared, since a stream of
+/// Sonora's own on it may still be closing.
+#[cfg(windows)]
+const EXCLUSIVE_WAIT: Duration = Duration::from_secs(1);
 
 /// Which device was chosen in settings, and which devices would not open.
 static DEVICE_SELECTION: Mutex<DeviceSelection> = Mutex::new(DeviceSelection::new());
@@ -99,6 +125,9 @@ static DEVICE_SELECTION: Mutex<DeviceSelection> = Mutex::new(DeviceSelection::ne
 /// Triggers watchers whenever a stream opens or closes, or the sound server says something new of
 /// the sink it plays on, so a settings page can read `active_device_info` again.
 static DEVICE_CHANGES: LazyLock<watch::Sender<()>> = LazyLock::new(|| watch::Sender::new(()));
+
+/// Wakes every stream's watch before its poll is up, for something it should look at now.
+static NUDGE: Nudge = Nudge::new();
 
 /// An output device the system offers.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -126,9 +155,9 @@ pub struct DeviceOption {
     pub system: bool,
 
     /// Whether it is played on directly, for bit-perfect output: a sound card's own device,
-    /// opened past the sound server, or on macOS a device's second listing, which Sonora takes
-    /// from every other app with hog mode. Nothing else can play on it while Sonora holds it,
-    /// and on Linux it does not open while the server does.
+    /// opened past the sound server, or on macOS and Windows a device's second listing, which
+    /// Sonora takes from every other app with hog mode or WASAPI's exclusive mode. Nothing else
+    /// can play on it while Sonora holds it, and on Linux it does not open while the server does.
     pub direct: bool,
 
     /// What the sound server says of the sink, for one of its own outputs.
@@ -194,6 +223,15 @@ pub struct Failure {
     pub saved: bool,
 }
 
+/// How a program that plays on its own, such as Soloist, is pointed at one of Sonora's devices.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Route {
+    /// A sound server's sink by name, which a PulseAudio client takes from `PULSE_SINK`.
+    Sink(String),
+    /// A Core Audio device UID on macOS or a WASAPI endpoint id on Windows.
+    Device(String),
+}
+
 /// A desktop sound server, which ALSA reaches only through the plugin its package installs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Server {
@@ -203,7 +241,8 @@ pub enum Server {
 
 /// The device Sonora holds when a direct device is chosen, and why a hold or a rate went wrong. The
 /// hold is the chosen device's, never the system default's, which can change under it. Only macOS
-/// holds a device.
+/// holds a device apart from its stream. On Windows the exclusive stream holds it, and `taken`
+/// says why the last one would not open.
 struct Hold {
     /// The chosen device while Sonora has it to itself.
     hog: Option<Hog>,
@@ -279,8 +318,8 @@ impl DeviceSelection {
         self.failing = false;
     }
 
-    /// The chosen device's cpal id, without the marker a macOS device carries when it is played
-    /// on directly.
+    /// The chosen device's cpal id, without the marker a macOS or Windows device carries when it
+    /// is played on directly.
     fn chosen_plain(&self) -> Option<&str> {
         self.chosen.as_deref().map(plain)
     }
@@ -347,8 +386,10 @@ impl DeviceSelection {
 /// A stream opened on a device picked in settings, before the engines move onto it. It stays
 /// open while this is held, so the engines join it rather than opening the device again.
 pub struct Opened {
-    /// Only held, never read: it keeps a strong reference to the stream so it stays open.
-    _device: Arc<Device>,
+    /// Only held, never read: it keeps a strong reference to the stream so it stays open. It is
+    /// `None` when the device was not opened ahead, as on Windows when a stream of Sonora's own
+    /// plays on it in the other mode, exclusive or shared, which has to close first.
+    _device: Option<Arc<Device>>,
 }
 
 /// An output device with a stream open on it: which device, and the rate and buffer that stream
@@ -372,8 +413,9 @@ pub struct DeviceInfo {
     /// Only that one where the system sets the rate itself.
     pub rates: Vec<u32>,
 
-    /// Whether the device is opened directly: a sound card's own device on Linux, or a device
-    /// Sonora holds on macOS. Only such a device is switched to the rate of each track.
+    /// Whether the device is opened directly: a sound card's own device on Linux, a device Sonora
+    /// holds on macOS, or one open exclusively on Windows. Only such a device is switched to the
+    /// rate of each track.
     pub direct: bool,
 
     /// The buffers `choose_buffer` can open the device with, in frames, lowest first, `buffer`
@@ -406,12 +448,33 @@ struct Device {
     /// What the sound server last said of the sink, which `info` hands out in place of its own.
     sink: Mutex<Option<Sink>>,
 
-    /// rodio's handle on the open cpal stream, and the mixer every engine's chain is added to.
-    /// Dropping it closes the stream, which happens when the last output lets go of this device.
-    stream: MixerDeviceSink,
+    /// The open stream, with the mixer every engine's chain is added to. Dropping it closes the
+    /// stream, which happens when the last output lets go of this device.
+    stream: Stream,
+
+    /// Whether the stream holds the device exclusively, which only Windows does.
+    exclusive: bool,
 
     /// Which outputs play on the stream, and whether it still runs for none of them.
     activity: Mutex<Activity>,
+}
+
+/// A stream on an output device: rodio's handle on a cpal stream, or on Windows Sonora's own
+/// exclusive one.
+enum Stream {
+    Shared(MixerDeviceSink),
+    #[cfg(windows)]
+    Exclusive(output_wasapi::Exclusive),
+}
+
+/// How a new stream opens on a device.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Access {
+    Shared,
+    /// Exclusively, or shared when the device cannot be taken, with `Hold::taken` saying why.
+    Exclusive,
+    /// Exclusively or not at all.
+    OnlyExclusive,
 }
 
 /// How many outputs play on a stream, and since when it has run for none. A paused stream keeps
@@ -462,12 +525,18 @@ impl Device {
         acquired
     }
 
-    /// The shared stream on `device`, opened even if it is not the device `resolve_device` would
-    /// pick. This is how a device picked in settings is tried before the engines move onto it. A
-    /// device that will not open here is not recorded as failed.
-    fn open_now(device: cpal::Device) -> Result<Arc<Self>> {
+    /// The stream on `device`, opened even if it is not the device `resolve_device` would pick,
+    /// and exclusively when `exclusive` is set. This is how a device picked in settings is tried
+    /// before the engines move onto it, so a device that will not open here, exclusively or at
+    /// all, is not recorded as failed, and nothing opens shared in its place.
+    fn open_now(device: cpal::Device, exclusive: bool) -> Result<Arc<Self>> {
         let _opening = DEVICE_OPEN.lock().unwrap_or_else(PoisonError::into_inner);
-        Self::join(device)
+        let id = cpal_ident(&device).context("the output device has no id")?;
+        let access = match exclusive {
+            true => Access::OnlyExclusive,
+            false => Access::Shared,
+        };
+        Self::join_as(device, id, access)
     }
 
     /// `join`, recording a device that would not open so `resolve_device` skips it.
@@ -482,10 +551,27 @@ impl Device {
         })
     }
 
-    /// The open stream on `device`, or a new one.
+    /// The open stream on `device`, or a new one, which opens exclusively when the device's
+    /// direct copy is chosen.
     fn join(device: cpal::Device) -> Result<Arc<Self>> {
         let id = cpal_ident(&device).context("the output device has no id")?;
+        let access = match exclusive_chosen(&id) {
+            true => Access::Exclusive,
+            false => Access::Shared,
+        };
+        Self::join_as(device, id, access)
+    }
+
+    /// The open stream on `device`, the one with id `id`, when it is open as `access` asks, or a
+    /// new one opened that way.
+    fn join_as(device: cpal::Device, id: String, access: Access) -> Result<Arc<Self>> {
         let wanted = DeviceSelection::lock().wanted_rate();
+        // a stream that fell back to shared stays as long as the hold failure stands
+        let exclusive = match access {
+            Access::Shared => false,
+            Access::Exclusive => wants_exclusive(&id),
+            Access::OnlyExclusive => true,
+        };
         let current = ACTIVE_DEVICE
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -493,7 +579,8 @@ impl Device {
         if let Some(open) = current.filter(|open| {
             open.info.id == id
                 && open.live()
-                && !output_rate::moved(&device, open.info.format.rate, wanted)
+                && open.exclusive == exclusive
+                && (open.exclusive || !output_rate::moved(&device, open.info.format.rate, wanted))
         }) {
             return Ok(open);
         }
@@ -502,7 +589,7 @@ impl Device {
         // which is how a device another app had is retried
         sync_hold();
         wait_until_released(&id);
-        let open = Arc::new(Self::open_when_free(&device, &id)?);
+        let open = Arc::new(Self::open_as(&device, &id, access)?);
         *ACTIVE_DEVICE.lock().unwrap_or_else(PoisonError::into_inner) = Arc::downgrade(&open);
         spawn_watcher(Arc::downgrade(&open));
         DeviceSelection::lock().clear_failure(&id);
@@ -510,56 +597,108 @@ impl Device {
         Ok(open)
     }
 
+    /// Opens a new stream on `device` as `access` asks. An exclusive stream that may fall back
+    /// opens shared when the device cannot be taken, and `Hold::taken` says why until a stream
+    /// takes it again.
+    fn open_as(device: &cpal::Device, id: &str, access: Access) -> Result<Self> {
+        if access == Access::Shared {
+            return Self::open_when_free(device, id, false);
+        }
+        match Self::open_when_free(device, id, true) {
+            Ok(open) => {
+                set_hold_failure(None);
+                Ok(open)
+            }
+            Err(error) if access == Access::Exclusive => {
+                log::warn!("output: cannot take {id} for direct output: {error:#}");
+                set_hold_failure(Some(format!("{error:#}")));
+                Self::open_when_free(device, id, false)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     /// Opens the device at the rate chosen in settings when it offers it, otherwise at the rate
-    /// it runs at, so nothing between here and the hardware converts what Sonora plays.
-    fn open(device: cpal::Device, id: String) -> Result<Self> {
-        let default = device
-            .default_output_config()
-            .map_err(|error| anyhow::Error::new(error).context("cannot read the output config"))?;
+    /// it runs at, so nothing between here and the hardware converts what Sonora plays. With
+    /// `exclusive` set it takes the device from every other app.
+    fn open(device: cpal::Device, id: String, exclusive: bool) -> Result<Self> {
         let (wanted, chosen) = {
             let selection = DeviceSelection::lock();
             (selection.wanted_rate(), selection.buffer)
         };
+        let (name, _) = cpal_describe(&device);
+        let failed = Arc::new(AtomicBool::new(false));
+        if exclusive {
+            let (stream, info) = open_exclusive(&id, wanted, chosen, &failed)?;
+            return Ok(Self::new(
+                DeviceInfo { id, name, ..info },
+                failed,
+                stream,
+                true,
+            ));
+        }
+        let default = device
+            .default_output_config()
+            .map_err(|error| anyhow::Error::new(error).context("cannot read the output config"))?;
         let config = output_rate::config(&device, default, wanted);
         let frames = chosen.unwrap_or_else(|| BUFFER_FRAMES * rate_scale(config.sample_rate()));
         let rates = output_rate::rates(&device, &config);
-        let (name, _) = cpal_describe(&device);
-        let failed = Arc::new(AtomicBool::new(false));
         let (stream, buffer) = open_stream(device, &id, &config, frames, &failed)?;
         stream.pause();
         let buffers = buffers(&config, buffer);
-        let sink = read_sink(&id);
-        Ok(Self {
-            info: DeviceInfo {
-                id,
-                name,
-                format: Format {
-                    rate: config.sample_rate(),
-                    channels: config.channels(),
-                    sample: Sample::of(config.sample_format()),
-                },
-                buffer,
-                rates,
-                direct: false,
-                buffers,
-                sink: None,
+        let info = DeviceInfo {
+            id,
+            name,
+            format: Format {
+                rate: config.sample_rate(),
+                channels: config.channels(),
+                sample: Sample::of(config.sample_format()),
             },
+            buffer,
+            rates,
+            direct: false,
+            buffers,
+            sink: None,
+        };
+        Ok(Self::new(info, failed, Stream::Shared(stream), false))
+    }
+
+    /// A device for a stream that has just opened, paused.
+    fn new(info: DeviceInfo, failed: Arc<AtomicBool>, stream: Stream, exclusive: bool) -> Self {
+        let sink = read_sink(&info.id);
+        Self {
+            info,
             failed,
             stale: AtomicBool::new(false),
             listeners: Mutex::new(Vec::new()),
             sink: Mutex::new(sink),
             stream,
+            exclusive,
             activity: Mutex::default(),
-        })
+        }
     }
 
-    /// Counts one more output playing, starting the stream for the first unless it still runs.
+    /// Counts one more output playing and starts the stream if it had paused. A paused stream
+    /// whose device is no longer the one to play on is retired instead, so its outputs reopen.
     fn wake(&self) {
+        let paused = {
+            let activity = self.activity();
+            activity.playing == 0 && activity.resting.is_none()
+        };
+        if paused && self.outdated() {
+            log::info!("output: {} changed while paused, reopening", self.info.id);
+            self.retire();
+        }
         let mut activity = self.activity();
-        if activity.playing == 0 && activity.resting.take().is_none() {
+        let rested = activity.playing == 0 && activity.resting.take().is_none();
+        if rested && self.live() {
             self.stream.play();
         }
         activity.playing += 1;
+        drop(activity);
+        if rested {
+            NUDGE.wake();
+        }
     }
 
     /// Counts one output fewer playing. Once none is, the stream runs on until `settle` pauses it.
@@ -574,19 +713,41 @@ impl Device {
         }
     }
 
-    /// `open`, tried again for as long as `RELEASE_WAIT` while the device is busy. The stream
-    /// this one replaces can still be closing, which the system reports as the device being
-    /// busy, and it is not a failure of the device.
-    fn open_when_free(device: &cpal::Device, id: &str) -> Result<Self> {
-        let deadline = Instant::now() + RELEASE_WAIT;
+    /// `open`, tried again while the device is busy, for as long as `RELEASE_WAIT`, or
+    /// `EXCLUSIVE_WAIT` for an exclusive stream, which other apps keep busy too. The stream this
+    /// one replaces can still be closing, which the system reports as the device being busy, and
+    /// it is not a failure of the device.
+    fn open_when_free(device: &cpal::Device, id: &str, exclusive: bool) -> Result<Self> {
+        #[cfg(windows)]
+        let wait = match exclusive {
+            true => EXCLUSIVE_WAIT,
+            false => RELEASE_WAIT,
+        };
+        #[cfg(not(windows))]
+        let wait = RELEASE_WAIT;
+        let deadline = Instant::now() + wait;
         loop {
-            match Self::open(device.clone(), id.to_owned()) {
+            match Self::open(device.clone(), id.to_owned(), exclusive) {
                 Err(error) if is_busy(&error) && Instant::now() < deadline => {
                     thread::sleep(RELEASE_POLL);
                 }
                 opened => return opened,
             }
         }
+    }
+
+    /// How long the watch waits for its next look: `DEVICE_POLL` while the stream runs, and far
+    /// longer once it has paused.
+    fn poll(&self) -> Duration {
+        let activity = self.activity();
+        if activity.playing > 0 || activity.resting.is_some() {
+            return DEVICE_POLL;
+        }
+        #[cfg(target_os = "linux")]
+        if output_host::served_id(&self.info.id) && output_host::hearing() {
+            return HEARD_POLL;
+        }
+        IDLE_POLL
     }
 
     /// Pauses a stream nothing plays on once it has played its buffer out.
@@ -618,8 +779,8 @@ impl Device {
     }
 
     /// Whether the stream has to reopen. That is when it reported an error, when `resolve_device`
-    /// now picks another device or none at all, or when the device has switched to another
-    /// sample rate.
+    /// now picks another device or none at all, when it should now hold the device exclusively
+    /// or let it go, or when a shared device has switched to another sample rate.
     fn outdated(&self) -> bool {
         if self.failed.load(Ordering::Acquire) {
             return true;
@@ -628,8 +789,10 @@ impl Device {
             return true;
         };
         let wanted = DeviceSelection::lock().wanted_rate();
-        cpal_ident(&device).as_deref() != Some(self.info.id.as_str())
-            || output_rate::moved(&device, self.info.format.rate, wanted)
+        let id = self.info.id.as_str();
+        cpal_ident(&device).as_deref() != Some(id)
+            || self.exclusive != wants_exclusive(id)
+            || (!self.exclusive && output_rate::moved(&device, self.info.format.rate, wanted))
     }
 
     /// Has `changed` hear when the stream has to reopen.
@@ -644,7 +807,9 @@ impl Device {
 
     /// Marks the stream stale and tells every output on it to reopen.
     fn retire(&self) {
-        self.stale.store(true, Ordering::Release);
+        if self.stale.swap(true, Ordering::AcqRel) {
+            return;
+        }
         let listeners = self
             .listeners
             .lock()
@@ -664,7 +829,7 @@ impl Device {
     /// Which device it is and what its stream runs at, with what the sound server last said of
     /// the sink.
     fn info(&self) -> DeviceInfo {
-        let direct = played_directly(&self.info.id);
+        let direct = self.exclusive || played_directly(&self.info.id);
         // a device is played on directly once it is chosen, which can be after its stream opened
         let rates = direct
             .then(|| held_rates(self.info.format.rate))
@@ -754,6 +919,42 @@ impl Drop for Device {
     }
 }
 
+impl Stream {
+    fn mixer(&self) -> &rodio::mixer::Mixer {
+        match self {
+            Self::Shared(stream) => stream.mixer(),
+            #[cfg(windows)]
+            Self::Exclusive(stream) => stream.mixer(),
+        }
+    }
+
+    fn play(&self) {
+        match self {
+            Self::Shared(stream) => stream.play(),
+            #[cfg(windows)]
+            Self::Exclusive(stream) => stream.play(),
+        }
+    }
+
+    fn pause(&self) {
+        match self {
+            Self::Shared(stream) => stream.pause(),
+            #[cfg(windows)]
+            Self::Exclusive(stream) => stream.pause(),
+        }
+    }
+
+    /// The rate an exclusive stream opens at when no other is wanted, or `None` for a shared one,
+    /// which runs at whatever the system runs the device at.
+    fn own_rate(&self) -> Option<u32> {
+        match self {
+            Self::Shared(_) => None,
+            #[cfg(windows)]
+            Self::Exclusive(stream) => Some(stream.own_rate()),
+        }
+    }
+}
+
 /// One engine's player on the shared device stream. Dropping it ends the player's source in the
 /// mixer, and the stream closes once no output is left on it.
 pub(crate) struct Output {
@@ -801,6 +1002,12 @@ impl Output {
     /// Pauses the sink, and the shared stream once no other output plays and it has played out.
     pub fn pause(&self) {
         self.sink.pause();
+        self.rest();
+    }
+
+    /// Stops counting this output as playing, leaving the sink as it is, so the shared stream
+    /// pauses once no other output plays and it has played out.
+    pub fn rest(&self) {
         if self.playing.swap(false, Ordering::Relaxed) {
             self.device.rest();
         }
@@ -871,9 +1078,9 @@ pub fn devices() -> Vec<DeviceOption> {
         }
         options.extend(output_alsa::direct_devices());
     }
-    // macOS lists every device a second time, to be played on directly, which takes it from
-    // every other app
-    if cfg!(target_os = "macos") {
+    // macOS and Windows list every device a second time, to be played on directly, which takes
+    // it from every other app
+    if DIRECT_COPIES {
         let direct: Vec<DeviceOption> = options
             .iter()
             .map(|option| DeviceOption {
@@ -922,15 +1129,22 @@ pub fn open(id: Option<&str>) -> Result<Opened> {
             .default_output_device()
             .context("no audio output device")?,
     };
-    if let Some(id) = id.filter(|id| cfg!(target_os = "macos") && is_direct(id)) {
+    let direct = id.filter(|id| is_direct(id));
+    if let Some(id) = direct.filter(|_| cfg!(target_os = "macos")) {
         // the hold is only tried here and let go again, since the engines have not moved yet
         // and the device it would take is not the one playing
         Hog::acquire(plain(id))
             .context("cannot take the device for direct output")?
             .context("the device is not connected")?;
     }
+    // on Windows a device's exclusive and shared streams shut each other out, so a stream of
+    // Sonora's own on it in the other mode has to close first, which it does once it is chosen
+    let exclusive = cfg!(windows) && direct.is_some();
+    if cfg!(windows) && cpal_ident(&device).is_some_and(|id| open_in_other_mode(&id, exclusive)) {
+        return Ok(Opened { _device: None });
+    }
     Ok(Opened {
-        _device: Device::open_now(device)?,
+        _device: Some(Device::open_now(device, exclusive)?),
     })
 }
 
@@ -939,15 +1153,37 @@ pub fn open(id: Option<&str>) -> Result<Opened> {
 /// Every device is tried afresh.
 pub fn choose_device(id: Option<String>) {
     DeviceSelection::lock().choose(id);
+    if cfg!(windows) {
+        set_hold_failure(None);
+    }
     sync_hold_in_background();
     announce_device_changes();
 }
 
+/// How another program reaches the device chosen in settings, or `None` while Sonora follows the
+/// system's default, the device is not connected or nothing outside can share it. Asks the
+/// system, so call it off the UI thread.
+pub fn chosen_route() -> Option<Route> {
+    let id = DeviceSelection::lock().chosen.clone()?;
+    let route = route(&id)?;
+    find_device(&host(), &id)?;
+    Some(route)
+}
+
+/// How another program reaches the device with `id`, or `None` when it cannot share it: a device
+/// played on directly, or a sound card's own ALSA device.
+pub fn route(id: &str) -> Option<Route> {
+    if is_direct(id) {
+        return None;
+    }
+    route_of(id.parse().ok()?)
+}
+
 /// Whether this system can switch a device to the rate of each track, which is where the rate a
-/// stream opens at reaches the hardware: Linux and macOS. A sound server and Windows set the rate
-/// themselves.
+/// stream opens at reaches the hardware: Linux, macOS, and Windows in exclusive mode. A sound
+/// server and Windows in shared mode set the rate themselves.
 pub const fn match_rate_supported() -> bool {
-    cfg!(any(target_os = "linux", target_os = "macos"))
+    cfg!(any(target_os = "linux", target_os = "macos", windows))
 }
 
 /// Turns following each track's sample rate on or off. While it is on and a direct output plays,
@@ -963,10 +1199,10 @@ pub fn choose_match_rate(on: bool) {
 }
 
 /// Whether `id` names a device opened directly, past whatever else would share it. On Linux that
-/// is a sound card's own ALSA device. On macOS it is any device with the direct marker, which
-/// takes the device from other apps with CoreAudio's hog mode.
+/// is a sound card's own ALSA device. On macOS and Windows it is any device with the direct marker,
+/// which takes the device from other apps with CoreAudio's hog mode or WASAPI's exclusive mode.
 pub fn is_direct(id: &str) -> bool {
-    if cfg!(target_os = "macos") {
+    if DIRECT_COPIES {
         return id.starts_with(DIRECT);
     }
     #[cfg(target_os = "linux")]
@@ -979,13 +1215,13 @@ pub fn is_direct(id: &str) -> bool {
 /// Whether `id` is the direct form of a device that is also listed shared, which devices rules
 /// have no use for, since both play on the same output.
 pub fn is_direct_copy(id: &str) -> bool {
-    cfg!(target_os = "macos") && id.starts_with(DIRECT)
+    DIRECT_COPIES && id.starts_with(DIRECT)
 }
 
-/// `id` without the marker a macOS device carries when it is opened directly, which is the id
-/// cpal knows it by.
-fn plain(id: &str) -> &str {
-    match cfg!(target_os = "macos") {
+/// `id` without the marker a macOS or Windows device carries when it is opened directly, which is
+/// the id cpal knows it by, and the id a failure of the device is recorded under.
+pub fn plain(id: &str) -> &str {
+    match DIRECT_COPIES {
         true => id.strip_prefix(DIRECT).unwrap_or(id),
         false => id,
     }
@@ -1104,13 +1340,89 @@ fn held_rates(current: u32) -> Option<Vec<u32>> {
 }
 
 /// Whether the device with cpal id `id` is played on directly: it is the chosen one, it is a
-/// direct device, and where that takes a hold, Sonora has it.
+/// direct device, and where that takes a hold, Sonora has it. On Windows only an exclusive stream
+/// plays directly, and it says so itself.
 fn played_directly(id: &str) -> bool {
+    if cfg!(windows) {
+        return false;
+    }
     let chosen = DeviceSelection::lock().chosen.clone();
     let direct = chosen
         .as_deref()
         .is_some_and(|chosen| is_direct(chosen) && plain(chosen) == id);
     direct && (!cfg!(target_os = "macos") || Hold::lock().hog.as_ref().map(Hog::id) == Some(id))
+}
+
+/// Whether a stream on the device with cpal id `id` opens exclusively: on Windows, when the
+/// device chosen is its direct copy.
+fn exclusive_chosen(id: &str) -> bool {
+    cfg!(windows)
+        && DeviceSelection::lock()
+            .chosen
+            .as_deref()
+            .is_some_and(|chosen| is_direct(chosen) && plain(chosen) == id)
+}
+
+/// Whether a stream on the device with cpal id `id` should hold it exclusively now: its direct
+/// copy is chosen, and the last stream that tried has not found the device taken.
+fn wants_exclusive(id: &str) -> bool {
+    exclusive_chosen(id) && Hold::lock().taken.is_none()
+}
+
+/// Records why the chosen direct device could not be taken, or that nothing stands in the way,
+/// announcing when that changes.
+fn set_hold_failure(failure: Option<String>) {
+    let changed = std::mem::replace(&mut Hold::lock().taken, failure.clone()) != failure;
+    if changed {
+        announce_device_changes();
+    }
+}
+
+/// Whether a stream of Sonora's own is open on the device with cpal id `id` exclusively when
+/// `exclusive` is not set, or shared when it is.
+fn open_in_other_mode(id: &str, exclusive: bool) -> bool {
+    // the lock is let go before the stream, whose drop can wait on the device
+    let open = ACTIVE_DEVICE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .upgrade();
+    open.is_some_and(|open| open.info.id == id && open.exclusive != exclusive)
+}
+
+/// Opens the WASAPI device with cpal id `id` exclusively, at `wanted` when it takes it, with a
+/// buffer of `buffer` frames or the default. Returns the stream and what it runs at, under the
+/// device's id but without its name, which the caller fills in.
+#[cfg(windows)]
+fn open_exclusive(
+    id: &str,
+    wanted: Option<u32>,
+    buffer: Option<u32>,
+    failed: &Arc<AtomicBool>,
+) -> Result<(Stream, DeviceInfo)> {
+    let parsed: cpal::DeviceId = id.parse().context("the device has no WASAPI id")?;
+    let stream = output_wasapi::Exclusive::open(parsed.id(), wanted, buffer, failed.clone())?;
+    let info = DeviceInfo {
+        id: id.to_owned(),
+        name: String::new(),
+        format: stream.format(),
+        buffer: stream.buffer(),
+        rates: stream.rates().to_vec(),
+        direct: true,
+        buffers: stream.buffers().to_vec(),
+        sink: None,
+    };
+    Ok((Stream::Exclusive(stream), info))
+}
+
+/// Always an error: only Windows opens a device exclusively through its own stream.
+#[cfg(not(windows))]
+fn open_exclusive(
+    _id: &str,
+    _wanted: Option<u32>,
+    _buffer: Option<u32>,
+    _failed: &Arc<AtomicBool>,
+) -> Result<(Stream, DeviceInfo)> {
+    bail!("exclusive output is only available on Windows")
 }
 
 /// Waits until the stream open on the device with cpal id `id`, which is about to be replaced, has
@@ -1202,7 +1514,9 @@ fn reopen_at_wanted() {
         return;
     }
     drop(hold);
-    if let Some(rate) = wanted
+    // an exclusive stream goes back to the device's own rate once no other is wanted
+    let target = wanted.or_else(|| open.as_ref()?.stream.own_rate());
+    if let Some(rate) = target
         && let Some(open) = open
         && rate != open.info.format.rate
         && open.info.rates.contains(&rate)
@@ -1251,9 +1565,11 @@ pub fn watch_device_changes() -> watch::Receiver<()> {
     DEVICE_CHANGES.subscribe()
 }
 
-/// Tells every `watch_device_changes` watcher that the stream or its sink changed.
+/// Tells every `watch_device_changes` watcher that the stream or its sink changed, and wakes the
+/// streams' own watches, since whatever changed may have outdated a stream.
 fn announce_device_changes() {
     DEVICE_CHANGES.send_modify(|_| {});
+    NUDGE.wake();
 }
 
 /// Where the system lets someone change the device's sample rate, as a URI to open, or `None` on
@@ -1466,6 +1782,20 @@ fn system_default(host: &cpal::Host) -> Option<String> {
         .and_then(|device| cpal_ident(&device))
 }
 
+/// How another program reaches the shared device `id`. Only a sound server's sink is shared on
+/// Linux.
+#[cfg(target_os = "linux")]
+fn route_of(id: cpal::DeviceId) -> Option<Route> {
+    (id.host() == cpal::HostId::PulseAudio).then(|| Route::Sink(id.id().to_owned()))
+}
+
+/// How another program reaches the shared device `id`, which cpal names by the same Core Audio
+/// UID or WASAPI endpoint id as the system does.
+#[cfg(not(target_os = "linux"))]
+fn route_of(id: cpal::DeviceId) -> Option<Route> {
+    Some(Route::Device(id.id().to_owned()))
+}
+
 /// The device saved as `id`, looked up on `host`, or on Linux on the ALSA host for a sound card's
 /// own device. `None` when it is not connected or `id` names nothing here.
 fn find_device(host: &cpal::Host, id: &str) -> Option<cpal::Device> {
@@ -1592,6 +1922,7 @@ fn open_stream(
             _ => {
                 log::warn!("output: audio output failed: {error}");
                 stream_failed.store(true, Ordering::Release);
+                NUDGE.wake();
             }
         });
     let mut stream = builder
@@ -1601,19 +1932,34 @@ fn open_stream(
     Ok((stream, frames))
 }
 
-/// Looks at `device` every `DEVICE_POLL` for as long as it is open, playing or not, and retires
-/// it once it is outdated, so its outputs reopen and a settings page reads the new stream. A sink
-/// whose port or rate moved is announced the same way, and a stream nothing plays on is paused
-/// once it has played out.
+/// Checks the device until its stream closes or needs to reopen, reports sink changes, and pauses
+/// a drained stream. The wait follows `Device::poll` and ends early when a change nudges it.
 fn spawn_watcher(device: Weak<Device>) {
     let spawned = thread::Builder::new()
         .name("output-watch".to_owned())
         .spawn(move || {
+            let mut seen = NUDGE.count();
+            let mut looked = Instant::now();
+            // the first look comes as soon as a running stream's, since a change made while the
+            // stream opened was counted before `seen` and wakes nothing
+            let mut poll = DEVICE_POLL;
             loop {
-                thread::sleep(DEVICE_POLL);
+                NUDGE.wait(seen, poll.saturating_sub(looked.elapsed()));
+                // a burst of events is looked at no more often than a running stream
+                thread::sleep(DEVICE_POLL.saturating_sub(looked.elapsed()));
                 let Some(device) = device.upgrade() else {
                     return;
                 };
+                // read before looking, so what is announced meanwhile is looked at again
+                seen = NUDGE.count();
+                looked = Instant::now();
+                #[cfg(target_os = "linux")]
+                if output_host::served_id(&device.info.id) {
+                    output_host::hear_changes(|| NUDGE.wake());
+                }
+                if device.stale.load(Ordering::Acquire) {
+                    return;
+                }
                 if device.outdated() {
                     log::info!("output: {} changed, reopening", device.info.id);
                     device.retire();
@@ -1623,6 +1969,7 @@ fn spawn_watcher(device: Weak<Device>) {
                     announce_device_changes();
                 }
                 device.settle();
+                poll = device.poll();
             }
         });
     if let Err(error) = spawned {
@@ -1630,10 +1977,76 @@ fn spawn_watcher(device: Weak<Device>) {
     }
 }
 
+/// A count that moves on every time a watch should look before its poll is up, and the wait for
+/// it to move.
+struct Nudge {
+    count: Mutex<u64>,
+    moved: Condvar,
+}
+
+impl Nudge {
+    const fn new() -> Self {
+        Self {
+            count: Mutex::new(0),
+            moved: Condvar::new(),
+        }
+    }
+
+    /// Moves the count on and wakes every watch waiting for that.
+    fn wake(&self) {
+        *self.count.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+        self.moved.notify_all();
+    }
+
+    fn count(&self) -> u64 {
+        *self.count.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Waits until the count is no longer `seen`, or for `timeout`, whichever comes first.
+    fn wait(&self, seen: u64, timeout: Duration) {
+        let count = self.count.lock().unwrap_or_else(PoisonError::into_inner);
+        drop(
+            self.moved
+                .wait_timeout_while(count, timeout, |count| *count == seen)
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+    }
+}
+
 /// Whether opening a device failed because something else, perhaps a stream of Sonora's own that
 /// is still closing, holds it.
 fn is_busy(error: &anyhow::Error) -> bool {
+    #[cfg(windows)]
+    if output_wasapi::is_in_use(error) {
+        return true;
+    }
+    // rodio keeps cpal's error as the source of its own, which only Windows looks into, where
+    // an exclusive stream of Sonora's own can still be closing
+    #[cfg(windows)]
+    if error.chain().any(|error| {
+        error
+            .downcast_ref::<cpal::Error>()
+            .is_some_and(|error| error.kind() == cpal::ErrorKind::DeviceBusy)
+    }) {
+        return true;
+    }
     error
         .downcast_ref::<cpal::Error>()
         .is_some_and(|error| error.kind() == cpal::ErrorKind::DeviceBusy)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::{Route, route};
+
+    #[test]
+    fn only_a_sound_server_sink_routes_on_linux() {
+        assert_eq!(
+            route("pulseaudio:alsa_output.usb-headset.analog-stereo"),
+            Some(Route::Sink("alsa_output.usb-headset.analog-stereo".into()))
+        );
+        assert_eq!(route("alsa:hw:CARD=PCH,DEV=0"), None);
+        assert_eq!(route("alsa:default"), None);
+        assert_eq!(route("not a device"), None);
+    }
 }

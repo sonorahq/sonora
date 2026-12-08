@@ -1,14 +1,24 @@
+members-title = Anëtarët
+members-empty = Nis ose bashkohu në një Seancë për të parë kush po dëgjon me ty
+members-picked = Shtoi në radhë këngën që po luhet tani
+
 # login
 login-restoring = Duke kontrolluar seancën e ruajtur…
 login-authorizing = Duke pritur autorizimin në shfletues…
+login-browser-confirmed = Hyrja përfundoi. Mund të kthehesh te Sonora.
 login-signed-in = I lidhur si { $name }
 login-failed-title = Hyrja dështoi
+login-window-title = Hyr te { $provider }
 login-problem-region = Spotify nuk hap një seancë nga vendi ku ndodhesh. Hyr nga vendi yt i origjinës, ose ndrysho vendin në llogarinë Spotify.
-login-problem-credentials = Seanca e ruajtur e Spotify nuk është më e vlefshme. Hyr përsëri për të vazhduar.
+login-problem-credentials = Seanca e ruajtur për këtë shërbim nuk është më e vlefshme. Hyr përsëri për të vazhduar.
+login-problem-password = Serveri nuk e pranoi atë emër përdoruesi dhe fjalëkalim. Kontrolloji dhe provo përsëri.
 login-problem-network = Sonora nuk mund të lidhej me shërbimin muzikor. Kontrollo lidhjen e internetit dhe provo përsëri.
-login-problem-cancelled = Mbyllët faqen e shfletuesit para se të miratoje hyrjen. Filloni përsëri për të përfunduar.
+login-problem-blocked = Shërbimi muzikor po refuzon lidhjet nga rrjeti yt. Nëse përdor VPN, provo një server tjetër ose fike.
+login-problem-cancelled = Hyrja nuk u miratua në shfletues ose i mbaroi koha. Fillo përsëri për ta përfunduar.
 login-problem-refused = Spotify refuzoi hyrjen. Prit pak dhe provo përsëri.
 login-problem-premium = Sonora transmeton përmes Spotify Premium, dhe kjo llogari nuk e ka. Hyr me një llogari Premium për të vazhduar.
+login-problem-subscription = Nuk ka abonim aktiv në këtë Apple ID.
+login-subscription-check = Kontrollo Apple Music
 login-sign-in = Hyr me { $provider }
 login-connect-cookies = Ngjit cookies manualisht
 login-cookie-open = Hap { $provider }
@@ -34,15 +44,30 @@ login-guest-use = Përdor modalitetin mysafir
 login-usage-consent = Na ndihmo të vlerësojmë sa njerëz përdorin Sonora.
 login-device-code = Shkruaj këtë kod te { $url }
 login-server-title = Lidhu me serverin tënd Subsonic
-login-server-detail = Shkruaj adresën e çdo serveri Subsonic ose OpenSubsonic (Navidrome, Airsonic, Gonic, …), pastaj hy me emrin e përdoruesit dhe fjalëkalimin e serverit. Seanca mbetet në këtë pajisje.
+login-server-detail = Navidrome, Gonic ose çdo server OpenSubsonic.
 login-server-hint = https://music.example.com
+login-jellyfin-title = Lidhu me Jellyfin
+login-jellyfin-detail = Hyr me llogarinë tënde Jellyfin.
+login-quick-connect = Hyr me Quick Connect
 login-username-hint = Emri i përdoruesit
 login-password-hint = Fjalëkalimi
-login-server-submit = Lidhu
+login-server-submit = Hyr
 login-account-title = Zgjidh një llogari
 login-account-detail = Kjo seancë është e lidhur me më shumë se një llogari Google. Zgjidh atë që Sonora duhet të përdorë.
+login-profile-title = Zgjidh një profil
+login-profile-detail = Kjo llogari ka më shumë se një profil. Zgjidh atë që Sonora duhet të përdorë.
+login-server-pick-title = Zgjidh një server
+login-server-pick-detail = Kjo llogari Plex mund të përdorë më shumë se një server. Zgjidh atë nga i cili Sonora duhet të luajë.
+login-library-title = Zgjidh një bibliotekë muzikore
+login-library-detail = Ky server ka më shumë se një bibliotekë muzikore. Zgjidh atë që Sonora duhet të shfaqë.
 login-choose-title = Hyr te { $provider }
 login-choose-detail = Zgjidh se si të hysh te { $provider }.
+login-providers = Shërbime muzikore
+login-welcome-title = Mirë se vjen në Sonora
+login-welcome-detail = Mund të shtosh më shumë shërbime më vonë te Cilësimet.
+login-or = ose
+login-offline-title = Jashtë linje
+login-offline-use = Vazhdo jashtë linje
 
 # album and playlist pages
 
@@ -52,15 +77,23 @@ artist-monthly-listeners = { $count ->
     [one] { $value } dëgjues mujor
    *[other] { $value } dëgjues mujorë
 }
+artist-followers = { $count ->
+    [one] { $value } ndjekës
+   *[other] { $value } ndjekës
+}
 artist-popular = Popullore
 artist-popular-empty = Ende asgjë për të luajtur nga ky artist
+artist-favorite-songs = Këngët e tua të preferuara
+artist-favorite-songs-count = { $count ->
+    [one] { $count } këngë te Të preferuarat
+   *[other] { $count } këngë te Të preferuarat
+}
 artist-releases = Publikime
 artist-filter-all = Të gjitha
 artist-filter-singles = Single
 artist-filter-eps = EP
 artist-appears-on = Shfaqet në
 album-also-like = Mund të të pëlqejnë edhe
-album-tab-artists = Artistë
 album-label = ℗ { $label }
 
 # user profile page
@@ -79,15 +112,23 @@ user-playlists-empty = Ende asnjë listë publike luajtjeje
 home-quick-picks = Zgjedhje të shpejta
 home-quick-picks-empty = Pëlqe disa këngë dhe ato do të shfaqen këtu
 home-recently-added = Shtuar së fundi
+home-newest-releases = Publikimet më të reja
 home-recently-played = Luajtur së fundi
+home-most-played = Më të luajturat
 home-favorite-albums = Albumet e preferuara
 home-artists = Artistë
 home-collection-albums = Albume nga koleksioni yt
 
+# powerbar (quick search)
+powerbar-title = Kërkim i shpejtë
+powerbar-open = Hap
+powerbar-song = Shko te kënga
+
 # search page
 search-placeholder = Çfarë do të dëgjosh?
-search-browse = Shfleto të gjitha
+search-browse = Shfleto
 search-submit = Kërko
+search-open-link = Hap lidhjen në Sonora
 search-recent = Kërkimet e fundit
 search-forget = Hiqe nga historiku
 genre-empty = Ende asgjë për të shfaqur këtu
@@ -108,6 +149,7 @@ song-eyebrow = Këngë
 song-view-album = Shiko albumin
 song-about = Rreth kësaj kënge
 song-album = Albumi
+song-album-artist = Artisti i albumit
 song-released = Publikuar
 song-streams = Transmetime
 song-position = Pozicioni
@@ -119,14 +161,19 @@ song-credits = Kredite
 song-performed-by = Interpretuar nga
 song-details = Zhanre dhe detaje
 song-genres = Zhanre
+song-tempo = Tempo
+song-moods = Atmosfera
+song-tags = Etiketat
 song-language = Gjuha
 song-content = Përmbajtja
 song-explicit = Eksplicite
+song-local = Skedar lokal
 song-clean = E pastër
 artist-about = Rreth artistit
 artist-about-fallback = Eksploro këngët dhe publikimet popullore të artistit.
 artist-about-open = Shko te artisti
 song-copyright = © { $notice }
+track-row-name = { $title } nga { $artists }
 
 # tags
 tags-edit-title = Ndrysho etiketat

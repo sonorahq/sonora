@@ -17,7 +17,9 @@ toast-track-moved = Movida para { $name }
 toast-track-removed-unnamed = Removida da playlist
 toast-playlist-failed = Não foi possível salvar a alteração
 toast-playlist-busy = Outra alteração ainda está em andamento
+toast-playlist-load-before-removing = Carregue a playlist inteira antes de remover faixas
 toast-playlist-signed-out = Faça login para alterar playlists
+toast-guest-refused = Entre na sua conta do { $name } para fazer isso
 toast-playlist-imported = Playlist { $name } importada
 toast-playlist-imported-partly = Playlist { $name } importada sem { $count ->
         [one] uma música que não está
@@ -39,19 +41,35 @@ toast-queued-artist = Artista adicionado à fila
 toast-next-artist = Artista tocará a seguir
 toast-last-artist = Artista tocará por último
 toast-queue-failed = Não foi possível adicionar à fila
+toast-transfer-failed = Não foi possível tocar nesse dispositivo
 toast-queue-local-elsewhere = Arquivos locais não podem ser enfileirados em outro dispositivo
-toast-queued-tracks = { $count } faixas adicionadas à fila
-toast-next-tracks = { $count } faixas tocarão a seguir
-toast-last-tracks = { $count } faixas tocarão por último
+toast-queued-tracks = { $count ->
+    [one] { $count } faixa adicionada à fila
+   *[other] { $count } faixas adicionadas à fila
+}
+toast-next-tracks = { $count ->
+    [one] { $count } faixa tocará a seguir
+   *[other] { $count } faixas tocarão a seguir
+}
+toast-last-tracks = { $count ->
+    [one] { $count } faixa tocará por último
+   *[other] { $count } faixas tocarão por último
+}
 toast-queue-cleared = Fila limpa
 toast-queue-removed-track = { $name } removida da fila
-toast-queue-removed-tracks = { $count } faixas removidas da fila
+toast-queue-removed-tracks = { $count ->
+    [one] { $count } faixa removida da fila
+   *[other] { $count } faixas removidas da fila
+}
 toast-sleep-ended = Timer de desligamento encerrado
 toast-radio-failed = Não foi possível iniciar a rádio de { $name }
 toast-similar-failed = Não foi possível encontrar faixas semelhantes a { $name }
 toast-open-failed = Não foi possível abrir { $name }
 toast-open-unsupported = { $name } não é um arquivo de áudio que o Sonora consegue tocar
-toast-open-all-failed = { $count } arquivos não puderam ser abertos
+toast-open-all-failed = { $count ->
+    [one] Não foi possível abrir { $count } arquivo
+   *[other] Não foi possível abrir { $count } arquivos
+}
 toast-open-some-failed = Alguns arquivos não puderam ser abertos
 toast-keys-error = Erro na chave
 toast-keys-refused = Spotify pode falhar
@@ -65,6 +83,8 @@ toast-session-invalidated = Sua sessão no { $name } foi invalidada
 toast-sign-in = Entrar
 toast-track-unplayable = { $name } não pôde ser reproduzida
 toast-playback-stopped = A reprodução parou porque várias faixas seguidas não puderam ser tocadas
+toast-track-timed-out = { $name } excedeu o tempo limite. Verifique sua conexão
+toast-playback-timed-out = A reprodução parou porque várias faixas seguidas não puderam ser tocadas. A última excedeu o tempo limite, então verifique sua conexão
 toast-widevine-failed = Falha na reprodução
 toast-widevine-borrowed = Tente atualizar o Widevine
 toast-throttled = { $name } está limitando a reprodução por enquanto. Tentando de novo em instantes
@@ -115,15 +135,13 @@ toast-output-select-failed = Não foi possível selecionar { $name }
 toast-output-default-failed = Não foi possível selecionar o dispositivo padrão do sistema
 toast-output-direct-failed = Não foi possível reproduzir diretamente no dispositivo
 toast-output-rate-failed = Não foi possível alterar a taxa de amostragem do dispositivo
-toast-library-pin-failed = Não foi possível atualizar o item fixado no Spotify.
+toast-library-pin-failed = Não foi possível atualizar o item fixado.
 toast-jam-unreadable = Esse link não leva a uma Jam em que você possa entrar.
 toast-jam-needs-connect = Ative “Mostrar como dispositivo Spotify” nas configurações para entrar em uma Jam
 toast-jam-failed = Não foi possível iniciar ou entrar na Jam.
 toast-jam-ended = Jam encerrada
 toast-jam-left = Você saiu da Jam
 toast-jam-leave-failed = Não foi possível encerrar ou sair da Jam.
-
-# trouble
 toast-session-needs-provider = Entre em um serviço de streaming para iniciar uma sessão.
 toast-session-not-found = Nenhuma sessão encontrada com esse código.
 toast-session-provider = Esta sessão reproduz músicas do { $name }. Entre no { $name } para participar.
@@ -140,6 +158,8 @@ toast-sessions-server-saved = Servidor de sessões salvo
 toast-sessions-server-empty = Digite o endereço do seu servidor primeiro
 toast-sessions-server-malformed = O endereço do servidor não é válido
 toast-sessions-server-silent = Nenhum servidor Sonora Sessions responde neste endereço, por isso ele não foi salvo
+
+# trouble
 trouble-offline = Sem conexão
 trouble-offline-detail = Verifique sua conexão com a internet e tente novamente.
 trouble-not-loaded = Não foi possível carregar
@@ -168,6 +188,7 @@ toast-downloads-cancelled = { $count ->
 toast-settings-broken = Corrija a linha { $name } do settings.json para salvar as alterações
 toast-tray-unavailable = Não há área de notificação para colocar o ícone
 toast-link-copied = Link copiado
+toast-lyrics-copied = Letras copiadas
 toast-link-sign-in = Entre no { $name } para abrir este link
 toast-keybind-taken = { $name } não usa mais esse atalho
 toast-link-unreadable = Esse link não leva a nada que o Sonora consiga abrir
@@ -181,10 +202,14 @@ toast-widevine-download-failed = Não foi possível baixar o Widevine
 toast-widevine-install-failed = Não foi possível instalar o Widevine
 toast-widevine-remove-failed = Não foi possível remover o Widevine
 toast-library-scanned = { $count ->
-    [one] Varredura concluída, uma música encontrada
+    [1] Varredura concluída, uma música encontrada
    *[other] Varredura concluída, { $count } músicas encontradas
 }
 toast-scan-failed = Não foi possível varrer suas pastas de música
+toast-scan-issues = { $count ->
+    [one] Não foi possível ler um arquivo ou pasta de música
+   *[other] Não foi possível ler { $count } arquivos ou pastas de música
+}
 toast-folder-removed = Pasta { $name } removida
 toast-folder-missing = { $name } não está mais no disco
 toast-history-removed = { $count ->
@@ -215,3 +240,5 @@ toast-sample-save-failed = Não foi possível salvar { $name }
 toast-sample-save-failed-detail = O servidor respondeu 503 Service Unavailable
 toast-sample-lasting = Este fica até você fechá-lo
 toast-sample-burst = Aviso número { $name }
+toast-scrobble-key-refused = { $name } recusou sua chave de API
+toast-scrobble-key-refused-note = Desde 1º de dezembro de 2026, o Last.fm só aceita contas Last.fm Pro.

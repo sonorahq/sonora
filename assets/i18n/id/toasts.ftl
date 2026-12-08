@@ -17,7 +17,9 @@ toast-track-moved = Dipindahkan ke { $name }
 toast-track-removed-unnamed = Dihapus dari playlist
 toast-playlist-failed = Perubahan tidak dapat disimpan
 toast-playlist-busy = Perubahan lain masih diproses
+toast-playlist-load-before-removing = Muat seluruh playlist sebelum menghapus trek
 toast-playlist-signed-out = Masuk akun untuk mengubah playlist
+toast-guest-refused = Masuk ke akun { $name } Anda untuk melakukannya
 toast-playlist-imported = { $name } berhasil diimpor
 toast-playlist-imported-partly = { $name } berhasil diimpor tanpa { $count ->
         [one] satu lagu
@@ -39,6 +41,7 @@ toast-queued-artist = Artis ditambahkan ke antrean
 toast-next-artist = Artis akan diputar berikutnya
 toast-last-artist = Artis akan diputar terakhir
 toast-queue-failed = Item tidak dapat ditambahkan ke antrean
+toast-transfer-failed = Tidak dapat memutar di perangkat itu
 toast-queue-local-elsewhere = File lokal tidak dapat dimasukkan ke antrean di perangkat lain
 toast-queued-tracks = { $count } lagu ditambahkan ke antrean
 toast-next-tracks = { $count } lagu akan diputar berikutnya
@@ -65,10 +68,13 @@ toast-session-invalidated = Sesi { $name } Anda telah dinonaktifkan
 toast-sign-in = Masuk
 toast-track-unplayable = { $name } tidak dapat diputar
 toast-playback-stopped = Pemutaran dihentikan karena beberapa lagu berturut-turut tidak dapat diputar
+toast-track-timed-out = { $name } kehabisan waktu. Periksa koneksi Anda
+toast-playback-timed-out = Pemutaran dihentikan karena beberapa lagu berturut-turut tidak dapat diputar. Lagu terakhir kehabisan waktu, jadi periksa koneksi Anda
 toast-widevine-failed = Pemutaran gagal
 toast-widevine-borrowed = Coba perbarui Widevine
 toast-throttled = { $name } sedang membatasi pemutaran. Mencoba lagi sebentar lagi
 toast-still-throttled = { $name } masih membatasi pemutaran. Tekan putar untuk mencoba lagi
+toast-network-blocked = { $name } menolak koneksi dari jaringan Anda. Jika Anda memakai VPN, coba server lain atau matikan VPN
 toast-subsonic-library-failed = Pilihan perpustakaan tidak dapat disimpan
 toast-library-add-failed = { $name } tidak dapat ditambahkan ke koleksi Anda
 toast-library-remove-failed = { $name } tidak dapat dihapus dari koleksi Anda
@@ -114,7 +120,7 @@ toast-output-select-failed = Tidak dapat memilih { $name }
 toast-output-default-failed = Tidak dapat memilih perangkat bawaan sistem
 toast-output-direct-failed = Tidak dapat memutar langsung di perangkat
 toast-output-rate-failed = Tidak dapat mengganti sample rate perangkat
-toast-library-pin-failed = Gagal memperbarui sematan di Spotify.
+toast-library-pin-failed = Gagal memperbarui sematan.
 toast-jam-unreadable = Tautan itu tidak mengarah ke Jam yang bisa Anda ikuti.
 toast-jam-needs-connect = Aktifkan “Tampilkan sebagai perangkat Spotify” di pengaturan untuk bergabung ke Jam
 toast-jam-failed = Jam tidak dapat dimulai atau diikuti.
@@ -145,6 +151,8 @@ trouble-not-loaded = Gagal memuat
 trouble-retry = Coba lagi
 trouble-busy = Layanan sedang sibuk
 trouble-busy-detail = Terlalu banyak permintaan yang keluar sekaligus. Tunggu sebentar dan coba lagi.
+trouble-blocked = Jaringan ini diblokir
+trouble-blocked-detail = Layanan menolak koneksi dari jaringan Anda. Jika Anda memakai VPN, coba server lain atau matikan VPN.
 trouble-failed-detail = Ada masalah di sisi layanan. Coba lagi sebentar lagi.
 toast-offline = Tidak ada koneksi. Tidak ada yang bisa di-stream sampai koneksi kembali.
 toast-offline-unsupported = { $name } hanya memutar unduhan saat online.
@@ -163,6 +171,8 @@ toast-downloads-cancelled = { $count ->
 toast-settings-broken = Perbaiki baris { $name } di settings.json untuk menyimpan perubahan
 toast-tray-unavailable = Tidak ada baki sistem untuk menampilkan ikon
 toast-link-copied = Tautan disalin
+toast-share-failed = Server tidak dapat membuat tautan berbagi
+toast-lyrics-copied = Lirik disalin
 toast-link-sign-in = Masuk ke { $name } untuk membuka tautan ini
 toast-keybind-taken = { $name } tidak lagi memiliki pintasan itu
 toast-link-unreadable = Tautan itu tidak mengarah ke apa pun yang bisa dibuka Sonora
@@ -180,6 +190,9 @@ toast-library-scanned = { $count ->
    *[other] Koleksi dipindai, { $count } lagu ditemukan
 }
 toast-scan-failed = Folder musik Anda tidak dapat dipindai
+toast-scan-issues = { $count ->
+   *[other] { $count } file atau folder musik tidak dapat dibaca
+}
 toast-folder-removed = { $name } dihapus
 toast-folder-missing = { $name } sudah tidak ada di disk
 toast-history-removed = { $count ->
@@ -210,3 +223,16 @@ toast-sample-save-failed = { $name } tidak dapat disimpan
 toast-sample-save-failed-detail = Server menjawab 503 Service Unavailable
 toast-sample-lasting = Notifikasi ini tetap tampil sampai Anda menutupnya
 toast-sample-burst = Notifikasi nomor { $name }
+toast-scrobble-key-refused = { $name } menolak API key Anda
+toast-scrobble-key-refused-note = Sejak 1 Desember 2026, Last.fm hanya menerima akun Last.fm Pro.
+
+toast-playlist-folder-unscanned = { $name } bukan salah satu folder musik Anda
+toast-station-not-saved = Stasiun radio tidak dapat disimpan
+toast-station-not-removed = Stasiun radio tidak dapat dihapus
+toast-stations-imported = { $count ->
+   *[other] Berhasil mengimpor { $count } stasiun radio
+}
+toast-stations-none-found = Tidak ada stasiun radio yang ditemukan di file ini
+toast-stations-not-imported = Stasiun radio tidak dapat diimpor
+toast-stations-exported = Stasiun radio berhasil diekspor
+toast-stations-not-exported = Stasiun radio tidak dapat diekspor

@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{App, Context, Entity, Pixels, Render, StyleRefinement, Window, div, px};
 use state::{AppSettings, Playback, Queue, SideTab, Sonora};
-use ui::{ActiveTheme as _, Entrance, MIN_CONTENT, Panel, Room, Side, entering, veiled};
+use ui::{ActiveTheme as _, Entrance, MIN_CONTENT, Panel, Room, Side, Veiled as _};
 
 use crate::chrome::{Aside, Members};
 
@@ -46,7 +46,7 @@ impl SidebarRight {
             SideTab::Members => SideTab::Queue,
             tab => tab,
         };
-        let aside = cx.new(|cx| Aside::new(queue, playback, shown, cx));
+        let aside = cx.new(|cx| Aside::new(queue, playback, shown, true, cx));
         let members = cx.new(Members::new);
         cx.observe(&settings, |this, settings, cx| {
             if this.tab != SideTab::Lyrics || settings.read(cx).lyrics_enabled() {
@@ -242,14 +242,16 @@ impl Render for SidebarRight {
             .limits(MIN_WIDTH, MAX_WIDTH)
             .reach(super::cap(MIN_WIDTH, MAX_WIDTH, MIN_CONTENT, window))
             .grip_above(super::Chrome::bottom(cx))
+            .clears_neighbour_scrollbar()
             .on_resize(cx.listener(|this, width: &Pixels, _, cx| {
                 this.width = *width;
                 this.persist(cx);
                 cx.notify();
             }))
             // It lies on the chrome beside the page's sheet, which draws the only edge between
-            // them.
-            .bg(theme.sidebar)
+            // them. Under a see-through window the workspace lays its fill before the sheet, so a
+            // blur at the sheet's edge finds the sidebar there rather than the desktop.
+            .when(!theme.transparent, |this| this.bg(theme.sidebar))
             .border_color(gpui::transparent_black())
             .child(
                 div()
@@ -263,8 +265,8 @@ impl Render for SidebarRight {
                             // At rest the tab is drawn bare, outside any layer, so whatever
                             // frosts in it keeps its backdrop.
                             .when(hidden > 0., |this| match theme.transparent {
-                                true => entering(this, hidden),
-                                false => veiled(this, hidden),
+                                true => this.entering(hidden),
+                                false => this.veiled(hidden),
                             })
                             .child(tab),
                     )

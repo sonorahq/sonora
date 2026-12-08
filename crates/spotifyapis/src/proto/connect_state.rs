@@ -858,6 +858,14 @@ impl ProvidedTrack {
                 .is_some_and(|value| value == "true")
     }
 
+    /// Whether Spotify keeps the row out of sight, as it does with the next round of a context
+    /// that it lists after the delimiter even with repeat off.
+    pub fn is_hidden(&self) -> bool {
+        self.metadata
+            .get("hidden")
+            .is_some_and(|value| value == "true")
+    }
+
     /// The account that added the track, when Spotify supplies it.
     pub fn added_by(&self) -> Option<&str> {
         ["added_by", "added_by_username", "adder", "queued_by"]

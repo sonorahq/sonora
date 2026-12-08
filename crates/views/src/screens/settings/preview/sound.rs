@@ -13,11 +13,11 @@ use gpui::{
 use i18n::t;
 use music::{Encoding, Normalisation};
 use state::{Following, SignalPath};
-use ui::{ActiveTheme as _, Text, tabular};
+use ui::{ActiveTheme as _, Label, Text, tabular};
 
 use crate::screens::settings::SettingsView;
 use crate::shared::equalizer::sound_name;
-use crate::shared::{provider_brand, provider_logo};
+use crate::shared::marks::ProviderMark;
 
 /// How large a step's icon draws, and the chevron between two steps.
 const ICON: Pixels = px(16.);
@@ -92,20 +92,19 @@ pub(in crate::screens::settings) fn preview(
         .playback
         .read(cx)
         .track()
-        .and_then(|track| track.id.as_deref())
-        .and_then(|id| session.slug_for(id))
+        .and_then(|track| track.id.as_ref())
+        .and_then(|id| session.track_slug(id))
         .or_else(|| session.provider_slug());
     let name = view
         .playback
         .read(cx)
         .track()
-        .and_then(|track| track.id.as_deref())
+        .and_then(|track| track.id.as_ref())
         .and_then(|id| session.provider_for(id))
         .map(|provider| provider.name())
         .or_else(|| session.provider_name());
 
-    // Soloist plays Spotify to the system itself, so the path ends with it rather than with
-    // Sonora's equalizer, resampler and device
+    // Soloist plays Spotify on its own, so the path skips Sonora's equalizer and resampler
     let direct = match &track {
         Some(track) => track.direct,
         None => view.soloist_plays(cx),
@@ -113,8 +112,8 @@ pub(in crate::screens::settings) fn preview(
 
     let mut steps = Vec::new();
     steps.push(Step {
-        icon: slug.map_or("icons/music.svg", provider_logo),
-        tint: slug.map(|slug| provider_brand(slug, cx)),
+        icon: slug.map_or("icons/music.svg", |slug| ProviderMark::of(slug).logo()),
+        tint: slug.map(|slug| ProviderMark::of(slug).brand(cx)),
         label: name.map_or_else(|| t!("settings-signal-source"), SharedString::from),
         detail: Some(track.as_ref().map_or_else(
             || t!("settings-output-idle"),
@@ -124,7 +123,6 @@ pub(in crate::screens::settings) fn preview(
     let normalised = match track.as_ref().map(|track| track.normalisation) {
         Some(Normalisation::Off) => None,
         Some(Normalisation::Gain(db)) => Some(Some(db)),
-        Some(Normalisation::Limited) => Some(None),
         None => view.settings.read(cx).normalisation().then_some(None),
     };
     if let Some(gain) = normalised {
@@ -161,18 +159,23 @@ pub(in crate::screens::settings) fn preview(
     }
     let outputs = view.outputs.read(cx);
     let device = outputs.current().filter(|_| !direct);
+    let listed = |id: &str| {
+        outputs
+            .devices()
+            .iter()
+            .find(|option| option.id == id)
+            .map(|option| option.label.clone())
+    };
+    // Soloist plays on the picked device when it can share it and the device is there, and on
+    // the system's default otherwise
+    let label = match device {
+        Some(device) => Some(listed(&device.id).unwrap_or_else(|| device.name.clone())),
+        None => outputs.shared().filter(|_| direct).and_then(listed),
+    };
     steps.push(Step {
         icon: "icons/speaker.svg",
         tint: None,
-        label: device
-            .map(|device| {
-                outputs
-                    .devices()
-                    .iter()
-                    .find(|option| option.id == device.id)
-                    .map_or_else(|| device.name.clone(), |option| option.label.clone())
-            })
-            .map_or_else(|| t!("settings-output-device-system"), SharedString::from),
+        label: label.map_or_else(|| t!("settings-output-device-system"), SharedString::from),
         detail: device.map(|device| rate(device.format.rate)),
     });
     let perfect = path
@@ -228,10 +231,10 @@ pub(in crate::screens::settings) fn preview(
                                 .size(theme.text(Text::Tiny))
                                 .text_color(theme.primary),
                         )
-                        .child(ui::spoken(
-                            "signal-bit-perfect",
-                            t!("equalizer-status-bit-perfect"),
-                        )),
+                        .child(
+                            Label::new(t!("equalizer-status-bit-perfect"))
+                                .spoken("signal-bit-perfect"),
+                        ),
                 )
             })
             .into_any_element(),

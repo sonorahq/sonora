@@ -1,9 +1,11 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, SharedString, div};
+use gpui::{AnyElement, Context, SharedString};
 use i18n::{Language, t};
 use router::Screen;
-use ui::{Button, MenuItem, Picker, Saver, Switch};
+use state::Source;
+use ui::{MenuItem, Picker, Switch};
 
+use super::Row;
 use super::{Group, LANGUAGES, SettingsView, Slot};
 use crate::shared::popups::matches_query;
 
@@ -16,14 +18,14 @@ impl SettingsView {
     pub(super) fn general_groups(&self) -> Vec<Group> {
         vec![
             Group::new("settings-group-startup").rows([
+                Slot::LaunchAtLogin,
                 Slot::Startup,
                 Slot::Provider,
                 Slot::Language,
             ]),
             Group::new("settings-group-window")
                 .rows([Slot::Tray, Slot::TrayIcon, Slot::NowPlayingOnFileOpen])
-                .rows(taskbar_slots())
-                .rows([Slot::Saver]),
+                .rows(taskbar_slots()),
             Group::new("settings-group-context-menus").rows([Slot::AdaptiveMenu]),
         ]
     }
@@ -44,10 +46,7 @@ impl SettingsView {
                     }))
             }));
 
-        self.row(
-            t!("settings-startup"),
-            picker.name(t!("settings-startup")).into_any_element(),
-        )
+        Row::picker(t!("settings-startup"), picker).into_any_element()
     }
 
     pub(super) fn provider_row(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -55,15 +54,50 @@ impl SettingsView {
         let providers: Vec<_> = self
             .session
             .read(cx)
-            .providers()
-            .map(|provider| (provider.slug, provider.name))
+            .sources()
+            // every kept account, a provider with none under its own slug, and offline
+            .filter(|source| match source {
+                Source::Account(provider) => provider.stored || !provider.spare,
+                Source::Offline { .. } => true,
+            })
+            .fold(Vec::new(), |mut listed: Vec<Source>, source| {
+                let taken = empty_slot(&source)
+                    .is_some_and(|kind| listed.iter().any(|shown| empty_slot(shown) == Some(kind)));
+                if !taken {
+                    listed.push(source);
+                }
+                listed
+            })
+            .into_iter()
+            .map(|source| {
+                let provider = match source {
+                    Source::Offline { slug, .. } => return (slug, t!("login-offline-title")),
+                    Source::Account(provider) => provider,
+                };
+                // the accounts of a provider kept on several servers go by their own names
+                let label = crate::shared::account_label(&provider).filter(|_| provider.several);
+                let name = match label {
+                    Some(label) => t!(
+                        "settings-provider-account",
+                        provider = provider.name,
+                        account = &label
+                    ),
+                    None => SharedString::from(provider.name),
+                };
+                // an empty slot stands for its provider, whose own slug always exists
+                let slug = match provider.stored {
+                    true => provider.slug,
+                    false => provider.kind,
+                };
+                (slug, name)
+            })
             .collect();
         let current = match configured.as_deref() {
             None => t!("settings-provider-last-used"),
             Some(slug) => providers
                 .iter()
                 .find(|(provider, _)| *provider == slug)
-                .map(|(_, name)| SharedString::from(*name))
+                .map(|(_, name)| name.clone())
                 .unwrap_or_else(|| t!("common-unavailable", name = slug)),
         };
 
@@ -83,23 +117,18 @@ impl SettingsView {
 
         for (slug, name) in providers {
             let selected = configured.as_deref() == Some(slug);
-            picker = picker.item(
-                MenuItem::new(slug, SharedString::from(name))
-                    .selected(selected)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.settings.update(cx, |settings, cx| {
-                            settings.set_startup_provider(Some(slug), cx);
-                        });
-                        this.popovers.close();
-                        cx.notify();
-                    })),
-            );
+            picker = picker.item(MenuItem::new(slug, name).selected(selected).on_click(
+                cx.listener(move |this, _, _, cx| {
+                    this.settings.update(cx, |settings, cx| {
+                        settings.set_startup_provider(Some(slug), cx);
+                    });
+                    this.popovers.close();
+                    cx.notify();
+                }),
+            ));
         }
 
-        self.row(
-            t!("settings-provider"),
-            picker.name(t!("settings-provider")).into_any_element(),
-        )
+        Row::picker(t!("settings-provider"), picker).into_any_element()
     }
 
     pub(super) fn language_row(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -157,138 +186,88 @@ impl SettingsView {
             cx,
         );
 
-        self.row(t!("settings-language"), picker.into_any_element())
-    }
-
-    /// The frame cap of a window in the background as a stepper: minus caps it lower, plus
-    /// lifts it towards no cap at all.
-    pub(super) fn saver_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let current = self.settings.read(cx).saver();
-        let place = Saver::ALL
-            .iter()
-            .position(|saver| *saver == current)
-            .unwrap_or_default();
-        // the savers run from no cap to the lowest, so a lower cap is the next one along
-        let lower = Saver::ALL.get(place + 1).copied();
-        let higher = place
-            .checked_sub(1)
-            .and_then(|place| Saver::ALL.get(place))
-            .copied();
-        let step =
-            |id: &'static str, label: &'static str, name: &'static str, next: Option<Saver>| {
-                Button::new(id)
-                    .label(label)
-                    .name(i18n::lookup(name, None))
-                    .small()
-                    .outline()
-                    .disabled(next.is_none())
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let Some(next) = next else { return };
-                        this.settings
-                            .update(cx, |settings, cx| settings.set_saver(next, cx));
-                        cx.notify();
-                    }))
-            };
-
-        let stepper = div()
-            .id("settings-saver-stepper")
-            .role(gpui::accesskit::Role::Group)
-            .aria_label(t!("settings-saver"))
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(step(
-                "saver-lower",
-                "\u{2212}",
-                "settings-saver-lower",
-                lower,
-            ))
-            .child(ui::spoken_steady(
-                "settings-saver-value",
-                current.label(),
-                Saver::ALL.map(Saver::label),
-            ))
-            .child(step("saver-higher", "+", "settings-saver-higher", higher));
-
-        super::Row::new(t!("settings-saver"), stepper.into_any_element())
-            .detail(t!("settings-saver-detail"))
-            .into_any_element()
+        Row::new(t!("settings-language"), picker).into_any_element()
     }
 
     pub(super) fn adaptive_menu_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let on = self.settings.read(cx).adaptive_menu();
 
-        self.row(
+        Row::switch(
             t!("settings-adaptive-menu"),
-            Switch::new("adaptive-menu", on)
-                .name(t!("settings-adaptive-menu"))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.settings
-                        .update(cx, |settings, cx| settings.set_adaptive_menu(!on, cx));
-                }))
-                .into_any_element(),
+            Switch::new("adaptive-menu", on).on_click(cx.listener(move |this, _, _, cx| {
+                this.settings
+                    .update(cx, |settings, cx| settings.set_adaptive_menu(!on, cx));
+            })),
         )
+        .into_any_element()
+    }
+
+    pub(super) fn launch_at_login_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.settings.read(cx).launch_at_login();
+
+        Row::switch(
+            t!("settings-launch-at-login"),
+            Switch::new("launch-at-login", on).on_click(cx.listener(move |this, _, _, cx| {
+                this.settings
+                    .update(cx, |settings, cx| settings.set_launch_at_login(!on, cx));
+            })),
+        )
+        .into_any_element()
     }
 
     pub(super) fn tray_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let on = self.settings.read(cx).close_to_tray();
 
-        self.row(
+        Row::switch(
             t!("settings-close-to-tray"),
-            Switch::new("close-to-tray", on)
-                .name(t!("settings-close-to-tray"))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.settings
-                        .update(cx, |settings, cx| settings.set_close_to_tray(!on, cx));
-                }))
-                .into_any_element(),
+            Switch::new("close-to-tray", on).on_click(cx.listener(move |this, _, _, cx| {
+                this.settings
+                    .update(cx, |settings, cx| settings.set_close_to_tray(!on, cx));
+            })),
         )
+        .into_any_element()
     }
 
     pub(super) fn tray_icon_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let on = self.settings.read(cx).tray_icon();
 
-        self.row(
+        Row::switch(
             t!("settings-tray-icon"),
-            Switch::new("tray-icon", on)
-                .name(t!("settings-tray-icon"))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.settings
-                        .update(cx, |settings, cx| settings.set_tray_icon(!on, cx));
-                }))
-                .into_any_element(),
+            Switch::new("tray-icon", on).on_click(cx.listener(move |this, _, _, cx| {
+                this.settings
+                    .update(cx, |settings, cx| settings.set_tray_icon(!on, cx));
+            })),
         )
+        .into_any_element()
     }
 
     pub(super) fn now_playing_on_file_open_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let on = self.settings.read(cx).now_playing_on_file_open();
 
-        self.row(
+        Row::switch(
             t!("settings-now-playing-on-file-open"),
-            Switch::new("now-playing-on-file-open", on)
-                .name(t!("settings-now-playing-on-file-open"))
-                .on_click(cx.listener(move |this, _, _, cx| {
+            Switch::new("now-playing-on-file-open", on).on_click(cx.listener(
+                move |this, _, _, cx| {
                     this.settings.update(cx, |settings, cx| {
                         settings.set_now_playing_on_file_open(!on, cx)
                     });
-                }))
-                .into_any_element(),
+                },
+            )),
         )
+        .into_any_element()
     }
 
     pub(super) fn taskbar_progress_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let on = self.settings.read(cx).taskbar_progress();
 
-        self.row(
+        Row::switch(
             t!("settings-taskbar-progress"),
-            Switch::new("taskbar-progress", on)
-                .name(t!("settings-taskbar-progress"))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.settings
-                        .update(cx, |settings, cx| settings.set_taskbar_progress(!on, cx));
-                }))
-                .into_any_element(),
+            Switch::new("taskbar-progress", on).on_click(cx.listener(move |this, _, _, cx| {
+                this.settings
+                    .update(cx, |settings, cx| settings.set_taskbar_progress(!on, cx));
+            })),
         )
+        .into_any_element()
     }
 }
 
@@ -298,6 +277,14 @@ fn taskbar_slots() -> Vec<Slot> {
     match cfg!(target_os = "windows") {
         true => vec![Slot::TaskbarProgress],
         false => Vec::new(),
+    }
+}
+
+/// The provider whose empty slot `source` is, so a list can show one empty slot per provider.
+fn empty_slot(source: &Source) -> Option<&'static str> {
+    match source {
+        Source::Account(provider) if !provider.stored => Some(provider.kind),
+        _ => None,
     }
 }
 

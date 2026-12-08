@@ -30,13 +30,14 @@ commands it sends to other devices and reads the queue Spotify reports.
 | Search | `GET /searchview/v3/search` · `entity_types=album` | Searches albums. |
 | Search | `GET /searchview/v3/search` · `entity_types=artist` | Searches artists. |
 | Search | `GET /searchview/v3/search` · `entity_types=playlist` | Searches playlists. |
-| Metadata | `POST /extended-metadata/v0/extended-metadata` | Loads catalogue metadata, compact profiles, Home and Browse cards, and track audio file IDs for playback and downloads. |
+| Metadata | `POST /extended-metadata/v0/extended-metadata` | Loads catalogue metadata, compact profiles, Home and Browse cards, release countdowns, and track audio file IDs for playback and downloads. |
 | Browse | `GET /browsita/v1/browse` | Supplies music categories and directory links for the flat Browse grid. |
 | Home | `GET /casita/v1/home/default` | Loads Home shelves and shortcuts. |
 | Lyrics | `GET /color-lyrics/v3/track/{id}` | Loads lyrics and timing. |
 | Profiles | `GET /user-profile-view/v3/profile/{user}` | Loads a profile, follower and following counts, and public playlists. |
 | Saved music | `POST /collection/v2/paging` | Reads pages of saved music. |
 | Library pins | `POST /collection/v2/paging` · `ylpin` | Reads the account's Spotify pins. |
+| Library pins | `POST /collection/v2/delta` · `ylpin` | Reads pin changes of the last 89 days, since a paging read can lag behind a pin made through another region. |
 | Saved music and pins | `POST /collection/v2/write` | Updates saved music and pins. |
 | Playlists | `POST /playlist/spotify.list.v1.ListReadService/GetLists` | Reads playlist details, dated entries and contributors, library pages, and Browse sections. Also batches summaries. |
 | Playlists | `POST /playlist/v2/playlist` | Creates a playlist. |

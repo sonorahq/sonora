@@ -1,11 +1,12 @@
 use gpui::{App, Context, Global, Menu, MenuItem, OsAction};
 use i18n::t;
 use input::{
-    CloseWindow, DecreaseFontSize, Hide, HideOthers, IncreaseFontSize, MinimizeWindow,
+    CloseWindow, CycleRepeat, DecreaseFontSize, Hide, HideOthers, IncreaseFontSize, MinimizeWindow,
     OpenSettings, Quit, Redo, Refresh, ResetFontSize, SeekBack, SeekForward, ShowAll, SignOut,
     SongNext, SongPrevious, TogglePlayback, ToggleRepeat, ToggleShuffle, Undo, VolumeDown,
     VolumeUp, ZoomWindow,
 };
+use music::ItemId;
 use router::Destination;
 use state::{AppSettings, Equalizer, Shelf, Sonora};
 use ui::{ActiveTheme as _, Copy, Cut, Look, Paste, SelectAll, Theme};
@@ -54,7 +55,11 @@ pub fn register(lingers: bool, cx: &mut App) {
         }
         let close_to_tray = hiding || Sonora::global(cx).settings.read(cx).close_to_tray();
         match lingers && close_to_tray {
-            true => crate::dock::show(false),
+            // Nothing draws a cover in the tray, so their pixels go until a window opens again.
+            true => {
+                ui::clear_artwork_cache(cx);
+                crate::dock::show(false);
+            }
             false => cx.quit(),
         }
     })
@@ -72,12 +77,21 @@ pub fn register(lingers: bool, cx: &mut App) {
                 let history = Sonora::global(cx).history.clone();
                 history.update(cx, |history, cx| history.refresh(cx));
             }
+            Destination::Releases => {
+                let releases = Sonora::global(cx).releases.clone();
+                releases.update(cx, |releases, cx| {
+                    if !releases.is_loading() {
+                        releases.reload(cx);
+                    }
+                });
+            }
             at if !at.refreshes() => {}
             at => {
                 let library = Sonora::global(cx).library.clone();
                 library.update(cx, |library, cx| match at {
+                    // a route keeps its id as text, read back here
                     Destination::Album(id) | Destination::Playlist(id) => {
-                        library.refresh(Shelf::of(&id), cx)
+                        library.refresh(Shelf::of(&ItemId::read(id.as_ref())), cx)
                     }
                     Destination::Library(_) => {
                         library.refresh(Shelf::Streaming, cx);
@@ -117,6 +131,11 @@ pub fn register(lingers: bool, cx: &mut App) {
     cx.on_action(|_: &ToggleRepeat, cx: &mut App| {
         let playback = Sonora::global(cx).playback.clone();
         playback.update(cx, |playback, cx| playback.toggle_repeat(cx));
+    });
+
+    cx.on_action(|_: &CycleRepeat, cx: &mut App| {
+        let playback = Sonora::global(cx).playback.clone();
+        playback.update(cx, |playback, cx| playback.cycle_repeat(cx));
     });
 
     cx.on_action(|_: &Undo, cx: &mut App| edit_equalizer(cx, Equalizer::undo));

@@ -7,6 +7,7 @@ use input::{Section, Shortcut};
 use state::{Outcome, Toasts};
 use ui::{ActiveTheme as _, Button, Kbd};
 
+use super::Row;
 use super::{Group, SettingsView, Slot};
 
 impl SettingsView {
@@ -71,22 +72,22 @@ impl SettingsView {
                 .on_click(cx.listener(move |this, _, _, cx| this.reset_keybind(id, cx)))
         });
 
-        self.row(
+        Row::new(
             title,
             div()
                 .flex()
                 .items_center()
                 .gap_1()
                 .children(reset)
-                .child(key)
-                .into_any_element(),
+                .child(key),
         )
+        .into_any_element()
     }
 
     /// The row that sets every shortcut back to its defaults.
     pub(super) fn keybinds_reset_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let changed = !self.settings.read(cx).keybinds().is_empty();
-        self.row(
+        Row::new(
             t!("keybinds-reset-all"),
             Button::new("keybinds-reset-all")
                 .small()
@@ -98,9 +99,9 @@ impl SettingsView {
                     this.settings.update(cx, |settings, cx| {
                         settings.set_keybinds(Default::default(), cx)
                     });
-                }))
-                .into_any_element(),
+                })),
         )
+        .into_any_element()
     }
 
     /// Starts listening for the next key pressed anywhere in the app, which becomes the key of

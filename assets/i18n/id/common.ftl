@@ -43,23 +43,24 @@ unit-percent = { $value }%
 unit-db = { $value } dB
 unit-hz = { $value } Hz
 unit-khz = { $value } kHz
+unit-bpm = { $value } BPM
 unit-kbps = { $value } kbps
 unit-gb = { $value } GB
 unit-mb = { $value } MB
-unit-fps = { $value } FPS
 unit-px = { $value } px
 runtime-seconds = { $seconds }d
 runtime-minutes = { $minutes }m { $seconds }d
 runtime-hours = { $hours }j { $minutes }m
 
 # navigation
-nav-history = Riwayat
+nav-history = Baru diputar
 nav-home = Beranda
 nav-search = Cari
 nav-library = Koleksi Anda
 sidebar-library = Perpustakaan
 nav-settings = Pengaturan
 account-manage = Kelola akun
+account-label-numbered = { $label } ({ $number })
 nav-songs = Lagu
 nav-albums = Album
 nav-playlists = Playlist
@@ -94,11 +95,15 @@ library-local-unconfigured = Atur folder musik lokal Anda
 
 # app menu
 app-refresh = Muat ulang
+app-dev-badge = dev
+app-dev-build = Build pengembangan
+app-dev-build-branch = Build pengembangan dari { $branch }
 downloads-active = Sedang mengunduh
 downloads-left = { $count ->
    *[other] { $count } lagu tersisa
 }
 downloads-eta = Sekitar { $minutes } menit lagi
+downloads-paused = Dijeda oleh layanan, dilanjutkan dalam { $seconds } d
 downloads-cancel = Batalkan unduhan
 downloads-cancel-all = Batalkan semua unduhan
 app-sign-out = Keluar
@@ -128,8 +133,9 @@ column-title = Judul
 column-artist = Artis
 column-album = Album
 column-genre = Genre
-column-date-added = Tanggal Ditambahkan
+column-date-added = Ditambahkan
 column-date-liked = Tanggal disukai
+column-random = Acak
 column-added-by = Ditambahkan Oleh
 column-modified = Diubah
 column-length = Durasi
@@ -151,6 +157,7 @@ filter-album = Filter trek album
 filter-reset = Reset filter
 filter-duration = Durasi
 filter-year = Tahun
+filter-tracks = Trek
 filter-hide-explicit = Sembunyikan eksplisit
 filter-favorites = Hanya favorit
 filter-downloaded = Diunduh
@@ -211,6 +218,7 @@ date-minutes-ago = { $count } menit yang lalu
 date-today = Hari ini pukul { $time }
 date-yesterday = Kemarin pukul { $time }
 date-time = { $date }, { $time }
+date-month-year = { $month } { $year }
 date-full = { $day } { $month } { $year }
 month-1 = Jan
 month-2 = Feb
@@ -234,3 +242,13 @@ nav-return-top = Kembali ke atas
 
 # power
 wake-reason = Musik sedang diputar
+
+nav-radio = Radio
+filter-stations = Filter stasiun radio
+stations-empty = Tambahkan stasiun melalui alamat streaming, atau impor playlist stasiun.
+stations-not-loaded = Stasiun radio tidak dapat dimuat.
+kind-station = Stasiun radio
+count-stations =
+    { $count ->
+       *[other] { $count } stasiun
+    }

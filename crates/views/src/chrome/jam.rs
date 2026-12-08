@@ -6,18 +6,20 @@ use gpui::prelude::*;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, Div, ElementId, Entity, FocusHandle, FontWeight, Hsla,
-    Pixels, Render, SharedString, Window, div, px, rgb, svg,
+    AnyElement, App, Context, Div, ElementId, Entity, Focusable as _, FontWeight, Hsla, Pixels,
+    Render, SharedString, Window, div, px, rgb, svg,
 };
 use i18n::t;
 use music::Contributor;
 use music::connect::{Jam, JamMember};
 use router::{Destination, Link as _};
-use state::{Devices, Outcome, Sonora, Toasts};
+use state::{Devices, Sonora};
 use ui::{
-    ActiveTheme as _, Avatar, Button, Dismiss, FORM_CONTEXT, Field, Form, Input, Modal, Perch, Qr,
-    Submit, Text, Theme, Tipped as _, single_line, snapped,
+    ActiveTheme as _, Avatar, Button, Field, Form, Input, Label, Modal, ModalFocus, Perch, Qr,
+    Text, Theme, Tipped as _, single_line, snapped,
 };
+
+use crate::shared::copy_text;
 
 /// The side of the Jam's QR code. It does not scale with the theme, since a code has to stay a
 /// size a camera can read.
@@ -57,9 +59,7 @@ const STAMP_RING: Pixels = px(1.5);
 /// invite, wherever the listener is in the app, and either answer hands the invite back.
 pub(crate) struct JamInvite {
     devices: Entity<Devices>,
-    focus: FocusHandle,
-    restore: Option<FocusHandle>,
-    shown: bool,
+    focus: ModalFocus,
 }
 
 impl JamInvite {
@@ -68,27 +68,18 @@ impl JamInvite {
         cx.observe(&devices, |_, _, cx| cx.notify()).detach();
         Self {
             devices,
-            focus: cx.focus_handle(),
-            restore: None,
-            shown: false,
+            focus: ModalFocus::new(cx),
         }
     }
 
     fn decline(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.release(window, cx);
+        self.focus.release(window, cx);
         self.devices.update(cx, |devices, cx| devices.dismiss(cx));
     }
 
     fn join(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.release(window, cx);
+        self.focus.release(window, cx);
         self.devices.update(cx, |devices, cx| devices.accept(cx));
-    }
-
-    fn release(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(focus) = self.restore.take() {
-            window.focus(&focus, cx);
-        }
-        self.shown = false;
     }
 }
 
@@ -101,54 +92,35 @@ impl Render for JamInvite {
             )
         });
         let Some((host, count)) = asked else {
-            if self.shown {
-                self.release(window, cx);
-            }
+            self.focus.leave(window, cx);
             return div().into_any_element();
         };
-        if !self.shown {
-            self.restore = window.focused(cx);
-            window.focus(&self.focus, cx);
-            self.shown = true;
-        }
+        self.focus.enter(window, cx);
 
         let title = match host.as_deref() {
             Some(host) => t!("devices-jam-invite-title", host = host),
             None => t!("devices-jam-invite-title-anonymous"),
         };
 
-        div()
-            .absolute()
-            .inset_0()
-            .key_context(FORM_CONTEXT)
-            .track_focus(&self.focus)
-            .on_action(cx.listener(|this, _: &Dismiss, window, cx| {
-                cx.stop_propagation();
-                this.decline(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &Submit, window, cx| {
-                cx.stop_propagation();
-                this.join(window, cx);
-            }))
-            .child(
-                Modal::new("jam-invite", title)
-                    .when(count > 0, |modal| {
-                        modal.detail(t!("devices-jam-invite-detail", count = count))
-                    })
-                    .action(
-                        Button::new("decline-jam")
-                            .ghost()
-                            .label(t!("common-cancel"))
-                            .on_click(cx.listener(|this, _, window, cx| this.decline(window, cx))),
-                    )
-                    .action(
-                        Button::new("join-jam")
-                            .primary()
-                            .label(t!("devices-jam-invite-join"))
-                            .on_click(cx.listener(|this, _, window, cx| this.join(window, cx))),
-                    )
-                    .on_dismiss(cx.listener(|this, _, window, cx| this.decline(window, cx))),
+        Modal::new("jam-invite", title)
+            .focus(self.focus.handle())
+            .when(count > 0, |modal| {
+                modal.detail(t!("devices-jam-invite-detail", count = count))
+            })
+            .action(
+                Button::new("decline-jam")
+                    .ghost()
+                    .label(t!("common-cancel"))
+                    .on_click(cx.listener(|this, _, window, cx| this.decline(window, cx))),
             )
+            .action(
+                Button::new("join-jam")
+                    .primary()
+                    .label(t!("devices-jam-invite-join"))
+                    .on_click(cx.listener(|this, _, window, cx| this.join(window, cx))),
+            )
+            .on_dismiss(cx.listener(|this, _, window, cx| this.decline(window, cx)))
+            .on_submit(cx.listener(|this, _, window, cx| this.join(window, cx)))
             .into_any_element()
     }
 }
@@ -159,9 +131,7 @@ impl Render for JamInvite {
 pub(crate) struct JamJoin {
     devices: Entity<Devices>,
     link: Entity<Input>,
-    focus: FocusHandle,
-    restore: Option<FocusHandle>,
-    shown: bool,
+    focus: ModalFocus,
 }
 
 impl JamJoin {
@@ -173,9 +143,7 @@ impl JamJoin {
         Self {
             devices,
             link,
-            focus: cx.focus_handle(),
-            restore: None,
-            shown: false,
+            focus: ModalFocus::new(cx),
         }
     }
 
@@ -198,94 +166,73 @@ impl JamJoin {
     }
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.release(window, cx);
+        self.focus.release(window, cx);
+        self.link.update(cx, |input, cx| input.set_text("", cx));
         self.devices
             .update(cx, |devices, cx| devices.show_join(false, cx));
-    }
-
-    /// Hands focus back and empties the field for the next time the dialog opens.
-    fn release(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(focus) = self.restore.take() {
-            window.focus(&focus, cx);
-        }
-        self.link.update(cx, |input, cx| input.set_text("", cx));
-        self.shown = false;
     }
 }
 
 impl Render for JamJoin {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.devices.read(cx).join_shown() {
-            if self.shown {
-                self.release(window, cx);
+            if self.focus.leave(window, cx) {
+                let link = self.link.clone();
+                window.defer(cx, move |_, cx| {
+                    link.update(cx, |input, cx| input.set_text("", cx))
+                });
             }
             return div().into_any_element();
         }
-        if !self.shown {
-            self.restore = window.focused(cx);
-            self.link.update(cx, |input, cx| input.focus(window, cx));
-            self.shown = true;
-        }
+        let target = self.link.read(cx).focus_handle(cx);
+        self.focus.enter_with(&target, window, cx);
 
         let theme = *cx.theme();
         let ready = self.wanted(cx).is_some();
         let link = self.link.clone();
 
-        div()
-            .absolute()
-            .inset_0()
-            .key_context(FORM_CONTEXT)
-            .track_focus(&self.focus)
-            .on_action(cx.listener(|this, _: &Dismiss, window, cx| {
-                cx.stop_propagation();
-                this.close(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &Submit, window, cx| {
-                cx.stop_propagation();
-                this.join(window, cx);
-            }))
+        Modal::new("jam-join", t!("devices-jam-join-title"))
+            .focus(self.focus.handle())
+            .w(theme.metrics.cover * JOIN_WIDTH)
+            .detail(t!("devices-jam-join-detail"))
             .child(
-                Modal::new("jam-join", t!("devices-jam-join-title"))
-                    .w(theme.metrics.cover * JOIN_WIDTH)
-                    .detail(t!("devices-jam-join-detail"))
-                    .child(
-                        Form::new("jam-join-form").field(
-                            Field::new(&self.link, cx).end(
-                                // as tall as the field beside it, so the two read as one row
-                                Button::new("jam-paste")
-                                    .secondary()
-                                    .h(theme.metrics.field)
-                                    .icon("icons/clipboard-paste.svg")
-                                    .label(t!("common-paste"))
-                                    .on_click(move |_, window, cx| {
-                                        let Some(text) =
-                                            cx.read_from_clipboard().and_then(|item| item.text())
-                                        else {
-                                            return;
-                                        };
-                                        link.update(cx, |input, cx| {
-                                            input.set_text(single_line(text.trim()), cx);
-                                            input.focus(window, cx);
-                                        });
-                                    }),
-                            ),
-                        ),
-                    )
-                    .action(
-                        Button::new("cancel-jam-join")
-                            .ghost()
-                            .label(t!("common-cancel"))
-                            .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
-                    )
-                    .action(
-                        Button::new("confirm-jam-join")
-                            .primary()
-                            .disabled(!ready)
-                            .label(t!("devices-jam-invite-join"))
-                            .on_click(cx.listener(|this, _, window, cx| this.join(window, cx))),
-                    )
-                    .on_dismiss(cx.listener(|this, _, window, cx| this.close(window, cx))),
+                Form::new("jam-join-form").field(
+                    Field::new(&self.link, cx).end(
+                        // as tall as the field beside it, so the two read as one row
+                        Button::new("jam-paste")
+                            .secondary()
+                            .h(theme.metrics.field)
+                            .icon("icons/clipboard-paste.svg")
+                            .label(t!("common-paste"))
+                            .on_click(move |_, window, cx| {
+                                let Some(text) =
+                                    cx.read_from_clipboard().and_then(|item| item.text())
+                                else {
+                                    return;
+                                };
+                                link.update(cx, |input, cx| {
+                                    input.set_text(single_line(text.trim()), cx);
+                                    input.focus(window, cx);
+                                });
+                            }),
+                    ),
+                ),
             )
+            .action(
+                Button::new("cancel-jam-join")
+                    .ghost()
+                    .label(t!("common-cancel"))
+                    .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
+            )
+            .action(
+                Button::new("confirm-jam-join")
+                    .primary()
+                    .disabled(!ready)
+                    .label(t!("devices-jam-invite-join"))
+                    .on_click(cx.listener(|this, _, window, cx| this.join(window, cx))),
+            )
+            .on_dismiss(cx.listener(|this, _, window, cx| this.close(window, cx)))
+            .on_submit(cx.listener(|this, _, window, cx| this.join(window, cx)))
             .into_any_element()
     }
 }
@@ -295,9 +242,7 @@ impl Render for JamJoin {
 /// hands that back.
 pub(crate) struct JamCode {
     devices: Entity<Devices>,
-    focus: FocusHandle,
-    restore: Option<FocusHandle>,
-    shown: bool,
+    focus: ModalFocus,
 }
 
 impl JamCode {
@@ -306,23 +251,14 @@ impl JamCode {
         cx.observe(&devices, |_, _, cx| cx.notify()).detach();
         Self {
             devices,
-            focus: cx.focus_handle(),
-            restore: None,
-            shown: false,
+            focus: ModalFocus::new(cx),
         }
     }
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.release(window, cx);
+        self.focus.release(window, cx);
         self.devices
             .update(cx, |devices, cx| devices.show_code(false, cx));
-    }
-
-    fn release(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(focus) = self.restore.take() {
-            window.focus(&focus, cx);
-        }
-        self.shown = false;
     }
 }
 
@@ -337,16 +273,10 @@ impl Render for JamCode {
                 Some((host_name(jam).map(str::to_owned), link))
             });
         let Some((host, link)) = shown else {
-            if self.shown {
-                self.release(window, cx);
-            }
+            self.focus.leave(window, cx);
             return div().into_any_element();
         };
-        if !self.shown {
-            self.restore = window.focused(cx);
-            window.focus(&self.focus, cx);
-            self.shown = true;
-        }
+        self.focus.enter(window, cx);
 
         let theme = *cx.theme();
         let title = match host.as_deref() {
@@ -354,49 +284,35 @@ impl Render for JamCode {
             None => t!("devices-jam-code-title-anonymous"),
         };
 
-        div()
-            .absolute()
-            .inset_0()
-            .key_context(FORM_CONTEXT)
-            .track_focus(&self.focus)
-            .on_action(cx.listener(|this, _: &Dismiss, window, cx| {
-                cx.stop_propagation();
-                this.close(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &Submit, window, cx| {
-                cx.stop_propagation();
-                this.close(window, cx);
-            }))
+        Modal::new("jam-code", title)
+            .focus(self.focus.handle())
             .child(
-                Modal::new("jam-code", title)
-                    .child(
-                        div()
-                            .flex()
-                            .justify_center()
-                            .child(Qr::new(link.clone()).size(CODE).rounded(theme.radius * 2.)),
-                    )
-                    .action(
-                        Button::new("copy-jam-code")
-                            .ghost()
-                            .label(t!("devices-jam-copy"))
-                            .on_click(move |_, _, cx| copy_link(&link, cx)),
-                    )
-                    .action(
-                        Button::new("close-jam-code")
-                            .primary()
-                            .label(t!("devices-jam-code-close"))
-                            .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
-                    )
-                    .on_dismiss(cx.listener(|this, _, window, cx| this.close(window, cx))),
+                div()
+                    .flex()
+                    .justify_center()
+                    .child(Qr::new(link.clone()).size(CODE).rounded(theme.radius * 2.)),
             )
+            .action(
+                Button::new("copy-jam-code")
+                    .ghost()
+                    .label(t!("devices-jam-copy"))
+                    .on_click(move |_, _, cx| copy_link(&link, cx)),
+            )
+            .action(
+                Button::new("close-jam-code")
+                    .primary()
+                    .label(t!("devices-jam-code-close"))
+                    .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
+            )
+            .on_dismiss(cx.listener(|this, _, window, cx| this.close(window, cx)))
+            .on_submit(cx.listener(|this, _, window, cx| this.close(window, cx)))
             .into_any_element()
     }
 }
 
 /// Copies a Jam's link and says so.
 pub(crate) fn copy_link(link: &str, cx: &mut App) {
-    cx.write_to_clipboard(ClipboardItem::new_string(link.to_owned()));
-    Toasts::show(Outcome::Done, "toast-link-copied", cx);
+    copy_text(link, "toast-link-copied", cx);
 }
 
 /// The name of the person who owns `jam`, when the provider gave one.
@@ -590,7 +506,8 @@ pub(crate) fn badge(
     label: SharedString,
     theme: &Theme,
 ) -> impl IntoElement {
-    ui::spoken(id, label)
+    Label::new(label)
+        .spoken(id)
         .flex_none()
         .px_2()
         .py_0p5()

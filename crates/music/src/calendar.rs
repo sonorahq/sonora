@@ -67,6 +67,31 @@ impl ReleaseDate {
         self.parts().0
     }
 
+    /// Returns the calendar day when the provider supplied a complete date.
+    pub fn full_day(self) -> Option<jiff::civil::Date> {
+        let Self::YearMonthDay { year, month, day } = self else {
+            return None;
+        };
+        jiff::civil::Date::new(
+            year.try_into().ok()?,
+            month.try_into().ok()?,
+            day.try_into().ok()?,
+        )
+        .ok()
+    }
+
+    /// Midnight of a full release day in this computer's time zone, in Unix seconds, while it
+    /// is still ahead. A provider that gives only the day unlocks a release about then.
+    pub fn upcoming_midnight(self) -> Option<i64> {
+        let target = self
+            .full_day()?
+            .to_datetime(jiff::civil::Time::midnight())
+            .to_zoned_datetime(jiff::tz::TimeZone::system())
+            .ok()?
+            .timestamp();
+        (target > jiff::Timestamp::now()).then_some(target.as_second())
+    }
+
     /// Checks whether a more precise date agrees with all the known components.
     pub(crate) fn is_prefix_of(self, other: Self) -> bool {
         let (year, month, day) = self.parts();

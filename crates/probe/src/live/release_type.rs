@@ -51,7 +51,7 @@ async fn subsonic_labels_an_ep_as_one() -> Result<()> {
         username,
         password,
         &signature,
-        None,
+        Vec::new(),
     )?;
     ep_is_labelled("Subsonic", &client).await
 }
@@ -83,7 +83,7 @@ async fn ep_is_labelled(provider: &str, api: &dyn MusicApi) -> Result<()> {
         );
     };
     let detail = api
-        .album(&hit.id)
+        .album(hit.id.as_str())
         .await
         .with_context(|| format!("{provider} could not load album {}", hit.id))?;
 

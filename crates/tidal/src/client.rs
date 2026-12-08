@@ -17,11 +17,16 @@ use engine::Loudness;
 use futures::stream::{self, StreamExt as _};
 use md5::{Digest as _, Md5};
 use music::cover::{self, CoverLimits};
+use music::features::{
+    CollectionRadio, FolderEdits, PlaylistCovers, PlaylistFolders, PlaylistOrder,
+    PlaylistVisibility, Radio,
+};
 use music::{
-    Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Encoding, Genre,
-    GenreDetail, GenreItem, GenreSection, HomeFeed, MediaKind, MusicApi, Offer, Page, Pages,
-    Playlist, PlaylistDetail, Quality, RadioSeed, SUGGESTIONS, SavedArtist, SignInFailure,
-    SignInProblem, Track, UserProfile, distinct_covers, escape,
+    Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Encoding, Filed,
+    Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, ItemId, MediaKind, MusicApi, Offer,
+    OutlineEntry, Page, Pages, Playlist, PlaylistDetail, PlaylistFolder, Quality, RadioSeed,
+    SUGGESTIONS, SavedArtist, SignInFailure, SignInProblem, Track, UserProfile, distinct_covers,
+    escape,
 };
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
@@ -41,6 +46,8 @@ const OPENAPI: &str = "https://openapi.tidal.com/v2";
 /// When Tidal retires it the home feed stops loading, and the current one is in the
 /// `x-tidal-client-version` header the web player at listen.tidal.com sends.
 const CLIENT_VERSION: &str = "2025.7.16";
+/// Where an account without a subscription gets a plan Tidal streams full tracks to.
+const PLANS: &str = "https://tidal.com/pricing";
 
 /// The levels Tidal serves, best first. Hi-res comes as DASH segments of FLAC, lossless as one
 /// FLAC file, high as AAC at 320 kbps and low as HE-AAC at 96 kbps.
@@ -89,6 +96,8 @@ const PAGES: usize = 200;
 const FAN: usize = 4;
 
 /// Favorites newest first. Without it Tidal lists them in no useful order.
+/// The collection folder every playlist and folder sits under.
+const ROOT_FOLDER: &str = "root";
 const LATEST: &[(&str, &str)] = &[("order", "DATE"), ("orderDirection", "DESC")];
 
 /// How many similar artists lend their releases to a thin album rail, and how many each lends.
@@ -108,6 +117,9 @@ const ARTWORK_POLLS: u32 = 25;
 const ARTWORK_POLL: Duration = Duration::from_millis(800);
 const EDIT_ATTEMPTS: u32 = 3;
 const EDIT_SETTLE: Duration = Duration::from_secs(1);
+/// How many times a reorder reads the playlist back, `EDIT_SETTLE` apart, before it takes the
+/// move for dropped.
+const MOVE_READS: u32 = 4;
 /// How many tracks one write adds to a playlist, so a long addition goes in a few pieces
 /// rather than one request Tidal may refuse.
 const ADD_CHUNK: usize = 100;
@@ -625,6 +637,110 @@ impl TidalClient {
         bail!("tidal took too long to process the artwork")
     }
 
+    /// Moves rows one at a time, each named by its row id and placed in front of another row, or
+    /// at the end, then reads the playlist until it shows the new order. Tidal answers a move that
+    /// follows another within a second or so and then drops it, so a listing that never shows the
+    /// move is reported as [`Stale`] for the edit to send it again, as is a listing that is not
+    /// what the listener saw. Once `wrote` is set, a listing holding the same songs in another
+    /// order counts as what the earlier attempt left, and the moves start from there.
+    async fn move_items(
+        &self,
+        playlist_id: &str,
+        seen: &[String],
+        wanted: &[String],
+        wrote: &AtomicBool,
+    ) -> Result<()> {
+        let rows = self.playlist_rows(playlist_id).await?;
+        let shown: Vec<usize> = (0..rows.len())
+            .filter(|&row| rows[row].1 == "tracks")
+            .collect();
+        let listed: Vec<Option<&str>> = shown.iter().map(|&row| rows[row].0.as_deref()).collect();
+        let resumed: Vec<String>;
+        let from = match music::order::confirm(&listed, seen) {
+            Ok(()) => seen,
+            Err(_) if wrote.load(Ordering::Relaxed) => {
+                resumed = listed
+                    .iter()
+                    .map(|id| id.unwrap_or_default().to_owned())
+                    .collect();
+                &resumed
+            }
+            Err(error) => return Err(error.context(Stale)),
+        };
+        let steps = music::order::moves(from, wanted)?;
+        let mut order: Vec<usize> = (0..rows.len()).collect();
+        for placement in music::order::placements(rows.len(), &shown, &steps)? {
+            let (id, kind, row) = &rows[order[placement.from]];
+            let (Some(id), Some(row)) = (id, row) else {
+                bail!("tidal listed a playlist row with no id");
+            };
+            let mut body = json!({
+                "data": [{ "id": id, "type": kind, "meta": { "itemId": row } }],
+            });
+            if let Some(&successor) = order.get(placement.before) {
+                let Some(successor) = &rows[successor].2 else {
+                    bail!("tidal listed a playlist row with no id");
+                };
+                body["meta"] = json!({ "positionBefore": successor });
+            }
+            self.call(
+                Method::PATCH,
+                &format!(
+                    "{OPENAPI}/playlists/{}/relationships/items",
+                    escape::component(playlist_id)
+                ),
+                &[],
+                Payload::Json(&body),
+                None,
+            )
+            .await?;
+            wrote.store(true, Ordering::Relaxed);
+            music::order::move_item(&mut order, placement.from, placement.to());
+        }
+        let moved: Vec<Option<&str>> = order.iter().map(|&row| rows[row].0.as_deref()).collect();
+        for read in 0..MOVE_READS {
+            if read > 0 {
+                tokio::time::sleep(EDIT_SETTLE).await;
+            }
+            let now = self.playlist_rows(playlist_id).await?;
+            let now: Vec<Option<&str>> = now.iter().map(|(id, _, _)| id.as_deref()).collect();
+            if now == moved {
+                return Ok(());
+            }
+        }
+        Err(Stale).context("tidal does not show the new order")
+    }
+
+    /// The rows of a playlist in order: the id of what each holds, `tracks` or `videos`, and the
+    /// row's own id.
+    async fn playlist_rows(
+        &self,
+        playlist_id: &str,
+    ) -> Result<Vec<(Option<String>, &'static str, Option<String>)>> {
+        let path = format!("/playlists/{}/items", escape::component(playlist_id));
+        self.all(&path, &[], PAGE, |page| {
+            wire::items(page)
+                .iter()
+                .map(|item| {
+                    let wrapped = item.get("type").and_then(Value::as_str);
+                    let item = wire::unwrap(item);
+                    let held = item.get("type").and_then(Value::as_str);
+                    let kind = match (wrapped, held) {
+                        (Some("video"), _) | (_, Some("Music Video")) => "videos",
+                        _ => "tracks",
+                    };
+                    (
+                        item.get("id").and_then(wire::id),
+                        kind,
+                        wire::text(item, "itemUuid").map(str::to_owned),
+                    )
+                })
+                .collect()
+        })
+        .await
+        .context("cannot read the playlist")
+    }
+
     /// Takes every copy of a track out of a playlist, naming each by the id of its row rather
     /// than its position. Positions are unsafe here, because Tidal applies a change a moment
     /// after answering for it and a position read just after an edit can name whatever track
@@ -927,7 +1043,7 @@ impl TidalClient {
             .find_map(|module| module.get("mix").and_then(wire::mix))
             .unwrap_or_else(|| Playlist {
                 revision: None,
-                id: format!("{}{mix_id}", wire::MIX),
+                id: ItemId::provider(format!("{}{mix_id}", wire::MIX)),
                 name: wire::text(&page, "title").unwrap_or_default().to_owned(),
                 owner: "TIDAL".to_owned(),
                 owner_id: String::new(),
@@ -942,7 +1058,9 @@ impl TidalClient {
             });
         playlist.track_count = u32::try_from(tracks.len()).unwrap_or(u32::MAX);
         if playlist.cover.is_none() {
-            playlist.cover = tracks.iter().find_map(|track| track.cover.clone());
+            playlist.cover = tracks
+                .iter()
+                .find_map(|track| track.cover.as_deref().map(str::to_owned));
         }
         Ok(PlaylistDetail {
             playlist,
@@ -985,7 +1103,11 @@ impl TidalClient {
                     })
                     .collect();
                 let title = wire::text(module, "title")?.to_owned();
-                (!items.is_empty()).then_some(GenreSection { title, items })
+                (!items.is_empty()).then_some(GenreSection {
+                    title,
+                    items,
+                    more: None,
+                })
             })
             .collect();
         Ok(HomeFeed {
@@ -1015,7 +1137,10 @@ impl TidalClient {
         };
         let manifest = |answer: &Value| -> Result<Manifest> {
             if wire::text(answer, "assetPresentation") == Some("PREVIEW") {
-                bail!("the tidal plan only plays a preview of {track_id}");
+                return Err(
+                    anyhow::anyhow!("the tidal plan only plays a preview of {track_id}")
+                        .context(music::Unsubscribed { upgrade: PLANS }),
+                );
             }
             let mime = wire::text(answer, "manifestMimeType").unwrap_or_default();
             Manifest::read(
@@ -1148,6 +1273,7 @@ impl MusicApi for TidalClient {
         );
         let detail = detail.context("cannot load the artist")?;
         Ok(Artist {
+            upcoming_release: None,
             name: wire::text(&detail, "name").unwrap_or_default().to_owned(),
             cover_large: wire::portrait(&detail, wire::PORTRAIT_LARGE),
             banner: None,
@@ -1257,6 +1383,16 @@ impl MusicApi for TidalClient {
         wire::track(&answer).with_context(|| format!("cannot read the tidal track {track_id}"))
     }
 
+    async fn credits(&self, track_id: &str) -> Result<Vec<music::Credit>> {
+        let answer = self
+            .get(
+                &format!("/tracks/{}/credits", escape::component(track_id)),
+                &[],
+            )
+            .await?;
+        Ok(wire::credits(&answer))
+    }
+
     /// The listener's own playlists and the ones they follow, in one listing.
     async fn playlists(&self) -> Result<Vec<Playlist>> {
         let user_id = self.user_id().await;
@@ -1350,49 +1486,6 @@ impl MusicApi for TidalClient {
         }
     }
 
-    async fn set_playlist_public(&self, playlist_id: &str, public: bool) -> Result<()> {
-        let change = match public {
-            true => "set-public",
-            false => "set-private",
-        };
-        self.call(
-            Method::PUT,
-            &format!("{V2}/playlists/{}/{change}", escape::component(playlist_id)),
-            &[],
-            Payload::Empty,
-            None,
-        )
-        .await
-        .context("cannot change the playlist's visibility")?;
-        Ok(())
-    }
-
-    /// Points the playlist's cover art at a freshly uploaded artwork, or at none, which Tidal
-    /// takes as going back to its own cover.
-    async fn set_playlist_cover(&self, playlist_id: &str, image: Option<&[u8]>) -> Result<()> {
-        let data = match image {
-            Some(image) => {
-                let jpeg = cover::square_jpeg(image, COVER_LIMITS)?;
-                let artwork = self.upload_artwork(jpeg).await?;
-                json!([{ "type": "artworks", "id": artwork }])
-            }
-            None => json!([]),
-        };
-        self.call(
-            Method::PATCH,
-            &format!(
-                "{OPENAPI}/playlists/{}/relationships/coverArt",
-                escape::component(playlist_id)
-            ),
-            &[],
-            Payload::Json(&json!({ "data": data })),
-            None,
-        )
-        .await
-        .context("cannot change the playlist's cover")?;
-        Ok(())
-    }
-
     async fn add_track_to_playlist(&self, playlist_id: &str, track_id: &str) -> Result<()> {
         self.add_tracks_to_playlist(playlist_id, &[track_id.to_owned()])
             .await
@@ -1471,7 +1564,11 @@ impl MusicApi for TidalClient {
             wire::album(&detail).with_context(|| format!("cannot read the album {album_id}"))?;
         let mut tracks = tracks.with_context(|| format!("cannot load the tracks of {album_id}"))?;
         album.date_tracks(&mut tracks);
-        Ok(AlbumDetail { album, tracks })
+        Ok(AlbumDetail {
+            album,
+            tracks,
+            release_at: None,
+        })
     }
 
     async fn album_tracks(&self, album_id: &str) -> Result<Vec<Track>> {
@@ -1499,7 +1596,7 @@ impl MusicApi for TidalClient {
             (Err(error), Err(_)) => return Err(error.context("cannot read any recommendations")),
             (more_by, similar) => (more_by.unwrap_or_default(), similar.unwrap_or_default()),
         };
-        let mut seen = HashSet::from([album_id.to_owned()]);
+        let mut seen = HashSet::from([ItemId::provider(album_id)]);
         let mut liked: Vec<Album> = wire::distinct(wire::without(more_by, album_id))
             .into_iter()
             .filter(|album| seen.insert(album.id.clone()))
@@ -1509,7 +1606,7 @@ impl MusicApi for TidalClient {
             let lenders: Vec<String> = similar
                 .iter()
                 .take(SIMILAR_ARTISTS)
-                .map(|artist| artist.id.clone())
+                .map(|artist| artist.id.to_string())
                 .collect();
             let lent = stream::iter(lenders)
                 .map(|id| async move {
@@ -1558,7 +1655,9 @@ impl MusicApi for TidalClient {
             .with_context(|| format!("cannot read the playlist {playlist_id}"))?;
         wire::credit(&mut playlist, &listener);
         if playlist.cover.is_none() {
-            playlist.cover = tracks.iter().find_map(|track| track.cover.clone());
+            playlist.cover = tracks
+                .iter()
+                .find_map(|track| track.cover.as_deref().map(str::to_owned));
         }
         Ok(PlaylistDetail {
             playlist,
@@ -1588,46 +1687,6 @@ impl MusicApi for TidalClient {
             }
         };
         Ok(distinct_covers(&tracks, wanted))
-    }
-
-    /// The track's station, or the mix Tidal keeps for it when the station is not served.
-    async fn track_radio(
-        &self,
-        track_id: &str,
-        _from: Option<&str>,
-    ) -> Result<(Vec<Track>, Option<String>)> {
-        let radio = self
-            .get(
-                &format!("/tracks/{}/radio", escape::component(track_id)),
-                &[("limit", RADIO)],
-            )
-            .await
-            .map(|page| wire::track_list(&page));
-        let tracks = match radio {
-            Ok(tracks) if !tracks.is_empty() => tracks,
-            Ok(_) | Err(_) => self.track_mix(track_id).await.unwrap_or_else(|error| {
-                log::warn!("tidal: no track radio for {track_id}: {error:#}");
-                Vec::new()
-            }),
-        };
-        Ok((tracks, None))
-    }
-
-    /// The artist's station. Tidal keeps none for an album or a playlist, so theirs is blended.
-    async fn collection_radio(
-        &self,
-        _seed: RadioSeed,
-        id: &str,
-        _from: Option<&str>,
-    ) -> Result<(Vec<Track>, Option<String>)> {
-        let page = self
-            .get(
-                &format!("/artists/{}/radio", escape::component(id)),
-                &[("limit", RADIO)],
-            )
-            .await
-            .context("cannot load the artist radio")?;
-        Ok((wire::track_list(&page), None))
     }
 
     /// Leaves out what cannot play, which in a search is mostly Atmos copies listed beside the
@@ -1707,6 +1766,7 @@ impl MusicApi for TidalClient {
         let user_id = self.user_id().await;
         Ok(GenreDetail {
             name: wire::text(&about, "name").unwrap_or(genre_id).to_owned(),
+            featured: Vec::new(),
             sections: genre_sections(genre_id, playlists, albums, tracks, &user_id),
         })
     }
@@ -1718,6 +1778,257 @@ impl MusicApi for TidalClient {
             return Ok(None);
         }
         Ok(self.explore_page(genre_id).await?.cover())
+    }
+}
+
+#[async_trait]
+impl Radio for TidalClient {
+    /// The track's station, or the mix Tidal keeps for it when the station is not served.
+    async fn track_radio(
+        &self,
+        track_id: &str,
+        _from: Option<&str>,
+    ) -> Result<(Vec<Track>, Option<String>)> {
+        let radio = self
+            .get(
+                &format!("/tracks/{}/radio", escape::component(track_id)),
+                &[("limit", RADIO)],
+            )
+            .await
+            .map(|page| wire::track_list(&page));
+        let tracks = match radio {
+            Ok(tracks) if !tracks.is_empty() => tracks,
+            Ok(_) | Err(_) => self.track_mix(track_id).await.unwrap_or_else(|error| {
+                log::warn!("tidal: no track radio for {track_id}: {error:#}");
+                Vec::new()
+            }),
+        };
+        Ok((tracks, None))
+    }
+}
+
+#[async_trait]
+impl CollectionRadio for TidalClient {
+    fn seeds(&self) -> &'static [RadioSeed] {
+        &[RadioSeed::Artist]
+    }
+
+    /// The artist's station. Tidal keeps none for an album or a playlist, so theirs is blended.
+    async fn collection_radio(
+        &self,
+        _seed: RadioSeed,
+        id: &str,
+        _from: Option<&str>,
+    ) -> Result<(Vec<Track>, Option<String>)> {
+        let page = self
+            .get(
+                &format!("/artists/{}/radio", escape::component(id)),
+                &[("limit", RADIO)],
+            )
+            .await
+            .context("cannot load the artist radio")?;
+        Ok((wire::track_list(&page), None))
+    }
+}
+
+#[async_trait]
+impl PlaylistFolders for TidalClient {
+    async fn playlist_outline(&self) -> Result<Vec<OutlineEntry>> {
+        self.folder_entries(ROOT_FOLDER).await
+    }
+}
+
+#[async_trait]
+impl FolderEdits for TidalClient {
+    /// Tidal makes a folder at the top level whatever parent it is told, so one meant for a
+    /// folder is moved there after. A move that fails takes the new, still empty folder away
+    /// again, so a retry leaves no stray copy behind.
+    async fn create_folder(&self, name: &str, parent: Option<&ItemId>) -> Result<ItemId> {
+        let created: Value = self
+            .folder_write(
+                "create-folder",
+                &[("name", name), ("folderId", ROOT_FOLDER), ("trns", "")],
+            )
+            .await
+            .context("cannot create the folder")?
+            .json()
+            .await
+            .context("cannot read the created folder")?;
+        let id = created
+            .get("data")
+            .and_then(|data| wire::text(data, "id"))
+            .map(ItemId::provider)
+            .context("the created folder came back with no id")?;
+        if let Some(parent) = parent
+            && let Err(error) = self
+                .move_to_folder(&Filed::Folder(id.clone()), Some(parent))
+                .await
+        {
+            if let Err(undo) = self.delete_folder(&id).await {
+                log::warn!("tidal: cannot take away the folder left at the top: {undo:#}");
+            }
+            return Err(error);
+        }
+        Ok(id)
+    }
+
+    async fn rename_folder(&self, folder: &ItemId, name: &str) -> Result<()> {
+        self.folder_write("rename", &[("trn", &folder_trn(folder)), ("name", name)])
+            .await
+            .context("cannot rename the folder")
+            .map(|_| ())
+    }
+
+    async fn delete_folder(&self, folder: &ItemId) -> Result<()> {
+        self.folder_write("remove", &[("trns", &folder_trn(folder))])
+            .await
+            .context("cannot delete the folder")
+            .map(|_| ())
+    }
+
+    async fn move_to_folder(&self, entry: &Filed, folder: Option<&ItemId>) -> Result<()> {
+        let trn = trn(entry)?;
+        let folder = folder.map_or(ROOT_FOLDER, ItemId::as_str);
+        self.folder_write("move", &[("folderId", folder), ("trns", &trn)])
+            .await
+            .context("cannot move into the folder")
+            .map(|_| ())
+    }
+
+    fn files(&self, entry: &Filed) -> bool {
+        trn(entry).is_ok()
+    }
+}
+
+impl TidalClient {
+    /// One change to the collection's folders, which Tidal takes as a `PUT` with its arguments
+    /// in the query.
+    async fn folder_write(
+        &self,
+        action: &str,
+        query: &[(&str, &str)],
+    ) -> Result<reqwest::Response> {
+        self.call(
+            Method::PUT,
+            &format!("{V2}/my-collection/playlists/folders/{action}"),
+            query,
+            Payload::Empty,
+            None,
+        )
+        .await
+    }
+
+    /// What sits directly in the collection folder `id`, a cursor at a time, each folder read
+    /// in turn with what it holds.
+    fn folder_entries<'a>(
+        &'a self,
+        id: &'a str,
+    ) -> futures::future::BoxFuture<'a, Result<Vec<OutlineEntry>>> {
+        Box::pin(async move {
+            let mut rows = Vec::new();
+            let mut cursor: Option<String> = None;
+            for _ in 0..PAGES {
+                let mut query = vec![("folderId", id), ("limit", "50")];
+                if let Some(cursor) = &cursor {
+                    query.push(("cursor", cursor.as_str()));
+                }
+                let page = self
+                    .get_v2("/my-collection/playlists/folders", &query)
+                    .await
+                    .context("cannot read the playlist folders")?;
+                rows.extend(wire::items(&page).iter().filter_map(wire::filed));
+                cursor = wire::text(&page, "cursor").map(str::to_owned);
+                if cursor.is_none() {
+                    break;
+                }
+            }
+
+            let mut entries = Vec::with_capacity(rows.len());
+            for row in rows {
+                entries.push(match row {
+                    wire::Filed::Playlist(id) => OutlineEntry::Playlist(ItemId::provider(id)),
+                    wire::Filed::Folder { id, name } => OutlineEntry::Folder(PlaylistFolder {
+                        entries: self.folder_entries(&id).await?,
+                        id: ItemId::provider(id),
+                        name,
+                    }),
+                });
+            }
+            Ok(entries)
+        })
+    }
+}
+
+#[async_trait]
+impl PlaylistCovers for TidalClient {
+    /// Points the playlist's cover art at a freshly uploaded artwork, or at none, which Tidal
+    /// takes as going back to its own cover.
+    async fn edit_playlist_appearance(
+        &self,
+        playlist_id: &str,
+        name: Option<&str>,
+        image: Option<&[u8]>,
+    ) -> Result<Option<String>> {
+        let data = match image {
+            Some(image) => {
+                let jpeg = cover::square_jpeg(image, COVER_LIMITS)?;
+                let artwork = self.upload_artwork(jpeg).await?;
+                json!([{ "type": "artworks", "id": artwork }])
+            }
+            None => json!([]),
+        };
+        self.call(
+            Method::PATCH,
+            &format!(
+                "{OPENAPI}/playlists/{}/relationships/coverArt",
+                escape::component(playlist_id)
+            ),
+            &[],
+            Payload::Json(&json!({ "data": data })),
+            None,
+        )
+        .await
+        .context("cannot change the playlist's cover")?;
+        if let Some(name) = name {
+            self.rename_playlist(playlist_id, name).await?;
+        }
+        Ok(music::features::current_cover(self, playlist_id).await)
+    }
+}
+
+#[async_trait]
+impl PlaylistOrder for TidalClient {
+    async fn reorder_playlist(
+        &self,
+        playlist_id: &str,
+        seen: &[String],
+        wanted: &[String],
+    ) -> Result<()> {
+        music::order::moves(seen, wanted)?;
+        let wrote = AtomicBool::new(false);
+        self.edit_playlist(|| self.move_items(playlist_id, seen, wanted, &wrote))
+            .await
+            .context("cannot reorder the playlist")
+    }
+}
+
+#[async_trait]
+impl PlaylistVisibility for TidalClient {
+    async fn set_playlist_public(&self, playlist_id: &str, public: bool) -> Result<()> {
+        let change = match public {
+            true => "set-public",
+            false => "set-private",
+        };
+        self.call(
+            Method::PUT,
+            &format!("{V2}/playlists/{}/{change}", escape::component(playlist_id)),
+            &[],
+            Payload::Empty,
+            None,
+        )
+        .await
+        .context("cannot change the playlist's visibility")?;
+        Ok(())
     }
 }
 
@@ -1740,6 +2051,7 @@ impl TidalClient {
         let user_id = self.user_id().await;
         Ok(GenreDetail {
             name: wire::text(&page, "title").unwrap_or(page_id).to_owned(),
+            featured: Vec::new(),
             sections: wire::page_sections(&page, &user_id),
         })
     }
@@ -1794,6 +2106,7 @@ fn genre_sections(
             (!items.is_empty()).then(|| GenreSection {
                 title: title.to_owned(),
                 items,
+                more: None,
             })
         })
         .collect()
@@ -1880,6 +2193,22 @@ fn encoding(answer: &Value, codec: &str) -> Option<Encoding> {
         return Some(Encoding::Aac { kbps });
     }
     Some(Encoding::Other)
+}
+
+/// The name Tidal's folder calls give a playlist or folder. A mix lists beside the playlists
+/// but never goes into a folder.
+fn trn(entry: &Filed) -> Result<String> {
+    match entry {
+        Filed::Playlist(id) if id.as_str().starts_with(wire::MIX) => {
+            bail!("a mix cannot go into a folder")
+        }
+        Filed::Playlist(id) => Ok(format!("trn:playlist:{}", id.as_str())),
+        Filed::Folder(id) => Ok(folder_trn(id)),
+    }
+}
+
+fn folder_trn(folder: &ItemId) -> String {
+    format!("trn:folder:{}", folder.as_str())
 }
 
 #[cfg(test)]

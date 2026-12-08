@@ -29,6 +29,13 @@ common-not-now = Plus tard
 common-not-connected = Non connecté
 common-sonora = Sonora
 common-more-count = +{ $count }
+option-variants = Variantes de { $name }
+table-sorted-ascending = Tri croissant
+table-sorted-descending = Tri décroissant
+range-from = De
+range-to = À
+rail-back = Défiler vers l'arrière
+rail-forward = Défiler vers l'avant
 number-group = { " " }
 
 # units
@@ -36,21 +43,24 @@ unit-percent = { $value } %
 unit-db = { $value } dB
 unit-hz = { $value } Hz
 unit-khz = { $value } kHz
+unit-bpm = { $value } BPM
 unit-kbps = { $value } kbit/s
 unit-gb = { $value } Go
 unit-mb = { $value } Mo
-unit-fps = { $value } FPS
 unit-px = { $value } px
 runtime-seconds = { $seconds } s
 runtime-minutes = { $minutes } min { $seconds } s
 runtime-hours = { $hours } h { $minutes } min
 
 # navigation
-nav-history = Historique
+nav-history = Récents
 nav-home = Accueil
 nav-search = Recherche
 nav-library = Ma bibliothèque
+sidebar-library = Bibliothèque
 nav-settings = Paramètres
+account-manage = Gérer les comptes
+account-label-numbered = { $label } ({ $number })
 nav-songs = Titres
 nav-albums = Albums
 nav-playlists = Playlists
@@ -58,6 +68,7 @@ nav-artists = Artistes
 nav-local = Musique locale
 nav-back = Retour
 nav-forward = Suivant
+nav-trail = Historique de navigation
 nav-sidebar = Afficher ou masquer la barre latérale
 nav-sidebar-right = Afficher ou masquer les paroles et la file d'attente
 nav-pinned = Épinglés
@@ -84,6 +95,18 @@ library-local-unconfigured = Configurez votre bibliothèque locale
 
 # app menu
 app-refresh = Actualiser
+app-dev-badge = dev
+app-dev-build = Version de développement
+app-dev-build-branch = Version de développement de { $branch }
+downloads-active = Téléchargement en cours
+downloads-left = { $count ->
+    [one] { $count } titre restant
+   *[other] { $count } titres restants
+}
+downloads-eta = Environ { $minutes } min restantes
+downloads-paused = Mis en pause par le service, reprise dans { $seconds } s
+downloads-cancel = Annuler le téléchargement
+downloads-cancel-all = Annuler tous les téléchargements
 app-sign-out = Se déconnecter
 app-quit = Quitter
 app-settings = Réglages…
@@ -96,6 +119,8 @@ app-window = Fenêtre
 app-close-window = Fermer la fenêtre
 app-minimize = Placer dans le Dock
 app-zoom = Réduire/agrandir
+window-maximize = Agrandir
+window-restore = Restaurer
 
 # tray menu
 tray-show = Afficher Sonora
@@ -110,6 +135,8 @@ column-artist = Artiste
 column-album = Album
 column-genre = Genre
 column-date-added = Date d'ajout
+column-date-liked = Aimé le
+column-random = Aléatoire
 column-added-by = Ajouté par
 column-modified = Modifié
 column-length = Durée
@@ -131,18 +158,22 @@ filter-album = Filtrer les titres de l'album
 filter-reset = Réinitialiser les filtres
 filter-duration = Durée
 filter-year = Année
+filter-tracks = Titres
 filter-hide-explicit = Masquer les explicites
 filter-favorites = Favoris uniquement
 filter-downloaded = Téléchargés
 filter-owned = Par vous
+filter-local-only = Locaux uniquement
+filter-streaming-only = Streaming uniquement
 
 # view
 view-list = Liste
-view-cards = Cartes
+view-cards = Grille
 
 # toolbar
 tool-sort = Trier
 tool-filters = Filtres
+tool-account = Compte
 
 # release kinds
 release-album = Album
@@ -192,6 +223,7 @@ date-minutes-ago = Il y a { $count } minutes
 date-today = Aujourd'hui à { $time }
 date-yesterday = Hier à { $time }
 date-time = { $date }, { $time }
+date-month-year = { $month } { $year }
 date-full = { $day } { $month } { $year }
 month-1 = janv.
 month-2 = févr.

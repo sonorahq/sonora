@@ -4,14 +4,12 @@
 
 use gpui::accesskit::Role;
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Context, Entity, FocusHandle, Render, SharedString, Window, div};
+use gpui::{AnyElement, App, Context, Entity, Focusable as _, Render, SharedString, Window, div};
 use i18n::t;
 use soloist::{DASHBOARD, DEVICE, TERMS};
 use state::{Soloist, SoloistProblem, SoloistState, SoloistStep, Sonora};
-use ui::{
-    ActiveTheme as _, Button, Dismiss, FORM_CONTEXT, Field, Form, Input, Modal, Notice, Spinner,
-    Submit, Text,
-};
+use ui::FocusAfterFrame as _;
+use ui::{ActiveTheme as _, Button, Field, Form, Input, Modal, ModalFocus, Notice, Spinner, Text};
 
 use crate::shared::steps::{progress, steps};
 
@@ -23,8 +21,7 @@ const WIDTH: f32 = 3.4;
 pub(crate) struct SoloistSetup {
     soloist: Entity<Soloist>,
     key: Entity<Input>,
-    focus: FocusHandle,
-    restore: Option<FocusHandle>,
+    focus: ModalFocus,
     /// The step drawn last, so focus moves and the body scrolls back up when it changes.
     step: Option<SoloistStep>,
 }
@@ -42,14 +39,15 @@ impl SoloistSetup {
         Self {
             soloist,
             key,
-            focus: cx.focus_handle(),
-            restore: None,
+            focus: ModalFocus::new(cx),
             step: None,
         }
     }
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.release(window, cx);
+        self.focus.release(window, cx);
+        self.key.update(cx, |key, cx| key.set_text("", cx));
+        self.step = None;
         self.soloist.update(cx, |soloist, cx| soloist.close(cx));
     }
 
@@ -76,26 +74,19 @@ impl SoloistSetup {
         }
     }
 
-    /// Hands focus back and empties the key field, which must not outlive the dialog.
-    fn release(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(focus) = self.restore.take() {
-            window.focus(&focus, cx);
-        }
-        self.key.update(cx, |key, cx| key.set_text("", cx));
-        self.step = None;
-    }
-
     /// Follows the dialog to `step`: the key field takes focus on its step and the dialog
     /// itself on the others, and the body starts from the top again.
     fn enter(&mut self, step: SoloistStep, window: &mut Window, cx: &mut Context<Self>) {
-        if self.step.is_none() {
-            self.restore = window.focused(cx);
-        }
+        let first = self.step.is_none();
         self.step = Some(step);
         Modal::rewind(ID, cx);
-        match step {
-            SoloistStep::Key => self.key.update(cx, |key, cx| key.focus(window, cx)),
-            _ => window.focus(&self.focus, cx),
+        let target = match step {
+            SoloistStep::Key => self.key.read(cx).focus_handle(cx),
+            _ => self.focus.handle().clone(),
+        };
+        match first {
+            true => self.focus.enter_with(&target, window, cx),
+            false => target.focus_after_frame(window, cx),
         }
     }
 
@@ -179,7 +170,15 @@ impl SoloistSetup {
                         .into_any_element(),
                 );
             }
+            SoloistStep::Pairing if !self.soloist.read(cx).manual() => {
+                body.push(waiting("soloist-signing-in", t!("soloist-signing-in"), cx));
+            }
             SoloistStep::Pairing => {
+                body.push(paragraph(
+                    "soloist-pair-manual",
+                    t!("soloist-pair-manual"),
+                    cx,
+                ));
                 body.push(
                     steps([
                         t!("soloist-pair-step-open"),
@@ -207,8 +206,12 @@ impl SoloistSetup {
 impl Render for SoloistSetup {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(step) = self.open_on(cx) else {
-            if self.step.is_some() {
-                self.release(window, cx);
+            if self.focus.leave(window, cx) {
+                self.step = None;
+                let key = self.key.clone();
+                window.defer(cx, move |_, cx| {
+                    key.update(cx, |key, cx| key.set_text("", cx))
+                });
             }
             return div().into_any_element();
         };
@@ -220,13 +223,15 @@ impl Render for SoloistSetup {
         let body = self.body(step, cx);
 
         let modal = Modal::new(ID, t!("soloist-setup-title"))
+            .focus(self.focus.handle())
             .w(cx.theme().metrics.cover * WIDTH)
             .close_button()
-            .on_dismiss(cx.listener(|this, _, window, cx| this.close(window, cx)));
+            .on_dismiss(cx.listener(|this, _, window, cx| this.close(window, cx)))
+            .on_submit(cx.listener(|this, _, _, cx| this.proceed(cx)));
         let modal = body
             .into_iter()
             .fold(modal, |modal, child| modal.child(child));
-        let modal = match step {
+        match step {
             SoloistStep::Pairing => modal.action(
                 Button::new("soloist-back")
                     .ghost()
@@ -259,23 +264,8 @@ impl Render for SoloistSetup {
                         })
                         .on_click(cx.listener(|this, _, _, cx| this.proceed(cx))),
                 ),
-        };
-
-        div()
-            .absolute()
-            .inset_0()
-            .key_context(FORM_CONTEXT)
-            .track_focus(&self.focus)
-            .on_action(cx.listener(|this, _: &Dismiss, window, cx| {
-                cx.stop_propagation();
-                this.close(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &Submit, _, cx| {
-                cx.stop_propagation();
-                this.proceed(cx);
-            }))
-            .child(modal)
-            .into_any_element()
+        }
+        .into_any_element()
     }
 }
 

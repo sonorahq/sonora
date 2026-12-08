@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use music::connect::QueuedTrack;
-use music::{ArtistRef, Track};
+use music::{ArtistRef, ItemId, ReleaseDate, Track, TrackId, TrackMeta};
 use serde::{Deserialize, Serialize};
 
 mod sections;
@@ -52,18 +52,18 @@ pub struct Resume<O> {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Stub {
-    pub id: String,
+    pub id: TrackId,
     pub name: String,
-    pub artists: String,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub credited: Vec<ArtistRef>,
-    pub album: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub album_artist: String,
+    pub artists: Arc<str>,
+    #[serde(skip_serializing_if = "<[ArtistRef]>::is_empty")]
+    pub credited: Arc<[ArtistRef]>,
+    pub album: Arc<str>,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    pub album_artist: Arc<str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub album_id: Option<String>,
+    pub album_id: Option<ItemId>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub cover: Option<String>,
+    pub cover: Option<Arc<str>>,
     pub seconds: f32,
     pub explicit: bool,
     /// Which of the resume's `origins` the track was queued from.
@@ -75,6 +75,16 @@ pub struct Stub {
     /// Whether the provider mixed the song in as a recommendation, as smart shuffle does.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub recommended: bool,
+    /// When the track came out, which Apple Music's AI marks need to tell an older band from a
+    /// newer AI project filed under the same name.
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "music::calendar::lenient"
+    )]
+    pub released: Option<ReleaseDate>,
+    /// Whether the service marked the track as made by AI when it listed it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub ai: bool,
 }
 
 impl<O> Default for Resume<O> {
@@ -189,13 +199,13 @@ impl<O> Entry<O> {
         }
     }
 
-    fn id(&self) -> Option<&str> {
-        self.track.id.as_deref()
+    fn id(&self) -> Option<&TrackId> {
+        self.track.id.as_ref()
     }
 
     /// Whether it is a file on this disk, which means nothing to anyone else.
     fn is_local(&self) -> bool {
-        self.id().is_some_and(music::is_local_id)
+        self.id().is_some_and(TrackId::is_local)
     }
 }
 
@@ -229,6 +239,8 @@ fn stub(track: &Track) -> Option<Stub> {
         from: None,
         kind: QueueKind::Context,
         recommended: false,
+        released: track.release_date,
+        ai: track.meta.ai,
     })
 }
 
@@ -244,7 +256,13 @@ fn hydrate(stub: Stub) -> Track {
         album_id: stub.album_id,
         cover: stub.cover,
         duration: Duration::from_secs_f32(stub.seconds.max(0.)),
+        release_date: stub.released,
         explicit: stub.explicit,
+        meta: TrackMeta {
+            ai: stub.ai,
+            ..TrackMeta::default()
+        }
+        .into(),
         ..Default::default()
     }
 }
@@ -294,8 +312,9 @@ fn record<'a, O: Clone + PartialEq + 'a>(
     }
 }
 
+/// Whether `track` plays without the account: a file on this disk or a radio station.
 fn local(track: &Track) -> bool {
-    track.id.as_deref().is_some_and(music::is_local_id)
+    track.id.as_ref().is_some_and(TrackId::plays_locally)
 }
 
 fn sift<T>(
@@ -613,7 +632,8 @@ impl<O: Clone + PartialEq> Order<O> {
         before != self.upcoming.len()
     }
 
-    /// Drops everything but the listener's own files, as when the account signs out.
+    /// Drops everything but the listener's own files and radio stations, as when the account
+    /// signs out.
     pub fn purge(&mut self) {
         let suggested = self.drop_suggested();
         self.suggested += 1;
@@ -629,9 +649,10 @@ impl<O: Clone + PartialEq> Order<O> {
         }
     }
 
-    /// Swaps in a newer copy of each track `fresh` knows, keeping every entry's place, kind and
-    /// origin. Returns whether anything changed.
-    pub fn refresh<'a>(&mut self, fresh: impl Fn(&str) -> Option<&'a Track>) -> bool {
+    /// Updates tracks in place without changing their order, kind or origin, and reports whether any
+    /// entry changed. Entries that shared a track continue to share its replacement.
+    pub fn refresh<'a>(&mut self, fresh: impl Fn(&TrackId) -> Option<&'a Track>) -> bool {
+        let mut copies: HashMap<*const Track, Arc<Track>> = HashMap::new();
         let mut changed = false;
         for entry in self
             .past
@@ -640,11 +661,14 @@ impl<O: Clone + PartialEq> Order<O> {
             .chain(self.upcoming.iter_mut())
             .chain(self.source.iter_mut())
         {
-            let Some(track) = entry.track.id.as_deref().and_then(&fresh) else {
+            let Some(track) = entry.track.id.as_ref().and_then(&fresh) else {
                 continue;
             };
             if entry.track.as_ref() != track {
-                entry.track = Arc::new(track.clone());
+                let copy = copies
+                    .entry(std::ptr::from_ref(track))
+                    .or_insert_with(|| Arc::new(track.clone()));
+                entry.track = Arc::clone(copy);
                 changed = true;
             }
         }
@@ -803,7 +827,7 @@ impl<O: Clone + PartialEq> Order<O> {
         self.changed();
     }
 
-    pub fn ids(&self) -> HashSet<String> {
+    pub fn ids(&self) -> HashSet<TrackId> {
         self.past
             .iter()
             .chain(self.current.as_ref())
@@ -812,7 +836,30 @@ impl<O: Clone + PartialEq> Order<O> {
             .collect()
     }
 
-    pub fn remove_tracks(&mut self, ids: &[String]) -> bool {
+    /// Drops every occurrence of `ids` that is still to come, keeping the current track and what
+    /// already played, so the rest of the queue leaves a song out without its history changing.
+    pub fn remove_upcoming(&mut self, ids: &[TrackId]) {
+        if ids.is_empty() {
+            return;
+        }
+        let heard: HashSet<String> = self
+            .past
+            .iter()
+            .chain(self.current.as_ref())
+            .map(|entry| entry.uid.clone())
+            .collect();
+        let marked = |entry: &Entry<O>| entry.id().is_some_and(|id| ids.contains(id));
+        let before = self.upcoming.len() + self.source.len();
+        // shuffle lines up played songs again under their own uid, so upcoming is sifted alone
+        self.upcoming.retain(|entry| !marked(entry));
+        self.source
+            .retain(|entry| heard.contains(&entry.uid) || !marked(entry));
+        if before != self.upcoming.len() + self.source.len() {
+            self.changed();
+        }
+    }
+
+    pub fn remove_tracks(&mut self, ids: &[TrackId]) -> bool {
         if ids.is_empty() {
             return false;
         }
@@ -879,27 +926,38 @@ impl<O: Clone + PartialEq> Order<O> {
         if self.current.is_none() {
             return false;
         }
-        let sequence = self
-            .past
-            .iter()
-            .chain(self.current.as_ref())
-            .chain(self.upcoming.iter());
+        let current = self.current.as_ref().filter(|_| self.place().is_some());
+        let sequence = self.past.iter().chain(current).chain(self.upcoming.iter());
 
         !self.source.is_empty() && !in_order(sequence, &self.source)
     }
 
+    /// Puts the collection back in its own order and drops what was queued by hand or
+    /// suggested. The playing song stays current even when the collection lacks it.
     pub fn reset(&mut self) -> Option<Track> {
         if self.source.is_empty() {
             return None;
         }
 
-        let index = self.place().unwrap_or_default();
         let source = self.source.clone();
-        self.fill(source, index)
+        match self.place() {
+            Some(index) => self.fill(source, index),
+            None if self.current.is_some() => self.fill_around(source),
+            None => self.fill(source, 0),
+        }
     }
 
-    /// Makes `tracks` the queue, all of them queued from `origin`, and plays the one at `index`.
+    /// Plays the track at `index` and queues the collection from `origin`, leaving out preview slots.
     pub fn start(&mut self, tracks: Vec<Track>, index: usize, origin: Option<O>) -> Option<Track> {
+        let included = |track: &Track| track.playable || track.id.is_some();
+        if !included(tracks.get(index)?) {
+            return None;
+        }
+        let index = tracks[..index]
+            .iter()
+            .filter(|track| included(track))
+            .count();
+        let tracks = tracks.into_iter().filter(included);
         self.fill(tagged(tracks, origin, QueueKind::Context).collect(), index)
     }
 
@@ -914,6 +972,28 @@ impl<O: Clone + PartialEq> Order<O> {
         self.upcoming = past.split_off(index + 1).into();
         self.suggested += 1;
         self.current = past.pop();
+        let listening =
+            crate::live::ListenMode::of(self.current.as_ref().map(|entry| entry.track.as_ref()));
+        if self.shuffle && listening.reorders() {
+            self.reorder();
+            past.clear();
+        }
+        self.past = past;
+        self.changed();
+        self.current().cloned()
+    }
+
+    /// Rebuilds the collection order around a current song the collection does not hold, such
+    /// as one queued by hand. The collection picks up after the last of its songs that played.
+    fn fill_around(&mut self, source: Vec<Entry<O>>) -> Option<Track> {
+        let played: HashSet<&str> = self.past.iter().map(|entry| entry.uid.as_str()).collect();
+        let split = source
+            .iter()
+            .rposition(|entry| played.contains(entry.uid.as_str()))
+            .map_or(0, |index| index + 1);
+        let mut past = source;
+        self.upcoming = past.split_off(split).into();
+        self.suggested += 1;
         if self.shuffle {
             self.reorder();
             past.clear();
@@ -1082,7 +1162,7 @@ impl<O: Clone + PartialEq> Order<O> {
                 kept.push(entry);
                 continue;
             }
-            let named = last.is_some() && entry.id() == last.as_deref();
+            let named = last.is_some() && entry.id() == last.as_ref();
             if beyond && entry.kind == QueueKind::Context {
                 tail.push(entry);
             }
@@ -1102,7 +1182,7 @@ impl<O: Clone + PartialEq> Order<O> {
 
     /// Where the first upcoming occurrence of the track `id` sits, for a Sonora Session moving on
     /// to a track this queue already has.
-    pub fn upcoming_index(&self, id: &str) -> Option<usize> {
+    pub fn upcoming_index(&self, id: &TrackId) -> Option<usize> {
         self.upcoming
             .iter()
             .position(|entry| entry.id() == Some(id))
@@ -1330,7 +1410,7 @@ fn joins_manual<'a, O: 'a>(upcoming: impl Iterator<Item = &'a Entry<O>>, at: usi
 
 /// Whether a report to other devices carries `entry`, which it does for a provider song.
 fn reported<O>(entry: &Entry<O>) -> bool {
-    entry.id().is_some_and(|id| !music::is_local_id(id))
+    entry.id().is_some_and(|id| !id.is_local())
 }
 
 /// Where the last `shown` reported songs of `past` begin, the part of the history a report
@@ -1362,8 +1442,8 @@ fn seen_end<O>(upcoming: &[Entry<O>], shown: usize) -> usize {
 /// Which of `entries` a remote window names, in their order. A song the window names twice
 /// takes two occurrences.
 fn named<'a, O>(entries: &[Entry<O>], window: impl Iterator<Item = &'a Track>) -> Vec<bool> {
-    let mut wanted: HashMap<&str, usize> = HashMap::new();
-    for id in window.filter_map(|track| track.id.as_deref()) {
+    let mut wanted: HashMap<&TrackId, usize> = HashMap::new();
+    for id in window.filter_map(|track| track.id.as_ref()) {
         *wanted.entry(id).or_default() += 1;
     }
     entries
@@ -1384,9 +1464,10 @@ fn queue_uid() -> String {
     format!("sonora-{:016x}", fastrand::u64(..))
 }
 
-/// Excludes local files from the provider's queue report while retaining occurrence identities.
+/// Excludes local files and stations from the provider's queue report while retaining
+/// occurrence identities.
 fn connect_entry<O>(entry: &Entry<O>) -> Option<QueuedTrack> {
-    let id = entry.id().filter(|id| !music::is_local_id(id))?;
+    let id = entry.id()?.provider()?;
     Some(QueuedTrack {
         id: id.to_owned(),
         uid: entry.uid.clone(),
@@ -1395,6 +1476,7 @@ fn connect_entry<O>(entry: &Entry<O>) -> Option<QueuedTrack> {
         recommended: entry.recommended,
         added_by: entry
             .track
+            .meta
             .added_by
             .as_ref()
             .map(|person| person.id.clone()),
@@ -1407,7 +1489,7 @@ mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
-    use music::{ArtistRef, Track};
+    use music::{ArtistRef, ItemId, Track, TrackId};
 
     use super::{
         Entry, gap_target, hydrate, in_order, local, move_item, record, restore, scramble,
@@ -1416,7 +1498,7 @@ mod tests {
 
     fn track(id: &str) -> Track {
         Track {
-            id: Some(id.to_owned()),
+            id: Some(TrackId::from(id)),
             name: id.to_owned(),
             playable: true,
             duration: Duration::from_secs(180),
@@ -1658,11 +1740,11 @@ mod tests {
     #[test]
     fn a_saved_track_keeps_what_the_player_bar_shows() {
         let mut source = track("abc");
-        source.artists = "One, Two".to_owned();
-        source.artist_refs = vec![
+        source.artists = "One, Two".into();
+        source.artist_refs = Arc::from([
             ArtistRef {
                 name: "One".to_owned(),
-                id: Some("a1".to_owned()),
+                id: Some(ItemId::provider("a1")),
                 channel: false,
             },
             ArtistRef {
@@ -1670,10 +1752,10 @@ mod tests {
                 id: None,
                 channel: false,
             },
-        ];
-        source.album = "Album".to_owned();
-        source.album_id = Some("al".to_owned());
-        source.cover = Some("https://cover".to_owned());
+        ]);
+        source.album = "Album".into();
+        source.album_id = Some(ItemId::provider("al"));
+        source.cover = Some("https://cover".into());
         source.explicit = true;
 
         let saved = stub(&source).expect("a track with an id");
@@ -1711,15 +1793,29 @@ mod tests {
 
         assert_eq!(resume.provider, "spotify");
         assert_eq!(resume.position, 0.);
-        assert_eq!(resume.current.map(|stub| stub.id), Some("now".to_owned()));
+        assert_eq!(
+            resume.current.map(|stub| stub.id),
+            Some(TrackId::from("now"))
+        );
         assert_eq!(resume.past.len(), 20);
-        assert_eq!(resume.past.first().map(|stub| stub.id.as_str()), Some("40"));
+        assert_eq!(
+            resume
+                .past
+                .first()
+                .map(|stub| stub.id.to_string())
+                .as_deref(),
+            Some("40")
+        );
         assert_eq!(resume.upcoming.len(), 200);
         assert_eq!(resume.upcoming[0].kind, super::QueueKind::Context);
         assert_eq!(resume.upcoming[1].kind, super::QueueKind::Queued);
         assert_eq!(resume.manual, 0);
         assert_eq!(
-            resume.upcoming.first().map(|stub| stub.id.as_str()),
+            resume
+                .upcoming
+                .first()
+                .map(|stub| stub.id.to_string())
+                .as_deref(),
             Some("0")
         );
     }

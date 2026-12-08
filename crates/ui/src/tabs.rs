@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
@@ -9,7 +10,7 @@ use gpui::{
 };
 
 use crate::button::Button;
-use crate::glass::{blurring, glass};
+use crate::glass::{Glass as _, blurring};
 use crate::glide::Glide;
 use crate::motion::{Motion, Motioned as _, animates};
 use crate::theme::ActiveTheme as _;
@@ -34,6 +35,9 @@ pub struct Tabs {
     base: Div,
     items: Vec<AnyElement>,
 }
+
+/// What a segmented control does with the option picked in it.
+type Pick<T> = Rc<dyn Fn(&T, &mut Window, &mut App)>;
 
 /// A row of segment buttons in one pill. The bar is as wide as its items until the caller
 /// gives it a `max_w`, where it stops and scrolls the items sideways instead, so it takes
@@ -68,6 +72,32 @@ impl TabBar {
             blurred: false,
             reveal: None,
         }
+    }
+
+    /// A choice between a few options as one segmented control, each option a small segment
+    /// with its label and the `chosen` one lit. `pick` hears the option a click lands on.
+    #[track_caller]
+    pub fn segmented<T: Copy + PartialEq + 'static>(
+        id: &'static str,
+        options: impl IntoIterator<Item = (T, SharedString)>,
+        chosen: T,
+        pick: impl Fn(&T, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        let pick: Pick<T> = Rc::new(pick);
+        let items = options
+            .into_iter()
+            .enumerate()
+            .map(|(index, (option, label))| {
+                let pick = pick.clone();
+                Button::new((id, index))
+                    .label(label)
+                    .small()
+                    .ghost()
+                    .selected(option == chosen)
+                    .on_click(move |_, window, cx| pick(&option, window, cx))
+            })
+            .collect::<Vec<_>>();
+        Self::new(id).items(items)
     }
 
     /// Names the bar for screen readers, which read it on entering the bar before the option
@@ -324,7 +354,7 @@ impl RenderOnce for TabBar {
             .border_1()
             .border_color(theme.border)
             .when(blurred, |bar| bar.shadow_sm())
-            .when(glassy, |bar| glass(bar, cx))
+            .when(glassy, |bar| bar.glass(cx))
             .child(row)
             .when_some(rails.filter(|_| !glassy), |bar, rails| {
                 bar.children(

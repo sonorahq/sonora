@@ -1,5 +1,6 @@
 use gpui::App;
 use i18n::t;
+use music::ItemId;
 use state::{Library, Shelf};
 use ui::{Filter, FilterChange, FlagAxis};
 
@@ -99,8 +100,12 @@ pub(crate) struct Reach(Option<Shelf>);
 
 impl Reach {
     /// Whether a row with this id stays on the page.
-    pub(crate) fn keeps(self, id: &str) -> bool {
-        self.0.is_none_or(|shelf| Shelf::of(id) == shelf)
+    pub(crate) fn keeps(self, id: &ItemId) -> bool {
+        self.keeps_shelf(Shelf::of(id))
+    }
+
+    pub(crate) fn keeps_shelf(self, shelf: Shelf) -> bool {
+        self.0.is_none_or(|kept| kept == shelf)
     }
 
     pub(crate) fn active(self) -> bool {

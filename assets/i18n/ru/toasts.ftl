@@ -3,23 +3,34 @@ toast-playlist-renamed = Плейлист переименован
 toast-playlist-updated = Плейлист обновлён
 toast-playlist-cover-changed = Обложка плейлиста изменена
 toast-playlist-cover-removed = Обложка плейлиста убрана
+toast-playlist-reorder-unsupported = Этот сервис не позволяет Sonora менять порядок в плейлисте
+toast-playlist-reorder-ruled = Этот плейлист сортируется по своим правилам. Измените сортировку в умных правилах
+toast-playlist-ruled = Этот плейлист сам подбирает треки по своим правилам
 toast-playlist-deleted = Плейлист удалён
 toast-local-delete-failed = Не удалось удалить часть файлов треков
 toast-playlist-added = Плейлист добавлен в медиатеку
 toast-playlist-removed = Плейлист удалён из медиатеки
 toast-playlist-visibility = Видимость плейлиста изменена
+toast-folder-created = Папка создана
+toast-folder-renamed = Папка переименована
+toast-folder-deleted = Папка удалена
+toast-folder-left = Убрано из папки
 toast-track-added = Добавлено в { $name }
 toast-track-removed = Удалено из { $name }
+toast-track-moved = Перемещено в { $name }
 toast-track-removed-unnamed = Удалено из плейлиста
 toast-playlist-failed = Не удалось сохранить изменение
 toast-playlist-busy = Другое изменение ещё выполняется
+toast-playlist-load-before-removing = Загрузите плейлист целиком, прежде чем удалять треки
 toast-playlist-signed-out = Войдите, чтобы менять плейлисты
+toast-guest-refused = Войдите в аккаунт { $name }, чтобы сделать это
 toast-playlist-imported = Плейлист { $name } импортирован
 toast-playlist-imported-partly = Плейлист { $name } импортирован без { $count ->
         [one] { $count } трека, которого
        *[other] { $count } треков, которых
     } нет в медиатеке
 toast-playlist-import-empty = Ни одного трека из { $name } нет в медиатеке
+toast-playlist-folder-unscanned = Папка { $name } не входит в ваши музыкальные папки
 toast-playlist-exported = Плейлист экспортирован
 toast-file-dialog-failed = Не удалось открыть окно выбора файла
 toast-queued-track = { $name } добавлен в очередь
@@ -35,6 +46,7 @@ toast-queued-artist = Исполнитель добавлен в очередь
 toast-next-artist = Исполнитель прозвучит следующим
 toast-last-artist = Исполнитель прозвучит в конце
 toast-queue-failed = Не удалось добавить в очередь
+toast-transfer-failed = Не удалось включить на этом устройстве
 toast-queue-local-elsewhere = Локальные файлы нельзя добавить в очередь на другом устройстве
 toast-queued-tracks = { $count ->
     [one] { $count } трек добавлен в очередь
@@ -77,12 +89,18 @@ toast-soloist-ready = Spotify теперь играет через Soloist
 toast-soloist-remove-failed = Не удалось удалить Soloist
 toast-sign-in-to-play = { $name } отдаёт музыку только тем, кто вошёл в аккаунт
 toast-restore-failed = Не удалось снова войти в { $name }, Sonora продолжила работу без него
+toast-session-invalidated = Сессия { $name } стала недействительной
+toast-sign-in = Войти
 toast-track-unplayable = Не удалось включить { $name }
 toast-playback-stopped = Воспроизведение остановлено: несколько треков подряд не удалось включить
+toast-track-timed-out = { $name }: превышено время ожидания. Проверьте подключение
+toast-playback-timed-out = Воспроизведение остановлено: несколько треков подряд не удалось включить. Время ожидания последнего истекло, проверьте подключение
 toast-widevine-failed = Ошибка воспроизведения
 toast-widevine-borrowed = Попробуйте обновить Widevine
 toast-throttled = { $name } пока ограничивает воспроизведение. Скоро попробуем снова
 toast-still-throttled = { $name } всё ещё ограничивает воспроизведение. Включите трек, чтобы попробовать снова
+toast-network-blocked = { $name } отклоняет подключения из вашей сети. Если вы пользуетесь VPN, попробуйте другой сервер или выключите его
+toast-subsonic-library-failed = Не удалось сохранить выбор библиотеки
 toast-library-add-failed = Не удалось добавить { $name } в медиатеку
 toast-library-remove-failed = Не удалось удалить { $name } из медиатеки
 toast-library-added = Добавлено в медиатеку
@@ -133,7 +151,9 @@ toast-tags-saved = Теги «{ $name }» сохранены
 toast-tags-failed = Не удалось сохранить теги
 toast-output-select-failed = Не удалось выбрать { $name }
 toast-output-default-failed = Не удалось выбрать системное устройство по умолчанию
-toast-library-pin-failed = Не удалось изменить закрепление в Spotify.
+toast-output-direct-failed = Не удалось играть напрямую в устройство
+toast-output-rate-failed = Не удалось сменить частоту дискретизации устройства
+toast-library-pin-failed = Не удалось изменить закрепление.
 toast-jam-unreadable = Эта ссылка не ведёт в Jam, к которому можно присоединиться.
 toast-jam-needs-connect = Включите в настройках «Показывать как устройство Spotify», чтобы присоединиться к Jam
 toast-jam-failed = Не удалось начать Jam или присоединиться к нему.
@@ -164,6 +184,8 @@ trouble-not-loaded = Не удалось загрузить
 trouble-retry = Повторить
 trouble-busy = Сервис перегружен
 trouble-busy-detail = Слишком много запросов сразу. Подождите минуту и попробуйте снова.
+trouble-blocked = Эта сеть заблокирована
+trouble-blocked-detail = Сервис отклоняет подключения из вашей сети. Если вы пользуетесь VPN, попробуйте другой сервер или выключите его.
 trouble-failed-detail = Что-то пошло не так на стороне сервиса. Попробуйте ещё раз чуть позже.
 toast-offline = Нет соединения. Ничего не будет играть, пока оно не вернётся.
 toast-offline-unsupported = { $name } играет скачанное только онлайн.
@@ -171,6 +193,13 @@ toast-offline-mode = Вы офлайн. Перейдите в онлайн, чт
 offline-title = Вы офлайн.
 offline-go-online = Перейти в онлайн
 toast-download-failed = Не удалось получить список треков для скачивания.
+toast-download-started = Начато скачивание { $name }
+toast-downloads-started = { $count ->
+    [one] Начато скачивание { $count } трека
+    [few] Начато скачивание { $count } треков
+    [many] Начато скачивание { $count } треков
+   *[other] Начато скачивание { $count } трека
+}
 toast-download-cancelled = Отменено скачивание { $name }
 toast-downloads-cancelled = { $count ->
     [one] Отменено скачивание { $count } трека
@@ -179,8 +208,13 @@ toast-downloads-cancelled = { $count ->
 toast-settings-broken = Исправьте строку { $name } в settings.json, чтобы сохранять изменения
 toast-tray-unavailable = Системного трея нет, значок некуда поместить
 toast-link-copied = Ссылка скопирована
+toast-lyrics-copied = Текст скопирован
 toast-link-sign-in = Войдите в { $name }, чтобы открыть эту ссылку
+toast-keybind-taken = Сочетание снято с действия «{ $name }»
 toast-link-unreadable = Sonora не может открыть эту ссылку
+toast-theme-link-unreadable = Ссылка на тему повреждена или ведёт не на тему
+toast-theme-install-failed = Не удалось установить { $name }
+toast-theme-delete-failed = Не удалось удалить { $name }
 toast-code-copied = Код скопирован
 toast-settings-save-failed = Не удалось сохранить настройки
 toast-settings-overwritten = settings.json изменён на диске, поэтому последнее изменение не сохранено
@@ -193,6 +227,12 @@ toast-library-scanned = { $count ->
    *[other] Медиатека просканирована, найдено { $count } треков
 }
 toast-scan-failed = Не удалось просканировать папки с музыкой
+toast-scan-issues = { $count ->
+    [one] Не удалось прочитать { $count } музыкальный файл или папку
+    [few] Не удалось прочитать { $count } музыкальных файла или папки
+    [many] Не удалось прочитать { $count } музыкальных файлов или папок
+   *[other] Не удалось прочитать { $count } музыкального файла или папки
+}
 toast-folder-removed = Папка { $name } удалена
 toast-folder-missing = Папки { $name } больше нет на диске
 toast-history-removed = { $count ->
@@ -224,3 +264,5 @@ toast-sample-save-failed = Не удалось сохранить { $name }
 toast-sample-save-failed-detail = Сервер ответил 503 Service Unavailable
 toast-sample-lasting = Это уведомление не исчезнет, пока вы его не закроете
 toast-sample-burst = Уведомление номер { $name }
+toast-scrobble-key-refused = { $name } отклонил ваш API-ключ
+toast-scrobble-key-refused-note = С 1 декабря 2026 года Last.fm принимает только аккаунты Last.fm Pro.

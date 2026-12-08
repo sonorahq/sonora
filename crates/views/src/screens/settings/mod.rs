@@ -6,21 +6,22 @@ use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, Focusable, MouseButton,
-    MouseDownEvent, Pixels, Render, ScrollHandle, SharedString, Stateful, Subscription, Task,
-    Window, canvas, div, point, px,
+    MouseDownEvent, Pixels, Render, ScrollHandle, SharedString, Subscription, Task, Window, canvas,
+    div, point, px,
 };
 use i18n::{Language, t};
-use input::SEARCH_CONTEXT;
+use input::{CHECKLIST_CONTEXT, SEARCH_CONTEXT};
 use music::SignInPrompt;
 use router::{Destination, SettingsPage, SettingsTab, navigate};
 use state::{
-    AppSettings, Drm, Equalizer, Io, Outputs, Playback, Scan, Scrobbling, Session, SessionState,
-    Sleep, Soloist, Sonora, Updates,
+    AppSettings, Contributors, Drm, Equalizer, Io, Outputs, Playback, Scan, Scrobbling, Session,
+    SessionState, Sleep, Soloist, Sonora, Updates,
 };
+use ui::FocusAfterFrame as _;
 use ui::{
-    Activate, ActiveTheme as _, Card, Cascade, Deck, Dismiss, Dropdown, Input, Lazy, Popovers,
-    Room, Scrollbar, ScrubberState, SelectNext, SelectPrevious, Spin, Submit, Unfold, Vacancy,
-    ease_out_quad, paced, snapped,
+    Activate, ActiveTheme as _, Card, Cascade, Deck, Dismiss, Dropdown, Input, Label, Lazy,
+    Popovers, Room, Scrollbar, ScrubberState, SelectNext, SelectPrevious, Spin, Submit, Unfold,
+    Vacancy, ease_out_quad, paced, snapped,
 };
 
 use crate::chrome::{Chrome, OutputPicker};
@@ -46,12 +47,14 @@ mod rows;
 mod scrobbling;
 mod sessions;
 mod sound;
+mod stations;
 mod storage;
 mod themes;
 
+pub(crate) use accounts::add_server;
 pub use header::SettingsHeader;
 use layout::section_title;
-pub(crate) use layout::{Heading, Layout, frame};
+pub(crate) use layout::{Layout, SettingsFrame};
 pub(crate) use rows::Row;
 
 /// The space between two groups of a page.
@@ -82,8 +85,12 @@ enum Slot {
     Accounts,
     AccountsLink,
     LocalFolder,
+    /// The row that opens the radio stations page, saying how many stations there are.
+    RadioLink,
     SubsonicLibrary,
     Folders,
+    /// The radio stations page's list with its add, import and export buttons.
+    Stations,
     Theme,
     Adaptive,
     CommunityThemes,
@@ -100,6 +107,8 @@ enum Slot {
     VisualizerScreens,
     VisualizerAbsolute,
     PlayerBarLayout,
+    PlayerBarIsland,
+    PlayerBarIslandPage,
     PlayerBarTransparent,
     PlayerBarTimeLeft,
     FullscreenControlsAutohide,
@@ -107,6 +116,7 @@ enum Slot {
     Lyrics,
     Karaoke,
     BlurLyrics,
+    ScrollPlainLyrics,
     Romanized,
     PanelLyricsSize,
     FullscreenLyricsSize,
@@ -117,6 +127,7 @@ enum Slot {
     Normalisation,
     Gapless,
     SponsorBlock,
+    SkipAiMusic,
     KeepTracks,
     CacheSize,
     CacheUsage,
@@ -146,6 +157,9 @@ enum Slot {
     Discord,
     /// The status's choices the card cannot show, as chips under it.
     DiscordOptions,
+    DiscordCoverOfficial,
+    /// The listener's own cover server, used while the official one is off.
+    DiscordCoverServer,
     /// Every scrobbling service, as cards.
     Scrobbles,
     ScrobbleProvider,
@@ -153,8 +167,10 @@ enum Slot {
     Keybind(usize),
     KeybindsReset,
     Startup,
+    LaunchAtLogin,
     Provider,
-    Entries,
+    Panels,
+    RowSize,
     Language,
     Tray,
     TrayIcon,
@@ -166,18 +182,8 @@ enum Slot {
     Decorations,
     #[cfg(not(target_os = "macos"))]
     Side,
-    #[cfg(not(target_os = "macos"))]
-    TrafficLights,
-    #[cfg(any(
-        target_os = "windows",
-        target_os = "linux",
-        target_os = "freebsd",
-        target_os = "macos"
-    ))]
-    WindowRounding,
     Motion,
     Pace,
-    Saver,
     AdaptiveMenu,
     Version,
     Updates,
@@ -245,8 +251,8 @@ pub struct SettingsView {
     session: Entity<Session>,
     playback: Entity<Playback>,
     /// Measures the cache and the downloads again every so often while the storage section's
-    /// tab is on screen, since tracks are kept and evicted as they play.
-    _storage: Task<()>,
+    /// tab is on screen, since tracks are kept and evicted as they play. None on every other page.
+    storage: Option<Task<()>>,
     drm: Entity<Drm>,
     soloist: Entity<Soloist>,
     equalizer: Entity<Equalizer>,
@@ -313,6 +319,8 @@ pub struct SettingsView {
     connect_name: Entity<Input>,
     /// The address of the listener's own Sonora Sessions server.
     sessions_server: Entity<Input>,
+    /// The address of the listener's own cover server for the Discord status.
+    cover_server: Entity<Input>,
     /// The service whose link dialog is open, by slug.
     scrobble_prompt: Option<&'static str>,
     /// The provider whose sign-in choice is up, by slug and name.
@@ -337,8 +345,15 @@ pub struct SettingsView {
     library_cursor: Option<usize>,
     /// The option list's scroll position, moved to follow the cursor.
     library_scroll: ScrollHandle,
-    /// The library the stored account reads, held so a render never reads the stored account.
-    selected_library: Option<music::Library>,
+    /// The libraries the stored account reads, empty for the whole server, held so a render
+    /// never reads the stored account.
+    selected_libraries: Vec<music::Library>,
+    /// The libraries ticked in the open picker of a server that reads several at once, kept
+    /// only once the picker is saved.
+    library_draft: Vec<music::Library>,
+    /// The account the open picker lists the libraries of. The picker closes when the account
+    /// that can be limited changes under it, so its ticks never reach another account.
+    library_account: Option<&'static str>,
     languages: SearchPopup,
     typefaces: SearchPopup,
     typeface_faced: RefCell<HashSet<SharedString>>,
@@ -355,6 +370,7 @@ pub struct SettingsView {
     /// Catches every key pressed while a shortcut records, before it does anything else.
     recorder: Option<Subscription>,
     updates: Entity<Updates>,
+    contributors: Entity<Contributors>,
     /// Turns the icon of the button that checks for updates while the check runs.
     update_spin: RefCell<Spin>,
 }
@@ -372,7 +388,11 @@ impl SettingsView {
         let outputs = Sonora::global(cx).outputs.clone();
         let soloist = Sonora::global(cx).soloist.clone();
         let updates = Sonora::global(cx).updates.clone();
+        accounts::install(cx);
         cx.observe(&updates, |this, _, cx| this.remeasure(cx))
+            .detach();
+        let contributors = cx.new(|_| Contributors::default());
+        cx.observe(&contributors, |this, _, cx| this.remeasure(cx))
             .detach();
         cx.observe(&drm, |this, _, cx| this.remeasure(cx)).detach();
         cx.observe(&soloist, |this, _, cx| this.remeasure(cx))
@@ -381,8 +401,15 @@ impl SettingsView {
             .detach();
         cx.observe(&outputs, |this, _, cx| this.remeasure(cx))
             .detach();
-        cx.observe(&session, |this, _, cx| this.remeasure(cx))
-            .detach();
+        cx.observe(&session, |this, session, cx| {
+            // the library row follows the account in use, which may switch under the page
+            this.selected_libraries = session.read(cx).chosen_libraries();
+            if this.library_picker && session.read(cx).library_slug() != this.library_account {
+                this.close_library_picker(cx);
+            }
+            this.remeasure(cx);
+        })
+        .detach();
         cx.observe(&scrobbling, |this, _, cx| this.remeasure(cx))
             .detach();
         cx.observe(&settings, |this, _, cx| {
@@ -392,21 +419,13 @@ impl SettingsView {
         .detach();
         cx.observe(&playback, |_, _, cx| cx.notify()).detach();
         playback.update(cx, |playback, cx| playback.measure_storage(cx));
-        let storage = cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(STORAGE_POLL).await;
-                let measured = this.update(cx, |this, cx| {
-                    let shown = router::trail(cx).read(cx).current();
-                    if matches!(shown, Destination::Settings(page) if page.tab() == SettingsTab::Playback) {
-                        this.playback
-                            .update(cx, |playback, cx| playback.measure_storage(cx));
-                    }
-                });
-                if measured.is_err() {
-                    return;
-                }
-            }
-        });
+        let trail = router::trail(cx);
+        cx.observe(&trail, |this, _, cx| this.poll_storage(cx))
+            .detach();
+        cx.observe(&Sonora::global(cx).radio_stations.clone(), |this, _, cx| {
+            this.remeasure(cx)
+        })
+        .detach();
         cx.observe(&Scan::global(cx), |this, _, cx| this.remeasure(cx))
             .detach();
         let chrome = Chrome::entity(cx);
@@ -481,16 +500,25 @@ impl SettingsView {
         cx.observe(&sessions_server, |_, _, cx| cx.notify())
             .detach();
 
+        let cover_server =
+            cx.new(|cx| Input::new("settings-discord-cover-server-hint", cx).compact());
+        let typed = settings.read(cx).discord_cover_server().to_owned();
+        cover_server.update(cx, |input, cx| input.set_text(typed, cx));
+        // what is typed is kept only once the Save button is pressed, so no cover goes to a
+        // half-typed address
+        cx.observe(&cover_server, |_, _, cx| cx.notify()).detach();
+
         let popovers = Popovers::default();
         let output_picker = cx.new(|cx| OutputPicker::new(outputs.clone(), popovers.clone(), cx));
         let previews = preview::Previews::new(cx);
 
-        let selected_library = session.read(cx).library();
-        Self {
+        let selected_libraries = session.read(cx).chosen_libraries();
+        let mut this = Self {
             session,
             updates,
+            contributors,
             update_spin: RefCell::default(),
-            _storage: storage,
+            storage: None,
             playback,
             drm,
             soloist,
@@ -534,12 +562,15 @@ impl SettingsView {
             library_picker: false,
             library_cursor: None,
             library_scroll: ScrollHandle::new(),
-            selected_library,
+            selected_libraries,
+            library_draft: Vec::new(),
+            library_account: None,
             scrobbling,
             scrobble_first: cx.new(|cx| Input::new("common-api-key", cx)),
             scrobble_second: cx.new(|cx| Input::new("settings-scrobble-secret", cx)),
             connect_name,
             sessions_server,
+            cover_server,
             scrobble_prompt: None,
             languages,
             typefaces,
@@ -551,7 +582,36 @@ impl SettingsView {
             parts: Vec::new(),
             recording: None,
             recorder: None,
+        };
+        this.poll_storage(cx);
+        this
+    }
+
+    /// Starts measuring storage every [`STORAGE_POLL`] when the Playback tab comes on screen and
+    /// stops when it leaves, so no other page wakes the app for it.
+    fn poll_storage(&mut self, cx: &mut Context<Self>) {
+        let shown = router::trail(cx).read(cx).current();
+        let playback =
+            matches!(shown, Destination::Settings(page) if page.tab() == SettingsTab::Playback);
+        if !playback {
+            self.storage = None;
+            return;
         }
+        if self.storage.is_some() {
+            return;
+        }
+        self.storage = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(STORAGE_POLL).await;
+                let measured = this.update(cx, |this, cx| {
+                    this.playback
+                        .update(cx, |playback, cx| playback.measure_storage(cx));
+                });
+                if measured.is_err() {
+                    return;
+                }
+            }
+        }));
     }
 
     /// Shows the tab a page belongs to and ends any search, so a route always lands on a plain
@@ -610,7 +670,7 @@ impl SettingsView {
             self.outputs.update(cx, |outputs, cx| outputs.refresh(cx));
         }
         if page.tab() == SettingsPage::Providers.tab() {
-            self.selected_library = self.session.read(cx).library();
+            self.selected_libraries = self.session.read(cx).chosen_libraries();
         }
         if !std::mem::take(&mut self.keep_search) {
             self.clear_search(cx);
@@ -811,7 +871,7 @@ impl SettingsView {
     fn groups(&self, page: SettingsPage, cx: &App) -> Vec<Group> {
         match page {
             SettingsPage::Providers => self.accounts_groups(),
-            SettingsPage::Appearance => self.appearance_groups(cx),
+            SettingsPage::Appearance => self.appearance_groups(),
             SettingsPage::PlayerBar => self.player_bar_groups(),
             SettingsPage::NowPlaying => self.now_playing_groups(cx),
             SettingsPage::Lyrics => self.lyrics_groups(cx),
@@ -825,6 +885,7 @@ impl SettingsView {
             SettingsPage::Keybinds => self.keybinds_groups(),
             SettingsPage::LyricsSources => self.lyrics_sources_groups(),
             SettingsPage::MusicFolders => self.music_folders_groups(),
+            SettingsPage::RadioStations => self.radio_stations_groups(),
             SettingsPage::Accounts => self.accounts_page_groups(cx),
         }
     }
@@ -882,19 +943,14 @@ impl SettingsView {
     }
 
     /// What a page shows under its groups, each part set apart by a line as a group is.
-    fn footer(
-        &self,
-        page: SettingsPage,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+    fn footer(&self, page: SettingsPage, cx: &mut Context<Self>) -> Vec<AnyElement> {
         match page {
             SettingsPage::About => vec![
-                self.lazy((page.id(), 2_usize), cx, |this, window, cx| {
-                    this.team(window, cx).into_any_element()
+                self.lazy((page.id(), 2_usize), cx, |this, _, cx| {
+                    this.team(cx).into_any_element()
                 })
                 .into_any_element(),
-                beside(None, true, false, self.notice(cx), window, cx),
+                Beside::new(self.notice(cx)).indent(true).into_any_element(),
             ],
             _ => Vec::new(),
         }
@@ -971,10 +1027,15 @@ impl SettingsView {
     /// of searches.
     fn slot_meta(&self, slot: Slot, cx: &App) -> Option<(SharedString, SharedString)> {
         let meta = match slot {
-            Slot::Folders | Slot::AccountsLink => return None,
+            Slot::Folders | Slot::Stations | Slot::AccountsLink => return None,
             Slot::Startup => (t!("settings-startup"), t!("settings-startup-detail")),
+            Slot::LaunchAtLogin => (
+                t!("settings-launch-at-login"),
+                t!("settings-launch-at-login-detail"),
+            ),
             Slot::Provider => (t!("settings-provider"), t!("settings-provider-detail")),
-            Slot::Entries => (t!("settings-entries"), t!("settings-entries-detail")),
+            Slot::Panels => (t!("panels-customize"), t!("settings-panels-detail")),
+            Slot::RowSize => (t!("settings-row-size"), t!("settings-row-size-detail")),
             Slot::Language => (t!("settings-language"), t!("settings-language-detail")),
             Slot::Tray => (
                 t!("settings-close-to-tray"),
@@ -1001,6 +1062,10 @@ impl SettingsView {
                     false => SharedString::default(),
                 },
             ),
+            Slot::RadioLink => (
+                t!("settings-radio-stations"),
+                t!("settings-radio-stations-detail"),
+            ),
             Slot::SubsonicLibrary => (t!("settings-subsonic-library"), SharedString::default()),
             Slot::Theme => (t!("settings-theme"), t!("settings-theme-detail")),
             Slot::Adaptive => (t!("settings-adaptive"), t!("settings-adaptive-detail")),
@@ -1023,6 +1088,14 @@ impl SettingsView {
             Slot::PlayerBarLayout => (
                 t!("settings-player-bar-layout"),
                 t!("settings-player-bar-layout-detail"),
+            ),
+            Slot::PlayerBarIsland => (
+                t!("settings-player-bar-island"),
+                t!("settings-player-bar-island-detail"),
+            ),
+            Slot::PlayerBarIslandPage => (
+                t!("settings-player-bar-island-page"),
+                t!("settings-player-bar-island-page-detail"),
             ),
             Slot::PlayerBarTransparent => (
                 t!("settings-player-bar-transparent"),
@@ -1077,6 +1150,10 @@ impl SettingsView {
                 t!("settings-blur-lyrics"),
                 t!("settings-blur-lyrics-detail"),
             ),
+            Slot::ScrollPlainLyrics => (
+                t!("settings-scroll-plain-lyrics"),
+                t!("settings-scroll-plain-lyrics-detail"),
+            ),
             Slot::Font => (
                 t!("settings-typeface"),
                 format!(
@@ -1089,7 +1166,6 @@ impl SettingsView {
             ),
             Slot::Motion => (t!("settings-motion"), t!("settings-motion-detail")),
             Slot::Pace => (t!("settings-pace"), t!("settings-pace-detail")),
-            Slot::Saver => (t!("settings-saver"), t!("settings-saver-detail")),
             #[cfg(any(target_os = "linux", target_os = "freebsd"))]
             Slot::ServerSideDecorations => (
                 t!("settings-server-side-decorations"),
@@ -1105,21 +1181,6 @@ impl SettingsView {
                 t!("settings-controls-side"),
                 t!("settings-controls-side-detail"),
             ),
-            #[cfg(not(target_os = "macos"))]
-            Slot::TrafficLights => (
-                t!("settings-traffic-light-controls"),
-                t!("settings-traffic-light-controls-detail"),
-            ),
-            #[cfg(any(
-                target_os = "windows",
-                target_os = "linux",
-                target_os = "freebsd",
-                target_os = "macos"
-            ))]
-            Slot::WindowRounding => (
-                t!("settings-window-rounding"),
-                t!("settings-window-rounding-detail"),
-            ),
             Slot::AdaptiveMenu => (
                 t!("settings-adaptive-menu"),
                 t!("settings-adaptive-menu-detail"),
@@ -1132,6 +1193,10 @@ impl SettingsView {
             Slot::SponsorBlock => (
                 t!("settings-sponsorblock"),
                 t!("settings-sponsorblock-detail"),
+            ),
+            Slot::SkipAiMusic => (
+                t!("settings-skip-ai-music"),
+                t!("settings-skip-ai-music-detail"),
             ),
             Slot::KeepTracks => (
                 t!("settings-keep-tracks"),
@@ -1259,6 +1324,8 @@ impl SettingsView {
                     "settings-discord-show-paused-detail",
                     "settings-discord-anonymous",
                     "settings-discord-anonymous-detail",
+                    "settings-discord-show-album",
+                    "settings-discord-show-album-detail",
                     "settings-discord-upload-covers",
                     "settings-discord-upload-covers-detail",
                     "settings-artwork-for-local-files",
@@ -1270,6 +1337,11 @@ impl SettingsView {
                 .join(" ")
                 .into(),
             ),
+            Slot::DiscordCoverOfficial => (
+                t!("settings-discord-cover-official"),
+                SharedString::default(),
+            ),
+            Slot::DiscordCoverServer => (t!("common-server-address"), SharedString::default()),
             Slot::Scrobbles => self.scrobbles_meta(cx),
             Slot::ScrobbleProvider => self.scrobble_provider_meta(cx)?,
             Slot::Keybind(index) => self.keybind_meta(index, cx)?,
@@ -1298,8 +1370,10 @@ impl SettingsView {
     fn slot_element(&self, slot: Slot, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         match slot {
             Slot::Startup => self.startup_row(cx),
+            Slot::LaunchAtLogin => self.launch_at_login_row(cx),
             Slot::Provider => self.provider_row(cx),
-            Slot::Entries => self.entries_row(cx),
+            Slot::Panels => self.panels_row(cx),
+            Slot::RowSize => self.row_size_row(cx),
             Slot::Language => self.language_row(cx),
             Slot::Tray => self.tray_row(cx),
             Slot::TrayIcon => self.tray_icon_row(cx),
@@ -1310,12 +1384,16 @@ impl SettingsView {
             Slot::LocalFolder => self.local_folder_row(cx),
             Slot::SubsonicLibrary => self.subsonic_library_row(cx),
             Slot::Folders => self.folders(cx),
+            Slot::RadioLink => self.radio_link_row(cx),
+            Slot::Stations => self.stations(cx),
             Slot::Theme | Slot::Icons | Slot::Corners => div().into_any_element(),
             Slot::Adaptive => self.adaptive_row(cx),
             Slot::CommunityThemes => self.community_themes_row(cx),
             Slot::Ambient => self.ambient_row(cx),
             Slot::Visualizer => self.visualizer_row(cx),
             Slot::PlayerBarLayout => div().into_any_element(),
+            Slot::PlayerBarIsland => self.player_bar_island_row(cx),
+            Slot::PlayerBarIslandPage => self.player_bar_island_page_row(cx),
             Slot::PlayerBarTransparent => self.player_bar_transparent_row(cx),
             Slot::PlayerBarTimeLeft => self.player_bar_time_left_row(cx),
             Slot::VisualizerScreens => self.visualizer_screens_row(cx),
@@ -1327,29 +1405,21 @@ impl SettingsView {
             Slot::PanelLyricsSize => self.panel_lyrics_size_row(cx),
             Slot::FullscreenLyricsSize => self.fullscreen_lyrics_size_row(cx),
             Slot::BlurLyrics => self.blur_lyrics_row(cx),
+            Slot::ScrollPlainLyrics => self.scroll_plain_lyrics_row(cx),
             Slot::Font => self.font_row(cx),
             Slot::Motion => self.motion_row(cx),
             Slot::Pace => self.pace_row(cx),
-            Slot::Saver => self.saver_row(cx),
             #[cfg(any(target_os = "linux", target_os = "freebsd"))]
             Slot::ServerSideDecorations => self.server_side_decorations_row(cx),
             #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
             Slot::Decorations => self.decorations_row(cx),
             #[cfg(not(target_os = "macos"))]
             Slot::Side => self.side_row(window, cx),
-            #[cfg(not(target_os = "macos"))]
-            Slot::TrafficLights => self.traffic_light_controls_row(window, cx),
-            #[cfg(any(
-                target_os = "windows",
-                target_os = "linux",
-                target_os = "freebsd",
-                target_os = "macos"
-            ))]
-            Slot::WindowRounding => self.window_rounding_row(window, cx),
             Slot::AdaptiveMenu => self.adaptive_menu_row(cx),
             Slot::Normalisation => self.playback_row(cx),
             Slot::Gapless => self.gapless_row(cx),
             Slot::SponsorBlock => self.sponsorblock_row(cx),
+            Slot::SkipAiMusic => self.skip_ai_music_row(cx),
             Slot::KeepTracks => self.keep_tracks_row(cx),
             Slot::CacheSize => self.cache_size_row(cx),
             Slot::CacheUsage => self.cache_usage_row(cx),
@@ -1384,6 +1454,8 @@ impl SettingsView {
             Slot::SessionsServer => self.sessions_server_row(cx),
             Slot::Discord => self.discord_card(window, cx),
             Slot::DiscordOptions => self.discord_options(cx),
+            Slot::DiscordCoverOfficial => self.discord_cover_official_row(cx),
+            Slot::DiscordCoverServer => self.discord_cover_server_row(cx),
             Slot::Scrobbles => div().into_any_element(),
             Slot::ScrobbleProvider => self.scrobble_provider_row(cx),
             Slot::Keybind(index) => self.keybind_row(index, cx),
@@ -1425,13 +1497,13 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Group { title, cards, rows } = group;
+        // a name wider than the column wraps onto more lines, since translations often run longer
         let heading = title.map(|key| {
-            group_label(
-                SharedString::from(format!("settings-group-{key}")),
-                i18n::lookup(key, None),
-                cx,
-            )
-            .into_any_element()
+            Label::new(i18n::lookup(key, None))
+                .eyebrow()
+                .flex_1()
+                .min_w_0()
+                .heading(SharedString::from(format!("settings-group-{key}")), 2)
         });
         let carded = cards.is_some();
         let cards = cards.map(|slot| {
@@ -1456,7 +1528,11 @@ impl SettingsView {
         });
 
         let body = div().flex().flex_col().children(cards).children(rows);
-        beside(heading, indent, !carded, body, window, cx)
+        Beside::new(body)
+            .when_some(heading, Beside::label)
+            .indent(indent)
+            .centred(!carded)
+            .into_any_element()
     }
 
     /// Lights `element` while it is the setting a search result just opened, in the fill the
@@ -1650,7 +1726,7 @@ impl SettingsView {
                 }
             })
             .collect::<Vec<_>>();
-        blocks.extend(self.footer(page, window, cx));
+        blocks.extend(self.footer(page, cx));
         let blocks = blocks
             .into_iter()
             .enumerate()
@@ -1677,11 +1753,10 @@ impl SettingsView {
         if hits.is_empty() {
             let empty = t!("search-no-matches");
             return div().child(
-                div()
-                    .id("settings-results-empty")
-                    .role(Role::Label)
-                    .aria_value(empty.clone())
-                    .child(Vacancy::new(empty).icon("icons/search.svg").py_6()),
+                Vacancy::new(empty)
+                    .icon("icons/search.svg")
+                    .py_6()
+                    .spoken("settings-results-empty"),
             );
         }
         let row = snapped(theme.metrics.list_row, window);
@@ -1917,7 +1992,7 @@ impl Render for SettingsView {
             || self.library_picker;
         match (dialog, self.grabbed) {
             (true, false) => {
-                window.focus(&self.focus, cx);
+                self.focus.focus_after_frame(window, cx);
                 self.grabbed = true;
             }
             (false, true) => self.grabbed = false,
@@ -1929,67 +2004,65 @@ impl Render for SettingsView {
             false => self.tab(window, cx),
         };
         let destination = Destination::Settings(self.page);
-        let heading = match self.searching() {
-            true => Heading {
-                named: Some(t!("settings-search-results")),
-                trailing: None,
-            },
-            false => Heading {
-                named: None,
-                trailing: match self.page.parent() {
-                    Some(_) => None,
-                    None => self.title_control(self.page.tab().lead(), cx),
-                },
-            },
+        let searching = self.searching();
+        let trailing = match (searching, self.page.parent()) {
+            (false, None) => self.title_control(self.page.tab().lead(), cx),
+            _ => None,
         };
+        let frame = SettingsFrame::new("settings", &self.scrollbar, destination)
+            .when(searching, |frame| {
+                frame.named(t!("settings-search-results"))
+            })
+            .when_some(trailing, SettingsFrame::trailing)
+            .child(body);
 
-        layout::frame(
-            &destination,
-            heading,
-            "settings",
-            &self.scrollbar,
-            body,
-            window,
-            cx,
-        )
-        .track_focus(&self.focus)
-        // the user taking the page in hand lets go of whatever it was holding in view
-        .on_scroll(cx.listener(|this, _, _, _| this.reveal = None))
-        .capture_any_mouse_down(cx.listener(|this, _, _, _| this.reveal = None))
-        // an action stops where it is handled unless told to go on, so an escape with nothing
-        // to close here goes on to the workspace
-        .on_action(cx.listener(|this, _: &Dismiss, _, cx| {
-            if !this.escape(cx) {
-                cx.propagate();
-            }
-        }))
-        // the library picker's keyboard: arrows walk the cursor, enter chooses; a closed
-        // picker passes every one of these on untouched
-        .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.library_walk(1, cx)))
-        .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| this.library_walk(-1, cx)))
-        .on_action(cx.listener(|this, _: &Activate, _, cx| this.library_activate(cx)))
-        .when_some(accounts, |this, accounts| {
-            this.child(self.account_modal(accounts, cx).into_any_element())
-        })
-        .when_some(code, |this, (code, url)| {
-            this.child(self.code_prompt(code, url, cx).into_any_element())
-        })
-        .when_some(manual_secret, |this, (slug, provider)| {
-            this.child(self.secret_prompt(slug, provider, cx).into_any_element())
-        })
-        .when(self.credentials_for.is_some(), |this| {
-            this.child(self.credentials_prompt(cx).into_any_element())
-        })
-        .when_some(self.scrobble_prompt, |this, service| {
-            this.child(self.scrobble_modal(service, cx).into_any_element())
-        })
-        .when_some(sign_in_for, |this, (slug, provider)| {
-            this.child(self.sign_in_prompt(slug, provider, cx).into_any_element())
-        })
-        .when_some(theme_delete, |this, modal| this.child(modal))
-        .when(self.library_picker, |this| {
-            this.child(self.library_modal(cx).into_any_element())
-        })
+        div()
+            .relative()
+            .size_full()
+            .child(frame)
+            .track_focus(&self.focus)
+            // the user taking the page in hand lets go of whatever it was holding in view
+            .on_scroll(cx.listener(|this, _, _, _| this.reveal = None))
+            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.reveal = None))
+            // an action stops where it is handled unless told to go on, so an escape with nothing
+            // to close here goes on to the workspace
+            .on_action(cx.listener(|this, _: &Dismiss, _, cx| {
+                if !this.escape(cx) {
+                    cx.propagate();
+                }
+            }))
+            // the library picker's keyboard: arrows walk the cursor and enter chooses, or on a
+            // server that reads several libraries space ticks and enter saves; a closed picker
+            // passes every one of these on untouched
+            .when(self.library_picker && self.reads_several(cx), |this| {
+                this.key_context(CHECKLIST_CONTEXT)
+            })
+            .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.library_walk(1, cx)))
+            .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| this.library_walk(-1, cx)))
+            .on_action(cx.listener(|this, _: &Activate, _, cx| this.library_activate(cx)))
+            .on_action(cx.listener(|this, _: &Submit, _, cx| this.library_save(cx)))
+            .when_some(accounts, |this, accounts| {
+                this.child(self.account_modal(accounts, cx).into_any_element())
+            })
+            .when_some(code, |this, (code, url)| {
+                this.child(self.code_prompt(code, url, cx).into_any_element())
+            })
+            .when_some(manual_secret, |this, (slug, provider)| {
+                this.child(self.secret_prompt(slug, provider, cx).into_any_element())
+            })
+            .when(self.credentials_for.is_some(), |this| {
+                this.child(self.credentials_prompt(cx).into_any_element())
+            })
+            .when_some(self.scrobble_prompt, |this, service| {
+                this.child(self.scrobble_modal(service, cx).into_any_element())
+            })
+            .when_some(sign_in_for, |this, (slug, provider)| {
+                this.child(self.sign_in_prompt(slug, provider, cx).into_any_element())
+            })
+            .when_some(theme_delete, |this, modal| this.child(modal))
+            .when(self.library_picker, |this| {
+                this.child(self.library_modal(cx).into_any_element())
+            })
     }
 }
 
@@ -1999,63 +2072,85 @@ fn result_key(page: SettingsPage, slot: Slot) -> String {
     format!("settings-result-{}-{slot:?}", page.id())
 }
 
-/// A group's heading: its icon, when it has one, before its name as an uppercase eyebrow.
-pub(super) fn group_heading(label: SharedString, icon: Option<&'static str>, cx: &App) -> Div {
-    ui::eyebrow_with(icon, label, cx).mb(cx.theme().metrics.pad)
-}
-
-/// A group's name as it stands in the column beside the group, read as a level two heading.
-pub(super) fn group_label(id: SharedString, label: SharedString, cx: &App) -> Stateful<Div> {
-    ui::eyebrow_with(None, label.clone(), cx)
-        .flex_1()
-        .min_w_0()
-        .id(id)
-        .role(Role::Heading)
-        .aria_level(2)
-        .aria_label(label)
-}
-
-/// Lays `body` out beside its `label` where the column has the room, and under it where it does
-/// not. With `centred` the label stands level with the body's first row, otherwise at its top,
-/// for a body that opens with cards. With no label the body takes the whole width, or keeps the
-/// label's column empty while `indent`.
-pub(super) fn beside(
+/// A group's body laid out beside its label where the column has the room, and under it where
+/// it does not. With no label the body takes the whole width, unless `indent` keeps the label's
+/// column empty.
+#[derive(IntoElement)]
+pub(super) struct Beside {
     label: Option<AnyElement>,
     indent: bool,
     centred: bool,
-    body: impl IntoElement,
-    window: &Window,
-    cx: &App,
-) -> AnyElement {
-    let theme = cx.theme();
-    let side = Layout::of(window, cx).room().fits(Room::Roomy);
-    if !side {
-        return div()
-            .flex()
-            .flex_col()
-            .children(label.map(|label| div().mb(theme.metrics.pad).child(label)))
-            .child(body)
-            .into_any_element();
-    }
-    if label.is_none() && !indent {
-        return body.into_any_element();
+    body: AnyElement,
+}
+
+impl Beside {
+    pub(super) fn new(body: impl IntoElement) -> Self {
+        Self {
+            label: None,
+            indent: false,
+            centred: false,
+            body: body.into_any_element(),
+        }
     }
 
-    div()
-        .flex()
-        .items_start()
-        .gap(theme.metrics.pad * 2.)
-        .child(
-            div()
-                .flex_none()
-                .w(theme.metrics.list_row * LABEL_COLUMN)
+    pub(super) fn label(mut self, label: impl IntoElement) -> Self {
+        self.label = Some(label.into_any_element());
+        self
+    }
+
+    /// Keeps the label's column empty when there is no label, so the body lines up with the
+    /// groups around it.
+    pub(super) fn indent(mut self, indent: bool) -> Self {
+        self.indent = indent;
+        self
+    }
+
+    /// Stands the label level with the body's first row rather than at its top, for a body
+    /// that opens with rows rather than cards.
+    pub(super) fn centred(mut self, centred: bool) -> Self {
+        self.centred = centred;
+        self
+    }
+}
+
+impl RenderOnce for Beside {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Self {
+            label,
+            indent,
+            centred,
+            body,
+        } = self;
+        let theme = cx.theme();
+        let side = Layout::of(window, cx).room().fits(Room::Roomy);
+        if !side {
+            return div()
                 .flex()
-                .map(|column| match centred {
-                    true => column.min_h(theme.metrics.list_row).items_center(),
-                    false => column.pt(theme.metrics.pad),
-                })
-                .children(label),
-        )
-        .child(div().flex_1().min_w_0().child(body))
-        .into_any_element()
+                .flex_col()
+                .children(label.map(|label| div().mb(theme.metrics.pad).child(label)))
+                .child(body)
+                .into_any_element();
+        }
+        if label.is_none() && !indent {
+            return body;
+        }
+
+        div()
+            .flex()
+            .items_start()
+            .gap(theme.metrics.pad * 2.)
+            .child(
+                div()
+                    .flex_none()
+                    .w(theme.metrics.list_row * LABEL_COLUMN)
+                    .flex()
+                    .map(|column| match centred {
+                        true => column.min_h(theme.metrics.list_row).items_center(),
+                        false => column.pt(theme.metrics.pad),
+                    })
+                    .children(label),
+            )
+            .child(div().flex_1().min_w_0().child(body))
+            .into_any_element()
+    }
 }

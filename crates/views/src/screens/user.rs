@@ -1,28 +1,26 @@
 use gpui::accesskit::Role;
 use gpui::prelude::*;
-use gpui::{
-    AnyElement, Context, Entity, Pixels, Render, ScrollHandle, SharedString, Window, div, px,
-};
+use gpui::{AnyElement, Context, Entity, Render, ScrollHandle, SharedString, Window, div};
 use i18n::t;
-use state::{Playback, Profile};
-use ui::{ActiveTheme as _, Card, Scrollbar, Scroller, heading, vacant};
+use state::{Playback, Profile, Shelf};
+use ui::{ActiveTheme as _, Card, Label, Scrollbar, Steady};
 
 use crate::chrome::Chrome;
 use crate::shared::album_grid::CardGrid;
 use crate::shared::cards;
-use crate::shared::cells;
+use crate::shared::format;
 use crate::shared::hero::{HeroMetaStrip, PageHero};
+use crate::shared::page::Page;
 use crate::shared::trouble;
 
 const FALLBACK: &str = "icons/user.svg";
 const PENDING: usize = 6;
-const STEADY: Pixels = px(0.5);
 
 pub(crate) struct UserView {
     profile: Entity<Profile>,
     playback: Entity<Playback>,
     scrollbar: Entity<Scrollbar>,
-    width: Pixels,
+    width: Steady,
 }
 
 impl UserView {
@@ -50,7 +48,7 @@ impl UserView {
             profile,
             playback,
             scrollbar: cx.new(|_| Scrollbar::new(ScrollHandle::new()).watching(id)),
-            width: Pixels::ZERO,
+            width: Steady::default(),
         }
     }
 
@@ -64,11 +62,11 @@ impl UserView {
 
         let mut strip = HeroMetaStrip::new();
         if let Some(followers) = user.and_then(|user| user.followers) {
-            let value = cells::count(followers);
+            let value = format::count(followers);
             strip = strip.text(t!("user-followers", count = followers, value = &value));
         }
         if let Some(following) = user.and_then(|user| user.following) {
-            let value = cells::count(following);
+            let value = format::count(following);
             strip = strip.text(t!("user-following", count = following, value = &value));
         }
 
@@ -85,7 +83,7 @@ impl UserView {
         let profile = self.profile.read(cx);
         let loading = profile.is_loading();
         let listed = profile.playlists();
-        let layout = CardGrid::layout(self.width, window);
+        let layout = CardGrid::layout(self.width.get(), window);
 
         let total = listed.len();
         let cards = match loading {
@@ -118,20 +116,15 @@ impl UserView {
             .gap_4()
             .child({
                 let label = t!("user-playlists");
-                heading(label.clone(), cx)
-                    .id("user-playlists-heading")
-                    .role(Role::Heading)
-                    .aria_level(2)
-                    .aria_label(label)
+                Label::new(label)
+                    .title()
+                    .heading("user-playlists-heading", 2)
             })
             .when(empty, |this| {
-                let label = t!("user-playlists-empty");
                 this.child(
-                    div()
-                        .id("user-playlists-empty")
-                        .role(Role::Status)
-                        .aria_label(label.clone())
-                        .child(vacant(label, cx)),
+                    Label::new(t!("user-playlists-empty"))
+                        .vacant()
+                        .status("user-playlists-empty"),
                 )
             })
             .when(!empty, |this| {
@@ -153,7 +146,7 @@ impl UserView {
     /// the same profile again is the retry, since a failed load leaves the page empty.
     fn failure(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let id = self.profile.read(cx).id()?.to_owned();
-        let reason = match trouble::unreachable(&id, cx) {
+        let reason = match trouble::unreachable(Shelf::Streaming, cx) {
             true => None,
             false => Some(self.profile.read(cx).error()?.to_owned()),
         };
@@ -191,22 +184,18 @@ impl Render for UserView {
 
         let theme = *cx.theme();
         let pad = theme.metrics.inset;
-        let room = cells::content_width(window, pad * 2., cx);
-        if (room - self.width).abs() >= STEADY {
-            self.width = room;
-        }
+        let room = Page::content_width(window, pad * 2., cx);
+        self.width.follow(room);
 
         div()
             .flex()
             .flex_col()
             .size_full()
             .child(
-                Scroller::new("user-page", &self.scrollbar)
+                Page::new("user-page", &self.scrollbar)
                     .hold()
-                    .bottom_inset(crate::chrome::Chrome::track_bottom(cx))
-                    .top_inset(crate::chrome::Chrome::sheet_corners(cx).top_right)
+                    .side(pad)
                     .py(pad)
-                    .px(pad + crate::chrome::Chrome::margin(window, cx))
                     .child(
                         div()
                             .flex()

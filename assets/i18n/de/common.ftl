@@ -22,6 +22,8 @@ common-copy = Kopieren
 common-paste = Einsetzen
 common-show-all = Alle anzeigen
 common-show-less = Weniger anzeigen
+common-open-named = { $name } öffnen
+shelf-earlier = Früher
 common-local-files = Lokale Dateien
 common-server-address = Serveradresse
 common-api-key = API-Schlüssel
@@ -29,6 +31,13 @@ common-not-now = Nicht jetzt
 common-not-connected = Nicht verbunden
 common-sonora = Sonora
 common-more-count = +{ $count }
+option-variants = Varianten von { $name }
+table-sorted-ascending = Aufsteigend sortiert
+table-sorted-descending = Absteigend sortiert
+range-from = Von
+range-to = Bis
+rail-back = Zurückblättern
+rail-forward = Weiterblättern
 number-group = { "." }
 
 # units
@@ -36,21 +45,26 @@ unit-percent = { $value } %
 unit-db = { $value } dB
 unit-hz = { $value } Hz
 unit-khz = { $value } kHz
+unit-bpm = { $value } BPM
 unit-kbps = { $value } kbit/s
 unit-gb = { $value } GB
 unit-mb = { $value } MB
-unit-fps = { $value } FPS
 unit-px = { $value } px
 runtime-seconds = { $seconds } s
 runtime-minutes = { $minutes } min { $seconds } s
 runtime-hours = { $hours } h { $minutes } min
 
 # navigation
-nav-history = Wiedergabeverlauf
+nav-history = Verlauf
 nav-home = Start
+nav-new = Redaktionstipps
 nav-search = Suche
+nav-releases = Neuerscheinungen
 nav-library = Deine Bibliothek
+sidebar-library = Bibliothek
 nav-settings = Einstellungen
+account-manage = Konten verwalten
+account-label-numbered = { $label } ({ $number })
 nav-songs = Songs
 nav-albums = Alben
 nav-playlists = Playlists
@@ -58,6 +72,7 @@ nav-artists = Künstler
 nav-local = Lokale Musik
 nav-back = Zurück
 nav-forward = Vorwärts
+nav-trail = Navigationsverlauf
 nav-sidebar = Seitenleiste umschalten
 nav-sidebar-right = Songtext und Warteschlange ein- oder ausblenden
 nav-pinned = Angeheftet
@@ -84,6 +99,18 @@ library-local-unconfigured = Richte deine lokale Bibliothek ein
 
 # app menu
 app-refresh = Aktualisieren
+app-dev-badge = dev
+app-dev-build = Entwicklungsversion
+app-dev-build-branch = Entwicklungsversion von { $branch }
+downloads-active = Wird heruntergeladen
+downloads-left = { $count ->
+    [one] Noch { $count } Song
+   *[other] Noch { $count } Songs
+}
+downloads-eta = Noch etwa { $minutes } Min.
+downloads-paused = Vom Dienst pausiert, weiter in { $seconds } s
+downloads-cancel = Download abbrechen
+downloads-cancel-all = Alle Downloads abbrechen
 app-sign-out = Abmelden
 app-quit = Beenden
 app-settings = Einstellungen …
@@ -96,6 +123,8 @@ app-window = Fenster
 app-close-window = Fenster schließen
 app-minimize = Im Dock ablegen
 app-zoom = Zoomen
+window-maximize = Maximieren
+window-restore = Wiederherstellen
 
 # tray menu
 tray-show = Sonora anzeigen
@@ -110,6 +139,8 @@ column-artist = Künstler
 column-album = Album
 column-genre = Genre
 column-date-added = Hinzugefügt am
+column-date-liked = Favorisiert am
+column-random = Zufällig
 column-added-by = Hinzugefügt von
 column-modified = Geändert
 column-length = Länge
@@ -131,18 +162,22 @@ filter-album = Albumtitel filtern
 filter-reset = Filter zurücksetzen
 filter-duration = Dauer
 filter-year = Jahr
+filter-tracks = Titel
 filter-hide-explicit = Explizite ausblenden
 filter-favorites = Nur Favoriten
 filter-downloaded = Heruntergeladen
 filter-owned = Von dir
+filter-local-only = Nur lokal
+filter-streaming-only = Nur Streaming
 
 # view
 view-list = Liste
-view-cards = Karten
+view-cards = Raster
 
 # toolbar
 tool-sort = Sortieren
 tool-filters = Filter
+tool-account = Konto
 
 # release kinds
 release-album = Album
@@ -179,6 +214,11 @@ count-songs =
         [one] { $count } Song
        *[other] { $count } Songs
     }
+count-releases =
+    { $count ->
+        [one] { $count } Veröffentlichung
+       *[other] { $count } Veröffentlichungen
+    }
 count-tracks =
     { $count ->
         [one] { $count } Titel
@@ -192,6 +232,7 @@ date-minutes-ago = Vor { $count } Minuten
 date-today = Heute um { $time }
 date-yesterday = Gestern um { $time }
 date-time = { $date }, { $time }
+date-month-year = { $month } { $year }
 date-full = { $day }. { $month } { $year }
 month-1 = Jan.
 month-2 = Feb.

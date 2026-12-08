@@ -25,6 +25,8 @@ player-mute = Mute
 player-unmute = Unmute
 player-previous = Previous track
 player-next = Next track
+player-previous-station = Previous station
+player-next-station = Next station
 player-fullscreen = Now playing
 player-fullscreen-leave = Leave Now playing
 player-time-left = -{ $time }
@@ -83,6 +85,7 @@ fullscreen-panels = Now playing views
 
 # play button
 play-pause = Pause
+play-stop = Stop
 play-resume = Resume
 signal-path-codec-alac = ALAC
 signal-path-codec-pcm = PCM
@@ -96,10 +99,10 @@ lyrics-missing = No lyrics found, sorry!
 lyrics-instrumental = This song is instrumental
 lyrics-failed = Could not reach the lyrics service
 lyrics-follow = Follow the song again
+lyrics-copy = Copy lyrics
 lyrics-source = Lyrics from { $source }
 lyrics-source-local = Lyrics from the local file
 lyrics-writers = Written by { $writers }
-lyrics-via = Via { $service }
 lyrics-instrumental-break = Instrumental break
 
 mini-player-title = Sonora mini player
