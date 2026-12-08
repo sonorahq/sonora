@@ -1564,12 +1564,13 @@ mod tests {
                 "contentRating": "explicit",
                 "genreNames": ["Alternative", "Music"],
                 "playParams": { "id": "1440857781", "kind": "song" },
-                "artwork": { "url": "https://is1.mzstatic.com/a/{w}x{h}bb.{f}" }
+                "artwork": { "url": "https://is1.mzstatic.com/a/{w}x{h}bb.{f}" },
+                "isrc": "USQW18300001"
             },
             "relationships": {
                 "artists": { "data": [{ "id": "555", "attributes": { "name": "New Order" } }] },
                 "albums": { "data": [{ "id": "888" }] }
-            }
+            },
         })
     }
 
