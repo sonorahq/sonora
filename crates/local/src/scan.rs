@@ -42,6 +42,7 @@ pub struct Scanned {
     pub albums: Vec<Album>,
     pub artists: Vec<SavedArtist>,
     pub portraits: HashMap<String, String>,
+    pub banners: HashMap<String, String>,
     pub report: ScanReport,
 }
 
@@ -61,7 +62,8 @@ pub(super) struct Folder {
     pub mtime: i64,
     /// Whether the index was trusted for its contents, which also settles its art.
     pub known: bool,
-    /// The files in it named like album art or a portrait. Only a folder listed from disk has them.
+    /// The files in it named like album art, a portrait or a banner. Only a folder listed from
+    /// disk has them.
     pub images: Vec<PathBuf>,
 }
 
@@ -76,12 +78,13 @@ pub(super) struct Reading {
     pub fresh: bool,
 }
 
-/// What a folder answered about its album art and an artist portrait.
+/// What a folder answered about its album art and an artist portrait and banner.
 pub(super) struct Look {
     pub path: PathBuf,
     pub mtime: i64,
     pub cover: Option<String>,
     pub portrait: Option<String>,
+    pub banner: Option<String>,
     pub fresh: bool,
 }
 
@@ -202,6 +205,7 @@ fn scan_running(
             mtime: seen.mtime,
             cover: seen.cover.clone(),
             portrait: seen.portrait.clone(),
+            banner: seen.banner.clone(),
             fresh: false,
         });
     }
@@ -259,7 +263,7 @@ fn scan_running(
     let changes = Changes::between(&remembered, &readings, &looks, &reached);
     hang_folder_art(&mut readings, &looks, cache_dir);
     let opened = readings.iter().filter(|reading| reading.fresh).count();
-    scanned.portraits = name_portraits(&looks, &readings);
+    (scanned.portraits, scanned.banners) = name_artist_art(&looks, &readings);
     let parsed: Vec<Tagged> = readings.into_iter().map(|reading| reading.tagged).collect();
     scanned.albums = group_albums(&parsed, &looks);
     scanned.artists = group_artists(&parsed, &scanned.portraits, &scanned.albums);
@@ -454,10 +458,10 @@ where
     })
 }
 
-/// Settles every folder's album art and, for a folder named after an artist, its portrait. A
-/// folder the index was trusted for answers from the index. The rest answer from the images the
-/// walk saw while listing them, so this touches no disk. A folder matching no artist is recorded
-/// without a portrait, so a folder that only becomes an artist's later needs a `Changed` scan.
+/// Settles every folder's album art and, for a folder named after an artist, its portrait and
+/// banner. A folder the index was trusted for answers from the index. The rest answer from the
+/// images the walk saw while listing them, so this touches no disk. A folder matching no artist is
+/// recorded without either, so a folder that only becomes an artist's later needs a `Changed` scan.
 fn look_at_folders(
     folders: &[Folder],
     remembered: &Remembered,
@@ -477,15 +481,22 @@ fn look_at_folders(
                 .known
                 .then(|| remembered.folders.get(&folder.path))
                 .flatten();
-            let (cover, portrait) = match known {
-                Some(seen) => (seen.cover.clone(), seen.portrait.clone()),
-                None => (
-                    wire::cover_among(&folder.images),
-                    named
-                        .contains(&wire::artist_id(&folder_name(&folder.path)))
-                        .then(|| wire::portrait_among(&folder.images))
-                        .flatten(),
+            let (cover, portrait, banner) = match known {
+                Some(seen) => (
+                    seen.cover.clone(),
+                    seen.portrait.clone(),
+                    seen.banner.clone(),
                 ),
+                None => {
+                    let artist = named.contains(&wire::artist_id(&folder_name(&folder.path)));
+                    (
+                        wire::cover_among(&folder.images),
+                        artist
+                            .then(|| wire::portrait_among(&folder.images))
+                            .flatten(),
+                        artist.then(|| wire::banner_among(&folder.images)).flatten(),
+                    )
+                }
             };
             progress.read();
             Look {
@@ -493,6 +504,7 @@ fn look_at_folders(
                 mtime: folder.mtime,
                 cover,
                 portrait,
+                banner,
                 fresh: known.is_none(),
             }
         })
@@ -532,8 +544,12 @@ fn folder_art(looks: &[Look]) -> HashMap<&Path, &String> {
         .collect()
 }
 
-/// Files each portrait under the artist its folder is named after, first one in walk order.
-fn name_portraits(looks: &[Look], readings: &[Reading]) -> HashMap<String, String> {
+/// Files each portrait and banner under the artist its folder is named after, first one in walk
+/// order.
+fn name_artist_art(
+    looks: &[Look],
+    readings: &[Reading],
+) -> (HashMap<String, String>, HashMap<String, String>) {
     let artists: HashSet<String> = readings
         .iter()
         .flat_map(|reading| reading.tagged.track.artist_refs.iter())
@@ -541,17 +557,25 @@ fn name_portraits(looks: &[Look], readings: &[Reading]) -> HashMap<String, Strin
         .collect();
 
     let mut portraits = HashMap::new();
+    let mut banners = HashMap::new();
     for look in looks {
-        let Some(portrait) = &look.portrait else {
+        if look.portrait.is_none() && look.banner.is_none() {
             continue;
-        };
+        }
         let artist = wire::artist_id(&folder_name(&look.path));
         if !artists.contains(&artist) {
             continue;
         }
-        portraits.entry(artist).or_insert_with(|| portrait.clone());
+        if let Some(portrait) = &look.portrait {
+            portraits
+                .entry(artist.clone())
+                .or_insert_with(|| portrait.clone());
+        }
+        if let Some(banner) = &look.banner {
+            banners.entry(artist).or_insert_with(|| banner.clone());
+        }
     }
-    portraits
+    (portraits, banners)
 }
 
 /// Groups tracks into albums by the id each one carries, in scan order. An album is credited to
@@ -1471,5 +1495,102 @@ mod tests {
 
         assert_eq!(second.tracks.len(), 5);
         assert_eq!(second.albums[0].release_type, ReleaseType::Ep);
+    }
+
+    #[test]
+    fn an_artist_folder_banner_is_picked_up_without_replacing_cover_or_portrait() {
+        let _scanning = alone();
+        let (root, dir, index) = scratch();
+        let artist_dir = dir.join("Radiohead");
+        let album_dir = artist_dir.join("OK Computer");
+        fs::create_dir_all(&album_dir).unwrap();
+        flac(
+            &album_dir.join("01.flac"),
+            &[
+                "ALBUM=OK Computer",
+                "ALBUMARTIST=Radiohead",
+                "ARTIST=Radiohead",
+                "TITLE=Airbag",
+            ],
+        );
+        let banner = artist_dir.join("Banner.png");
+        fs::write(&banner, [0x89, b'P', b'N', b'G']).unwrap();
+
+        let roots = std::slice::from_ref(&dir);
+        let first = scan(roots, root.path(), &index);
+        let artist_id = wire::artist_id("Radiohead");
+        let expected = format!("file://{}", banner.display());
+
+        assert_eq!(
+            first.banners.get(&artist_id).map(String::as_str),
+            Some(expected.as_str())
+        );
+        assert!(!first.portraits.contains_key(&artist_id));
+        assert_eq!(first.albums[0].cover, None);
+
+        // A cached quick scan returns the banner from the folder index.
+        let cached = scan(roots, root.path(), &index);
+        assert_eq!(
+            cached.banners.get(&artist_id).map(String::as_str),
+            Some(expected.as_str())
+        );
+    }
+
+    #[test]
+    fn an_older_folder_index_without_banners_picks_up_existing_banner_files() {
+        let _scanning = alone();
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("music");
+        let artist_dir = dir.join("Radiohead");
+        let album_dir = artist_dir.join("In Rainbows");
+        fs::create_dir_all(&album_dir).unwrap();
+        flac(
+            &album_dir.join("01.flac"),
+            &[
+                "ALBUM=In Rainbows",
+                "ALBUMARTIST=Radiohead",
+                "ARTIST=Radiohead",
+                "TITLE=15 Step",
+            ],
+        );
+        let banner = artist_dir.join("banner.jpg");
+        fs::write(&banner, [0xFF, 0xD8, 0xFF]).unwrap();
+
+        // Seed a cache database from before `local_dirs` had a `banner` column.
+        let database = root.path().join("index.sqlite");
+        let connection = rusqlite::Connection::open(&database).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE local_dirs (
+                     path TEXT PRIMARY KEY,
+                     parent TEXT NOT NULL,
+                     mtime INTEGER NOT NULL,
+                     cover TEXT,
+                     portrait TEXT
+                 );",
+            )
+            .unwrap();
+        let stamp = folder_stamp(&fs::metadata(&artist_dir).unwrap()).unwrap();
+        connection
+            .execute(
+                "INSERT INTO local_dirs (path, parent, mtime, cover, portrait) VALUES (?, ?, ?, NULL, NULL)",
+                rusqlite::params![
+                    artist_dir.to_string_lossy(),
+                    dir.to_string_lossy(),
+                    stamp
+                ],
+            )
+            .unwrap();
+        drop(connection);
+
+        let index = Index::new(storage::Cache::at(database));
+        let scanned = scan(std::slice::from_ref(&dir), root.path(), &index);
+        let artist_id = wire::artist_id("Radiohead");
+        let expected = format!("file://{}", banner.display());
+
+        assert_eq!(
+            scanned.banners.get(&artist_id).map(String::as_str),
+            Some(expected.as_str())
+        );
     }
 }

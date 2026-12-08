@@ -174,6 +174,7 @@ search-open-link = Open link in Sonora
 search-recent = Recent searches
 search-forget = Remove from history
 genre-empty = Nothing to show here yet
+genre-featured = Featured
 search-best-match = Best match
 search-no-matches = No matches
 search-results = Results
@@ -303,6 +304,23 @@ releases-no-artists = Follow artists to see their new releases here.
 releases-filtered = No releases of these types.
 releases-not-loaded = New releases could not be loaded.
 releases-load-more = Load more
+releases-this-week = This week
+releases-last-week = Last week
+releases-month = { $month ->
+    [1] January
+    [2] February
+    [3] March
+    [4] April
+    [5] May
+    [6] June
+    [7] July
+    [8] August
+    [9] September
+    [10] October
+    [11] November
+   *[12] December
+}
+releases-month-year = { releases-month } { $year }
 releases-unsupported = This service doesn't support New Releases yet.
 releases-guest = New Releases is unavailable in guest mode. Without a signed-in account, Sonora can't see which artists you follow.
 releases-offline = Reconnect to finish loading new releases.

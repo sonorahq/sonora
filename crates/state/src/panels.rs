@@ -34,6 +34,8 @@ pub enum Variant {
 pub enum Item {
     Home,
     Search,
+    /// The page of what the provider's editors picked as new.
+    Picks,
     Upcoming,
     Releases,
     History,
@@ -116,9 +118,10 @@ impl Slot {
 }
 
 impl Item {
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 23] = [
         Self::Home,
         Self::Search,
+        Self::Picks,
         Self::Upcoming,
         Self::Releases,
         Self::History,
@@ -147,6 +150,7 @@ impl Item {
         match self {
             Self::Home => "home",
             Self::Search => "search",
+            Self::Picks => "new",
             Self::Upcoming => "upcoming",
             Self::Releases => "releases",
             Self::History => "history",
@@ -367,7 +371,9 @@ fn usual(item: Item) -> Slot {
     match Panels::default().find(item) {
         Some((slot, _)) => slot,
         None => match item {
-            Item::Upcoming | Item::Releases | Item::Settings | Item::Equalizer => Slot::Sidebar,
+            Item::Picks | Item::Upcoming | Item::Releases | Item::Settings | Item::Equalizer => {
+                Slot::Sidebar
+            }
             Item::Members => Slot::Player,
             _ => Slot::TitleEnd,
         },
@@ -379,17 +385,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn release_pages_are_optional_and_keep_their_order_when_added() {
+    fn release_and_editor_pages_are_optional_and_keep_their_order_when_added() {
         let mut panels = Panels::default();
-        assert!(panels.unplaced().contains(&Item::Upcoming));
-        assert!(panels.unplaced().contains(&Item::Releases));
+        let available = panels.unplaced();
+        assert!(available.contains(&Item::Picks));
+        assert!(available.contains(&Item::Upcoming));
+        assert!(available.contains(&Item::Releases));
         assert_eq!(panels.show(Item::Releases), Some(Slot::Sidebar));
         assert_eq!(panels.show(Item::Upcoming), Some(Slot::Sidebar));
+        assert_eq!(panels.show(Item::Picks), Some(Slot::Sidebar));
         let sidebar = panels.slot(Slot::Sidebar);
         assert!(
             sidebar
-                .windows(2)
-                .any(|pair| pair == [Item::Upcoming, Item::Releases])
+                .windows(3)
+                .any(|items| items == [Item::Picks, Item::Upcoming, Item::Releases])
         );
     }
 

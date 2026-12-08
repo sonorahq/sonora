@@ -1,18 +1,20 @@
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Axis, ClickEvent, Context, Div, ElementId, Entity, Pixels, SharedString,
-    StyleRefinement, WeakEntity, Window, div, linear_color_stop, linear_gradient, px,
+    StyleRefinement, WeakEntity, Window, div, linear_color_stop, linear_gradient, px, svg,
 };
 use std::hash::{DefaultHasher, Hash, Hasher as _};
 use std::rc::Rc;
 
-use music::{GenreItem, GenreSection};
+use i18n::t;
+use music::{GenreItem, GenreSection, SectionLink};
+use router::{Destination, Link as _};
 use state::Playback;
 use ui::{
     ActiveTheme as _, Button, Card, Deck, Hold, Label, Mode, RailScroll, Skeleton, Text, snapped,
 };
 
-use crate::shared::album_grid::{CardGrid, CardLayout};
+use crate::shared::album_grid::CardGrid;
 use crate::shared::cards;
 
 const PLATE: Pixels = px(260.);
@@ -27,12 +29,17 @@ const HEADING_GAP: Pixels = px(12.);
 const LEADING: f32 = 1.4;
 const HEADING: Pixels = px(140.);
 const RAIL_STATE: SharedString = SharedString::new_static("rail-state");
+/// The hover group of a shelf heading that opens a page, which lights its chevron.
+const MORE: &str = "shelf-more";
 
 pub(crate) struct Shelves {
     id: &'static str,
     playback: Entity<Playback>,
     /// Counts the resets, so the rails of a new set of sections start over at their first card.
     generation: u64,
+    /// Whether a shelf with more cards than fit across shows them all in rows, instead of
+    /// behind a sideways scroller.
+    whole: bool,
 }
 
 impl Shelves {
@@ -41,7 +48,15 @@ impl Shelves {
             id,
             playback,
             generation: 0,
+            whole: false,
         }
+    }
+
+    /// Shows every card of a crowded shelf in rows rather than in a sideways scroller, for a
+    /// page with so few shelves that scrolling one sideways would leave the rest of it empty.
+    /// The cards are not virtualized, so this is for shelves of a few dozen.
+    pub(crate) fn whole(&mut self, whole: bool) {
+        self.whole = whole;
     }
 
     fn tag(&self, kind: &str, place: usize) -> SharedString {
@@ -67,9 +82,13 @@ impl Shelves {
                             .h(theme.text(Text::Large))
                             .rounded(theme.radius),
                     )
-                    .child(skeletons(width, layout, theme.metrics.inset, |place| {
-                        self.tag("pending", shelf * 100 + place)
-                    }))
+                    .child(skeletons(
+                        width,
+                        layout.card,
+                        layout.columns,
+                        theme.metrics.inset,
+                        |place| self.tag("pending", shelf * 100 + place),
+                    ))
                     .into_any_element()
             })
             .collect()
@@ -109,6 +128,7 @@ impl Shelves {
                 let shelves = view.read(cx);
 
                 match mode {
+                    Mode::Grid if shelves.whole => shelves.rows(place, section, width, window, cx),
                     Mode::Grid => shelves.rail(place, &sections, width, &holder),
                     Mode::List => shelves.lane(place, section, width, window, cx),
                 }
@@ -133,16 +153,33 @@ impl Shelves {
         let theme = *cx.theme();
         let head = head(window, cx) + HEADING_GAP;
         let body = match mode {
-            Mode::Grid => Card::tile_height(CardGrid::layout(width, window).card, window, cx),
+            Mode::Grid => {
+                let layout = CardGrid::layout(width, window);
+                let rows = match self.whole {
+                    true => section.items.len().div_ceil(layout.columns).max(1),
+                    false => 1,
+                };
+                Card::tile_height(layout.card, window, cx) * rows as f32
+                    + RAIL_GAP * (rows - 1) as f32
+            }
             Mode::List => {
                 let lanes = lanes(width);
-                let rows = section.items.len().min(lanes * ROWS).div_ceil(lanes);
+                let rows = self.listed(section, lanes).div_ceil(lanes);
                 let row = snapped(theme.metrics.list_row, window);
                 row * rows as f32 + LANE_GAP * rows.saturating_sub(1) as f32
             }
         };
 
         head + body
+    }
+
+    /// How many of a section's items its list shows across `lanes` columns: the first `ROWS`
+    /// rows of a shelf, or all of them where shelves are shown whole.
+    fn listed(&self, section: &GenreSection, lanes: usize) -> usize {
+        match self.whole {
+            true => section.items.len(),
+            false => section.items.len().min(lanes * ROWS),
+        }
     }
 
     /// Lays out a section as inset columns without horizontal scrolling.
@@ -155,7 +192,7 @@ impl Shelves {
         cx: &App,
     ) -> AnyElement {
         let lanes = lanes(width);
-        let total = section.items.len().min(lanes * ROWS);
+        let total = self.listed(section, lanes);
         let cards = section
             .items
             .iter()
@@ -178,9 +215,52 @@ impl Shelves {
             .child(
                 PagedHead::new(self.id, i18n::translate(&section.title))
                     .place(place)
+                    .more(section.more.as_ref().map(destination))
                     .h(head(window, cx)),
             )
             .child(spread(cards, lanes))
+            .into_any_element()
+    }
+
+    /// A section's heading over all of its cards, in as many rows of the card grid as they take.
+    fn rows(
+        &self,
+        place: usize,
+        section: &GenreSection,
+        width: Pixels,
+        window: &Window,
+        cx: &App,
+    ) -> AnyElement {
+        let layout = CardGrid::layout(width, window);
+        let total = section.items.len();
+        let rows = section
+            .items
+            .chunks(layout.columns)
+            .enumerate()
+            .map(|(row, items)| {
+                CardGrid::new(layout).children(items.iter().enumerate().map(|(column, item)| {
+                    let index = row * layout.columns + column;
+                    self.card(place * 100 + index, item, cx)
+                        .tile(layout.card)
+                        .flat()
+                        .aria_position_in_set(index + 1)
+                        .aria_size_of_set(total)
+                        .into_any_element()
+                }))
+            });
+
+        div()
+            .flex()
+            .flex_col()
+            .px(cx.theme().metrics.inset)
+            .gap_3()
+            .child(
+                PagedHead::new(self.id, i18n::translate(&section.title))
+                    .place(place)
+                    .more(section.more.as_ref().map(destination))
+                    .h(head(window, cx)),
+            )
+            .child(div().flex().flex_col().gap(RAIL_GAP).children(rows))
             .into_any_element()
     }
 
@@ -200,6 +280,7 @@ impl Shelves {
 
         CardRail::new(self.id, place, i18n::translate(&section.title), width)
             .subject(self.generation)
+            .more(section.more.as_ref().map(destination))
             .cards(section.items.len(), move |index, _, cx| {
                 let view = drawn.upgrade()?;
                 let item = feed.get(place)?.items.get(index)?;
@@ -360,17 +441,27 @@ fn heading_line(window: &Window, cx: &App) -> Pixels {
     )
 }
 
+/// How far below the middle of a title's capitals the middle of its lowercase letters sits. A
+/// glyph centred on the title's line moves down by this much to sit on the lowercase, which is
+/// what the eye reads as the middle of a mostly lowercase title.
+fn lowercase_drop(window: &Window, cx: &App) -> Pixels {
+    let size = cx.theme().text(Text::Title);
+    let text = window.text_system();
+    let font = text.resolve_font(&window.text_style().font());
+    window.pixel_snap((text.cap_height(font, size) - text.x_height(font, size)) / 2.)
+}
+
 fn head(window: &Window, cx: &App) -> Pixels {
     let theme = *cx.theme();
 
     snapped(theme.text(Text::Title) * LEADING, window).max(theme.metrics.control_small)
 }
 
-/// The gap between a rail's cards that makes `layout.columns` of them span `width` exactly.
-/// A rail of one column keeps the usual gap to the card after it.
-fn row_gap(width: Pixels, layout: CardLayout) -> Pixels {
-    match layout.columns > 1 {
-        true => (width - layout.card * layout.columns as f32) / (layout.columns - 1) as f32,
+/// The gap between a rail's cards that makes `columns` of them, each `card` wide, span `width`
+/// exactly. A rail of one column keeps the usual gap to the card after it.
+fn row_gap(width: Pixels, card: Pixels, columns: usize) -> Pixels {
+    match columns > 1 {
+        true => (width - card * columns as f32) / (columns - 1) as f32,
         false => RAIL_GAP,
     }
 }
@@ -406,6 +497,10 @@ pub(crate) struct CardRail {
     /// A hash of what the rail recommends from, so it starts over at its first card for
     /// another one.
     subject: u64,
+    /// Whether the rail holds featured picks, which stand larger and wear an eyebrow.
+    featured: bool,
+    /// The page the rail is the first row of, which its title opens.
+    more: Option<Destination>,
 }
 
 /// A section title with optional previous and next paging arrows centred on its line.
@@ -416,6 +511,9 @@ pub(crate) struct PagedHead {
     title: SharedString,
     base: Div,
     arrows: Option<[(bool, Option<PagingClick>); 2]>,
+    /// The page the section is the first row of. With one, the title and a chevron after it
+    /// are the link that opens it.
+    more: Option<Destination>,
 }
 
 impl CardRail {
@@ -430,6 +528,8 @@ impl CardRail {
             width,
             cards: None,
             subject: 0,
+            featured: false,
+            more: None,
         }
     }
 
@@ -439,6 +539,19 @@ impl CardRail {
         let mut hasher = DefaultHasher::new();
         subject.hash(&mut hasher);
         self.subject = hasher.finish();
+        self
+    }
+
+    /// Makes the rail's title the link to `more`, the page the rail is the first row of.
+    pub(crate) fn more(mut self, more: Option<Destination>) -> Self {
+        self.more = more;
+        self
+    }
+
+    /// Makes the rail one of featured picks: two thirds as many cards across as a shelf shows,
+    /// so each stands larger, with room for the eyebrow each wears over its title.
+    pub(crate) fn featured(mut self) -> Self {
+        self.featured = true;
         self
     }
 
@@ -462,18 +575,32 @@ impl RenderOnce for CardRail {
             width,
             cards,
             subject,
+            featured,
+            more,
         } = self;
         let layout = CardGrid::layout(width, window);
-        let card = layout.card;
-        let tall = Card::tile_height(card, window, cx);
+        let (card, columns) = match featured {
+            true => {
+                let columns = (layout.columns * 2 / 3).max(1);
+                let card = (width - RAIL_GAP * (columns - 1) as f32) / columns as f32;
+                (card, columns)
+            }
+            false => (layout.card, layout.columns),
+        };
+        let tall = Card::tile_height(card, window, cx)
+            + match featured {
+                true => Card::eyebrow_height(window, cx),
+                false => Pixels::ZERO,
+            };
         let inset = cx.theme().metrics.inset;
         let rail = div().flex().flex_col().gap_3();
         let head = PagedHead::new(tag, title)
             .place(place)
+            .more(more)
             .px(inset)
             .h(head(window, cx));
         let Some((count, draw)) = cards else {
-            let pending = skeletons(width, layout, inset, |place| ("rail-pending", place));
+            let pending = skeletons(width, card, columns, inset, |place| ("rail-pending", place));
             return rail
                 .child(head)
                 .child(pending.w_full().h(tall))
@@ -485,8 +612,8 @@ impl RenderOnce for CardRail {
         let scroll = RailScroll::open(key, window, cx);
         // The gap spreads the room the cards leave exactly, unlike the grid's whole-pixel gap,
         // so a full row ends on the content's right edge and an arrow press moves one row.
-        let gap = row_gap(width, layout);
-        let row = (card + gap) * layout.columns as f32;
+        let gap = row_gap(width, card, columns);
+        let row = (card + gap) * columns as f32;
         let step = |forward: bool| -> PagingClick {
             let scroll = scroll.clone();
             Box::new(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
@@ -494,7 +621,7 @@ impl RenderOnce for CardRail {
                 cx.notify(page);
             })
         };
-        let head = head.when(count > layout.columns, |head| {
+        let head = head.when(count > columns, |head| {
             let at = scroll.goal();
             let reach = scroll.handle().max_offset().x;
             head.arrows(
@@ -545,12 +672,19 @@ impl PagedHead {
             title: title.into(),
             base: div(),
             arrows: None,
+            more: None,
         }
     }
 
     /// Suffixes the heading and arrow element ids with `place` so stacked shelves stay distinct.
     pub(crate) fn place(mut self, place: usize) -> Self {
         self.place = Some(place);
+        self
+    }
+
+    /// Makes the title the link to `more`, the page the section is the first row of.
+    pub(crate) fn more(mut self, more: Option<Destination>) -> Self {
+        self.more = more;
         self
     }
 
@@ -579,18 +713,43 @@ impl RenderOnce for PagedHead {
             title,
             mut base,
             arrows,
+            more,
         } = self;
         let overrides = std::mem::take(base.style());
+        let theme = *cx.theme();
+        let heading = Label::new(title.clone())
+            .title()
+            .heading(part(tag, "heading", place), 2);
+        let heading = match more {
+            None => heading.into_any_element(),
+            Some(more) => div()
+                .id(part(tag, "more", place))
+                .group(MORE)
+                .flex()
+                .items_center()
+                .gap_1()
+                .min_w_0()
+                .link(more)
+                .aria_label(t!("common-open-named", name = title.as_ref()))
+                .child(heading)
+                .child(
+                    svg()
+                        .path(icons::path("icons/chevron-right.svg"))
+                        .size(theme.text(Text::Large))
+                        .flex_none()
+                        .relative()
+                        .top(lowercase_drop(window, cx))
+                        .text_color(theme.muted_foreground)
+                        .group_hover(MORE, move |style| style.text_color(theme.foreground)),
+                )
+                .into_any_element(),
+        };
         let mut head = base
             .flex()
             .items_end()
             .justify_between()
             .gap_4()
-            .child(
-                Label::new(title)
-                    .title()
-                    .heading(part(tag, "heading", place), 2),
-            )
+            .child(heading)
             .when_some(arrows, |head, [back, forward]| {
                 head.child(
                     div()
@@ -638,16 +797,17 @@ fn part(tag: &str, kind: &str, place: Option<usize>) -> SharedString {
 /// A row of skeleton tiles standing in for a rail's cards, spaced the way the cards will be.
 fn skeletons<I: Into<ElementId>>(
     width: Pixels,
-    layout: CardLayout,
+    card: Pixels,
+    columns: usize,
     inset: Pixels,
     id: impl Fn(usize) -> I,
 ) -> Div {
     div()
         .flex()
         .px(inset)
-        .gap(row_gap(width, layout))
+        .gap(row_gap(width, card, columns))
         .overflow_hidden()
-        .children((0..=layout.columns).map(|place| Card::skeleton(id(place)).tile(layout.card)))
+        .children((0..=columns).map(|place| Card::skeleton(id(place)).tile(card)))
 }
 
 /// The key of a rail's scroll state, which changes with the rail's subject.
@@ -655,6 +815,15 @@ fn keyed(tag: &str, place: usize, subject: u64) -> u64 {
     let mut hasher = DefaultHasher::new();
     (tag, place, subject).hash(&mut hasher);
     hasher.finish()
+}
+
+/// The page a shelf's heading opens.
+fn destination(link: &SectionLink) -> Destination {
+    match link {
+        SectionLink::Releases => Destination::Releases,
+        SectionLink::Picks => Destination::Picks,
+        SectionLink::Shelf(id) => Destination::Shelf(SharedString::from(id.clone())),
+    }
 }
 
 fn slot(kind: &'static str, place: usize) -> ElementId {

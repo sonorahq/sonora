@@ -17,10 +17,10 @@ use async_trait::async_trait;
 use jiff::civil::Date;
 
 use crate::{
-    Arrival, ArtistCatalogue, Filed, ImportedPlaylist, ItemId, MediaKind, MusicApi, Offer,
-    OutlineEntry, PinOutcome, PinTarget, PinTargetKind, RadioSeed, RadioStation, RuleVocabulary,
-    SkipSegment, SmartPlaylist, SmartPlaylistUpdate, SmartRules, StationDraft, Track, TrackId,
-    TrackTags, UpcomingRelease,
+    Arrival, ArtistCatalogue, Filed, GenreDetail, ImportedPlaylist, ItemId, MediaKind, MusicApi,
+    Offer, OutlineEntry, PinOutcome, PinTarget, PinTargetKind, RadioSeed, RadioStation,
+    RuleVocabulary, SkipSegment, SmartPlaylist, SmartPlaylistUpdate, SmartRules, StationDraft,
+    Track, TrackId, TrackTags, UpcomingRelease,
 };
 
 /// A type that can sit in [`Features`]. Only the feature traits and facts of this module
@@ -139,6 +139,23 @@ pub struct UpcomingSection {
 pub struct UpcomingAlbum {
     pub release: UpcomingRelease,
     pub presave_count: Option<u64>,
+}
+
+/// The provider's editors keep a page of what is new: their picks, then shelves of fresh
+/// releases and updated playlists. It is what Editors' Picks opens.
+#[async_trait]
+pub trait EditorsPicks: Send + Sync {
+    /// The page as it stands now. Its name is left empty, since the app names the page itself.
+    async fn editors_picks(&self) -> Result<GenreDetail>;
+}
+
+/// The provider shows a shelf of its home feed in full on a page of its own. Such a shelf names
+/// that page in [`crate::GenreSection::more`], as a [`crate::SectionLink::Shelf`].
+#[async_trait]
+pub trait ShelfPages: Send + Sync {
+    /// Everything the home shelf with the provider's id `shelf` holds, named the way the shelf
+    /// is. The id is whatever the home feed last gave, and a provider may stop knowing it.
+    async fn shelf_page(&self, shelf: &str) -> Result<GenreDetail>;
 }
 
 /// The provider keeps sidebar pins of its own. Without it a pin lives in Sonora's settings alone.
@@ -390,6 +407,8 @@ impl Feature for dyn Radio {}
 impl Feature for dyn CollectionRadio {}
 impl Feature for dyn NewReleases {}
 impl Feature for dyn UpcomingReleases {}
+impl Feature for dyn EditorsPicks {}
+impl Feature for dyn ShelfPages {}
 impl Feature for dyn Pins {}
 impl Feature for dyn PlaylistCovers {}
 impl Feature for dyn PlaylistOrder {}

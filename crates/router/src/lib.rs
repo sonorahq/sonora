@@ -33,6 +33,9 @@ impl LibraryTab {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NavEntry {
     Home,
+    /// The provider's page of what its editors picked as new, labelled Editors' Picks and shown
+    /// only where the provider has one.
+    New,
     Search,
     Songs,
     Albums,
@@ -47,9 +50,10 @@ pub enum NavEntry {
 }
 
 impl NavEntry {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Home,
         Self::Search,
+        Self::New,
         Self::Upcoming,
         Self::Releases,
         Self::History,
@@ -65,6 +69,7 @@ impl NavEntry {
     pub fn id(self) -> &'static str {
         match self {
             Self::Home => "home",
+            Self::New => "new",
             Self::Search => "search",
             Self::Songs => "songs",
             Self::Albums => "albums",
@@ -82,6 +87,7 @@ impl NavEntry {
     pub fn key(self) -> &'static str {
         match self {
             Self::Home => "nav-home",
+            Self::New => "nav-new",
             Self::Search => "nav-search",
             Self::Songs => "nav-songs",
             Self::Albums => "nav-albums",
@@ -397,6 +403,10 @@ pub enum Destination {
     Artist(SharedString),
     User(SharedString),
     Genre(SharedString),
+    /// The provider's page of what its editors picked as new.
+    Picks,
+    /// A shelf of the provider's home feed in full, by the provider's id of the shelf.
+    Shelf(SharedString),
     /// The internet radio stations Sonora and the signed-in server keep.
     Radio,
     Search,

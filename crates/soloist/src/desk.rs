@@ -25,6 +25,8 @@ use music::{PlaybackEvent, TrackId};
 
 /// How close to its end a song counts as played out rather than left by someone.
 const END_SLACK: Duration = Duration::from_secs(2);
+/// Soloist can segue before the reported duration, so allow more time when it plays the queued next song.
+const SEGUE_SLACK: Duration = Duration::from_secs(6);
 /// The furthest Soloist's timestamp may lie from this clock and still be trusted as Unix time.
 const CLOCK_TRUST: Duration = Duration::from_secs(60);
 /// How long after a start Soloist may still put its volume back to full on its own.
@@ -291,6 +293,7 @@ struct Options {
 struct Heard {
     uri: String,
     duration: Option<Duration>,
+    context: Option<String>,
 }
 
 struct Drift {
@@ -513,6 +516,7 @@ impl Desk {
                 };
                 self.heard = Some(Heard {
                     uri: uri.to_owned(),
+                    context: self.context.clone(),
                     duration: item["decorations"]["playback"]["duration_ms"]
                         .as_u64()
                         .map(Duration::from_millis),
@@ -1024,6 +1028,7 @@ impl Desk {
         };
         let heard = Heard {
             uri: uri.to_owned(),
+            context: self.context.clone(),
             duration: item["decorations"]["playback"]["duration_ms"]
                 .as_u64()
                 .map(Duration::from_millis),
@@ -1035,6 +1040,12 @@ impl Desk {
             .as_ref()
             .is_some_and(|before| before.uri != heard.uri);
         let before = self.heard_at();
+        let changed_context = self
+            .heard
+            .as_ref()
+            .and_then(|before| before.context.as_ref())
+            .zip(heard.context.as_ref())
+            .is_some_and(|(before, now)| before != now);
         if moved {
             self.anchor = None;
             self.suspect = None;
@@ -1060,8 +1071,12 @@ impl Desk {
             Stage::Asked { .. } => {}
             Stage::Started { uri: ours } if *ours == heard.uri => {}
             Stage::Started { .. } => {
-                let near_end = before.is_some_and(|at| want.near_end(at));
                 let follows = self.follows(want, &heard.uri);
+                let slack = match follows && want.playing && !changed_context {
+                    true => SEGUE_SLACK,
+                    false => END_SLACK,
+                };
+                let near_end = before.is_some_and(|at| want.near_end(at, slack));
                 match (near_end, follows) {
                     // Soloist moved on to the song Sonora's queue plays next, which plays on
                     // while the queue loads it
@@ -1181,7 +1196,7 @@ impl Desk {
                 want.playing = true;
                 self.emit(PlaybackEvent::Playing { id, at });
             }
-            Status::Paused if want.playing && want.near_end(at) => self.ended(),
+            Status::Paused if want.playing && want.near_end(at, END_SLACK) => self.ended(),
             Status::Paused => {
                 want.playing = false;
                 self.emit(PlaybackEvent::Paused { id, at });
@@ -1206,7 +1221,7 @@ impl Desk {
             && want.playing
             && self.repeat != Repeat::Off
             && at < END_SLACK
-            && before.is_some_and(|before| want.near_end(before));
+            && before.is_some_and(|before| want.near_end(before, END_SLACK));
         if wrapped && let Stage::Started { uri } = &want.stage {
             self.drift = Some(Drift {
                 uri: uri.clone(),
@@ -1688,8 +1703,82 @@ impl Want {
         matches!(self.stage, Stage::Started { .. })
     }
 
-    fn near_end(&self, at: Duration) -> bool {
+    fn near_end(&self, at: Duration, slack: Duration) -> bool {
         self.duration
-            .is_some_and(|duration| at + END_SLACK >= duration)
+            .is_some_and(|duration| duration.saturating_sub(at) <= slack)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::sync::mpsc::unbounded_channel;
+
+    /// A Connect bridge for replaying local Soloist messages without Spotify.
+    struct ReplayBridge;
+
+    impl Bridge for ReplayBridge {
+        fn start(&self, _: String, _: Start) -> BoxFuture<'static, anyhow::Result<()>> {
+            panic!("replay does not send Connect commands");
+        }
+
+        fn requeue(
+            &self,
+            _: String,
+            _: Vec<Queued>,
+            _: Vec<Queued>,
+        ) -> BoxFuture<'static, anyhow::Result<()>> {
+            panic!("replay does not send Connect commands");
+        }
+
+        fn collection(&self, _: &str) -> Option<Collection> {
+            None
+        }
+    }
+
+    /// Replays an early segue and checks that only the expected next song advances Sonora's queue.
+    #[test]
+    fn early_segue_keeps_the_queue() {
+        for (next, position_ms, context, advances) in [
+            ("next", 65_000, "playlist", true),
+            ("other", 65_000, "playlist", false),
+            ("next", 30_000, "playlist", false),
+            ("next", 65_000, "different-playlist", false),
+        ] {
+            let (events, mut received) = unbounded_channel();
+            let mut desk = Desk::new(events, Arc::new(ReplayBridge), 50);
+            desk.ready = true;
+            desk.order(Order::Load {
+                id: TrackId::Provider("current".into()),
+                at: Duration::ZERO,
+                playing: true,
+                within: None,
+                lineup: vec![QueuedTrack::new("next".into(), false)],
+            });
+            desk.message(
+                r#"{"type":"playback_state","is_active":true,"context":{"uri":"playlist"},"item":{"uri":"spotify:track:current","decorations":{"playback":{"duration_ms":69000}}}}"#,
+            );
+            desk.message(r#"{"type":"playback_changed","status":"playing"}"#);
+            desk.message(
+                &json!({"type": "position_sync", "position": {"position_ms": position_ms}})
+                    .to_string(),
+            );
+            while received.try_recv().is_ok() {}
+
+            desk.message(
+                &json!({
+                    "type": "playback_state",
+                    "context": {"uri": context},
+                    "item": {"uri": format!("spotify:track:{next}")}
+                })
+                .to_string(),
+            );
+
+            let event = received.try_recv().unwrap();
+            match advances {
+                true => assert!(matches!(event, PlaybackEvent::Ended { .. }), "{event:?}"),
+                false => assert!(matches!(event, PlaybackEvent::Commanded(Command::Start(_)))),
+            }
+        }
     }
 }

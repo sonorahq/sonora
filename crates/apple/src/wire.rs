@@ -157,6 +157,26 @@ pub struct Resource<'a> {
     pub relationships: Relationships<'a>,
     #[serde(deserialize_with = "loose")]
     pub views: Views<'a>,
+    /// What Apple notes about a recommendation group for its own metrics.
+    #[serde(deserialize_with = "loose")]
+    pub meta: RowMeta<'a>,
+}
+
+/// The `meta` of a row. Only a recommendation group's is read.
+#[derive(Default, Deserialize)]
+#[serde(default, bound(deserialize = "'de: 'a"))]
+pub struct RowMeta<'a> {
+    #[serde(deserialize_with = "loose")]
+    pub metrics: Metrics<'a>,
+}
+
+/// The metrics Apple sends with a recommendation group.
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase", bound(deserialize = "'de: 'a"))]
+pub struct Metrics<'a> {
+    /// Which kind of shelf the group is, as a number in text, such as `"9"` for the new
+    /// releases picked for the listener. It stays the same in every storefront and language.
+    pub module_type: Leaf<'a>,
 }
 
 /// The attributes of every kind of resource read here, in one shape.
@@ -167,6 +187,8 @@ pub struct Attributes<'a> {
     pub artist_name: Leaf<'a>,
     pub album_name: Leaf<'a>,
     pub curator_name: Leaf<'a>,
+    /// The few words over a pick in an editorial carousel, such as "NEW ALBUM".
+    pub design_badge: Leaf<'a>,
     pub content_rating: Leaf<'a>,
     pub release_date: Leaf<'a>,
     pub record_label: Leaf<'a>,
@@ -191,6 +213,8 @@ pub struct Attributes<'a> {
     pub in_favorites: Leaf<'a>,
     /// What a recommendation group is, such as `recently-played`.
     pub kind: Leaf<'a>,
+    /// Whether a recommendation group has a page of its own that lists more than its shelf.
+    pub has_see_all: Leaf<'a>,
     #[serde(deserialize_with = "loose")]
     pub genre_names: Vec<Leaf<'a>>,
     /// Present whenever Apple sent play parameters, which is what makes a song streamable. Apple
@@ -290,8 +314,10 @@ pub struct Relationships<'a> {
     pub tracks: Relation<'a>,
     #[serde(deserialize_with = "loose")]
     pub contents: Relation<'a>,
+    /// The tabs of an editorial grouping, the page the web player's New is drawn from.
     #[serde(deserialize_with = "loose")]
     pub tabs: Relation<'a>,
+    /// The shelves of an editorial tab.
     #[serde(deserialize_with = "loose")]
     pub children: Relation<'a>,
     #[serde(rename = "audio-analysis", deserialize_with = "loose")]
@@ -396,6 +422,8 @@ macro_rules! objects {
 objects!(
     Outline,
     Meta,
+    RowMeta,
+    Metrics,
     Search,
     Charts,
     Seeded,

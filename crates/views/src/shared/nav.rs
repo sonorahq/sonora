@@ -46,6 +46,13 @@ pub(crate) fn nav_icon(
 pub(crate) fn entry_offered(entry: NavEntry, cx: &gpui::App) -> bool {
     match entry {
         NavEntry::Upcoming => state::Sonora::global(cx).upcoming.read(cx).available(cx),
+        NavEntry::New => {
+            let session = state::Sonora::global(cx).session.read(cx);
+            session
+                .features_of(state::Shelf::Streaming)
+                .has::<dyn music::features::EditorsPicks>()
+                && !session.local_only()
+        }
         NavEntry::Releases => {
             let session = state::Sonora::global(cx).session.read(cx);
             session

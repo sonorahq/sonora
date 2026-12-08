@@ -66,6 +66,7 @@ pub(crate) fn tool(item: Item) -> &'static dyn Tool {
     match item {
         Item::Home => &Home,
         Item::Search => &Search,
+        Item::Picks => &Picks,
         Item::Upcoming => &Upcoming,
         Item::Releases => &Releases,
         Item::History => &History,
@@ -144,6 +145,27 @@ impl Tool for Upcoming {
 
     fn present(&self, _window: &Window, cx: &App) -> bool {
         entry_offered(NavEntry::Upcoming, cx)
+    }
+}
+
+/// The editors' picks, shown only with a provider whose editors keep such a page.
+struct Picks;
+
+impl Tool for Picks {
+    fn label(&self) -> &'static str {
+        NavEntry::New.key()
+    }
+
+    fn icon(&self) -> &'static str {
+        "icons/sparkles.svg"
+    }
+
+    fn route(&self) -> Option<Destination> {
+        Some(Destination::Picks)
+    }
+
+    fn present(&self, _window: &Window, cx: &App) -> bool {
+        entry_offered(NavEntry::New, cx)
     }
 }
 

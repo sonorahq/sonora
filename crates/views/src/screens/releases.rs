@@ -9,29 +9,30 @@ use gpui::{
 };
 use i18n::t;
 use state::{
-    NewRelease, Playback, ReleaseDay, ReleaseKind, Releases, ReleasesState, Sonora, release_days,
+    NewRelease, Playback, ReleaseGroup, ReleaseKind, ReleasePeriod, Releases, ReleasesState,
+    Sonora, release_groups,
 };
 use ui::{ActiveTheme as _, Button, Card, Deck, Label, Scrollbar, Steady, Text, Vacancy, snapped};
 
 use crate::chrome::Chrome;
 use crate::shared::album_grid::CardGrid;
 use crate::shared::cards;
-use crate::shared::hero::{HeroMetaStrip, PageHero, release_date_label};
+use crate::shared::hero::{HeroMetaStrip, PageHero};
 use crate::shared::page::Page;
 use crate::shared::trouble;
 
 /// How many rows of placeholder cards stand in for the feed while nothing has landed.
 const PENDING_ROWS: usize = 2;
 
-/// One row of the feed: a day's heading, or a row of that day's cards starting at a seat.
+/// One row of the feed: a period's heading, or a row of that period's cards starting at a seat.
 #[derive(Clone, Copy)]
 enum Row {
-    Day(usize),
-    Cards { day: usize, start: usize },
+    Period(usize),
+    Cards { group: usize, start: usize },
 }
 
-/// The releases of the followed artists, newest day first, each day a heading over a grid of
-/// its releases. Pills above the feed pick the kinds of release it shows.
+/// The releases of the followed artists, newest first, under a heading for this week, last
+/// week and each month before, over a grid of its releases. Pills above the feed pick the kinds of release it shows.
 pub(crate) struct ReleasesView {
     releases: Entity<Releases>,
     playback: Entity<Playback>,
@@ -200,12 +201,12 @@ impl ReleasesView {
             .into_any_element()
     }
 
-    /// The feed: each day's heading, then its releases a grid row at a time. Only the rows on
+    /// The feed: each period's heading, then its releases a grid row at a time. Only the rows on
     /// screen are built, so hundreds of followed artists scroll as lightly as one.
     fn feed(
         &self,
         releases: Rc<Vec<NewRelease>>,
-        days: Rc<Vec<ReleaseDay>>,
+        groups: Rc<Vec<ReleaseGroup>>,
         window: &Window,
         cx: &App,
     ) -> AnyElement {
@@ -217,18 +218,21 @@ impl ReleasesView {
         let gap = snapped(window.rem_size() * 1.5, window);
 
         let mut rows = Vec::new();
-        for (index, day) in days.iter().enumerate() {
-            rows.push(Row::Day(index));
+        for (index, group) in groups.iter().enumerate() {
+            rows.push(Row::Period(index));
             rows.extend(
-                (0..day.releases.len())
+                (0..group.releases.len())
                     .step_by(columns)
-                    .map(|start| Row::Cards { day: index, start }),
+                    .map(|start| Row::Cards {
+                        group: index,
+                        start,
+                    }),
             );
         }
         let heights: Vec<Pixels> = rows
             .iter()
             .map(|row| match row {
-                Row::Day(_) => heading,
+                Row::Period(_) => heading,
                 Row::Cards { .. } => tile,
             })
             .collect();
@@ -242,9 +246,9 @@ impl ReleasesView {
                     return div().into_any_element();
                 };
                 match row {
-                    Row::Day(day) => day_heading(days[day].day, cx),
-                    Row::Cards { day, start } => {
-                        let seats = &days[day].releases;
+                    Row::Period(group) => period_heading(groups[group].period, cx),
+                    Row::Cards { group, start } => {
+                        let seats = &groups[group].releases;
                         let total = seats.len();
                         let end = (start + columns).min(total);
                         let cards = (start..end).filter_map(|seat| {
@@ -281,13 +285,13 @@ impl Render for ReleasesView {
         let loading = feed.is_loading();
         let load_more = feed.can_load_more();
         let supported = feed.state() != ReleasesState::Unsupported;
-        let days = Rc::new(release_days(&releases, &self.kinds));
-        let shown = days.len();
-        let count = days.iter().map(|day| day.releases.len()).sum();
+        let groups = Rc::new(release_groups(&releases, &self.kinds));
+        let shown = groups.len();
+        let count = groups.iter().map(|group| group.releases.len()).sum();
         let body = match (shown, loading) {
             (0, true) => Some(self.pending(window)),
             (0, false) => None,
-            _ => Some(self.feed(releases, days, window, cx)),
+            _ => Some(self.feed(releases, groups, window, cx)),
         };
         let note = self.note(shown, cx);
 
@@ -319,11 +323,29 @@ impl Render for ReleasesView {
     }
 }
 
-/// The heading over one day's releases, its date spelled out.
-fn day_heading(day: music::ReleaseDate, cx: &App) -> AnyElement {
+/// The heading over one period's releases: this week, last week, or the month's name, with
+/// its year when that is not the current one.
+fn period_heading(period: ReleasePeriod, cx: &App) -> AnyElement {
     let theme = cx.theme();
-    Label::new(release_date_label(day))
-        .heading(SharedString::from(format!("releases-day-{day}")), 2)
+    let (id, label) = match period {
+        ReleasePeriod::ThisWeek => ("releases-this-week".into(), t!("releases-this-week")),
+        ReleasePeriod::LastWeek => ("releases-last-week".into(), t!("releases-last-week")),
+        ReleasePeriod::Month { year, month } => {
+            let id = SharedString::from(format!("releases-month-{year}-{month}"));
+            let now = jiff::Timestamp::now().to_zoned_datetime(jiff::tz::TimeZone::system());
+            let label = match year == now.date().year() {
+                true => t!("releases-month", month = month),
+                false => t!(
+                    "releases-month-year",
+                    month = month,
+                    year = year.to_string()
+                ),
+            };
+            (id, label)
+        }
+    };
+    Label::new(label)
+        .heading(id, 2)
         .size_full()
         .flex()
         .items_end()

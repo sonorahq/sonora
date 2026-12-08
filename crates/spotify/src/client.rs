@@ -6,7 +6,7 @@ use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use music::connect::{Connect, Pairing};
 use music::features::{
-    CollectionRadio, FolderEdits, NewReleases, Pins, PlaylistCovers, PlaylistFolders,
+    CollectionRadio, EditorsPicks, FolderEdits, NewReleases, Pins, PlaylistCovers, PlaylistFolders,
     PlaylistOrder, PlaylistVisibility, Radio,
 };
 use music::{MediaKind, MusicApi, Stream, escape};
@@ -352,6 +352,18 @@ impl NewReleases for SpotifyClient {
         appearances: bool,
     ) -> Result<Vec<Result<(ArtistCatalogue, bool)>>> {
         artists::releases_since(&self.session, artist_ids, since, appearances).await
+    }
+}
+
+#[async_trait]
+impl EditorsPicks for SpotifyClient {
+    async fn editors_picks(&self) -> Result<GenreDetail> {
+        let page =
+            super::feeds::page(&self.session, super::feeds::NEW_RELEASES, None, None).await?;
+        Ok(GenreDetail {
+            name: String::new(),
+            ..page
+        })
     }
 }
 

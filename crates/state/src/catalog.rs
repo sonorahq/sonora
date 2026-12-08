@@ -682,6 +682,7 @@ mod tests {
             self.count("genre", id);
             Ok(GenreDetail {
                 name: format!("{}:{id}", self.label),
+                featured: Vec::new(),
                 sections: Vec::new(),
             })
         }

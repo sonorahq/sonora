@@ -10,9 +10,9 @@ use music::TrackId;
 use music::features::Playcounts;
 use router::{Destination, NavigationEvent, back, forward, navigate};
 use state::{
-    ArtistDetail, Detail, FolderShuffle, GenreDetails, Genres, HistoryState, Home, Io, Library,
-    LibraryState, Network, Playback, Profile, Queue, Reconnected, SYSTEM_FONT, Scan, Search,
-    Session, SessionState, Shelf, SideTab, SongDetail, Sonora,
+    ArtistDetail, BrowsePage, Detail, FolderShuffle, GenreDetails, Genres, HistoryState, Home, Io,
+    Library, LibraryState, Network, Playback, Profile, Queue, Reconnected, SYSTEM_FONT, Scan,
+    Search, Session, SessionState, Shelf, SideTab, SongDetail, Sonora,
 };
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 use ui::WindowFrame;
@@ -288,7 +288,9 @@ impl Root {
             cx.new(|cx| LibraryView::new(library.clone(), playback.clone(), window, cx));
 
         let io = Io::global(cx);
-        let home_state = cx.new(|cx| Home::new(library.clone(), session.clone(), io.clone(), cx));
+        let newest = Sonora::global(cx).releases.clone();
+        let home_state =
+            cx.new(|cx| Home::new(library.clone(), session.clone(), newest, io.clone(), cx));
         let home = cx.new(|cx| HomeView::new(home_state, playback.clone(), cx));
         let history = Sonora::global(cx).history.clone();
         let history = cx.new(|cx| HistoryView::new(history, playback.clone(), window, cx));
@@ -844,7 +846,7 @@ impl Root {
                 let detail = self.screens.artist_detail.clone()?;
                 Box::new(move |cx| detail.read(cx).is_loading())
             }
-            Destination::Genre(_) => {
+            Destination::Genre(_) | Destination::Picks | Destination::Shelf(_) => {
                 let detail = self.screens.genre_detail.clone()?;
                 Box::new(move |cx| detail.read(cx).is_loading())
             }
@@ -917,7 +919,7 @@ impl Root {
                     detail.update(cx, |detail, cx| detail.refresh(cx));
                 }
             }
-            Destination::Genre(_) => {
+            Destination::Genre(_) | Destination::Picks | Destination::Shelf(_) => {
                 if let Some(detail) = self.screens.genre_detail.clone() {
                     detail.update(cx, |detail, cx| detail.refresh(cx));
                 }
@@ -1237,7 +1239,21 @@ impl Root {
             }
             Destination::Genre(id) => {
                 let (genre, detail) = self.genre(cx);
-                detail.update(cx, |detail, cx| detail.open(&routed(&id), cx));
+                let page = BrowsePage::Genre(routed(&id));
+                detail.update(cx, |detail, cx| detail.open(&page, cx));
+                toolbar = Some(genre.read(cx).toolbar());
+                genre.into()
+            }
+            Destination::Picks => {
+                let (genre, detail) = self.genre(cx);
+                detail.update(cx, |detail, cx| detail.open(&BrowsePage::Picks, cx));
+                toolbar = Some(genre.read(cx).toolbar());
+                genre.into()
+            }
+            Destination::Shelf(id) => {
+                let (genre, detail) = self.genre(cx);
+                let page = BrowsePage::Shelf(id.to_string());
+                detail.update(cx, |detail, cx| detail.open(&page, cx));
                 toolbar = Some(genre.read(cx).toolbar());
                 genre.into()
             }
