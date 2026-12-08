@@ -85,6 +85,8 @@ pub struct Stub {
     /// Whether the service marked the track as made by AI when it listed it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub ai: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub isrc: Option<String>,
 }
 
 impl<O> Default for Resume<O> {
@@ -241,6 +243,7 @@ fn stub(track: &Track) -> Option<Stub> {
         recommended: false,
         released: track.release_date,
         ai: track.meta.ai,
+        isrc: track.meta.isrc.clone(),
     })
 }
 
