@@ -12,7 +12,7 @@ use jiff::tz::TimeZone;
 use music::features::{UpcomingAlbum, UpcomingKind, UpcomingSection};
 use router::{Destination, navigate};
 use state::{Network, Upcoming};
-use ui::{ActiveTheme as _, Card, Label, Scrollbar, Text, Vacancy};
+use ui::{ActiveTheme as _, Card, ClippedText, Label, Scrollbar, Text, Vacancy};
 
 use crate::chrome::Chrome;
 use crate::shared::album_grid::{CardGrid, CardLayout};
@@ -125,6 +125,18 @@ impl Render for UpcomingView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = Timestamp::now();
         self.watch_expiry(now, cx);
+        let cover = match self.hub.read(cx).result() {
+            Some(Ok(sections)) => sections
+                .iter()
+                .flat_map(|section| &section.albums)
+                .filter(|album| album.release.release_at > now.as_second())
+                .find_map(|album| {
+                    let album = &album.release.album;
+                    album.cover_large.as_ref().or(album.cover.as_ref())
+                })
+                .cloned(),
+            _ => None,
+        };
         let inset = cx.theme().metrics.inset;
         let layout = CardGrid::layout(Page::content_width(window, inset * 2., cx), window);
         Page::new("upcoming-page", &self.scrollbar)
@@ -137,6 +149,7 @@ impl Render for UpcomingView {
                     .gap_6()
                     .child(
                         PageHero::new("upcoming-hero", t!("nav-upcoming"))
+                            .cover(cover)
                             .fallback(ICON)
                             .accent(),
                     )
@@ -166,7 +179,8 @@ fn section(
     let albums: Vec<_> = section
         .albums
         .iter()
-        .filter(|album| album.release.release_at > now)
+        .enumerate()
+        .filter(|(_, album)| album.release.release_at > now)
         .collect();
     if albums.is_empty() {
         return None;
@@ -177,6 +191,10 @@ fn section(
         UpcomingKind::ComingSoon => ("upcoming-coming-soon", t!("upcoming-coming-soon")),
         UpcomingKind::TopPreadded => ("upcoming-top-preadded", t!("upcoming-top-preadded")),
     };
+    let ranked = matches!(
+        section.kind,
+        UpcomingKind::TopPresaved | UpcomingKind::TopPreadded
+    );
     Some(
         div()
             .flex()
@@ -201,10 +219,11 @@ fn section(
                             .enumerate()
                             .map(|(row, cards)| {
                                 CardGrid::new(layout).children(cards.iter().enumerate().map(
-                                    |(column, album)| {
+                                    |(column, (rank, album))| {
                                         card(
                                             album,
                                             layout,
+                                            ranked.then_some(rank + 1),
                                             row * layout.columns + column,
                                             albums.len(),
                                             cx,
@@ -222,6 +241,7 @@ fn section(
 fn card(
     entry: &UpcomingAlbum,
     layout: CardLayout,
+    rank: Option<usize>,
     position: usize,
     total: usize,
     cx: &App,
@@ -235,45 +255,47 @@ fn card(
             format::release_day(TimeZone::system().to_datetime(at).date())
         })
         .map(release_date_label);
+    let eyebrow = match (rank, date) {
+        (Some(rank), Some(date)) => Some(t!("upcoming-ranked-date", rank = rank, date = &date)),
+        (Some(rank), None) => Some(t!("upcoming-rank", rank = rank)),
+        (None, date) => date,
+    };
     let presaves = entry.presave_count.map(|count| {
         let formatted = format::count(count);
         t!("upcoming-presaves", count = count, formatted = &formatted)
     });
     let artist = SharedString::from(album.artists.clone());
+    let artist = (!artist.is_empty()).then_some(artist);
     let description = spoken_caption(
-        [Some(artist.clone()), date.clone(), presaves.clone()]
+        [artist.clone(), eyebrow.clone(), presaves.clone()]
             .into_iter()
             .flatten(),
     );
-    div()
+    let theme = cx.theme();
+    let caption = div()
         .flex()
         .flex_col()
-        .child(
-            Card::new(
-                (ElementId::from("upcoming-album"), id.clone()),
-                album.name.clone(),
-            )
-            .description(description)
-            .cover(album.cover.clone())
-            .tile(layout.card)
-            .flat()
-            .weight(FontWeight::SEMIBOLD)
-            .when_some(date, Card::eyebrow)
-            .when(!artist.is_empty(), |card| card.meta(artist))
-            .aria_position_in_set(position + 1)
-            .aria_size_of_set(total)
-            .press(move |_, _, cx| navigate(Destination::Album(id.clone()), cx)),
-        )
-        .when_some(presaves, |this, count| {
-            this.child(
-                div()
-                    .truncate()
-                    .text_size(cx.theme().text(Text::Small))
-                    .text_color(cx.theme().muted_foreground)
-                    .child(count),
-            )
-        })
-        .into_any_element()
+        .min_w_0()
+        .truncate()
+        .text_size(theme.text(Text::Small))
+        .text_color(theme.muted_foreground)
+        .children(artist.map(|artist| ClippedText::new("upcoming-artist", artist)))
+        .children(presaves.map(|count| ClippedText::new("upcoming-presaves", count)));
+    Card::new(
+        (ElementId::from("upcoming-album"), id.clone()),
+        album.name.clone(),
+    )
+    .description(description)
+    .cover(album.cover.clone())
+    .tile(layout.card)
+    .flat()
+    .weight(FontWeight::SEMIBOLD)
+    .when_some(eyebrow, Card::eyebrow)
+    .bare_meta(caption)
+    .aria_position_in_set(position + 1)
+    .aria_size_of_set(total)
+    .press(move |_, _, cx| navigate(Destination::Album(id.clone()), cx))
+    .into_any_element()
 }
 
 #[cfg(test)]

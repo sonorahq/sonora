@@ -9,8 +9,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- See personalized upcoming albums and Spotify's most pre-saved releases in Upcoming Releases.
-- Browse Apple Music's upcoming albums and top pre-adds in Upcoming Releases.
+- Add Upcoming Releases from Customize panels to explore forthcoming albums, Spotify's top pre-saves, and Apple Music's top pre-adds.
 - Copy a cover's image address from the full-size cover view.
 - Rearrange the title bar, sidebar and player bar: right-click the title bar and pick Customize panels, then drag buttons between the bars, back onto the page to remove them, or in from the page to add new ones like Equalizer, Quick search and Members.
 - Turn on Open at login in Settings → General to have Sonora start when you log in to your computer.

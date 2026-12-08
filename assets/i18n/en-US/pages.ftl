@@ -282,6 +282,8 @@ upcoming-loading = Loading upcoming releases…
 upcoming-empty = There are no upcoming releases to show.
 upcoming-failed = Upcoming releases could not be loaded.
 upcoming-unavailable = Upcoming releases are unavailable for this account.
+upcoming-rank = #{ $rank }
+upcoming-ranked-date = #{ $rank } · { $date }
 upcoming-presaves =
     { $count ->
         [one] { $formatted } pre-save

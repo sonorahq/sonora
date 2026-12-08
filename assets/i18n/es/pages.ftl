@@ -272,6 +272,8 @@ upcoming-loading = Cargando próximos lanzamientos…
 upcoming-empty = No hay próximos lanzamientos para mostrar.
 upcoming-failed = No se pudieron cargar los próximos lanzamientos.
 upcoming-unavailable = Los próximos lanzamientos no están disponibles para esta cuenta.
+upcoming-rank = N.º { $rank }
+upcoming-ranked-date = N.º { $rank } · { $date }
 upcoming-presaves =
     { $count ->
         [one] { $formatted } preguardado

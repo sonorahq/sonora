@@ -201,7 +201,7 @@ impl Default for Panels {
             slots: [
                 vec![Back, Forward, Refresh],
                 Vec::new(),
-                vec![Home, Search, Upcoming, History],
+                vec![Home, Search, History],
                 vec![Songs, Albums, Artists, Playlists, Radio],
                 vec![Sessions, Lyrics, Queue],
             ],
@@ -367,7 +367,7 @@ fn usual(item: Item) -> Slot {
     match Panels::default().find(item) {
         Some((slot, _)) => slot,
         None => match item {
-            Item::Releases | Item::Settings | Item::Equalizer => Slot::Sidebar,
+            Item::Upcoming | Item::Releases | Item::Settings | Item::Equalizer => Slot::Sidebar,
             Item::Members => Slot::Player,
             _ => Slot::TitleEnd,
         },
@@ -379,14 +379,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn new_releases_follows_upcoming_when_added_to_the_sidebar() {
+    fn release_pages_are_optional_and_keep_their_order_when_added() {
         let mut panels = Panels::default();
+        assert!(panels.unplaced().contains(&Item::Upcoming));
+        assert!(panels.unplaced().contains(&Item::Releases));
         assert_eq!(panels.show(Item::Releases), Some(Slot::Sidebar));
+        assert_eq!(panels.show(Item::Upcoming), Some(Slot::Sidebar));
         let sidebar = panels.slot(Slot::Sidebar);
         assert!(
             sidebar
                 .windows(2)
                 .any(|pair| pair == [Item::Upcoming, Item::Releases])
+        );
+    }
+
+    #[test]
+    fn upcoming_keeps_its_saved_slot_and_returns_to_the_menu_when_removed() {
+        let mut panels = Panels::default();
+        panels.show(Item::Upcoming);
+        assert!(panels.place(Item::Upcoming, None, Slot::TitleEnd, 0));
+
+        let mut saved = Panels::read(&panels.stored());
+        assert_eq!(saved.find(Item::Upcoming), Some((Slot::TitleEnd, 0)));
+        assert!(saved.remove(Slot::TitleEnd, 0));
+        assert!(
+            Panels::read(&saved.stored())
+                .unplaced()
+                .contains(&Item::Upcoming)
         );
     }
 }
