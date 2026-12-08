@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Add Upcoming Releases from Customize panels to explore forthcoming albums, Spotify's top pre-saves, and Apple Music's top pre-adds.
+
 ## [0.53.0] - 2026-12-08
 
 ### Added

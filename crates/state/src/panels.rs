@@ -36,6 +36,7 @@ pub enum Item {
     Search,
     /// The page of what the provider's editors picked as new.
     Picks,
+    Upcoming,
     Releases,
     History,
     Settings,
@@ -117,10 +118,11 @@ impl Slot {
 }
 
 impl Item {
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 23] = [
         Self::Home,
         Self::Search,
         Self::Picks,
+        Self::Upcoming,
         Self::Releases,
         Self::History,
         Self::Settings,
@@ -149,6 +151,7 @@ impl Item {
             Self::Home => "home",
             Self::Search => "search",
             Self::Picks => "new",
+            Self::Upcoming => "upcoming",
             Self::Releases => "releases",
             Self::History => "history",
             Self::Settings => "settings",
@@ -368,9 +371,50 @@ fn usual(item: Item) -> Slot {
     match Panels::default().find(item) {
         Some((slot, _)) => slot,
         None => match item {
-            Item::Picks | Item::Releases | Item::Settings | Item::Equalizer => Slot::Sidebar,
+            Item::Picks | Item::Upcoming | Item::Releases | Item::Settings | Item::Equalizer => {
+                Slot::Sidebar
+            }
             Item::Members => Slot::Player,
             _ => Slot::TitleEnd,
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn release_and_editor_pages_are_optional_and_keep_their_order_when_added() {
+        let mut panels = Panels::default();
+        let available = panels.unplaced();
+        assert!(available.contains(&Item::Picks));
+        assert!(available.contains(&Item::Upcoming));
+        assert!(available.contains(&Item::Releases));
+        assert_eq!(panels.show(Item::Releases), Some(Slot::Sidebar));
+        assert_eq!(panels.show(Item::Upcoming), Some(Slot::Sidebar));
+        assert_eq!(panels.show(Item::Picks), Some(Slot::Sidebar));
+        let sidebar = panels.slot(Slot::Sidebar);
+        assert!(
+            sidebar
+                .windows(3)
+                .any(|items| items == [Item::Picks, Item::Upcoming, Item::Releases])
+        );
+    }
+
+    #[test]
+    fn upcoming_keeps_its_saved_slot_and_returns_to_the_menu_when_removed() {
+        let mut panels = Panels::default();
+        panels.show(Item::Upcoming);
+        assert!(panels.place(Item::Upcoming, None, Slot::TitleEnd, 0));
+
+        let mut saved = Panels::read(&panels.stored());
+        assert_eq!(saved.find(Item::Upcoming), Some((Slot::TitleEnd, 0)));
+        assert!(saved.remove(Slot::TitleEnd, 0));
+        assert!(
+            Panels::read(&saved.stored())
+                .unplaced()
+                .contains(&Item::Upcoming)
+        );
     }
 }

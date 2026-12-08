@@ -67,6 +67,7 @@ pub(crate) fn tool(item: Item) -> &'static dyn Tool {
         Item::Home => &Home,
         Item::Search => &Search,
         Item::Picks => &Picks,
+        Item::Upcoming => &Upcoming,
         Item::Releases => &Releases,
         Item::History => &History,
         Item::Settings => &Settings,
@@ -123,6 +124,27 @@ impl Tool for Search {
 
     fn press(&self, window: &mut Window, cx: &mut App) {
         window.dispatch_action(Box::new(OpenSearch), cx);
+    }
+}
+
+/// Album countdowns from the streaming service.
+struct Upcoming;
+
+impl Tool for Upcoming {
+    fn label(&self) -> &'static str {
+        NavEntry::Upcoming.key()
+    }
+
+    fn icon(&self) -> &'static str {
+        "icons/clock.svg"
+    }
+
+    fn route(&self) -> Option<Destination> {
+        Some(Destination::Upcoming)
+    }
+
+    fn present(&self, _window: &Window, cx: &App) -> bool {
+        entry_offered(NavEntry::Upcoming, cx)
     }
 }
 

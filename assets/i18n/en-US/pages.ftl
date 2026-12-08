@@ -274,6 +274,23 @@ tags-publisher = Publisher
 tags-isrc = ISRC
 tags-comment = Comment
 
+# Upcoming releases
+upcoming-for-you = For you
+upcoming-top = Most pre-saved
+upcoming-coming-soon = Coming Soon
+upcoming-top-preadded = Top Pre-Adds
+upcoming-loading = Loading upcoming releases…
+upcoming-empty = There are no upcoming releases to show.
+upcoming-failed = Upcoming releases could not be loaded.
+upcoming-unavailable = Upcoming releases are unavailable for this account.
+upcoming-rank = #{ $rank }
+upcoming-ranked-date = #{ $rank } · { $date }
+upcoming-presaves =
+    { $count ->
+        [one] { $formatted } pre-save
+       *[other] { $formatted } pre-saves
+    }
+
 # New releases
 releases-eyebrow = From artists you follow
 releases-checking = Checking { $done } of { $total } artists

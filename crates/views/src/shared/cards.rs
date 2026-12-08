@@ -468,7 +468,7 @@ fn year_label(year: i32, kind: Option<ReleaseType>) -> Option<SharedString> {
 
 /// The parts of a card's caption that are not empty, joined by bullets, for screen readers to
 /// read after the card's name.
-fn spoken_caption(parts: impl IntoIterator<Item = SharedString>) -> SharedString {
+pub(crate) fn spoken_caption(parts: impl IntoIterator<Item = SharedString>) -> SharedString {
     let parts: Vec<String> = parts
         .into_iter()
         .filter(|part| !part.is_empty())
