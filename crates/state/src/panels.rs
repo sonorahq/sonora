@@ -34,6 +34,8 @@ pub enum Variant {
 pub enum Item {
     Home,
     Search,
+    /// The page of what the provider's editors picked as new.
+    Picks,
     Releases,
     History,
     Settings,
@@ -115,9 +117,10 @@ impl Slot {
 }
 
 impl Item {
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 22] = [
         Self::Home,
         Self::Search,
+        Self::Picks,
         Self::Releases,
         Self::History,
         Self::Settings,
@@ -145,6 +148,7 @@ impl Item {
         match self {
             Self::Home => "home",
             Self::Search => "search",
+            Self::Picks => "new",
             Self::Releases => "releases",
             Self::History => "history",
             Self::Settings => "settings",
@@ -364,7 +368,7 @@ fn usual(item: Item) -> Slot {
     match Panels::default().find(item) {
         Some((slot, _)) => slot,
         None => match item {
-            Item::Releases | Item::Settings | Item::Equalizer => Slot::Sidebar,
+            Item::Picks | Item::Releases | Item::Settings | Item::Equalizer => Slot::Sidebar,
             Item::Members => Slot::Player,
             _ => Slot::TitleEnd,
         },

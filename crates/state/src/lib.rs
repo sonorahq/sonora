@@ -70,7 +70,7 @@ pub use downloads::{
 pub use drm::{CdmState, Drm};
 pub use equalizer::{DeviceRule, Equalizer, RuleDevice, Sound};
 pub use folder::FolderShuffle;
-pub use genre::{GenreDetails, Genres};
+pub use genre::{BrowsePage, GenreDetails, Genres};
 pub use history::{History, HistoryState};
 pub use home::Home;
 pub use library::{
@@ -100,7 +100,8 @@ pub use queue::{
 };
 pub use radio_stations::{Keeper, Listed, RadioStations};
 pub use releases::{
-    NewRelease, ReleaseDay, ReleaseKind, Releases, ReleasesState, days as release_days,
+    NewRelease, ReleaseGroup, ReleaseKind, ReleasePeriod, Releases, ReleasesState,
+    groups as release_groups,
 };
 pub use remote::{Remote, attach as attach_remote};
 pub use requirements::{Requirement, Requirements};

@@ -35,15 +35,16 @@ impl SettingsView {
         ]
     }
 
-    /// The device picker, whose "System default" follows whatever the system plays on. While
-    /// Soloist plays Spotify a red mark by the picker says the output settings reach local
-    /// files only.
+    /// The device picker, whose "System default" follows whatever the system plays on. Soloist
+    /// plays on the picked device too, unless it is one played on directly, and only then a red
+    /// mark by the picker says the pick reaches local files only.
     pub(super) fn output_device_row(&self, cx: &App) -> AnyElement {
         let row = Row::new(
             t!("settings-output-device"),
             self.output_picker.clone().into_any_element(),
         );
-        match self.local_only(cx) {
+        let shared = self.outputs.read(cx).others_follow();
+        match self.local_only(cx).filter(|_| !shared) {
             Some(note) => row.warning(note),
             None => row,
         }

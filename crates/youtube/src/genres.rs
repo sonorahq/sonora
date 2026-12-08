@@ -144,6 +144,7 @@ fn stand_in(playlists: Vec<ytmusic::Playlist>, account: &str) -> Option<GenreSec
     (!items.is_empty()).then(|| GenreSection {
         title: FROM_LIBRARY.to_owned(),
         items,
+        more: None,
     })
 }
 
@@ -193,6 +194,7 @@ pub(crate) async fn genre(api: &YtMusic, params: &str) -> Result<GenreDetail> {
         name: answer
             .run_text(&["header", "musicHeaderRenderer", "title"])
             .unwrap_or_default(),
+        featured: Vec::new(),
         sections: parse::find_renderers(&answer, "musicCarouselShelfRenderer")
             .into_iter()
             .filter_map(section)
@@ -204,7 +206,11 @@ fn section(shelf: &Value) -> Option<GenreSection> {
     let title = shelf_title(shelf).unwrap_or_default();
     let items = items(shelf);
 
-    (!items.is_empty()).then_some(GenreSection { title, items })
+    (!items.is_empty()).then_some(GenreSection {
+        title,
+        items,
+        more: None,
+    })
 }
 
 /// The songs and videos of a shelf, for a row that plays rather than browses.
@@ -220,12 +226,7 @@ fn tracks(shelf: &Value) -> Vec<Track> {
 
 /// Every card of a shelf in the order YouTube lists them, whatever each one is.
 fn items(shelf: &Value) -> Vec<GenreItem> {
-    shelf
-        .items(&["contents"])
-        .iter()
-        .enumerate()
-        .filter_map(|(index, node)| item(node, index))
-        .collect()
+    shelf.items(&["contents"]).iter().filter_map(item).collect()
 }
 
 fn shelf_title(shelf: &Value) -> Option<String> {
@@ -297,7 +298,7 @@ fn continuation(answer: &Value) -> Option<&str> {
 
 /// A shelf card as the item it stands for. A browse card is told apart by where it leads, so a
 /// playlist and an album are tried first; a song or a video is what is left with a play button.
-fn item(node: &Value, index: usize) -> Option<GenreItem> {
+fn item(node: &Value) -> Option<GenreItem> {
     if let Some(source) = parse::two_row_playlist(node) {
         let thumb = thumb(&source.thumbnails);
         let mut playlist = wire::playlist(source, false, true);
@@ -318,7 +319,7 @@ fn item(node: &Value, index: usize) -> Option<GenreItem> {
     }
 
     let source = parse::list_item_track(node).or_else(|| track(node))?;
-    Some(GenreItem::Track(wire::track(source, index as u32)))
+    Some(GenreItem::Track(wire::track(source)))
 }
 
 /// The artists under a song or video card. A channel with a page comes as a link; one without,

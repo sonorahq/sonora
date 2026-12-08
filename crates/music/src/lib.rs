@@ -41,13 +41,13 @@ pub use features::{Feature, Features};
 pub use models::SearchPart;
 pub use models::{
     Album, AlbumCatalogue, AlbumDetail, Arrival, Artist, ArtistCatalogue, ArtistProfile, ArtistRef,
-    Contributor, CoverSize, Credit, CreditSection, Found, Genre, GenreDetail, GenreItem,
-    GenreSection, HomeFeed, ImportedPlaylist, Lyrics, LyricsHit, LyricsLane, LyricsLine,
+    Contributor, CoverSize, Credit, CreditSection, Featured, Filed, Found, Genre, GenreDetail,
+    GenreItem, GenreSection, HomeFeed, ImportedPlaylist, Lyrics, LyricsHit, LyricsLane, LyricsLine,
     LyricsQuery, LyricsWord, Meta, MusicBrainzRelease, OutlineEntry, PinOutcome, PinTarget,
     PinTargetKind, Playlist, PlaylistDetail, PlaylistFolder, RadioStation, ReleaseType,
-    RomanizedText, SavedArtist, ScanDepth, ScanReport, SkipSegment, StationDraft, Track, TrackKey,
-    TrackMeta, TrackTags, UpcomingRelease, UserDetail, UserProfile, Voice, WritingSystem,
-    share_text,
+    RomanizedText, SavedArtist, ScanDepth, ScanReport, SectionLink, SkipSegment, StationDraft,
+    Track, TrackKey, TrackMeta, TrackTags, UpcomingRelease, UserDetail, UserProfile, Voice,
+    WritingSystem, share_text,
 };
 pub use redact::redact;
 pub use smart::{
@@ -924,6 +924,12 @@ pub trait Player: Send + Sync {
         false
     }
 
+    /// Whether the player sounds through a program of its own that takes the chosen output
+    /// device only as it starts. The caller rebuilds such a player when that device comes or goes.
+    fn takes_device_at_start(&self) -> bool {
+        false
+    }
+
     fn spectrum(&self) -> Option<Spectrum> {
         None
     }
@@ -1340,6 +1346,16 @@ pub trait MusicProvider: Send + Sync {
     /// Reads an arbitrary file on disk as a track, for a provider whose tracks are files. Used
     /// by file-association opens, which may point outside any scanned folder.
     fn track_from_path(&self, _path: &Path) -> Option<Track> {
+        None
+    }
+
+    /// Music files directly inside the folder, in path order, or `None` when it's not a folder.
+    fn files_from_folder(&self, _path: &Path) -> Option<Vec<PathBuf>> {
+        None
+    }
+
+    /// Files named by the given playlist, in order, or `None` when it's not a playlist.
+    fn files_from_playlist(&self, _path: &Path) -> Option<Vec<PathBuf>> {
         None
     }
     fn sign_in_options(&self) -> Vec<SignIn>;

@@ -251,6 +251,12 @@ impl Detail {
             if playlist.cover.is_none() {
                 playlist.cover = this.playlist.as_ref().and_then(|shown| shown.cover.clone());
             }
+            // Deezer's library listing names no owner, so the one the page loaded stays.
+            if playlist.owner.is_empty()
+                && let Some(shown) = this.playlist.as_ref()
+            {
+                playlist.owner.clone_from(&shown.owner);
+            }
             if this.playlist.as_ref() == Some(&playlist) {
                 return;
             }
@@ -390,13 +396,7 @@ impl Detail {
                 this.request = None;
                 match loaded {
                     Ok((tracks, continuation)) => {
-                        let offset = this.tracks.len() as u32;
-                        this.tracks.extend(tracks.into_iter().enumerate().map(
-                            |(index, mut track)| {
-                                track.track_number = offset + index as u32 + 1;
-                                track
-                            },
-                        ));
+                        this.tracks.extend(tracks);
                         this.continuation = continuation;
                         if let Some(playlist) = this.playlist.as_mut()
                             && playlist.track_count < this.tracks.len() as u32

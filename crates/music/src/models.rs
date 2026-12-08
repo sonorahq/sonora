@@ -528,6 +528,21 @@ pub struct PlaylistFolder {
     pub entries: Vec<OutlineEntry>,
 }
 
+/// Something that sits in a playlist folder or at the top level beside the folders, by id.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Filed {
+    Playlist(ItemId),
+    Folder(ItemId),
+}
+
+impl Filed {
+    pub fn id(&self) -> &ItemId {
+        match self {
+            Self::Playlist(id) | Self::Folder(id) => id,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ReleaseType {
     #[default]
@@ -696,7 +711,7 @@ impl AlbumCatalogue {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Genre {
     pub id: ItemId,
     pub name: String,
@@ -705,7 +720,7 @@ pub struct Genre {
 
 /// One card of a browse shelf. A provider's home and genre pages mix whatever the shelf holds,
 /// so a track or an artist sits beside albums and playlists in the same row.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum GenreItem {
     Playlist(Playlist),
     Album(Album),
@@ -714,10 +729,26 @@ pub enum GenreItem {
     Artist(SavedArtist),
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+/// A page a shelf is the first row of, which the shelf's heading opens.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SectionLink {
+    /// The new releases of the artists the listener follows.
+    Releases,
+    /// The page of what the provider's editors picked as new, which
+    /// [`crate::features::EditorsPicks`] serves.
+    Picks,
+    /// The shelf itself in full, which [`crate::features::ShelfPages`] serves under the
+    /// provider's own id of the shelf.
+    Shelf(String),
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct GenreSection {
     pub title: String,
     pub items: Vec<GenreItem>,
+    /// The page that shows more of this shelf, when there is one. A provider sets it on the
+    /// shelf of its home feed that stands for that page.
+    pub more: Option<SectionLink>,
 }
 
 /// One completed category from a provider search.
@@ -768,9 +799,20 @@ pub struct HomeFeed {
     pub sections: Vec<GenreSection>,
 }
 
+/// One pick a provider's editors put at the top of a page, with the few words they file it
+/// under, such as "New album" or "Updated playlist", in the provider's own language.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Featured {
+    pub badge: String,
+    pub item: GenreItem,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GenreDetail {
     pub name: String,
+    /// What the editors lead the page with, drawn larger above its shelves. Empty on a page
+    /// that leads with nothing.
+    pub featured: Vec<Featured>,
     pub sections: Vec<GenreSection>,
 }
 

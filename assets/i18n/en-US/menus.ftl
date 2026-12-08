@@ -1,9 +1,11 @@
 # track menu
 menu-new-playlist = New playlist
+menu-new-folder = New folder
 menu-import-playlist = Import playlist…
 menu-playlist-from-folder = Playlist from folder…
 menu-no-playlists = No playlists
 menu-search-playlists = Search a playlist
+menu-search-folders = Search a folder
 menu-save-library = Library
 menu-add-to-library = Add to Favorites
 menu-remove-from-library = Remove from Favorites
@@ -23,6 +25,8 @@ menu-go-to-album = Go to album
 menu-go-to-artist = Go to artist
 menu-go-to-playlist = Go to playlist
 menu-go-to-folder = Go to folder
+menu-move-to-folder = Move to folder
+menu-folder-top = No folder
 menu-view-details = View details
 menu-copy-link = Copy link
 menu-select-all = Select all
@@ -121,6 +125,11 @@ playlist-cover-not-a-picture = This file is not a JPEG, PNG or WebP picture
 
 # cover viewer
 playlist-delete-title = Delete playlist
+folder-name-placeholder = Folder name
+folder-create-title = Create folder
+folder-rename-title = Rename folder
+folder-delete-title = Delete folder
+folder-delete-confirm = Delete “{ $name }”? The playlists in it stay in your library.
 playlist-again-title = Add it again?
 playlist-again-confirm = This track is already in “{ $name }”. Add another copy?
 playlist-again-add = Add again

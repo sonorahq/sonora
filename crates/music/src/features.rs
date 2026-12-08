@@ -17,9 +17,10 @@ use async_trait::async_trait;
 use jiff::civil::Date;
 
 use crate::{
-    Arrival, ArtistCatalogue, ImportedPlaylist, MediaKind, MusicApi, Offer, OutlineEntry,
-    PinOutcome, PinTarget, PinTargetKind, RadioSeed, RadioStation, RuleVocabulary, SkipSegment,
-    SmartPlaylist, SmartPlaylistUpdate, SmartRules, StationDraft, Track, TrackId, TrackTags,
+    Arrival, ArtistCatalogue, Filed, GenreDetail, ImportedPlaylist, ItemId, MediaKind, MusicApi,
+    Offer, OutlineEntry, PinOutcome, PinTarget, PinTargetKind, RadioSeed, RadioStation,
+    RuleVocabulary, SkipSegment, SmartPlaylist, SmartPlaylistUpdate, SmartRules, StationDraft,
+    Track, TrackId, TrackTags,
 };
 
 /// A type that can sit in [`Features`]. Only the feature traits and facts of this module
@@ -110,6 +111,23 @@ pub trait NewReleases: Send + Sync {
     ) -> Result<Vec<Result<(ArtistCatalogue, bool)>>>;
 }
 
+/// The provider's editors keep a page of what is new: their picks, then shelves of fresh
+/// releases and updated playlists. It is what Editors' Picks opens.
+#[async_trait]
+pub trait EditorsPicks: Send + Sync {
+    /// The page as it stands now. Its name is left empty, since the app names the page itself.
+    async fn editors_picks(&self) -> Result<GenreDetail>;
+}
+
+/// The provider shows a shelf of its home feed in full on a page of its own. Such a shelf names
+/// that page in [`crate::GenreSection::more`], as a [`crate::SectionLink::Shelf`].
+#[async_trait]
+pub trait ShelfPages: Send + Sync {
+    /// Everything the home shelf with the provider's id `shelf` holds, named the way the shelf
+    /// is. The id is whatever the home feed last gave, and a provider may stop knowing it.
+    async fn shelf_page(&self, shelf: &str) -> Result<GenreDetail>;
+}
+
 /// The provider keeps sidebar pins of its own. Without it a pin lives in Sonora's settings alone.
 #[async_trait]
 pub trait Pins: Send + Sync {
@@ -178,6 +196,32 @@ pub trait PlaylistFolders: Send + Sync {
     /// The library's folders and playlists as ids, in the provider's order. A playlist the
     /// library lists but this leaves out sits at the top level.
     async fn playlist_outline(&self) -> Result<Vec<OutlineEntry>>;
+}
+
+/// The listener makes, renames and deletes playlist folders and moves playlists and folders
+/// between them. Every change is made on the account at once.
+#[async_trait]
+pub trait FolderEdits: Send + Sync {
+    /// Makes an empty folder called `name` inside `parent`, or at the top level, and answers
+    /// its id.
+    async fn create_folder(&self, name: &str, parent: Option<&ItemId>) -> Result<ItemId>;
+
+    async fn rename_folder(&self, folder: &ItemId, name: &str) -> Result<()>;
+
+    /// Deletes `folder`. A provider may delete whatever still sits inside along with it, so the
+    /// caller moves that out first.
+    async fn delete_folder(&self, folder: &ItemId) -> Result<()>;
+
+    /// Moves `entry` to the end of `folder`, or to the top level when `folder` is `None`. A
+    /// folder never moves into itself or a folder inside it, which the caller rules out.
+    async fn move_to_folder(&self, entry: &Filed, folder: Option<&ItemId>) -> Result<()>;
+
+    /// Whether `entry` can go into a folder at all. Most can, but a provider may list things
+    /// beside its playlists that it never files, such as a Tidal mix.
+    fn files(&self, entry: &Filed) -> bool {
+        let _ = entry;
+        true
+    }
 }
 
 /// The listener can create a smart playlist and change an owned one's rules.
@@ -307,14 +351,39 @@ pub struct SongArrival(pub Arrival);
 /// playlist keeps the order its curator gave it.
 pub struct PlaylistArrival(pub Arrival);
 
+/// The provider is a public streaming service, so a scrobbled listen can name the service and
+/// link to the track's page. A library of the listener's own, on disk or on their own server,
+/// leaves it out, since ListenBrainz asks that such a listen name no service.
+pub struct PublicService {
+    /// The service's canonical domain, the way ListenBrainz names services, such as
+    /// `spotify.com`.
+    pub domain: &'static str,
+    /// Which of the service's own ids a listen carries beside the track's page.
+    pub ids: ServiceIds,
+}
+
+/// The ids of a [`PublicService`] that ListenBrainz keeps apart from the page of a listen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ServiceIds {
+    /// Only the page.
+    Page,
+    /// Spotify's links to the track, its album and its artists.
+    Spotify,
+    /// The YouTube video id, which is the track's own id.
+    YouTube,
+}
+
 impl Feature for dyn Radio {}
 impl Feature for dyn CollectionRadio {}
 impl Feature for dyn NewReleases {}
+impl Feature for dyn EditorsPicks {}
+impl Feature for dyn ShelfPages {}
 impl Feature for dyn Pins {}
 impl Feature for dyn PlaylistCovers {}
 impl Feature for dyn PlaylistOrder {}
 impl Feature for dyn PlaylistVisibility {}
 impl Feature for dyn PlaylistFolders {}
+impl Feature for dyn FolderEdits {}
 impl Feature for dyn SmartPlaylists {}
 impl Feature for dyn RadioStations {}
 impl Feature for dyn ServerShares {}
@@ -333,3 +402,4 @@ impl Feature for Qualities {}
 impl Feature for DownloadGap {}
 impl Feature for SongArrival {}
 impl Feature for PlaylistArrival {}
+impl Feature for PublicService {}

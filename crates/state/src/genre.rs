@@ -4,7 +4,8 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui::{Context, Entity, Task};
-use music::{Genre, GenreDetail, GenreSection, ItemId, MusicApi};
+use music::features::{EditorsPicks, ShelfPages};
+use music::{Featured, Genre, GenreDetail, GenreSection, ItemId, MusicApi};
 use serde::Deserialize;
 use tokio::task::AbortHandle;
 
@@ -233,8 +234,32 @@ impl Genres {
     }
 }
 
+/// A page of browse shelves [`GenreDetails`] can hold.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BrowsePage {
+    /// One of the provider's genres.
+    Genre(ItemId),
+    /// The page of what the streaming provider's editors picked as new, which only a provider
+    /// with [`EditorsPicks`] has.
+    Picks,
+    /// A shelf of the streaming provider's home feed in full, by the provider's id of the
+    /// shelf, which only a provider with [`ShelfPages`] shows.
+    Shelf(String),
+}
+
+impl BrowsePage {
+    /// The shelf whose provider serves the page.
+    pub fn shelf(&self) -> Shelf {
+        match self {
+            Self::Genre(id) => Shelf::of(id),
+            Self::Picks | Self::Shelf(_) => Shelf::Streaming,
+        }
+    }
+}
+
+/// The browse page on show: a genre or the editors' picks, with its shelves.
 pub struct GenreDetails {
-    id: Option<ItemId>,
+    page: Option<BrowsePage>,
     detail: Option<Arc<GenreDetail>>,
     sections: Rc<Vec<GenreSection>>,
     loading: bool,
@@ -255,9 +280,9 @@ impl GenreDetails {
     ) -> Self {
         cx.subscribe(&session, |this, _, event, cx| match event {
             SessionEvent::SignedIn => {
-                if let Some(id) = this.id.clone() {
+                if let Some(page) = this.page.clone() {
                     this.clear();
-                    this.open(&id, cx);
+                    this.open(&page, cx);
                 }
             }
             SessionEvent::SignedOut => {
@@ -265,9 +290,9 @@ impl GenreDetails {
                 cx.notify();
             }
             SessionEvent::LocalChanged if this.session.read(cx).local_only() => {
-                if let Some(id) = this.id.clone() {
+                if let Some(page) = this.page.clone() {
                     this.clear();
-                    this.open(&id, cx);
+                    this.open(&page, cx);
                 }
             }
             SessionEvent::Reconnected | SessionEvent::WentOffline | SessionEvent::LocalChanged => {}
@@ -275,7 +300,7 @@ impl GenreDetails {
         .detach();
 
         Self {
-            id: None,
+            page: None,
             detail: None,
             sections: Rc::new(Vec::new()),
             loading: false,
@@ -288,8 +313,8 @@ impl GenreDetails {
         }
     }
 
-    pub fn id(&self) -> Option<&ItemId> {
-        self.id.as_ref()
+    pub fn page(&self) -> Option<&BrowsePage> {
+        self.page.as_ref()
     }
 
     pub fn name(&self) -> Option<&str> {
@@ -297,6 +322,14 @@ impl GenreDetails {
             .as_ref()
             .map(|detail| detail.name.as_str())
             .filter(|name| !name.is_empty())
+    }
+
+    /// What the page leads with, above its shelves.
+    pub fn featured(&self) -> &[Featured] {
+        self.detail
+            .as_ref()
+            .map(|detail| detail.featured.as_slice())
+            .unwrap_or_default()
     }
 
     pub fn sections(&self) -> Rc<Vec<GenreSection>> {
@@ -311,32 +344,86 @@ impl GenreDetails {
         self.error.as_deref()
     }
 
-    pub fn open(&mut self, id: &ItemId, cx: &mut Context<Self>) {
-        if self.id.as_ref() == Some(id) && (self.loading || self.detail.is_some()) {
+    pub fn open(&mut self, page: &BrowsePage, cx: &mut Context<Self>) {
+        if self.page.as_ref() == Some(page) && (self.loading || self.detail.is_some()) {
             return;
         }
 
         self.clear();
-        self.id = Some(id.to_owned());
-        self.load(id.to_owned(), cx);
+        self.page = Some(page.clone());
+        self.load(page.clone(), cx);
     }
 
     /// Drops the page and reads its sections again.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.id.clone() else {
+        let Some(page) = self.page.clone() else {
             return;
         };
         self.clear();
-        self.id = Some(id.clone());
-        self.load(id, cx);
+        self.page = Some(page.clone());
+        self.load(page, cx);
+    }
+
+    fn load(&mut self, page: BrowsePage, cx: &mut Context<Self>) {
+        match page {
+            BrowsePage::Genre(id) => self.load_genre(id, cx),
+            page => self.load_featured(page, cx),
+        }
+    }
+
+    /// Fetches the editors' picks or a home shelf in full from the streaming provider, which
+    /// has to offer the feature behind the page.
+    fn load_featured(&mut self, page: BrowsePage, cx: &mut Context<Self>) {
+        let features = self.session.read(cx).features_of(Shelf::Streaming);
+        let request = match &page {
+            BrowsePage::Picks => features
+                .get::<dyn EditorsPicks>()
+                .map(|picks| self.io.spawn(async move { picks.editors_picks().await })),
+            BrowsePage::Shelf(shelf) => features.get::<dyn ShelfPages>().map(|pages| {
+                let shelf = shelf.clone();
+                self.io.spawn(async move { pages.shelf_page(&shelf).await })
+            }),
+            BrowsePage::Genre(_) => None,
+        };
+        let Some(request) = request else {
+            cx.notify();
+            return;
+        };
+
+        self.loading = true;
+        cx.notify();
+
+        self.request = Some(request.abort_handle());
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let loaded = join(request).await;
+
+            this.update(cx, |this, cx| {
+                if this.page.as_ref() != Some(&page) {
+                    return;
+                }
+
+                this.loading = false;
+                this.request = None;
+                match crate::settled(loaded, cx) {
+                    Ok(detail) => {
+                        this.sections = Rc::new(detail.sections.clone());
+                        this.detail = Some(Arc::new(detail));
+                    }
+                    Err(reason) => this.error = Some(reason),
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
     }
 
     /// Fetches the genre's sections and applies its preview as soon as it arrives.
-    fn load(&mut self, id: ItemId, cx: &mut Context<Self>) {
+    fn load_genre(&mut self, id: ItemId, cx: &mut Context<Self>) {
         let Some(catalog) = self.session.read(cx).catalog(Shelf::of(&id)) else {
             cx.notify();
             return;
         };
+        let page = BrowsePage::Genre(id.clone());
 
         self.loading = true;
         cx.notify();
@@ -361,7 +448,7 @@ impl GenreDetails {
         self.task = Some(cx.spawn(async move |this, cx| {
             if let Some(detail) = updates.recv().await {
                 this.update(cx, |this, cx| {
-                    if this.id.as_ref() == Some(&id) {
+                    if this.page.as_ref() == Some(&page) {
                         this.sections = Rc::new(detail.sections.clone());
                         this.detail = Some(Arc::new(detail));
                         cx.notify();
@@ -372,7 +459,7 @@ impl GenreDetails {
             let loaded = join(request).await;
 
             this.update(cx, |this, cx| {
-                if this.id.as_ref() != Some(&id) {
+                if this.page.as_ref() != Some(&page) {
                     return;
                 }
 
@@ -405,7 +492,7 @@ impl GenreDetails {
         if let Some(request) = self.request.take() {
             request.abort();
         }
-        self.id = None;
+        self.page = None;
         self.detail = None;
         self.sections = Rc::new(Vec::new());
         self.loading = false;

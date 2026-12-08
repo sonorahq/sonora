@@ -7,8 +7,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.53.0] - 2026-12-08
+
 ### Added
 
+- Put a `banner.jpg`, `banner.jpeg`, `banner.png` or `banner.webp` file in a local artist's folder to set the banner on their artist page.
+- With Apple Music and Spotify, an Editors' Picks shelf on Home opens a page of what the service's editors picked as new: fresh albums, new songs and updated playlists, with Apple's featured picks in a larger row at the top. Add the page to the sidebar from Customize panels.
+- A New Releases shelf on Home shows the latest from the artists you follow and opens the full list from its title.
+- With Apple Music, a Home shelf that has more to show, such as Recently Played, opens in full from its title.
 - Copy a cover's image address from the full-size cover view.
 - Rearrange the title bar, sidebar and player bar: right-click the title bar and pick Customize panels, then drag buttons between the bars, back onto the page to remove them, or in from the page to add new ones like Equalizer, Quick search and Members.
 - Turn on Open at login in Settings → General to have Sonora start when you log in to your computer.
@@ -22,10 +28,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Song pages list who wrote, produced, mixed and mastered the song on Spotify, Apple Music, Deezer, Tidal, YouTube Music and Navidrome, and from the credit tags of local files.
 - Classical albums from Navidrome group their movements under the name of each work, such as a symphony or suite.
 - Playlist folders from Spotify, Apple Music and Tidal show in Your Library and the sidebar. A folder opens a page with the playlists and folders inside it and a Shuffle button for all of them.
+- Make, rename and delete playlist folders on Spotify, Apple Music and Tidal, and move playlists and folders between them with Move to folder. Deleting a folder keeps the playlists that were in it.
 - Turn on Block AI music under Settings → Playback to keep songs marked as made by AI out of your queue and radio on Spotify, Deezer, Tidal, Apple Music and YouTube Music.
-- Reorder the songs of your own YouTube Music playlists by dragging them.
+- Click the song, artist or album on your Discord status to open it on Spotify, Apple Music, YouTube Music, Tidal or Deezer.
+- Reorder the songs of your own playlists on YouTube Music, Apple Music, Tidal, Deezer, Jellyfin and Plex by dragging them.
 - Navidrome smart playlists can match on mood, composer, grouping, release type and record label, and Custom field lets a rule test any other tag your server reads.
 - `"frame_cap"` under `appearance` in settings.json caps how many frames a second Sonora draws from the next start, to spare the GPU on a high refresh rate display, such as `"frame_cap": 120`.
+- Listens sent to ListenBrainz from a streaming service name the service and link to the song on it, and every listen carries the credited artists, the track and disc number and the MusicBrainz release group and track when they are known.
+- Opening an M3U or M3U8 playlist file plays the music files it lists, and dropping one on the queue queues them all. Sonora shows up in Open With for playlist files as well. Dropping a folder on the queue adds all the music files directly inside it.
+- `"scrobble_percent"` in settings.json sets how much of a song has to play before it scrobbles, from 50 to 100, and `"scrobble_four_minutes": false` stops four minutes of listening from scrobbling a long song early.
 
 ### Changed
 
@@ -33,9 +44,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Clearing the search in a song list scrolls back to the song you picked.
 - Local artist pages and the More by row of local albums list releases newest first instead of by name.
 - New Releases is no longer in the sidebar by default. Add it back from Customize panels.
+- New Releases groups releases under This week, Last week and each month before instead of a heading for every day.
+- Playing a song you found with a song list's search queues the whole list after it, and the search no longer changes the song count and runtime at the top. Filters still narrow both.
+- Spotify through Soloist plays on the output device picked in Settings → Sound instead of always on the system default, unless the device is set to play directly.
 
 ### Fixed
 
+- Spotify playlists keep their queue when Soloist moves to the next queued song a few seconds early.
 - Lyrics from LRCLIB no longer run seconds behind the song on tracks where its word timing is off.
 - Deezer songs by several artists credit all of them again, not only the first.
 - On Linux, a title or lyric with a character none of your fonts has no longer makes Sonora load every installed font and keep it in memory, which took close to 200 MB on a computer with many fonts.
@@ -45,11 +60,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Local albums whose files have no track number tag play in the order of the numbers their file names start with, such as `11 - Title.flac`, instead of alphabetically. Click Rescan next to your local folders in Settings to reorder albums you already have.
 - With the Centered player bar, a song with many artists cuts their names short instead of running them over the buttons.
 - With Soloist 2.0, songs from a shuffled queue or from Liked Songs play again instead of stopping at 0:00.
+- A Spotify song no longer stops after about 10 seconds and skips to the next one when Spotify was briefly rate limiting while the song was lined up next.
 - Local MP3 and WAV files whose year tag holds a full date, such as 2020-05-01, show their year again, and the tag editor shows and saves the whole date instead of only the year.
 - When a Soloist update cannot start a song, Sonora starts it another way and goes back to the Soloist build you had before.
 - In the fullscreen player, songs dragged within the queue and files dragged in from another app land where you drop them again, even after the cursor rests for a moment.
 - Adding or removing several thousand songs in a local playlist is now instant instead of taking half a minute.
 - Favoriting or un-favoriting thousands of songs at once no longer freezes Sonora for a few seconds.
+- Word-synced TTML lyrics that time the space between two words on its own no longer run those words together.
+- A local song on your Discord status shows its own cover instead of the cover of its album.
+- Covers that fail because a connection dropped load again instead of staying blank until you scroll away.
+- Lyrics stay on screen while Sonora looks them up again, such as when a song turns out longer than its service said.
+- The Korean, Czech and Persian translations are complete again.
 
 ## [0.52.0] - 2026-12-05
 
@@ -451,7 +472,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Skip sponsors, self-promotion and non-music sections on YouTube Music with SponsorBlock, with sections marked on the seek bar.
 - Subsonic lyrics provider can now read OpenSubsonic's enhanced cueLine data for karaoke lyrics.
 - Play or queue a local song, album, artist or playlist from the command line with `sonora play -s <name> --local`, or `add` and `play-next` with `--local`.
-- Reorder the songs of a playlist you own by dragging them, with Alt+Up and Alt+Down, or with Move up and Move down in a song's menu.
+- Reorder the songs of a playlist you own by dragging them or with Alt+Up and Alt+Down.
 - Pick the service Sonora opens with under Settings, General, or keep the one you used last.
 - Set Sonora up on NixOS with the flake's NixOS module, next to the Home Manager one.
 
@@ -3149,7 +3170,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Initial release: a native Spotify client with playback, an interactive queue, the saved library,
 search, album, playlist, artist and song pages, context menus and adaptive theming.
 
-[unreleased]: https://github.com/sonorahq/sonora/compare/v0.52.0...HEAD
+[unreleased]: https://github.com/sonorahq/sonora/compare/v0.53.0...HEAD
+[0.53.0]: https://github.com/sonorahq/sonora/compare/v0.52.0...v0.53.0
 [0.52.0]: https://github.com/sonorahq/sonora/compare/v0.51.1...v0.52.0
 [0.51.1]: https://github.com/sonorahq/sonora/compare/v0.51.0...v0.51.1
 [0.51.0]: https://github.com/sonorahq/sonora/compare/v0.50.3...v0.51.0

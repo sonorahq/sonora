@@ -43,9 +43,17 @@ pub(crate) fn nav_icon(
 }
 
 /// Whether the app offers `entry` at all. New Releases exists only while the provider can list
-/// the releases of followed artists, so the sidebar and the settings never name it otherwise.
+/// the releases of followed artists, and New only while it has a page of what is new, so the
+/// sidebar and the settings never name them otherwise.
 pub(crate) fn entry_offered(entry: NavEntry, cx: &gpui::App) -> bool {
     match entry {
+        NavEntry::New => {
+            let session = state::Sonora::global(cx).session.read(cx);
+            session
+                .features_of(state::Shelf::Streaming)
+                .has::<dyn music::features::EditorsPicks>()
+                && !session.local_only()
+        }
         NavEntry::Releases => {
             let session = state::Sonora::global(cx).session.read(cx);
             session

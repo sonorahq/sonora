@@ -412,6 +412,9 @@ pub struct TableDelegate<S: TableSource> {
     /// Set when a search was cleared, so the next render scrolls whatever row is selected by
     /// then back into view. A new search before that render drops it.
     pending_reveal: bool,
+    /// The source rows in display order with the filters and the limit applied but not the
+    /// search. `order` is these rows while nothing is searched.
+    kept: Vec<usize>,
     order: Vec<usize>,
     /// The displayed places of the rows the source leaves unnumbered, in order.
     unnumbered: Vec<usize>,
@@ -451,6 +454,7 @@ impl<S: TableSource> TableDelegate<S> {
             sort: None,
             query: String::new(),
             pending_reveal: false,
+            kept: Vec::new(),
             order: Vec::new(),
             unnumbered: Vec::new(),
             headings: Vec::new(),
@@ -851,7 +855,7 @@ impl<S: TableSource> TableDelegate<S> {
     pub fn set_query(&mut self, query: &str, cx: &App) {
         let searching = !self.query.is_empty();
         self.query = query.trim().to_lowercase();
-        self.reorder(cx);
+        self.search(cx);
         match self.query.is_empty() {
             true => self.pending_reveal |= searching,
             false => self.pending_reveal = false,
@@ -860,6 +864,12 @@ impl<S: TableSource> TableDelegate<S> {
 
     pub fn query(&self) -> &str {
         &self.query
+    }
+
+    /// The source rows in display order with the filters applied but not the search. A search
+    /// only finds rows, so whatever acts on the whole list, as a play does, reads these.
+    pub fn kept(&self) -> &[usize] {
+        &self.kept
     }
 
     /// Changes whenever rows are rebuilt, filtered or sorted, including updates to their data.
@@ -875,22 +885,39 @@ impl<S: TableSource> TableDelegate<S> {
                 .partition_point(|&skipped| skipped < display)
     }
 
+    /// Lays the rows out again after a change to the source, its filters, the sort or the
+    /// limit.
     fn reorder(&mut self, cx: &App) {
-        let every = self.query.is_empty() && !self.source.filtered(cx);
-        let mut order: Vec<usize> = (0..self.source.rows(cx))
+        let every = !self.source.filtered(cx);
+        let mut kept: Vec<usize> = (0..self.source.rows(cx))
             .filter(|row| {
-                self.source.listed(*row, cx)
-                    && (every || self.source.matches(*row, &self.query, cx))
+                self.source.listed(*row, cx) && (every || self.source.matches(*row, "", cx))
             })
             .collect();
 
         if let Some((field, direction)) = self.sort {
-            self.source.sort(field, direction, &mut order, cx);
+            self.source.sort(field, direction, &mut kept, cx);
         }
-        order.sort_by_key(|row| !self.source.leads(*row, cx));
+        kept.sort_by_key(|row| !self.source.leads(*row, cx));
         if let Some(limit) = self.limit {
-            order.truncate(limit);
+            kept.truncate(limit);
         }
+        self.kept = kept;
+        self.search(cx);
+    }
+
+    /// Lays the rows out again after a change to the search alone. The rows shown are the kept
+    /// rows that match it, so every one of them is in the queue a play starts.
+    fn search(&mut self, cx: &App) {
+        let order: Vec<usize> = match self.query.is_empty() {
+            true => self.kept.clone(),
+            false => self
+                .kept
+                .iter()
+                .copied()
+                .filter(|&row| self.source.matches(row, &self.query, cx))
+                .collect(),
+        };
 
         self.unnumbered = order
             .iter()
@@ -3107,6 +3134,18 @@ mod tests {
             assert!(table.pending_reveal);
             table.set_query("ev", cx);
             assert!(!table.pending_reveal);
+        });
+    }
+
+    #[gpui::test]
+    async fn a_search_narrows_the_shown_rows_but_not_the_kept_ones(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            cx.set_global(Theme::dark());
+            let mut table = TableDelegate::new(Rows, px(800.), cx);
+            table.set_query("odd", cx);
+            assert_eq!(table.row_count(), 500);
+            assert_eq!(table.kept().len(), 1000);
+            assert_eq!(table.kept()[..3], [0, 1, 2]);
         });
     }
 

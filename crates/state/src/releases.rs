@@ -26,6 +26,9 @@ const BATCH: usize = 8;
 /// asks past it.
 const KEEP: Duration = Duration::from_secs(12 * 60 * 60);
 const MONTHS_PER_LOAD: i32 = 6;
+/// How many of the newest releases are stored apart from the feed, for a shelf that shows them
+/// without reading it.
+const LATEST: usize = 20;
 
 /// The kinds of release the feed can be filtered by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -65,10 +68,23 @@ pub struct NewRelease {
     pub day: ReleaseDate,
 }
 
-/// The releases that came out on one day, as indices into the feed.
+/// The stretch of time a group of the feed's releases came out in, seen from today. Weeks
+/// start on Monday.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ReleasePeriod {
+    ThisWeek,
+    LastWeek,
+    /// A calendar month before last week, or the part of the current month before it.
+    Month {
+        year: i16,
+        month: i8,
+    },
+}
+
+/// The releases that came out in one period, as indices into the feed.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ReleaseDay {
-    pub day: ReleaseDate,
+pub struct ReleaseGroup {
+    pub period: ReleasePeriod,
     pub releases: Vec<usize>,
 }
 
@@ -118,6 +134,21 @@ pub struct Releases {
     progress: (usize, usize),
     error: Option<String>,
     task: Option<Task<()>>,
+    /// The newest releases as the feed listed them when it was last read to its end, here
+    /// before the feed is read and without reading it.
+    latest: Rc<Vec<Album>>,
+    /// When `latest` came from the provider, in Unix seconds.
+    latest_saved: Option<u64>,
+    /// Reads `latest` from `cache.sqlite`.
+    peeking: Option<Task<()>>,
+    /// Whether `peeking` has ended, so the age of `latest` is known.
+    peeked: bool,
+    /// The `cache.sqlite` key the signed-in account's newest releases live under, which a
+    /// sign-out deletes. A provider may name two accounts alike, as Apple names each by its
+    /// storefront, so what one account stored must not outlast its session.
+    stored: Option<String>,
+    /// Whether a shelf asked for `latest` to be kept fresh before its age was known.
+    freshening: bool,
 }
 
 /// One artist's releases as `cache.sqlite` keeps them. Only releases from `since` onwards are
@@ -135,6 +166,13 @@ struct Stored {
     appears_on: Vec<Album>,
 }
 
+/// The newest releases of a feed as `cache.sqlite` keeps them.
+#[derive(Serialize, Deserialize)]
+struct Newest {
+    saved: u64,
+    albums: Vec<Album>,
+}
+
 impl Releases {
     pub fn new(
         session: Entity<Session>,
@@ -143,14 +181,23 @@ impl Releases {
         cx: &mut Context<Self>,
     ) -> Self {
         cx.subscribe(&session, |this, _, event, cx| match event {
-            SessionEvent::SignedIn if this.wanted => {
+            // A sign-in from offline comes without a sign-out first, so the newest releases
+            // of whoever was signed in before go here too.
+            SessionEvent::SignedIn => {
                 this.follow_changes.clear();
                 this.clear();
-                this.fetch(false, None, cx);
+                this.drop_latest();
+                this.stored = None;
+                if this.wanted {
+                    this.fetch(false, None, cx);
+                }
+                cx.notify();
             }
             SessionEvent::SignedOut => {
                 this.follow_changes.clear();
                 this.clear();
+                this.drop_latest();
+                this.forget_latest();
                 cx.notify();
             }
             SessionEvent::WentOffline
@@ -164,10 +211,7 @@ impl Releases {
             SessionEvent::Reconnected if this.state == ReleasesState::Offline => {
                 this.fetch(false, None, cx);
             }
-            SessionEvent::SignedIn
-            | SessionEvent::Reconnected
-            | SessionEvent::WentOffline
-            | SessionEvent::LocalChanged => {}
+            SessionEvent::Reconnected | SessionEvent::WentOffline | SessionEvent::LocalChanged => {}
         })
         .detach();
         cx.subscribe(library, |this, _, event, cx| {
@@ -205,6 +249,78 @@ impl Releases {
             progress: (0, 0),
             error: None,
             task: None,
+            latest: Rc::new(Vec::new()),
+            latest_saved: None,
+            peeking: None,
+            peeked: false,
+            stored: None,
+            freshening: false,
+        }
+    }
+
+    /// The newest releases the feed listed when it was last read to its end, which may be days
+    /// ago, without the appearances on other artists' releases. Empty until `peek` has found
+    /// stored ones or the feed has been read.
+    pub fn latest(&self) -> Rc<Vec<Album>> {
+        self.latest.clone()
+    }
+
+    /// Brings back the newest releases stored by the last read of the feed, without asking the
+    /// provider for anything, so a shelf can show them while the feed waits for its own page.
+    pub fn peek(&mut self, cx: &mut Context<Self>) {
+        if self.peeking.is_some() || !self.latest.is_empty() {
+            return;
+        }
+        let session = self.session.read(cx);
+        if session.local_only()
+            || !session
+                .features_of(Shelf::Streaming)
+                .has::<dyn NewReleases>()
+        {
+            return;
+        }
+        let (Some(slug), Some(account)) = (session.provider_slug(), account(session)) else {
+            return;
+        };
+
+        self.stored = Some(newest_key(slug, &account));
+        let cache = self.cache.clone();
+        let read = self
+            .io
+            .spawn_blocking(move || newest(&cache, slug, &account));
+        self.peeking = Some(cx.spawn(async move |this, cx| {
+            let stored = read.await.ok().flatten();
+            this.update(cx, |this, cx| {
+                this.peeked = true;
+                if let Some(stored) = stored
+                    && this.latest_saved.is_none()
+                {
+                    this.latest = Rc::new(stored.albums);
+                    this.latest_saved = Some(stored.saved);
+                    cx.notify();
+                }
+                if this.freshening {
+                    this.freshen(cx);
+                }
+            })
+            .ok();
+        }));
+    }
+
+    /// Reads the feed without a page asking for it, when the newest releases are older than
+    /// `KEEP` or were never stored, so a shelf of them does not go stale between visits to
+    /// the feed's own page. Called before `peek` has ended, it waits for the age that brings.
+    pub fn freshen(&mut self, cx: &mut Context<Self>) {
+        if !self.peeked && self.latest_saved.is_none() {
+            self.freshening = true;
+            return;
+        }
+        self.freshening = false;
+        let fresh = self
+            .latest_saved
+            .is_some_and(|saved| now().saturating_sub(saved) < KEEP.as_secs());
+        if !fresh {
+            self.load(cx);
         }
     }
 
@@ -339,6 +455,10 @@ impl Releases {
             return;
         };
         let slug = session.provider_slug().unwrap_or("streaming");
+        let listener = account(session);
+        if let Some(account) = &listener {
+            self.stored = Some(newest_key(slug, account));
+        }
 
         let full_listing = artists.is_none();
         if full_listing {
@@ -352,6 +472,7 @@ impl Releases {
 
         let io = self.io.clone();
         let cache = self.cache.clone();
+        let newest_cache = self.cache.clone();
         let appearances = self.appearances;
         self.task = Some(cx.spawn(async move |this, cx| {
             let mut artists = match artists {
@@ -469,15 +590,47 @@ impl Releases {
                 }
             }
 
-            this.update(cx, |this, cx| {
+            let newest = this.update(cx, |this, cx| {
                 this.update_feed();
                 this.state = match this.gathered.is_empty() && !this.failed.is_empty() {
                     true => ReleasesState::Failed,
                     false => ReleasesState::Ready,
                 };
+                // Answers stored by an earlier read are as old as that read, so the newest
+                // releases are no fresher than the oldest of them.
+                let read = this.oldest.unwrap_or_else(now);
+                // A read some artists failed shows only part of what is new. It never replaces
+                // a whole read's releases, and it is neither stored nor counted as fresh, so
+                // the next visit to Home reads again.
+                let whole = this.failed.is_empty();
+                if this.state == ReleasesState::Ready && (whole || this.latest.is_empty()) {
+                    this.latest = Rc::new(
+                        this.releases
+                            .iter()
+                            .filter(|release| release.kind != ReleaseKind::AppearsOn)
+                            .take(LATEST)
+                            .map(|release| release.album.clone())
+                            .collect(),
+                    );
+                }
+                let newest = (this.state == ReleasesState::Ready && whole).then(|| {
+                    this.latest_saved = Some(read);
+                    (this.latest.clone(), read)
+                });
                 cx.notify();
-            })
-            .ok();
+                newest
+            });
+            if let (Ok(Some((newest, read))), Some(account)) = (newest, listener) {
+                let albums = newest.as_ref().clone();
+                let key = newest_key(slug, &account);
+                let stored = Newest {
+                    saved: read,
+                    albums,
+                };
+                io.spawn_blocking(move || keep_newest(&newest_cache, &key, stored, started))
+                    .await
+                    .ok();
+            }
         }));
     }
 
@@ -521,6 +674,29 @@ impl Releases {
         self.has_older = has_older;
     }
 
+    /// Lets go of the newest releases held in memory and of the reads that bring them back.
+    fn drop_latest(&mut self) {
+        self.peeking = None;
+        self.peeked = false;
+        self.freshening = false;
+        self.latest = Rc::new(Vec::new());
+        self.latest_saved = None;
+    }
+
+    /// Deletes the newest releases the account that signed out stored, so an account the
+    /// provider names alike never finds them.
+    fn forget_latest(&mut self) {
+        let Some(key) = self.stored.take() else {
+            return;
+        };
+        let cache = self.cache.clone();
+        drop(self.io.spawn_blocking(move || {
+            if let Err(error) = cache.forget(&key) {
+                log::warn!("releases: cannot forget the newest releases: {error:#}");
+            }
+        }));
+    }
+
     fn clear(&mut self) {
         self.task = None;
         self.state = ReleasesState::Idle;
@@ -534,6 +710,46 @@ impl Releases {
         self.oldest = None;
         self.progress = (0, 0);
         self.error = None;
+    }
+}
+
+/// The newest releases stored for `account` on the provider `slug`, or `None` when none were
+/// stored or they cannot be read. This blocks on sqlite.
+fn newest(cache: &storage::Cache, slug: &str, account: &str) -> Option<Newest> {
+    let stored = cache.read(&newest_key(slug, account), |text| {
+        serde_json::from_str::<Newest>(text).ok()
+    });
+    match stored {
+        Ok(stored) => stored.flatten(),
+        Err(error) => {
+            log::warn!("releases: {error:#}");
+            None
+        }
+    }
+}
+
+/// Stores the newest releases of the feed read from `started` on under `key`, unless a later
+/// read stored its own already. This blocks on sqlite.
+fn keep_newest(cache: &storage::Cache, key: &str, stored: Newest, started: i64) {
+    let written = serde_json::to_string(&stored)
+        .map_err(anyhow::Error::from)
+        .and_then(|value| cache.write_newer(key, &value, started));
+    if let Err(error) = written {
+        log::warn!("releases: cannot store the newest releases: {error:#}");
+    }
+}
+
+/// Where the newest releases of one account are kept. They come from the artists that
+/// account follows, so another account on the same provider never reads them.
+fn newest_key(slug: &str, account: &str) -> String {
+    format!("releases-newest-v2/{slug}/{account}")
+}
+
+/// The id of the signed-in account, which what is stored for one listener is kept under.
+pub(crate) fn account(session: &Session) -> Option<String> {
+    match session.state() {
+        SessionState::SignedIn(profile) => Some(profile.id.clone()),
+        _ => None,
     }
 }
 
@@ -562,23 +778,45 @@ fn history(today: Date, months: i32) -> RangeInclusive<Date> {
     today.saturating_sub(Span::new().months(months))..=today
 }
 
-/// The releases of the given kinds, grouped by the day they came out, newest day first. The
-/// feed is already sorted, so a day's releases sit next to each other.
-pub fn days(releases: &[NewRelease], kinds: &HashSet<ReleaseKind>) -> Vec<ReleaseDay> {
-    let mut days: Vec<ReleaseDay> = Vec::new();
+/// The releases of the given kinds, grouped by the period they came out in, newest first.
+pub fn groups(releases: &[NewRelease], kinds: &HashSet<ReleaseKind>) -> Vec<ReleaseGroup> {
+    grouped(releases, kinds, today())
+}
+
+/// `groups` as seen from `today`. The feed is already sorted newest first, so a period's
+/// releases sit next to each other.
+fn grouped(
+    releases: &[NewRelease],
+    kinds: &HashSet<ReleaseKind>,
+    today: Date,
+) -> Vec<ReleaseGroup> {
+    let monday = today.saturating_sub(Span::new().days(today.weekday().to_monday_zero_offset()));
+    let last_monday = monday.saturating_sub(Span::new().weeks(1));
+    let mut groups: Vec<ReleaseGroup> = Vec::new();
     for (index, release) in releases.iter().enumerate() {
         if !kinds.contains(&release.kind) {
             continue;
         }
-        match days.last_mut() {
-            Some(last) if last.day == release.day => last.releases.push(index),
-            _ => days.push(ReleaseDay {
-                day: release.day,
+        let Some(day) = release.day.full_day() else {
+            continue;
+        };
+        let period = match day {
+            day if day >= monday => ReleasePeriod::ThisWeek,
+            day if day >= last_monday => ReleasePeriod::LastWeek,
+            day => ReleasePeriod::Month {
+                year: day.year(),
+                month: day.month(),
+            },
+        };
+        match groups.last_mut() {
+            Some(last) if last.period == period => last.releases.push(index),
+            _ => groups.push(ReleaseGroup {
+                period,
                 releases: vec![index],
             }),
         }
     }
-    days
+    groups
 }
 
 /// Merges the releases in the date window and reports whether any precede it. An artist's own
@@ -963,54 +1201,75 @@ mod tests {
     }
 
     #[test]
-    fn days_group_neighbours_and_skip_filtered_kinds() {
+    fn groups_split_at_monday_and_by_month_before_last_week() {
         let gathered = [(
             artist("a"),
             ArtistCatalogue {
                 albums: vec![
-                    album("one", "One", "2024-05-17", ReleaseType::Album),
-                    album("two", "Two", "2024-05-17", ReleaseType::Single),
-                    album("three", "Three", "2024-05-10", ReleaseType::Compilation),
-                    album("four", "Four", "2024-05-01", ReleaseType::Single),
+                    album("sunday", "Sunday", "2024-11-17", ReleaseType::Single),
+                    album("monday", "Monday", "2024-11-11", ReleaseType::Album),
+                    album("friday", "Friday", "2024-11-08", ReleaseType::Single),
+                    album(
+                        "sunday-before",
+                        "Sunday before",
+                        "2024-11-03",
+                        ReleaseType::Album,
+                    ),
+                    album("first", "First", "2024-11-01", ReleaseType::Compilation),
+                    album("october", "October", "2024-10-25", ReleaseType::Single),
                 ],
                 ..Default::default()
             },
         )];
         let (releases, _) = merge(gathered.iter(), Date::MIN..=Date::MAX);
+        // 2024-11-17 is a Sunday, so this week began on the 11th and last week on the 4th.
+        let today = date(2024, 11, 17);
+        let shape = |kinds: &HashSet<ReleaseKind>| {
+            grouped(&releases, kinds, today)
+                .into_iter()
+                .map(|group| {
+                    let ids: Vec<_> = group
+                        .releases
+                        .iter()
+                        .map(|&index| releases[index].album.id.as_str().to_owned())
+                        .collect();
+                    (group.period, ids)
+                })
+                .collect::<Vec<_>>()
+        };
+        let november = ReleasePeriod::Month {
+            year: 2024,
+            month: 11,
+        };
+        let october = ReleasePeriod::Month {
+            year: 2024,
+            month: 10,
+        };
 
         let all: HashSet<_> = ReleaseKind::ALL.into_iter().collect();
-        let grouped = days(&releases, &all);
-        let shape: Vec<_> = grouped
-            .iter()
-            .map(|day| (day.day.to_string(), day.releases.len()))
-            .collect();
         assert_eq!(
-            shape,
+            shape(&all),
             [
-                ("2024-05-17".to_owned(), 2),
-                ("2024-05-10".to_owned(), 1),
-                ("2024-05-01".to_owned(), 1)
+                (
+                    ReleasePeriod::ThisWeek,
+                    vec!["sunday".to_owned(), "monday".to_owned()]
+                ),
+                (ReleasePeriod::LastWeek, vec!["friday".to_owned()]),
+                (
+                    november,
+                    vec!["sunday-before".to_owned(), "first".to_owned()]
+                ),
+                (october, vec!["october".to_owned()]),
             ]
         );
 
         let singles: HashSet<_> = [ReleaseKind::Single].into_iter().collect();
-        let grouped = days(&releases, &singles);
-        let shape: Vec<_> = grouped
-            .iter()
-            .map(|day| {
-                let names: Vec<_> = day
-                    .releases
-                    .iter()
-                    .map(|&index| releases[index].album.id.as_str())
-                    .collect();
-                (day.day.to_string(), names)
-            })
-            .collect();
         assert_eq!(
-            shape,
+            shape(&singles),
             [
-                ("2024-05-17".to_owned(), vec!["two"]),
-                ("2024-05-01".to_owned(), vec!["four"])
+                (ReleasePeriod::ThisWeek, vec!["sunday".to_owned()]),
+                (ReleasePeriod::LastWeek, vec!["friday".to_owned()]),
+                (october, vec!["october".to_owned()]),
             ]
         );
     }

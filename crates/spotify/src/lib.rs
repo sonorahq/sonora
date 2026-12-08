@@ -26,8 +26,9 @@ use async_trait::async_trait;
 
 use crate::playback::Factory;
 use music::features::{
-    AiMarks, CollectionRadio, DownloadGap, Downloads, Keeps, NewReleases, Pins, Playcounts,
-    PlaylistCovers, PlaylistFolders, PlaylistOrder, PlaylistVisibility, Qualities, Radio,
+    AiMarks, CollectionRadio, DownloadGap, Downloads, EditorsPicks, FolderEdits, Keeps,
+    NewReleases, Pins, Playcounts, PlaylistCovers, PlaylistFolders, PlaylistOrder,
+    PlaylistVisibility, PublicService, Qualities, Radio, ServiceIds,
 };
 use music::{Features, MusicApi as _, MusicProvider, PlaybackFactory, ProviderSession, Shape};
 
@@ -79,17 +80,23 @@ impl SpotifyProvider {
             .with::<dyn Radio>(client.clone())
             .with::<dyn CollectionRadio>(client.clone())
             .with::<dyn NewReleases>(client.clone())
+            .with::<dyn EditorsPicks>(client.clone())
             .with::<dyn Pins>(client.clone())
             .with::<dyn PlaylistCovers>(client.clone())
             .with::<dyn PlaylistOrder>(client.clone())
             .with::<dyn PlaylistVisibility>(client.clone())
             .with::<dyn PlaylistFolders>(client.clone())
+            .with::<dyn FolderEdits>(client.clone())
             .with::<dyn AiMarks>(marks)
             .fact(Playcounts)
             .fact(Keeps)
             .fact(Downloads)
             .fact(DownloadGap(playback::DOWNLOAD_GAP))
-            .fact(Qualities(playback::QUALITIES));
+            .fact(Qualities(playback::QUALITIES))
+            .fact(PublicService {
+                domain: "spotify.com",
+                ids: ServiceIds::Spotify,
+            });
         Ok(ProviderSession {
             profile,
             api: client,

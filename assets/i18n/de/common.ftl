@@ -22,6 +22,8 @@ common-copy = Kopieren
 common-paste = Einsetzen
 common-show-all = Alle anzeigen
 common-show-less = Weniger anzeigen
+common-open-named = { $name } öffnen
+shelf-earlier = Früher
 common-local-files = Lokale Dateien
 common-server-address = Serveradresse
 common-api-key = API-Schlüssel
@@ -55,7 +57,9 @@ runtime-hours = { $hours } h { $minutes } min
 # navigation
 nav-history = Verlauf
 nav-home = Start
+nav-new = Redaktionstipps
 nav-search = Suche
+nav-releases = Neuerscheinungen
 nav-library = Deine Bibliothek
 sidebar-library = Bibliothek
 nav-settings = Einstellungen
@@ -209,6 +213,11 @@ count-songs =
     { $count ->
         [one] { $count } Song
        *[other] { $count } Songs
+    }
+count-releases =
+    { $count ->
+        [one] { $count } Veröffentlichung
+       *[other] { $count } Veröffentlichungen
     }
 count-tracks =
     { $count ->

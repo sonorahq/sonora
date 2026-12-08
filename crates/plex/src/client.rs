@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime};
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use engine::Loudness;
-use music::features::{CollectionRadio, Radio, SmartPlaylists};
+use music::features::{CollectionRadio, PlaylistOrder, Radio, SmartPlaylists};
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, ArtistRef, Genre,
     GenreDetail, GenreItem, GenreSection, HomeFeed, ItemId, MediaKind, MusicApi, Page, Pages,
@@ -1347,12 +1347,14 @@ impl MusicApi for PlexClient {
             sections.push(GenreSection {
                 title: "home-recently-added".to_owned(),
                 items: newest,
+                more: None,
             });
         }
         if !played.is_empty() {
             sections.push(GenreSection {
                 title: "home-recently-played".to_owned(),
                 items: played,
+                more: None,
             });
         }
         let random = random.unwrap_or_default();
@@ -1407,11 +1409,13 @@ impl MusicApi for PlexClient {
             .map(|item| GenreItem::Album(self.album(item)))
             .collect();
         Ok(GenreDetail {
+            featured: Vec::new(),
             sections: match items.is_empty() {
                 true => Vec::new(),
                 false => vec![GenreSection {
                     title: name.clone(),
                     items,
+                    more: None,
                 }],
             },
             name,
@@ -1472,6 +1476,52 @@ impl CollectionRadio for PlexClient {
             return Ok((Vec::new(), None));
         }
         Ok((self.filled(picked, HashSet::new()).await?, None))
+    }
+}
+
+#[async_trait]
+impl PlaylistOrder for PlexClient {
+    /// Moves one entry at a time with Plex's move call, which puts an entry after the one it
+    /// names, or first when it names none.
+    async fn reorder_playlist(
+        &self,
+        playlist_id: &str,
+        seen: &[String],
+        wanted: &[String],
+    ) -> Result<()> {
+        let id = escape::component(playlist_id);
+        let items = self
+            .listing(&format!("/playlists/{id}/items"), &[])
+            .await
+            .context("cannot load the playlist")?;
+        let listed: Vec<Option<&str>> = items
+            .iter()
+            .map(|item| Some(item.rating_key.as_str()))
+            .collect();
+        music::order::confirm(&listed, seen)?;
+        let mut entries: Vec<i64> = items
+            .iter()
+            .map(|item| {
+                item.playlist_item_id
+                    .context("the playlist names no entry to move")
+            })
+            .collect::<Result<_>>()?;
+        for (from, to) in music::order::moves(seen, wanted)? {
+            music::order::move_item(&mut entries, from, to);
+            let after = to.checked_sub(1).map(|before| entries[before].to_string());
+            let query: Vec<(&str, &str)> = after
+                .iter()
+                .map(|after| ("after", after.as_str()))
+                .collect();
+            self.request(
+                Method::PUT,
+                &format!("/playlists/{id}/items/{}/move", entries[to]),
+                &query,
+            )
+            .await
+            .context("cannot move the track")?;
+        }
+        Ok(())
     }
 }
 
