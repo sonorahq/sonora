@@ -29,11 +29,12 @@ pub(in crate::screens::settings) struct LyricCardPreview {
     shown: Option<Shown>,
 }
 
-/// The metadata and artwork address the current preview follows.
+/// The song and lyrics setting that decide what the preview loads.
 #[derive(PartialEq)]
 struct Subject {
     sample: Sample,
     url: Option<String>,
+    lyrics_enabled: bool,
 }
 
 /// The exact render inputs that can change while the song stays on screen.
@@ -112,7 +113,7 @@ impl LyricCardPreview {
             .sample
             .id
             .as_ref()
-            .filter(|id| !id.is_station())
+            .filter(|id| subject.lyrics_enabled && !id.is_station())
             .and_then(|id| {
                 let sonora = Sonora::global(cx);
                 let track = sonora
@@ -121,11 +122,7 @@ impl LyricCardPreview {
                     .tracks()
                     .iter()
                     .find(|track| track.id.as_ref() == Some(id))?;
-                sonora
-                    .settings
-                    .read(cx)
-                    .lyrics_enabled()
-                    .then(|| sonora.lyrics.read(cx).for_song(id, track, cx))
+                Some(sonora.lyrics.read(cx).for_song(id, track, cx))
             });
         self.subject = Some(subject);
         self.reading = Some(cx.spawn(async move |this, cx| {
@@ -206,10 +203,12 @@ impl LyricCardPreview {
 impl Render for LyricCardPreview {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let sample = self.stage.picked(cx);
+        let lyrics_enabled = Sonora::global(cx).settings.read(cx).lyrics_enabled();
         self.follow(
             Subject {
                 url: sample.large_cover(cx),
                 sample: sample.clone(),
+                lyrics_enabled,
             },
             cx,
         );

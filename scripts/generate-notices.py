@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parent.parent
 OUTPUT = ROOT / "docs" / "THIRD-PARTY.md"
@@ -52,15 +53,20 @@ def harvest():
     if not shutil.which("cargo-about"):
         sys.exit("notices: cargo-about missing, run `cargo install cargo-about`")
 
-    done = subprocess.run(
-        ["cargo", "about", "generate", "--config", "packaging/about.toml", "--format", "json"],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-    )
-    if done.returncode != 0:
-        sys.exit(done.stderr.strip() or "cannot run cargo about")
-    return json.loads(done.stdout)
+    with TemporaryDirectory() as temp:
+        output = Path(temp) / "about.json"
+        done = subprocess.run(
+            [
+                "cargo", "about", "generate", "--config", "packaging/about.toml",
+                "--format", "json", "--output-file", str(output),
+            ],
+            cwd=ROOT,
+            capture_output=True,
+            encoding="utf-8",
+        )
+        if done.returncode != 0:
+            sys.exit(done.stderr.strip() or "cannot run cargo about")
+        return json.loads(output.read_text(encoding="utf-8"))
 
 
 def notices(text):

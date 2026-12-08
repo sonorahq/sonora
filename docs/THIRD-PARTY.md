@@ -388,7 +388,7 @@ Used by 634 crate(s):
 - [ogg_pager 0.8.0](https://github.com/Serial-ATA/lofty-rs) — Copyright (c) <year> <copyright holders>
 - [once_cell 1.21.4](https://github.com/matklad/once_cell)
 - [once_cell_polyfill 1.70.2](https://github.com/polyfill-rs/once_cell_polyfill) — Copyright (c) Individual contributors
-- [oo7 0.6.0](https://github.com/linux-credentials/oo7) — Copyright (c) <year> <copyright holders>
+- [oo7 0.6.0](https://github.com/linux-credentials/oo7) — Copyright (c) 2022 Bilal Elmoussaoui, Sophie Herold, Maximiliano Sandoval, Dhanuka Warusadura
 - [open 5.4.5](https://github.com/Byron/open-rs) — Copyright © `2015` `Sebastian Thiel`
 - [openssl-probe 0.2.2](https://github.com/rustls/openssl-probe) — Copyright (c) 2014 Alex Crichton
 - [opensubsonic 0.7.0](https://github.com/M0Rf30/opensubsonic-rs) — Copyright (c) 2026 Gianluca Boiano

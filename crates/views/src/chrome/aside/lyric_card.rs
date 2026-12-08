@@ -115,7 +115,7 @@ impl LyricCard {
     }
 
     /// Renders the exact PNG that both export actions will use.
-    fn preview(&mut self, signature: SharedString, window: &Window, cx: &mut Context<Self>) {
+    fn preview(&mut self, signature: SharedString, cx: &mut Context<Self>) {
         if self.selected.is_empty() || self.generating.is_some() {
             return;
         }
@@ -129,7 +129,7 @@ impl LyricCard {
             Io::global(cx).spawn(load)
         });
         let background = cx.background_executor().clone();
-        self.generating = Some(cx.spawn_in(window, async move |this, cx| {
+        self.generating = Some(cx.spawn(async move |this, cx| {
             let cover = match cover {
                 Some(cover) => match cover.await {
                     Ok(Ok(cover)) => Some(cover),
@@ -157,13 +157,12 @@ impl LyricCard {
                     )
                 })
                 .await;
-            this.update_in(cx, |this, window, cx| {
+            this.update(cx, |this, cx| {
                 this.generating = None;
                 match result {
                     Ok(image) => {
                         Modal::rewind(MODAL, cx);
                         this.image = Some(Arc::new(image));
-                        this.focus.take_own(window, cx);
                     }
                     Err(picture::Error::TooLong) => {
                         Toasts::show(Outcome::Failed, "toast-lyrics-card-too-long", cx);
@@ -352,10 +351,10 @@ impl Render for LyricCard {
                     .into_any_element()
             })
             .collect();
-        let preview = self
-            .image
-            .clone()
-            .map(|image| self.preview_modal(image, cx));
+        let preview = self.image.clone().map(|image| {
+            self.focus.enter(window, cx);
+            self.preview_modal(image, cx)
+        });
 
         div()
             .id("lyric-card-panel")
@@ -454,8 +453,8 @@ impl Render for LyricCard {
                                     })
                                     .disabled(self.selected.is_empty() || generating)
                                     .tab_index(0)
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.preview(signature.clone(), window, cx);
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.preview(signature.clone(), cx);
                                     })),
                             ),
                     ),

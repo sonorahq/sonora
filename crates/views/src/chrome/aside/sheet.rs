@@ -440,6 +440,7 @@ impl LyricsSheet {
                 .secondary()
                 .icon("icons/upload.svg")
                 .tooltip("lyrics-card-share")
+                .tab_index(0)
                 .on_click(cx.listener(|this, _, window, cx| this.share(window, cx)))
         })
     }
