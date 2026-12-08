@@ -125,7 +125,7 @@ impl Comments {
             // a comment that went through empties the field, and a new song drops the reply
             let posted = thread.posted();
             let track = thread.track().cloned();
-            // a reply goes with the song it answers, and with the comment while it is there
+            // a reply goes with the song and the comment it answers, and its draft goes with it
             let gone = this
                 .replying
                 .as_ref()
@@ -141,10 +141,10 @@ impl Comments {
             if track != this.track {
                 this.track = track;
                 if this.replying.is_some() {
-                    this.cancel_reply(cx);
+                    this.drop_reply(cx);
                 }
             } else if gone {
-                this.cancel_reply(cx);
+                this.drop_reply(cx);
             }
             cx.notify();
         })
@@ -335,6 +335,13 @@ impl Comments {
             .comments
             .clone()
             .update(cx, |thread, cx| thread.post(&body, reply_to.as_ref(), cx));
+    }
+
+    /// Gives up a reply whose song or comment went away, along with what was written for it,
+    /// which would otherwise go out as a comment of its own.
+    fn drop_reply(&mut self, cx: &mut Context<Self>) {
+        self.field.update(cx, |field, cx| field.set_text("", cx));
+        self.cancel_reply(cx);
     }
 
     fn cancel_reply(&mut self, cx: &mut Context<Self>) {
