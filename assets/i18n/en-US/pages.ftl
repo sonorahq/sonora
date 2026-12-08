@@ -157,6 +157,7 @@ home-newest-releases = Newest releases
 home-recently-played = Recently played
 home-most-played = Most played
 home-favorite-albums = Favorite albums
+home-random-albums = Random albums
 home-artists = Artists
 home-collection-albums = Albums from your collection
 

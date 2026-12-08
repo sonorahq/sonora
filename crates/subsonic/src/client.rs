@@ -1639,34 +1639,31 @@ impl MusicApi for SubsonicClient {
     }
 
     async fn home(&self) -> Result<HomeFeed> {
-        let random = self
-            .client
-            .get_random_songs(&self.scoped(RandomSongsOptions::new().size(HOME_SONGS)))
-            .await
-            .map_err(bare)
-            .map(|songs| {
-                songs
-                    .into_iter()
-                    .map(|song| self.song(song))
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-
-        let added = self
-            .album_list(AlbumListType::Newest, AlbumListOptions::new())
-            .await;
         // `byYear` counts down when `fromYear` is the later year, so the newest releases come
         // first. 1900 is the floor Subsonic clients use for "every year".
         let this_year = i32::from(jiff::ZonedDateTime::now().year());
-        let releases = self
-            .album_list(
+        let (random, added, releases, frequent, random_albums) = tokio::join!(
+            async {
+                self.client
+                    .get_random_songs(&self.scoped(RandomSongsOptions::new().size(HOME_SONGS)))
+                    .await
+                    .map_err(bare)
+                    .map(|songs| {
+                        songs
+                            .into_iter()
+                            .map(|song| self.song(song))
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default()
+            },
+            self.album_list(AlbumListType::Newest, AlbumListOptions::new()),
+            self.album_list(
                 AlbumListType::ByYear,
                 AlbumListOptions::new().from_year(this_year).to_year(1900),
-            )
-            .await;
-        let frequent = self
-            .album_list(AlbumListType::Frequent, AlbumListOptions::new())
-            .await;
+            ),
+            self.album_list(AlbumListType::Frequent, AlbumListOptions::new()),
+            self.album_list(AlbumListType::Random, AlbumListOptions::new()),
+        );
 
         let mut sections = Vec::new();
         if !added.is_empty() {
@@ -1687,6 +1684,13 @@ impl MusicApi for SubsonicClient {
             sections.push(GenreSection {
                 title: "Most played albums".to_owned(),
                 items: frequent.into_iter().map(GenreItem::Album).collect(),
+                more: None,
+            });
+        }
+        if !random_albums.is_empty() {
+            sections.push(GenreSection {
+                title: "home-random-albums".to_owned(),
+                items: random_albums.into_iter().map(GenreItem::Album).collect(),
                 more: None,
             });
         }
@@ -2662,6 +2666,10 @@ mod tests {
                 )
             }
             "getStarred2" => r#""starred2": {"song": [], "album": [], "artist": []}"#.to_owned(),
+            "getAlbumList2" if target.contains("musicFolderId=9") && target.contains("type=random") => {
+                r#""albumList2": {"album": [{"id": "al-rand", "name": "TNT", "artist": "Tortoise"}]}"#
+                    .to_owned()
+            }
             "getAlbumList2" => r#""albumList2": {"album": []}"#.to_owned(),
             "getArtists" => r#""artists": {"index": []}"#.to_owned(),
             "search3" => r#""searchResult3": {"song": [], "album": [], "artist": []}"#.to_owned(),
@@ -2736,12 +2744,12 @@ mod tests {
 
         let asked = stub.asked();
         let endpoints = endpoints(&asked);
-        // home asks for random songs and three album lists; the radio fallback asks for more
+        // home asks for random songs and four album lists; the radio fallback asks for more
         // random songs after the similar-songs call fails its parse.
         let expected = [
             ("getStarred2", 3),
             ("search3", 4),
-            ("getAlbumList2", 6),
+            ("getAlbumList2", 7),
             ("getSongsByGenre", 1),
             ("getArtists", 1),
             ("getRandomSongs", 2),
@@ -2772,6 +2780,40 @@ mod tests {
                 "{endpoint} should carry the library scope: {request}"
             );
         }
+    }
+
+    /// Home asks `getAlbumList2` for random albums, shows them under `home-random-albums`, and
+    /// leaves the shelf out when the server answers none.
+    #[tokio::test]
+    async fn home_includes_random_albums_shelf() {
+        let stub = Stub::start().await;
+
+        let feed = stub.client(Some(9)).home().await.unwrap();
+        let shelf = feed
+            .sections
+            .iter()
+            .find(|section| section.title == "home-random-albums")
+            .expect("random albums shelf should appear when the server returns albums");
+        assert_eq!(shelf.items.len(), 1);
+        assert!(matches!(
+            &shelf.items[0],
+            GenreItem::Album(album) if album.id.as_str() == "al-rand" && album.name == "TNT"
+        ));
+        assert!(stub.asked().iter().any(|request| {
+            request.contains("getAlbumList2")
+                && request.contains("type=random")
+                && request.contains(&format!("size={HOME_ALBUMS}"))
+                && scoped_to(request, "9")
+        }));
+
+        let empty = stub.client(Some(7)).home().await.unwrap();
+        assert!(
+            !empty
+                .sections
+                .iter()
+                .any(|section| section.title == "home-random-albums"),
+            "an empty random albums response should be omitted from home"
+        );
     }
 
     /// A whole-server account sends no scope at all, so old servers never see a parameter

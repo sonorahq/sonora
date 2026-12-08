@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Home on Subsonic and Navidrome servers includes a Random albums shelf.
+
 ## [0.53.0] - 2026-12-08
 
 ### Added
