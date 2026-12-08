@@ -17,6 +17,7 @@ pub(crate) mod format;
 pub(crate) mod hero;
 pub(crate) mod hits;
 pub(crate) mod local;
+pub(crate) mod lyric_card;
 pub(crate) mod marks;
 pub(crate) mod menus;
 pub(crate) mod nav;

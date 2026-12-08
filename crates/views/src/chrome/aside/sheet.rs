@@ -28,6 +28,7 @@ use ui::{
 use crate::chrome::{Chrome, PlayerBar};
 use crate::shared::{effects, quiet};
 
+use super::lyric_card::LyricCard;
 use super::verse::{
     Drag, Haze as _, LaidRows, Wrapped, active_instrumental, active_lyrics_row, active_verse_size,
     adrift, anchored_lyrics_offset, background_line_singing, elapsed, fixed_lyrics_lane, font_key,
@@ -193,6 +194,7 @@ struct SheetLayout {
 pub(crate) struct LyricsSheet {
     playback: Entity<Playback>,
     lyrics: Entity<Lyrics>,
+    lyric_card: Option<Entity<LyricCard>>,
     settings: Entity<AppSettings>,
     verse_bar: Entity<Scrollbar>,
     followed: Option<usize>,
@@ -329,6 +331,7 @@ impl LyricsSheet {
         Self {
             playback,
             lyrics,
+            lyric_card: None,
             settings,
             verse_bar,
             followed: None,
@@ -393,7 +396,53 @@ impl LyricsSheet {
     }
 
     pub(super) fn scrollbar_active(&self, cx: &App) -> bool {
-        self.verse_bar.read(cx).hovered()
+        match &self.lyric_card {
+            Some(card) => card.read(cx).scrollbar_active(cx),
+            None => self.verse_bar.read(cx).hovered(),
+        }
+    }
+
+    /// Captures the song and the visible lyrics together, so a track change cannot mix cards.
+    fn share(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let lyrics = self.lyrics.read(cx);
+        let Some(track) = self.playback.read(cx).shown_track(cx) else {
+            return;
+        };
+        let Some(hit) = lyrics.current().filter(|_| {
+            lyrics.state() == &LyricsState::Ready && track.id.as_ref() == lyrics.following()
+        }) else {
+            return;
+        };
+        let lyrics = hit.lyrics.clone();
+        let (position, _) = self.playback.read(cx).shown_time(cx);
+        let titled = self.panel.titled;
+        let sheet = cx.weak_entity();
+        self.lyric_card = Some(cx.new(|cx| {
+            LyricCard::new(track, &lyrics, position, titled, window, cx, move |cx| {
+                sheet
+                    .update(cx, |sheet, cx| {
+                        sheet.lyric_card = None;
+                        cx.notify();
+                    })
+                    .ok();
+            })
+        }));
+        cx.notify();
+    }
+
+    fn share_button(&self, cx: &mut Context<Self>) -> Option<Button> {
+        let lyrics = self.lyrics.read(cx);
+        (lyrics.state() == &LyricsState::Ready
+            && lyrics.current().is_some_and(|hit| !hit.lyrics.is_empty()))
+        .then(|| {
+            Button::new("share-lyrics")
+                .small()
+                .secondary()
+                .icon("icons/upload.svg")
+                .tooltip("lyrics-card-share")
+                .tab_index(0)
+                .on_click(cx.listener(|this, _, window, cx| this.share(window, cx)))
+        })
     }
 
     /// The part of the sheet's `view` above the player bar, which is where the sung line is
@@ -411,7 +460,7 @@ impl LyricsSheet {
 
     /// The button that brings a sheet the reader scrolled away back to the sung line.
     pub(super) fn follow(&self, cx: &mut Context<Self>) -> Option<Div> {
-        (!self.pinned).then(|| {
+        (!self.pinned && self.lyric_card.is_none()).then(|| {
             let button = Button::new("resume-pin")
                 .secondary()
                 .icon("icons/undo-2.svg")
@@ -720,12 +769,7 @@ impl LyricsSheet {
         let romanization_scripts = settings
             .romanized_lyrics()
             .then(|| settings.romanization_scripts());
-        let scale = match self.panel.titled {
-            true => settings.panel_lyrics_scale(),
-            false => {
-                settings.fullscreen_lyrics_scale() * lyrics_frame_scale(window.viewport_size())
-            }
-        };
+        let scale = lyrics_scale(settings, self.panel.titled, window);
         let (verse, lane_size) = verse_sizes(self.panel.titled, scale, &theme);
         let pace = match &lines {
             Some(lines) => self.song_pace(lines),
@@ -1544,14 +1588,22 @@ impl LyricsSheet {
 impl Render for LyricsSheet {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.panel.remeasure.wanted.set(false);
+        if let Some(card) = &self.lyric_card {
+            return card.clone().into_any_element();
+        }
+        let share = self.share_button(cx);
         div()
             .flex()
             .flex_col()
             .size_full()
             .min_h_0()
             .min_w_0()
-            .when(self.panel.titled, |this| {
-                this.child(PanelHeader::new("lyrics-title"))
+            .when(self.panel.titled || share.is_some(), |this| {
+                let header = PanelHeader::new("lyrics-title").titled(self.panel.titled);
+                this.child(match share {
+                    Some(share) => header.controls(share),
+                    None => header,
+                })
             })
             .child(
                 div()
@@ -1565,5 +1617,14 @@ impl Render for LyricsSheet {
                     .when(self.panel.titled, |this| this.children(self.follow(cx))),
             )
             .child(self.panel.remeasure.finish())
+            .into_any_element()
+    }
+}
+
+/// Applies the user's zoom for the lyrics panel or the fullscreen player.
+pub(super) fn lyrics_scale(settings: &AppSettings, titled: bool, window: &Window) -> f32 {
+    match titled {
+        true => settings.panel_lyrics_scale(),
+        false => settings.fullscreen_lyrics_scale() * lyrics_frame_scale(window.viewport_size()),
     }
 }

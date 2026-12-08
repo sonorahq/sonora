@@ -489,6 +489,19 @@ impl Held {
         self.items.get_mut(key)
     }
 
+    /// Reuses a square decode only when its first frame can fill the export at native size.
+    fn export_frame(&mut self, resource: &Resource, edge: u32) -> Option<Arc<RenderImage>> {
+        let held = self.stand_in(resource, edge)?;
+        let cached = self.get_mut(&(resource.clone(), held))?;
+        let image = cached.value.as_ref().ok()?;
+        let size = image.size(0);
+        if size.width.0.min(size.height.0) < edge as i32 {
+            return None;
+        }
+        cached.used = Instant::now();
+        Some(image.clone())
+    }
+
     fn insert(&mut self, key: ArtworkKey, cached: Cached) {
         self.bytes = self.bytes.saturating_add(cached.bytes);
         let (resource, edge) = (key.0.clone(), key.1);
@@ -1427,6 +1440,37 @@ impl Artwork {
         cache.read(cx).holds(&resource(url.to_owned()), edge, false)
     }
 
+    /// Gets a square cover and its palette for an exported image. The frame uses GPUI's
+    /// BGRA byte order. The caller runs the future off the UI thread.
+    pub fn export_frame(
+        url: SharedString,
+        edge: u32,
+        cx: &mut App,
+    ) -> impl Future<Output = Result<(Arc<RenderImage>, CoverPalette), ImageCacheError>> + Send + 'static
+    {
+        let resource = resource(url);
+        let edge = edge.clamp(1, MAX_SAMPLE_EDGE);
+        let cache = ArtworkCache::entity(cx);
+        let held = cache.update(cx, |cache, _| {
+            let image = cache.held.export_frame(&resource, edge)?;
+            let palette = cache.tints.get(&resource).copied().unwrap_or_default();
+            Some((image, palette))
+        });
+        let load = ArtworkAssetLoader::load(
+            ArtworkSource {
+                resource,
+                edge: edge.next_multiple_of(EDGE_STEP),
+            },
+            cx,
+        );
+        async move {
+            match held {
+                Some(held) => Ok(held),
+                None => load.await.map(|cover| (cover.image, cover.palette)),
+            }
+        }
+    }
+
     /// Draws nothing while the image loads or after it fails, for a cover stacked over another
     /// that already shows, so neither the skeleton nor the placeholder hides it.
     pub fn overlay(mut self) -> Self {
@@ -1677,6 +1721,36 @@ mod tests {
 
         assert_eq!(frame.width(), 64);
         assert_eq!(frame.height(), 64);
+    }
+
+    #[test]
+    fn an_export_uses_pixels_in_the_frame_instead_of_the_cache_bucket() {
+        let resource = resource("https://example.com/cover.png");
+        let mut held = Held::default();
+        let hold = |held: &mut Held, bucket, pixels| {
+            let image = Arc::new(RenderImage::new(vec![Frame::new(RgbaImage::new(
+                pixels, pixels,
+            ))]));
+            held.insert(
+                (resource.clone(), bucket),
+                Cached {
+                    bytes: image_bytes(&image),
+                    value: Ok(image.clone()),
+                    used: Instant::now(),
+                },
+            );
+            image
+        };
+        hold(&mut held, 576, 576);
+        assert_eq!(held.stand_in(&resource, 1080), Some(576));
+        assert!(held.export_frame(&resource, 1080).is_none());
+        hold(&mut held, 1088, 640);
+        assert!(held.export_frame(&resource, 1080).is_none());
+        let full = hold(&mut held, 1088, 1080);
+        assert!(Arc::ptr_eq(
+            &held.export_frame(&resource, 1080).unwrap(),
+            &full
+        ));
     }
 
     #[test]

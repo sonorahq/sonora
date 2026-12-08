@@ -28,6 +28,7 @@ settings-player-bar-transparent-needs-blur = Activa el desenfoque de la interfaz
 settings-player-bar-time-left = Mostrar el tiempo restante
 settings-player-bar-time-left-detail = Muestra una cuenta atrás del tiempo que le queda a la canción en lugar de su duración
 settings-page-now-playing = Sonando ahora
+settings-page-lyric-cards = Tarjetas de letra
 settings-page-lyrics = Letra
 settings-page-playback = Reproducción
 settings-page-sound = Sonido
@@ -147,6 +148,19 @@ settings-pace = Velocidad de las animaciones
 settings-pace-detail = La rapidez con la que se reproducen las animaciones de la interfaz
 settings-corners = Esquinas
 settings-corners-detail = Cuánto se redondean las superficies y los controles
+settings-lyric-card-format = Formato de tarjeta
+settings-lyric-card-format-detail = El formato 1 coloca la portada arriba. El formato 2 usa la portada de fondo y muestra los créditos al pie.
+settings-lyric-card-format-1 = Formato 1
+settings-lyric-card-format-2 = Formato 2
+settings-lyric-card-color = Color de fondo de la letra
+settings-lyric-card-color-detail = Introduce un color hexadecimal de seis dígitos para el fondo de cada línea. Borra el campo para recuperar el color original.
+settings-lyric-card-color-placeholder = #RRGGBB
+settings-lyric-card-preview-example = Letra de ejemplo
+settings-lyric-card-preview-lyrics =
+    Vuelven a encenderse las luces
+    La ciudad empieza a brillar
+    Sobre los tejados en silencio
+    Volvemos por el camino largo
 settings-page-width = Ancho de página
 settings-page-width-detail = Cuánto se estiran las páginas en una ventana grande
 settings-page-width-centered = Centrada

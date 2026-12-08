@@ -100,6 +100,19 @@ lyrics-instrumental = This song is instrumental
 lyrics-failed = Could not reach the lyrics service
 lyrics-follow = Follow the song again
 lyrics-copy = Copy lyrics
+lyrics-card-share = Share lyrics
+lyrics-card-limit =
+    { $count ->
+        [0] Select up to { $limit } lines.
+       *[other] { $count } of { $limit } lines selected
+    }
+lyrics-card-line = Select “{ $line }”
+lyrics-card-preview = Preview card
+lyrics-card-making = Creating image…
+lyrics-card-copy = Copy image
+lyrics-card-save = Save PNG
+lyrics-card-signature = Made with Sonora
+lyrics-card-image = Lyric card for { $title } by { $artist }. { $lyrics }
 lyrics-source = Lyrics from { $source }
 lyrics-source-local = Lyrics from the local file
 lyrics-writers = Written by { $writers }

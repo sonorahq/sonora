@@ -28,6 +28,7 @@ settings-player-bar-transparent-needs-blur = Turn on Blur UI to let pages scroll
 settings-player-bar-time-left = Show time left
 settings-player-bar-time-left-detail = Count down the time left in the song instead of showing its length
 settings-page-now-playing = Now playing
+settings-page-lyric-cards = Lyric cards
 settings-page-lyrics = Lyrics
 settings-page-playback = Playback
 settings-page-sound = Sound
@@ -147,6 +148,19 @@ settings-pace = Animation speed
 settings-pace-detail = How fast interface animations play
 settings-corners = Corners
 settings-corners-detail = How rounded surfaces and controls are
+settings-lyric-card-format = Card format
+settings-lyric-card-format-detail = Format 1 puts the cover at the top. Format 2 uses the cover as the background and credits the song at the bottom.
+settings-lyric-card-format-1 = Format 1
+settings-lyric-card-format-2 = Format 2
+settings-lyric-card-color = Lyric background color
+settings-lyric-card-color-detail = Enter a six-digit hex color for the background of each lyric line. Clear the field to restore the default.
+settings-lyric-card-color-placeholder = #RRGGBB
+settings-lyric-card-preview-example = Sample lyrics
+settings-lyric-card-preview-lyrics =
+    The lights come back on
+    The city starts to glow
+    Across the quiet rooftops
+    We take the long way home
 settings-page-width = Page width
 settings-page-width-detail = How wide pages stretch on a large window
 settings-page-width-centered = Centered

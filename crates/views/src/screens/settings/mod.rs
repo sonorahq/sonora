@@ -14,8 +14,8 @@ use input::{CHECKLIST_CONTEXT, SEARCH_CONTEXT};
 use music::SignInPrompt;
 use router::{Destination, SettingsPage, SettingsTab, navigate};
 use state::{
-    AppSettings, Contributors, Drm, Equalizer, Io, Outputs, Playback, Scan, Scrobbling, Session,
-    SessionState, Sleep, Soloist, Sonora, Updates,
+    AppSettings, Contributors, Drm, Equalizer, Io, Outputs, Playback, Reloaded, Scan, Scrobbling,
+    Session, SessionState, Sleep, Soloist, Sonora, Updates,
 };
 use ui::FocusAfterFrame as _;
 use ui::{
@@ -38,6 +38,7 @@ mod general;
 mod header;
 mod keybinds;
 mod layout;
+mod lyric_cards;
 mod lyrics;
 mod now_playing;
 mod playback;
@@ -96,6 +97,8 @@ enum Slot {
     CommunityThemes,
     Icons,
     Corners,
+    LyricCardFormat,
+    LyricCardBackground,
     /// The typeface and the text size, chosen in one row.
     Font,
     Opacity,
@@ -321,6 +324,8 @@ pub struct SettingsView {
     sessions_server: Entity<Input>,
     /// The address of the listener's own cover server for the Discord status.
     cover_server: Entity<Input>,
+    /// Hex colour behind each lyric line on cards with an artwork background.
+    lyric_card_background: Entity<Input>,
     /// The service whose link dialog is open, by slug.
     scrobble_prompt: Option<&'static str>,
     /// The provider whose sign-in choice is up, by slug and name.
@@ -508,6 +513,39 @@ impl SettingsView {
         // half-typed address
         cx.observe(&cover_server, |_, _, cx| cx.notify()).detach();
 
+        let lyric_card_background = cx.new(|cx| {
+            Input::new("settings-lyric-card-color-placeholder", cx)
+                .name("settings-lyric-card-color")
+                .compact()
+                .clearable()
+        });
+        let color = settings
+            .read(cx)
+            .lyric_card_background_hex()
+            .unwrap_or_default()
+            .to_owned();
+        lyric_card_background.update(cx, |input, cx| input.set_text(color, cx));
+        cx.observe(&lyric_card_background, |this, input, cx| {
+            let text = input.read(cx).text().to_owned();
+            let current = this.settings.read(cx).lyric_card_background_hex();
+            let valid = text == current.unwrap_or_default()
+                || this.settings.update(cx, |settings, cx| {
+                    settings.set_lyric_card_background(&text, cx)
+                });
+            input.update(cx, |input, cx| input.set_invalid(!valid, cx));
+        })
+        .detach();
+        cx.subscribe(&settings, |this, settings, _: &Reloaded, cx| {
+            let color = settings
+                .read(cx)
+                .lyric_card_background_hex()
+                .unwrap_or_default()
+                .to_owned();
+            this.lyric_card_background
+                .update(cx, |input, cx| input.set_text(color, cx));
+        })
+        .detach();
+
         let popovers = Popovers::default();
         let output_picker = cx.new(|cx| OutputPicker::new(outputs.clone(), popovers.clone(), cx));
         let previews = preview::Previews::new(cx);
@@ -571,6 +609,7 @@ impl SettingsView {
             connect_name,
             sessions_server,
             cover_server,
+            lyric_card_background,
             scrobble_prompt: None,
             languages,
             typefaces,
@@ -684,7 +723,7 @@ impl SettingsView {
         match open {
             true => self.previews.opened(),
             false => {
-                self.previews.closed();
+                self.previews.closed(cx);
                 self.stop_recording(cx);
             }
         }
@@ -874,6 +913,7 @@ impl SettingsView {
             SettingsPage::Appearance => self.appearance_groups(),
             SettingsPage::PlayerBar => self.player_bar_groups(),
             SettingsPage::NowPlaying => self.now_playing_groups(cx),
+            SettingsPage::LyricCards => self.lyric_card_groups(cx),
             SettingsPage::Lyrics => self.lyrics_groups(cx),
             SettingsPage::Playback => self.playback_groups(cx),
             SettingsPage::Sound => self.sound_groups(cx),
@@ -960,7 +1000,10 @@ impl SettingsView {
     fn preview(&self, page: SettingsPage, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !matches!(
             page,
-            SettingsPage::NowPlaying | SettingsPage::Lyrics | SettingsPage::Sound
+            SettingsPage::NowPlaying
+                | SettingsPage::LyricCards
+                | SettingsPage::Lyrics
+                | SettingsPage::Sound
         ) {
             return None;
         }
@@ -971,6 +1014,9 @@ impl SettingsView {
                 match page {
                     SettingsPage::NowPlaying => {
                         Some(previews.now_playing.clone().into_any_element())
+                    }
+                    SettingsPage::LyricCards => {
+                        Some(previews.lyric_card.clone().into_any_element())
                     }
                     SettingsPage::Lyrics => Some(previews.lyrics.clone().into_any_element()),
                     SettingsPage::Sound => {
@@ -1036,6 +1082,14 @@ impl SettingsView {
             Slot::Provider => (t!("settings-provider"), t!("settings-provider-detail")),
             Slot::Panels => (t!("panels-customize"), t!("settings-panels-detail")),
             Slot::RowSize => (t!("settings-row-size"), t!("settings-row-size-detail")),
+            Slot::LyricCardFormat => (
+                t!("settings-lyric-card-format"),
+                t!("settings-lyric-card-format-detail"),
+            ),
+            Slot::LyricCardBackground => (
+                t!("settings-lyric-card-color"),
+                t!("settings-lyric-card-color-detail"),
+            ),
             Slot::Language => (t!("settings-language"), t!("settings-language-detail")),
             Slot::Tray => (
                 t!("settings-close-to-tray"),
@@ -1374,6 +1428,8 @@ impl SettingsView {
             Slot::Provider => self.provider_row(cx),
             Slot::Panels => self.panels_row(cx),
             Slot::RowSize => self.row_size_row(cx),
+            Slot::LyricCardFormat => self.lyric_card_format_row(cx),
+            Slot::LyricCardBackground => self.lyric_card_background_row(cx),
             Slot::Language => self.language_row(cx),
             Slot::Tray => self.tray_row(cx),
             Slot::TrayIcon => self.tray_icon_row(cx),
@@ -1648,11 +1704,10 @@ impl SettingsView {
                         .child(self.revealing(Reveal::Section(page), title, cx))
                 });
 
-                // the Now playing preview stands beside its settings where the column has room,
-                // and every other preview over them
+                // These previews share the row with their settings where the column has room.
                 let groups = div().flex().flex_col().child(Part::shown(&part, cx));
                 let preview = self.preview(page, cx);
-                let beside = (page == SettingsPage::NowPlaying)
+                let beside = matches!(page, SettingsPage::NowPlaying | SettingsPage::LyricCards)
                     .then(|| preview::now_playing::beside(window, cx))
                     .flatten();
                 let (above, body) = match (preview, beside) {
