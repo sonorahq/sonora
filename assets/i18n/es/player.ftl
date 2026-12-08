@@ -97,6 +97,19 @@ lyrics-instrumental = Esta canción es instrumental
 lyrics-failed = No se pudo conectar con el servicio de letras
 lyrics-follow = Volver a seguir la canción
 lyrics-copy = Copiar letra
+lyrics-card-share = Compartir letra
+lyrics-card-limit =
+    { $count ->
+        [0] Elige hasta { $limit } versos.
+       *[other] { $count } de { $limit } versos en la tarjeta
+    }
+lyrics-card-line = Seleccionar «{ $line }»
+lyrics-card-preview = Vista previa
+lyrics-card-making = Creando imagen…
+lyrics-card-copy = Copiar imagen
+lyrics-card-save = Guardar PNG
+lyrics-card-signature = Hecho con Sonora
+lyrics-card-image = Tarjeta de letra de { $title }, de { $artist }. { $lyrics }
 lyrics-source = Letra de { $source }
 lyrics-source-local = Letra del archivo local
 lyrics-writers = Escrita por { $writers }

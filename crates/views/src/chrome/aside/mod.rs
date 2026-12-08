@@ -15,6 +15,7 @@ use ui::{ActiveTheme as _, Label, snapped};
 
 use crate::chrome::Chrome;
 
+mod lyric_card;
 mod queue;
 mod sheet;
 mod verse;

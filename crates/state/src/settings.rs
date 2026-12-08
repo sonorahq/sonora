@@ -23,7 +23,7 @@ use anyhow::{Context as _, Result};
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 use gpui::WindowDecorations;
 use gpui::{
-    App, Bounds, Context, DisplayId, EventEmitter, Pixels, Size, Subscription, Task, Window,
+    App, Bounds, Context, DisplayId, EventEmitter, Hsla, Pixels, Size, Subscription, Task, Window,
     WindowBounds, point, px, size,
 };
 use lyrics::LOCAL;
@@ -754,12 +754,38 @@ impl PageWidth {
     }
 }
 
+/// The layout used for exported lyric cards.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LyricCardFormat {
+    #[default]
+    Classic,
+    Cover,
+}
+
+impl LyricCardFormat {
+    fn from_id(id: &str) -> Self {
+        match id {
+            "cover" => Self::Cover,
+            _ => Self::Classic,
+        }
+    }
+
+    fn id(self) -> &'static str {
+        match self {
+            Self::Classic => "classic",
+            Self::Cover => "cover",
+        }
+    }
+}
+
 /// The `appearance` block of `settings.json`. Fixed choices are stored by id, removed variant
 /// falls back to the default instead of failing the parse.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 struct Appearance {
     theme: String,
+    lyric_card_format: String,
+    lyric_card_background: Option<String>,
     adaptive_theme: bool,
     ambient: bool,
     ambient_motion: bool,
@@ -1175,6 +1201,8 @@ impl Default for Appearance {
     fn default() -> Self {
         Self {
             theme: "dark".to_owned(),
+            lyric_card_format: LyricCardFormat::default().id().to_owned(),
+            lyric_card_background: None,
             adaptive_theme: false,
             ambient: true,
             ambient_motion: true,
@@ -1761,6 +1789,25 @@ impl AppSettings {
 
     pub fn theme(&self) -> &str {
         &self.values.appearance.theme
+    }
+
+    pub fn lyric_card_format(&self) -> LyricCardFormat {
+        LyricCardFormat::from_id(&self.values.appearance.lyric_card_format)
+    }
+
+    /// The stored custom colour, if it is valid. An absent value uses Sonora's dark palette.
+    pub fn lyric_card_background_hex(&self) -> Option<&str> {
+        self.values
+            .appearance
+            .lyric_card_background
+            .as_deref()
+            .filter(|value| lyric_card_hex(value).is_some())
+    }
+
+    pub fn lyric_card_background(&self) -> Hsla {
+        self.lyric_card_background_hex()
+            .and_then(ui::parse_color)
+            .unwrap_or_else(|| ui::Theme::dark().popover)
     }
 
     /// Every theme file, bundled first and then the user's, grouped into families. The built-in
@@ -2934,6 +2981,31 @@ impl AppSettings {
         self.schedule_save(cx);
     }
 
+    pub fn set_lyric_card_format(&mut self, format: LyricCardFormat, cx: &mut Context<Self>) {
+        if self.lyric_card_format() != format {
+            self.values.appearance.lyric_card_format = format.id().to_owned();
+            self.schedule_save(cx);
+        }
+    }
+
+    /// Accepts an opaque RGB hex colour. Clearing the field restores the default shade.
+    pub fn set_lyric_card_background(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
+        let value = match text.trim().is_empty() {
+            true => None,
+            false => {
+                let Some(hex) = lyric_card_hex(text) else {
+                    return false;
+                };
+                Some(format!("#{}", hex.to_ascii_uppercase()))
+            }
+        };
+        if self.values.appearance.lyric_card_background != value {
+            self.values.appearance.lyric_card_background = value;
+            self.schedule_save(cx);
+        }
+        true
+    }
+
     /// Saves the page width and redraws every window, since each page reads it while rendering.
     pub fn set_page_width(&mut self, width: PageWidth, cx: &mut Context<Self>) {
         if self.page_width() == width {
@@ -3784,6 +3856,13 @@ fn frame_interval(rate: u32) -> Option<Duration> {
     (rate > 0).then(|| Duration::from_secs(1) / rate.max(MIN_FRAME_RATE))
 }
 
+/// Accepts only an opaque six-digit RGB value for the lyric backgrounds.
+fn lyric_card_hex(value: &str) -> Option<&str> {
+    let value = value.trim();
+    let hex = value.strip_prefix('#').unwrap_or(value);
+    (hex.len() == 6 && hex.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(hex)
+}
+
 /// Reads a frame rate cap, taking the `off`, `light`, `medium` and `strong` steps `battery_saver`
 /// was saved as before it took a number.
 fn read_frame_rate<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
@@ -4267,5 +4346,40 @@ mod tests {
         assert_eq!(read("0"), 0);
         assert_eq!(frame_interval(0), None);
         assert_eq!(frame_interval(5), Some(Duration::from_secs(1) / 15));
+    }
+
+    #[test]
+    fn lyric_card_preferences_keep_classic_defaults_and_round_trip_opaque_colors() {
+        let old: Appearance = serde_json::from_str(r#"{"theme":"dark"}"#).unwrap();
+        assert_eq!(
+            LyricCardFormat::from_id(&old.lyric_card_format),
+            LyricCardFormat::Classic
+        );
+        assert_eq!(
+            LyricCardFormat::from_id("unknown"),
+            LyricCardFormat::Classic
+        );
+        assert_eq!(old.lyric_card_background, None);
+
+        let saved: Appearance = serde_json::from_str(
+            r##"{"lyric_card_format":"cover","lyric_card_background":"#12AB34"}"##,
+        )
+        .unwrap();
+        let reloaded: Appearance =
+            serde_json::from_value(serde_json::to_value(saved).unwrap()).unwrap();
+        assert_eq!(
+            LyricCardFormat::from_id(&reloaded.lyric_card_format),
+            LyricCardFormat::Cover
+        );
+        assert_eq!(
+            reloaded
+                .lyric_card_background
+                .as_deref()
+                .and_then(lyric_card_hex),
+            Some("12AB34")
+        );
+        assert_eq!(lyric_card_hex(" #12ab34 "), Some("12ab34"));
+        assert_eq!(lyric_card_hex("#12AB3480"), None);
+        assert_eq!(lyric_card_hex("#12ABXZ"), None);
     }
 }

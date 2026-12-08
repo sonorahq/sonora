@@ -1038,7 +1038,8 @@ fn wash(base: Hsla, tint: Hsla, strength: f32) -> Hsla {
 }
 
 /// The WCAG contrast ratio between two opaque colours, from 1 to 21.
-fn contrast(a: Hsla, b: Hsla) -> f32 {
+/// The contrast ratio of two opaque colours using their relative luminance.
+pub fn contrast(a: Hsla, b: Hsla) -> f32 {
     let (a, b) = (luminance(a), luminance(b));
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
@@ -1053,7 +1054,8 @@ fn luminance(color: Hsla) -> f32 {
     0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
 }
 
-fn parse_color(value: &str) -> Option<Hsla> {
+/// Reads a hexadecimal RGB or RGBA colour, with or without a leading hash.
+pub fn parse_color(value: &str) -> Option<Hsla> {
     let value = value
         .trim()
         .strip_prefix('#')

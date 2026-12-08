@@ -107,6 +107,8 @@ windows-sys = { version = "0.61", features = [
 webview2-com = "0.39"
 interprocess = "2.4"
 widestring = "1.2"
+arboard = { version = "3.6", features = ["wayland-data-control"] }
+cosmic-text = "0.19"
 image = { version = "0.25", default-features = false, features = [
     "jpeg",
     "png",

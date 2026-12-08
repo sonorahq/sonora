@@ -254,7 +254,7 @@ pub(super) fn plain_lyrics(
     sung: &Sung,
     window: &mut Window,
 ) -> Stateful<Div> {
-    let size = (sung.lane * PLAIN_LYRICS_GROWTH).round();
+    let size = plain_lyrics_size(sung.lane);
     let romanized_lines = romanized
         .as_deref()
         .map_or_else(Vec::new, |text| text.lines().collect::<Vec<_>>());
@@ -304,6 +304,11 @@ pub(super) fn plain_lyrics(
                     })
             })),
         })
+}
+
+/// Unsynced lyrics sit between the size of a translation lane and a timed verse.
+pub(super) fn plain_lyrics_size(lane: Pixels) -> Pixels {
+    (lane * PLAIN_LYRICS_GROWTH).round()
 }
 
 /// The verse and lane sizes the sheet sets at `scale`, in the side panel or in Now playing,

@@ -212,7 +212,7 @@ impl Lyrics {
     }
 
     /// Looks up the lyrics for a song without changing the sheet the player follows.
-    pub(crate) fn for_song(
+    pub fn for_song(
         &self,
         id: &TrackId,
         track: &Track,

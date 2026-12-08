@@ -182,6 +182,7 @@ pub enum SettingsPage {
     Appearance,
     PlayerBar,
     NowPlaying,
+    LyricCards,
     Lyrics,
     Playback,
     Sound,
@@ -198,12 +199,13 @@ pub enum SettingsPage {
 
 impl SettingsPage {
     /// Every page, the sections first and the drill-ins after them.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::Providers,
         Self::General,
         Self::Appearance,
         Self::PlayerBar,
         Self::NowPlaying,
+        Self::LyricCards,
         Self::Lyrics,
         Self::Playback,
         Self::Sound,
@@ -225,6 +227,7 @@ impl SettingsPage {
             Self::Appearance => "appearance",
             Self::PlayerBar => "player-bar",
             Self::NowPlaying => "now-playing",
+            Self::LyricCards => "lyric-cards",
             Self::Lyrics => "lyrics",
             Self::Playback => "playback",
             Self::Sound => "sound",
@@ -248,6 +251,7 @@ impl SettingsPage {
             Self::Appearance => "settings-page-appearance",
             Self::PlayerBar => "settings-page-player-bar",
             Self::NowPlaying => "settings-page-now-playing",
+            Self::LyricCards => "settings-page-lyric-cards",
             Self::Lyrics => "settings-page-lyrics",
             Self::Playback => "settings-page-playback",
             Self::Sound => "settings-page-sound",
@@ -285,7 +289,9 @@ impl SettingsPage {
             | Self::Accounts
             | Self::General
             | Self::About => SettingsTab::General,
-            Self::Appearance | Self::PlayerBar | Self::NowPlaying => SettingsTab::Appearance,
+            Self::Appearance | Self::PlayerBar | Self::NowPlaying | Self::LyricCards => {
+                SettingsTab::Appearance
+            }
             Self::Lyrics | Self::LyricsSources => SettingsTab::Lyrics,
             Self::Playback | Self::Sound | Self::Storage => SettingsTab::Playback,
             Self::Discord | Self::Scrobbling => SettingsTab::Integrations,
@@ -364,6 +370,7 @@ impl SettingsTab {
                 SettingsPage::Appearance,
                 SettingsPage::PlayerBar,
                 SettingsPage::NowPlaying,
+                SettingsPage::LyricCards,
             ],
             Self::Lyrics => &[SettingsPage::Lyrics],
             Self::Playback => &[

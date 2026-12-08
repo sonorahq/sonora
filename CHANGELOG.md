@@ -7,6 +7,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Share up to four lyric lines as a Sonora card.
+- Choose a lyric card layout and customize its background color.
+- Preview lyric card settings live with a song from history.
+
 ## [0.53.0] - 2026-12-08
 
 ### Added

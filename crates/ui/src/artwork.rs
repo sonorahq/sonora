@@ -1427,6 +1427,31 @@ impl Artwork {
         cache.read(cx).holds(&resource(url.to_owned()), edge, false)
     }
 
+    /// Gets a square cover and its palette for an exported image. The frame uses GPUI's
+    /// BGRA byte order. The caller runs the future off the UI thread.
+    pub fn export_frame(
+        url: SharedString,
+        edge: u32,
+        cx: &mut App,
+    ) -> impl Future<Output = Result<(Arc<RenderImage>, CoverPalette), ImageCacheError>> + Send + 'static
+    {
+        let resource = resource(url);
+        let edge = edge.clamp(1, MAX_SAMPLE_EDGE).next_multiple_of(EDGE_STEP);
+        let cache = ArtworkCache::entity(cx);
+        let held = cache.update(cx, |cache, _| {
+            let image = cache.stand_in(&resource, edge)?;
+            let palette = cache.tints.get(&resource).copied().unwrap_or_default();
+            Some((image, palette))
+        });
+        let load = ArtworkAssetLoader::load(ArtworkSource { resource, edge }, cx);
+        async move {
+            match held {
+                Some(held) => Ok(held),
+                None => load.await.map(|cover| (cover.image, cover.palette)),
+            }
+        }
+    }
+
     /// Draws nothing while the image loads or after it fails, for a cover stacked over another
     /// that already shows, so neither the skeleton nor the placeholder hides it.
     pub fn overlay(mut self) -> Self {
