@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Library playlists open instantly and update in the background.
+
 ## [0.53.0] - 2026-12-08
 
 ### Added

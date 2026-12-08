@@ -19,6 +19,7 @@ use music::{
     PinTargetKind, Playlist, SavedArtist, ScanDepth, Shape, Track, TrackId,
 };
 use tokio::sync::{Semaphore, oneshot};
+use tokio::task::AbortHandle;
 
 use crate::outline::{Filed, Outline, OutlineChange};
 use crate::session::folder_name;
@@ -1708,6 +1709,8 @@ pub struct Library {
     reading: HashMap<ItemId, Rc<Task<()>>>,
     mosaics: mosaic::Tasks,
     snapshots: Snapshots,
+    /// The read of every streaming playlist ahead of time, stopped when another starts.
+    warming: Option<AbortHandle>,
     priming: [Option<Task<()>>; 2],
     /// Whether each shelf is done reading the last run's snapshot, found or not.
     primed: [bool; 2],
@@ -1785,6 +1788,9 @@ impl Library {
                 this.raised.clear();
                 this.raised_rows.clear();
                 this.held_back.clear();
+                if let Some(warming) = this.warming.take() {
+                    warming.abort();
+                }
                 this.forget(Shelf::Streaming, cx);
                 this.pin_task = None;
                 this.pin_targets_task = None;
@@ -1856,6 +1862,7 @@ impl Library {
             reading: HashMap::new(),
             mosaics: HashMap::new(),
             snapshots: Snapshots::new(cache),
+            warming: None,
             priming: [None, None],
             primed: [true, true],
             epochs: [0, 0],
@@ -4179,6 +4186,23 @@ impl Library {
         self.amend_playlist_quietly(id, |playlist| playlist.cover = Some(cover));
     }
 
+    /// Reads every streaming playlist whose kept page is out of date ahead of time, so opening
+    /// any of them shows its rows at once rather than after the provider has listed them.
+    fn warm_pages(&mut self, cx: &mut Context<Self>) {
+        let Some(catalog) = self.session.read(cx).catalog(Shelf::Streaming) else {
+            return;
+        };
+        let rows = self.state(Shelf::Streaming).playlists().to_vec();
+        let io = self.io.clone();
+        let warming = self.io.spawn(async move {
+            catalog.warm_playlists(rows).await;
+            io.trim_heap_after_burst();
+        });
+        if let Some(previous) = self.warming.replace(warming.abort_handle()) {
+            previous.abort();
+        }
+    }
+
     /// Reads the contents of every editable playlist on a shelf that is not known yet. A local
     /// playlist is always re-read, since its contents change without a mutation here.
     pub fn read_playlists(&mut self, shelf: Shelf, cx: &mut Context<Self>) {
@@ -5039,6 +5063,9 @@ impl Library {
             self.read_playlists(shelf, cx);
             if shelf == Shelf::Streaming {
                 self.build_mosaics(cx);
+                if arrived {
+                    self.warm_pages(cx);
+                }
             }
         }
         if listed && let Some(changed) = self.pending_relist.take() {
