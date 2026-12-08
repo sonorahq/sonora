@@ -4,7 +4,7 @@ use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FontWeight, MouseButton,
-    MouseDownEvent, Pixels, Rems, SharedString, Window, div, px, relative, rems,
+    MouseDownEvent, Pixels, Rems, SharedString, TextShadow, Window, div, px, relative, rems,
 };
 use i18n::t;
 use music::{Album, Track, TrackId};
@@ -23,6 +23,14 @@ const META_SKELETON: Pixels = px(180.);
 const ACTION_SKELETON: Pixels = px(96.);
 /// The space between the cover and the text beside it.
 const COVER_GAP: Rems = rems(1.25);
+/// The blur of each shadow stacked under the hero's text over a banner. A tight one gives the
+/// shadow a core and a wider one softens its edge.
+const TEXT_SHADOW: [f32; 2] = [2., 8.];
+/// How much of the page colour the hero's text shadows carry.
+const TEXT_SHADOW_STRENGTH: f32 = 0.5;
+/// The room the title's clip leaves around its line, so the widest shadow fades out before the
+/// clip cuts it.
+const SHADOW_ROOM: Pixels = px(TEXT_SHADOW[1] * 2.);
 /// The space between the buttons in a row of hero actions.
 pub(crate) const ACTION_GAP: Rems = rems(0.5);
 /// The name a clickable hero cover is seen under, for the cover viewer to fly from and back to.
@@ -376,6 +384,7 @@ pub(crate) struct PageHero {
     cover_away: bool,
     pin: Option<Pin>,
     pending: bool,
+    shadowed: bool,
 }
 
 impl PageHero {
@@ -398,6 +407,7 @@ impl PageHero {
             cover_away: false,
             pin: None,
             pending: false,
+            shadowed: false,
         }
     }
 
@@ -493,6 +503,13 @@ impl PageHero {
         self
     }
 
+    /// Lays a shadow in the page colour under the eyebrow, the title and the meta, so they stay
+    /// legible over a banner behind the hero. Without blurs the text goes without.
+    pub(crate) fn shadowed(mut self) -> Self {
+        self.shadowed = true;
+        self
+    }
+
     /// Draws the cover, title, meta line and actions as skeletons while the page has nothing
     /// to fill them with yet. The eyebrow stays, since it names the kind of page.
     pub(crate) fn pending(mut self, pending: bool) -> Self {
@@ -509,6 +526,11 @@ impl RenderOnce for PageHero {
         let drag_start = self.drag_start.map(Rc::from);
         let starter = drag_start.clone();
         let cover_click: Option<Rc<CoverHandler>> = self.cover_click.map(Rc::from);
+        let shadow = (self.shadowed && ui::effects()).then(|| {
+            TEXT_SHADOW.map(|blur| {
+                TextShadow::new(theme.background.opacity(TEXT_SHADOW_STRENGTH)).blur(px(blur))
+            })
+        });
 
         let row = div()
             .id(self.id.clone())
@@ -526,10 +548,11 @@ impl RenderOnce for PageHero {
             .justify_end()
             .gap_2()
             .line_height(relative(LEADING))
-            .children(
-                self.eyebrow
-                    .map(|eyebrow| Label::new(eyebrow).eyebrow().spoken("hero-eyebrow")),
-            );
+            .children(self.eyebrow.map(|eyebrow| {
+                div()
+                    .when_some(shadow, |this, shadow| this.text_shadow(shadow))
+                    .child(Label::new(eyebrow).eyebrow().spoken("hero-eyebrow"))
+            }));
 
         if self.pending {
             return row
@@ -645,6 +668,15 @@ impl RenderOnce for PageHero {
                                     .min_w_0()
                                     .truncate()
                                     .tails()
+                                    .when_some(shadow, |this, shadow| {
+                                        // The title clips its line, so it takes room for the
+                                        // shadow inside the clip and hands it back as margin.
+                                        this.text_shadow(shadow)
+                                            .pt(SHADOW_ROOM)
+                                            .mt(-SHADOW_ROOM)
+                                            .px(SHADOW_ROOM)
+                                            .mx(-SHADOW_ROOM)
+                                    })
                                     .when_some(drag_start, |this, drag_start: Rc<DragStart>| {
                                         this.on_mouse_down(
                                             MouseButton::Right,
@@ -664,7 +696,11 @@ impl RenderOnce for PageHero {
                                 )
                             }),
                     )
-                    .children(self.meta)
+                    .children(self.meta.map(|meta| {
+                        div()
+                            .when_some(shadow, |this, shadow| this.text_shadow(shadow))
+                            .child(meta)
+                    }))
                     .children(self.actions.map(|actions| div().pt_1().child(actions))),
             )
     }
