@@ -1301,7 +1301,7 @@ const SCRIPTS: [&str; 20] = [
     "Segoe UI Emoji",
 ];
 
-fn ui_font(chosen: &str, persian: bool) -> Font {
+pub(crate) fn ui_font(chosen: &str, persian: bool) -> Font {
     match chosen == SYSTEM_FONT {
         true => Font {
             fallbacks: Some(scripts(false).clone()),

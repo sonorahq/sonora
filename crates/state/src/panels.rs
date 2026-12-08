@@ -50,6 +50,8 @@ pub enum Item {
     Refresh,
     /// The button that opens the fullscreen player.
     Fullscreen,
+    /// The button that opens the always-on-top mini player.
+    MiniPlayer,
     Lyrics,
     Queue,
     /// The right panel's list of who listens along in a Sonora Session.
@@ -117,7 +119,7 @@ impl Slot {
 }
 
 impl Item {
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 23] = [
         Self::Home,
         Self::Search,
         Self::Picks,
@@ -134,6 +136,7 @@ impl Item {
         Self::Forward,
         Self::Refresh,
         Self::Fullscreen,
+        Self::MiniPlayer,
         Self::Lyrics,
         Self::Queue,
         Self::Members,
@@ -162,6 +165,7 @@ impl Item {
             Self::Forward => "forward",
             Self::Refresh => "refresh",
             Self::Fullscreen => "fullscreen",
+            Self::MiniPlayer => "mini-player",
             Self::Lyrics => "lyrics",
             Self::Queue => "queue",
             Self::Members => "members",
@@ -204,7 +208,7 @@ impl Default for Panels {
                 Vec::new(),
                 vec![Home, Search, History],
                 vec![Songs, Albums, Artists, Playlists, Radio],
-                vec![Sessions, Lyrics, Queue],
+                vec![Sessions, MiniPlayer, Lyrics, Queue],
             ],
         }
     }

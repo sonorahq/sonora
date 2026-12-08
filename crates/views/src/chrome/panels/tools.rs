@@ -3,7 +3,10 @@
 //! that arranges them ask the tool rather than knowing the item.
 
 use gpui::{App, Window};
-use input::{OpenSearch, ShowMembers, ToggleFullscreen, ToggleLyrics, TogglePowerbar, ToggleQueue};
+use input::{
+    OpenMiniPlayer, OpenSearch, ShowMembers, ToggleFullscreen, ToggleLyrics, TogglePowerbar,
+    ToggleQueue,
+};
 use router::{Destination, LibraryTab, NavEntry, SettingsPage, navigate, open_settings};
 use state::{Item, SideTab, Sonora};
 
@@ -80,6 +83,7 @@ pub(crate) fn tool(item: Item) -> &'static dyn Tool {
         Item::Forward => &Forward,
         Item::Refresh => &Refresh,
         Item::Fullscreen => &Fullscreen,
+        Item::MiniPlayer => &MiniPlayer,
         Item::Lyrics => &Side(SideTab::Lyrics),
         Item::Queue => &Side(SideTab::Queue),
         Item::Members => &Side(SideTab::Members),
@@ -339,6 +343,23 @@ impl Tool for Fullscreen {
 
     fn press(&self, window: &mut Window, cx: &mut App) {
         window.dispatch_action(Box::new(ToggleFullscreen), cx);
+    }
+}
+
+/// Opens the always-on-top mini player window.
+struct MiniPlayer;
+
+impl Tool for MiniPlayer {
+    fn label(&self) -> &'static str {
+        "mini-player-new"
+    }
+
+    fn icon(&self) -> &'static str {
+        "icons/external-link.svg"
+    }
+
+    fn press(&self, window: &mut Window, cx: &mut App) {
+        window.dispatch_action(Box::new(OpenMiniPlayer), cx);
     }
 }
 

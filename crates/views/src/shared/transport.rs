@@ -117,7 +117,7 @@ impl RenderOnce for Transport {
     }
 }
 
-fn toggle(playback: &Entity<Playback>, big: bool, frosted: bool, cx: &App) -> Button {
+pub(crate) fn toggle(playback: &Entity<Playback>, big: bool, frosted: bool, cx: &App) -> Button {
     let held = playback.read(cx);
     let steered = Sonora::global(cx).devices.read(cx).steered();
     let playing = steered
@@ -202,7 +202,7 @@ fn repeat(playback: &Entity<Playback>, frosted: bool, cx: &App) -> Button {
         })
 }
 
-fn previous(playback: &Entity<Playback>, frosted: bool, cx: &App) -> Button {
+pub(crate) fn previous(playback: &Entity<Playback>, frosted: bool, cx: &App) -> Button {
     let queue = playback.read(cx).shown_queue(cx);
     let sections = &queue.sections;
     // a lone station has nowhere to go back to, since going back never restarts one
@@ -229,7 +229,7 @@ fn previous(playback: &Entity<Playback>, frosted: bool, cx: &App) -> Button {
         })
 }
 
-fn next(playback: &Entity<Playback>, frosted: bool, cx: &App) -> Button {
+pub(crate) fn next(playback: &Entity<Playback>, frosted: bool, cx: &App) -> Button {
     let enabled = playback.read(cx).can_next(cx);
     let live = playback.read(cx).shown_listen_mode(cx).live();
     let playback = playback.clone();
