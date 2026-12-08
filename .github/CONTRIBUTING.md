@@ -37,8 +37,8 @@ open a pull request.
 
 Open them against `main`. Commits follow [Conventional Commits](https://www.conventionalcommits.org/)
 with no body, and any major user-facing changes should be mentioned under `## [Unreleased]` in
-`CHANGELOG.md`. Keep each entry to one short line about what users can now do, without
-implementation details.
+`CHANGELOG.md`. Keep each entry to one line of about ten words at most about what users can now
+do, without implementation details.
 
 Screenshots are required for any non-trivial change to what users see: a new screen or element,
 a reworked layout, a new setting, a theme change, or anything a reviewer would only judge by
