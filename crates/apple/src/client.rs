@@ -1148,22 +1148,33 @@ impl AppleClient {
 
     /// The tracks of a playlist, from the first page or from a continuation, with the
     /// continuation behind them and how many tracks the whole playlist has, when Apple says.
+    /// A 404 reads as an empty playlist with no total, since Apple also sends one for a full
+    /// playlist now and then.
     async fn playlist_page(&self, path: &str) -> Result<(Vec<Track>, Option<String>, Option<u32>)> {
+        match self.playlist_rows_at(path, None).await {
+            Err(error) if error.is::<Missing>() => Ok((Vec::new(), None, None)),
+            answered => answered,
+        }
+    }
+
+    /// One page of a playlist's tracks, starting at `offset` when one is given. A 404 stays an
+    /// error, since a page in the middle of a playlist Apple counted rows for cannot be empty.
+    async fn playlist_rows_at(
+        &self,
+        path: &str,
+        offset: Option<usize>,
+    ) -> Result<(Vec<Track>, Option<String>, Option<u32>)> {
         let limit = PAGE.to_string();
-        let answered = self
-            .get(
-                path,
-                &[
-                    ("limit", &limit),
-                    ("include[songs]", "artists,albums"),
-                    ("include[library-songs]", "catalog,albums,artists"),
-                ],
-            )
-            .await;
-        let body = match answered {
-            Err(error) if error.is::<Missing>() => return Ok((Vec::new(), None, Some(0))),
-            answered => answered?,
-        };
+        let offset = offset.map(|offset| offset.to_string());
+        let mut query = vec![
+            ("limit", limit.as_str()),
+            ("include[songs]", "artists,albums"),
+            ("include[library-songs]", "catalog,albums,artists"),
+        ];
+        if let Some(offset) = offset.as_deref() {
+            query.push(("offset", offset));
+        }
+        let body = self.get(path, &query).await?;
         let outline = wire::outline(&body);
         let tracks =
             outline.read(&|row: &Resource<'_>| wire::playlist_track(row, &self.root_genre));
@@ -2187,7 +2198,16 @@ impl MusicApi for AppleClient {
             }
             .context("cannot read the apple playlist")?
         };
-        let (tracks, continuation, total) = self.playlist_page(&format!("{path}/tracks")).await?;
+        let tracks_path = format!("{path}/tracks");
+        let (mut tracks, mut continuation, mut total) = self.playlist_page(&tracks_path).await?;
+        // Apple's library sometimes answers a playlist with rows with a 404 that reads as an
+        // empty playlist, and asking again lists the rows.
+        let mut tried = 0;
+        while tracks.is_empty() && playlist.track_count > 0 && tried + 1 < TRIES {
+            tokio::time::sleep(backoff(tried)).await;
+            tried += 1;
+            (tracks, continuation, total) = self.playlist_page(&tracks_path).await?;
+        }
         // The total is what the header shows while the rest of a long playlist is still on its
         // way, so the count does not climb a page at a time.
         Ok(PlaylistDetail {
@@ -2235,13 +2255,30 @@ impl MusicApi for AppleClient {
         }
     }
 
-    /// One more page of a playlist. The continuation is the link Apple handed back.
+    /// The rest of a playlist from the link Apple handed back. Once a page names the total, every
+    /// page behind it is asked for at once, [`FAN`] at a time, so a long library playlist costs
+    /// two waits rather than one per page. A listing with no total goes on a page at a time.
     async fn playlist_continuation(
         &self,
         continuation: &str,
     ) -> Result<(Vec<Track>, Option<String>)> {
-        let (tracks, next, _) = self.playlist_page(continuation).await?;
-        Ok((tracks, next))
+        let (mut tracks, next, total) = self.playlist_rows_at(continuation, None).await?;
+        let Some(next) = next else {
+            return Ok((tracks, None));
+        };
+        let (Some(total), Some((path, from))) = (total, continuation_offset(&next)) else {
+            return Ok((tracks, Some(next)));
+        };
+        let total = total as usize;
+        let pages: Vec<_> = stream::iter((from..total).step_by(PAGE))
+            .map(|offset| self.playlist_rows_at(path, Some(offset)))
+            .buffered(FAN)
+            .try_collect()
+            .await?;
+        for (rows, _, _) in pages {
+            tracks.extend(rows);
+        }
+        Ok((tracks, None))
     }
 
     async fn playlist_covers(&self, playlist_id: &str, wanted: usize) -> Result<Vec<String>> {
@@ -2956,6 +2993,18 @@ fn backoff(tried: u32) -> Duration {
     base + base.mul_f32(nanos as f32 / 1e9)
 }
 
+/// The path and starting row of a continuation link such as
+/// `/me/library/playlists/p.X/tracks?offset=100`, or `None` when it names no offset.
+fn continuation_offset(link: &str) -> Option<(&str, usize)> {
+    let (path, query) = link.split_once('?')?;
+    let offset = query
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("offset="))?
+        .parse()
+        .ok()?;
+    Some((path, offset))
+}
+
 /// The id of a library row, which is the library's own rather than the catalog's.
 fn library_id(row: &Resource) -> Option<String> {
     row.id.as_str().map(str::to_owned)
@@ -3142,6 +3191,26 @@ fn folder_link(id: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_continuation_link_names_its_path_and_first_row() {
+        assert_eq!(
+            continuation_offset("/me/library/playlists/p.DV7rO5AidGX4gYV/tracks?offset=100"),
+            Some(("/me/library/playlists/p.DV7rO5AidGX4gYV/tracks", 100))
+        );
+        assert_eq!(
+            continuation_offset("/catalog/pl/playlists/pl.u-W/tracks?limit=100&offset=300"),
+            Some(("/catalog/pl/playlists/pl.u-W/tracks", 300))
+        );
+        assert_eq!(
+            continuation_offset("/me/library/playlists/p.X/tracks"),
+            None
+        );
+        assert_eq!(
+            continuation_offset("/me/library/playlists/p.X/tracks?limit=100"),
+            None
+        );
+    }
 
     #[test]
     fn library_ids_are_told_apart_from_catalog_ones() {

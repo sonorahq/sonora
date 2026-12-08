@@ -938,7 +938,7 @@ impl Downloads {
             {
                 let listed = join(io.spawn({
                     let id = id.clone();
-                    async move { list_whole(&catalog, id.as_str()).await }
+                    async move { catalog.whole_playlist(&id).await }
                 }))
                 .await;
                 let applied = this.update(cx, |this, cx| match listed {
@@ -1721,18 +1721,6 @@ fn rest(refusals: u32) -> Duration {
     FIRST_REST
         .saturating_mul(1 << refusals.saturating_sub(1).min(8))
         .min(LONGEST_REST)
-}
-
-/// Lists a playlist with every page of its tracks.
-async fn list_whole(catalog: &CatalogSource, id: &str) -> Result<PlaylistDetail> {
-    let mut detail = Arc::unwrap_or_clone(catalog.playlist(id).await?);
-    let mut next = detail.continuation.take();
-    while let Some(continuation) = next {
-        let (tracks, more) = catalog.playlist_continuation(&continuation).await?;
-        detail.tracks.extend(tracks);
-        next = more;
-    }
-    Ok(detail)
 }
 
 /// Whether two copies of a set would be kept the same, which spares a sync that found
