@@ -37,7 +37,7 @@ pub fn hide_to_tray(cx: &mut App) {
 pub fn register(lingers: bool, cx: &mut App) {
     bind_keys(cx);
 
-    cx.on_action(|_: &input::OpenMiniPlayer, cx: &mut App| crate::open_mini_player(cx));
+    cx.on_action(|_: &input::OpenMiniPlayer, cx: &mut App| cx.defer(crate::open_mini_player));
     cx.on_action(|_: &input::ShowMainWindow, cx: &mut App| crate::show_window(cx));
 
     cx.on_action(|_: &Quit, cx: &mut App| cx.quit());

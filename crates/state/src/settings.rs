@@ -3489,14 +3489,14 @@ pub fn mini_player_placement(least: Size<Pixels>, cx: &App) -> Option<(WindowBou
     let area = display.visible_bounds();
     bounds.size.width = bounds.size.width.min(area.size.width);
     bounds.size.height = bounds.size.height.min(area.size.height);
-    bounds.origin.x = bounds
-        .origin
-        .x
-        .clamp(area.origin.x, area.right() - bounds.size.width);
-    bounds.origin.y = bounds
-        .origin
-        .y
-        .clamp(area.origin.y, area.bottom() - bounds.size.height);
+    bounds.origin.x = bounds.origin.x.clamp(
+        area.origin.x,
+        (area.right() - bounds.size.width).max(area.origin.x),
+    );
+    bounds.origin.y = bounds.origin.y.clamp(
+        area.origin.y,
+        (area.bottom() - bounds.size.height).max(area.origin.y),
+    );
     Some((WindowBounds::Windowed(bounds), display.id()))
 }
 

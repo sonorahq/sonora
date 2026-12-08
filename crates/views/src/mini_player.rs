@@ -54,7 +54,13 @@ impl MiniPlayer {
         let devices = sonora.devices.clone();
         cx.observe(&playback, |_, _, cx| cx.notify()).detach();
         cx.observe(&queue, |_, _, cx| cx.notify()).detach();
-        cx.observe(&settings, |_, _, cx| cx.notify()).detach();
+        cx.observe(&settings, |this, settings, cx| {
+            if this.panel == Some(SideTab::Lyrics) && !settings.read(cx).lyrics_enabled() {
+                this.panel = None;
+            }
+            cx.notify();
+        })
+        .detach();
         cx.observe(&devices, |_, _, cx| cx.notify()).detach();
         cx.observe(&cover, |_, _, cx| cx.notify()).detach();
         let aside =
@@ -159,6 +165,13 @@ impl MiniPlayer {
                         }),
                     )
                     .on_mouse_down_out(cx.listener(|this, _, _, _| this.grabbed = false))
+                    .on_mouse_up_out(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.grabbed = false;
+                            this.wake(cx);
+                        }),
+                    )
                     .on_mouse_move(cx.listener(|this, _: &MouseMoveEvent, window, _| {
                         if this.grabbed {
                             this.grabbed = false;
@@ -187,6 +200,7 @@ impl MiniPlayer {
 
     fn modes(&self, cx: &mut Context<Self>) -> Div {
         let theme = *cx.theme();
+        let lyrics = Sonora::global(cx).settings.read(cx).lyrics_enabled();
         let tab = |id, icon, hint, panel| {
             let selected = self.panel == panel;
             Button::new(id)
@@ -213,26 +227,32 @@ impl MiniPlayer {
             TabBar::new("mini-modes")
                 .name(t!("fullscreen-panels"))
                 .rounded(theme.radius + theme.metrics.pad * 0.25)
-                .items([
-                    tab(
-                        "mini-artwork",
-                        "icons/disc-3.svg",
-                        "fullscreen-artwork",
-                        None,
-                    ),
-                    tab(
-                        "mini-lyrics",
-                        "icons/mic-vocal.svg",
-                        "lyrics-title",
-                        Some(SideTab::Lyrics),
-                    ),
-                    tab(
-                        "mini-queue",
-                        "icons/list-music.svg",
-                        "queue-title",
-                        Some(SideTab::Queue),
-                    ),
-                ]),
+                .items(
+                    [
+                        Some(tab(
+                            "mini-artwork",
+                            "icons/disc-3.svg",
+                            "fullscreen-artwork",
+                            None,
+                        )),
+                        lyrics.then(|| {
+                            tab(
+                                "mini-lyrics",
+                                "icons/mic-vocal.svg",
+                                "lyrics-title",
+                                Some(SideTab::Lyrics),
+                            )
+                        }),
+                        Some(tab(
+                            "mini-queue",
+                            "icons/list-music.svg",
+                            "queue-title",
+                            Some(SideTab::Queue),
+                        )),
+                    ]
+                    .into_iter()
+                    .flatten(),
+                ),
         )
     }
 
@@ -315,6 +335,11 @@ impl Render for MiniPlayer {
             i18n::language() == i18n::Language::Persian,
         );
         let artwork_only = self.panel.is_none() && self.settled;
+        // The aside is untitled here, so its follow and return buttons are ours to draw.
+        let perch = match self.panel.is_some() {
+            true => self.aside.update(cx, |aside, cx| aside.perch(window, cx)),
+            false => None,
+        };
         let root = div()
             .id("mini-player")
             .role(Role::Window)
@@ -348,11 +373,13 @@ impl Render for MiniPlayer {
                 this.child(self.header(cx))
                     .child(
                         div()
+                            .relative()
                             .flex()
                             .flex_1()
                             .min_h_0()
                             .min_w_0()
                             .when(self.panel.is_some(), |this| this.child(self.aside.clone()))
+                            .children(perch)
                             .when(self.panel.is_none(), |this| {
                                 this.child(self.artwork(false, cx))
                             }),
