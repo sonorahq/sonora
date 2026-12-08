@@ -24,7 +24,7 @@ let
         if [[ "$merged" != "$current" ]]; then
           tmp=$(mktemp "$dest.XXXXXX")
           trap 'rm -f "$tmp"' EXIT
-          printf '%s' "$merged" | yj -jt > "$tmp"
+          printf '%s' "$merged" | yj -jtn > "$tmp"
           chmod 600 "$tmp"
           mv "$tmp" "$dest"
         fi

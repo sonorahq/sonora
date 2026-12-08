@@ -195,6 +195,7 @@ toast-downloads-cancelled = { $count ->
    *[other] Cancelled downloading { $count } tracks
 }
 toast-settings-broken = Fix line { $name } of settings.toml to save changes
+toast-settings-unmoved = Fix { $name } and restart Sonora to keep your settings
 toast-tray-unavailable = There is no system tray to put the icon in
 toast-autostart-failed = Could not change whether Sonora opens at login
 toast-link-copied = Link copied

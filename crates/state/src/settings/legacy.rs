@@ -13,7 +13,7 @@ use super::{StateStore, StateValues, Values, file, write_settings};
 use crate::panels::Panels;
 
 /// The file an older Sonora kept its preferences in, beside `settings.toml`.
-const LEGACY_FILE: &str = "settings.json";
+pub(super) const LEGACY_FILE: &str = "settings.json";
 /// What the legacy file is renamed to once it has been moved over.
 const IMPORTED_FILE: &str = "settings.json.old";
 

@@ -255,13 +255,24 @@ pub(super) fn load_profiles(directory: &Path) -> (Vec<Profile>, ProfileFiles) {
 
 impl ProfileFiles {
     /// Writes every named profile in `profiles` whose file differs from what it was last read or
-    /// written as, and removes the files of profiles that are gone or renamed. Removing goes
-    /// first, so a rename that only changes case survives a file system that ignores case.
+    /// written as, then removes the files of profiles that are gone or renamed, so a failed write
+    /// never costs the old copy. A rename that only changes case removes first, which a file
+    /// system that ignores case needs. A file this folder holds but Sonora did not load, such as
+    /// one that does not read, is never written over.
     pub(super) fn sync(&mut self, directory: &Path, profiles: &[Profile]) -> Result<()> {
+        let managed: HashSet<String> = self
+            .written
+            .keys()
+            .map(|stem| stem.to_lowercase())
+            .collect();
         let mut wanted = HashMap::new();
         let mut taken = HashSet::new();
         for profile in profiles.iter().filter(|profile| !profile.name.is_empty()) {
-            let stem = free_stem(&profile.name, &taken);
+            let stem = free_stem(&profile.name, |candidate| {
+                let lower = candidate.to_lowercase();
+                taken.contains(&lower)
+                    || (!managed.contains(&lower) && profile_path(directory, candidate).exists())
+            });
             taken.insert(stem.to_lowercase());
             let text = profile.file(&stem);
             wanted.insert(stem, text);
@@ -270,22 +281,14 @@ impl ProfileFiles {
             fs::create_dir_all(directory)
                 .with_context(|| format!("cannot create {}", directory.display()))?;
         }
-        let gone: Vec<String> = self
+        let (recased, gone): (Vec<String>, Vec<String>) = self
             .written
             .keys()
             .filter(|stem| !wanted.contains_key(*stem))
             .cloned()
-            .collect();
-        for stem in gone {
-            match fs::remove_file(profile_path(directory, &stem)) {
-                Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => {
-                    return Err(error)
-                        .with_context(|| format!("cannot remove equalizer profile {stem}"));
-                }
-            }
-            self.written.remove(&stem);
+            .partition(|stem| taken.contains(&stem.to_lowercase()));
+        for stem in recased {
+            self.remove(directory, &stem)?;
         }
         for (stem, text) in &wanted {
             if self.written.get(stem) == Some(text) {
@@ -295,6 +298,22 @@ impl ProfileFiles {
                 .with_context(|| format!("cannot write equalizer profile {stem}"))?;
             self.written.insert(stem.clone(), text.clone());
         }
+        for stem in gone {
+            self.remove(directory, &stem)?;
+        }
+        Ok(())
+    }
+
+    fn remove(&mut self, directory: &Path, stem: &str) -> Result<()> {
+        match fs::remove_file(profile_path(directory, stem)) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(error)
+                    .with_context(|| format!("cannot remove equalizer profile {stem}"));
+            }
+        }
+        self.written.remove(stem);
         Ok(())
     }
 }
@@ -908,8 +927,8 @@ pub(super) fn read_index<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u
 }
 
 /// The file stem for a profile named `name`: the name with what no file system allows in a file
-/// name replaced, numbered when a profile before it took the same stem, compared without case.
-fn free_stem(name: &str, taken: &HashSet<String>) -> String {
+/// name replaced, and numbered while `taken` says the stem is in use.
+fn free_stem(name: &str, taken: impl Fn(&str) -> bool) -> String {
     let safe: String = name
         .chars()
         .map(|character| match character {
@@ -928,7 +947,7 @@ fn free_stem(name: &str, taken: &HashSet<String>) -> String {
             1 => safe.to_owned(),
             number => format!("{safe} {number}"),
         })
-        .find(|candidate| !taken.contains(&candidate.to_lowercase()))
+        .find(|candidate| !taken(candidate))
         .unwrap_or_else(|| safe.to_owned())
 }
 
@@ -961,12 +980,20 @@ mod tests {
         assert_eq!(names, ["Bass/Boost", "warm"]);
 
         warm.name = "Warm".to_owned();
-        files.sync(directory.path(), &[warm]).unwrap();
+        files.sync(directory.path(), &[warm.clone()]).unwrap();
         let mut left: Vec<_> = fs::read_dir(directory.path())
             .unwrap()
             .map(|entry| entry.unwrap().file_name().into_string().unwrap())
             .collect();
         left.sort();
         assert_eq!(left, ["Warm.json"]);
+
+        fs::write(directory.path().join("Bright.json"), "{ unreadable").unwrap();
+        let mut bright = warm.clone();
+        bright.name = "Bright".to_owned();
+        files.sync(directory.path(), &[warm, bright]).unwrap();
+        let kept = fs::read_to_string(directory.path().join("Bright.json")).unwrap();
+        assert_eq!(kept, "{ unreadable");
+        assert!(directory.path().join("Bright 2.json").exists());
     }
 }

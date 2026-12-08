@@ -1397,6 +1397,9 @@ pub struct AppSettings {
     disk: Option<Vec<u8>>,
     /// The line to fix while `settings.toml` does not read.
     broken: Option<usize>,
+    /// Whether the `settings.json` of an older Sonora could not be moved over, which leaves the
+    /// settings read-only until a launch where it can.
+    unmoved: bool,
     /// The watch on the config folder. Dropping it ends the watch.
     watcher: Option<RecommendedWatcher>,
     reload: Option<Task<()>>,
@@ -1444,6 +1447,7 @@ impl AppSettings {
             warn_unknown(&path, &text);
             (file::read(&text), bytes)
         });
+        let mut unmoved = false;
         let (values, writable, disk, broken, named, profile_files) = match read {
             Some((Ok(values), bytes)) => {
                 (values, writable, Some(bytes), None, named, profile_files)
@@ -1470,6 +1474,7 @@ impl AppSettings {
                 ),
                 Err(error) => {
                     log::error!("settings: {error:#}");
+                    unmoved = true;
                     (Values::default(), false, None, None, named, profile_files)
                 }
                 Ok(None) => {
@@ -1518,20 +1523,29 @@ impl AppSettings {
             writable,
             disk,
             broken,
+            unmoved,
             watcher: None,
             reload: None,
             failing: false,
         }
     }
 
-    /// Tells the user that `settings.toml` does not read and that changes are not saved until
-    /// it does. Does nothing while the file is fine.
+    /// Tells the user that `settings.toml` does not read, or that an older `settings.json` could
+    /// not be moved over, and that changes are not saved until it does. Does nothing while the
+    /// files are fine.
     pub fn report_broken(&self, cx: &mut App) {
         if let Some(line) = self.broken {
             Toasts::about(
                 Outcome::Failed,
                 "toast-settings-broken",
                 line.to_string(),
+                cx,
+            );
+        } else if self.unmoved {
+            Toasts::about(
+                Outcome::Failed,
+                "toast-settings-unmoved",
+                legacy::LEGACY_FILE.to_owned(),
                 cx,
             );
         }
