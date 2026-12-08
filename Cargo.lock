@@ -4209,6 +4209,7 @@ name = "logic"
 version = "0.52.0"
 dependencies = [
  "anyhow",
+ "deunicode",
  "fastrand",
  "futures",
  "log",
