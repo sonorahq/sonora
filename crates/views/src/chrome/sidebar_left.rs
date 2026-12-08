@@ -99,6 +99,9 @@ impl SidebarLeft {
         cx.observe(&stations, |_, _, cx| cx.notify()).detach();
         let session = Sonora::global(cx).session.clone();
         cx.observe(&session, |_, _, cx| cx.notify()).detach();
+        // a Comments item placed here shows while a song can carry them
+        let comments = Sonora::global(cx).comments.clone();
+        cx.observe(&comments, |_, _, cx| cx.notify()).detach();
         let chrome = super::Chrome::entity(cx);
         cx.observe(&chrome, |_, _, cx| cx.notify()).detach();
         let me = cx.entity_id();

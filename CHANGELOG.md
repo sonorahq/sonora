@@ -14,6 +14,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Songs, Liked Songs, History, Radio and Releases show the accent colour behind the header.
 - Keep a file's date when editing its tags, so it holds its place.
 - Remove songs you already played from the queue history.
+- Sign in to SoundCloud to play your likes, playlists, albums and followed artists.
+- SoundCloud artist pages list their singles and playlists, loading more as you scroll.
+- A SoundCloud song's album name opens the album it came out on.
+- SoundCloud song pages show its top fans and which people you follow liked it.
+- Read SoundCloud and YouTube Music song comments in the Comments panel.
+- Like, reply to, write and delete comments on SoundCloud songs.
+- Comments left at a moment of a song pop up as it plays.
+- Repost a SoundCloud song from its menu or its page.
+- View account in the account menu opens your Spotify or SoundCloud profile.
+- History keeps the songs you played on SoundCloud elsewhere.
+- The player's song title opens a SoundCloud song's own page.
+- A song's page has buttons to like it and open its comments.
 
 ### Changed
 
@@ -24,9 +36,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The Nix `programs.sonora.settings` option takes `settings.toml` tables, like `playback.gapless`.
 - `theme_overrides` is gone from settings; put colours in a theme file instead.
 - Local releases sort by their full tagged date, not only the year.
+- Search suggestions show songs, artists and albums as each one arrives.
+- A song's page leaves out the details its service does not give.
+- Liked songs start at once from their pin instead of loading again.
 
 ### Fixed
 
+- Search suggestions no longer offer artists whose page opens nothing.
 - The buttons on the Customize panels page sit centred in full rows instead of leaning to one side.
 - Notifications slide out from the player bar in every layout and keep clear of the fullscreen player's controls and the cover view's buttons.
 - Apple Music likes go through while Apple's library is briefly busy.

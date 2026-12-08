@@ -11,9 +11,10 @@ use gpui::{
     SharedString, Stateful, StyleRefinement, Task, Window, div, px, relative, rems, svg,
 };
 use i18n::t;
+use music::features::AccountPages;
 use music::{ArtistRef, Contributor};
 use router::{Destination, Link as _};
-use state::{Origin, Playback, Sonora};
+use state::{Origin, Playback, Shelf, Sonora};
 use ui::{
     ActiveTheme as _, Artwork, Avatar, Badge, Cell, ClippedText, InlineLinks, Pinnable, ROW_GROUP,
     STACKED_LEADING, Tails as _, Text, Theme, clock,
@@ -289,6 +290,17 @@ impl RenderOnce for IndexCell {
                         }),
                 ),
         )
+    }
+}
+
+/// The page of the account `id` on `shelf`'s provider: its artist page where every account is
+/// an artist, its profile otherwise.
+pub(crate) fn account(id: impl Into<SharedString>, shelf: Shelf, cx: &App) -> Destination {
+    let id = id.into();
+    let session = Sonora::global(cx).session.read(cx);
+    match session.features_of(shelf).get::<AccountPages>().as_deref() {
+        Some(AccountPages::Artists) => Destination::Artist(id),
+        Some(AccountPages::Profiles) | None => Destination::User(id),
     }
 }
 

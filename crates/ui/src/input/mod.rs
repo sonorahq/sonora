@@ -333,6 +333,8 @@ pub struct Input {
     invalid: bool,
     /// The Fluent key of the muted unit drawn after the text inside the field.
     suffix: Option<SharedString>,
+    /// Text drawn muted at the field's end, after the text, that changes on its own.
+    trailing: Option<SharedString>,
     /// The keystroke that focuses the field, drawn as keys at its end while it is empty.
     shortcut: Option<SharedString>,
     content: SharedString,
@@ -371,6 +373,7 @@ impl Input {
             end: false,
             invalid: false,
             suffix: None,
+            trailing: None,
             shortcut: None,
             content: SharedString::default(),
             selected_range: 0..0,
@@ -452,6 +455,15 @@ impl Input {
     pub fn set_suffix(&mut self, key: Option<SharedString>, cx: &mut Context<Self>) {
         if self.suffix != key {
             self.suffix = key;
+            cx.notify();
+        }
+    }
+
+    /// Draws `text` muted at the field's end, after the text, in even digits: a value that
+    /// changes on its own, such as the moment a comment lands at. It redraws only when it differs.
+    pub fn set_trailing(&mut self, text: Option<SharedString>, cx: &mut Context<Self>) {
+        if self.trailing != text {
+            self.trailing = text;
             cx.notify();
         }
     }

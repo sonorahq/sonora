@@ -54,6 +54,8 @@ pub enum Item {
     Queue,
     /// The right panel's list of who listens along in a Sonora Session.
     Members,
+    /// The right panel's comments on the song playing.
+    Comments,
     Sessions,
     /// The quick search over pages, songs and actions.
     QuickSearch,
@@ -117,7 +119,7 @@ impl Slot {
 }
 
 impl Item {
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 23] = [
         Self::Home,
         Self::Search,
         Self::Picks,
@@ -137,6 +139,7 @@ impl Item {
         Self::Lyrics,
         Self::Queue,
         Self::Members,
+        Self::Comments,
         Self::Sessions,
         Self::QuickSearch,
         Self::Separator,
@@ -165,6 +168,7 @@ impl Item {
             Self::Lyrics => "lyrics",
             Self::Queue => "queue",
             Self::Members => "members",
+            Self::Comments => "comments",
             Self::Sessions => "sessions",
             Self::QuickSearch => "quick-search",
             Self::Separator => "separator",
@@ -204,7 +208,7 @@ impl Default for Panels {
                 Vec::new(),
                 vec![Home, Search, History],
                 vec![Songs, Albums, Artists, Playlists, Radio],
-                vec![Sessions, Lyrics, Queue],
+                vec![Sessions, Comments, Lyrics, Queue],
             ],
         }
     }

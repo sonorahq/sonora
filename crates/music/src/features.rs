@@ -17,10 +17,10 @@ use async_trait::async_trait;
 use jiff::civil::Date;
 
 use crate::{
-    Arrival, ArtistCatalogue, Filed, GenreDetail, ImportedPlaylist, ItemId, MediaKind, MusicApi,
-    Offer, OutlineEntry, PinOutcome, PinTarget, PinTargetKind, RadioSeed, RadioStation,
-    RuleVocabulary, SkipSegment, SmartPlaylist, SmartPlaylistUpdate, SmartRules, StationDraft,
-    Track, TrackId, TrackTags,
+    Arrival, ArtistCatalogue, Comment, Filed, GenreDetail, ImportedPlaylist, ItemId, MediaKind,
+    MusicApi, Offer, OutlineEntry, Pages, PinOutcome, PinTarget, PinTargetKind, RadioSeed,
+    RadioStation, RuleVocabulary, SkipSegment, SmartPlaylist, SmartPlaylistUpdate, SmartRules,
+    StationDraft, Track, TrackId, TrackTags,
 };
 
 /// A type that can sit in [`Features`]. Only the feature traits and facts of this module
@@ -320,6 +320,61 @@ pub trait AiMarks: Send + Sync {
     async fn made_by_ai(&self, tracks: &[Track]) -> Result<Vec<TrackId>>;
 }
 
+/// Listeners leave comments on tracks, some at a moment of the track.
+#[async_trait]
+pub trait Comments: Send + Sync {
+    /// The comments on `track` a page at a time, in the order the provider ranks them, a reply
+    /// after the comment it answers where replies are listed among them. The track is the one
+    /// the provider listed, so its artists tell whose likes and comments stand out.
+    async fn comments(&self, track: &Track) -> Result<Pages<Comment>>;
+
+    /// The comments the provider's own player pins along `track`, read at once, which the
+    /// panel pops up as playback passes them. `None` where the provider keeps no such listing
+    /// apart, and the timed comments of `comments` stand in as they are read.
+    async fn timed_comments(&self, _track: &Track) -> Result<Option<Vec<Comment>>> {
+        Ok(None)
+    }
+
+    /// The replies to a comment a page at a time, oldest first. `thread` is the comment's own,
+    /// which only a provider that keeps replies apart from the comments hands out.
+    async fn comment_replies(&self, _track_id: &str, _thread: &str) -> Result<Pages<Comment>> {
+        anyhow::bail!("this provider lists replies among the comments")
+    }
+}
+
+/// The listener can like a comment on a track, or take the like back.
+#[async_trait]
+pub trait CommentLikes: Send + Sync {
+    async fn set_comment_liked(&self, track_id: &str, comment_id: &str, liked: bool) -> Result<()>;
+}
+
+/// The listener can leave a comment on a track, reply to one, and delete their own.
+#[async_trait]
+pub trait CommentWriting: Send + Sync {
+    /// Leaves `body` on a track at `at`, or as a reply to `reply_to` at its moment, and answers
+    /// the comment as the track now lists it.
+    async fn post_comment(
+        &self,
+        track_id: &str,
+        body: &str,
+        at: Duration,
+        reply_to: Option<&Comment>,
+    ) -> Result<Comment>;
+
+    /// Deletes a comment the listener wrote on a track.
+    async fn delete_comment(&self, track_id: &str, comment_id: &str) -> Result<()>;
+}
+
+/// The listener can repost a track to their followers.
+#[async_trait]
+pub trait Reposts: Send + Sync {
+    /// The ids of every track the listener reposted.
+    async fn reposted_tracks(&self) -> Result<Vec<String>>;
+
+    /// Reposts a track, or takes the repost back.
+    async fn set_reposted(&self, track_id: &str, reposted: bool) -> Result<()>;
+}
+
 /// Tracks carry a play count worth a column of its own.
 pub struct Playcounts;
 
@@ -376,6 +431,40 @@ pub enum ServiceIds {
     YouTube,
 }
 
+/// A playlist's own cover can be replaced but never taken off, so the editor offers no way to
+/// remove it. Only meaningful beside [`PlaylistCovers`].
+pub struct FixedCovers;
+
+/// Where an account's page is, so the listener's own account and a commenter's open like anyone
+/// else's. A provider without it gives accounts no page of their own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AccountPages {
+    /// A profile with the account's playlists, read through `MusicApi::user`.
+    Profiles,
+    /// The account's artist page, where anyone can upload and so every account is an artist.
+    Artists,
+}
+
+/// The width and height the provider's artist banners share, whose shape the artist page keeps
+/// when it draws one. A provider without it has banners of [`BannerShape::USUAL`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BannerShape(pub u32, pub u32);
+
+impl BannerShape {
+    /// The shape of Spotify's banners, which the artist page is laid out for.
+    pub const USUAL: Self = Self(2660, 1140);
+
+    /// How many times wider than tall the banners are.
+    pub fn aspect(self) -> f32 {
+        self.0 as f32 / self.1.max(1) as f32
+    }
+}
+
+/// A track's title opens the track's own page rather than its album's, since the provider's
+/// tracks mostly stand on their own and the album a track names is at best one it was later
+/// put on, as with uploads to SoundCloud.
+pub struct TrackOpensDetails;
+
 impl Feature for dyn Radio {}
 impl Feature for dyn CollectionRadio {}
 impl Feature for dyn NewReleases {}
@@ -396,6 +485,10 @@ impl Feature for dyn FileDeletion {}
 impl Feature for dyn PlaylistFiles {}
 impl Feature for dyn SkipSegments {}
 impl Feature for dyn AiMarks {}
+impl Feature for dyn Comments {}
+impl Feature for dyn CommentLikes {}
+impl Feature for dyn CommentWriting {}
+impl Feature for dyn Reposts {}
 impl Feature for Playcounts {}
 impl Feature for Transcodes {}
 impl Feature for Keeps {}
@@ -406,3 +499,7 @@ impl Feature for DownloadGap {}
 impl Feature for SongArrival {}
 impl Feature for PlaylistArrival {}
 impl Feature for PublicService {}
+impl Feature for FixedCovers {}
+impl Feature for AccountPages {}
+impl Feature for BannerShape {}
+impl Feature for TrackOpensDetails {}

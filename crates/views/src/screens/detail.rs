@@ -8,7 +8,7 @@ use gpui::{
 use i18n::t;
 use music::features::PlaylistArrival;
 use music::{Album, AlbumDetail, Arrival, ItemId, Playlist, ReleaseType, Track};
-use router::{Destination, navigate};
+use router::navigate;
 use state::{
     AppSettings, Collection, Detail, DownloadsChanged, LibraryEvent, Origin, Outcome, Playback,
     Progress, Reorder, Shelf, Sonora, Toasts,
@@ -30,6 +30,7 @@ use crate::chrome::tools::{self, Sliders};
 use crate::chrome::{Chrome, Searchable, Tool, Toolbar, Tooled};
 use crate::shared::blend::Joined;
 use crate::shared::cards;
+use crate::shared::cells;
 use crate::shared::countdown;
 use crate::shared::cover_viewer::CoverViewer;
 use crate::shared::hero::{
@@ -473,6 +474,11 @@ impl DetailView {
             ));
         }
         if let Some(owner) = owner {
+            let shelf = self
+                .detail
+                .read(cx)
+                .id()
+                .map_or(Shelf::Streaming, Shelf::of);
             strip = strip.item(
                 InlineLinks::new(
                     SharedString::new_static("detail-owner"),
@@ -480,7 +486,7 @@ impl DetailView {
                     owner.name,
                     muted,
                 )
-                .on_click(|id, cx| navigate(Destination::User(id), cx))
+                .on_click(move |id, cx| navigate(cells::account(id, shelf, cx), cx))
                 .truncate(),
             );
         }
