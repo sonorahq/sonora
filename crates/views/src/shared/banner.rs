@@ -64,7 +64,8 @@ const WASH: Pixels = px(48.);
 /// drawn across `span`, the width of the content area it bleeds to. The caller places it, as a
 /// rule absolutely over the page's top edge. It is dimmed throughout and stays sharp above the
 /// hero, then blurs, darkens and fades harder until it is gone at its bottom. A washed banner
-/// blurs its picture down to its colours instead and draws nothing while blurs are off.
+/// blurs its picture down to its colours instead and draws nothing while blurs are off. On a
+/// see-through window the banner keeps the window's opacity, as the page under it does.
 #[derive(IntoElement)]
 pub(crate) struct Banner {
     base: Div,
@@ -227,13 +228,15 @@ impl RenderOnce for Banner {
         // The box meets the sheet's top corners, and the frame that rounds them only paints over
         // the page, which a see-through window cannot hide. The box takes their curve itself.
         let corners = Chrome::sheet_corners(cx);
+        let opacity = cx.theme().opacity;
         let mut banner = div()
             .h(height)
             .overflow_hidden()
             .rounded_tl(corners.top_left)
             .rounded_tr(corners.top_right)
             .clip_corners()
-            .fade_edges(Pixels::ZERO, below);
+            .fade_edges(Pixels::ZERO, below)
+            .when(opacity < 1., |this| this.opacity(opacity));
         banner.style().refine(&overrides);
         banner.map(|this| match (washed, effects()) {
             (Some(_), false) => this,
