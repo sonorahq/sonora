@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result, bail};
@@ -65,6 +65,11 @@ pub(crate) static LANGUAGE: LazyLock<String> = LazyLock::new(|| {
         false => "en-US,en;q=0.9".to_owned(),
     }
 });
+
+/// How many times the listener signed out in this process. Every write of the stored session
+/// holds it, so a client of an account signed out of, still finishing a call, never writes that
+/// session back.
+static SIGN_OUTS: Mutex<u64> = Mutex::new(0);
 
 /// The page whose script bundles carry the web player's `client_id`.
 const SITE: &str = "https://soundcloud.com/";
@@ -188,13 +193,27 @@ pub(crate) fn load() -> Option<Credentials> {
     credentials.token().is_some().then_some(credentials)
 }
 
-pub(crate) fn store(credentials: &Credentials) -> Result<()> {
+/// The sign-outs so far, which a client takes when it connects and hands to every [`store`].
+pub(crate) fn sign_outs() -> u64 {
+    *SIGN_OUTS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Writes the session to disk, unless the listener signed out since the client holding it
+/// connected, `since` being the [`sign_outs`] it took then.
+pub(crate) fn store(credentials: &Credentials, since: u64) -> Result<()> {
+    let sign_outs = SIGN_OUTS.lock().unwrap_or_else(PoisonError::into_inner);
+    if *sign_outs != since {
+        return Ok(());
+    }
     let bytes = serde_json::to_vec_pretty(credentials)
         .context("cannot serialize soundcloud credentials")?;
     credentials::write(&path(), &bytes).context("cannot store soundcloud credentials")
 }
 
+/// Deletes the stored session, and keeps every client connected before from writing it back.
 pub(crate) fn forget() {
+    let mut sign_outs = SIGN_OUTS.lock().unwrap_or_else(PoisonError::into_inner);
+    *sign_outs += 1;
     credentials::remove(&path());
     credentials::remove(&credentials::dir("soundcloud").join(KEPT));
 }
