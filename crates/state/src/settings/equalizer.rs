@@ -1,9 +1,12 @@
-//! How equalizer profiles and device rules are stored in the settings file and edited through
-//! `AppSettings`.
+//! How equalizer profiles and device rules are stored and edited through `AppSettings`. Each
+//! named profile is a file in the `equalizer` folder beside the settings, the unnamed one presets
+//! load into lives in `state.sqlite`, and the rules and the choice of profile in the settings.
 //! Every reader here is lenient, so a hand-edited mistake drops one value instead of making the
 //! whole file unreadable.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::Path;
 
 use anyhow::{Context as _, Result};
 use gpui::{Context, SharedString};
@@ -14,11 +17,14 @@ use music::output::OutputId;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use super::{AppSettings, Values};
+use super::{AppSettings, SAVE_DELAY, Values, file, write_settings};
 use crate::equalizer::{DeviceRule, RuleDevice, Sound};
 
 /// How a rule for every output no other rule names stores its output.
 const OTHER_OUTPUTS: &str = "other";
+/// The folder beside the settings file that holds one file per named profile.
+pub(super) const PROFILES_DIRECTORY: &str = "equalizer";
+const PROFILE_EXTENSION: &str = "json";
 
 /// One stored equalizer curve, in plain numbers and strings, so a hand-edited mistake drops one
 /// filter instead of making the file unreadable. The name is empty for the profile Sonora made.
@@ -35,6 +41,13 @@ pub(super) struct Profile {
     /// like `outputs`.
     #[serde(skip_serializing)]
     other_outputs: bool,
+}
+
+/// The named profiles as files: what each file was last read or written as, by file stem, so a
+/// save writes only the profiles that changed and removes the files of the ones that are gone.
+#[derive(Default)]
+pub(super) struct ProfileFiles {
+    written: HashMap<String, String>,
 }
 
 /// One device rule as the settings file holds it: the output, or `"other"`, and either a
@@ -77,73 +90,19 @@ pub(super) struct StoredFilter {
 }
 
 impl Values {
-    /// Settles the equalizer values for use: one profile when the file had none, built from the
-    /// band gains an older Sonora saved when it had those, the outputs an older Sonora bound to
-    /// profiles made into rules, every rule under its output's current key, one rule per device,
-    /// and the chosen profile in range.
-    pub(super) fn settle_equalizer(&mut self) {
-        if self.equalizer_profiles.is_empty() {
-            let gains: Vec<f64> = self
-                .equalizer_bands
-                .iter()
-                .map(|gain| f64::from(*gain))
-                .collect();
-            self.equalizer_profiles
-                .push(Profile::of(&Curve::bands(&gains)));
-        }
-        self.equalizer_bands = Vec::new();
-        self.migrate_bindings();
+    /// Settles the device rules against the stored `profiles`: every rule under its output's
+    /// current key, one rule per device, none for a profile that is not stored, and the rule
+    /// for every other device last.
+    pub(super) fn settle_equalizer(&mut self, profiles: &[Profile]) {
         self.upgrade_rule_keys();
-        self.settle_rules();
-        self.equalizer_profile = self
-            .equalizer_profile
-            .min(self.equalizer_profiles.len() - 1);
-    }
-
-    /// Makes the outputs an older Sonora bound to each profile into rules after the stored ones,
-    /// which win for a device both name. A binding to the unnamed profile becomes a rule for the
-    /// preset its curve matches, or nothing.
-    fn migrate_bindings(&mut self) {
-        let mut migrated = Vec::new();
-        for profile in &mut self.equalizer_profiles {
-            let outputs = std::mem::take(&mut profile.outputs);
-            let other = std::mem::take(&mut profile.other_outputs);
-            if outputs.is_empty() && !other {
-                continue;
-            }
-            let sound = match profile.name.is_empty() {
-                true => Preset::matching(&profile.curve()).map(Sound::Preset),
-                false => Some(Sound::Profile(profile.name.clone())),
-            };
-            let Some(sound) = sound else {
-                log::warn!(
-                    "settings: dropping the outputs bound to the unnamed equalizer profile, whose curve is no preset"
-                );
-                continue;
-            };
-            let devices = outputs
-                .into_iter()
-                .map(RuleDevice::Output)
-                .chain(other.then_some(RuleDevice::Other));
-            migrated.extend(devices.map(|device| DeviceRule {
-                device,
-                sound: sound.clone(),
-            }));
-        }
-        if !migrated.is_empty() {
-            log::info!(
-                "settings: made {} equalizer output bindings into device rules; the bindings are dropped the next time settings are saved",
-                migrated.len()
-            );
-            self.equalizer_rules.extend(migrated);
-        }
+        self.settle_rules(profiles);
     }
 
     /// Moves rules an older Sonora keyed by a sound server's bare sink name to the key the sink
     /// goes by now, so they keep matching it.
     fn upgrade_rule_keys(&mut self) {
         let mut upgraded = 0;
-        for rule in &mut self.equalizer_rules {
+        for rule in &mut self.equalizer.rules {
             if let RuleDevice::Output(output) = &mut rule.device
                 && let Some(id) = music::output::upgrade_output_key(&output.id)
             {
@@ -160,10 +119,9 @@ impl Values {
 
     /// Keeps the first rule for each device, drops rules for a profile that is not stored, and
     /// puts the rule for every other device last.
-    fn settle_rules(&mut self) {
+    fn settle_rules(&mut self, profiles: &[Profile]) {
         let mut seen = HashSet::new();
-        let profiles = &self.equalizer_profiles;
-        self.equalizer_rules.retain(|rule| {
+        self.equalizer.rules.retain(|rule| {
             if !seen.insert(rule.device.id().map(str::to_owned)) {
                 log::warn!(
                     "settings: a device has two equalizer rules, keeping the first; the second is dropped the next time settings are saved"
@@ -181,19 +139,189 @@ impl Values {
             }
             stored
         });
-        self.equalizer_rules
+        self.equalizer
+            .rules
             .sort_by_key(|rule| rule.device == RuleDevice::Other);
     }
 }
 
+/// The profiles an older Sonora kept in `settings.json`, made ready to store: one profile built
+/// from its band gains when it had no profiles, and the outputs it bound to profiles made into
+/// rules after `rules`, which win for a device both name.
+pub(super) fn migrate_profiles(
+    mut profiles: Vec<Profile>,
+    gains: &[f32],
+    rules: &mut Vec<DeviceRule>,
+) -> Vec<Profile> {
+    if profiles.is_empty() {
+        let gains: Vec<f64> = gains.iter().map(|gain| f64::from(*gain)).collect();
+        profiles.push(Profile::of(&Curve::bands(&gains)));
+    }
+    let mut migrated = Vec::new();
+    for profile in &mut profiles {
+        let outputs = std::mem::take(&mut profile.outputs);
+        let other = std::mem::take(&mut profile.other_outputs);
+        if outputs.is_empty() && !other {
+            continue;
+        }
+        let sound = match profile.name.is_empty() {
+            true => Preset::matching(&profile.curve()).map(Sound::Preset),
+            false => Some(Sound::Profile(profile.name.clone())),
+        };
+        let Some(sound) = sound else {
+            log::warn!(
+                "settings: dropping the outputs bound to the unnamed equalizer profile, whose curve is no preset"
+            );
+            continue;
+        };
+        let devices = outputs
+            .into_iter()
+            .map(RuleDevice::Output)
+            .chain(other.then_some(RuleDevice::Other));
+        migrated.extend(devices.map(|device| DeviceRule {
+            device,
+            sound: sound.clone(),
+        }));
+    }
+    if !migrated.is_empty() {
+        log::info!(
+            "settings: made {} equalizer output bindings into device rules",
+            migrated.len()
+        );
+        rules.extend(migrated);
+    }
+    profiles
+}
+
+/// The named profiles in `directory`, sorted by name, with what each file reads as recorded so
+/// an unchanged profile is never written again. A missing folder holds none.
+pub(super) fn load_profiles(directory: &Path) -> (Vec<Profile>, ProfileFiles) {
+    let mut files = ProfileFiles::default();
+    let entries = match fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return (Vec::new(), files);
+        }
+        Err(error) => {
+            log::warn!(
+                "settings: cannot read the equalizer folder {}: {error}",
+                directory.display()
+            );
+            return (Vec::new(), files);
+        }
+    };
+    let mut profiles = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path
+            .extension()
+            .is_none_or(|extension| extension != PROFILE_EXTENSION)
+        {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
+            continue;
+        };
+        let read = fs::read_to_string(&path)
+            .context("cannot read")
+            .and_then(|text| serde_json::from_str(&text).context("cannot parse"));
+        let profile = match read {
+            Ok(value) => Profile::read(value),
+            Err(error) => {
+                log::warn!(
+                    "settings: skipping equalizer profile {}: {error:#}",
+                    path.display()
+                );
+                continue;
+            }
+        };
+        let Some(mut profile) = profile else {
+            continue;
+        };
+        if profile.name.is_empty() {
+            profile.name = stem.to_owned();
+        }
+        files.written.insert(stem.to_owned(), profile.file(stem));
+        profiles.push(profile);
+    }
+    profiles.sort_by(|left, right| {
+        left.name
+            .to_lowercase()
+            .cmp(&right.name.to_lowercase())
+            .then_with(|| left.name.cmp(&right.name))
+    });
+    (profiles, files)
+}
+
+impl ProfileFiles {
+    /// Writes every named profile in `profiles` whose file differs from what it was last read or
+    /// written as, and removes the files of profiles that are gone or renamed. Removing goes
+    /// first, so a rename that only changes case survives a file system that ignores case.
+    pub(super) fn sync(&mut self, directory: &Path, profiles: &[Profile]) -> Result<()> {
+        let mut wanted = HashMap::new();
+        let mut taken = HashSet::new();
+        for profile in profiles.iter().filter(|profile| !profile.name.is_empty()) {
+            let stem = free_stem(&profile.name, &taken);
+            taken.insert(stem.to_lowercase());
+            let text = profile.file(&stem);
+            wanted.insert(stem, text);
+        }
+        if !wanted.is_empty() {
+            fs::create_dir_all(directory)
+                .with_context(|| format!("cannot create {}", directory.display()))?;
+        }
+        let gone: Vec<String> = self
+            .written
+            .keys()
+            .filter(|stem| !wanted.contains_key(*stem))
+            .cloned()
+            .collect();
+        for stem in gone {
+            match fs::remove_file(profile_path(directory, &stem)) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(error)
+                        .with_context(|| format!("cannot remove equalizer profile {stem}"));
+                }
+            }
+            self.written.remove(&stem);
+        }
+        for (stem, text) in &wanted {
+            if self.written.get(stem) == Some(text) {
+                continue;
+            }
+            write_settings(&profile_path(directory, stem), text.as_bytes())
+                .with_context(|| format!("cannot write equalizer profile {stem}"))?;
+            self.written.insert(stem.clone(), text.clone());
+        }
+        Ok(())
+    }
+}
+
 impl Profile {
+    /// The flat ten-band profile a first run starts with.
+    pub(super) fn flat() -> Self {
+        Self::of(&Curve::bands(&[]))
+    }
+
+    /// The profile's name, empty for the one presets load into.
+    pub(super) fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Whether this is the profile presets load into, which has no name and no file.
+    pub(super) fn is_unnamed(&self) -> bool {
+        self.name.is_empty()
+    }
+
     fn of(curve: &Curve) -> Self {
         let mut profile = Self::default();
         profile.store(curve);
         profile
     }
 
-    /// Every profile in the file's list that is an object, a filter that does not read dropped
+    /// Every profile in an older Sonora's list that is an object, a filter that does not read dropped
     /// and logged and a preamp that does not read taken as automatic.
     pub(super) fn read_all<'de, D: Deserializer<'de>>(
         deserializer: D,
@@ -271,6 +399,20 @@ impl Profile {
         Some(profile)
     }
 
+    /// The profile's file as it is saved under `stem`. The name is written only when the stem
+    /// cannot carry it.
+    fn file(&self, stem: &str) -> String {
+        let mut value = file::json(self).unwrap_or_default();
+        if let Some(fields) = value.as_object_mut()
+            && self.name == stem
+        {
+            fields.remove("name");
+        }
+        let mut text = serde_json::to_string_pretty(&value).unwrap_or_default();
+        text.push('\n');
+        text
+    }
+
     fn store(&mut self, curve: &Curve) {
         self.preamp = match curve.preamp() {
             Preamp::Auto => StoredPreamp::default(),
@@ -293,6 +435,14 @@ impl Profile {
             .take(MAX_FILTERS)
             .collect();
         Curve::new(preamp, filters).expect("the preamp and every filter were checked")
+    }
+}
+
+/// Reads a profile the way `read` does, for the unnamed profile kept in `state.sqlite`.
+impl<'de> Deserialize<'de> for Profile {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        Ok(Self::read(value).unwrap_or_default())
     }
 }
 
@@ -351,84 +501,78 @@ impl Default for StoredFilter {
 
 impl AppSettings {
     pub fn equalizer(&self) -> bool {
-        self.values.equalizer
+        self.values.equalizer.enabled
     }
 
     /// The curve of the profile that plays, with any filter out of range dropped. Flat when
     /// there is no profile.
     pub fn equalizer_curve(&self) -> Curve {
-        self.values
-            .equalizer_profiles
-            .get(self.values.equalizer_profile)
+        self.profiles
+            .get(self.equalizer_profile())
             .map_or_else(|| Preset::Flat.curve(), Profile::curve)
     }
 
     /// The curve profile `index` holds, with any filter out of range dropped.
     pub fn equalizer_profile_curve(&self, index: usize) -> Option<Curve> {
-        self.values
-            .equalizer_profiles
-            .get(index)
-            .map(Profile::curve)
+        self.profiles.get(index).map(Profile::curve)
     }
 
     pub fn set_equalizer(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.values.equalizer = on;
+        self.values.equalizer.enabled = on;
         self.schedule_save(cx);
     }
 
     pub fn set_equalizer_advanced(&mut self, advanced: bool, cx: &mut Context<Self>) {
-        self.values.equalizer_advanced = advanced;
-        self.schedule_save(cx);
+        self.state.equalizer_advanced = advanced;
+        self.schedule_state_save(cx);
     }
 
     /// The names of the equalizer profiles in order, empty for the one Sonora made.
     pub fn equalizer_profiles(&self) -> impl Iterator<Item = &str> {
-        self.values
-            .equalizer_profiles
-            .iter()
-            .map(|profile| profile.name.as_str())
+        self.profiles.iter().map(|profile| profile.name.as_str())
     }
 
-    /// Which of `equalizer_profiles` plays.
+    /// Which of `equalizer_profiles` plays: the one the settings name, else the first.
     pub fn equalizer_profile(&self) -> usize {
-        self.values.equalizer_profile
+        self.profiles
+            .iter()
+            .position(|profile| profile.name == self.values.equalizer.profile)
+            .unwrap_or(0)
     }
 
     pub fn equalizer_advanced(&self) -> bool {
-        self.values.equalizer_advanced
+        self.state.equalizer_advanced
     }
 
     /// The bass and treble laid over whichever sound plays.
     pub fn equalizer_tone(&self) -> Tone {
-        Tone::new(self.values.equalizer_bass, self.values.equalizer_treble)
+        Tone::new(self.values.equalizer.bass, self.values.equalizer.treble)
     }
 
     pub fn set_equalizer_tone(&mut self, tone: Tone, cx: &mut Context<Self>) {
-        self.values.equalizer_bass = tone.bass();
-        self.values.equalizer_treble = tone.treble();
+        self.values.equalizer.bass = tone.bass();
+        self.values.equalizer.treble = tone.treble();
         self.schedule_save(cx);
     }
 
     /// The name of the profile that plays, empty for the one Sonora made.
     pub fn equalizer_profile_name(&self) -> &str {
-        self.values
-            .equalizer_profiles
-            .get(self.values.equalizer_profile)
+        self.profiles
+            .get(self.equalizer_profile())
             .map_or("", |profile| profile.name.as_str())
     }
 
     /// Makes profile `index` the one that plays. An index past the end is ignored.
     pub fn select_equalizer_profile(&mut self, index: usize, cx: &mut Context<Self>) {
-        if index < self.values.equalizer_profiles.len() {
-            self.values.equalizer_profile = index;
+        if let Some(profile) = self.profiles.get(index) {
+            self.values.equalizer.profile = profile.name.clone();
             self.schedule_save(cx);
         }
     }
 
     /// Where the profile with no name sits, the one presets load into, if there is one.
     pub fn equalizer_scratch(&self) -> Option<usize> {
-        self.values
-            .equalizer_profiles
+        self.profiles
             .iter()
             .position(|profile| profile.name.is_empty())
     }
@@ -436,15 +580,11 @@ impl AppSettings {
     /// Makes the profile with no name the one that plays, adding it holding `curve` when there
     /// is none, so a preset never lands on a profile someone named.
     pub fn select_equalizer_scratch(&mut self, curve: &Curve, cx: &mut Context<Self>) {
-        match self.equalizer_scratch() {
-            Some(index) => self.values.equalizer_profile = index,
-            None => {
-                let values = &mut self.values;
-                values.equalizer_profile = values.equalizer_profiles.len();
-                values.equalizer_profiles.push(Profile::of(curve));
-            }
+        if self.equalizer_scratch().is_none() {
+            self.profiles.push(Profile::of(curve));
         }
-        self.schedule_save(cx);
+        self.values.equalizer.profile = String::new();
+        self.store_profiles(cx);
     }
 
     /// Adds a profile after the others and makes it the one that plays. Its name is `name`
@@ -457,13 +597,12 @@ impl AppSettings {
             ("", Some(_)) => self.free_profile_name(&equalizer_profile_label(""), None),
             (name, _) => self.free_profile_name(name, None),
         };
-        let values = &mut self.values;
-        values.equalizer_profile = values.equalizer_profiles.len();
-        values.equalizer_profiles.push(Profile {
+        self.values.equalizer.profile = name.clone();
+        self.profiles.push(Profile {
             name,
             ..Profile::of(curve)
         });
-        self.schedule_save(cx);
+        self.store_profiles(cx);
     }
 
     /// Renames profile `index` to `name` trimmed, numbered when another profile shows it
@@ -479,60 +618,61 @@ impl AppSettings {
         if name.is_empty() {
             return false;
         }
-        let Some(profile) = self.values.equalizer_profiles.get(index) else {
+        let Some(profile) = self.profiles.get(index) else {
             return true;
         };
         if profile.name != from || equalizer_profile_label(&profile.name) == name {
             return true;
         }
         let name = self.free_profile_name(name, Some(index));
+        let old = std::mem::replace(&mut self.profiles[index].name, name.clone());
         let values = &mut self.values;
-        let old = std::mem::replace(&mut values.equalizer_profiles[index].name, name.clone());
-        for rule in &mut values.equalizer_rules {
+        if values.equalizer.profile == old {
+            values.equalizer.profile = name.clone();
+        }
+        for rule in &mut values.equalizer.rules {
             if rule.sound == Sound::Profile(old.clone()) {
                 rule.sound = Sound::Profile(name.clone());
             }
         }
-        self.schedule_save(cx);
+        self.store_profiles(cx);
         true
     }
 
     /// Removes profile `index` and the rules that play it, unless it is the only one or no
     /// longer the profile named `name`. When it was the one playing, its neighbour plays.
     pub fn remove_equalizer_profile(&mut self, index: usize, name: &str, cx: &mut Context<Self>) {
-        let values = &mut self.values;
-        let named = values
-            .equalizer_profiles
+        let named = self
+            .profiles
             .get(index)
             .is_some_and(|profile| profile.name == name);
-        if !named || values.equalizer_profiles.len() < 2 {
+        if !named || self.profiles.len() < 2 {
             return;
         }
-        values.equalizer_profiles.remove(index);
+        let mut playing = self.equalizer_profile();
+        self.profiles.remove(index);
+        if index < playing {
+            playing -= 1;
+        }
+        let playing = playing.min(self.profiles.len() - 1);
+        self.values.equalizer.profile = self.profiles[playing].name.clone();
         if !name.is_empty() {
             let gone = Sound::Profile(name.to_owned());
-            values.equalizer_rules.retain(|rule| rule.sound != gone);
+            self.values
+                .equalizer
+                .rules
+                .retain(|rule| rule.sound != gone);
         }
-        if index < values.equalizer_profile {
-            values.equalizer_profile -= 1;
-        }
-        values.equalizer_profile = values
-            .equalizer_profile
-            .min(values.equalizer_profiles.len() - 1);
-        self.schedule_save(cx);
+        self.store_profiles(cx);
     }
 
     /// `name`, or `name` with the lowest number after it that leaves it unlike every profile's
     /// shown name, profile `except` left out.
     fn free_profile_name(&self, name: &str, except: Option<usize>) -> String {
         let taken = |candidate: &str| {
-            self.values
-                .equalizer_profiles
-                .iter()
-                .enumerate()
-                .any(|(index, profile)| {
-                    Some(index) != except && equalizer_profile_label(&profile.name) == candidate
-                })
+            self.profiles.iter().enumerate().any(|(index, profile)| {
+                Some(index) != except && equalizer_profile_label(&profile.name) == candidate
+            })
         };
         (1..)
             .map(|number| match number {
@@ -546,21 +686,20 @@ impl AppSettings {
     /// Where the stored profile named `name` sits. An empty name finds nothing, since presets
     /// load into the unnamed profile rather than play it.
     pub fn equalizer_profile_named(&self, name: &str) -> Option<usize> {
-        self.values
-            .equalizer_profiles
+        self.profiles
             .iter()
             .position(|profile| !name.is_empty() && profile.name == name)
     }
 
     /// The device rules in the order they show, the rule for every other device last.
     pub fn equalizer_rules(&self) -> &[DeviceRule] {
-        &self.values.equalizer_rules
+        &self.values.equalizer.rules
     }
 
     /// The rule output `id` goes by: its own, else the one for every other device. `None` when
     /// there is neither, so what plays stays.
     pub fn equalizer_rule_for_output(&self, id: &str) -> Option<&DeviceRule> {
-        let rules = &self.values.equalizer_rules;
+        let rules = &self.values.equalizer.rules;
         rules
             .iter()
             .find(|rule| rule.device.id() == Some(id))
@@ -570,7 +709,7 @@ impl AppSettings {
     /// Adds `rule` in place of the rule its device had, else before the rule for every other
     /// device, which stays last.
     pub fn set_equalizer_rule(&mut self, rule: DeviceRule, cx: &mut Context<Self>) {
-        let rules = &mut self.values.equalizer_rules;
+        let rules = &mut self.values.equalizer.rules;
         match rules
             .iter_mut()
             .find(|held| held.device.id() == rule.device.id())
@@ -589,7 +728,7 @@ impl AppSettings {
 
     /// Removes the rule for `device`, if it has one.
     pub fn remove_equalizer_rule(&mut self, device: &RuleDevice, cx: &mut Context<Self>) {
-        let rules = &mut self.values.equalizer_rules;
+        let rules = &mut self.values.equalizer.rules;
         let before = rules.len();
         rules.retain(|rule| rule.device.id() != device.id());
         if rules.len() < before {
@@ -599,15 +738,35 @@ impl AppSettings {
 
     /// Stores `curve` as the profile that plays, keeping its name.
     pub fn set_equalizer_curve(&mut self, curve: &Curve, cx: &mut Context<Self>) {
-        let values = &mut self.values;
-        match values.equalizer_profiles.get_mut(values.equalizer_profile) {
+        let playing = self.equalizer_profile();
+        match self.profiles.get_mut(playing) {
             Some(profile) => profile.store(curve),
             None => {
-                values.equalizer_profile = values.equalizer_profiles.len();
-                values.equalizer_profiles.push(Profile::of(curve));
+                self.values.equalizer.profile = String::new();
+                self.profiles.push(Profile::of(curve));
             }
         }
+        self.store_profiles(cx);
+    }
+
+    /// Saves the profiles after a change: the unnamed one with the runtime state, the named ones
+    /// as files once the edits pause, and the settings for the choice and the rules.
+    fn store_profiles(&mut self, cx: &mut Context<Self>) {
+        self.state.equalizer_scratch = self.equalizer_scratch().map(|at| self.profiles[at].clone());
+        self.schedule_state_save(cx);
         self.schedule_save(cx);
+        self.save_profiles = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SAVE_DELAY).await;
+            this.update(cx, |this, _| this.sync_profiles()).ok();
+        }));
+    }
+
+    /// Writes the named profiles that changed and removes the files of those that are gone.
+    pub(super) fn sync_profiles(&mut self) {
+        let directory = super::profiles_path(&self.path);
+        if let Err(error) = self.profile_files.sync(&directory, &self.profiles) {
+            log::error!("settings: cannot save equalizer profiles: {error:#}");
+        }
     }
 }
 
@@ -725,8 +884,6 @@ fn read_rule(item: &serde_json::Value) -> Option<DeviceRule> {
     Some(DeviceRule { device, sound })
 }
 
-/// The profile index as stored: any number clamped at zero, and anything else as zero, so a
-/// hand-edited mistake picks the first profile instead of making the file unreadable.
 /// A bass or treble gain in decibels, or 0 dB with a warning when the stored value is not a
 /// number. `Tone::new` clamps it into range.
 pub(super) fn read_tone<'de, D: Deserializer<'de>>(deserializer: D) -> Result<f64, D::Error> {
@@ -740,12 +897,76 @@ pub(super) fn read_tone<'de, D: Deserializer<'de>>(deserializer: D) -> Result<f6
     Ok(gain.unwrap_or(0.))
 }
 
+/// The profile index an older Sonora stored: any number clamped at zero, and anything else as
+/// zero, so a hand-edited mistake picks the first profile instead of failing the import.
 pub(super) fn read_index<'de, D: Deserializer<'de>>(deserializer: D) -> Result<usize, D::Error> {
     let value = serde_json::Value::deserialize(deserializer)?;
     if !value.is_number() {
-        log::warn!(
-            "settings: equalizer_profile {value} is not a number, taking the first; the stored value is replaced the next time settings are saved"
-        );
+        log::warn!("settings: equalizer_profile {value} is not a number, taking the first");
     }
     Ok(value.as_f64().unwrap_or(0.).max(0.) as usize)
+}
+
+/// The file stem for a profile named `name`: the name with what no file system allows in a file
+/// name replaced, numbered when a profile before it took the same stem, compared without case.
+fn free_stem(name: &str, taken: &HashSet<String>) -> String {
+    let safe: String = name
+        .chars()
+        .map(|character| match character {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+            character if character.is_control() => '_',
+            character => character,
+        })
+        .collect();
+    let safe = safe.trim().trim_end_matches('.');
+    let safe = match safe.is_empty() {
+        true => "profile",
+        false => safe,
+    };
+    (1..)
+        .map(|number| match number {
+            1 => safe.to_owned(),
+            number => format!("{safe} {number}"),
+        })
+        .find(|candidate| !taken.contains(&candidate.to_lowercase()))
+        .unwrap_or_else(|| safe.to_owned())
+}
+
+fn profile_path(directory: &Path, stem: &str) -> std::path::PathBuf {
+    directory.join(format!("{stem}.{PROFILE_EXTENSION}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn profiles_round_trip_through_their_folder() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut bass = Profile::of(&Preset::Flat.curve());
+        bass.name = "Bass/Boost".to_owned();
+        let mut warm = Profile::of(&Preset::Flat.curve());
+        warm.name = "warm".to_owned();
+        let scratch = Profile::default();
+        let mut files = ProfileFiles::default();
+        files
+            .sync(directory.path(), &[scratch, warm.clone(), bass])
+            .unwrap();
+        let warm_file = fs::read_to_string(directory.path().join("warm.json")).unwrap();
+        assert!(!warm_file.contains("name"), "{warm_file}");
+        assert!(directory.path().join("Bass_Boost.json").exists());
+
+        let (loaded, _) = load_profiles(directory.path());
+        let names: Vec<_> = loaded.iter().map(|profile| profile.name.as_str()).collect();
+        assert_eq!(names, ["Bass/Boost", "warm"]);
+
+        warm.name = "Warm".to_owned();
+        files.sync(directory.path(), &[warm]).unwrap();
+        let mut left: Vec<_> = fs::read_dir(directory.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["Warm.json"]);
+    }
 }

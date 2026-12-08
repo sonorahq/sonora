@@ -2,7 +2,7 @@
 //!
 //! Each bar has one or more [`Slot`]s, and every slot holds an ordered list of [`Item`]s. An item
 //! stands in at most one slot, except the separator, which can repeat. An item in no slot waits
-//! on the customize page. [`Panels`] is the whole arrangement, which `settings.json` keeps by id.
+//! on the customize page. [`Panels`] is the whole arrangement, which `settings.toml` keeps by id.
 
 use std::collections::BTreeMap;
 
@@ -67,7 +67,7 @@ pub struct Panels {
     slots: [Vec<Item>; Slot::ALL.len()],
 }
 
-/// [`Panels`] as `settings.json` keeps it: item ids by slot id.
+/// [`Panels`] as `settings.toml` keeps it: item ids by slot id.
 pub(crate) type StoredPanels = BTreeMap<String, Vec<String>>;
 
 impl Slot {

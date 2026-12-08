@@ -159,7 +159,7 @@ toast-download-cancelled = { $name } のダウンロードをキャンセルし�
 toast-downloads-cancelled = { $count ->
    *[other] { $count }曲のダウンロードをキャンセルしました
 }
-toast-settings-broken = 変更を保存するには settings.json の { $name } 行目を修正してください
+toast-settings-broken = 変更を保存するには settings.toml の { $name } 行目を修正してください
 toast-tray-unavailable = アイコンを置けるシステムトレイがありません
 toast-link-copied = リンクをコピーしました
 toast-lyrics-copied = 歌詞をコピーしました
@@ -171,7 +171,7 @@ toast-theme-install-failed = { $name } をインストールできません
 toast-theme-delete-failed = { $name } を削除できません
 toast-code-copied = コードをコピーしました
 toast-settings-save-failed = 設定を保存できませんでした
-toast-settings-overwritten = settings.json がディスク上で変更されたため、直前の変更は保存されませんでした
+toast-settings-overwritten = settings.toml がディスク上で変更されたため、直前の変更は保存されませんでした
 toast-widevine-download-failed = Widevine をダウンロードできませんでした
 toast-widevine-install-failed = Widevine をインストールできませんでした
 toast-widevine-remove-failed = Widevine を削除できませんでした

@@ -5,21 +5,30 @@
   settings,
 }:
 let
-  json = pkgs.formats.json { };
-  generated = json.generate "sonora-settings.json" ({ version = 1; } // settings);
+  toml = pkgs.formats.toml { };
+  generated = toml.generate "sonora-settings.toml" settings;
   apply = pkgs.writeShellApplication {
     name = "sonora-apply-settings";
-    runtimeInputs = [ pkgs.jq ];
+    runtimeInputs = [
+      pkgs.jq
+      pkgs.yj
+    ];
     text = ''
       generated=$1
-      dest="''${XDG_CONFIG_HOME:-$HOME/.config}/sonora/settings.json"
-      mkdir -p "$(dirname "$dest")"
+      dir="''${XDG_CONFIG_HOME:-$HOME/.config}/sonora"
+      dest="$dir/settings.toml"
+      mkdir -p "$dir"
       if [[ -f "$dest" ]]; then
-        tmp=$(mktemp "$dest.XXXXXX")
-        trap 'rm -f "$tmp"' EXIT
-        jq --indent 2 -s '.[0] * .[1]' "$dest" "$generated" > "$tmp"
-        mv "$tmp" "$dest"
-      else
+        current=$(yj -tj < "$dest" | jq -S .)
+        merged=$(jq -S -s '.[0] * .[1]' <(printf '%s' "$current") <(yj -tj < "$generated"))
+        if [[ "$merged" != "$current" ]]; then
+          tmp=$(mktemp "$dest.XXXXXX")
+          trap 'rm -f "$tmp"' EXIT
+          printf '%s' "$merged" | yj -jt > "$tmp"
+          chmod 600 "$tmp"
+          mv "$tmp" "$dest"
+        fi
+      elif [[ ! -f "$dir/settings.json" ]]; then
         install -m600 "$generated" "$dest"
       fi
     '';
