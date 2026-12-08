@@ -904,32 +904,33 @@ impl Render for DetailView {
 
 impl DetailView {
     /// The room the cover's banner adds above the hero, and the banner itself: the cover washed
-    /// down to its colours behind the hero, bled to the edges of the content area. Without a
-    /// cover, with blurs off, or with `backdrops` off in settings.toml, the hero keeps its place
+    /// down to its colours behind the hero, bled to the edges of the content area. The room is
+    /// kept while the header loads, so the skeleton stands where the hero will. Once the header
+    /// has no cover, or with blurs or `backdrops` in settings.toml off, the hero keeps its place
     /// and nothing lies behind it.
     fn banner(&self, window: &Window, cx: &App) -> (Pixels, Option<Banner>) {
-        let header = self.detail.read(cx).header();
         let shown = Sonora::global(cx).settings.read(cx).backdrops() && ui::effects();
-        let Some(cover) = header
-            .and_then(|header| header.cover.clone())
-            .filter(|_| shown)
-        else {
+        let header = self.detail.read(cx).header();
+        let cover = header.and_then(|header| header.cover.clone());
+        if !shown || (header.is_some() && cover.is_none()) {
             return (Pixels::ZERO, None);
-        };
-        let preview = header.and_then(|header| header.cover_preview.clone());
+        }
         let metrics = cx.theme().metrics;
         let inset = metrics.inset;
         let span = Chrome::content(window, cx);
         let rise = snapped(Banner::rise(span, inset, metrics.cover, true), window);
         let sides = Chrome::sides(Pixels::ZERO, window, cx);
-        let banner = Banner::new(cover, span, inset + rise + metrics.cover, inset + rise)
-            .washed(metrics.cover)
-            .preview(preview)
-            .absolute()
-            .top(-inset)
-            .left(-sides.left)
-            .right(-sides.right);
-        (rise, Some(banner))
+        let preview = header.and_then(|header| header.cover_preview.clone());
+        let banner = cover.map(|cover| {
+            Banner::new(cover, span, inset + rise + metrics.cover, inset + rise)
+                .washed(metrics.cover)
+                .preview(preview)
+                .absolute()
+                .top(-inset)
+                .left(-sides.left)
+                .right(-sides.right)
+        });
+        (rise, banner)
     }
 
     /// The page an album or a playlist shows instead of its header and its table when it cannot
