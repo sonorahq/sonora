@@ -19,7 +19,7 @@ use ui::{
 };
 use ui::{
     ColumnSpec, FilterChange, Listing as _, MIN_CONTENT, Pending, Pin, PinKind, Scrollbar,
-    TableDelegate, TableEvent, TableState, Text, runtime,
+    TableDelegate, TableEvent, TableState, Text, runtime, snapped,
 };
 
 use crate::shared::artist_links::ArtistLinks as _;
@@ -28,6 +28,7 @@ use crate::shared::trouble;
 
 use crate::chrome::tools::{self, Sliders};
 use crate::chrome::{Chrome, Searchable, Tool, Toolbar, Tooled};
+use crate::shared::banner::Banner;
 use crate::shared::blend::Joined;
 use crate::shared::cards;
 use crate::shared::countdown;
@@ -556,6 +557,10 @@ impl DetailView {
         PageHero::new("detail-hero", title)
             .pending(header.is_none() && self.detail.read(cx).is_loading())
             .pin(pin)
+            .when(
+                cover.is_some() && Sonora::global(cx).settings.read(cx).backdrops(),
+                PageHero::shadowed,
+            )
             .cover(cover)
             .cover_preview(header.and_then(|header| header.cover_preview.clone()))
             .cover_away(self.cover_viewer.read(cx).is_open())
@@ -845,6 +850,7 @@ impl Render for DetailView {
         });
 
         let rails = self.recommended(cx);
+        let (rise, banner) = self.banner(window, cx);
         let release_at = self
             .detail
             .read(cx)
@@ -865,7 +871,14 @@ impl Render for DetailView {
                     .hold()
                     .pt(inset)
                     .pb(inset)
-                    .child(div().px(inset).child(self.header(window, cx)))
+                    .child(
+                        div()
+                            .relative()
+                            .px(inset)
+                            .pt(rise)
+                            .children(banner)
+                            .child(self.header(window, cx)),
+                    )
                     // The countdown keeps its place while it is away, so the table stays the
                     // page's third child and its rows are measured from the same child each frame.
                     .child(div().when_some(countdown, |this, pill| {
@@ -890,6 +903,36 @@ impl Render for DetailView {
 }
 
 impl DetailView {
+    /// The room the cover's banner adds above the hero, and the banner itself: the cover washed
+    /// down to its colours behind the hero, bled to the edges of the content area. The room is
+    /// kept while the header loads, so the skeleton stands where the hero will. Once the header
+    /// has no cover, or with blurs or `backdrops` in settings.toml off, the hero keeps its place
+    /// and nothing lies behind it.
+    fn banner(&self, window: &Window, cx: &App) -> (Pixels, Option<Banner>) {
+        let shown = Sonora::global(cx).settings.read(cx).backdrops() && ui::effects();
+        let header = self.detail.read(cx).header();
+        let cover = header.and_then(|header| header.cover.clone());
+        if !shown || (header.is_some() && cover.is_none()) {
+            return (Pixels::ZERO, None);
+        }
+        let metrics = cx.theme().metrics;
+        let inset = metrics.inset;
+        let span = Chrome::content(window, cx);
+        let rise = snapped(Banner::rise(span, inset, metrics.cover, true), window);
+        let sides = Chrome::sides(Pixels::ZERO, window, cx);
+        let preview = header.and_then(|header| header.cover_preview.clone());
+        let banner = cover.map(|cover| {
+            Banner::new(cover, span, inset + rise + metrics.cover, inset + rise)
+                .washed(metrics.cover)
+                .preview(preview)
+                .absolute()
+                .top(-inset)
+                .left(-sides.left)
+                .right(-sides.right)
+        });
+        (rise, banner)
+    }
+
     /// The page an album or a playlist shows instead of its header and its table when it cannot
     /// be read: the No connection state as soon as the network is gone, whatever rows this page
     /// happens to hold, and the failure of its own load otherwise. A downloaded album or

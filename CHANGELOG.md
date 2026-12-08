@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Album and playlist pages show their blurred cover behind the header.
+
 ### Changed
 
 - Library playlists open instantly and update in the background.
