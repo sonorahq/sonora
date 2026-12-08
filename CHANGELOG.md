@@ -15,6 +15,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The Nix `programs.sonora.settings` option takes `settings.toml` tables, like `playback.gapless`.
 - `theme_overrides` is gone from settings; put colours in a theme file instead.
 
+### Fixed
+
+- The buttons on the Customize panels page sit centred in full rows instead of leaning to one side.
+
 ## [0.53.0] - 2026-12-08
 
 ### Added
