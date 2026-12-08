@@ -10,6 +10,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - Library playlists open instantly and update in the background.
+- Settings live in a commented `settings.toml` holding only what you changed.
+- Equalizer profiles are saved as one file each in the `equalizer` folder.
+- The Nix `programs.sonora.settings` option takes `settings.toml` tables, like `playback.gapless`.
+- `theme_overrides` is gone from settings; put colours in a theme file instead.
 
 ## [0.53.0] - 2026-12-08
 

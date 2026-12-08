@@ -158,7 +158,7 @@ pub fn register(lingers: bool, cx: &mut App) {
 }
 
 /// Binds every key, with the shortcuts the user chose in settings, and binds them again whenever
-/// those choices change, from settings or from a hand edit of `settings.json`. The observer
+/// those choices change, from settings or from a hand edit of `settings.toml`. The observer
 /// clears every binding first, so it rebuilds the fixed ones too.
 fn bind_keys(cx: &mut App) {
     let settings = Sonora::global(cx).settings.clone();
