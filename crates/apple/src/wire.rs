@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use music::{
     Album, Artist, ArtistProfile, ArtistRef, ItemId, PinTarget, PinTargetKind, Playlist,
-    ReleaseType, SavedArtist, Track, TrackId, UpcomingRelease, calendar,
+    ReleaseType, SavedArtist, Track, TrackId, TrackMeta, UpcomingRelease, calendar,
 };
 use serde::Deserialize;
 use serde::de::value::MapAccessDeserializer;
@@ -197,6 +197,7 @@ pub struct Attributes<'a> {
     pub date_added: Leaf<'a>,
     pub last_modified_date: Leaf<'a>,
     pub duration_in_millis: Leaf<'a>,
+    pub isrc: Leaf<'a>,
     pub track_number: Leaf<'a>,
     pub disc_number: Leaf<'a>,
     pub track_count: Leaf<'a>,
@@ -1471,6 +1472,11 @@ fn song_as(value: &Resource, id: String, root: &str) -> Option<Track> {
             .filter(|genre| *genre != root)
             .map(str::to_owned)
             .collect(),
+        meta: TrackMeta {
+            isrc: text(&attributes.isrc),
+            ..TrackMeta::default()
+        }
+        .into(),
         ..Track::default()
     })
 }
