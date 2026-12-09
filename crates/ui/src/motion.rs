@@ -634,6 +634,12 @@ pub trait Glowing: StatefulInteractiveElement + Styled + Sized {
         (hearing(self, glow, heard), level)
     }
 
+    /// Feeds `glow` from the pointer over the element, for a highlight that something else
+    /// paints from [`Glow::level`]. The element takes no other `on_hover`.
+    fn glow_for(self, glow: Entity<Glow>) -> Self {
+        hearing(self, glow, None)
+    }
+
     /// Fills the element with `fill` under the pointer at once, and lets the fill fade back to
     /// the element's own background once the pointer leaves. Call it after `bg`.
     fn glow(self, fill: Hsla, window: &mut Window, cx: &mut App) -> Self {

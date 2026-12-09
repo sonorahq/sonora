@@ -24,7 +24,7 @@ use crate::input::SelectAll;
 use crate::layout::Steady;
 use crate::menu::{Menu, MenuItem};
 use crate::metrics::{Metrics, Text, snapped, text_width};
-use crate::motion::Glowing as _;
+use crate::motion::{Glow, Glowing as _, glow_fill, solid_fill};
 use crate::pin::{DraggedPin, Pin, Pinnable, Spot};
 use crate::popup::Popup;
 use crate::scrollbar::Scrollbar;
@@ -1181,10 +1181,13 @@ struct Upcoming {
 
 /// One row of a table drawn as a cached view of its own, so a scroll moves the rows it drew
 /// before instead of building them again. It builds its row from its table, which draws it
-/// without its cache whenever what the row shows changed.
+/// without its cache whenever what the row shows changed. The table paints the row's ground,
+/// its fill, hover light and rule, outside the view, so a fading hover redraws the table alone.
 pub struct TableRow<S: TableSource> {
     table: WeakEntity<TableState<S>>,
     look: RowLook,
+    /// The hover light of the row, which the row hears and the table paints.
+    glow: Entity<Glow>,
 }
 
 /// Everything a row shows that can change while its data stays, compared by its table each
@@ -1212,12 +1215,13 @@ struct RowLook {
 }
 
 impl<S: TableSource> Render for TableRow<S> {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(table) = self.table.upgrade() else {
             return Empty.into_any_element();
         };
         let look = self.look.clone();
-        table.update(cx, |table, cx| table.row(&look, window, cx))
+        let glow = self.glow.clone();
+        table.update(cx, |table, cx| table.row(&look, glow, cx))
     }
 }
 
@@ -2153,6 +2157,7 @@ impl<S: TableSource> TableState<S> {
         &mut self,
         head: Pixels,
         row_height: Pixels,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let count = self.delegate.order.len();
@@ -2176,10 +2181,12 @@ impl<S: TableSource> TableState<S> {
         let plain = crate::prefetching();
 
         let mut rows: Vec<AnyElement> = (first..last)
-            .map(|slot| {
+            .flat_map(|slot| {
                 let display = match self.delegate.at_slot(slot) {
                     Slot::Row(display) => display,
-                    Slot::Heading(ix) => return self.heading(ix, slot, head, row_height, cx),
+                    Slot::Heading(ix) => {
+                        return vec![self.heading(ix, slot, head, row_height, cx)];
+                    }
                 };
                 let row = self.delegate.row(display);
                 let tail = display + 1 == count;
@@ -2223,22 +2230,25 @@ impl<S: TableSource> TableState<S> {
                         (view.clone(), changed)
                     }
                     _ => {
-                        let view = cx.new(|_| TableRow {
+                        let view = cx.new(|cx| TableRow {
                             table: table.clone(),
                             look,
+                            glow: cx.new(|_| Glow::default()),
                         });
                         self.drawn_rows.insert(row, (view.clone(), turn));
                         (view, false)
                     }
                 };
-                match plain || changed {
+                let ground = Self::ground(&view, place.clone(), window, cx);
+                let row = match plain || changed {
                     true => {
                         let mut wrapper = div();
                         *wrapper.style() = place;
                         wrapper.child(view).into_any_element()
                     }
                     false => view.cached(place).movable().into_any_element(),
-                }
+                };
+                vec![ground, row]
             })
             .collect();
         rows.extend(
@@ -2254,9 +2264,44 @@ impl<S: TableSource> TableState<S> {
         rows
     }
 
-    /// The row `look` describes, filling the row view that draws it.
-    fn row(&self, look: &RowLook, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    /// What the row `view` stands on at `place`: its fill, the light the pointer leaves on it,
+    /// its rule and the rounded corners of the last row. It is painted just before the row and
+    /// outside its cache, so the light fades without building the row again.
+    fn ground(
+        view: &Entity<TableRow<S>>,
+        place: StyleRefinement,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
         let theme = *cx.theme();
+        let (look, glow) = {
+            let row = view.read(cx);
+            (row.look.clone(), row.glow.clone())
+        };
+        let mut ground = div();
+        *ground.style() = place;
+        let mut ground = ground
+            .when(look.tail, |this| {
+                this.rounded_bl(look.corners.0).rounded_br(look.corners.1)
+            })
+            .when(look.ruled, |this| {
+                this.border_b_1().border_color(theme.table_row_border)
+            })
+            .when(look.playing, |this| this.bg(theme.muted))
+            .when(look.selected, |this| this.bg(theme.table_active));
+        if look.selected {
+            return ground.into_any_element();
+        }
+        let level = glow.update(cx, |glow, cx| glow.level(false, window, cx));
+        match glow_fill(solid_fill(ground.style()), theme.table_hover, level) {
+            Some(color) => ground.bg(color).into_any_element(),
+            None => ground.into_any_element(),
+        }
+    }
+
+    /// The row `look` describes, filling the row view that draws it. Its ground is painted by
+    /// [`Self::ground`], and the row hears the pointer for the light there through `glow`.
+    fn row(&self, look: &RowLook, glow: Entity<Glow>, cx: &mut Context<Self>) -> AnyElement {
         let RowLook {
             display,
             row,
@@ -2264,8 +2309,6 @@ impl<S: TableSource> TableState<S> {
             count,
             selected,
             caret,
-            playing,
-            tail,
             ruled,
             marker,
             moves,
@@ -2315,15 +2358,9 @@ impl<S: TableSource> TableState<S> {
             .size_full()
             .flex()
             .items_center()
-            .when(tail, |this| {
-                this.rounded_bl(look.corners.0).rounded_br(look.corners.1)
-            })
-            .when(ruled, |this| {
-                this.border_b_1().border_color(theme.table_row_border)
-            })
-            .when(playing, |this| this.bg(theme.muted))
-            .when(selected, |this| this.bg(theme.table_active))
-            .when(!selected, |this| this.glow(theme.table_hover, window, cx))
+            // The ground under the row draws its rule, so the row keeps the rule's room.
+            .when(ruled, |this| this.pb(ROW_RULE))
+            .when(!selected, |this| this.glow_for(glow))
             .when_some(self.delegate.source.pin(row, cx), |this, pin| match moves {
                 RowMoves::Off => this.pin(pin),
                 // Rows only move in the source's order, where a displayed row is its source
@@ -2790,7 +2827,7 @@ impl<S: TableSource> Render for TableState<S> {
                             .right_0()
                             .h(height)
                             .children(match placeholders {
-                                0 => self.rows(head, row, cx),
+                                0 => self.rows(head, row, window, cx),
                                 count => self.skeletons(head, row, count, cx),
                             }),
                     ),
