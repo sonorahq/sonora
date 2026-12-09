@@ -734,7 +734,15 @@ fn risen_row(
                         .place((line, row, word[0].0), letters, bleed, rtl, views.cx)
                 })
                 .collect();
-            row_div.children(words)
+            // the sweep crosses the words of the row in one faded layer, over all of them
+            let swept = looks
+                .into_iter()
+                .map(|(_, look)| look)
+                .filter(LetterLook::swept_now)
+                .collect();
+            row_div
+                .children(words)
+                .child(Lettering::new(swept, bleed, rtl).sweep_only())
         }
     }
 }

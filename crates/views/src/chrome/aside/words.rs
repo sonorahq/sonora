@@ -158,6 +158,11 @@ impl LetterLook {
             .child(self.glyph(bleed, rtl))
     }
 
+    /// Whether the sweep is crossing the letter.
+    pub(super) fn swept_now(&self) -> bool {
+        self.sweep.is_some()
+    }
+
     /// Where the sweep crossing the letter ends along the row, from the edge the row is read
     /// from, and how soft its edge is.
     fn front(&self) -> Option<(Pixels, Pixels)> {
@@ -186,30 +191,67 @@ impl LetterLook {
 /// The letters of one word or row of a karaoke verse. Every glow is drawn before every letter,
 /// so the glows of neighbouring letters, which are all the same tint, share one blurred layer
 /// rather than each taking a layer of its own between the letters. The sweep is drawn over all of
-/// them, and the letters it crosses that end at the same front share one faded layer.
+/// them, and the letters it crosses that end at the same front share one faded layer, across the
+/// words of the row too.
 #[derive(IntoElement)]
 pub(super) struct Lettering {
     looks: Vec<LetterLook>,
     bleed: Pixels,
     rtl: bool,
+    part: Part,
+}
+
+/// Which part of its letters a [`Lettering`] draws.
+#[derive(Clone, Copy, PartialEq)]
+enum Part {
+    /// The glows, the letters and the sweep across them.
+    Whole,
+    /// The glows and the letters, leaving the shared sweep to a lettering of the whole row.
+    Letters,
+    /// Only the shared sweep, over the letters the words of a row drew.
+    Sweep,
 }
 
 impl Lettering {
     /// The letters `looks`, each box `bleed` larger than its letter, placed from the right edge
     /// of the row when `rtl`.
     pub(super) fn new(looks: Vec<LetterLook>, bleed: Pixels, rtl: bool) -> Self {
-        Self { looks, bleed, rtl }
+        Self {
+            looks,
+            bleed,
+            rtl,
+            part: Part::Whole,
+        }
+    }
+
+    /// Draws the glows and the letters only, for a word whose row draws the sweep across all of
+    /// its words at once.
+    pub(super) fn letters_only(mut self) -> Self {
+        self.part = Part::Letters;
+        self
+    }
+
+    /// Draws only the sweep, across the letters every word of the row drew.
+    pub(super) fn sweep_only(mut self) -> Self {
+        self.part = Part::Sweep;
+        self
     }
 }
 
 impl RenderOnce for Lettering {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let Self { looks, bleed, rtl } = self;
+        let Self {
+            looks,
+            bleed,
+            rtl,
+            part,
+        } = self;
         // A right-to-left row places its letters from its right edge, which a box ending at the
         // front cannot share without moving them, so its letters keep a fade each.
         let shared = !rtl;
+        let letters = part != Part::Sweep;
         let mut sweeps: Vec<(Pixels, Pixels, Vec<&LetterLook>)> = Vec::new();
-        for look in looks.iter().filter(|_| shared) {
+        for look in looks.iter().filter(|_| shared && part != Part::Letters) {
             let Some((front, soft)) = look.front() else {
                 continue;
             };
@@ -249,8 +291,10 @@ impl RenderOnce for Lettering {
         div()
             .absolute()
             .inset_0()
-            .children(looks.iter().filter_map(|look| look.halo(bleed, rtl)))
-            .children(looks.iter().map(|look| look.body(bleed, rtl, !shared)))
+            .when(letters, |this| {
+                this.children(looks.iter().filter_map(|look| look.halo(bleed, rtl)))
+                    .children(looks.iter().map(|look| look.body(bleed, rtl, !shared)))
+            })
             .children(sweeps)
     }
 }
@@ -317,6 +361,6 @@ impl Render for KaraokeWord {
         } = &self.look;
         div()
             .size_full()
-            .child(Lettering::new(letters.clone(), *bleed, *rtl))
+            .child(Lettering::new(letters.clone(), *bleed, *rtl).letters_only())
     }
 }
