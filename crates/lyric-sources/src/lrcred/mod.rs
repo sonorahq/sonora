@@ -1,8 +1,11 @@
-use std::time::Duration;
+mod search;
+
+use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use serde::Deserialize;
+use tokio::sync::Mutex;
 
 use lyrics::ttml;
 use music::{LyricsHit, LyricsProvider, LyricsQuery};
@@ -20,12 +23,16 @@ const AGENT: &str = concat!(
 /// link and a contact email in the User-Agent.
 pub struct LrcRed {
     http: reqwest::Client,
+    search_cooldown: Mutex<Option<(Instant, Duration)>>,
 }
 
 impl LrcRed {
     /// Sends every request through `http`, which the app shares between its lyrics sources.
     pub fn new(http: reqwest::Client) -> Self {
-        Self { http }
+        Self {
+            http,
+            search_cooldown: Mutex::default(),
+        }
     }
 
     /// Searches the catalogue by title, artist and length, narrowed to `album` when given. The

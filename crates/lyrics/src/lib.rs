@@ -4,6 +4,7 @@
 //! its own fetches them in its own crate.
 
 pub mod catalog;
+mod excerpt;
 mod japanese;
 pub mod lrc;
 pub mod romanize;
@@ -15,6 +16,8 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use music::{Lyrics, LyricsHit, LyricsLine, LyricsQuery, LyricsWord};
+
+pub use excerpt::excerpt_match;
 
 /// The provider that reads a local file's own tags.
 pub const LOCAL: &str = "Local";

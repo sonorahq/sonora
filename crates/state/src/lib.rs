@@ -145,7 +145,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use gpui::{App, AppContext as _, Context, Entity, Global, Task};
-use music::{LyricsProvider, MusicProvider};
+use music::{LyricsProvider, LyricsSearchSource, MusicProvider};
 use tokio::runtime::Runtime;
 use tokio::task::JoinHandle;
 
@@ -314,6 +314,7 @@ pub struct Sonora {
     pub listening: Entity<Listening>,
     pub history: Entity<History>,
     pub lyrics: Entity<Lyrics>,
+    pub lyrics_search_source: Arc<dyn LyricsSearchSource>,
     pub network: Entity<Network>,
     pub outputs: Entity<Outputs>,
     pub pins: Entity<Pins>,
@@ -362,6 +363,7 @@ pub fn init(
     providers: Vec<Arc<dyn MusicProvider>>,
     local_provider: Arc<dyn MusicProvider>,
     lyrics_providers: Vec<Arc<dyn LyricsProvider>>,
+    lyrics_search_source: Arc<dyn LyricsSearchSource>,
 ) {
     cx.set_global(io.clone());
     let settings = cx.new(|cx| {
@@ -569,6 +571,7 @@ pub fn init(
         listening,
         history,
         lyrics,
+        lyrics_search_source,
         network,
         outputs,
         pins,

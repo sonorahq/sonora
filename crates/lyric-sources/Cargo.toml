@@ -9,6 +9,7 @@ anyhow.workspace = true
 async-trait.workspace = true
 base64.workspace = true
 flate2.workspace = true
+jiff.workspace = true
 log.workspace = true
 lyrics.workspace = true
 music.workspace = true

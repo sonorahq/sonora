@@ -11,6 +11,8 @@ kakasi.workspace = true
 music.workspace = true
 pinyin.workspace = true
 roxmltree.workspace = true
+unicode-normalization.workspace = true
+unicode-segmentation.workspace = true
 
 [lints]
 workspace = true
