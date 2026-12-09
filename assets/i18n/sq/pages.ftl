@@ -197,3 +197,4 @@ tags-composer = Kompozitori
 tags-publisher = Botuesi
 tags-isrc = ISRC
 tags-comment = Komenti
+tags-keep-dates = Ruaj datën e skedarit

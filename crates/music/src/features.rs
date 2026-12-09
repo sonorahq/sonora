@@ -279,7 +279,10 @@ pub trait EditableLibrary: Send + Sync {
 #[async_trait]
 pub trait TagEditing: Send + Sync {
     async fn track_tags(&self, track_id: &str) -> Result<TrackTags>;
-    async fn set_track_tags(&self, track_id: &str, tags: TrackTags) -> Result<()>;
+    /// Writes `tags` into the track's file. With `keep_dates` every file the edit rewrites keeps
+    /// the modification time it had, so a library sorted by date added holds its order.
+    async fn set_track_tags(&self, track_id: &str, tags: TrackTags, keep_dates: bool)
+    -> Result<()>;
 }
 
 /// The provider's tracks are files the listener can delete from disk.

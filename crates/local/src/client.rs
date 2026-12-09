@@ -1108,23 +1108,31 @@ impl TagEditing for LocalClient {
         tags::read(path)
     }
 
-    async fn set_track_tags(&self, track_id: &str, updated: TrackTags) -> Result<()> {
+    async fn set_track_tags(
+        &self,
+        track_id: &str,
+        updated: TrackTags,
+        keep_dates: bool,
+    ) -> Result<()> {
         let track_id = self.current_id(track_id);
         let path = wire::path_from_track_id(&track_id)
             .ok_or_else(|| anyhow!("{track_id} is not a local track id"))?;
         let date_changed = tags::read(path)?.date != updated.date;
         let album_tracks = date_changed.then(|| self.album_track_paths(&track_id));
 
-        tags::write(path, &updated)?;
+        tags::rewrite(path, keep_dates, |path| tags::write(path, &updated))?;
         let mut written = vec![path.to_path_buf()];
         if let Some(album_tracks) = album_tracks {
             for sibling in album_tracks.into_iter().filter(|sibling| sibling != path) {
-                tags::write_date(&sibling, &updated.date)?;
+                tags::rewrite(&sibling, keep_dates, |sibling| {
+                    tags::write_date(sibling, &updated.date)
+                })?;
                 written.push(sibling);
             }
         }
-        // A file written in place leaves its folder's time alone, so the next scan would trust
-        // the old tags. Dropping the rows here is what makes it read them again.
+        // A file written in place leaves its folder's time alone, and with `keep_dates` its own
+        // time too, so the next scan would trust the old tags. Dropping the rows here is what
+        // makes it read them again.
         self.index.forget(&written);
         Ok(())
     }

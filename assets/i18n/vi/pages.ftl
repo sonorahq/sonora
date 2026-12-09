@@ -192,3 +192,4 @@ tags-composer = Nhà soạn nhạc
 tags-publisher = Nhà phát hành
 tags-isrc = ISRC
 tags-comment = Ghi chú
+tags-keep-dates = Giữ ngày của tệp
