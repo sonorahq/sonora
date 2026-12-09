@@ -49,6 +49,7 @@ impl SoundCloudProvider {
 
     /// Signs in with pasted or captured cookies and keeps them for the next launch.
     async fn connect(input: &str) -> Result<ProviderSession> {
+        let since = auth::sign_outs();
         let cookies = auth::cookies(input)?;
         let credentials = auth::Credentials {
             cookies,
@@ -60,17 +61,18 @@ impl SoundCloudProvider {
             credentials.renewable(),
             credentials.cookies.contains_key(auth::DATADOME),
         );
-        let (client, me) = SoundCloudClient::connect(credentials)
+        let (client, me) = SoundCloudClient::connect(credentials, since)
             .await
             .context("cannot reach soundcloud with that session")?;
         Ok(session(client, wire::profile(&me)))
     }
 
     async fn restore_stored() -> Result<Option<ProviderSession>> {
+        let since = auth::sign_outs();
         let Some(credentials) = auth::load() else {
             return Ok(None);
         };
-        match SoundCloudClient::connect(credentials).await {
+        match SoundCloudClient::connect(credentials, since).await {
             Ok((client, me)) => Ok(Some(session(client, wire::profile(&me)))),
             Err(error) if music::trouble::offline(&format!("{error:#}")) => Err(error),
             Err(error) => {

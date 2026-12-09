@@ -37,6 +37,9 @@ const REFRESH_V2: &str = "https://api-v2.soundcloud.com/-/refresh-token";
 /// The origin the web player calls from. api-v2 checks it on writes.
 const ORIGIN: &str = "https://soundcloud.com";
 
+/// The domain the session's cookies belong to, the only one a request carrying them may go to.
+const SITE_HOST: &str = "soundcloud.com";
+
 /// How long before it expires the access token is renewed.
 const RENEW_AHEAD: Duration = Duration::from_secs(5 * 60);
 
@@ -118,10 +121,10 @@ struct Inner {
 
 impl SoundCloudClient {
     /// Signs in with the cookies the sign-in window or the user handed over, and answers the
-    /// client with the account it belongs to.
-    pub(crate) async fn connect(credentials: Credentials) -> Result<(Self, Value)> {
+    /// client with the account it belongs to. `since` is the [`auth::sign_outs`] taken before the
+    /// cookies were read, so a sign-out meanwhile keeps them off the disk.
+    pub(crate) async fn connect(credentials: Credentials, since: u64) -> Result<(Self, Value)> {
         let http = http()?;
-        let since = auth::sign_outs();
         let client_id = auth::client_id(&http, false).await?;
         let mut client = Self {
             inner: Arc::new(Inner {
@@ -458,7 +461,8 @@ impl SoundCloudClient {
     }
 
     /// The url of a path with the `client_id` and the query added. A whole url, such as a
-    /// `next_href`, keeps its own query.
+    /// `next_href`, keeps its own query, and is refused unless it points into SoundCloud's own
+    /// domain, since the session's cookies go along with it.
     async fn url(&self, path: &str, query: &[(&str, &str)]) -> Result<String> {
         let client_id = self.inner.client_id.read().await.clone();
         let mut url = match path.starts_with("https://") {
@@ -466,6 +470,12 @@ impl SoundCloudClient {
             false => reqwest::Url::parse(&format!("{API}/{}", path.trim_start_matches('/'))),
         }
         .with_context(|| format!("cannot build a soundcloud url for {}", shown(path)))?;
+        if !on_site(&url) {
+            return Err(anyhow!(
+                "soundcloud pointed off its own domain, at {}",
+                url.host_str().unwrap_or_default()
+            ));
+        }
         {
             let kept: Vec<(String, String)> = url
                 .query_pairs()
@@ -700,4 +710,34 @@ pub(crate) fn next_href(page: &Value) -> Option<String> {
 fn shown(path: &str) -> &str {
     let path = path.strip_prefix(API).unwrap_or(path);
     path.split('?').next().unwrap_or(path)
+}
+
+/// Whether `url` goes to SoundCloud's own domain over https, where the session's cookies belong.
+fn on_site(url: &reqwest::Url) -> bool {
+    url.scheme() == "https"
+        && url.host_str().is_some_and(|host| {
+            host == SITE_HOST
+                || host
+                    .strip_suffix(SITE_HOST)
+                    .is_some_and(|sub| sub.ends_with('.'))
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_session_only_goes_to_soundclouds_own_domain() {
+        let on = |url: &str| on_site(&reqwest::Url::parse(url).unwrap());
+        assert!(on(
+            "https://api-v2.soundcloud.com/me/play-history/tracks?offset=2"
+        ));
+        assert!(on("https://graph.soundcloud.com/graphql"));
+        assert!(on("https://soundcloud.com/n/api/refresh-token"));
+        assert!(!on("https://evilsoundcloud.com/next"));
+        assert!(!on("https://api-v2.soundcloud.com.example.net/next"));
+        assert!(!on("http://api-v2.soundcloud.com/next"));
+        assert!(!on("https://example.net/?u=https://api-v2.soundcloud.com"));
+    }
 }
