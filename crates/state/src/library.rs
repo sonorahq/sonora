@@ -3243,7 +3243,6 @@ impl Library {
     }
 
     pub fn rename_playlist(&mut self, id: ItemId, name: String, cx: &mut Context<Self>) {
-        self.forget_ahead(&id, cx);
         let renamed = (id.clone(), name.clone());
         self.mutate_playlist(
             PlaylistMutation {
@@ -3399,7 +3398,6 @@ impl Library {
             Toasts::show(Outcome::Info, "toast-playlist-ruled", cx);
             return;
         }
-        self.forget_ahead(&playlist_id, cx);
         let added = playlist_id.clone();
         let known = match addition {
             Addition::Album(_) => self
@@ -3703,7 +3701,6 @@ impl Library {
         if rows.is_empty() {
             return true;
         }
-        self.forget_ahead(&playlist_id, cx);
         let mut seen = HashSet::new();
         let track_ids: Vec<TrackId> = rows
             .iter()
@@ -4420,11 +4417,19 @@ impl Library {
             on_result(self, Err(()), cx);
             return false;
         };
+        // A read ahead that lands while the change runs holds the rows from before it, so the
+        // reads are dropped as it starts and again once it settles.
+        for id in &invalidated {
+            self.forget_ahead(id, cx);
+        }
         let io = self.io.clone();
         self.playlist_task = Some(cx.spawn(async move |this, cx| {
             let result = join(io.spawn(async move { mutation(client).await })).await;
             this.update(cx, |this, cx| {
                 this.playlist_task = None;
+                for id in &invalidated {
+                    this.forget_ahead(id, cx);
+                }
                 match result {
                     Ok(outcome) => {
                         on_result(this, Ok(outcome), cx);

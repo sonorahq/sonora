@@ -739,20 +739,27 @@ impl Detail {
                 }
             }
         });
+        self.request = Some(read.abort_handle());
         self.task = Some(cx.spawn(async move |this, cx| {
             let opened = join(read).await.unwrap_or(Opening::Unread);
-            this.update(cx, |this, cx| match opened {
-                Opening::Kept(kept) => {
-                    this.loading = false;
-                    this.adopt(Loaded::Playlist(Arc::new(kept)), cx);
-                    this.renew(id, catalog, cx);
+            this.update(cx, |this, cx| {
+                if this.id.as_ref() != Some(&id) {
+                    return;
                 }
-                Opening::Read(whole) => {
-                    this.loading = false;
-                    this.adopt(Loaded::Playlist(Arc::new(whole)), cx);
-                    cx.notify();
+                this.request = None;
+                match opened {
+                    Opening::Kept(kept) => {
+                        this.loading = false;
+                        this.adopt(Loaded::Playlist(Arc::new(kept)), cx);
+                        this.renew(id, catalog, cx);
+                    }
+                    Opening::Read(whole) => {
+                        this.loading = false;
+                        this.adopt(Loaded::Playlist(Arc::new(whole)), cx);
+                        cx.notify();
+                    }
+                    Opening::Unread => this.fetch(Collection::Playlist, id, false, catalog, cx),
                 }
-                Opening::Unread => this.fetch(Collection::Playlist, id, false, catalog, cx),
             })
             .ok();
         }));
