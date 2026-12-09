@@ -217,7 +217,6 @@ pub struct Attributes<'a> {
     pub has_see_all: Leaf<'a>,
     #[serde(deserialize_with = "loose")]
     pub genre_names: Vec<Leaf<'a>>,
-    #[serde(deserialize_with = "loose")]
     pub isrc: Leaf<'a>,
     /// Present whenever Apple sent play parameters, which is what makes a song streamable. Apple
     /// sends null for a song that does not stream, and that reads as absent.

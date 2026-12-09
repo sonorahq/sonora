@@ -18,6 +18,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - The buttons on the Customize panels page sit centred in full rows instead of leaning to one side.
+- Apple Music scrobbles send the song's ISRC, so ListenBrainz matches them reliably.
 
 ## [0.53.0] - 2026-12-08
 
