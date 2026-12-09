@@ -7,7 +7,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use gpui::{App, Context, Entity, Task};
 use logic::lyrics::{match_recording, track_by_isrc};
-use music::{Isrc, LyricMatch, LyricsSearchSource, Track};
+use music::{Isrc, LyricMatch, LyricsSearchSource, Throttled, Track, TrackId};
 use tokio::task::AbortHandle;
 
 use crate::{AppSettings, Io, Library, LibraryPart, Session, SessionEvent, Shelf, Sonora, join};
@@ -28,12 +28,19 @@ pub enum LyricsSearchAccess {
     Offline,
 }
 
+/// The request failure the search page can explain to the listener.
+#[derive(Clone, Copy)]
+pub enum LyricsSearchError {
+    RateLimited,
+    RequestFailed,
+}
+
 /// The response to the most recently submitted phrase.
 pub enum LyricsSearchState {
     Idle,
     Loading,
     Results(Vec<LyricSearchRow>),
-    Failed,
+    Failed(LyricsSearchError),
 }
 
 /// A recording and the part of its original excerpt verified against the submitted phrase.
@@ -48,7 +55,7 @@ pub enum LyricResolution {
     Resolving,
     Available(Box<Track>),
     Unavailable,
-    Failed,
+    Failed(LyricsSearchError),
 }
 
 /// Dropping the current job aborts the Tokio request as well as its GPUI continuation.
@@ -83,14 +90,10 @@ impl LyricsSearch {
                 cx.notify();
             }
             SessionEvent::LocalChanged => {
-                if this
-                    .resolutions
-                    .values()
-                    .any(|r| matches!(r, LyricResolution::Resolving))
-                {
-                    this.cancel();
-                }
-                this.resolutions.clear();
+                this.resolutions.retain(|_, resolution| {
+                    !matches!(resolution, LyricResolution::Available(track)
+                        if track.id.as_ref().is_some_and(TrackId::is_local))
+                });
                 cx.notify();
             }
             SessionEvent::Reconnected => {}
@@ -103,7 +106,8 @@ impl LyricsSearch {
             }
         })
         .detach();
-        let access = search_access(settings.read(cx), session.read(cx));
+        let prefs = settings.read(cx);
+        let access = search_access(prefs.offline_mode(), prefs.lyrics_search_online());
         Self {
             source,
             session,
@@ -117,10 +121,12 @@ impl LyricsSearch {
         }
     }
 
+    /// Returns the selected search mode.
     pub fn mode(&self) -> SearchMode {
         self.mode
     }
 
+    /// Changes mode and clears the previous lyrics results.
     pub fn set_mode(&mut self, mode: SearchMode, cx: &mut Context<Self>) {
         if self.mode != mode {
             self.mode = mode;
@@ -129,10 +135,12 @@ impl LyricsSearch {
         }
     }
 
+    /// Returns whether a submitted phrase may be sent.
     pub fn access(&self) -> LyricsSearchAccess {
         self.access
     }
 
+    /// Returns the state of the most recently submitted lyrics search.
     pub fn state(&self) -> &LyricsSearchState {
         &self.state
     }
@@ -142,6 +150,7 @@ impl LyricsSearch {
         self.source.name()
     }
 
+    /// Returns the playback resolution for this recording.
     pub fn resolution(&self, isrc: &Isrc) -> &LyricResolution {
         self.resolutions
             .get(isrc)
@@ -177,7 +186,7 @@ impl LyricsSearch {
             |this, result, _| {
                 this.state = match result {
                     Ok(rows) => LyricsSearchState::Results(rows),
-                    Err(_) => LyricsSearchState::Failed,
+                    Err(error) => LyricsSearchState::Failed(error),
                 };
             },
             cx,
@@ -206,10 +215,11 @@ impl LyricsSearch {
         let library = Sonora::global(cx).library.read(cx);
         let client = session.browsing_client();
         let local = session.local_client();
+        let streaming = session.primary_shelf() == Shelf::Streaming && client.is_some();
         let local_ready = library.stocked(Shelf::Local)
             && !library.loading(Shelf::Local, LibraryPart::Tracks)
             && !library.part_failed(Shelf::Local, LibraryPart::Tracks);
-        let present = |track: &Track| present(track, library, local.is_some(), client.is_some());
+        let present = |track: &Track| present(track, library, local.is_some(), streaming);
         match self.resolution(isrc) {
             LyricResolution::Available(track) if present(track) => {
                 Self::start(track, cx);
@@ -248,7 +258,10 @@ impl LyricsSearch {
                 // While the local shelf is loading, its client already holds the full scan.
                 if !local_ready
                     && let Some(local) = local
-                    && let Ok(tracks) = local.all_tracks().await
+                    && let Ok(tracks) = local
+                        .all_tracks()
+                        .await
+                        .inspect_err(|err| log::warn!("lyrics search: {err:#}"))
                     && let Some(track) = track_by_isrc(&recording.isrc, &tracks)
                 {
                     return Ok(Some(track.clone()));
@@ -267,7 +280,8 @@ impl LyricsSearch {
     }
 
     fn current_access(&self, cx: &App) -> LyricsSearchAccess {
-        search_access(self.settings.read(cx), self.session.read(cx))
+        let settings = self.settings.read(cx);
+        search_access(settings.offline_mode(), settings.lyrics_search_online())
     }
 
     fn clear(&mut self, cx: &App) {
@@ -288,7 +302,7 @@ impl LyricsSearch {
     fn run<T: Send + 'static>(
         &mut self,
         work: impl Future<Output = Result<T>> + Send + 'static,
-        apply: impl FnOnce(&mut Self, Result<T>, &mut Context<Self>) + 'static,
+        apply: impl FnOnce(&mut Self, Result<T, LyricsSearchError>, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
         let generation = self.generation;
@@ -296,7 +310,7 @@ impl LyricsSearch {
         let abort: DropGuard<_, fn(_)> =
             DropGuard::new(request.abort_handle(), |handle: AbortHandle| handle.abort());
         let task = cx.spawn(async move |this, cx| {
-            let result = join(request).await;
+            let result = join(request).await.map_err(search_failed);
             this.update(cx, |this, cx| {
                 if this.generation == generation
                     && this.current_access(cx) == LyricsSearchAccess::Allowed
@@ -314,7 +328,12 @@ impl LyricsSearch {
         });
     }
 
-    fn resolved(&mut self, isrc: Isrc, found: Result<Option<Track>>, cx: &mut Context<Self>) {
+    fn resolved(
+        &mut self,
+        isrc: Isrc,
+        found: Result<Option<Track>, LyricsSearchError>,
+        cx: &mut Context<Self>,
+    ) {
         let session = self.session.read(cx);
         let library = Sonora::global(cx).library.read(cx);
         let result = match found {
@@ -323,14 +342,15 @@ impl LyricsSearch {
                     &track,
                     library,
                     session.local_client().is_some(),
-                    session.browsing_client().is_some(),
+                    session.primary_shelf() == Shelf::Streaming
+                        && session.browsing_client().is_some(),
                 ) =>
             {
                 Self::start(&track, cx);
                 LyricResolution::Available(Box::new(track))
             }
             Ok(_) => LyricResolution::Unavailable,
-            Err(_) => LyricResolution::Failed,
+            Err(error) => LyricResolution::Failed(error),
         };
         self.resolutions.insert(isrc, result);
     }
@@ -343,13 +363,29 @@ impl LyricsSearch {
     }
 }
 
-fn search_access(settings: &AppSettings, session: &Session) -> LyricsSearchAccess {
-    if settings.offline_mode() || session.local_only() {
-        return LyricsSearchAccess::Offline;
+/// Internet access for lyrics depends on the network and privacy settings.
+fn search_access(offline_mode: bool, enabled: bool) -> LyricsSearchAccess {
+    match (offline_mode, enabled) {
+        (true, _) => LyricsSearchAccess::Offline,
+        (false, true) => LyricsSearchAccess::Allowed,
+        (false, false) => LyricsSearchAccess::Disabled,
     }
-    match settings.lyrics_search_online() {
-        true => LyricsSearchAccess::Allowed,
-        false => LyricsSearchAccess::Disabled,
+}
+
+/// Keeps transport details in the log and exposes a localizable failure to the view.
+fn search_failed(err: anyhow::Error) -> LyricsSearchError {
+    log::warn!("lyrics search: {err:#}");
+    if err.is::<Throttled>()
+        || err.chain().any(|cause| {
+            cause
+                .downcast_ref::<reqwest::Error>()
+                .and_then(reqwest::Error::status)
+                == Some(reqwest::StatusCode::TOO_MANY_REQUESTS)
+        })
+    {
+        LyricsSearchError::RateLimited
+    } else {
+        LyricsSearchError::RequestFailed
     }
 }
 
@@ -359,5 +395,18 @@ fn present(track: &Track, library: &Library, local: bool, streaming: bool) -> bo
         Some(id) if id.is_local() => local && !library.local_track_hidden(id),
         Some(_) => streaming,
         None => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lyrics_search_access_is_independent_of_the_catalogue() {
+        assert!(search_access(true, true) == LyricsSearchAccess::Offline);
+        // A run using only the local library can still be online.
+        assert!(search_access(false, true) == LyricsSearchAccess::Allowed);
+        assert!(search_access(false, false) == LyricsSearchAccess::Disabled);
     }
 }

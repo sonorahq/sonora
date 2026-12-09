@@ -6,7 +6,7 @@ use jiff::{Timestamp, fmt::rfc2822::DateTimeParser};
 use reqwest::{StatusCode, header};
 use serde::Deserialize;
 
-use music::{LyricMatch, LyricsSearchSource, ReleaseDate};
+use music::{LyricMatch, LyricsSearchSource, ReleaseDate, Throttled};
 
 use super::{AGENT, LrcRed, SOURCE};
 
@@ -46,7 +46,9 @@ impl LyricsSearchSource for LrcRed {
             .await
             .is_some_and(|(start, wait)| start.elapsed() < wait);
         if cooling_down {
-            bail!("lrc.red has rate limited lyrics search");
+            return Err(
+                anyhow::Error::new(Throttled).context("lrc.red lyrics search is cooling down")
+            );
         }
 
         let response = self
@@ -65,7 +67,8 @@ impl LyricsSearchSource for LrcRed {
             let value = response.headers().get(header::RETRY_AFTER);
             let cooldown = (Instant::now(), retry_after(value, Timestamp::now()));
             *self.search_cooldown.lock().await = Some(cooldown);
-            bail!("lrc.red has rate limited lyrics search");
+            return Err(anyhow::Error::new(Throttled)
+                .context("lrc.red lyrics search answered with status 429"));
         }
         if !status.is_success() {
             bail!("lrc.red lyrics search answered with status {status}");

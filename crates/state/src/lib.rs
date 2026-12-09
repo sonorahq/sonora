@@ -92,8 +92,8 @@ pub use logging::log_file;
 pub use logic::live::ListenMode;
 pub use lyrics::{Lyrics, LyricsState};
 pub use lyrics_search::{
-    LyricResolution, LyricSearchRow, LyricsSearch, LyricsSearchAccess, LyricsSearchState,
-    SearchMode,
+    LyricResolution, LyricSearchRow, LyricsSearch, LyricsSearchAccess, LyricsSearchError,
+    LyricsSearchState, SearchMode,
 };
 pub use music::connect::{Elsewhere, Repeat};
 pub use network::{Network, Reconnected};

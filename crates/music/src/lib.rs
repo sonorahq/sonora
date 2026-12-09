@@ -643,6 +643,19 @@ pub trait LyricsSearchSource: Send + Sync {
     async fn search(&self, text: &str) -> Result<Vec<LyricMatch>>;
 }
 
+/// A service refusing for now because too much was asked of it too quickly. Callers can find
+/// this in the error's chain and offer to try again later.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Throttled;
+
+impl std::fmt::Display for Throttled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the provider is refusing for now")
+    }
+}
+
+impl std::error::Error for Throttled {}
+
 /// What an engine is started with. `equalizer` is shared rather than copied: the engine keeps
 /// reading it, so a change reaches the output without a restart.
 #[derive(Clone, Debug)]
@@ -1189,19 +1202,6 @@ pub enum SignInProblem {
     Cancelled,
     Refused,
 }
-
-/// A provider refusing for now because too much was asked of it too quickly. Whoever asked can
-/// try again later, and finds this in the error's chain.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Throttled;
-
-impl std::fmt::Display for Throttled {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("the provider is refusing for now")
-    }
-}
-
-impl std::error::Error for Throttled {}
 
 /// A provider refusing to stream full tracks because the account's plan does not include them.
 /// Every other track fails the same way, so the engine reports it once and playback stops.
