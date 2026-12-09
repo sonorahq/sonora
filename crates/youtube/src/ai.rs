@@ -15,7 +15,7 @@ const SHORTEST_NAME: usize = 4;
 /// handle on AiSList. Both lists are fetched the first time they are needed and kept for the
 /// session, and a failed fetch is tried again on the next ask.
 pub struct Marks {
-    http: reqwest::Client,
+    http: net::Http,
     lists: OnceCell<Lists>,
 }
 
@@ -38,9 +38,10 @@ impl Marks {
     async fn lists(&self) -> Result<&Lists> {
         self.lists
             .get_or_try_init(|| async {
+                let http = self.http.client();
                 let (listed, mut aislist) = tokio::try_join!(
-                    ai_lists::soul_over_ai(&self.http, Listed::YouTube),
-                    ai_lists::aislist(&self.http),
+                    ai_lists::soul_over_ai(&http, Listed::YouTube),
+                    ai_lists::aislist(&http),
                 )?;
                 let mut channels = std::mem::take(&mut aislist.channels);
                 channels.extend(listed);

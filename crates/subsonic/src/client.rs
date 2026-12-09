@@ -213,9 +213,11 @@ impl SubsonicClient {
         libraries: Vec<i64>,
     ) -> Result<Self> {
         let server = server.trim_end_matches('/').to_owned();
+        let http = net::client();
         let client = Client::new(&server, Auth::token(&username, password.clone()))
             .context("cannot parse the subsonic server address")?
-            .with_client_name(CLIENT_NAME);
+            .with_client_name(CLIENT_NAME)
+            .with_http_client(http.clone());
         let signed = format!(
             "u={}&t={}&s={}&v={API_VERSION}&c={CLIENT_NAME}&f=json",
             escape::component(&username),
@@ -229,7 +231,7 @@ impl SubsonicClient {
             password,
             signed,
             server,
-            http: reqwest::Client::new(),
+            http,
             covers,
             extensions: Arc::default(),
             folders: libraries.iter().map(i64::to_string).collect(),

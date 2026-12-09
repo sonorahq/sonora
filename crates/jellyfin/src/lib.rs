@@ -311,7 +311,7 @@ async fn quick_connect(
     device_id: &str,
     prompt: PromptSink,
 ) -> Result<auth::Credentials> {
-    let http = reqwest::Client::new();
+    let http = net::client();
     let header = auth::header(device, device_id, None);
     let enabled: bool = http
         .get(format!("{server}/QuickConnect/Enabled"))

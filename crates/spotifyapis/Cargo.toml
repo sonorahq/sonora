@@ -6,6 +6,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+net.workspace = true
 tokio-util.workspace = true
 shannon.workspace = true
 num-bigint.workspace = true

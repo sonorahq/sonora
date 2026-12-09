@@ -84,7 +84,7 @@ pub use logging::log_file;
 pub use logic::live::ListenMode;
 pub use lyrics::{Lyrics, LyricsState};
 pub use music::connect::{Elsewhere, Repeat};
-pub use network::{Network, Reconnected};
+pub use network::{Network, Reconnected, Rerouted};
 pub use outline::{Filed, Folder, Outline};
 pub use outputs::Outputs;
 pub use overload::OutputLevel;
@@ -353,6 +353,7 @@ pub fn init(
         settings.save_state_on_quit(cx);
         settings
     });
+    network::choose_saved(settings.read(cx).proxy(), settings.read(cx).no_proxy());
     let session =
         cx.new(|cx| Session::new(providers, local_provider, settings.clone(), io.clone(), cx));
     let network = cx.new(|cx| Network::new(session.clone(), settings.clone(), io.clone(), cx));
@@ -496,6 +497,10 @@ pub fn init(
             io.clone(),
             cx,
         )
+    });
+    listening.update(cx, |_, cx| {
+        cx.subscribe(&network, |this, _, _: &Rerouted, cx| this.reroute(cx))
+            .detach();
     });
     // Soloist is the account's device on this computer while it plays, so the app only observes
     // the others then, and the track moves to whichever engine plays now.

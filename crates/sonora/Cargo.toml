@@ -30,6 +30,7 @@ deezer.workspace = true
 jellyfin.workspace = true
 local.workspace = true
 lyric-sources.workspace = true
+net.workspace = true
 plex.workspace = true
 spotify.workspace = true
 subsonic.workspace = true

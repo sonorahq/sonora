@@ -767,7 +767,7 @@ impl From<reqwest::Error> for Failure {
 /// client would, so a download asks again while its reader still waits. `fallback` stands in
 /// when it cannot be built.
 pub fn media(name: &str, fallback: impl FnOnce() -> reqwest::Client) -> reqwest::Client {
-    let built = reqwest::Client::builder()
+    let built = net::proxied(reqwest::Client::builder())
         .connect_timeout(MEDIA_CONNECT)
         .read_timeout(MEDIA_STALL)
         .build();

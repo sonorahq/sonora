@@ -55,11 +55,11 @@ const SILENCE: Duration = Duration::from_secs(90);
 /// app by.
 pub(crate) fn start(remote: String, account: Option<Account>) -> Arc<Connect> {
     let (connect, requests, out) = Connect::new(HERE.to_owned());
-    let http = reqwest::Client::builder()
+    let http = net::proxied(reqwest::Client::builder())
         .connect_timeout(CONNECT)
         .read_timeout(SILENCE)
         .build()
-        .unwrap_or_default();
+        .unwrap_or_else(|_| net::client());
     let shared = Arc::new(Shared {
         out,
         http,

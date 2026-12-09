@@ -18,7 +18,7 @@ struct Probe {
 }
 
 fn providers() -> Vec<Arc<dyn LyricsProvider>> {
-    let http = reqwest::Client::new();
+    let http = music::tls::client();
     vec![
         Arc::new(spotify::SpotifyLyrics::from_env()),
         Arc::new(youtube::YouTubeLyrics::new()),
