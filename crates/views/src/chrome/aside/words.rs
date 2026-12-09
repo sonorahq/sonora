@@ -68,11 +68,25 @@ struct WordKey {
     word: usize,
 }
 
-/// The word views of the karaoke rows a sheet draws, kept from one frame to the next while their
-/// words stay on screen.
+/// The sweep across the words of one karaoke row drawn as a view of its own, so its letters are
+/// laid out on their own rather than in the sheet.
+pub(super) struct KaraokeSweep {
+    look: WordLook,
+}
+
+/// Which row a [`KaraokeSweep`] crosses: the line by its start and the row of the line.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct SweepKey {
+    line: Duration,
+    row: usize,
+}
+
+/// The word and sweep views of the karaoke rows a sheet draws, kept from one frame to the next
+/// while their words stay on screen.
 #[derive(Default)]
 pub(super) struct WordViews {
     views: HashMap<WordKey, (Entity<KaraokeWord>, u64)>,
+    sweeps: HashMap<SweepKey, (Entity<KaraokeSweep>, u64)>,
     turn: u64,
 }
 
@@ -334,21 +348,73 @@ impl WordViews {
                 (view, true)
             }
         };
-        // The word covers the whole row, as its letters are placed against the row's edges.
-        match changed {
-            true => div().absolute().inset_0().child(view).into_any_element(),
-            false => view
-                .cached(StyleRefinement::default().absolute().inset_0())
-                .movable()
-                .into_any_element(),
-        }
+        // The word covers the whole row, as its letters are placed against the row's edges. It
+        // is laid out on its own, so a word built again leaves the sheet's layout be.
+        view.cached(StyleRefinement::default().absolute().inset_0())
+            .movable()
+            .stale(changed)
+            .into_any_element()
     }
 
-    /// Ends a frame of the sheet, dropping the views of words it no longer drew.
+    /// Places the sweep across row `row` of the line starting at `line`, over the letters
+    /// `swept` it is crossing, as the view that drew it last frame. Like a word, it replays
+    /// when nothing about it changed and is built again otherwise.
+    pub(super) fn sweep(
+        &mut self,
+        (line, row): (Duration, usize),
+        swept: Vec<LetterLook>,
+        bleed: Pixels,
+        rtl: bool,
+        cx: &mut App,
+    ) -> AnyElement {
+        let key = SweepKey { line, row };
+        let look = WordLook {
+            letters: swept,
+            bleed,
+            rtl,
+        };
+        let turn = self.turn;
+        let (view, changed) = match self.sweeps.get_mut(&key) {
+            Some((view, drawn)) if *drawn != turn => {
+                *drawn = turn;
+                let changed = view.update(cx, |view, _| {
+                    let changed = view.look != look;
+                    view.look = look;
+                    changed
+                });
+                (view.clone(), changed)
+            }
+            _ => {
+                let view = cx.new(|_| KaraokeSweep { look });
+                self.sweeps.insert(key, (view.clone(), turn));
+                (view, true)
+            }
+        };
+        view.cached(StyleRefinement::default().absolute().inset_0())
+            .movable()
+            .stale(changed)
+            .into_any_element()
+    }
+
+    /// Ends a frame of the sheet, dropping the views of words and sweeps it no longer drew.
     pub(super) fn finish(&mut self) {
         let turn = self.turn;
         self.views.retain(|_, (_, drawn)| *drawn == turn);
+        self.sweeps.retain(|_, (_, drawn)| *drawn == turn);
         self.turn += 1;
+    }
+}
+
+impl Render for KaraokeSweep {
+    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        let WordLook {
+            letters,
+            bleed,
+            rtl,
+        } = &self.look;
+        div()
+            .size_full()
+            .child(Lettering::new(letters.clone(), *bleed, *rtl).sweep_only())
     }
 }
 

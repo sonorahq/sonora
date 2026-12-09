@@ -434,7 +434,15 @@ pub(super) fn karaoke_lane(
             .text_left()
             .children((0..plan.rows.len()).map(|row| {
                 let reveal = revealed(plan, row, &windows, position, edge_fade, sung.fit);
-                let paint = || lit(plan.text[row].clone(), reveal);
+                // The row with its fill, or as it measures without the fill, which lies over it
+                // and moves every frame of the sweep.
+                let paint = |filled: bool| {
+                    let reveal = Reveal {
+                        shown: reveal.shown && filled,
+                        ..reveal
+                    };
+                    lit(plan.text[row].clone(), reveal)
+                };
                 div()
                     .flex()
                     .when(hugs_end(voice, sung.mirrored), |this| this.justify_end())
@@ -528,12 +536,13 @@ struct Mark {
 
 /// One measured row of a karaoke verse whose words rise, glow and swell as the sweep reaches
 /// them, each letter a whole glyph at the place the row's shaping gave it so it moves without
-/// cutting into its neighbours. A row whose letters all stand together is drawn whole by `paint`.
+/// cutting into its neighbours. A row whose letters all stand together is drawn whole by `paint`,
+/// which draws it without its fill when given false, for the copy that only gives the row its size.
 fn risen_row(
     plan: &Wrapped,
     row: usize,
     reveal: Reveal,
-    paint: &dyn Fn() -> Div,
+    paint: &dyn Fn(bool) -> Div,
     letters: Letters,
     sung: &Sung,
     views: Option<(&mut Words<'_>, Duration)>,
@@ -636,7 +645,7 @@ fn risen_row(
     });
     if together {
         let share = marks.first().map_or(0., |mark| mark.share);
-        return raised(paint(), sung.rise * share, sung.off_grid);
+        return raised(paint(true), sung.rise * share, sung.off_grid);
     }
 
     let rtl = plan.rtl;
@@ -716,7 +725,7 @@ fn risen_row(
         .relative()
         .flex_none()
         .pixel_snap(false)
-        .child(paint().invisible());
+        .child(paint(false).invisible());
     match views {
         None => row_div.child(Lettering::new(
             looks.map(|(_, look)| look).collect(),
@@ -740,9 +749,8 @@ fn risen_row(
                 .map(|(_, look)| look)
                 .filter(LetterLook::swept_now)
                 .collect();
-            row_div
-                .children(words)
-                .child(Lettering::new(swept, bleed, rtl).sweep_only())
+            let sweep = views.views.sweep((line, row), swept, bleed, rtl, views.cx);
+            row_div.children(words).child(sweep)
         }
     }
 }
