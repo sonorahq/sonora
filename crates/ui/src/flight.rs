@@ -81,6 +81,7 @@ pub struct Flight {
     above: bool,
     scales: bool,
     present: f32,
+    shown: Option<Pixels>,
     spring: SpringConfig,
     transfer_spring: Option<SpringConfig>,
 }
@@ -138,6 +139,7 @@ impl Flight {
             above: false,
             scales: true,
             present: 1.,
+            shown: None,
             spring: Springs::FLIGHT,
             transfer_spring: None,
         }
@@ -202,12 +204,16 @@ impl Flight {
         self
     }
 
-    /// Draws the element at `scale` of its size about its centre, through the same layer that
-    /// carries it while it flies, for one shown larger or smaller than its layout. A layer scale
-    /// of the element's own would nest a second layer inside the flight's every frame it flies.
-    /// [`reports`](Self::reports) and sightings leave it out.
-    pub fn presents_at(mut self, scale: f32) -> Self {
-        self.present = scale;
+    /// Draws an element that paints `painted` wide at `shown` wide about its centre, through the
+    /// same layer that carries it while it flies, for one shown larger or smaller than its
+    /// layout. A layer scale of the element's own would nest a second layer inside the flight's
+    /// every frame it flies. A flight leaves from and lands on the element at its shown width,
+    /// while [`reports`](Self::reports) and sightings leave the presentation out.
+    pub fn presents(mut self, shown: Pixels, painted: Pixels) -> Self {
+        if painted > Pixels::ZERO {
+            self.present = shown / painted;
+            self.shown = Some(shown);
+        }
         self
     }
 
@@ -276,6 +282,9 @@ impl Element for Flight {
             .filter(|(_, seen)| !recent || seen.elapsed() < RECENT)
             .map(|(bounds, _)| bounds);
         let (spring, scales, follows) = (self.spring, self.scales, self.follows);
+        // The width the element shows at a flight scale of 1, which the scales it starts from
+        // and heads for are measured against.
+        let width = self.shown.unwrap_or(bounds.size.width);
         let transfer_spring = self.transfer_spring.unwrap_or(spring);
         let heading = self
             .heads_to
@@ -321,12 +330,12 @@ impl Element for Flight {
                     }
                     Some(_) => {}
                     None => {
-                        if let Some(start) = sighting.filter(|_| bounds.size.width > Pixels::ZERO) {
+                        if let Some(start) = sighting.filter(|_| width > Pixels::ZERO) {
                             let from = start.center() - bounds.center();
                             course.x.jump(f32::from(from.x));
                             course.y.jump(f32::from(from.y));
                             if scales {
-                                course.from = start.size.width / bounds.size.width;
+                                course.from = start.size.width / width;
                                 course.to = 1.;
                                 course.scale.jump(course.from);
                             }
@@ -345,11 +354,8 @@ impl Element for Flight {
                     course.spring = transfer_spring;
                 }
                 let spring = course.spring;
-                let (home, size) = match heading.filter(|_| bounds.size.width > Pixels::ZERO) {
-                    Some(there) => (
-                        there.center() - bounds.center(),
-                        there.size.width / bounds.size.width,
-                    ),
+                let (home, size) = match heading.filter(|_| width > Pixels::ZERO) {
+                    Some(there) => (there.center() - bounds.center(), there.size.width / width),
                     None => (Point::default(), 1.),
                 };
                 if course.to != size {
