@@ -72,6 +72,7 @@ devices-session-code = Код сессии
 devices-session-code-menu = Показать код сессии
 devices-session-code-title = Код вашей сессии
 devices-session-code-detail = Присоединиться по этому коду может любой, кто вошёл в { $provider }
+devices-session-code-detail-any = Присоединиться по этому коду может любой, в каком бы сервисе он ни слушал
 devices-session-code-close = Готово
 devices-session-copy = Скопировать код
 devices-session-leave = Покинуть сессию

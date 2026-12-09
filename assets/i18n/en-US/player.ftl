@@ -71,6 +71,7 @@ devices-session-code = Session code
 devices-session-code-menu = Show Session code
 devices-session-code-title = Your Session code
 devices-session-code-detail = Anyone signed in to { $provider } can join with this code
+devices-session-code-detail-any = Anyone can join with this code, whichever service they listen on
 devices-session-code-close = Done
 devices-session-copy = Copy code
 devices-session-leave = Leave Session
