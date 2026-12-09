@@ -189,6 +189,15 @@ impl Control {
         cx: &mut Context<Self>,
     ) {
         let answer = match request {
+            Request::Playback(PlaybackCommand::Here) => {
+                let devices = Sonora::global(cx).devices.clone();
+                if devices.read(cx).steered().is_some() {
+                    devices.update(cx, |devices, cx| devices.take_back(cx));
+                    Reply::Done
+                } else {
+                    Reply::Failed(Failure::NoCurrentTrack)
+                }
+            }
             Request::Playback(command) => self
                 .playback
                 .update(cx, |playback, cx| play(playback, command, cx)),
@@ -912,6 +921,8 @@ fn play(playback: &mut Playback, command: PlaybackCommand, cx: &mut Context<Play
     match command {
         PlaybackCommand::Play => playback.resume(cx),
         PlaybackCommand::Pause => playback.pause(cx),
+        // carried out before the player is borrowed, since it starts the player itself
+        PlaybackCommand::Here => {}
         PlaybackCommand::Toggle => playback.toggle_play(cx),
         PlaybackCommand::Next => playback.next(cx),
         PlaybackCommand::Previous => playback.previous(cx),

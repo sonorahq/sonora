@@ -3,7 +3,7 @@ use gpui::{App, Context, Entity, SharedString, Window, div};
 use i18n::t;
 use input::ShowMembers;
 use music::connect::{DeviceKind, Elsewhere};
-use state::{Devices, Listening, Sonora};
+use state::{Devices, Listening, Outcome, Sonora, Toast, Toasts};
 use ui::{ActiveTheme as _, Menu, MenuItem, Picker, Popovers, Spin, Spinner, SubmenuState, Text};
 
 use crate::chrome::jam;
@@ -251,7 +251,7 @@ impl Render for SessionsButton {
         let state = self.devices.read(cx);
         let connect = state.available();
         let listening = self.listening.read(cx);
-        if !connect && !listening.available(cx) {
+        if !connect && !listening.available(cx) && state::phone::code().is_none() {
             return div().into_any_element();
         }
 
@@ -276,6 +276,19 @@ impl Render for SessionsButton {
         }
         items.extend(self.members_item(window, cx));
         items.extend(self.session_items(cx));
+        // with a phone paired, what plays here can be sent on to it
+        if state::phone::code().is_some() {
+            items.push(MenuItem::separator("phone-separator"));
+            items.push(
+                MenuItem::new("phone-push", t!("devices-phone-push"))
+                    .icon("icons/smartphone.svg")
+                    .on_click(|_, _, cx| {
+                        if !state::phone::push() {
+                            Toasts::post(Toast::new(Outcome::Warning, "toast-phone-away"), cx);
+                        }
+                    }),
+            );
+        }
         // an accent dot over the icon says a session or a Jam is under way, or that playback is on
         // another device
         let busy = together || state.jam().is_some_and(|_| connect) || elsewhere.is_some();

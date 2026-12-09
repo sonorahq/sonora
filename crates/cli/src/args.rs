@@ -182,6 +182,8 @@ enum Sub {
     },
     /// Print the completion script for a shell.
     Completions { shell: Shell },
+    /// Print the code and address the Sonora phone app needs to reach this computer.
+    Link,
 }
 
 /// Edits of the listener's playlists, available under `sonora playlist`.
@@ -427,6 +429,7 @@ fn into_command(args: Args, line: &mut Command) -> Result<CommandType, clap::Err
             Some(SessionSub::Leave) => SessionCommand::Leave,
         }),
         Sub::Completions { shell } => return Ok(CommandType::Local(Local::Completions(shell))),
+        Sub::Link => return Ok(CommandType::Local(Local::Link)),
     };
     Ok(CommandType::Remote(request, format))
 }

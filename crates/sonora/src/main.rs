@@ -10,6 +10,7 @@ mod dock;
 #[cfg(target_os = "macos")]
 mod gestures;
 mod http;
+mod link;
 mod logging;
 mod memory;
 mod single;
@@ -86,6 +87,7 @@ fn main() -> ExitCode {
     }
     let args = match command {
         Ok(CommandType::Launch(items)) => items,
+        Ok(CommandType::Local(cli::commands::Local::Link)) => return link::show(),
         Ok(CommandType::Local(local)) => return cli::local(local),
         Ok(CommandType::Remote(request, format)) => {
             return match single::connect(request.streams()) {
@@ -99,11 +101,13 @@ fn main() -> ExitCode {
 
     let (sender, mut links) = tokio::sync::mpsc::unbounded_channel::<Vec<String>>();
     let (asked, mut commands) = tokio::sync::mpsc::unbounded_channel::<single::Asked>();
+    let phones = asked.clone();
     let _socket = match single::claim(&args, sender.clone(), asked) {
         single::Instance::First(socket) => socket,
         single::Instance::Running => return ExitCode::SUCCESS,
         single::Instance::Failed => exit(1),
     };
+    link::start(phones);
     // Only the instance that owns the socket may replace Sonora, never a hand-off to one that runs.
     if state::start_staged(!args.is_empty()) {
         return ExitCode::SUCCESS;

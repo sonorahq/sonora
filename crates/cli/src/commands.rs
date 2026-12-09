@@ -27,6 +27,8 @@ pub enum Format {
 pub enum Local {
     /// Prints the completion script for a shell. Stands for `sonora completions <shell>`
     Completions(Shell),
+    /// Prints the code and address a phone needs to reach this Sonora. Stands for `sonora link`
+    Link,
 }
 
 /// CLI commands that need to sent request to the running `Sonora` application
@@ -135,6 +137,9 @@ pub enum PlaybackCommand {
     SeekTime(Time),
     /// Returns current track's information. Stands for `sonora current`
     CurrentTrack,
+    /// Brings what another device of the account plays into this Sonora, from where it is
+    /// there. Sent by the phone app; fails when nothing plays elsewhere.
+    Here,
     /// Returns or sets volume in order to `Switch`. Stands for `sonora volume < +/-N|N >`
     Volume(Option<Level>),
     /// Returns or sets playback mute. Stands for `sonora mute [on|off|toggle]`

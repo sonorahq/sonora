@@ -40,6 +40,7 @@ mod keybinds;
 mod layout;
 mod lyrics;
 mod now_playing;
+mod phone;
 mod playback;
 mod player_bar;
 mod preview;
@@ -153,6 +154,10 @@ enum Slot {
     SessionsButton,
     SessionsOfficial,
     SessionsServer,
+    /// The code the Sonora phone app pairs with.
+    PhoneCode,
+    /// The address the phone app finds this computer at.
+    PhoneAddress,
     /// The Discord status drawn as Discord shows it, changed by clicking its parts.
     Discord,
     /// The status's choices the card cannot show, as chips under it.
@@ -1302,6 +1307,11 @@ impl SettingsView {
             Slot::SessionsButton => (t!("settings-sessions-button"), SharedString::default()),
             Slot::SessionsOfficial => (t!("settings-sessions-official"), SharedString::default()),
             Slot::SessionsServer => (t!("common-server-address"), SharedString::default()),
+            Slot::PhoneCode => (t!("settings-phone-code"), t!("settings-phone-code-detail")),
+            Slot::PhoneAddress => (
+                t!("settings-phone-address"),
+                t!("settings-phone-address-detail"),
+            ),
             Slot::Discord => (
                 t!("settings-discord"),
                 [
@@ -1452,6 +1462,8 @@ impl SettingsView {
             Slot::SessionsButton => self.sessions_button_row(cx),
             Slot::SessionsOfficial => self.sessions_official_row(cx),
             Slot::SessionsServer => self.sessions_server_row(cx),
+            Slot::PhoneCode => self.phone_code_row(cx),
+            Slot::PhoneAddress => self.phone_address_row(cx),
             Slot::Discord => self.discord_card(window, cx),
             Slot::DiscordOptions => self.discord_options(cx),
             Slot::DiscordCoverOfficial => self.discord_cover_official_row(cx),

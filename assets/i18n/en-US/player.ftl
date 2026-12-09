@@ -63,6 +63,7 @@ devices-jam-invite-join = Join
 player-sessions = Sessions
 devices-spotify-jams = Spotify Jams
 devices-session-start = Start a Session
+devices-phone-push = Play on the phone
 devices-session-join = Join a Session…
 devices-session-join-title = Join a Session
 devices-session-join-detail = Enter the code a friend shared with you

@@ -18,6 +18,8 @@ const PLAYLISTS: [&str; 3] = ["id", "name", "visibility"];
 pub fn local(local: Local) -> ExitCode {
     match local {
         Local::Completions(shell) => args::completions(shell),
+        // Answered by the app itself, which keeps the code.
+        Local::Link => {}
     }
     ExitCode::SUCCESS
 }

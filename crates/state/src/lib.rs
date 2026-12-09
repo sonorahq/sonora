@@ -27,6 +27,7 @@ mod outline;
 mod outputs;
 mod overload;
 mod panels;
+pub mod phone;
 mod pins;
 mod playback;
 mod portraits;
