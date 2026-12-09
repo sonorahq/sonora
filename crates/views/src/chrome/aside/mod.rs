@@ -18,6 +18,7 @@ use crate::chrome::Chrome;
 mod queue;
 mod sheet;
 mod verse;
+mod words;
 
 use queue::QueuePanel;
 use sheet::LyricsSheet;

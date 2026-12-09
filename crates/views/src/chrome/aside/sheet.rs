@@ -38,6 +38,7 @@ use super::verse::{
     secondary_lyrics_lane, selected_romanization, stepped, stepped_size, sung_line, verse_gap,
     verse_sizes, wordless,
 };
+use super::words::{WordViews, Words};
 use super::{PanelFrame, PanelHeader};
 
 pub(super) const FADE: f32 = 96.;
@@ -143,6 +144,9 @@ pub(super) struct Sung {
     /// The size the verse text is drawn at. A swollen word is drawn larger than this and scaled
     /// back down.
     pub(super) size: Pixels,
+    /// The size the verse rests at, which the soft edge of the fill, the room around a letter and
+    /// its glow are measured by.
+    pub(super) verse: Pixels,
     /// Whether the lyrics mostly read right to left, which puts the lead voice on the right.
     pub(super) mirrored: bool,
 }
@@ -270,6 +274,8 @@ pub(crate) struct LyricsSheet {
     settled: Vec<bool>,
     /// The same for the frame before, which the scroll handle's bounds describe.
     was_settled: Vec<bool>,
+    /// The views the words of the karaoke rows are drawn through.
+    word_views: WordViews,
 }
 
 impl Credit {
@@ -400,6 +406,7 @@ impl LyricsSheet {
             unlaid: false,
             settled: Vec::new(),
             was_settled: Vec::new(),
+            word_views: WordViews::default(),
         }
     }
 
@@ -767,6 +774,7 @@ impl LyricsSheet {
             pace,
             fit: 1.,
             size: active_verse_size(verse),
+            verse,
             mirrored,
         };
 
@@ -1085,7 +1093,16 @@ impl LyricsSheet {
 
                     let primary = match (primary_karaoke, line.words.as_ref(), wrapped) {
                         (true, Some(words), Some(plan)) => karaoke_lane(
-                            plan, line.start, words, position, verse, line.voice, &sung,
+                            plan,
+                            line.start,
+                            words,
+                            position,
+                            line.voice,
+                            &sung,
+                            Some(&mut Words {
+                                views: &mut self.word_views,
+                                cx,
+                            }),
                         )
                         .into_any_element(),
                         (_, _, Some(plan)) => {
@@ -1303,6 +1320,7 @@ impl LyricsSheet {
         if drifting {
             window.request_animation_frame();
         }
+        self.word_views.finish();
 
         let (over, under) = match &lines {
             Some(lines) => self.verse_slack(lyric_row_count(lines), window, cx),
