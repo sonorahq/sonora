@@ -137,7 +137,11 @@ struct Held {
     edits: Vec<(TrackId, Option<Track>)>,
     /// Whether the favorite songs of a `Shape::Catalog` shelf are still being read.
     starring: bool,
-    tasks: Vec<Task<()>>,
+    /// The load under way, which finishes once every part of it has landed. Dropping it stops
+    /// the load.
+    loading: Option<Task<()>>,
+    /// Whether a refresh asked for while a load was under way still has to run once it ends.
+    again: bool,
     /// How the provider files the shelf's playlists into folders. Empty for a provider
     /// without folders, and until the first read of them lands.
     outline: Outline,
@@ -169,11 +173,16 @@ impl Held {
             starred: Starred::default(),
             edits: Vec::new(),
             starring: false,
-            tasks: Vec::new(),
+            loading: None,
+            again: false,
             outline: Outline::default(),
             outlining: None,
             unlisted: Vec::new(),
         }
+    }
+
+    fn loading(&self) -> bool {
+        self.loading.as_ref().is_some_and(|task| !task.is_ready())
     }
 
     /// Whether a load that may replace the favorite songs is under way, which is when the
@@ -4767,8 +4776,18 @@ impl Library {
 
     /// Loads a shelf again from its provider. A shelf that is showing rows keeps them, each part
     /// until all of its new rows have arrived, and its old problems are dropped so the fresh rows
-    /// can be snapshotted.
+    /// can be snapshotted. Asked while a load is under way, it runs once that load ends, so a
+    /// burst of refreshes reads the provider twice at most.
     pub fn refresh(&mut self, shelf: Shelf, cx: &mut Context<Self>) {
+        let held = self.held_mut(shelf);
+        if held.loading() {
+            held.again = true;
+            return;
+        }
+        self.refresh_now(shelf, cx);
+    }
+
+    fn refresh_now(&mut self, shelf: Shelf, cx: &mut Context<Self>) {
         if shelf == Shelf::Streaming {
             self.sync_pin_targets(cx);
         }
@@ -4784,8 +4803,15 @@ impl Library {
     /// its loading state until the new rows land. This is the Refresh a user asks for, while
     /// `refresh` is the quiet one that keeps rows on screen. The local shelf is only as fresh as
     /// the last scan, so its folders are scanned again first and the shelf loads once that lands.
+    /// Asked while a load is under way, it becomes a refresh once that load ends rather than a
+    /// second read of the whole library beside it.
     pub fn reload(&mut self, shelf: Shelf, cx: &mut Context<Self>) {
-        self.held_mut(shelf).stale.clear();
+        let held = self.held_mut(shelf);
+        if held.loading() {
+            held.again = true;
+            return;
+        }
+        held.stale.clear();
         match shelf {
             Shelf::Streaming => self.sync_pin_targets(cx),
             Shelf::Local if !self.session.read(cx).local_paths().is_empty() => {
@@ -4826,6 +4852,7 @@ impl Library {
         let held = self.held_mut(shelf);
         held.shape = shape;
         held.arrival = arrival;
+        held.again = false;
         held.edits.retain(|(id, _)| asked.contains(id));
         held.awaited = LibraryPart::ALL.to_vec();
         held.starring = shape.is_catalog();
@@ -4927,7 +4954,16 @@ impl Library {
                 ),
             ]);
         }
-        self.held_mut(shelf).tasks = tasks;
+        let loading = cx.spawn(async move |this, cx| {
+            futures::future::join_all(tasks).await;
+            this.update(cx, |this, cx| {
+                if std::mem::take(&mut this.held_mut(shelf).again) {
+                    this.refresh_now(shelf, cx);
+                }
+            })
+            .ok();
+        });
+        self.held_mut(shelf).loading = Some(loading);
     }
 
     /// Loads one part a page at a time. A part with nothing primed shows each page as it lands
