@@ -1508,6 +1508,9 @@ fn tile(
     // An item flying into its place hides its tile until it lands, without taking it out of
     // reach, so it can be picked up again mid-flight.
     let lands = landing_at(item, slot, index, cx);
+    // Once the customize page has closed, the tiles only ease back into buttons, so they can be
+    // neither picked up nor taken out of their slot.
+    let arranged = arranging(cx);
 
     let look = match item {
         Item::Separator => rule(slot, cx).into_any_element(),
@@ -1538,25 +1541,24 @@ fn tile(
         .when(slot.stacks() && variant == Variant::Compact, |this| {
             this.justify_center()
         })
-        .cursor_grab()
         .child(look)
         .child(measure(measured.clone()))
         .children(landing_spot(item, shape, Some((slot, variant, index)), cx))
-        .on_drag(
-            DraggedItem {
-                item,
-                from: Some((slot, index)),
-            },
-            {
-                let measured = measured.clone();
+        .when(arranged, |this| {
+            let measured = measured.clone();
+            this.cursor_grab().on_drag(
+                DraggedItem {
+                    item,
+                    from: Some((slot, index)),
+                },
                 move |dragged, grab, window, cx| {
                     let bounds = measured.get();
                     Arranging::hold(dragged.item, dragged.from, (bounds, shape, variant), cx);
                     Arranging::lift(Lift::new(dragged, grab, bounds, shape, window, cx), cx);
                     cx.new(|_| Lifted)
-                }
-            },
-        )
+                },
+            )
+        })
         .on_drag_move(move |event: &DragMoveEvent<DraggedItem>, _, cx| {
             let (bounds, position) = (event.bounds, event.event.position);
             // A tile also answers for the room between it and the next, so a pointer resting
@@ -1656,7 +1658,7 @@ fn tile(
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .when(resting, |this| this.opacity(RESTING))
         .child(body)
-        .child(corner);
+        .when(arranged, |this| this.child(corner));
     // A tile keeps its flight by item, so it slides wherever the hole pushes it. A separator
     // can stand in a slot more than once, so it goes by its place.
     let id = match item.repeats() {
