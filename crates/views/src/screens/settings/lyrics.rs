@@ -31,7 +31,7 @@ pub(super) struct DraggedSource {
 
 impl SettingsView {
     pub(super) fn lyrics_groups(&self, cx: &App) -> Vec<Group> {
-        let mut groups = vec![Group::untitled().rows([Slot::Lyrics])];
+        let mut groups = vec![Group::untitled().rows([Slot::Lyrics, Slot::LyricsSearchOnline])];
         if !self.settings.read(cx).lyrics_enabled() {
             return groups;
         }
@@ -59,6 +59,24 @@ impl SettingsView {
                     .update(cx, |settings, cx| settings.set_lyrics_enabled(!on, cx));
             })),
         )
+        .into_any_element()
+    }
+
+    /// Lets the listener opt in to sending their own search phrases to lrc.red.
+    pub(super) fn lyrics_search_online_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.settings.read(cx).lyrics_search_online();
+        let detail = t!("settings-lyrics-search-online-detail");
+        Row::switch(
+            t!("settings-lyrics-search-online"),
+            Switch::new("lyrics-search-online", on)
+                .tab_index(0)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.settings.update(cx, |settings, cx| {
+                        settings.set_lyrics_search_online(!on, cx)
+                    });
+                })),
+        )
+        .status(detail)
         .into_any_element()
     }
 

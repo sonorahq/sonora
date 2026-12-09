@@ -114,6 +114,7 @@ enum Slot {
     FullscreenControlsAutohide,
     OsFullscreen,
     Lyrics,
+    LyricsSearchOnline,
     Karaoke,
     BlurLyrics,
     ScrollPlainLyrics,
@@ -1265,6 +1266,10 @@ impl SettingsView {
                 t!("settings-lyrics-word-synced-first-detail"),
             ),
             Slot::Lyrics => (t!("settings-lyrics"), t!("settings-lyrics-detail")),
+            Slot::LyricsSearchOnline => (
+                t!("settings-lyrics-search-online"),
+                t!("settings-lyrics-search-online-detail"),
+            ),
             Slot::Karaoke => (
                 t!("settings-karaoke-lyrics"),
                 t!("settings-karaoke-lyrics-detail"),
@@ -1443,6 +1448,7 @@ impl SettingsView {
             Slot::LyricsPriority => self.lyrics_priority(cx),
             Slot::WordSyncedFirst => self.word_synced_first_row(cx),
             Slot::Lyrics => self.lyrics_row(cx),
+            Slot::LyricsSearchOnline => self.lyrics_search_online_row(cx),
             Slot::Karaoke => self.karaoke_lyrics_row(cx),
             Slot::Romanized => self.romanized_lyrics_row(cx),
             Slot::LyricsForLocal => self.lyrics_for_local_files_row(cx),

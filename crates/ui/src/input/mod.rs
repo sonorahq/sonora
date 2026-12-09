@@ -426,6 +426,12 @@ impl Input {
         self
     }
 
+    /// Includes this field in the surrounding page's keyboard tab order.
+    pub fn tab_stop(mut self) -> Self {
+        self.focus_handle = self.focus_handle.tab_stop(true);
+        self
+    }
+
     pub fn masked(mut self) -> Self {
         self.masked = true;
         self
