@@ -209,6 +209,13 @@ impl MusicApi for SoundCloudClient {
         None
     }
 
+    /// An artist is three requests and an album two to four, about what the site itself asks for
+    /// as the page opens. A playlist asks once more for every fifty of its rows, up to eleven
+    /// requests a page, and DataDome answers a burst with a captcha.
+    fn reads_ahead(&self, kind: MediaKind) -> bool {
+        kind != MediaKind::Playlist
+    }
+
     async fn profile(&self) -> Result<UserProfile> {
         Ok(wire::profile(&self.get("me", &[]).await?))
     }
