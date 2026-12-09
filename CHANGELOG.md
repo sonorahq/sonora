@@ -49,6 +49,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The queue no longer empties when Soloist skips past a song on its own.
 - Moving and resizing elements glide smoothly instead of stepping a pixel at a time.
 - Editing the tags of the playing song no longer makes it skip or blip.
+- Remove songs from the queue one after another without moving the mouse.
 
 ## [0.53.0] - 2026-12-08
 
