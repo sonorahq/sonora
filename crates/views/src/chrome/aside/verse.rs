@@ -23,7 +23,7 @@ use crate::shared::{effects, quiet};
 use super::sheet::{
     AHEAD, BLUR, INSTRUMENTAL_BREAK, PAST, PIN, Sung, VERSE_PADDING, VERSE_SIDE_PADDING, VerseLook,
 };
-use super::words::{LetterLook, Words};
+use super::words::{LetterLook, Lettering, Words};
 
 const HAZE: f32 = 0.45;
 const VEIL: f32 = 0.3;
@@ -714,7 +714,11 @@ fn risen_row(
         .pixel_snap(false)
         .child(paint().invisible());
     match views {
-        None => row_div.children(looks.map(|(_, look)| look.draw(bleed, rtl))),
+        None => row_div.child(Lettering::new(
+            looks.map(|(_, look)| look).collect(),
+            bleed,
+            rtl,
+        )),
         Some((views, line)) => {
             let looks: Vec<(usize, LetterLook)> = looks.collect();
             let words: Vec<AnyElement> = looks

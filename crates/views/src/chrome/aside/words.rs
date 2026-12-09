@@ -80,37 +80,46 @@ pub(super) struct Words<'a> {
 
 impl LetterLook {
     /// The letter's box, `bleed` larger than the letter on every side, placed along the row from
-    /// its left edge or, when `rtl`, from its right edge.
-    pub(super) fn draw(&self, bleed: Pixels, rtl: bool) -> Div {
-        let place = move |this: Div, near: Pixels| match rtl {
-            true => this.right(near),
-            false => this.left(near),
-        };
-        // Every box inside a resting letter keeps its fraction across, since a rounded one would
-        // shift the letter.
-        let rest = self.rest;
-        let grid = move |this: Div| match rest {
-            true => this.pixel_snap(true).pixel_snap_x(false),
-            false => this,
-        };
-        let drawn = self.drawn;
-        let text = &self.text;
-        let glyph = || {
-            grid(place(div().absolute().top(bleed), bleed * drawn))
-                .whitespace_nowrap()
-                .child(text.clone())
-        };
-        let halo = self.halo.map(|(color, blur)| {
-            glyph()
-                .text_color(gpui::transparent_black())
-                .text_shadow([TextShadow {
-                    color,
-                    offset: Point::default(),
-                    blur,
-                }])
-        });
+    /// its left edge or, when `rtl`, from its right edge, with nothing in it yet.
+    fn frame(&self, bleed: Pixels, rtl: bool) -> Div {
+        let letter = self
+            .grid(self.place(div().absolute().top(-bleed).bottom(-bleed), self.near, rtl))
+            .w(self.span)
+            .when_some(self.size, |this, size| this.text_size(size));
+        match self.lift > px(0.) {
+            true => letter.top(-bleed - self.lift),
+            false => letter,
+        }
+    }
+
+    /// The letter's glyph, placed inside its box.
+    fn glyph(&self, bleed: Pixels, rtl: bool) -> Div {
+        self.grid(self.place(div().absolute().top(bleed), bleed * self.drawn, rtl))
+            .whitespace_nowrap()
+            .child(self.text.clone())
+    }
+
+    /// The glow around a glowing letter, drawn under every letter of its word.
+    fn halo(&self, bleed: Pixels, rtl: bool) -> Option<Div> {
+        let (color, blur) = self.halo?;
+        Some(
+            self.frame(bleed, rtl).child(
+                self.glyph(bleed, rtl)
+                    .text_color(gpui::transparent_black())
+                    .text_shadow([TextShadow {
+                        color,
+                        offset: Point::default(),
+                        blur,
+                    }]),
+            ),
+        )
+    }
+
+    /// The letter itself, with its sung self laid over it once the sweep has crossed it all, and
+    /// the part of its sung self the sweep has reached while it crosses.
+    fn body(&self, bleed: Pixels, rtl: bool) -> Div {
         let sweep = self.sweep.map(|(reached, soft)| {
-            grid(place(div().absolute().top_0().bottom_0(), px(0.)))
+            self.grid(self.place(div().absolute().top_0().bottom_0(), px(0.), rtl))
                 .w(reached)
                 .overflow_hidden()
                 .text_color(self.lit)
@@ -118,24 +127,62 @@ impl LetterLook {
                     true => this.fade_sides(soft, px(0.)),
                     false => this.fade_sides(px(0.), soft),
                 })
-                .child(glyph())
+                .child(self.glyph(bleed, rtl))
         });
-        let letter = grid(place(
-            div().absolute().top(-bleed).bottom(-bleed),
-            self.near,
-        ))
-        .w(self.span)
-        .when_some(self.size, |this, size| this.text_size(size))
-        .children(halo)
-        .child(glyph())
-        // A sung letter lies over its unsung self, as the sweep does while it crosses it, so
-        // it keeps its colour when the sweep moves on.
-        .when(self.full, |this| this.child(glyph().text_color(self.lit)))
-        .children(sweep);
-        match self.lift > px(0.) {
-            true => letter.top(-bleed - self.lift),
-            false => letter,
+        self.frame(bleed, rtl)
+            .child(self.glyph(bleed, rtl))
+            // A sung letter lies over its unsung self, as the sweep does while it crosses it, so
+            // it keeps its colour when the sweep moves on.
+            .when(self.full, |this| {
+                this.child(self.glyph(bleed, rtl).text_color(self.lit))
+            })
+            .children(sweep)
+    }
+
+    /// Places `this` `near` along the row from its left edge or, when `rtl`, from its right edge.
+    fn place(&self, this: Div, near: Pixels, rtl: bool) -> Div {
+        match rtl {
+            true => this.right(near),
+            false => this.left(near),
         }
+    }
+
+    /// Keeps every box inside a resting letter at its fraction across, since a rounded one would
+    /// shift the letter.
+    fn grid(&self, this: Div) -> Div {
+        match self.rest {
+            true => this.pixel_snap(true).pixel_snap_x(false),
+            false => this,
+        }
+    }
+}
+
+/// The letters of one word or row of a karaoke verse. Every glow is drawn before every letter,
+/// so the glows of neighbouring letters, which are all the same tint, share one blurred layer
+/// rather than each taking a layer of its own between the letters.
+#[derive(IntoElement)]
+pub(super) struct Lettering {
+    looks: Vec<LetterLook>,
+    bleed: Pixels,
+    rtl: bool,
+}
+
+impl Lettering {
+    /// The letters `looks`, each box `bleed` larger than its letter, placed from the right edge
+    /// of the row when `rtl`.
+    pub(super) fn new(looks: Vec<LetterLook>, bleed: Pixels, rtl: bool) -> Self {
+        Self { looks, bleed, rtl }
+    }
+}
+
+impl RenderOnce for Lettering {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let Self { looks, bleed, rtl } = self;
+        div()
+            .absolute()
+            .inset_0()
+            .children(looks.iter().filter_map(|look| look.halo(bleed, rtl)))
+            .children(looks.iter().map(|look| look.body(bleed, rtl)))
     }
 }
 
@@ -201,6 +248,6 @@ impl Render for KaraokeWord {
         } = &self.look;
         div()
             .size_full()
-            .children(letters.iter().map(|letter| letter.draw(*bleed, *rtl)))
+            .child(Lettering::new(letters.clone(), *bleed, *rtl))
     }
 }
