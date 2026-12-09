@@ -152,6 +152,7 @@ toast-jam-leave-failed = The Jam could not be ended or left.
 toast-session-needs-provider = Sign in to a streaming service to start a Session.
 toast-session-not-found = No Session goes by that code.
 toast-session-provider = This Session plays from { $name }. Sign in to { $name } to join it.
+toast-session-not-here = { $name } is not on this service. Playback pauses here until the Session moves on.
 toast-session-full = That Session is full.
 toast-session-rate-limited = Too many wrong codes. Try again in a few minutes.
 toast-session-too-many = Your network already hosts as many Sessions as it may. End one to start another.

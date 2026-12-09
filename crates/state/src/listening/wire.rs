@@ -2,6 +2,8 @@
 //! The server keeps the same types in its own repository, so a field added on either side has to
 //! be optional until both know it.
 
+use std::ops::Deref;
+
 use music::Track;
 use serde::{Deserialize, Serialize};
 
@@ -12,20 +14,25 @@ pub(crate) const VERSION: u32 = 1;
 #[derive(Clone, Debug, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum Request {
-    /// Opens a session on `provider` with this client as its host.
+    /// Opens a session on `provider` with this client as its host. `matching` says this client
+    /// finds a song shared from another provider on its own one, which lets members of any
+    /// provider in.
     Create {
         version: u32,
         name: String,
         image: Option<String>,
         provider: String,
+        matching: bool,
     },
-    /// Joins the session `code` names, which has to play from one of `providers`.
+    /// Joins the session `code` names, which has to play from one of `providers` unless both
+    /// the session and this client are `matching`.
     Join {
         version: u32,
         code: String,
         name: String,
         image: Option<String>,
         providers: Vec<String>,
+        matching: bool,
     },
     /// What plays here now. `seq` counts this client's own states, which the server echoes.
     State { state: Box<Shared>, seq: u64 },
@@ -41,9 +48,13 @@ pub(crate) enum Request {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum Reply {
+    /// This client is in the session now. A server that knows nothing of `matching` leaves it
+    /// out, and every member then plays from `provider`.
     Joined {
         code: String,
         provider: String,
+        #[serde(default)]
+        matching: bool,
         you: String,
         members: Vec<Member>,
         state: Option<Shared>,
@@ -104,9 +115,9 @@ pub struct Member {
 pub(crate) struct Shared {
     /// The track playing, or `None` while the member plays nothing that can be shared, such as a
     /// local file.
-    pub track: Option<Track>,
+    pub track: Option<Carried>,
     #[serde(default)]
-    pub upcoming: Vec<Track>,
+    pub upcoming: Vec<Carried>,
     /// Which of `upcoming` were queued by hand, by index. A member or server that knows nothing
     /// of it leaves it out, and every upcoming track is then taken to be the collection's.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -119,6 +130,39 @@ pub(crate) struct Shared {
     pub at: u64,
 }
 
+/// A track as the session carries it: the sharer's own model, and the slug of the provider it
+/// is from. A member that names none plays from the session's provider, as every member did
+/// before sessions let several providers in.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub(crate) struct Carried {
+    #[serde(flatten)]
+    pub track: Track,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+}
+
+impl Carried {
+    pub fn new(track: Track, provider: &str) -> Self {
+        Self {
+            track,
+            provider: Some(provider.to_owned()),
+        }
+    }
+
+    /// The slug of the provider the track is from, `session` when the sharer named none.
+    pub fn from<'a>(&'a self, session: &'a str) -> &'a str {
+        self.provider.as_deref().unwrap_or(session)
+    }
+}
+
+impl Deref for Carried {
+    type Target = Track;
+
+    fn deref(&self) -> &Track {
+        &self.track
+    }
+}
+
 impl Shared {
     /// The shareable upcoming tracks, each with whether it was queued by hand. A file on another
     /// member's disk means nothing here.
@@ -126,8 +170,45 @@ impl Shared {
         self.upcoming
             .iter()
             .enumerate()
-            .filter(|(_, track)| track.id.as_ref().is_some_and(|id| !id.is_local()))
-            .map(|(index, track)| (track.clone(), self.queued.contains(&index)))
+            .filter(|(_, carried)| carried.id.as_ref().is_some_and(|id| !id.is_local()))
+            .map(|(index, carried)| (carried.track.clone(), self.queued.contains(&index)))
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use music::{TrackId, TrackMeta};
+
+    use super::*;
+
+    /// The server reads a track's id at the top of its object to keep local files out, and an
+    /// older member reads the object as a plain track, so the provider sits beside the fields.
+    #[test]
+    fn a_carried_track_stays_a_flat_track_object() {
+        let track = Track {
+            id: Some(TrackId::Provider("4uLU6hMCjMI75M1A2tKUQC".into())),
+            name: "Blue Monday".into(),
+            duration: Duration::from_millis(447_500),
+            meta: TrackMeta {
+                isrc: Some("GBAAP0300011".into()),
+                ..TrackMeta::default()
+            }
+            .into(),
+            ..Track::default()
+        };
+        let text = serde_json::to_value(Carried::new(track.clone(), "spotify")).unwrap();
+        assert_eq!(text["id"], "4uLU6hMCjMI75M1A2tKUQC");
+        assert_eq!(text["provider"], "spotify");
+        assert_eq!(text["isrc"], "GBAAP0300011");
+        assert_eq!(
+            serde_json::from_value::<Track>(text.clone()).unwrap(),
+            track
+        );
+        let read: Carried = serde_json::from_value(text).unwrap();
+        assert_eq!(read.from("deezer"), "spotify");
+        assert_eq!(read.track, track);
     }
 }

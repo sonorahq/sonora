@@ -44,6 +44,7 @@ const VERSIONS: &[&str] = &[
 ];
 
 /// The provider the listener is signed in to, as far as finding a song needs it.
+#[derive(Clone, Copy)]
 pub struct Here<'a> {
     /// The provider's kind, as [`music::MusicProvider::kind`] names it.
     pub provider: &'a str,
