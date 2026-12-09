@@ -3,8 +3,8 @@ use gpui::{App, Font, FontFallbacks, SharedString, StyleRefinement, font, prelud
 use gpui::{Pixels, Window, deferred, div};
 use input::{
     CloseWindow, MinimizeWindow, NavigateBack, NavigateForward, OpenFilter, OpenSearch,
-    OpenSettings, Refresh, ShowMembers, ToggleFullscreen, ToggleLyrics, TogglePowerbar,
-    ToggleQueue, ToggleWindowFullscreen, ZoomWindow,
+    OpenSettings, Refresh, ShowMembers, Throttle as _, ToggleFullscreen, ToggleLyrics,
+    TogglePowerbar, ToggleQueue, ToggleWindowFullscreen, ZoomWindow,
 };
 use music::TrackId;
 use music::features::Playcounts;
@@ -1763,6 +1763,8 @@ impl Render for Root {
                 MouseButton::Navigate(NavigationDirection::Forward),
                 |_, _, cx| forward(cx),
             )
+            // A toggle pressed twice in a row would open and close its screen mid-animation.
+            .throttle_toggles()
             .on_action(cx.listener(|_, _: &NavigateBack, _, cx| back(cx)))
             .on_action(cx.listener(|_, _: &NavigateForward, _, cx| forward(cx)))
             .on_action(cx.listener(|this, _: &OpenFilter, window, cx| this.open_filter(window, cx)))

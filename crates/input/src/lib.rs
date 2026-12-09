@@ -11,10 +11,12 @@ use ui::{
 };
 
 mod shortcuts;
+mod throttle;
 
 pub use shortcuts::{
     Section, Shortcut, assign, clear, keystroke_of, reset, shortcut, shortcuts, shown,
 };
+pub use throttle::Throttle;
 
 actions!(
     sonora,
