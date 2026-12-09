@@ -349,6 +349,10 @@ impl Listening {
         {
             providers.push(current.to_owned());
         }
+        let provider = session
+            .provider_slug()
+            .filter(|_| session.client().is_some())
+            .map(str::to_owned);
         let (name, image) = self.me(cx);
         Request::Join {
             version: VERSION,
@@ -356,6 +360,7 @@ impl Listening {
             name,
             image,
             providers,
+            provider,
             matching: true,
         }
     }
@@ -664,9 +669,18 @@ impl Listening {
                 self.matches.clear();
                 self.finding = None;
                 self.stranded = None;
-                // what plays here is another provider's now, so the session is played anew
-                if matching && self.waiting.is_none() {
-                    self.waiting = self.shared.clone();
+                // what plays here is another provider's now, so the session is played anew and
+                // the others see where this app listens
+                if matching {
+                    if self.waiting.is_none() {
+                        self.waiting = self.shared.clone();
+                    }
+                    let here = self.session.read(cx).provider_slug();
+                    if let (Some(link), Some(provider)) = (&self.link, here) {
+                        link.send(Request::Provider {
+                            provider: provider.to_owned(),
+                        });
+                    }
                 }
                 self.catch_up(cx);
             }

@@ -32,10 +32,14 @@ pub(crate) enum Request {
         name: String,
         image: Option<String>,
         providers: Vec<String>,
+        /// The provider this client listens on, which the others see beside its face.
+        provider: Option<String>,
         matching: bool,
     },
     /// What plays here now. `seq` counts this client's own states, which the server echoes.
     State { state: Box<Shared>, seq: u64 },
+    /// This client listens on `provider` now, after a switch in a `matching` session.
+    Provider { provider: String },
     /// Leaves the session, which ends it for everyone when the host leaves.
     Leave,
     /// Removes a member from the session this client hosts.
@@ -108,6 +112,9 @@ pub struct Member {
     #[serde(default)]
     pub image: Option<String>,
     pub host: bool,
+    /// The slug of the provider they listen on, when their app and the server said.
+    #[serde(default)]
+    pub provider: Option<String>,
 }
 
 /// Playback as one member shares it.

@@ -216,6 +216,7 @@ pub(crate) fn people(room: &Room) -> Vec<JamMember> {
             image: member.image.clone(),
             host: member.host,
             you: room.is_you(member),
+            provider: member.provider.clone(),
         })
         .collect();
     people.sort_by_key(|member| !member.host);
