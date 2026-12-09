@@ -16,16 +16,22 @@ use tidal::TidalProvider;
 use youtube::YouTubeProvider;
 
 /// Songs every service carries, chosen to cover a featured artist, a remaster, an accent and
-/// titles outside the Latin alphabet: the main artist and the title, as a person would type them.
-const SONGS: &[(&str, &str)] = &[
-    ("The Weeknd", "Blinding Lights"),
-    ("Queen", "Bohemian Rhapsody"),
-    ("Nirvana", "Smells Like Teen Spirit"),
-    ("Daft Punk", "Get Lucky"),
-    ("Billie Eilish", "bad guy"),
-    ("ROSALÍA", "DESPECHÁ"),
-    ("Mariya Takeuchi", "Plastic Love"),
-    ("Кино", "Группа крови"),
+/// titles outside the Latin alphabet: the main artist, the title and the album, as a person would
+/// type them. The album keeps the search on the artist's own release rather than a concert or a
+/// cover, the way the album of a shared song does.
+const SONGS: &[(&str, &str, &str)] = &[
+    ("The Weeknd", "Blinding Lights", "After Hours"),
+    ("Queen", "Bohemian Rhapsody", "A Night at the Opera"),
+    ("Nirvana", "Smells Like Teen Spirit", "Nevermind"),
+    ("Daft Punk", "Get Lucky", "Random Access Memories"),
+    (
+        "Billie Eilish",
+        "bad guy",
+        "WHEN WE ALL FALL ASLEEP, WHERE DO WE GO?",
+    ),
+    ("ROSALÍA", "DESPECHÁ", "MOTOMAMI"),
+    ("Mariya Takeuchi", "Plastic Love", "Variety"),
+    ("Кино", "Группа крови", "Группа крови"),
 ];
 
 /// A provider signed in from its stored session.
@@ -64,8 +70,8 @@ async fn tidal_finds_songs_by_isrc() -> Result<()> {
 #[ignore = "searches the catalogue through the stored YouTube Music session"]
 async fn youtube_finds_songs_by_name() -> Result<()> {
     let signed = sign_in(&YouTubeProvider::new()).await?;
-    for &(artist, title) in SONGS {
-        let found = find(&signed, &typed(artist, title)).await?;
+    for &(artist, title, album) in SONGS {
+        let found = find(&signed, &typed(artist, title, album)).await?;
         println!(
             "{}: {artist} - {title} is {}",
             signed.name,
@@ -100,8 +106,8 @@ async fn songs_cross_between_services() -> Result<()> {
 
     let mut missed = Vec::new();
     for from in &signed {
-        for &(artist, title) in SONGS {
-            let source = find(from, &typed(artist, title)).await?;
+        for &(artist, title, album) in SONGS {
+            let source = find(from, &typed(artist, title, album)).await?;
             let shared = SongRef::of(&source)
                 .context("the found song cannot be shared")?
                 .on(from.kind, &source);
@@ -134,8 +140,8 @@ async fn finds_by_isrc(provider: &dyn MusicProvider) -> Result<()> {
         .isrc
         .clone()
         .with_context(|| format!("{} offers no isrc lookup", signed.name))?;
-    for &(artist, title) in SONGS {
-        let found = find(&signed, &typed(artist, title)).await?;
+    for &(artist, title, album) in SONGS {
+        let found = find(&signed, &typed(artist, title, album)).await?;
         let isrc = found
             .meta
             .isrc
@@ -206,11 +212,11 @@ fn here(signed: &Signed) -> Here<'_> {
 }
 
 /// A song as a person would type it, with no length, so no cut of it is ruled out.
-fn typed(artist: &str, title: &str) -> SongRef {
+fn typed(artist: &str, title: &str, album: &str) -> SongRef {
     SongRef {
         title: title.to_owned(),
         artists: vec![artist.to_owned()],
-        album: String::new(),
+        album: album.to_owned(),
         duration: Duration::ZERO,
         isrc: None,
         explicit: false,
