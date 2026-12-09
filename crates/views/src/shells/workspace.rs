@@ -16,8 +16,8 @@ use ui::{
 };
 
 use crate::chrome::{
-    AppNotice, Chrome, Held, PlayerBar, SidebarLeft, SidebarRight, SwipeCue, TitleBarOptions,
-    sheet_frame,
+    AppNotice, Chrome, Footing, Held, PlayerBar, SidebarLeft, SidebarRight, SwipeCue,
+    TitleBarOptions, sheet_frame,
 };
 use crate::shells::Shell;
 
@@ -253,6 +253,18 @@ impl Shell for Workspace {
             sheet: true,
             content,
             transparent: false,
+        }
+    }
+
+    /// The player bar, or the island's pill while the bar floats. The island can stand off the
+    /// window's centre over the sheet, so the toasts centre on it and slide out from under it
+    /// whole. Root asks before the workspace renders, so that is where the island stood last
+    /// frame.
+    fn footing(&self, window: &Window, cx: &App) -> Footing {
+        let footing = Footing::bar(PlayerBar::top(window, cx));
+        match (PlayerBar::floating(window, cx), self.island_at) {
+            (true, Some((left, width))) => footing.across(left, width),
+            _ => footing,
         }
     }
 }

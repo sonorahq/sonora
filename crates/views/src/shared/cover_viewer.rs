@@ -23,7 +23,7 @@ use ui::{
 
 use state::{Outcome, SessionEvent, Shelf, Sonora, Toasts};
 
-use crate::chrome::Timeline;
+use crate::chrome::{Footing, Timeline};
 use crate::shared::hero::{COVER_FLIGHT, PageHero};
 use crate::shared::shelved::Shelved;
 
@@ -204,6 +204,15 @@ impl CoverViewer {
             }
         })
         .detach();
+        // A page left with the viewer open keeps it, unseen, so the toasts go back to the shell
+        // until the viewer renders open again.
+        cx.subscribe(
+            &router::trail(cx),
+            |_, _, _: &router::NavigationEvent, cx| Footing::lower(cx.entity_id(), cx),
+        )
+        .detach();
+        let me = cx.entity_id();
+        cx.on_release(move |_, cx| Footing::lower(me, cx)).detach();
         Self {
             open: None,
             shown: Sprung::at(0.),
@@ -437,6 +446,7 @@ impl Render for CoverViewer {
             self.grab = false;
         }
         let Some(closing) = self.open.as_ref().map(|open| open.closing) else {
+            Footing::lower(cx.entity_id(), cx);
             return div().into_any_element();
         };
         let target = match closing {
@@ -451,6 +461,13 @@ impl Render for CoverViewer {
         };
         let shown = self.shown.follow(target, spring, FADE_REST, window, cx);
         let stage = Stage::measure(window, cx);
+        // The toasts stand over the controls while the viewer is open, and go back to the
+        // player bar as it closes.
+        match closing {
+            false => Footing::open(window.viewport_size().height - stage.top - stage.controls)
+                .raise(cx.entity_id(), cx),
+            true => Footing::lower(cx.entity_id(), cx),
+        }
         if let Some(open) = self.open.as_mut().filter(|open| open.fresh) {
             // The flight reports its scale only once it has drawn, so the first frame starts
             // the corners from the hero cover's size, where the cover takes off.

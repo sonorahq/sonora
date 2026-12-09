@@ -6,8 +6,9 @@ use std::time::{Duration, Instant};
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    App, Context, DispatchPhase, Entity, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, Render, SpringConfig, Window, canvas, div, point, px, relative,
+    App, Context, DispatchPhase, Entity, EntityId, Global, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, SpringConfig, Window, canvas, div, point,
+    px,
 };
 use router::{Destination, SettingsPage, navigate};
 use state::{Outcome, Target, Toasts};
@@ -40,16 +41,49 @@ const DRIFT: f32 = 0.15;
 const FLING: Pixels = px(45.);
 /// How fast, in pixels per millisecond, a shorter drag right has to be to dismiss the toast.
 const FLICK: f32 = 0.11;
+/// How far below its place a toast that rises over open space sets off, and how far it sinks as
+/// it fades out, as a share of its height.
+const NUDGE: f32 = 0.4;
 /// How much of an exponential ease-out's opening speed a toast sets off with when it is sent
 /// somewhere. At 0 it gathers speed like a spring let go from rest, at 1 it starts at full speed,
 /// which looks abrupt.
 const ONSET: f32 = 0.5;
 
-/// The toasts above the player bar, piled with the newest in front. Pointing at the pile
-/// spreads it out and stops every toast's clock, and a toast dragged right far or fast enough
-/// is dismissed.
+/// The band along the window's foot that the screen on show keeps for its own controls, which
+/// the toasts stand above. Each shell declares its own through [`Shell`](crate::shells::Shell),
+/// and an overlay with controls of its own at the foot raises the toasts over them while it is
+/// open.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct Footing {
+    /// How far above the window's bottom edge the band reaches.
+    height: Pixels,
+    /// The stretch across the window the toasts centre on, as a left edge and a width. Without
+    /// one they centre on the window.
+    span: Option<(Pixels, Pixels)>,
+    /// Whether a surface fills the band across the toasts' whole width, so they slide out from
+    /// under its top edge. Over anything narrower a cut along that edge would show in thin air,
+    /// so there they rise a little as they fade in instead.
+    under: bool,
+}
+
+/// The footing an open overlay holds the toasts on, over whatever the shell under it declares,
+/// and the overlay that holds it.
+#[derive(Default)]
+struct Raised(Option<(EntityId, Footing)>);
+
+impl Global for Raised {}
+
+/// The toasts above the screen's own controls, piled with the newest in front. Pointing at the
+/// pile spreads it out and stops every toast's clock, and a toast dragged right far or fast
+/// enough is dismissed.
 pub struct ToastStack {
     toasts: Entity<Toasts>,
+    /// The footing the shell on show declares, which root hands over every frame.
+    footing: Footing,
+    /// How high the pile stands over the window's foot, following the footing's height so the
+    /// toasts rise and sink when the footing changes under them rather than jump. It is set
+    /// afresh whenever the pile empties, so a toast on its own enters at the footing.
+    floor: Option<Spring>,
     slots: Vec<Slot>,
     measured: Rc<RefCell<HashMap<usize, Pixels>>>,
     hovered: bool,
@@ -99,17 +133,101 @@ struct Spring {
     rest: f32,
 }
 
+impl Footing {
+    /// A bar `height` tall along the window's foot that spans the toasts, which they slide out
+    /// from under. The window's own edge is a bar of no height.
+    pub(crate) fn bar(height: Pixels) -> Self {
+        Self {
+            height,
+            span: None,
+            under: true,
+        }
+    }
+
+    /// Controls reaching `height` above the window's foot with open space around them, which the
+    /// toasts rise over as they fade in.
+    pub(crate) fn open(height: Pixels) -> Self {
+        Self {
+            height,
+            span: None,
+            under: false,
+        }
+    }
+
+    /// Centres the toasts on the stretch `width` wide from `left` rather than on the window.
+    pub(crate) fn across(mut self, left: Pixels, width: Pixels) -> Self {
+        self.span = Some((left, width));
+        self
+    }
+
+    /// Holds the toasts on this footing for as long as the overlay `owner` keeps it raised,
+    /// whatever the shell under the overlay declares. Raising the same footing again changes
+    /// nothing, so an overlay can raise it every frame it renders open.
+    pub(crate) fn raise(self, owner: EntityId, cx: &mut App) {
+        let raised = Some((owner, self));
+        if cx
+            .try_global::<Raised>()
+            .is_some_and(|held| held.0 == raised)
+        {
+            return;
+        }
+        cx.set_global(Raised(raised));
+    }
+
+    /// Hands the toasts back to the shell's footing, if the overlay `owner` was the one that
+    /// raised them.
+    pub(crate) fn lower(owner: EntityId, cx: &mut App) {
+        let held = cx
+            .try_global::<Raised>()
+            .is_some_and(|held| held.0.is_some_and(|(by, _)| by == owner));
+        if held {
+            cx.set_global(Raised(None));
+        }
+    }
+
+    /// How far below its resting place a toast `height` tall sets off, and how far it sinks
+    /// as it leaves: all the way under the surface it slides from, or a nudge over open space.
+    fn travel(&self, height: f32, below: f32) -> f32 {
+        match self.under {
+            true => height + below,
+            false => height * NUDGE,
+        }
+    }
+}
+
 impl ToastStack {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let toasts = Toasts::entity(cx);
         cx.observe(&toasts, |_, _, cx| cx.notify()).detach();
+        if cx.try_global::<Raised>().is_none() {
+            cx.set_global(Raised::default());
+        }
+        cx.observe_global::<Raised>(|_, cx| cx.notify()).detach();
         Self {
             toasts,
+            footing: Footing::bar(Pixels::ZERO),
+            floor: None,
             slots: Vec::new(),
             measured: Rc::new(RefCell::new(HashMap::new())),
             hovered: false,
             swipe: None,
         }
+    }
+
+    /// Takes the footing of the shell on show, which an open overlay's raised one still
+    /// overrides.
+    pub(crate) fn stand(&mut self, footing: Footing, cx: &mut Context<Self>) {
+        if self.footing != footing {
+            self.footing = footing;
+            cx.notify();
+        }
+    }
+
+    /// The footing the toasts stand on this frame.
+    fn footing(&self, cx: &App) -> Footing {
+        cx.try_global::<Raised>()
+            .and_then(|raised| raised.0)
+            .map_or(self.footing, |(_, footing)| footing)
     }
 
     fn expanded(&self) -> bool {
@@ -220,6 +338,7 @@ impl ToastStack {
         let slide = Springs::FLIGHT;
         let fade = Springs::SWAP_OUT;
         let below = clearance(cx) / px(1.);
+        let footing = self.footing(cx);
 
         for slot in &mut self.slots {
             if slot.leaving || shown.iter().any(|toast| toast.id == slot.toast.id) {
@@ -231,11 +350,11 @@ impl ToastStack {
                 // the swipe already sent it on its way
                 (true, _) => slot.opacity.aim(0., fade),
                 (false, true) => {
-                    slot.drop.aim(height + below, slide);
+                    slot.drop.aim(footing.travel(height, below), slide);
                     slot.opacity.aim(0., fade);
                 }
                 (false, false) => {
-                    slot.drop.aim(height * 0.4, slide);
+                    slot.drop.aim(height * NUDGE, slide);
                     slot.opacity.aim(0., fade);
                 }
             }
@@ -264,6 +383,7 @@ impl ToastStack {
         // no spring here overshoots: a toast covers most of the way at once and slows into place
         let settle = Springs::RESPONSIVE;
         let below = clearance(cx) / px(1.);
+        let footing = self.footing(cx);
         let mut order: Vec<usize> = (0..self.slots.len())
             .filter(|at| {
                 let slot = &self.slots[*at];
@@ -322,7 +442,7 @@ impl ToastStack {
 
             if !slot.entered {
                 slot.entered = true;
-                slot.rise.jump(rise - height - below);
+                slot.rise.jump(rise - footing.travel(height, below));
                 slot.rise.aim(rise, settle);
                 slot.opacity.aim(opacity, settle);
                 slot.scale.jump(scale);
@@ -512,8 +632,16 @@ impl Render for ToastStack {
                 self.swipe = None;
                 self.hold(cx);
             }
+            self.floor = None;
             return div();
         }
+        let footing = self.footing(cx);
+        let floor = self
+            .floor
+            .get_or_insert_with(|| Spring::at(footing.height / px(1.), PIXEL_REST));
+        floor.aim(footing.height / px(1.), Springs::RESPONSIVE);
+        floor.step(window, cx);
+        let floor = px(floor.now());
         let height = self.arrange(cx);
         // every spring asks for the next frame while it moves; a toast waiting to be measured or
         // to be dropped once it has faded asks here, since under reduced motion nothing moves
@@ -526,15 +654,18 @@ impl Render for ToastStack {
 
         let cards: Vec<Toast> = self.slots.iter().map(|slot| self.card(slot, cx)).collect();
 
-        // The stack hangs from the top of the player bar and clips there, so a toast entering or
-        // leaving slides out from under it rather than across.
+        // The stack hangs from the top of the band the screen keeps at its foot. Over a bar it
+        // clips there, so a toast entering or leaving slides out from under the bar rather than
+        // across it.
         div()
             .absolute()
-            .bottom(relative(1.))
-            .left_0()
-            .right_0()
+            .bottom(floor)
+            .map(|this| match footing.span {
+                Some((left, width)) => this.left(left).w(width),
+                None => this.left_0().right_0(),
+            })
             .h(window.viewport_size().height)
-            .overflow_hidden()
+            .when(footing.under, |this| this.overflow_hidden())
             .flex()
             .flex_col()
             .justify_end()
@@ -667,7 +798,7 @@ impl Spring {
     }
 }
 
-/// The space between the front toast and the top of the player bar.
+/// The space between the front toast and the top of the band the screen keeps at its foot.
 fn clearance(cx: &Context<ToastStack>) -> Pixels {
     cx.theme().metrics.pad * 2
 }
