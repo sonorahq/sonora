@@ -4418,18 +4418,26 @@ impl Library {
             return false;
         };
         // A read ahead that lands while the change runs holds the rows from before it, so the
-        // reads are dropped as it starts and again once it settles.
+        // reads are dropped as it starts and again before anyone hears it settled.
         for id in &invalidated {
             self.forget_ahead(id, cx);
         }
+        let catalog = self.session.read(cx).catalog(shelf);
+        let stale = invalidated.clone();
         let io = self.io.clone();
         self.playlist_task = Some(cx.spawn(async move |this, cx| {
-            let result = join(io.spawn(async move { mutation(client).await })).await;
+            let result = join(io.spawn(async move {
+                let result = mutation(client).await;
+                if let Some(catalog) = catalog {
+                    for id in &stale {
+                        catalog.forget_ahead(id).await;
+                    }
+                }
+                result
+            }))
+            .await;
             this.update(cx, |this, cx| {
                 this.playlist_task = None;
-                for id in &invalidated {
-                    this.forget_ahead(id, cx);
-                }
                 match result {
                     Ok(outcome) => {
                         on_result(this, Ok(outcome), cx);
