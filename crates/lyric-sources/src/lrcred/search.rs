@@ -8,7 +8,7 @@ use serde::Deserialize;
 
 use music::{LyricMatch, LyricsSearchSource, ReleaseDate};
 
-use super::{AGENT, LrcRed};
+use super::{AGENT, LrcRed, SOURCE};
 
 const ENDPOINT: &str = "https://lrc.red/search.json";
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -36,12 +36,16 @@ struct SearchHit {
 #[async_trait]
 impl LyricsSearchSource for LrcRed {
     fn name(&self) -> &'static str {
-        "lrc.red"
+        SOURCE
     }
 
     async fn search(&self, text: &str) -> Result<Vec<LyricMatch>> {
-        let mut cooldown = self.search_cooldown.lock().await;
-        if cooldown.is_some_and(|(start, wait)| start.elapsed() < wait) {
+        let cooling_down = self
+            .search_cooldown
+            .lock()
+            .await
+            .is_some_and(|(start, wait)| start.elapsed() < wait);
+        if cooling_down {
             bail!("lrc.red has rate limited lyrics search");
         }
 
@@ -59,7 +63,8 @@ impl LyricsSearchSource for LrcRed {
         let status = response.status();
         if status == StatusCode::TOO_MANY_REQUESTS {
             let value = response.headers().get(header::RETRY_AFTER);
-            *cooldown = Some((Instant::now(), retry_after(value, Timestamp::now())));
+            let cooldown = (Instant::now(), retry_after(value, Timestamp::now()));
+            *self.search_cooldown.lock().await = Some(cooldown);
             bail!("lrc.red has rate limited lyrics search");
         }
         if !status.is_success() {
