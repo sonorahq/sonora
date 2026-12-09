@@ -113,8 +113,10 @@ sonora → views → state → logic → lyrics → music → sound
   the pixel grid until it settles, text included, and lands it on the grid once it stops. Move
   things through layout (`left`, `top`, sizes), since a prepaint offset stays on whole pixels.
   Never smooth a motion with `pixel_snap(false)`, a whole-pixel layout plus a `layer_translate`
-  remainder or a minimum width. `pixel_snap(false)` stays for text that draws unhinted on
-  purpose, as the karaoke verse does.
+  remainder or a minimum width. A spring scroll is the exception, since its offset is applied
+  after layout: the lyrics sheet scrolls by whole pixels and draws the remainder with
+  `layer_translate`. `pixel_snap(false)` stays for text that draws unhinted on purpose, as the
+  karaoke verse does.
 - **Assets are picked up from their folder.** Drop an icon into `assets/icons/<pack>/` or a face
   into `assets/fonts/`. Call sites spell `"icons/<name>.svg"` and resolve it with `icons::path` at
   render.
