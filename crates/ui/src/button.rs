@@ -807,7 +807,6 @@ impl RenderOnce for Button {
             ),
         };
 
-        let has_icon = icon.is_some();
         let button = base
             .role(match tab {
                 true => gpui::accesskit::Role::Tab,
@@ -829,25 +828,13 @@ impl RenderOnce for Button {
             .gap(gap)
             .h(height)
             .px(padding)
-            // With an icon, half the room a reserved slot leaves goes before the icon, so the
-            // space before the icon matches the space after the label.
-            .when_some(inset.filter(|_| has_icon), |this, inset| {
-                this.pl(padding + inset)
-            })
             .rounded(radius)
             // Mid-resize the box is narrower or wider than what it holds, so the content keeps
             // its own width from the leading edge and the box clips it as it grows, all but a
             // trailing icon, which rides the trailing edge so it stays put beside a button
-            // pinned there. It leaves the pixel grid while it springs, so its edge glides instead
-            // of stepping a pixel at a time, and only its width keeps a fraction.
+            // pinned there.
             .when_some(resizing, |this, width| {
-                this.w(width)
-                    .h(window.pixel_snap(height))
-                    .px(window.pixel_snap(padding))
-                    .gap(window.pixel_snap(gap))
-                    .overflow_hidden()
-                    .justify_start()
-                    .pixel_snap(false)
+                this.w(width).overflow_hidden().justify_start()
             })
             .text_color(foreground)
             .when(small, |this| this.text_size(theme.text(Text::Label)))
@@ -882,6 +869,18 @@ impl RenderOnce for Button {
                     })
             })
             .when_some(icon, |this, path| {
+                // With a reserved slot, half the room it leaves goes before the icon, so the
+                // space before the icon matches the space after the label. The icon and the label
+                // move over together rather than the button changing its width.
+                let shifted = |icon: gpui::AnyElement| match inset {
+                    Some(inset) => div()
+                        .flex_none()
+                        .relative()
+                        .left(inset)
+                        .child(icon)
+                        .into_any_element(),
+                    None => icon,
+                };
                 let tinted = |presence: f32| foreground.opacity(presence.clamp(0., 1.));
                 let popped = |presence: f32| POP_FROM + (1. - POP_FROM) * presence;
                 let still = Pixels::ZERO;
@@ -910,14 +909,15 @@ impl RenderOnce for Button {
                             popped(left),
                             travel * moved,
                         );
-                        this.child(
+                        this.child(shifted(
                             div()
                                 .relative()
                                 .flex_none()
                                 .size(ICON)
                                 .child(coming)
-                                .child(going.absolute().top_0().left_0()),
-                        )
+                                .child(going.absolute().top_0().left_0())
+                                .into_any_element(),
+                        ))
                     }
                     None => {
                         // A blend fades each icon over half the swap, the new one first, so
@@ -936,60 +936,43 @@ impl RenderOnce for Button {
                                 }),
                             ),
                         };
-                        match gone {
-                            Some(gone) => this.child(
-                                div()
-                                    .relative()
-                                    .flex_none()
-                                    .size(ICON)
-                                    .child(shown)
-                                    .child(gone.absolute().top_0().left_0()),
-                            ),
-                            None => this.child(shown),
-                        }
+                        this.child(shifted(match gone {
+                            Some(gone) => div()
+                                .relative()
+                                .flex_none()
+                                .size(ICON)
+                                .child(shown)
+                                .child(gone.absolute().top_0().left_0())
+                                .into_any_element(),
+                            None => shown.into_any_element(),
+                        }))
                     }
                 }
             })
             .children(leading)
             .when_some(label, |this, label| match reserved.zip(inset) {
-                // The slot keeps the widest label's room and the label glides inside it, off the
-                // pixel grid so it moves by fractions rather than whole pixels. A label wider
-                // than what is left of the slot runs on into the padding for the moment it
-                // starts there.
-                Some(((slot, _), inset)) => {
-                    // With an icon the inset sits in the padding before it, so the slot gives that
-                    // room back and the label follows the icon directly.
-                    let (width, lead) = match has_icon {
-                        true => (slot - inset, Pixels::ZERO),
-                        false => (slot, inset),
-                    };
-                    this.child(
-                        div().flex_none().w(width).pixel_snap(false).child(
-                            div()
-                                .pixel_snap(false)
-                                .ml(lead)
-                                .whitespace_nowrap()
-                                .child(label),
-                        ),
-                    )
-                }
+                // The slot keeps the widest label's room and the label glides inside it, so the
+                // button keeps its width as the label changes. A label wider than what is left of
+                // the slot runs on into the padding for the moment it starts there.
+                Some(((slot, _), inset)) => this.child(
+                    div().flex_none().w(slot).child(
+                        div()
+                            .relative()
+                            .left(inset)
+                            .whitespace_nowrap()
+                            .child(label),
+                    ),
+                ),
                 // Mid-resize a trailing icon holds to the trailing edge, so the label takes what
                 // room is left before it and is cut there without an ellipsis, which would flicker
-                // as the room grows. The label leaves the pixel grid the box leaves only across:
-                // text off it both ways is drawn unhinted on a fractional baseline and would drop
-                // as the box starts to move and jump back as it lands.
+                // as the room grows.
                 None => {
                     let grows = trailing.is_some() || detail.is_some() || aside.is_some();
                     let text = div()
                         .min_w_0()
                         .when_else(
                             resizing.is_some(),
-                            |this| {
-                                this.overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .pixel_snap(true)
-                                    .pixel_snap_x(false)
-                            },
+                            |this| this.overflow_hidden().whitespace_nowrap(),
                             |this| this.truncate(),
                         )
                         .when(grows && beside.is_none(), |this| this.flex_1())

@@ -37,8 +37,6 @@ const CARD: SpringConfig = ui::spring(0.22, 0.);
 const CARD_PARTS: usize = 6;
 /// The smallest a layer may scale an icon, which a layer needs above zero.
 const MIN_SCALE: f32 = 0.01;
-/// How far off a whole pixel a moving item may be and still draw on it.
-const NEAR: f32 = 0.05;
 /// How faint a flying item's card is when it shows as its tile's button instead of its own
 /// figure.
 const BARE: f32 = 0.02;
@@ -116,9 +114,6 @@ const BELOW_RAMP: f32 = 0.35;
 const LABEL_SPAN: Pixels = px(400.);
 /// Smallest deviation from unity that still wraps an icon in a scaled layer.
 const SCALE_NEAR: f32 = 1e-3;
-/// Sub-thousandth device-pixel bias toward zero so float residuals in `frac + (whole - frac)`
-/// never tip a half-pixel `round_half_toward_zero` tie onto the next device pixel.
-const ROUND_BIAS: f32 = 1e-3;
 
 /// A held item as it is let go: the item, where it came from and where it was aimed.
 type LetGo = (Item, Option<(Slot, usize)>, Option<(Slot, usize)>);
@@ -139,9 +134,6 @@ pub(crate) struct Arranging {
     /// A just-dropped tile whose gap was still opening on release, kept growing smoothly to 1 so
     /// a quick drop never snaps its slot open in one frame.
     opening: RefCell<[Option<Opening>; Slot::ALL.len()]>,
-    /// Subpixel fraction left over from each slot's snapped animated gap this frame, so sibling
-    /// items, the slot outline and sections underneath glide smoothly together.
-    carry: Cell<[Pixels; Slot::ALL.len()]>,
     /// Where the held item drew last, in the window, with its pose, surface tint and velocity.
     drawn: Cell<Option<Drawn>>,
     /// How the held item's shape was moving as it drew last, so a flight carries the motion on
@@ -349,7 +341,6 @@ impl Arranging {
                     held: None,
                     gaps: Rc::default(),
                     opening: RefCell::default(),
-                    carry: Cell::new([Pixels::ZERO; Slot::ALL.len()]),
                     drawn: Cell::new(None),
                     momentum: Cell::new(None),
                     landing: Rc::default(),
@@ -874,7 +865,7 @@ impl Lift {
                 )
             }
             Some(gap) => (
-                [f32::from(window.pixel_snap(gap.bounds.origin.x)), free_y],
+                [f32::from(gap.bounds.origin.x), free_y],
                 [false, true],
                 [SHRINK, SHRINK],
             ),
@@ -928,9 +919,6 @@ impl Lift {
             arranging.momentum.set(Some(self.morph));
         }
         let dim = resting_dim(self.item, pose.solid, window, cx);
-        let settled = self.morph.0.iter().all(Sprung::resting)
-            && self.tint.resting()
-            && self.at.is_some_and(|at| at.iter().all(Sprung::resting));
         Overlay {
             item: self.item,
             pose,
@@ -939,7 +927,6 @@ impl Lift {
             opacity: dim,
             content: 1.,
             button: None,
-            settled,
             priority: 2,
         }
         .draw(window, cx)
@@ -1003,7 +990,6 @@ pub(crate) fn animate(window: &Window, cx: &App) {
     {
         this.landing.borrow_mut().take();
         *this.opening.borrow_mut() = Default::default();
-        this.carry.set([Pixels::ZERO; Slot::ALL.len()]);
     }
     let moving = Arranging::read(cx).is_some_and(|this| {
         this.landing.borrow().is_some()
@@ -1017,15 +1003,6 @@ pub(crate) fn animate(window: &Window, cx: &App) {
     if arranging(cx) && (cx.has_active_drag() || moving) {
         window.request_animation_frame();
     }
-}
-
-/// The subpixel remainder of `slot`'s animated gap on the current frame, for elements placed right
-/// after the slot so they glide in step with its outline and tiles.
-pub(crate) fn carry(slot: Slot, cx: &App) -> Pixels {
-    if !tiled(cx) {
-        return Pixels::ZERO;
-    }
-    Arranging::read(cx).map_or(Pixels::ZERO, |this| this.carry.get()[slot as usize])
 }
 
 /// The items `slot` holds now.
@@ -1225,43 +1202,13 @@ pub(crate) fn frame(slot: Slot, base: Stateful<Div>, window: &Window, cx: &App) 
     let safe = theme.metrics.pad * SAFE;
     let bar_inside = theme.metrics.pad * BAR_INSIDE;
     let bar_near = theme.metrics.pad * BAR_NEAR;
-    // The ground lies right under its items with their own corners, so it keeps clear of the
-    // window's edges and never moves what it holds.
-    let snap = |value: Pixels| window.pixel_snap(value);
     let radius = theme.radius;
-    let own = carry(slot, cx);
-    let above = match slot {
-        Slot::Library => carry(Slot::Sidebar, cx),
-        _ => Pixels::ZERO,
-    };
-    let smooth_edge = own != Pixels::ZERO || above != Pixels::ZERO;
     // The ground and its outline lie over the slot rather than around it, so they never move
     // what they hold. The outline is a solid line, since dashes laid out afresh as the slot
-    // grows shimmer along it. While a gap opens or closes, the moving edge leaves the pixel grid
-    // so it glides by fractions.
+    // grows shimmer along it.
     let outline = div()
         .absolute()
-        .map(|this| match (slot.stacks(), trailing(slot), smooth_edge) {
-            (_, _, false) => this.inset_0(),
-            (true, _, true) => this
-                .left_0()
-                .right_0()
-                .top(above)
-                .bottom(-(above + own))
-                .pixel_snap(false),
-            (false, true, true) => this
-                .top_0()
-                .bottom_0()
-                .right_0()
-                .left(-own)
-                .pixel_snap_x(false),
-            (false, false, true) => this
-                .top_0()
-                .bottom_0()
-                .left_0()
-                .right(-own)
-                .pixel_snap_x(false),
-        })
+        .inset_0()
         .rounded(radius)
         .bg(theme.foreground.opacity(GROUND * shown * outlined));
     // Its edge is dotted while the slot can take the held item and turns solid in the accent
@@ -1273,10 +1220,6 @@ pub(crate) fn frame(slot: Slot, base: Stateful<Div>, window: &Window, cx: &App) 
             .bottom(-EDGE_REACH)
             .left(-EDGE_REACH)
             .right(-EDGE_REACH)
-            .when(smooth_edge, |this| match slot.stacks() {
-                true => this.pixel_snap(false),
-                false => this.pixel_snap_x(false),
-            })
             .rounded(radius + EDGE_REACH)
             .border_1()
             .border_color(colour)
@@ -1295,7 +1238,7 @@ pub(crate) fn frame(slot: Slot, base: Stateful<Div>, window: &Window, cx: &App) 
         ));
     // An empty slot is already as large as one item, so the first one dropped in fills it
     // without the slot growing.
-    let one = |side: Pixels| snap(side * shown);
+    let one = |side: Pixels| side * shown;
     let item = item_size(slot, window, cx);
 
     base.role(Role::List)
@@ -1413,28 +1356,9 @@ pub(crate) fn tiles(slot: Slot, variant: Variant, window: &Window, cx: &App) -> 
     }
     let room = spacing(window);
     let alone = count == 1;
-    let right_anchored = trailing(slot);
-    let above = match slot {
-        Slot::Library => carry(Slot::Sidebar, cx),
-        _ => Pixels::ZERO,
-    };
-    let min_inner = match slot.stacks() {
-        true => item_size(slot, window, cx).height,
-        false => item_size(slot, window, cx).width,
-    };
-    let other_extent: Pixels = spots
-        .iter()
-        .enumerate()
-        .filter_map(|(index, spot)| match spot {
-            Spot::Item { item, .. } => Some((index, *item)),
-            Spot::Gap(_) => None,
-        })
-        .map(|(_, item)| expected_extent(item, slot, window, cx))
-        .sum::<Pixels>()
-        + room * count.saturating_sub(2) as f32;
 
     // Step whichever single animated hole or post-drop opening `slot` currently holds so we know
-    // its snapped layout span and subpixel remainder before drawing sibling tiles.
+    // its span before drawing the tiles beside it.
     let gap_place = spots.iter().position(|spot| matches!(spot, Spot::Gap(_)));
     let opening = match (gap_place, Arranging::read(cx)) {
         (None, Some(this)) => {
@@ -1475,55 +1399,30 @@ pub(crate) fn tiles(slot: Slot, variant: Variant, window: &Window, cx: &App) -> 
         ))
     });
     let active_span = match (gap_step, opening) {
-        (Some((place, (open, full, resting))), _) => {
+        (Some((place, (open, full, _))), _) => {
             let unit = axis_size(slot, full);
-            let (whole, frac) = match (alone, resting) {
-                (true, _) => (window.pixel_snap(unit), Pixels::ZERO),
-                (false, true) => (window.pixel_snap((unit + room) * open), Pixels::ZERO),
-                (false, false) => split_span((unit + room) * open, other_extent, min_inner, window),
+            let span = match alone {
+                true => unit,
+                false => (unit + room) * open,
             };
-            Some((place, whole, frac, full, resting))
+            Some((place, span, full))
         }
         (None, Some((place, open, full))) => {
-            let unit = axis_size(slot, full);
-            let base = other_extent - unit;
-            let (whole, frac) = split_span((unit + room) * open, base, min_inner, window);
-            Some((place, whole, frac, full, false))
+            Some((place, (axis_size(slot, full) + room) * open, full))
         }
         (None, None) => None,
     };
-    let slot_frac = active_span.map_or(Pixels::ZERO, |(_, _, frac, _, _)| frac);
-    if let Some(this) = Arranging::read(cx) {
-        let mut all = this.carry.get();
-        all[slot as usize] = slot_frac;
-        this.carry.set(all);
-    }
 
     // The slot spaces its items with margins rather than a gap, splitting `whole` once across the
-    // hole and its adjacent margin so both never round up independently in the same frame.
+    // hole and the margin beside it.
     let mut lead = room;
     let mut drawn = Vec::with_capacity(count);
     for (place, spot) in spots.into_iter().enumerate() {
-        let sibling_shift = match active_span {
-            Some((at, _, frac, _, _)) if frac != Pixels::ZERO => {
-                match (slot.stacks(), right_anchored) {
-                    (true, _) if place > at => point(Pixels::ZERO, above + frac),
-                    (true, _) => point(Pixels::ZERO, above),
-                    (false, true) if place < at => point(-frac, Pixels::ZERO),
-                    (false, false) if place > at => point(frac, Pixels::ZERO),
-                    _ => Point::default(),
-                }
-            }
-            _ => match slot.stacks() && above != Pixels::ZERO {
-                true => point(Pixels::ZERO, above),
-                false => Point::default(),
-            },
-        };
         let (element, margin) = match spot {
             Spot::Gap(held) => {
-                let (_, whole, frac, full, _) = active_span.expect("gap step exists");
+                let (_, whole, full) = active_span.expect("gap step exists");
                 let (size_along, margin) = match (alone, place) {
-                    (true, _) => (window.pixel_snap(axis_size(slot, full)), Pixels::ZERO),
+                    (true, _) => (axis_size(slot, full), Pixels::ZERO),
                     (false, 0) => {
                         let after = whole.min(room);
                         lead = after;
@@ -1534,7 +1433,7 @@ pub(crate) fn tiles(slot: Slot, variant: Variant, window: &Window, cx: &App) -> 
                         (whole - before, before)
                     }
                 };
-                let element = gap_element(slot, variant, held, full, size_along, frac, cx);
+                let element = gap_element(slot, variant, held, full, size_along, cx);
                 (element, margin)
             }
             Spot::Item { item, index, rest } => {
@@ -1544,12 +1443,11 @@ pub(crate) fn tiles(slot: Slot, variant: Variant, window: &Window, cx: &App) -> 
                     (slot, variant),
                     (index, rest),
                     (place, count),
-                    sibling_shift,
                     window,
                     cx,
                 );
                 if is_opening {
-                    let (_, whole, frac, full, _) = active_span.expect("opening step exists");
+                    let (_, whole, full) = active_span.expect("opening step exists");
                     let (size_along, margin) = match place {
                         0 => {
                             let after = whole.min(room);
@@ -1561,14 +1459,8 @@ pub(crate) fn tiles(slot: Slot, variant: Variant, window: &Window, cx: &App) -> 
                             (whole - before, before)
                         }
                     };
-                    let wrapped = opening_element(
-                        item,
-                        (slot, variant),
-                        full,
-                        (size_along, frac),
-                        element,
-                        cx,
-                    );
+                    let wrapped =
+                        opening_element(item, (slot, variant), full, size_along, element, cx);
                     (wrapped, margin)
                 } else {
                     let margin = match place {
@@ -1603,7 +1495,6 @@ fn tile(
     (slot, variant): (Slot, Variant),
     (index, rest): (usize, usize),
     (place, count): (usize, usize),
-    shift: Point<Pixels>,
     window: &Window,
     cx: &App,
 ) -> AnyElement {
@@ -1728,12 +1619,8 @@ fn tile(
                     window,
                     cx,
                 );
-                let from = point(
-                    window.pixel_snap(bounds.origin.x),
-                    window.pixel_snap(bounds.origin.y),
-                );
                 let tint = Tint::at(slot_tint(item, slot, false, window, cx));
-                Arranging::fly(item, (pose, from, tint, [0., 0.]), None, None, cx);
+                Arranging::fly(item, (pose, bounds.origin, tint, [0., 0.]), None, None, cx);
                 Arranging::face(slot, variant, cx);
             }
             remove(slot, index, cx);
@@ -1782,7 +1669,6 @@ fn tile(
     Flight::new(ElementId::Name(format!("panel-flight-{id}").into()), tile)
         .unscaled()
         .follows(lands.is_none() && reordered)
-        .shift(shift)
         .spring(Springs::REORDER)
         .reach(BADGE)
         .into_any_element()
@@ -1843,15 +1729,14 @@ fn step_gap(
     (open, full, resting)
 }
 
-/// Builds the empty hole element for `slot` at snapped extent `size_along`, keeping the recorded
-/// hole bounds centred on the painted animated gap so an entering bar icon never drifts off-centre.
+/// Builds the empty hole element for `slot` at extent `size_along`, keeping the recorded hole
+/// bounds centred on the painted animated gap so an entering bar icon never drifts off-centre.
 fn gap_element(
     slot: Slot,
     variant: Variant,
     held: Option<Item>,
     full: Size<Pixels>,
     size_along: Pixels,
-    frac: Pixels,
     cx: &App,
 ) -> AnyElement {
     let Some(gaps) = Arranging::gaps(cx) else {
@@ -1895,12 +1780,11 @@ fn gap_element(
     });
     let track = held.map(|_| {
         let gaps = gaps.clone();
-        let right_anchored = trailing(slot);
         canvas(
             move |bounds, _, _| {
                 if let Some(kept) = gaps.borrow_mut()[slot as usize].as_mut() {
                     let full = kept.bounds.size;
-                    let origin = centered_hole_origin(bounds, full, slot, right_anchored, frac);
+                    let origin = centered_hole_origin(bounds, full, slot);
                     kept.bounds = Bounds::new(origin, full);
                     kept.measured = true;
                 }
@@ -1930,14 +1814,13 @@ fn opening_element(
     item: Item,
     (slot, variant): (Slot, Variant),
     full: Size<Pixels>,
-    (size_along, frac): (Pixels, Pixels),
+    size_along: Pixels,
     tile: AnyElement,
     cx: &App,
 ) -> AnyElement {
     let landing = Arranging::read(cx).map(|this| this.landing.clone());
     let shape = Shape::of(variant);
     let bright = ink(item, slot, cx);
-    let right_anchored = trailing(slot);
     let track = landing.map(|landing| {
         canvas(
             move |bounds, _, _| {
@@ -1948,7 +1831,7 @@ fn opening_element(
                         true => size(bounds.size.width, full.height),
                         false => full,
                     };
-                    let origin = centered_hole_origin(bounds, full, slot, right_anchored, frac);
+                    let origin = centered_hole_origin(bounds, full, slot);
                     landing.to = Some((Bounds::new(origin, full), shape, Some(bright)));
                     landing.face = Some((slot, variant));
                 }
@@ -1979,58 +1862,15 @@ fn opening_element(
         .into_any_element()
 }
 
-/// Computes the window origin of a full-size item centred on an animated gap box `bounds`,
-/// accounting for the subpixel remainder `frac` on the slot's moving edge.
-fn centered_hole_origin(
-    bounds: Bounds<Pixels>,
-    full: Size<Pixels>,
-    slot: Slot,
-    right_anchored: bool,
-    frac: Pixels,
-) -> Point<Pixels> {
+/// The window origin of a full-size item centred on an animated gap box `bounds`.
+fn centered_hole_origin(bounds: Bounds<Pixels>, full: Size<Pixels>, slot: Slot) -> Point<Pixels> {
     match slot.stacks() {
-        true => point(
-            bounds.origin.x,
-            bounds.center().y + frac / 2. - full.height / 2.,
+        true => point(bounds.origin.x, bounds.center().y - full.height / 2.),
+        false => point(
+            bounds.center().x - full.width / 2.,
+            bounds.center().y - full.height / 2.,
         ),
-        false => {
-            let cx = match right_anchored {
-                true => bounds.center().x - frac / 2.,
-                false => bounds.center().x + frac / 2.,
-            };
-            point(cx - full.width / 2., bounds.center().y - full.height / 2.)
-        }
     }
-}
-
-/// Splits a slot's continuous animated `total` gap span into its snapped layout extent and the
-/// subpixel remainder that actually moves the slot past `min_inner`.
-fn split_span(
-    total: Pixels,
-    other_extent: Pixels,
-    min_inner: Pixels,
-    window: &Window,
-) -> (Pixels, Pixels) {
-    let whole = window.pixel_snap(total).max(Pixels::ZERO);
-    let raw = total - whole;
-    let active = other_extent + total;
-    let frac = if active <= min_inner {
-        Pixels::ZERO
-    } else if other_extent + whole <= min_inner {
-        active - min_inner
-    } else {
-        raw
-    };
-    let frac = match near_px(frac, window) {
-        true => Pixels::ZERO,
-        false => frac,
-    };
-    (whole, frac)
-}
-
-/// Whether `slot` grows leftward from a fixed trailing edge.
-fn trailing(slot: Slot) -> bool {
-    matches!(slot, Slot::TitleEnd | Slot::Player)
 }
 
 fn axis_size(slot: Slot, value: Size<Pixels>) -> Pixels {
@@ -2049,10 +1889,6 @@ fn expected_size(item: Item, slot: Slot, window: &Window, cx: &App) -> Size<Pixe
         }
         _ => item_size(slot, window, cx),
     }
-}
-
-fn expected_extent(item: Item, slot: Slot, window: &Window, cx: &App) -> Pixels {
-    axis_size(slot, expected_size(item, slot, window, cx))
 }
 
 /// The room every bar sets between its items, a whole number of device pixels, so a slot that
@@ -2077,49 +1913,14 @@ struct Overlay {
     opacity: f32,
     content: f32,
     button: Option<Div>,
-    settled: bool,
     priority: usize,
 }
 
 impl Overlay {
     fn draw(self, window: &Window, cx: &App) -> AnyElement {
-        let whole = window.pixel_snap_point(self.origin);
-        let raw_frac = self.origin - whole;
-        let snapped_size = size(
-            window.pixel_snap(self.pose.size.width),
-            window.pixel_snap(self.pose.size.height),
-        );
-        let on_grid = self.settled
-            && near_px(raw_frac.x, window)
-            && near_px(raw_frac.y, window)
-            && near_px(self.pose.size.width - snapped_size.width, window)
-            && near_px(self.pose.size.height - snapped_size.height, window);
-        let frac = match on_grid {
-            true => Point::default(),
-            false => raw_frac,
-        };
-        let pose = match on_grid {
-            true => Pose {
-                size: snapped_size,
-                ..self.pose
-            },
-            false => self.pose,
-        };
-        let inner = figure_at(
-            self.item,
-            pose,
-            self.fill,
-            self.content,
-            Some((frac, on_grid, window)),
-            cx,
-        );
+        let pose = self.pose;
         let shadow = (pose.lift > SCALE_NEAR).then(|| {
-            let mut drop = div()
-                .flex_none()
-                .w(pose.size.width)
-                .h(pose.size.height)
-                .rounded(pose.radius)
-                .shadow_lg();
+            let mut drop = div().absolute().inset_0().rounded(pose.radius).shadow_lg();
             if let Some(shadows) = drop.style().box_shadow.as_mut() {
                 for shadow in shadows.iter_mut() {
                     shadow.color = shadow.color.opacity(pose.lift);
@@ -2127,72 +1928,34 @@ impl Overlay {
             }
             drop
         });
-        let scale = window.scale_factor();
-        let pad = px(1. / scale);
-        let ceil_px = |value: Pixels| px((f32::from(value) * scale).ceil().max(1.) / scale);
-        let (pin, body) = match on_grid {
-            true => (
-                whole,
-                div()
-                    .flex_none()
-                    .relative()
-                    .w(pose.size.width)
-                    .h(pose.size.height)
-                    .rounded(pose.radius)
-                    .children(shadow.map(|drop| drop.absolute().inset_0()))
-                    .child(inner.clip_corners())
-                    .children(self.button),
-            ),
-            // Pad the layer wrapper by one device pixel on every side on exact device-pixel bounds
-            // so gpui's integer-truncated layer scissor never clips a fractional card's trailing
-            // border or anti-aliased edge while still compositing above sibling flight layers.
-            false => {
-                let outer_w = ceil_px(pose.size.width) + pad * 2.;
-                let outer_h = ceil_px(pose.size.height) + pad * 2.;
-                let card = div()
-                    .flex_none()
-                    .relative()
-                    .w(pose.size.width)
-                    .h(pose.size.height)
-                    .rounded(pose.radius)
-                    .child(inner)
-                    .children(self.button);
-                let wrapper = div()
-                    .relative()
-                    .w(outer_w)
-                    .h(outer_h)
-                    .pixel_snap(false)
-                    .children(
-                        shadow.map(|drop| drop.absolute().left(pad + frac.x).top(pad + frac.y)),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .rounded(pad)
-                            .clip_corners()
-                            .child(card.absolute().left(pad + frac.x).top(pad + frac.y)),
-                    );
-                (point(whole.x - pad, whole.y - pad), wrapper)
-            }
-        };
-        let body = match self.opacity < 1. {
-            true => body.opacity(self.opacity.clamp(0., 1.)),
-            false => body,
-        };
+        let body = div()
+            .absolute()
+            .left(self.origin.x)
+            .top(self.origin.y)
+            .w(pose.size.width)
+            .h(pose.size.height)
+            .rounded(pose.radius)
+            .when(self.opacity < 1., |this| {
+                this.opacity(self.opacity.clamp(0., 1.))
+            })
+            .children(shadow)
+            .child(figure_at(self.item, pose, self.fill, self.content, cx).clip_corners())
+            .children(self.button);
         deferred(WindowPin {
-            position: pin,
-            child: body.into_any_element(),
+            child: div()
+                .w(window.viewport_size().width)
+                .h(window.viewport_size().height)
+                .child(body)
+                .into_any_element(),
         })
         .with_priority(self.priority)
         .into_any_element()
     }
 }
 
-/// Lays out and prepaints `child` as its own root at an exact window origin `position`, keeping
-/// its unrounded taffy origin at `(0, 0)` regardless of parent alignment or display scale.
+/// Lays out and prepaints `child` as its own root at the window's origin, so what it places
+/// inside it lands where it says in the window whatever its parent's alignment.
 struct WindowPin {
-    position: Point<Pixels>,
     child: AnyElement,
 }
 
@@ -2232,7 +1995,7 @@ impl Element for WindowPin {
         cx: &mut App,
     ) -> Self::PrepaintState {
         self.child
-            .prepaint_as_root(self.position, AvailableSpace::min_size(), window, cx);
+            .prepaint_as_root(Point::default(), AvailableSpace::min_size(), window, cx);
     }
 
     fn paint(
@@ -2258,20 +2021,11 @@ pub(crate) fn figure(item: Item, pose: Pose, content: f32, cx: &App) -> Div {
         card(cx),
         pose.solid,
     );
-    figure_at(item, pose, tint, content, None, cx)
+    figure_at(item, pose, tint, content, cx)
 }
 
-/// Builds the card, icon and labels for `item` at `pose`. When `placed` is `Some((frac, on_grid,
-/// window))`, inner icons and text snap to device pixels relative to `frac` and take one subpixel
-/// layer translation so resizing never jitters text or double-resamples layers.
-fn figure_at(
-    item: Item,
-    pose: Pose,
-    tint: Hsla,
-    content: f32,
-    placed: Option<(Point<Pixels>, bool, &Window)>,
-    cx: &App,
-) -> Div {
+/// Builds the card, icon and labels for `item` at `pose`, its card filled with `tint`.
+fn figure_at(item: Item, pose: Pose, tint: Hsla, content: f32, cx: &App) -> Div {
     let theme = *cx.theme();
     let name = i18n::lookup(label(item), None);
     let Pose {
@@ -2309,8 +2063,7 @@ fn figure_at(
     };
     let icon_scale = (side / base).max(MIN_SCALE);
     let icon_scaled = (icon_scale - 1.).abs() > SCALE_NEAR;
-    let (icon_pos, icon_part) = place_part(centre - point(base / 2., base / 2.), placed);
-    let on_grid = placed.is_none_or(|(_, grid, _)| grid);
+    let icon_at = centre - point(base / 2., base / 2.);
 
     div()
         .relative()
@@ -2331,12 +2084,12 @@ fn figure_at(
                 .border_1()
                 .border_color(theme.border.opacity(fill * solid)),
         )
-        .child(placed_box(
-            icon_pos,
-            icon_part,
-            (base, Some(base)),
-            on_grid,
+        .child(
             div()
+                .absolute()
+                .left(icon_at.x)
+                .top(icon_at.y)
+                .size(base)
                 .when(icon_scaled, |this| this.layer_scale(icon_scale))
                 .child(
                     svg()
@@ -2348,7 +2101,7 @@ fn figure_at(
                             _ => content,
                         }),
                 ),
-        ))
+        )
         // A separator off its card is the rule it draws in a slot: level across a wide one,
         // upright in a narrow one. Its icon and its rule take turns, so it never shows as two.
         .when(item == Item::Separator && fill < 1., |this| {
@@ -2378,7 +2131,6 @@ fn figure_at(
         // or re-centres the glyphs.
         .when(beside > 0. && item != Item::Separator, |this| {
             let line = theme.metrics.control;
-            let (pos, part) = place_part(point(after, centre.y - line / 2.), placed);
             this.child(
                 div()
                     .absolute()
@@ -2387,35 +2139,30 @@ fn figure_at(
                     .left_0()
                     .right(ROW_INSET)
                     .overflow_hidden()
-                    .child(placed_box(
-                        pos,
-                        part,
-                        (LABEL_SPAN, Some(line)),
-                        on_grid,
+                    .child(
                         div()
+                            .absolute()
+                            .left(after)
+                            .top(centre.y - line / 2.)
+                            .w(LABEL_SPAN)
+                            .h(line)
                             .pl(gpui::rems(ROW_GAP))
                             .flex()
                             .items_center()
                             .opacity(beside * content)
                             .child(div().whitespace_nowrap().child(name.clone())),
-                    )),
+                    ),
             )
         })
         .when(below > 0., |this| {
             let tile = tile_size(cx);
             let caption_top = (tile.height * TILE_CAPTION).round();
-            let target_y = match placed {
-                Some((_, _, window)) => window.pixel_snap(caption_top),
-                None => caption_top,
-            };
-            let caption_y = target_y * (size.height / tile.height);
-            let (pos, part) = place_part(point((size.width - tile.width) / 2., caption_y), placed);
-            this.child(placed_box(
-                pos,
-                part,
-                (tile.width, None),
-                on_grid,
+            this.child(
                 div()
+                    .absolute()
+                    .left((size.width - tile.width) / 2.)
+                    .top(caption_top * (size.height / tile.height))
+                    .w(tile.width)
                     .px(theme.metrics.pad)
                     .text_center()
                     .text_size(theme.text(Text::Label))
@@ -2423,61 +2170,14 @@ fn figure_at(
                     .opacity(below * content)
                     .truncate()
                     .child(name),
-            ))
+            )
         })
 }
 
-/// Places `inner` at unrounded local `pos` inside an off-grid card so `at + pos` lands on an
-/// exact device pixel before `inner` re-enters pixel snapping and applies its single subpixel
-/// translation `part`. Putting `pixel_snap(true)` on the same node as `left`/`top` would
-/// pre-round `pos` before adding `at`, shifting the child by a pixel whenever `at` crosses half
-/// a pixel.
-fn placed_box(
-    pos: Point<Pixels>,
-    part: Point<Pixels>,
-    (width, height): (Pixels, Option<Pixels>),
-    on_grid: bool,
-    inner: Div,
-) -> Div {
-    let inner = inner
-        .w_full()
-        .when_some(height, |this, height| this.h(height))
-        .when(!on_grid, |this| this.pixel_snap(true))
-        .when(part != Point::default(), |this| this.layer_translate(part));
-    div()
-        .absolute()
-        .left(pos.x)
-        .top(pos.y)
-        .w(width)
-        .when_some(height, |this, height| this.h(height))
-        .child(inner)
-}
-
-/// Computes `(local_offset, layer_fraction)` for a child inside a figure positioned at fractional
-/// device-pixel offset `frac` from a whole-device-pixel root origin, so its layout lands on an
-/// exact device pixel and its single layer translation supplies the subpixel remainder.
-fn place_part(
-    local: Point<Pixels>,
-    placed: Option<(Point<Pixels>, bool, &Window)>,
-) -> (Point<Pixels>, Point<Pixels>) {
-    let Some((frac, on_grid, window)) = placed else {
-        return (point(local.x.round(), local.y.round()), Point::default());
-    };
-    if on_grid {
-        return (window.pixel_snap_point(local), Point::default());
-    }
-    let (whole, part) = snap_split(frac + local, window);
-    let bias = px(ROUND_BIAS / window.scale_factor());
-    (
-        point(whole.x - frac.x - bias, whole.y - frac.y - bias),
-        part,
-    )
-}
-
-/// Aligns `pose.centre` so its icon top-left lands on the device pixel taffy picks for the
-/// matching static button or tile, avoiding a subpixel step on handover at fractional scales.
-/// Title bar buttons sit inside an odd-parity bordered bar, so their icon's vertical snap uses
-/// the bar's unrounded centre rather than the button's already-snapped top edge.
+/// Aligns `pose.centre` so its icon top-left lands on the device pixel layout picks for the
+/// matching static button or tile, so the handover between them never steps a pixel at
+/// fractional scales. A title bar button sits inside an odd-parity bordered bar, so its icon
+/// follows the bar's unrounded centre rather than the button's rounded top edge.
 fn snap_icon_centre(mut pose: Pose, slot: Option<Slot>, window: &Window, cx: &App) -> Pose {
     let half = pose.icon / 2.;
     let icon_x = window.pixel_snap(pose.centre.x - half);
@@ -2573,21 +2273,6 @@ fn resting_dim(item: Item, solid: f32, window: &Window, cx: &App) -> f32 {
     match !present(item, window, cx) {
         true => RESTING + (1. - RESTING) * solid.clamp(0., 1.),
         false => 1.,
-    }
-}
-
-/// Whether `delta` is small enough in device pixels to snap cleanly to zero.
-fn near_px(delta: Pixels, window: &Window) -> bool {
-    f32::from(delta).abs() * window.scale_factor() < NEAR
-}
-
-/// `at` split into the nearest device pixel and the subpixel remainder past it.
-fn snap_split(at: Point<Pixels>, window: &Window) -> (Point<Pixels>, Point<Pixels>) {
-    let whole = window.pixel_snap_point(at);
-    let part = at - whole;
-    match near_px(part.x, window) && near_px(part.y, window) {
-        true => (whole, Point::default()),
-        false => (whole, part),
     }
 }
 
@@ -2735,12 +2420,7 @@ pub(crate) fn flying(window: &Window, cx: &App) -> Option<AnyElement> {
             };
             let pose = landing.morph.follow(target_pose, LAND, window, cx);
             let fill_colour = landing.tint.follow(target_tint, window, cx);
-            // A tile draws on whole device pixels once its slot stops opening, so land on that
-            // exact pixel while tracking the centred fractional hole while the slot opens.
-            let to = match slot_opening {
-                true => bounds.origin,
-                false => window.pixel_snap_point(bounds.origin),
-            };
+            let to = bounds.origin;
             let [x, y] = &mut landing.at;
             let x = x.follow(f32::from(to.x), LAND, MORPH_REST, window, cx);
             let y = y.follow(f32::from(to.y), LAND, MORPH_REST, window, cx);
@@ -2832,7 +2512,6 @@ pub(crate) fn flying(window: &Window, cx: &App) -> Option<AnyElement> {
             opacity: shown,
             content,
             button,
-            settled: morph_settled && landing.at.iter().all(Sprung::resting),
             priority: 1,
         }
         .draw(window, cx),
