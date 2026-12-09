@@ -1165,6 +1165,8 @@ pub struct TableState<S: TableSource> {
     prefetched: Rc<RefCell<Option<Upcoming>>>,
     /// Draws the table again for the hover light on its rows. See [`Pulse`].
     pulse: Entity<Pulse>,
+    /// The head, which replays while only the scroll moved. See [`TableHead`].
+    head: Entity<TableHead<S>>,
 }
 
 /// An empty view a table draws among its rows. Notifying it draws the table again, as the hover
@@ -1174,6 +1176,41 @@ struct Pulse;
 impl Render for Pulse {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         Empty
+    }
+}
+
+/// The head of a table drawn as a cached view of its own. While the head sticks to the top of
+/// the viewport a scroll leaves it where it stands, so it replays instead of building every
+/// column again. The table draws it without its cache whenever its look changed.
+struct TableHead<S: TableSource> {
+    table: WeakEntity<TableState<S>>,
+    look: HeadLook,
+}
+
+/// Everything the head shows that can change while its table's generation stays, compared by
+/// the table each frame.
+#[derive(Clone, Default, PartialEq)]
+struct HeadLook {
+    generation: u64,
+    head: Pixels,
+    top: Corners<Pixels>,
+    /// Each column's width and the width of its contents.
+    widths: Vec<(Pixels, Pixels)>,
+    /// The measured width of each column's title.
+    titles: Vec<Pixels>,
+    moving: Option<(usize, usize)>,
+    frosted: bool,
+}
+
+impl<S: TableSource> Render for TableHead<S> {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(table) = self.table.upgrade() else {
+            return Empty.into_any_element();
+        };
+        let (head, top) = (self.look.head, self.look.top);
+        table
+            .update(cx, |table, cx| table.header(head, top, window, cx))
+            .into_any_element()
     }
 }
 
@@ -1248,6 +1285,7 @@ impl<S: TableSource> Focusable for TableState<S> {
 impl<S: TableSource> TableState<S> {
     pub fn new(delegate: TableDelegate<S>, cx: &mut Context<Self>) -> Self {
         cx.observe_self(|this, _| this.generation += 1).detach();
+        let table = cx.entity().downgrade();
         Self {
             delegate,
             viewport: Viewport::default(),
@@ -1267,6 +1305,10 @@ impl<S: TableSource> TableState<S> {
             generation: 0,
             prefetched: Rc::default(),
             pulse: cx.new(|_| Pulse),
+            head: cx.new(|_| TableHead {
+                table,
+                look: HeadLook::default(),
+            }),
         }
     }
 
@@ -1970,6 +2012,7 @@ impl<S: TableSource> TableState<S> {
             .relative()
             .flex()
             .flex_none()
+            .w_full()
             .h(head)
             .when_else(
                 blurring(cx),
@@ -2162,6 +2205,46 @@ impl<S: TableSource> TableState<S> {
                         .bg(theme.foreground),
                 )
             })
+    }
+
+    /// The head through its [`TableHead`], drawn without its cache on the frame its look
+    /// changed.
+    fn head_view(
+        &self,
+        head: Pixels,
+        top: Corners<Pixels>,
+        frosted: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let look = HeadLook {
+            generation: self.generation,
+            head,
+            top,
+            widths: (0..self.delegate.columns.len())
+                .map(|ix| {
+                    (
+                        self.delegate.columns[ix].width,
+                        self.delegate.inner_width(ix),
+                    )
+                })
+                .collect(),
+            titles: self.delegate.heads.clone(),
+            moving: self.moving,
+            frosted,
+        };
+        let changed = self.head.update(cx, |view, _| {
+            let changed = view.look != look;
+            view.look = look;
+            changed
+        });
+        match changed {
+            true => self.head.clone().into_any_element(),
+            false => self
+                .head
+                .clone()
+                .cached(StyleRefinement::default().w_full().h(head))
+                .into_any_element(),
+        }
     }
 
     /// The rows and headings on screen, each row through a [`TableRow`] that replays moved
@@ -2870,7 +2953,7 @@ impl<S: TableSource> Render for TableState<S> {
                     .when_some(backdrop, |this, backdrop| this.bg(backdrop))
                     .rounded_tl(top.top_left)
                     .rounded_tr(top.top_right)
-                    .child(self.header(head, top, window, cx)),
+                    .child(self.head_view(head, top, frosted, cx)),
             )
             .when_some(context_menu, |this, menu| this.child(menu))
             .when_some(column_menu, |this, menu| this.child(menu))
