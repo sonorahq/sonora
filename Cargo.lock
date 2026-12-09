@@ -4307,6 +4307,7 @@ dependencies = [
  "async-trait",
  "base64 0.23.1",
  "flate2",
+ "jiff",
  "log",
  "lyrics",
  "music",
@@ -4328,6 +4329,8 @@ dependencies = [
  "music",
  "pinyin",
  "roxmltree 0.21.2",
+ "unicode-normalization",
+ "unicode-segmentation",
 ]
 
 [[package]]

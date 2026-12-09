@@ -1,24 +1,29 @@
+mod lyrics;
+
 use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Entity, FocusHandle, Focusable, FontWeight, MouseButton,
-    MouseDownEvent, Pixels, Point, Render, ScrollHandle, SharedString, WeakEntity, Window, div,
+    AnyElement, App, ClickEvent, Context, Div, Entity, FocusHandle, Focusable, FontWeight,
+    MouseButton, MouseDownEvent, Pixels, Point, Render, ScrollHandle, SharedString, WeakEntity,
+    Window, div, point,
 };
 use i18n::t;
 use input::{SEARCH_CONTEXT, SearchQueue};
 use music::{Album, Playlist, SavedArtist, Track};
 use state::{
-    AlbumHit, ArtistHit, Genres, Hit, Kind, Listed, Network, Playback, PlaylistHit, Search, Sonora,
+    AlbumHit, ArtistHit, Genres, Hit, Kind, Listed, LyricsSearch, LyricsSearchAccess, Network,
+    Playback, PlaylistHit, Search, SearchMode, Sonora,
 };
 use ui::ActiveTheme as _;
 use ui::Input;
 use ui::{
-    Activate, Button, Card, Cascade, Deck, Deselect, Dismiss, Dropdown, InlineLinks, Label,
-    Pinnable, Popup, Room, Scrollbar, Scroller, SelectLeft, SelectNext, SelectPrevious,
-    SelectRight, Separator, Submit, Text, Unfold, VAST, scrolled, snapped,
+    Activate, Button, Card, Cascade, Deck, Deselect, Dismiss, Dropdown, FORM_CONTEXT, InlineLinks,
+    Label, NextField, Pinnable, Popup, PreviousField, Room, Scrollbar, Scroller, SelectLeft,
+    SelectNext, SelectPrevious, SelectRight, Separator, Submit, TabBar, Text, Unfold, VAST,
+    scrolled, snapped,
 };
 
 use crate::chrome::{Chrome, Sides};
@@ -103,6 +108,10 @@ impl Offer {
 /// and only Enter or the Search button asks `search` for the full results the page lists.
 pub(crate) struct SearchView {
     input: Entity<Input>,
+    /// Keeps lyric phrases outside the catalogue suggestions and history.
+    lyrics_input: Entity<Input>,
+    lyrics_search: Entity<LyricsSearch>,
+    lyrics_scroll: Entity<Scrollbar>,
     search: Entity<Search>,
     suggestions: Entity<Search>,
     /// The text the field last held, so a change of caret or selection is not taken for typing.
@@ -170,7 +179,17 @@ impl SearchView {
             Input::new("search-placeholder", cx)
                 .icon("icons/search.svg")
                 .clearable()
+                .tab_stop()
         });
+        let lyrics_input = cx.new(|cx| {
+            Input::new("search-lyrics-placeholder", cx)
+                .icon("icons/search.svg")
+                .clearable()
+                .tab_stop()
+        });
+        let lyrics_search = Sonora::global(cx).lyrics_search.clone();
+        cx.observe(&lyrics_search, |_, _, cx| cx.notify()).detach();
+        cx.observe(&lyrics_input, |_, _, cx| cx.notify()).detach();
 
         cx.observe(&input, |this, input, cx| {
             let query = input.read(cx).text().to_owned();
@@ -239,6 +258,9 @@ impl SearchView {
 
         Self {
             input,
+            lyrics_input,
+            lyrics_search,
+            lyrics_scroll: cx.new(|_| Scrollbar::new(ScrollHandle::new()).watching(me)),
             search,
             suggestions,
             typed: String::new(),
@@ -270,13 +292,19 @@ impl SearchView {
     pub(crate) fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.dismissed = true;
         self.pick = None;
-        self.input.update(cx, |input, cx| input.focus(window, cx));
+        let input = match self.lyrics_search.read(cx).mode() {
+            SearchMode::Catalog => &self.input,
+            SearchMode::Lyrics => &self.lyrics_input,
+        };
+        input.update(cx, |input, cx| input.focus(window, cx));
         cx.notify();
     }
 
     /// Fills the field with `query` and runs the full search for it, as if it had been typed
     /// and submitted here. The quick search hands its query over this way.
     pub(crate) fn search_for(&mut self, query: &str, cx: &mut Context<Self>) {
+        self.lyrics_search
+            .update(cx, |search, cx| search.set_mode(SearchMode::Catalog, cx));
         self.typed = query.to_owned();
         self.input
             .update(cx, |input, cx| input.set_text(query.to_owned(), cx));
@@ -626,6 +654,107 @@ impl SearchView {
             .flex_none()
             .map(|this| gutter.pad(this))
             .into_any_element()
+    }
+
+    /// Switches modes without sharing the two fields' text.
+    fn mode_tabs(&self, gutter: Sides, cx: &Context<Self>) -> impl IntoElement {
+        let chosen = self.lyrics_search.read(cx).mode();
+        let tabs = [
+            (SearchMode::Catalog, t!("search-mode-catalog")),
+            (SearchMode::Lyrics, t!("search-mode-lyrics")),
+        ];
+        div().map(|this| gutter.pad(this)).flex().child(
+            TabBar::segmented(
+                "search-mode",
+                tabs,
+                chosen,
+                cx.listener(|this, mode: &SearchMode, window, cx| {
+                    this.context_menu = None;
+                    this.lyrics_search
+                        .update(cx, |search, cx| search.set_mode(*mode, cx));
+                    this.focus(window, cx);
+                }),
+            )
+            .name(t!("search-mode"))
+            .tab_stops(),
+        )
+    }
+
+    /// Submits the lyric field through the same action for Enter and the search button.
+    fn submit_lyrics(&mut self, cx: &mut Context<Self>) {
+        let text = self.lyrics_input.read(cx).text().to_owned();
+        self.lyrics_scroll
+            .read(cx)
+            .scroll()
+            .set_offset(point(Pixels::ZERO, Pixels::ZERO));
+        self.lyrics_search
+            .update(cx, |search, cx| search.submit(&text, cx));
+    }
+
+    /// The lyric field listens for Enter without registering the catalogue's result shortcuts.
+    fn lyrics_page(&self, gutter: Sides, cx: &Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let permitted = self.lyrics_search.read(cx).access() == LyricsSearchAccess::Allowed;
+        Self::page_frame(cx)
+            .track_focus(&self.focus)
+            .child(self.mode_tabs(gutter, cx))
+            .child(
+                div()
+                    .map(|this| gutter.pad(this))
+                    .flex()
+                    .items_center()
+                    .gap(theme.metrics.pad)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .key_context(SEARCH_CONTEXT)
+                            .on_action(
+                                cx.listener(|this, _: &Submit, _, cx| this.submit_lyrics(cx)),
+                            )
+                            .child(self.lyrics_input.clone()),
+                    )
+                    .child(
+                        Button::new("search-lyrics-submit")
+                            .icon("icons/search.svg")
+                            .label(t!("search-submit"))
+                            .primary()
+                            .h(theme.metrics.field)
+                            .tab_index(0)
+                            .disabled(
+                                !permitted || self.lyrics_input.read(cx).text().trim().is_empty(),
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.submit_lyrics(cx))),
+                    ),
+            )
+            .child(
+                div()
+                    .map(|this| gutter.pad(this))
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .child(lyrics::Results::new(
+                        &self.lyrics_search,
+                        &self.lyrics_scroll,
+                    )),
+            )
+            .into_any_element()
+    }
+
+    /// Moves between the mode tabs, field and applicable controls without using the result cursor.
+    fn page_frame(cx: &App) -> Div {
+        let metrics = cx.theme().metrics;
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .gap(metrics.pad)
+            .pt(metrics.inset)
+            .tab_group()
+            .key_context(FORM_CONTEXT)
+            .on_action(|_: &NextField, window, cx| window.focus_next(cx))
+            .on_action(|_: &PreviousField, window, cx| window.focus_prev(cx))
     }
 
     fn select_next(&mut self, _: &SelectNext, window: &mut Window, cx: &mut Context<Self>) {
@@ -1432,6 +1561,10 @@ impl Render for SearchView {
             true => (width - VAST) / 2.,
             false => Pixels::ZERO,
         };
+        let gutter = Chrome::sides(pad + inset, window, cx);
+        if self.lyrics_search.read(cx).mode() == SearchMode::Lyrics {
+            return self.lyrics_page(gutter, cx);
+        }
         let asked = !self.search.read(cx).query().trim().is_empty();
         let context_menu = self.context_menu.clone().map(|(target, position)| {
             let menu = match target {
@@ -1470,7 +1603,6 @@ impl Render for SearchView {
             }))
         });
 
-        let gutter = Chrome::sides(pad + inset, window, cx);
         let results = match self.failure(asked, gutter, cx) {
             Some(failure) => failure,
             None => match (asked, stacked) {
@@ -1490,31 +1622,36 @@ impl Render for SearchView {
             },
         };
 
-        div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .gap_6()
-            .pt(pad)
-            .key_context(SEARCH_CONTEXT)
-            .track_focus(&self.focus)
-            .on_action(cx.listener(Self::select_next))
-            .on_action(cx.listener(Self::select_previous))
-            .on_action(cx.listener(Self::select_left))
-            .on_action(cx.listener(Self::select_right))
-            .on_action(cx.listener(Self::activate_hit))
-            .on_action(cx.listener(Self::queue_hit))
-            .on_action(cx.listener(Self::deselect_hit))
-            .on_action(cx.listener(Self::submit))
-            .on_action(cx.listener(Self::dismiss))
-            .child(self.field(gutter, window, cx))
-            .when(!stacked, |this| {
-                this.children(
-                    self.best(cx)
-                        .map(|best| div().map(|this| gutter.pad(this)).child(best)),
-                )
-            })
-            .child(results)
-            .when_some(context_menu, |this, menu| this.child(menu))
+        Self::page_frame(cx)
+            .child(self.mode_tabs(gutter, cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .gap_6()
+                    .key_context(SEARCH_CONTEXT)
+                    .track_focus(&self.focus)
+                    .on_action(cx.listener(Self::select_next))
+                    .on_action(cx.listener(Self::select_previous))
+                    .on_action(cx.listener(Self::select_left))
+                    .on_action(cx.listener(Self::select_right))
+                    .on_action(cx.listener(Self::activate_hit))
+                    .on_action(cx.listener(Self::queue_hit))
+                    .on_action(cx.listener(Self::deselect_hit))
+                    .on_action(cx.listener(Self::submit))
+                    .on_action(cx.listener(Self::dismiss))
+                    .child(self.field(gutter, window, cx))
+                    .when(!stacked, |this| {
+                        this.children(
+                            self.best(cx)
+                                .map(|best| div().map(|this| gutter.pad(this)).child(best)),
+                        )
+                    })
+                    .child(results)
+                    .when_some(context_menu, |this, menu| this.child(menu)),
+            )
+            .into_any_element()
     }
 }

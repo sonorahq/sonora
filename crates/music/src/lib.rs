@@ -45,12 +45,12 @@ pub use models::SearchPart;
 pub use models::{
     Album, AlbumCatalogue, AlbumDetail, Arrival, Artist, ArtistCatalogue, ArtistProfile, ArtistRef,
     Comment, Contributor, CoverSize, Credit, CreditSection, Engagement, Fan, Fans, Featured, Filed,
-    Found, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, ImportedPlaylist, Lyrics,
-    LyricsHit, LyricsLane, LyricsLine, LyricsQuery, LyricsWord, Meta, Mixed, OutlineEntry,
-    PinOutcome, PinTarget, PinTargetKind, Playlist, PlaylistDetail, PlaylistFolder, Plays,
-    RadioStation, ReleaseType, RomanizedText, SavedArtist, ScanDepth, ScanReport, SectionLink,
-    SkipSegment, StationDraft, Track, TrackKey, TrackMeta, TrackNotes, TrackTags, UpcomingRelease,
-    UserDetail, UserProfile, Voice, WritingSystem, share_text,
+    Found, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, ImportedPlaylist, Isrc,
+    LyricMatch, Lyrics, LyricsHit, LyricsLane, LyricsLine, LyricsQuery, LyricsWord, MatchKey, Meta,
+    Mixed, OutlineEntry, PinOutcome, PinTarget, PinTargetKind, Playlist, PlaylistDetail,
+    PlaylistFolder, Plays, RadioStation, ReleaseType, RomanizedText, SavedArtist, ScanDepth,
+    ScanReport, SectionLink, SkipSegment, StationDraft, Track, TrackKey, TrackMeta, TrackNotes,
+    TrackTags, UpcomingRelease, UserDetail, UserProfile, Voice, WritingSystem, share_text,
 };
 pub use redact::redact;
 pub use smart::{
@@ -632,6 +632,15 @@ pub trait MusicApi: Send + Sync {
 pub trait LyricsProvider: Send + Sync {
     fn name(&self) -> &'static str;
     async fn search(&self, query: &LyricsQuery) -> Result<Vec<LyricsHit>>;
+}
+
+/// Finds recordings by the words they contain, independently of any music provider.
+#[async_trait]
+pub trait LyricsSearchSource: Send + Sync {
+    fn name(&self) -> &'static str;
+
+    /// Returns the first page of matches with the excerpts reported by the source.
+    async fn search(&self, text: &str) -> Result<Vec<LyricMatch>>;
 }
 
 /// What an engine is started with. `equalizer` is shared rather than copied: the engine keeps

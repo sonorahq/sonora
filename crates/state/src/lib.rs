@@ -23,6 +23,7 @@ mod links;
 mod listening;
 mod logging;
 mod lyrics;
+mod lyrics_search;
 mod mosaic;
 mod network;
 mod on_air;
@@ -90,6 +91,10 @@ pub use listening::{CODE_LENGTH as SESSION_CODE_LENGTH, Listening, Member as Roo
 pub use logging::log_file;
 pub use logic::live::ListenMode;
 pub use lyrics::{Lyrics, LyricsState};
+pub use lyrics_search::{
+    LyricResolution, LyricSearchRow, LyricsSearch, LyricsSearchAccess, LyricsSearchError,
+    LyricsSearchState, SearchMode,
+};
 pub use music::connect::{Elsewhere, Repeat};
 pub use network::{Network, Reconnected};
 pub use outline::{Filed, Folder, Outline};
@@ -145,7 +150,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use gpui::{App, AppContext as _, Context, Entity, Global, Task};
-use music::{LyricsProvider, MusicProvider};
+use music::{LyricsProvider, LyricsSearchSource, MusicProvider};
 use tokio::runtime::Runtime;
 use tokio::task::JoinHandle;
 
@@ -314,6 +319,7 @@ pub struct Sonora {
     pub listening: Entity<Listening>,
     pub history: Entity<History>,
     pub lyrics: Entity<Lyrics>,
+    pub lyrics_search: Entity<LyricsSearch>,
     pub network: Entity<Network>,
     pub outputs: Entity<Outputs>,
     pub pins: Entity<Pins>,
@@ -362,6 +368,7 @@ pub fn init(
     providers: Vec<Arc<dyn MusicProvider>>,
     local_provider: Arc<dyn MusicProvider>,
     lyrics_providers: Vec<Arc<dyn LyricsProvider>>,
+    lyrics_search_sources: Vec<Arc<dyn LyricsSearchSource>>,
 ) {
     cx.set_global(io.clone());
     let settings = cx.new(|cx| {
@@ -472,6 +479,8 @@ pub fn init(
             cx,
         )
     });
+    let lyrics_search = cx
+        .new(|cx| LyricsSearch::new(lyrics_search_sources, session.clone(), settings.clone(), cx));
     let cover = cx.new(|cx| Cover::new(session.clone(), playback.clone(), io.clone(), cx));
     let portraits = cx.new(|cx| Portraits::new(session.clone(), io.clone(), cx));
     let reposts = cx.new(|cx| Reposts::new(session.clone(), io.clone(), cx));
@@ -569,6 +578,7 @@ pub fn init(
         listening,
         history,
         lyrics,
+        lyrics_search,
         network,
         outputs,
         pins,

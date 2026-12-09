@@ -1317,6 +1317,52 @@ pub struct LyricsHit {
     pub writers: Vec<String>,
 }
 
+/// A recording code shared across catalogues, stored in its uppercase form.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Isrc(String);
+
+impl Isrc {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// Compares the recording code as another catalogue supplied it.
+    pub fn matches(&self, other: &str) -> bool {
+        self.0.eq_ignore_ascii_case(other)
+    }
+}
+
+impl From<String> for Isrc {
+    fn from(mut value: String) -> Self {
+        value.make_ascii_uppercase();
+        Self(value)
+    }
+}
+
+/// Names a lyric search result by the source that found it and that source's own id, so a
+/// result without an ISRC still has a stable identity.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct MatchKey {
+    pub source: &'static str,
+    pub id: String,
+}
+
+/// A recording returned by a search for words in its lyrics.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LyricMatch {
+    pub key: MatchKey,
+    /// The recording code, when the source knows it.
+    pub isrc: Option<Isrc>,
+    pub title: String,
+    pub artist: String,
+    pub album: Option<String>,
+    pub release_date: Option<ReleaseDate>,
+    pub duration: Option<Duration>,
+    pub cover: Option<String>,
+    /// The source's raw excerpt, which may be from a different part of the song.
+    pub excerpt: String,
+}
+
 /// Something the provider keeps sidebar pins for, with whether it is pinned now. Its kind and id
 /// are what `Pins::set_pinned` takes.
 #[derive(Clone, Debug, PartialEq, Eq)]

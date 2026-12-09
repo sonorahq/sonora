@@ -180,6 +180,31 @@ genre-featured = Featured
 search-best-match = Best match
 search-no-matches = No matches
 search-results = Results
+search-mode = Search mode
+search-mode-catalog = Catalogue
+search-mode-lyrics = By lyrics
+search-lyrics-placeholder = Enter a line of lyrics
+search-lyrics-idle = Enter a line of lyrics to find a song
+search-lyrics-loading = Searching lyrics…
+search-lyrics-empty = No songs found for these lyrics
+search-lyrics-failed = Couldn’t search lyrics. Try again.
+search-lyrics-rate-limited = Too many requests. Try again in a moment.
+search-lyrics-disabled = Online lyrics search is off
+search-lyrics-disabled-detail = If you turn it on, lrc.red and NetEase receive the text you submit and your IP address.
+search-lyrics-settings = Open lyrics settings
+search-lyrics-offline = Lyrics search is unavailable in offline mode
+search-lyrics-offline-detail = Turn off offline mode to search lyrics online.
+search-lyrics-results = { $count ->
+    [one] One recording
+   *[other] { $count } recordings
+}
+search-lyrics-row = { $title } by { $artist }
+search-lyrics-row-excerpt = { $title } by { $artist }. { $excerpt }
+search-lyrics-edition = { $album } · { $year }
+search-lyrics-credit = Lyrics from lrc.red
+search-lyrics-resolving = Finding this recording…
+search-lyrics-unavailable = Unavailable in your catalogue
+search-lyrics-play-failed = Couldn’t look up this recording. Try again.
 search-artists = Artists
 search-albums-playlists = Albums & playlists
 search-songs-stations = Songs & radio stations

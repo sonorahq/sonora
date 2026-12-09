@@ -31,8 +31,8 @@ use gpui::{
     App, AppContext as _, Bounds, Pixels, QuitMode, Size, TitlebarOptions, WindowBounds,
     WindowOptions, px, size,
 };
-use music::LyricsProvider;
 use music::link::Linked;
+use music::{LyricsProvider, LyricsSearchSource};
 use router::{Destination, Screen};
 use state::{Opened, Outcome, Sonora, Toasts};
 use ui::ActiveTheme as _;
@@ -163,6 +163,8 @@ fn main() -> ExitCode {
             storage::Cache::standard(),
         ));
         let lyrics_http = music::tls::client();
+        let lrc_red = Arc::new(lyric_sources::lrcred::LrcRed::new(lyrics_http.clone()));
+        let netease = Arc::new(lyric_sources::netease::NetEase::new(lyrics_http.clone()));
         let lyrics: Vec<Arc<dyn LyricsProvider>> = vec![
             Arc::new(local::LocalLyrics),
             Arc::new(subsonic::SubsonicLyrics::new()),
@@ -170,12 +172,22 @@ fn main() -> ExitCode {
             Arc::new(plex::PlexLyrics::new()),
             Arc::new(spotify.lyrics()),
             Arc::new(youtube::YouTubeLyrics::new()),
-            Arc::new(lyric_sources::lrcred::LrcRed::new(lyrics_http.clone())),
+            lrc_red.clone(),
             Arc::new(lyric_sources::lrclib::LrcLib::new(lyrics_http.clone())),
-            Arc::new(lyric_sources::kugou::Kugou::new(lyrics_http.clone())),
-            Arc::new(lyric_sources::netease::NetEase::new(lyrics_http)),
+            Arc::new(lyric_sources::kugou::Kugou::new(lyrics_http)),
+            netease.clone(),
         ];
-        state::init(cx, io, database, providers, local_provider, lyrics);
+        // lrc.red first: its results carry ISRCs, which find the exact recording
+        let lyrics_search: Vec<Arc<dyn LyricsSearchSource>> = vec![lrc_red, netease];
+        state::init(
+            cx,
+            io,
+            database,
+            providers,
+            local_provider,
+            lyrics,
+            lyrics_search,
+        );
         #[cfg(target_os = "windows")]
         state::install_rounded_window_hook(set_corner_preference, cx);
         #[cfg(target_os = "macos")]

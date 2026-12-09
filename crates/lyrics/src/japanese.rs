@@ -306,7 +306,7 @@ pub(super) fn romanize(text: &str, readings: &mut Readings) -> String {
     )
 }
 
-fn kanji(letter: char) -> bool {
+pub(super) fn kanji(letter: char) -> bool {
     matches!(letter as u32, 0x3005 | 0x3400..=0x4dbf | 0x4e00..=0x9fff | 0xf900..=0xfaff)
 }
 
