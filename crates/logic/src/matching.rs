@@ -71,11 +71,15 @@ struct Title {
     versions: BTreeSet<&'static str>,
 }
 
-/// What every candidate is held against: the shared song's title, and the version words its
-/// title and album may carry anywhere, which a candidate's album is then allowed to carry too.
+/// What every candidate is held against: the shared song's title, its artists, and the version
+/// words its title and album may carry anywhere, which a candidate's album is then allowed to
+/// carry too.
 struct Wanted<'a> {
     song: &'a SongRef,
     title: Title,
+    /// Every artist folded whole and, split on `,`, `&` and `;`, part by part, since a service
+    /// such as YouTube can name all of a song's artists as one.
+    artists: Vec<String>,
     allowed: BTreeSet<&'static str>,
 }
 
@@ -179,11 +183,11 @@ fn fit(wanted: &Wanted, track: &Track, proof: Proof) -> Option<u32> {
     let credits = credits(track);
     let leads = credits
         .first()
-        .is_some_and(|lead| song.artists.iter().any(|artist| alike(lead, &fold(artist))));
-    let credited = song
+        .is_some_and(|lead| wanted.artists.iter().any(|artist| alike(lead, artist)));
+    let credited = wanted
         .artists
         .iter()
-        .any(|artist| credits.iter().any(|name| alike(name, &fold(artist))));
+        .any(|artist| credits.iter().any(|name| alike(name, artist)));
     let plain_album = markers(&track.album).is_subset(&wanted.allowed);
     let same_versions = title.versions == wanted.title.versions;
     if proof == Proof::Name
@@ -236,9 +240,19 @@ impl<'a> Wanted<'a> {
     fn of(song: &'a SongRef) -> Self {
         let mut allowed = markers(&song.title);
         allowed.extend(markers(&song.album));
+        let artists = song
+            .artists
+            .iter()
+            .flat_map(|artist| {
+                std::iter::once(artist.as_str()).chain(artist.split([',', '&', ';']))
+            })
+            .map(fold)
+            .filter(|name| !name.is_empty())
+            .collect();
         Self {
             song,
             title: Title::read(&song.title),
+            artists,
             allowed,
         }
     }
@@ -536,6 +550,20 @@ mod tests {
         let wanted = song("Get Lucky", "Daft Punk", 0);
         let found = vec![track("Get Lucky (Drumless Edition)", "Daft Punk", 369)];
         assert_eq!(picked(&wanted, found, Proof::Name), None);
+    }
+
+    #[test]
+    fn artists_joined_into_one_name_still_lead() {
+        let wanted = song(
+            "Get Lucky (feat. Pharrell Williams and Nile Rodgers)",
+            "Daft Punk, Pharrell Williams, & Nile Rodgers",
+            370,
+        );
+        let found = vec![track("Get Lucky", "Daft Punk", 369)];
+        assert!(picked(&wanted, found, Proof::Name).is_some());
+        let duo = song("The Boxer", "Simon & Garfunkel", 308);
+        let found = vec![track("The Boxer", "Simon & Garfunkel", 308)];
+        assert!(picked(&duo, found, Proof::Name).is_some());
     }
 
     #[test]
