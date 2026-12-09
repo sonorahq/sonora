@@ -67,6 +67,9 @@ enum Proof {
 #[derive(Debug, PartialEq, Eq)]
 struct Title {
     base: String,
+    /// The song's name after a ` - `, as in `プラスティック・ラブ - Plastic Love`, where a service
+    /// gives the title in two languages.
+    aside: Option<String>,
     decoration: String,
     versions: BTreeSet<&'static str>,
 }
@@ -179,7 +182,7 @@ fn fit(wanted: &Wanted, track: &Track, proof: Proof) -> Option<u32> {
         (false, false) => Some(song.duration.abs_diff(track.duration)),
         _ => None,
     };
-    let named = alike(&title.base, &wanted.title.base);
+    let named = title.names(&wanted.title);
     let credits = credits(track);
     let leads = credits
         .first()
@@ -264,11 +267,26 @@ impl Title {
     fn read(title: &str) -> Self {
         let bare = bare(title);
         let decoration = &title[bare.len()..];
+        let aside = title
+            .split_once(" - ")
+            .map(|(_, rest)| fold(self::bare(rest)))
+            .filter(|aside| !aside.is_empty());
         Self {
             base: fold(bare),
+            aside,
             decoration: fold(decoration),
             versions: markers(decoration),
         }
+    }
+
+    /// Whether this title and `other` name the same song, in either language a ` - ` holds.
+    fn names(&self, other: &Title) -> bool {
+        self.spellings()
+            .any(|mine| other.spellings().any(|name| alike(mine, name)))
+    }
+
+    fn spellings(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.base.as_str()).chain(self.aside.as_deref())
     }
 }
 
@@ -564,6 +582,34 @@ mod tests {
         let duo = song("The Boxer", "Simon & Garfunkel", 308);
         let found = vec![track("The Boxer", "Simon & Garfunkel", 308)];
         assert!(picked(&duo, found, Proof::Name).is_some());
+    }
+
+    #[test]
+    fn a_title_in_two_languages_names_the_song() {
+        let wanted = song("Plastic Love", "Mariya Takeuchi", 294);
+        let found = vec![track(
+            "プラスティック・ラブ - Plastic Love",
+            "Mariya Takeuchi",
+            295,
+        )];
+        assert!(picked(&wanted, found, Proof::Name).is_some());
+        let wanted = song(
+            "プラスティック・ラブ - Plastic Love",
+            "Mariya Takeuchi",
+            295,
+        );
+        let found = vec![
+            track(
+                "プラスティック・ラブ (Live) - Plastic Love (Live)",
+                "Mariya Takeuchi",
+                295,
+            ),
+            track("Plastic Love", "Mariya Takeuchi", 294),
+        ];
+        assert_eq!(
+            picked(&wanted, found, Proof::Name).as_deref(),
+            Some("Plastic Love")
+        );
     }
 
     #[test]
