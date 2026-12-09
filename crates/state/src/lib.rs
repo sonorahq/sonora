@@ -29,6 +29,7 @@ mod overload;
 mod panels;
 mod pins;
 mod playback;
+mod playlist_pages;
 mod portraits;
 mod potoken;
 mod profile;

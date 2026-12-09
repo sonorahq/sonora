@@ -9,6 +9,28 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Album and playlist pages show their blurred cover behind the header.
+- Use Sonora in Traditional Chinese, picked automatically on matching systems.
+
+### Changed
+
+- Library playlists open instantly and update in the background.
+- Settings live in a commented `settings.toml` holding only what you changed.
+- Equalizer profiles are saved as one file each in the `equalizer` folder.
+- The Nix `programs.sonora.settings` option takes `settings.toml` tables, like `playback.gapless`.
+- `theme_overrides` is gone from settings; put colours in a theme file instead.
+
+### Fixed
+
+- The buttons on the Customize panels page sit centred in full rows instead of leaning to one side.
+- Notifications slide out from the player bar in every layout and keep clear of the fullscreen player's controls and the cover view's buttons.
+- Apple Music likes go through while Apple's library is briefly busy.
+- The queue no longer empties when Soloist skips past a song on its own.
+
+## [0.53.0] - 2026-12-08
+
+### Added
+
 - Put a `banner.jpg`, `banner.jpeg`, `banner.png` or `banner.webp` file in a local artist's folder to set the banner on their artist page.
 - With Apple Music and Spotify, an Editors' Picks shelf on Home opens a page of what the service's editors picked as new: fresh albums, new songs and updated playlists, with Apple's featured picks in a larger row at the top. Add the page to the sidebar from Customize panels.
 - A New Releases shelf on Home shows the latest from the artists you follow and opens the full list from its title.
@@ -27,11 +49,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Playlist folders from Spotify, Apple Music and Tidal show in Your Library and the sidebar. A folder opens a page with the playlists and folders inside it and a Shuffle button for all of them.
 - Make, rename and delete playlist folders on Spotify, Apple Music and Tidal, and move playlists and folders between them with Move to folder. Deleting a folder keeps the playlists that were in it.
 - Turn on Block AI music under Settings → Playback to keep songs marked as made by AI out of your queue and radio on Spotify, Deezer, Tidal, Apple Music and YouTube Music.
+- Click the song, artist or album on your Discord status to open it on Spotify, Apple Music, YouTube Music, Tidal or Deezer.
 - Reorder the songs of your own playlists on YouTube Music, Apple Music, Tidal, Deezer, Jellyfin and Plex by dragging them.
 - Navidrome smart playlists can match on mood, composer, grouping, release type and record label, and Custom field lets a rule test any other tag your server reads.
 - `"frame_cap"` under `appearance` in settings.json caps how many frames a second Sonora draws from the next start, to spare the GPU on a high refresh rate display, such as `"frame_cap": 120`.
 - Listens sent to ListenBrainz from a streaming service name the service and link to the song on it, and every listen carries the credited artists, the track and disc number and the MusicBrainz release group and track when they are known.
 - Opening an M3U or M3U8 playlist file plays the music files it lists, and dropping one on the queue queues them all. Sonora shows up in Open With for playlist files as well. Dropping a folder on the queue adds all the music files directly inside it.
+- `"scrobble_percent"` in settings.json sets how much of a song has to play before it scrobbles, from 50 to 100, and `"scrobble_four_minutes": false` stops four minutes of listening from scrobbling a long song early.
 
 ### Changed
 
@@ -61,6 +85,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - In the fullscreen player, songs dragged within the queue and files dragged in from another app land where you drop them again, even after the cursor rests for a moment.
 - Adding or removing several thousand songs in a local playlist is now instant instead of taking half a minute.
 - Favoriting or un-favoriting thousands of songs at once no longer freezes Sonora for a few seconds.
+- Word-synced TTML lyrics that time the space between two words on its own no longer run those words together.
+- A local song on your Discord status shows its own cover instead of the cover of its album.
+- Covers that fail because a connection dropped load again instead of staying blank until you scroll away.
+- Lyrics stay on screen while Sonora looks them up again, such as when a song turns out longer than its service said.
+- The Korean, Czech and Persian translations are complete again.
 
 ## [0.52.0] - 2026-12-05
 
@@ -3160,7 +3189,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Initial release: a native Spotify client with playback, an interactive queue, the saved library,
 search, album, playlist, artist and song pages, context menus and adaptive theming.
 
-[unreleased]: https://github.com/sonorahq/sonora/compare/v0.52.0...HEAD
+[unreleased]: https://github.com/sonorahq/sonora/compare/v0.53.0...HEAD
+[0.53.0]: https://github.com/sonorahq/sonora/compare/v0.52.0...v0.53.0
 [0.52.0]: https://github.com/sonorahq/sonora/compare/v0.51.1...v0.52.0
 [0.51.1]: https://github.com/sonorahq/sonora/compare/v0.51.0...v0.51.1
 [0.51.0]: https://github.com/sonorahq/sonora/compare/v0.50.3...v0.51.0

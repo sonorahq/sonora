@@ -206,7 +206,7 @@ toast-downloads-cancelled = { $count ->
     [few] Stahování { $count } skladeb zrušeno
    *[other] Stahování { $count } skladeb zrušeno
 }
-toast-settings-broken = Oprav řádek { $name } v settings.json, aby se změny uložily
+toast-settings-broken = Oprav řádek { $name } v settings.toml, aby se změny uložily
 toast-tray-unavailable = Systémová lišta není k dispozici, ikonu nelze zobrazit
 toast-autostart-failed = Nepodařilo se změnit, zda se Sonora otevře po přihlášení
 toast-link-copied = Odkaz zkopírován
@@ -220,7 +220,7 @@ toast-theme-install-failed = { $name } nelze nainstalovat
 toast-theme-delete-failed = { $name } nelze smazat
 toast-code-copied = Kód zkopírován
 toast-settings-save-failed = Nastavení se nepodařilo uložit
-toast-settings-overwritten = Soubor settings.json se na disku změnil, a tak se tvoje poslední změna neuložila
+toast-settings-overwritten = Soubor settings.toml se na disku změnil, a tak se tvoje poslední změna neuložila
 toast-widevine-download-failed = Widevine se nepodařilo stáhnout
 toast-widevine-install-failed = Widevine se nepodařilo nainstalovat
 toast-widevine-remove-failed = Widevine se nepodařilo odebrat

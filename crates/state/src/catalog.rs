@@ -4,12 +4,15 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use anyhow::{Result, anyhow};
 use async_trait::async_trait;
+use futures::StreamExt as _;
 use moka::{future::Cache, sync::Cache as SyncCache};
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Credit,
-    GenreDetail, ItemId, MusicApi, PlaylistDetail, PlaylistPreview, Track,
+    GenreDetail, ItemId, MusicApi, Playlist, PlaylistDetail, PlaylistPreview, Track,
 };
 use tokio::sync::mpsc;
+
+use crate::playlist_pages::{self, PlaylistPages, Stamp};
 
 const ARTISTS: usize = 32;
 const ARTIST_PROFILES: usize = 64;
@@ -20,6 +23,9 @@ const SONGS: usize = 64;
 const PORTRAITS: usize = 16;
 /// How long a song page waits for the provider's full credits before it shows the track's own.
 const CREDITS_DEADLINE: Duration = Duration::from_secs(10);
+/// How many playlists [`CatalogSource::warm_playlists`] reads at once. The library's own reads of
+/// playlist contents run beside it, and Apple's library answers worse the more it is asked at once.
+const WARM_AT_ONCE: usize = 2;
 
 #[async_trait]
 trait CatalogBackend: Send + Sync {
@@ -215,6 +221,8 @@ pub(crate) struct CatalogSource {
     albums: CatalogCache<AlbumDetail>,
     album_catalogues: CatalogCache<AlbumCatalogue>,
     songs: CatalogCache<SongPage>,
+    /// Where every whole playlist read is kept, for a provider whose playlists are worth it.
+    pages: Option<PlaylistPages>,
 }
 
 impl CatalogSource {
@@ -231,7 +239,15 @@ impl CatalogSource {
             albums: CatalogCache::new(ALBUMS),
             album_catalogues: CatalogCache::new(ALBUM_CATALOGUES),
             songs: CatalogCache::new(SONGS),
+            pages: None,
         }
+    }
+
+    /// Keeps every whole playlist this catalog reads under the provider's `slug`, so its page
+    /// opens with its rows at once the next time.
+    pub(crate) fn keeping_playlists(mut self, slug: &'static str) -> Self {
+        self.pages = Some(PlaylistPages::new(storage::Cache::standard(), slug));
+        self
     }
 
     #[cfg(test)]
@@ -362,6 +378,94 @@ impl CatalogSource {
         continuation: &str,
     ) -> Result<(Vec<Track>, Option<String>)> {
         self.backend.playlist_continuation(continuation).await
+    }
+
+    /// The page `id` was kept as after its last whole read, or `None` when none is kept.
+    pub(crate) async fn kept_playlist(&self, id: &ItemId) -> Option<PlaylistDetail> {
+        let (pages, id) = (self.pages.clone()?, id.clone());
+        tokio::task::spawn_blocking(move || pages.read(&id))
+            .await
+            .ok()
+            .flatten()
+    }
+
+    /// Keeps rows a page made whole itself, by listing the playlist to the end or editing it.
+    pub(crate) async fn keep_playlist(&self, playlist: Playlist, tracks: Vec<Track>) {
+        let stamp = Stamp::of(&playlist);
+        self.keep(stamp, playlist, tracks, playlist_pages::now())
+            .await;
+    }
+
+    /// Every row of a playlist, its continuations followed to the end, kept for the next time
+    /// it opens.
+    pub(crate) async fn whole_playlist(&self, id: &ItemId) -> Result<PlaylistDetail> {
+        self.read_whole(id, None).await
+    }
+
+    /// Reads each of `rows` whose kept page no longer matches it, [`WARM_AT_ONCE`] at a time, so
+    /// any of them opens with its rows at once. A playlist that fails is left for its page.
+    pub(crate) async fn warm_playlists(&self, rows: Vec<Playlist>) {
+        let Some(pages) = self.pages.clone() else {
+            return;
+        };
+        let ids: Vec<ItemId> = rows.iter().map(|row| row.id.clone()).collect();
+        let count = ids.len();
+        let kept = tokio::task::spawn_blocking(move || pages.stamps(&ids))
+            .await
+            .unwrap_or_else(|_| vec![None; count]);
+        let due = rows
+            .into_iter()
+            .zip(kept)
+            .filter(|(row, kept)| *kept != Some(Stamp::of(row)));
+        futures::stream::iter(due)
+            .for_each_concurrent(WARM_AT_ONCE, |(row, _)| async move {
+                if let Err(error) = self.read_whole(&row.id, Some(Stamp::of(&row))).await {
+                    log::debug!("catalog: cannot read {} ahead of time: {error:#}", row.id);
+                }
+            })
+            .await;
+    }
+
+    /// Reads a whole playlist and keeps it under `stamp`, or under its own when the read was
+    /// not asked for by a library row. No rows of a playlist that says it has some is an error,
+    /// since Apple sometimes answers a full playlist as an empty one.
+    async fn read_whole(&self, id: &ItemId, stamp: Option<Stamp>) -> Result<PlaylistDetail> {
+        let started = playlist_pages::now();
+        let mut detail = self.backend.playlist(id.as_str()).await?;
+        let mut next = detail.continuation.take();
+        while let Some(link) = next {
+            let (tracks, after) = self.backend.playlist_continuation(&link).await?;
+            detail.tracks.extend(tracks);
+            next = after;
+        }
+        anyhow::ensure!(
+            !detail.tracks.is_empty() || detail.playlist.track_count == 0,
+            "the provider listed no rows of a playlist that has some"
+        );
+        music::share_text(&mut detail.tracks);
+        let stamp = stamp.unwrap_or_else(|| Stamp::of(&detail.playlist));
+        self.keep(
+            stamp,
+            detail.playlist.clone(),
+            detail.tracks.clone(),
+            started,
+        )
+        .await;
+        Ok(detail)
+    }
+
+    /// Keeps a page in the store. A page with no rows of a playlist that says it has some is
+    /// left out, since Apple sometimes answers a full playlist as an empty one.
+    async fn keep(&self, stamp: Stamp, playlist: Playlist, tracks: Vec<Track>, at: i64) {
+        let Some(pages) = self.pages.clone() else {
+            return;
+        };
+        if tracks.is_empty() && playlist.track_count > 0 {
+            return;
+        }
+        tokio::task::spawn_blocking(move || pages.keep(stamp, &playlist, &tracks, at))
+            .await
+            .ok();
     }
 
     pub(crate) async fn genre_with_preview(

@@ -26,7 +26,8 @@ use ui::{
 };
 
 use crate::chrome::{
-    Aside, BarParts, COVER_GAP, PlayerBar, SessionsButton, TitleBarOptions, Volume, jam, members,
+    Aside, BarParts, COVER_GAP, Footing, PlayerBar, SessionsButton, TitleBarOptions, Volume, jam,
+    members,
 };
 use crate::shared::artist_links::ArtistLinks as _;
 use crate::shared::menus::{CardMenu, ItemMenu};
@@ -199,9 +200,15 @@ impl VolumeHost for FullscreenView {
 }
 
 impl FullscreenView {
-    /// The height the dock along the bottom is given, which the toasts hang above.
-    pub(crate) fn dock_height(cx: &App) -> Pixels {
-        cx.theme().metrics.player_bar * DOCK_FULL
+    /// How far above the window's bottom edge the page ends from `Room::Wide` up, which puts the
+    /// row along the bottom level with the corner.
+    fn deck_foot(window: &Window, cx: &App) -> Pixels {
+        window.rem_size() * PAGE_PAD + px(DECK_LIFT) - PlayerBar::fullscreen_drop(window, cx)
+    }
+
+    /// How tall the pill that picks what shows beside the cover stands, border included.
+    fn pill_height(cx: &App) -> Pixels {
+        cx.theme().metrics.control_small + px(PILL_GAP * 2. + 2.)
     }
 
     /// Root embeds the player cached, so it renders only when notified. Every entity and global
@@ -1581,6 +1588,34 @@ impl Shell for FullscreenView {
             transparent: ambient::shown(cx),
         }
     }
+
+    /// Below `Room::Wide`, the pill floating over the bar along the bottom. From there up, the
+    /// controls along the bottom, or with a panel open, where the controls stand in the cover's
+    /// column, the corner under the panel, whose column the toasts then centre on. None of these
+    /// spans the toasts with a surface of its own.
+    fn footing(&self, window: &Window, cx: &App) -> Footing {
+        let metrics = cx.theme().metrics;
+        let viewport = window.viewport_size().width;
+        if !Room::of(viewport).fits(Room::Wide) {
+            return Footing::open(
+                PlayerBar::strip_height(window, cx) + px(PILL_LIFT) + Self::pill_height(cx),
+            );
+        }
+        if self.panel.is_none() {
+            // The dock's band runs well above the controls in it, so the toasts stand on the
+            // controls as measured once they have drawn.
+            let natural = self.dock_natural.get();
+            let dock = match natural > Pixels::ZERO {
+                true => natural,
+                false => metrics.player_bar * DOCK_FULL,
+            };
+            return Footing::open(Self::deck_foot(window, cx) + dock);
+        }
+        let rem = window.rem_size();
+        let column = (viewport - rem * (PAGE_SIDE * 2. + ROW_GAP)) / 2.;
+        let corner = snapped(metrics.player_bar, window) - PlayerBar::fullscreen_drop(window, cx);
+        Footing::open(corner).across(viewport - rem * PAGE_SIDE - column, column)
+    }
 }
 
 impl Render for FullscreenView {
@@ -1654,9 +1689,9 @@ impl Render for FullscreenView {
         // the transport along the bottom stays level with the corner. Below `Room::Wide` it ends
         // where the bar along the bottom starts, and over the pill floating on it while the
         // cover is on show.
-        let pill = theme.metrics.control_small + px(PILL_GAP * 2. + 2.);
+        let pill = Self::pill_height(cx);
         let foot = match (narrow, self.panel.is_some()) {
-            (false, _) => rem * PAGE_PAD + px(DECK_LIFT) - PlayerBar::fullscreen_drop(window, cx),
+            (false, _) => Self::deck_foot(window, cx),
             (true, true) => PlayerBar::strip_height(window, cx),
             (true, false) => PlayerBar::strip_height(window, cx) + pill + px(PILL_LIFT * 2.),
         };

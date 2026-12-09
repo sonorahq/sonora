@@ -19,6 +19,7 @@ use music::{
     PinTargetKind, Playlist, SavedArtist, ScanDepth, Shape, Track, TrackId,
 };
 use tokio::sync::{Semaphore, oneshot};
+use tokio::task::AbortHandle;
 
 use crate::outline::{Filed, Outline, OutlineChange};
 use crate::session::folder_name;
@@ -47,6 +48,11 @@ const REORDER_RETRY: Duration = Duration::from_millis(300);
 /// How long a pause in the favorite answers waits before the library announces it, so
 /// favoriting many items at once announces once instead of once per item.
 const SETTLE_PAUSE: Duration = Duration::from_millis(100);
+/// How long a refresh waits on a library load under way before it takes the load for stalled
+/// and starts another. A whole library that Apple answers slowly still lands well within it.
+const LOAD_PATIENCE: Duration = Duration::from_secs(60);
+/// How often a refresh waiting on a load looks whether that load has ended.
+const LOAD_CHECK: Duration = Duration::from_millis(250);
 
 /// Lets a few playlists have their contents or mosaic covers read at a time. A library asks for
 /// all of its playlists at once. Each read holds every track of its playlist until it is cut down,
@@ -137,6 +143,11 @@ struct Held {
     /// Whether the favorite songs of a `Shape::Catalog` shelf are still being read.
     starring: bool,
     tasks: Vec<Task<()>>,
+    /// When the last load started, so a refresh can tell a load worth waiting for from one
+    /// that has stalled.
+    started: Option<Instant>,
+    /// The refresh asked for while a load was under way, which runs once that load ends.
+    again: Option<Task<()>>,
     /// How the provider files the shelf's playlists into folders. Empty for a provider
     /// without folders, and until the first read of them lands.
     outline: Outline,
@@ -169,10 +180,21 @@ impl Held {
             edits: Vec::new(),
             starring: false,
             tasks: Vec::new(),
+            started: None,
+            again: None,
             outline: Outline::default(),
             outlining: None,
             unlisted: Vec::new(),
         }
+    }
+
+    /// Whether a load is still reading from the provider and young enough to wait for. One
+    /// older than [`LOAD_PATIENCE`] has likely stalled on a dead connection, so a refresh
+    /// replaces it instead.
+    fn loading(&self) -> bool {
+        self.started
+            .is_some_and(|started| started.elapsed() < LOAD_PATIENCE)
+            && self.tasks.iter().any(|task| !task.is_ready())
     }
 
     /// Whether a load that may replace the favorite songs is under way, which is when the
@@ -1708,6 +1730,8 @@ pub struct Library {
     reading: HashMap<ItemId, Rc<Task<()>>>,
     mosaics: mosaic::Tasks,
     snapshots: Snapshots,
+    /// The read of every streaming playlist ahead of time, stopped when another starts.
+    warming: Option<AbortHandle>,
     priming: [Option<Task<()>>; 2],
     /// Whether each shelf is done reading the last run's snapshot, found or not.
     primed: [bool; 2],
@@ -1785,6 +1809,9 @@ impl Library {
                 this.raised.clear();
                 this.raised_rows.clear();
                 this.held_back.clear();
+                if let Some(warming) = this.warming.take() {
+                    warming.abort();
+                }
                 this.forget(Shelf::Streaming, cx);
                 this.pin_task = None;
                 this.pin_targets_task = None;
@@ -1856,6 +1883,7 @@ impl Library {
             reading: HashMap::new(),
             mosaics: HashMap::new(),
             snapshots: Snapshots::new(cache),
+            warming: None,
             priming: [None, None],
             primed: [true, true],
             epochs: [0, 0],
@@ -4179,6 +4207,23 @@ impl Library {
         self.amend_playlist_quietly(id, |playlist| playlist.cover = Some(cover));
     }
 
+    /// Reads every streaming playlist whose kept page is out of date ahead of time, so opening
+    /// any of them shows its rows at once rather than after the provider has listed them.
+    fn warm_pages(&mut self, cx: &mut Context<Self>) {
+        let Some(catalog) = self.session.read(cx).catalog(Shelf::Streaming) else {
+            return;
+        };
+        let rows = self.state(Shelf::Streaming).playlists().to_vec();
+        let io = self.io.clone();
+        let warming = self.io.spawn(async move {
+            catalog.warm_playlists(rows).await;
+            io.trim_heap_after_burst();
+        });
+        if let Some(previous) = self.warming.replace(warming.abort_handle()) {
+            previous.abort();
+        }
+    }
+
     /// Reads the contents of every editable playlist on a shelf that is not known yet. A local
     /// playlist is always re-read, since its contents change without a mutation here.
     pub fn read_playlists(&mut self, shelf: Shelf, cx: &mut Context<Self>) {
@@ -4743,8 +4788,41 @@ impl Library {
 
     /// Loads a shelf again from its provider. A shelf that is showing rows keeps them, each part
     /// until all of its new rows have arrived, and its old problems are dropped so the fresh rows
-    /// can be snapshotted.
+    /// can be snapshotted. Asked while a load is under way, it runs once that load ends, so a
+    /// burst of refreshes reads the provider twice at most.
     pub fn refresh(&mut self, shelf: Shelf, cx: &mut Context<Self>) {
+        if self.held(shelf).loading() {
+            self.refresh_after_load(shelf, cx);
+            return;
+        }
+        self.refresh_now(shelf, cx);
+    }
+
+    /// Refreshes `shelf` once its load under way has ended. Asked again before then, it changes
+    /// nothing. A new load drops the wait, since it reads everything the refresh would.
+    fn refresh_after_load(&mut self, shelf: Shelf, cx: &mut Context<Self>) {
+        if self.held(shelf).again.is_some() {
+            return;
+        }
+        let wait = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(LOAD_CHECK).await;
+                match this.read_with(cx, |this, _| this.held(shelf).loading()) {
+                    Ok(true) => continue,
+                    Ok(false) => break,
+                    Err(_) => return,
+                }
+            }
+            this.update(cx, |this, cx| {
+                this.held_mut(shelf).again = None;
+                this.refresh_now(shelf, cx);
+            })
+            .ok();
+        });
+        self.held_mut(shelf).again = Some(wait);
+    }
+
+    fn refresh_now(&mut self, shelf: Shelf, cx: &mut Context<Self>) {
         if shelf == Shelf::Streaming {
             self.sync_pin_targets(cx);
         }
@@ -4760,7 +4838,15 @@ impl Library {
     /// its loading state until the new rows land. This is the Refresh a user asks for, while
     /// `refresh` is the quiet one that keeps rows on screen. The local shelf is only as fresh as
     /// the last scan, so its folders are scanned again first and the shelf loads once that lands.
+    /// Asked while a load is under way, it becomes a refresh once that load ends rather than a
+    /// second read of the whole library beside it. A rescan goes ahead at once, since it replaces
+    /// the scan under way.
     pub fn reload(&mut self, shelf: Shelf, cx: &mut Context<Self>) {
+        let rescan = shelf == Shelf::Local && !self.session.read(cx).local_paths().is_empty();
+        if !rescan && self.held(shelf).loading() {
+            self.refresh_after_load(shelf, cx);
+            return;
+        }
         self.held_mut(shelf).stale.clear();
         match shelf {
             Shelf::Streaming => self.sync_pin_targets(cx),
@@ -4802,6 +4888,8 @@ impl Library {
         let held = self.held_mut(shelf);
         held.shape = shape;
         held.arrival = arrival;
+        held.started = Some(Instant::now());
+        held.again = None;
         held.edits.retain(|(id, _)| asked.contains(id));
         held.awaited = LibraryPart::ALL.to_vec();
         held.starring = shape.is_catalog();
@@ -5039,6 +5127,9 @@ impl Library {
             self.read_playlists(shelf, cx);
             if shelf == Shelf::Streaming {
                 self.build_mosaics(cx);
+                if arrived {
+                    self.warm_pages(cx);
+                }
             }
         }
         if listed && let Some(changed) = self.pending_relist.take() {

@@ -687,6 +687,19 @@ impl PlayerBar {
         }
     }
 
+    /// How far above the window's foot the bar's own surface reaches, which toasts slide out
+    /// from under: the top of the island's pill while it floats, centred in the clear space
+    /// around it, and the top of the bar along the foot otherwise.
+    pub(crate) fn top(window: &Window, cx: &gpui::App) -> Pixels {
+        match Self::floating(window, cx) {
+            true => {
+                let pill = ui::snapped(Self::slim_height(cx), window);
+                (Self::height(window, cx) + pill) / 2.
+            }
+            false => Self::strip_height(window, cx),
+        }
+    }
+
     /// The height of a bar along the window's foot in the layout it has at this width, which the
     /// narrow fullscreen player gives its own bar whether or not the workspace's floats.
     pub(crate) fn strip_height(window: &Window, cx: &gpui::App) -> Pixels {
