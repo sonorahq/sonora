@@ -21,6 +21,9 @@ pub struct Reposts {
     read: Option<Task<()>>,
     /// Reposts on their way to the provider.
     writes: Vec<Task<()>>,
+    /// The tracks whose repost is on its way, which take no other toggle until it lands, so two
+    /// writes never race each other to the provider.
+    pending: HashSet<String>,
 }
 
 impl Reposts {
@@ -28,6 +31,7 @@ impl Reposts {
         cx.subscribe(&session, |this, _, event, cx| match event {
             SessionEvent::SignedIn => {
                 this.writes.clear();
+                this.pending.clear();
                 this.load(cx);
             }
             // a repost still on its way belongs to the account that left
@@ -36,6 +40,7 @@ impl Reposts {
                 this.loaded = false;
                 this.read = None;
                 this.writes.clear();
+                this.pending.clear();
                 cx.notify();
             }
             SessionEvent::Reconnected | SessionEvent::WentOffline | SessionEvent::LocalChanged => {}
@@ -48,6 +53,7 @@ impl Reposts {
             loaded: false,
             read: None,
             writes: Vec::new(),
+            pending: HashSet::new(),
         };
         reposts.load(cx);
         reposts
@@ -79,7 +85,8 @@ impl Reposts {
         track.provider().is_some_and(|id| self.ids.contains(id))
     }
 
-    /// Reposts `track` to the listener's followers, or takes the repost back.
+    /// Reposts `track` to the listener's followers, or takes the repost back. A press while the
+    /// last one is still on its way is ignored.
     pub fn toggle(&mut self, track: &TrackId, cx: &mut Context<Self>) {
         let Some(client) = self.reposting(track, cx) else {
             return;
@@ -87,6 +94,9 @@ impl Reposts {
         let Some(id) = track.provider().map(str::to_owned) else {
             return;
         };
+        if !self.pending.insert(id.clone()) {
+            return;
+        }
         let reposted = !self.ids.contains(&id);
         self.flip(&id, reposted, cx);
         let asked = id.clone();
@@ -96,18 +106,21 @@ impl Reposts {
         self.writes.retain(|task| !task.is_ready());
         self.writes.push(cx.spawn(async move |this, cx| {
             let done = join(write).await;
-            this.update(cx, |this, cx| match crate::settled(done, cx) {
-                Ok(()) => {
-                    let key = match reposted {
-                        true => "toast-reposted",
-                        false => "toast-repost-removed",
-                    };
-                    Toasts::show(Outcome::Done, key, cx);
-                }
-                Err(reason) => {
-                    log::warn!("reposts: cannot change a repost: {reason}");
-                    this.flip(&id, !reposted, cx);
-                    Toasts::show(Outcome::Failed, "toast-repost-failed", cx);
+            this.update(cx, |this, cx| {
+                this.pending.remove(&id);
+                match crate::settled(done, cx) {
+                    Ok(()) => {
+                        let key = match reposted {
+                            true => "toast-reposted",
+                            false => "toast-repost-removed",
+                        };
+                        Toasts::show(Outcome::Done, key, cx);
+                    }
+                    Err(reason) => {
+                        log::warn!("reposts: cannot change a repost: {reason}");
+                        this.flip(&id, !reposted, cx);
+                        Toasts::show(Outcome::Failed, "toast-repost-failed", cx);
+                    }
                 }
             })
             .ok();
