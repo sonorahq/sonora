@@ -23,6 +23,7 @@ mod links;
 mod listening;
 mod logging;
 mod lyrics;
+mod lyrics_search;
 mod mosaic;
 mod network;
 mod on_air;
@@ -90,6 +91,10 @@ pub use listening::{CODE_LENGTH as SESSION_CODE_LENGTH, Listening, Member as Roo
 pub use logging::log_file;
 pub use logic::live::ListenMode;
 pub use lyrics::{Lyrics, LyricsState};
+pub use lyrics_search::{
+    LyricResolution, LyricSearchRow, LyricsSearch, LyricsSearchAccess, LyricsSearchState,
+    SearchMode,
+};
 pub use music::connect::{Elsewhere, Repeat};
 pub use network::{Network, Reconnected};
 pub use outline::{Filed, Folder, Outline};
@@ -314,7 +319,7 @@ pub struct Sonora {
     pub listening: Entity<Listening>,
     pub history: Entity<History>,
     pub lyrics: Entity<Lyrics>,
-    pub lyrics_search_source: Arc<dyn LyricsSearchSource>,
+    pub lyrics_search: Entity<LyricsSearch>,
     pub network: Entity<Network>,
     pub outputs: Entity<Outputs>,
     pub pins: Entity<Pins>,
@@ -474,6 +479,8 @@ pub fn init(
             cx,
         )
     });
+    let lyrics_search =
+        cx.new(|cx| LyricsSearch::new(lyrics_search_source, session.clone(), settings.clone(), cx));
     let cover = cx.new(|cx| Cover::new(session.clone(), playback.clone(), io.clone(), cx));
     let portraits = cx.new(|cx| Portraits::new(session.clone(), io.clone(), cx));
     let reposts = cx.new(|cx| Reposts::new(session.clone(), io.clone(), cx));
@@ -571,7 +578,7 @@ pub fn init(
         listening,
         history,
         lyrics,
-        lyrics_search_source,
+        lyrics_search,
         network,
         outputs,
         pins,

@@ -701,8 +701,10 @@ struct Subsonic {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 struct Lyrics {
-    /// Whether lyrics show anywhere and are looked up at all.
+    /// Whether sheets for known tracks are looked up and shown.
     enabled: bool,
+    /// Whether submitted phrases can be sent to the internet to find recordings.
+    search_online: bool,
     sources: Vec<String>,
     /// Every known lyrics source, the preferred one first. Lyrics of the same kind from two
     /// sources go to the one listed higher.
@@ -1077,6 +1079,7 @@ impl Default for Lyrics {
     fn default() -> Self {
         Self {
             enabled: true,
+            search_online: false,
             // Kugou and NetEase, the last two, start switched off.
             sources: {
                 // sorted, as switching a source keeps them
@@ -1745,6 +1748,10 @@ impl AppSettings {
 
     pub fn lyrics_enabled(&self) -> bool {
         self.values.lyrics.enabled
+    }
+
+    pub fn lyrics_search_online(&self) -> bool {
+        self.values.lyrics.search_online
     }
 
     pub fn lyrics_providers(&self) -> &[String] {
@@ -2488,6 +2495,11 @@ impl AppSettings {
 
     pub fn set_lyrics_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
         self.values.lyrics.enabled = enabled;
+        self.schedule_save(cx);
+    }
+
+    pub fn set_lyrics_search_online(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.values.lyrics.search_online = enabled;
         self.schedule_save(cx);
     }
 
@@ -4169,6 +4181,19 @@ mod tests {
         let store = StateStore::new(Database::at(root.path().join("state.sqlite")));
         let after = AppSettings::load_from(path, store);
         assert_eq!(after.page_width(), PageWidth::Wide);
+    }
+
+    #[test]
+    fn internet_lyrics_search_has_its_own_opt_in() {
+        let saved: Values = serde_json::from_str(r#"{"lyrics":{"enabled":true}}"#).unwrap();
+        assert!(!saved.lyrics.search_online);
+
+        let saved: Values =
+            serde_json::from_str(r#"{"lyrics":{"enabled":false,"search_online":true}}"#).unwrap();
+        let restored: Values =
+            serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
+        assert!(!restored.lyrics.enabled);
+        assert!(restored.lyrics.search_online);
     }
 
     #[test]
