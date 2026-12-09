@@ -197,3 +197,4 @@ tags-composer = Besteci
 tags-publisher = Yayıncı
 tags-isrc = ISRC
 tags-comment = Yorum
+tags-keep-dates = Dosya tarihini koru

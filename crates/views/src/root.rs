@@ -3,8 +3,8 @@ use gpui::{App, Font, FontFallbacks, SharedString, StyleRefinement, font, prelud
 use gpui::{Pixels, Window, deferred, div};
 use input::{
     CloseWindow, MinimizeWindow, NavigateBack, NavigateForward, OpenFilter, OpenSearch,
-    OpenSettings, Refresh, ShowMembers, ToggleFullscreen, ToggleLyrics, TogglePowerbar,
-    ToggleQueue, ToggleWindowFullscreen, ZoomWindow,
+    OpenSettings, Refresh, ShowMembers, Throttle as _, ToggleComments, ToggleFullscreen,
+    ToggleLyrics, TogglePowerbar, ToggleQueue, ToggleWindowFullscreen, ZoomWindow,
 };
 use music::TrackId;
 use music::features::Playcounts;
@@ -1526,9 +1526,8 @@ impl Render for Root {
         // A see-through workspace paints its chrome and its sheet itself, each once, and the
         // page colour under them would stack a second alpha beneath both.
         let grounded = dissolving && !show_sign_in && matches!(self.view, RootView::Workspace);
-        // Opening fullscreen fades the player in while it zooms up from a little smaller. The zoom is a paint filter, which drops the backdrop
-        // blurs inside it, so it lets go as soon as what is left of it is under half a pixel and
-        // the frosted controls get their blur back while the fade finishes.
+        // Opening fullscreen fades the player in while it zooms up from a little smaller. The zoom
+        // lets go as soon as what is left of it is under half a pixel.
         let zooming = self.fullscreen_hidden(window, cx);
         let left = self.fullscreen_left(window, cx);
         let away = (zooming > 0. || left.is_some_and(|left| left > 0.))
@@ -1559,20 +1558,14 @@ impl Render for Root {
         // only fades in, since a zoom would slide them off the bar's under the fade.
         let grows = ui::Room::of(viewport.width).fits(ui::Room::Wide);
         // How many pixels the zoom still takes off the window's longer side. It lets go once
-        // that is under one, half a pixel at each edge, and the backdrops it dropped rise from
-        // there.
+        // that is under one, half a pixel at each edge.
         let spread = zooming * SHELL_ZOOM * reach;
         let zoom = (grows && spread / 2. >= 0.5).then_some(1. - SHELL_ZOOM * zooming);
-        let backdrops = match grows {
-            true => (1. - spread).clamp(0., 1.),
-            false => 1.,
-        };
         let swap = ShellSwap {
             phase: swap,
             away,
             room,
             fade,
-            backdrops,
         };
         if cx.try_global::<ShellSwap>().is_none_or(|was| *was != swap) {
             cx.set_global(swap);
@@ -1770,6 +1763,8 @@ impl Render for Root {
                 MouseButton::Navigate(NavigationDirection::Forward),
                 |_, _, cx| forward(cx),
             )
+            // A toggle pressed twice in a row would open and close its screen mid-animation.
+            .throttle_toggles()
             .on_action(cx.listener(|_, _: &NavigateBack, _, cx| back(cx)))
             .on_action(cx.listener(|_, _: &NavigateForward, _, cx| forward(cx)))
             .on_action(cx.listener(|this, _: &OpenFilter, window, cx| this.open_filter(window, cx)))
@@ -1796,6 +1791,11 @@ impl Render for Root {
             }))
             .on_action(
                 cx.listener(|this, _: &ShowMembers, _, cx| this.reveal_side(SideTab::Members, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &ToggleComments, _, cx| {
+                    this.show_side(SideTab::Comments, cx)
+                }),
             )
             // The ambient background sits behind everything, title bar included.
             .when(ambient && !opening, |this| this.child(self.ambient.clone()))

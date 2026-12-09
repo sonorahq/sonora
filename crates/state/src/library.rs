@@ -2419,6 +2419,34 @@ impl Library {
         self.held(shelf).shape
     }
 
+    /// The favorite songs of `shelf` in the provider's order, when the library holds all of them:
+    /// this run's once the last page is in, or the last run's snapshot until then. Playing the
+    /// favorites starts from these rather than reading every page from the provider again.
+    /// `None` while only some have arrived, when reading them failed, and when there are none,
+    /// so the provider is asked instead.
+    pub fn whole_favorites(&self, shelf: Shelf) -> Option<Arc<Vec<Track>>> {
+        let held = self.held(shelf);
+        let tracks = match held.shape {
+            Shape::Saved => {
+                let ready = held.ready()?;
+                // a snapshot stands whole while this run's pages come in behind it
+                let arriving = held.awaited.contains(&LibraryPart::Tracks)
+                    && !held.stale.contains(&LibraryPart::Tracks);
+                let failed = ready
+                    .problems
+                    .iter()
+                    .any(|problem| problem.part == LibraryPart::Tracks);
+                if arriving || failed {
+                    return None;
+                }
+                &ready.tracks
+            }
+            // the starred songs land whole, from a snapshot or in one read
+            Shape::Catalog(_) => &held.starred.tracks,
+        };
+        (!tracks.is_empty()).then(|| tracks.share())
+    }
+
     /// When the listener favorited an item of `part`, on a catalog shelf whose rows carry the day
     /// each item joined the catalog instead. `None` for an item that is not a favorite and on a
     /// shelf whose rows are the favorites, since their `added_at` already holds that day.
@@ -3748,6 +3776,7 @@ impl Library {
         wanted: Vec<TrackId>,
         cx: &mut Context<Self>,
     ) {
+        self.forget_ahead(&playlist_id, cx);
         self.reorders
             .entry(playlist_id)
             .and_modify(|pending| pending.wanted.clone_from(&wanted))
@@ -4207,6 +4236,19 @@ impl Library {
         self.amend_playlist_quietly(id, |playlist| playlist.cover = Some(cover));
     }
 
+    /// Drops the read of `id` made while the pointer rested on a link to it, since the listener
+    /// changed the playlist after it.
+    fn forget_ahead(&self, id: &ItemId, cx: &App) {
+        let Some(catalog) = self.session.read(cx).catalog(Shelf::of(id)) else {
+            return;
+        };
+        let id = id.clone();
+        drop(
+            self.io
+                .spawn(async move { catalog.forget_ahead(&id).await }),
+        );
+    }
+
     /// Reads every streaming playlist whose kept page is out of date ahead of time, so opening
     /// any of them shows its rows at once rather than after the provider has listed them.
     fn warm_pages(&mut self, cx: &mut Context<Self>) {
@@ -4403,9 +4445,25 @@ impl Library {
             on_result(self, Err(()), cx);
             return false;
         };
+        // A read ahead that lands while the change runs holds the rows from before it, so the
+        // reads are dropped as it starts and again before anyone hears it settled.
+        for id in &invalidated {
+            self.forget_ahead(id, cx);
+        }
+        let catalog = self.session.read(cx).catalog(shelf);
+        let stale = invalidated.clone();
         let io = self.io.clone();
         self.playlist_task = Some(cx.spawn(async move |this, cx| {
-            let result = join(io.spawn(async move { mutation(client).await })).await;
+            let result = join(io.spawn(async move {
+                let result = mutation(client).await;
+                if let Some(catalog) = catalog {
+                    for id in &stale {
+                        catalog.forget_ahead(id).await;
+                    }
+                }
+                result
+            }))
+            .await;
             this.update(cx, |this, cx| {
                 this.playlist_task = None;
                 match result {

@@ -251,6 +251,7 @@ tags-composer = Skladatel
 tags-publisher = Vydavatel
 tags-isrc = ISRC
 tags-comment = Komentář
+tags-keep-dates = Zachovat datum souboru
 releases-eyebrow = Od interpretů, které sleduješ
 releases-checking = Kontroluje se { $done } z { $total } interpretů
 releases-filters = Typy vydání

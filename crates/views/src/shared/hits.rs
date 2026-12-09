@@ -6,12 +6,14 @@ use gpui::{AnyElement, App, Entity, SharedString, div};
 use i18n::t;
 use music::TrackId;
 use router::{Destination, navigate};
-use state::{Hit, Kind, Origin, Playback, Sonora};
+use state::{Hit, Kind, Origin, Peek, Playback, Sonora, Spot};
 use ui::{ActiveTheme as _, Card, InlineLink, InlineLinks, Pinnable, Text, Theme, clock, tabular};
 
+use crate::shared::ahead::{CardAhead as _, rest};
 use crate::shared::artist_links::ArtistLinks as _;
 use crate::shared::cards;
 use crate::shared::pins::Pinned as _;
+use crate::shared::shelved::routed;
 use crate::shared::station_menu::tune_all;
 use crate::shared::tracks::playback_status;
 
@@ -111,6 +113,7 @@ impl HitCard for Hit {
             .when(compact, Card::tucked)
             // The mixed list tags each row with its kind, which the card's name leaves out.
             .when(compact, |card| card.aria_description(self.kind().noun()))
+            .when_some(self.peek(), |card, peek| card.reads_ahead(peek))
     }
 
     fn meta(&self, compact: bool) -> SharedString {
@@ -285,7 +288,8 @@ fn subtitle(hit: &Hit, place: usize, compact: bool, theme: &Theme) -> AnyElement
                 muted,
             )
             .truncate()
-            .on_click(|id, cx| navigate(Destination::Album(id), cx)),
+            .on_click(|id, cx| navigate(Destination::Album(id), cx))
+            .on_rest(|id, resting, cx| rest(Peek::Album(routed(&id)), Spot::Link, resting, cx)),
         ),
         _ => None,
     };

@@ -1962,8 +1962,14 @@ impl Playback {
         };
         let features = self.features(shelf, cx);
         let skip_ai = self.skips_ai(cx);
+        let held = origin
+            .as_ref()
+            .and_then(|origin| Self::held_favorites(origin, cx));
         self.enqueue = Some(Io::global(cx).load(
             async move {
+                if let Some(tracks) = held {
+                    return Ok(Arc::unwrap_or_clone(tracks));
+                }
                 match wanted {
                     Wanted::Collection(origin) => origin
                         .load(&*client, &features, skip_ai)
@@ -2088,17 +2094,41 @@ impl Playback {
         let io = Io::global(cx);
         let features = self.features(origin.shelf(), cx);
         let skip_ai = self.skips_ai(cx);
+        let held = Self::held_favorites(&origin, cx);
         cx.spawn(async move |this, cx| {
             if !dwell.is_zero() {
                 cx.background_executor().timer(dwell).await;
             }
             let from = origin.clone();
-            let loaded =
-                crate::join(io.spawn(async move { from.load(&*client, &features, skip_ai).await }))
-                    .await;
+            let loaded = crate::join(io.spawn(async move {
+                match held {
+                    // the library has every favorite already, so no page is read again
+                    Some(tracks) => Ok((Arc::unwrap_or_clone(tracks), None)),
+                    None => from.load(&*client, &features, skip_ai).await,
+                }
+            }))
+            .await;
             this.update(cx, |this, cx| this.collected(origin, loaded, cx))
                 .ok();
         })
+    }
+
+    /// The favorites the library holds whole, when `origin` is the favorites, so playing them
+    /// needs no second read of every page from the provider.
+    fn held_favorites(origin: &Origin, cx: &App) -> Option<Arc<Vec<Track>>> {
+        if origin.whence != Whence::Saved {
+            return None;
+        }
+        let tracks = cx
+            .try_global::<Sonora>()?
+            .library
+            .read(cx)
+            .whole_favorites(origin.shelf())?;
+        log::info!(
+            "playback: the favorites come from the {} songs the library holds",
+            tracks.len()
+        );
+        Some(tracks)
     }
 
     /// Takes the tracks of `origin` once they arrive. A press that was waiting on them starts

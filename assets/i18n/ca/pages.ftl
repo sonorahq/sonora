@@ -229,6 +229,7 @@ tags-composer = Compositor
 tags-publisher = Editor
 tags-isrc = ISRC
 tags-comment = Comentari
+tags-keep-dates = Conserva la data del fitxer
 
 # Noves publicacions
 releases-eyebrow = Dels artistes que segueixes

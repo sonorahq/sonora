@@ -192,7 +192,112 @@ tags-composer = Komposer
 tags-publisher = Penerbit
 tags-isrc = ISRC
 tags-comment = Komentar
+tags-keep-dates = Pertahankan tanggal file
 
 album-disc = Disk { $number }
 powerbar-queue = Antrekan
 tags-album-artists = Artis album
+
+login-subsonic-hint = Untuk Navidrome, Gonic, dan server OpenSubsonic lainnya.
+folder-empty = Folder ini kosong
+folder-missing = Folder ini tidak lagi ada di koleksi Anda
+release-countdown-heading = Hitung mundur rilisan
+release-countdown-left =
+    Rilis dalam { $days ->
+        [one] { $days } hari
+       *[other] { $days } hari
+    }, { $hours ->
+        [one] { $hours } jam
+       *[other] { $hours } jam
+    }, { $minutes ->
+        [one] { $minutes } menit
+       *[other] { $minutes } menit
+    }, dan { $seconds ->
+        [one] { $seconds } detik
+       *[other] { $seconds } detik
+    }
+release-countdown-days = { $count ->
+        [one] Hari
+       *[other] Hari
+    }
+release-countdown-hours = { $count ->
+        [one] Jam
+       *[other] Jam
+    }
+release-countdown-minutes = { $count ->
+        [one] Menit
+       *[other] Menit
+    }
+release-countdown-seconds = { $count ->
+        [one] Detik
+       *[other] Detik
+    }
+album-more-by = Lainnya dari { $artist }
+album-similar-artists = Artis serupa
+album-disc-work = Disk { $number } · { $work }
+album-other-tracks = Lagu lainnya
+genre-featured = Unggulan
+song-credits-performance = Penampil
+song-credits-writing = Komposisi & lirik
+song-credits-production = Produksi & teknik suara
+song-credits-sources = Sumber
+song-role-main-artist = Artis utama
+song-role-featured-artist = Artis tamu
+song-role-performer = Penampil
+song-role-remixer = Remixer
+song-role-actor = Aktor
+song-role-conductor = Konduktor
+song-role-orchestra = Orkestra
+song-role-composer = Komposer
+song-role-lyricist = Penulis lirik
+song-role-writer = Penulis
+song-role-arranger = Pengaransemen
+song-role-producer = Produser
+song-role-co-producer = Ko-produser
+song-role-mixing-engineer = Teknisi mixing
+song-role-mastering-engineer = Teknisi mastering
+song-role-recording-engineer = Teknisi rekaman
+song-role-engineer = Teknisi suara
+song-role-publisher = Penerbit
+song-role-assistant-engineer = Asisten teknisi
+song-role-executive-producer = Produser eksekutif
+song-role-vocalist = Vokal
+song-role-background-vocalist = Vokal latar
+song-role-programmer = Pemrograman
+song-role-soloist = Solois
+song-role-choir = Paduan suara
+song-role-chorus-master = Pemimpin paduan suara
+song-role-concertmaster = Konsermaster
+releases-eyebrow = Dari artis yang Anda ikuti
+releases-checking = Memeriksa { $done } dari { $total } artis
+releases-filters = Jenis rilisan
+releases-filter-albums = Album
+releases-filter-singles = Singel dan EP
+releases-filter-compilations = Kompilasi
+releases-filter-appears-on = Tampil di
+releases-empty = Tidak ada rilisan dari artis yang Anda ikuti pada periode ini.
+releases-no-artists = Ikuti artis untuk melihat rilisan baru mereka di sini.
+releases-filtered = Tidak ada rilisan dengan jenis ini.
+releases-not-loaded = Rilisan baru tidak dapat dimuat.
+releases-load-more = Muat lebih banyak
+releases-this-week = Minggu ini
+releases-last-week = Minggu lalu
+releases-month = { $month ->
+    [1] Januari
+    [2] Februari
+    [3] Maret
+    [4] April
+    [5] Mei
+    [6] Juni
+    [7] Juli
+    [8] Agustus
+    [9] September
+    [10] Oktober
+    [11] November
+   *[12] Desember
+}
+releases-month-year = { releases-month } { $year }
+releases-unsupported = Layanan ini belum mendukung Rilisan Baru.
+releases-guest = Rilisan Baru tidak tersedia dalam mode tamu. Tanpa akun yang masuk, Sonora tidak dapat melihat artis mana yang Anda ikuti.
+releases-offline = Hubungkan kembali untuk menyelesaikan pemuatan rilisan baru.
+releases-incomplete = Rilisan beberapa artis tidak dapat dimuat.

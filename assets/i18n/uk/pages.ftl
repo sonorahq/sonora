@@ -210,3 +210,4 @@ tags-composer = Композитор
 tags-publisher = Видавець
 tags-isrc = ISRC
 tags-comment = Коментар
+tags-keep-dates = Зберегти дату файлу

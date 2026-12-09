@@ -239,6 +239,8 @@ pub enum SideTab {
     Lyrics,
     /// The people in the Sonora Session or Spotify Jam the listener is in.
     Members,
+    /// The listeners' comments on the song playing, on a provider that keeps them.
+    Comments,
 }
 
 /// The writing systems lyrics romanization applies to. Only CJK are enabled by default.
@@ -307,13 +309,13 @@ pub struct VisualizerScreens {
 
 impl VisualizerScreens {
     /// Whether the visualizer is drawn while the fullscreen player shows `panel`, which is the
-    /// cover alone when there is none. The members panel never shows there.
+    /// cover alone when there is none. The members and comments panels never show there.
     pub fn contains(self, panel: Option<SideTab>) -> bool {
         match panel {
             None => self.cover,
             Some(SideTab::Lyrics) => self.lyrics,
             Some(SideTab::Queue) => self.queue,
-            Some(SideTab::Members) => false,
+            Some(SideTab::Members | SideTab::Comments) => false,
         }
     }
 
@@ -322,7 +324,7 @@ impl VisualizerScreens {
             None => self.cover = shown,
             Some(SideTab::Lyrics) => self.lyrics = shown,
             Some(SideTab::Queue) => self.queue = shown,
-            Some(SideTab::Members) => {}
+            Some(SideTab::Members | SideTab::Comments) => {}
         }
     }
 }
@@ -534,7 +536,8 @@ struct Appearance {
     blur: bool,
     fullscreen_controls_autohide: String,
     /// Whether artists, albums and playlists lay a banner or their washed cover behind the hero,
-    /// which then stands lower to leave it room. Set only in settings.toml.
+    /// and pages without a picture a darkened accent, with the hero standing lower to leave it room.
+    /// Set only in settings.toml.
     backdrops: bool,
 }
 
@@ -1205,6 +1208,9 @@ struct StateValues {
     equalizer_advanced: bool,
     /// The unnamed equalizer profile presets load into, while there is one.
     equalizer_scratch: Option<Profile>,
+    /// Whether the tag editor puts back the dates of the files it rewrites, as the listener
+    /// last left its checkbox.
+    keep_tag_dates: bool,
 }
 
 impl Default for StateValues {
@@ -1239,6 +1245,7 @@ impl Default for StateValues {
             silenced_requirements: Vec::new(),
             equalizer_advanced: false,
             equalizer_scratch: None,
+            keep_tag_dates: false,
         }
     }
 }
@@ -2106,7 +2113,7 @@ impl AppSettings {
         PageWidth::from_id(&self.values.appearance.page_width)
     }
 
-    /// Whether artists, albums and playlists lay a banner behind the hero.
+    /// Whether pages lay a banner, a washed cover or a darkened accent behind the hero.
     pub fn backdrops(&self) -> bool {
         self.values.appearance.backdrops
     }
@@ -2994,6 +3001,16 @@ impl AppSettings {
             return;
         }
         self.state.silenced_requirements.push(slug.to_owned());
+        self.schedule_state_save(cx);
+    }
+
+    /// Whether a tag edit leaves the modification time of the files it rewrites as it was.
+    pub fn keep_tag_dates(&self) -> bool {
+        self.state.keep_tag_dates
+    }
+
+    pub fn set_keep_tag_dates(&mut self, keep: bool, cx: &mut Context<Self>) {
+        self.state.keep_tag_dates = keep;
         self.schedule_state_save(cx);
     }
 

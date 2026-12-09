@@ -42,6 +42,17 @@ const SCHEMA: &str = "
     );
     CREATE INDEX IF NOT EXISTS plays_scope_time
         ON plays (scope, played_at DESC);
+    CREATE TABLE IF NOT EXISTS forgotten_plays (
+        scope TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        track_id TEXT NOT NULL,
+        played_at INTEGER NOT NULL,
+        PRIMARY KEY (scope, provider, track_id, played_at)
+    );
+    CREATE TABLE IF NOT EXISTS play_horizons (
+        scope TEXT PRIMARY KEY,
+        cleared_at INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS flags (
         key TEXT PRIMARY KEY,
         value INTEGER NOT NULL

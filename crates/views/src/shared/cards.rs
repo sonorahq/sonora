@@ -5,9 +5,10 @@ use music::{
     Album, ArtistRef, Genre, GenreItem, ItemId, Playlist, ReleaseType, SavedArtist, Track,
 };
 use router::{Destination, navigate};
-use state::{Folder, Origin, Playback, Sonora};
+use state::{Folder, Origin, Peek, Playback, Sonora};
 use ui::{ActiveTheme as _, Card, InlineLinks, Pin, PinKind, Pinnable, Text, Theme};
 
+use crate::shared::ahead::CardAhead as _;
 use crate::shared::artist_links::ArtistLinks as _;
 use crate::shared::menus::{CardMenu, Item};
 use crate::shared::pins::Pinned as _;
@@ -66,6 +67,7 @@ pub(crate) fn told_album_card(
         ))
         .map(|card| playable(card, origin, playing, playback))
         .press(move |_, _, cx| navigate(Destination::Album(opened.clone()), cx))
+        .reads_ahead(Peek::Album(album.id.clone()))
         .menu(CardMenu::opener(
             Item::Album(album.clone()),
             playback.clone(),
@@ -97,6 +99,7 @@ pub(crate) fn playlist_card(
         .meta(ui::ClippedText::new("meta", playlist.owner.clone()))
         .map(|card| playable(card, origin, playing, playback))
         .press(move |_, _, cx| navigate(Destination::Playlist(opened.clone()), cx))
+        .reads_ahead(Peek::Playlist(playlist.id.clone(), playlist.track_count))
         .menu(CardMenu::opener(
             Item::Playlist(playlist.clone()),
             playback.clone(),
@@ -529,6 +532,7 @@ pub(crate) fn artist_card(
         .meta(i18n::lookup("artist-eyebrow", None))
         .map(|card| playable(card, origin, playing, playback))
         .press(move |_, _, cx| navigate(Destination::Artist(opened.clone()), cx))
+        .reads_ahead(Peek::Artist(artist.id.clone()))
         .menu(CardMenu::opener(
             Item::Artist(artist.clone()),
             playback.clone(),

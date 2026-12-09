@@ -59,15 +59,17 @@ impl Window {
             hwnd,
             &target.url,
             target.script.clone(),
+            crate::styling(target),
+            target.agent.clone(),
             Rc::downgrade(&browser),
         );
         if let Err(error) = begun {
             let _ = unsafe { DestroyWindow(hwnd) };
             return Err(error);
         }
-        // A scripted window is never looked at. WebView2 renders into a host that was never
+        // A background window is never looked at. WebView2 renders into a host that was never
         // shown all the same, so it stays hidden.
-        if !target.scripted() {
+        if target.shown {
             let _ = unsafe { ShowWindow(hwnd, SW_SHOW) };
         }
 
@@ -197,6 +199,8 @@ fn begin_environment(
     hwnd: HWND,
     url: &str,
     script: Option<String>,
+    style: Option<String>,
+    agent: Option<String>,
     browser: Weak<RefCell<Option<Browser>>>,
 ) -> Result<()> {
     let url = url.to_string();
@@ -205,7 +209,9 @@ fn begin_environment(
             let result = result
                 .context("WebView2 could not create an environment")
                 .and_then(|()| environment.context("WebView2 returned no environment"))
-                .and_then(|environment| begin_controller(environment, hwnd, url, script, browser));
+                .and_then(|environment| {
+                    begin_controller(environment, hwnd, url, script, style, agent, browser)
+                });
             if let Err(error) = result {
                 fail(hwnd, error);
             }
@@ -243,6 +249,8 @@ fn begin_controller(
     hwnd: HWND,
     url: String,
     script: Option<String>,
+    style: Option<String>,
+    agent: Option<String>,
     browser: Weak<RefCell<Option<Browser>>>,
 ) -> Result<()> {
     let environment = environment
@@ -263,7 +271,15 @@ fn begin_controller(
                 .context("WebView2 could not create a controller")
                 .and_then(|()| controller.context("WebView2 returned no controller"))
                 .and_then(|controller| {
-                    finish_controller(controller, hwnd, &url, script.as_deref(), &browser)
+                    finish_controller(
+                        controller,
+                        hwnd,
+                        &url,
+                        script.as_deref(),
+                        style.as_deref(),
+                        agent.as_deref(),
+                        &browser,
+                    )
                 });
             if let Err(error) = result {
                 fail(hwnd, error);
@@ -281,6 +297,8 @@ fn finish_controller(
     hwnd: HWND,
     url: &str,
     script: Option<&str>,
+    style: Option<&str>,
+    agent: Option<&str>,
     browser: &Weak<RefCell<Option<Browser>>>,
 ) -> Result<()> {
     let Some(browser) = browser.upgrade() else {
@@ -293,14 +311,18 @@ fn finish_controller(
     }
 
     let view = unsafe { controller.CoreWebView2() }.context("cannot open the sign-in webview")?;
-    // A scripted page keeps the runtime's own agent. Google's attestation checks the agent
-    // against the engine, and a rewritten one gets tokens the stream host refuses.
-    if script.is_none() {
+    // A scripted page keeps the runtime's own agent unless the target names one. Google's
+    // attestation checks the agent against the engine, and a rewritten one gets tokens the
+    // stream host refuses.
+    if agent.is_some() || script.is_none() {
         let settings = unsafe { view.Settings() }.context("cannot read webview settings")?;
         let settings = settings
             .cast::<webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings2>()
             .context("the installed WebView2 runtime cannot set a user agent")?;
-        let user_agent = browser_user_agent(&settings)?;
+        let user_agent = match agent {
+            Some(agent) => wide(agent),
+            None => browser_user_agent(&settings)?,
+        };
         unsafe { settings.SetUserAgent(PCWSTR(user_agent.as_ptr())) }
             .context("cannot set the sign-in user agent")?;
     }
@@ -309,7 +331,7 @@ fn finish_controller(
         .context("the installed WebView2 runtime cannot read cookies")?;
     let cookies = unsafe { view2.CookieManager() }.context("cannot open the cookie store")?;
 
-    if let Some(script) = script {
+    for script in script.into_iter().chain(style) {
         inject(&view, script)?;
     }
     resize(controller.clone(), hwnd);
