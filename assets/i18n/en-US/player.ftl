@@ -174,6 +174,7 @@ lyrics-copy = Copy lyrics
 lyrics-source = Lyrics from { $source }
 lyrics-source-local = Lyrics from the local file
 lyrics-writers = Written by { $writers }
+lyrics-submitter = Submitted by { $name }
 lyrics-instrumental-break = Instrumental break
 likers-one = Liked by { $first }
 likers-two = Liked by { $first } and { $second }
