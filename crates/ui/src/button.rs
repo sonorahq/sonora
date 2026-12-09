@@ -838,16 +838,9 @@ impl RenderOnce for Button {
             // Mid-resize the box is narrower or wider than what it holds, so the content keeps
             // its own width from the leading edge and the box clips it as it grows, all but a
             // trailing icon, which rides the trailing edge so it stays put beside a button
-            // pinned there. It leaves the pixel grid while it springs, so its edge glides instead
-            // of stepping a pixel at a time, and only its width keeps a fraction.
+            // pinned there.
             .when_some(resizing, |this, width| {
-                this.w(width)
-                    .h(window.pixel_snap(height))
-                    .px(window.pixel_snap(padding))
-                    .gap(window.pixel_snap(gap))
-                    .overflow_hidden()
-                    .justify_start()
-                    .pixel_snap(false)
+                this.w(width).overflow_hidden().justify_start()
             })
             .text_color(foreground)
             .when(small, |this| this.text_size(theme.text(Text::Label)))
@@ -952,9 +945,8 @@ impl RenderOnce for Button {
             })
             .children(leading)
             .when_some(label, |this, label| match reserved.zip(inset) {
-                // The slot keeps the widest label's room and the label glides inside it, off the
-                // pixel grid so it moves by fractions rather than whole pixels. A label wider
-                // than what is left of the slot runs on into the padding for the moment it
+                // The slot keeps the widest label's room and the label glides inside it. A label
+                // wider than what is left of the slot runs on into the padding for the moment it
                 // starts there.
                 Some(((slot, _), inset)) => {
                     // With an icon the inset sits in the padding before it, so the slot gives that
@@ -964,32 +956,22 @@ impl RenderOnce for Button {
                         false => (slot, inset),
                     };
                     this.child(
-                        div().flex_none().w(width).pixel_snap(false).child(
-                            div()
-                                .pixel_snap(false)
-                                .ml(lead)
-                                .whitespace_nowrap()
-                                .child(label),
-                        ),
+                        div()
+                            .flex_none()
+                            .w(width)
+                            .child(div().ml(lead).whitespace_nowrap().child(label)),
                     )
                 }
                 // Mid-resize a trailing icon holds to the trailing edge, so the label takes what
                 // room is left before it and is cut there without an ellipsis, which would flicker
-                // as the room grows. The label leaves the pixel grid the box leaves only across:
-                // text off it both ways is drawn unhinted on a fractional baseline and would drop
-                // as the box starts to move and jump back as it lands.
+                // as the room grows.
                 None => {
                     let grows = trailing.is_some() || detail.is_some() || aside.is_some();
                     let text = div()
                         .min_w_0()
                         .when_else(
                             resizing.is_some(),
-                            |this| {
-                                this.overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .pixel_snap(true)
-                                    .pixel_snap_x(false)
-                            },
+                            |this| this.overflow_hidden().whitespace_nowrap(),
                             |this| this.truncate(),
                         )
                         .when(grows && beside.is_none(), |this| this.flex_1())

@@ -15,7 +15,7 @@ use gpui::{
 };
 use music::{LyricsLane, LyricsLine, LyricsWord, Voice};
 use state::RomanizationScripts;
-use ui::{Motion, Motioned as _, Springs, Text, Vacancy, ease_out_expo, mix, snapped};
+use ui::{Motion, Motioned as _, Springs, Text, Vacancy, ease_out_expo, mix};
 use unicode_bidi::{BidiClass, Direction};
 
 use crate::shared::{effects, quiet};
@@ -1692,22 +1692,17 @@ pub(super) fn adrift(
     row: impl Styled + IntoElement,
     shift: Pixels,
     margined: bool,
-    window: &Window,
 ) -> gpui::AnyElement {
     if shift == px(0.) && !margined {
         return row.into_any_element();
     }
-    let grid = snapped(shift, window);
 
     div()
         .w_full()
         .flex()
         .flex_col()
         .items_start()
-        .child(
-            row.top(grid)
-                .layer_translate(gpui::point(px(0.), shift - grid)),
-        )
+        .child(row.top(shift))
         .into_any_element()
 }
 

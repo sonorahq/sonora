@@ -946,7 +946,7 @@ impl LyricsSheet {
                                     this.layer_scale(1. - (1. - PRESSED) * notes_touch.depth)
                                 })
                                 .haze(softness, stepped(blur * softness));
-                        rendered.push(adrift(notes, notes_translation, false, window));
+                        rendered.push(adrift(notes, notes_translation, false));
                     }
 
                     let row = rendered.len();
@@ -1209,7 +1209,7 @@ impl LyricsSheet {
                         .when(growing || shrinking || active, |this| {
                             this.text_size(size).text_color(paint)
                         });
-                    rendered.push(adrift(verse_line, translation, traded, window));
+                    rendered.push(adrift(verse_line, translation, traded));
                 }
 
                 rendered
@@ -1277,7 +1277,7 @@ impl LyricsSheet {
                         .into_any_element(),
                 })
                 .children(by.map(|by| Label::new(by).spoken("lyrics-credit-writers")));
-            body.push(adrift(note, translation, false, window));
+            body.push(adrift(note, translation, false));
         }
         if drifting {
             window.request_animation_frame();

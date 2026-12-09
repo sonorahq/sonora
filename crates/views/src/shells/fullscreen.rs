@@ -10,7 +10,7 @@ use gpui::{
     MouseUpEvent, Pixels, Point, Render, ScrollEvent, SharedString, SpringConfig, SpringState,
     Stateful, StyleRefinement, Task, TextRun, TextShadow,
 };
-use gpui::{Div, Window, anchored, canvas, div, phi, point, px, rems};
+use gpui::{Div, Window, anchored, canvas, div, phi, px, rems};
 use i18n::t;
 use input::{
     ToggleFullscreen, ToggleLyrics, ToggleQueue, ToggleWindowFullscreen, WORKSPACE_CONTEXT,
@@ -105,9 +105,6 @@ const TEXT_SHADOW: [f32; 2] = [2., 8.];
 /// How much of the page colour the title and artist shadows carry. The text reads on the field
 /// without them, so they only hold it where something bright passes behind.
 const TEXT_SHADOW_STRENGTH: f32 = 0.45;
-/// How far the widest text shadow spreads past its glyphs: three of its deviations, as far as the
-/// renderer carries a blur. A gliding layer keeps this much room so it never cuts a shadow off.
-const SHADOW_BLEED: f32 = TEXT_SHADOW[1] * 3.;
 /// How hard the docked controls blur once they are all but hidden. The dock shrinks over them as
 /// they leave, so without it the last frames show the tops of the seek row cut off by its edge.
 const DOCK_BLUR: Pixels = px(8.);
@@ -782,13 +779,7 @@ impl FullscreenView {
         cx.notify();
     }
 
-    fn meta(
-        &self,
-        hide: f32,
-        lift: Pixels,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    fn meta(&self, hide: f32, lift: Pixels, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *cx.theme();
         let frosted = ambient::shown(cx);
         let shown = self.playback.read(cx).shown_track(cx);
@@ -838,17 +829,14 @@ impl FullscreenView {
             .gap_1()
             .w_full()
             .min_w_0()
-            .map(|this| glide(this, lift, px(SHADOW_BLEED), window))
+            .top(lift)
             .child(
                 canvas(
                     move |bounds, window, _| keep(&meta_bounds, bounds, me, window),
                     |_, _, _, _| {},
                 )
                 .absolute()
-                .left_0()
-                .right_0()
-                .top(px(SHADOW_BLEED))
-                .bottom(px(SHADOW_BLEED)),
+                .inset_0(),
             )
             .child(
                 // Three-part row with equal flex sides, so the title stays truly centred:
@@ -1735,21 +1723,13 @@ impl Render for FullscreenView {
         let cover_scale = presentation_scale(presented_side, raster_side);
         let staged = self.panel.is_none() || split;
         // The column settles by half of what the dock gives up and the meta by half of what the
-        // cover grows, both straight along `hide` to a rest that sits on the device grid, so
-        // neither steps a whole pixel at a time through layout in the slow tail of the spring.
+        // cover grows, both straight along `hide` to a rest that sits on the device grid.
         let settle = |rest: Pixels| snapped(rest, window) * hide;
         let shift = match staged && !narrow {
             true => settle(self.dock_natural.get() / 2.),
             false => Pixels::ZERO,
         };
         let lift = settle((far - side) / 2.);
-        // The cover grows past the column's top and the meta sinks past its bottom while the
-        // column glides, so its layer keeps room for both. A split column already fills the
-        // height and has the slack around its content to grow into.
-        let bleed = match split {
-            true => Pixels::ZERO,
-            false => snapped((far - side) / 2., window) + px(COVER_LAYER_PAD + SHADOW_BLEED),
-        };
 
         let style = self.settings.read(cx).visualizer_style();
         let visualizer_on = self
@@ -1969,7 +1949,7 @@ impl Render for FullscreenView {
                         .gap_5()
                         .min_w_0()
                         .when_else(split, |this| this.flex_1().h_full(), |this| this.w_full())
-                        .map(|this| glide(this, shift, bleed, window))
+                        .top(shift)
                         // A split column carries the pill in its dock, and its cover
                         // holds still while the panel beside it enters.
                         .when(!split, |this| this.entering(switching))
@@ -1980,7 +1960,7 @@ impl Render for FullscreenView {
                         // visualizer stops.
                         .map(|this| match narrow {
                             false => this.child(lifted(
-                                Flight::new("fullscreen-meta", self.meta(hide, lift, window, cx))
+                                Flight::new("fullscreen-meta", self.meta(hide, lift, cx))
                                     .unscaled()
                                     .follows(self.switch.is_some()),
                                 // The column's own layer would clip the line while it
@@ -2212,21 +2192,6 @@ fn dozing<E: Styled + FluentBuilder>(element: E, by: f32) -> E {
 fn drowse(by: f32) -> Option<Pixels> {
     let blur = DOCK_BLUR * by;
     (blur > DOCK_BLUR_LEAST && by < 1. && shared::effects()).then_some(blur)
-}
-
-/// Places `element` `offset` below where layout puts it: the whole device pixels through layout
-/// and the fraction through the compositor, so a slow offset glides rather than stepping a pixel
-/// at a time. An offset that sits on the device grid takes no layer. The layer clips to the
-/// element's bounds, so `bleed` pads them above and below by as far as the children paint past
-/// them, and matching negative margins give that room back to layout. The padding stays at rest
-/// too, so nothing moves when the layer comes and goes.
-fn glide<E: Styled>(element: E, offset: Pixels, bleed: Pixels, window: &Window) -> E {
-    let grid = snapped(offset, window);
-    let element = element.py(bleed).my(Pixels::ZERO - bleed).top(grid);
-    match offset == grid {
-        true => element,
-        false => element.layer_translate(point(px(0.), offset - grid)),
-    }
 }
 
 /// Keeps `value` in `cell` and renders `owner` next frame when it moved. The player reads these
