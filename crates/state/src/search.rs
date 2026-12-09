@@ -8,8 +8,8 @@ use anyhow::Result;
 use gpui::{App, Context, Entity, Task};
 use music::link::{self, Linked};
 use music::{
-    Album, ArtistRef, Found, ItemId, MusicApi, Playlist, RadioStation, SavedArtist, SearchPart,
-    Track, TrackId,
+    Album, ArtistRef, Found, ItemId, Mixed, MusicApi, Playlist, RadioStation, SavedArtist,
+    SearchPart, Track, TrackId,
 };
 use serde::{Deserialize, Serialize};
 use tokio::task::AbortHandle;
@@ -136,6 +136,12 @@ impl Hit {
         }
     }
 
+    /// Whether the hit has a page to open or something to play. Only an artist the provider gave
+    /// no id has neither, as when it is a name credited on a song with no account behind it.
+    pub fn opens(&self) -> bool {
+        !matches!(self, Hit::Artist(artist) if artist.id.is_none())
+    }
+
     /// Tells one hit from another across answers and in the history, by kind and id, or by
     /// name when there is no id.
     pub fn key(&self) -> String {
@@ -195,6 +201,9 @@ pub(crate) struct Catalog {
     pub(crate) albums: Vec<Album>,
     pub(crate) playlists: Vec<Playlist>,
     pub(crate) artists: Vec<SavedArtist>,
+    /// Where each row stood in the provider's one ranking across every kind, when its search
+    /// mixed them. The rows then keep that order rather than being ranked here.
+    pub(crate) mixed: Option<Mixed>,
 }
 
 impl Catalog {
@@ -203,6 +212,7 @@ impl Catalog {
         self.albums.clear();
         self.playlists.clear();
         self.artists.clear();
+        self.mixed = None;
     }
 
     fn is_empty(&self) -> bool {
@@ -210,6 +220,18 @@ impl Catalog {
             && self.albums.is_empty()
             && self.playlists.is_empty()
             && self.artists.is_empty()
+    }
+
+    /// Takes in the kind a search handed over early, in place of what that kind held. The rows of
+    /// a mixed search lose their places then, since the kinds no longer come from one ranking.
+    fn put(&mut self, part: SearchPart) {
+        self.mixed = None;
+        match part {
+            SearchPart::Tracks(rows) => self.tracks = rows,
+            SearchPart::Albums(rows) => self.albums = rows,
+            SearchPart::Artists(rows) => self.artists = rows,
+            SearchPart::Playlists(rows) => self.playlists = rows,
+        }
     }
 }
 
@@ -332,7 +354,10 @@ pub struct Search {
     portraits: Portraits,
     hits: Vec<Hit>,
     preview_hits: Option<Vec<Hit>>,
-    preview_columns: bool,
+    /// Whether this search suggests hits while a query is typed: it asks the provider's quick
+    /// search and ranks each kind in as it lands. The search page's own search asks for the whole
+    /// answer, keeps its hits until all of it is in and shows the early kinds in its columns alone.
+    suggesting: bool,
     loading: bool,
     error: Option<String>,
     session: Entity<Session>,
@@ -382,7 +407,7 @@ impl Search {
             portraits: Portraits::default(),
             hits: Vec::new(),
             preview_hits: None,
-            preview_columns: false,
+            suggesting: true,
             loading: false,
             error: None,
             session,
@@ -394,9 +419,10 @@ impl Search {
         }
     }
 
-    /// Delivers early provider results to the full search page's columns.
+    /// Makes this the full search page's search, which asks for the whole answer and delivers
+    /// early provider results to the page's columns alone.
     pub fn with_column_previews(mut self) -> Self {
-        self.preview_columns = true;
+        self.suggesting = false;
         self
     }
 
@@ -455,6 +481,18 @@ impl Search {
         self.error = None;
     }
 
+    /// Asks `query` like [`ask`](Self::ask), starting from what `suggested` already found for it
+    /// in full, so a submitted query shows the suggested hits at once while the whole answer
+    /// loads.
+    pub fn ask_after(&mut self, query: &str, suggested: &Entity<Search>, cx: &mut Context<Self>) {
+        let query = query.trim();
+        let them = suggested.read(cx);
+        if self.query != query && them.served.as_deref() == Some(query) && them.linked.is_none() {
+            self.catalog = them.catalog.clone();
+        }
+        self.ask(query, cx);
+    }
+
     /// Debounces text searches and resolves active-provider links into metadata and name searches.
     /// Changing the query cancels pending work and signing out clears the results.
     pub fn ask(&mut self, query: &str, cx: &mut Context<Self>) {
@@ -507,7 +545,7 @@ impl Search {
         cx.notify();
 
         let io = self.io.clone();
-        let preview_columns = self.preview_columns;
+        let suggesting = self.suggesting;
         self.task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(DEBOUNCE).await;
 
@@ -558,11 +596,9 @@ impl Search {
 
             let (preview, mut updates) = tokio::sync::mpsc::channel(4);
             let request = io.spawn(async move {
-                if preview_columns {
-                    client.search_with_preview(&asked, preview).await
-                } else {
-                    drop(preview);
-                    client.search_all(&asked).await
+                match suggesting {
+                    true => client.suggest(&asked, preview).await,
+                    false => client.search_with_preview(&asked, preview).await,
                 }
             });
             let _abort =
@@ -573,13 +609,14 @@ impl Search {
                     if this.query != query {
                         return false;
                     }
-                    let pending = pending.get_or_insert_with(|| this.catalog.clone());
-                    match part {
-                        SearchPart::Tracks(rows) => pending.tracks = rows,
-                        SearchPart::Albums(rows) => pending.albums = rows,
-                        SearchPart::Artists(rows) => pending.artists = rows,
-                        SearchPart::Playlists(rows) => pending.playlists = rows,
+                    // suggestions show a quick kind at once rather than wait on the slowest
+                    if this.suggesting {
+                        this.catalog.put(part);
+                        this.rank(cx);
+                        return true;
                     }
+                    let pending = pending.get_or_insert_with(|| this.catalog.clone());
+                    pending.put(part);
                     let mut hits = this.ranked(pending, cx);
                     if let Some(linked) = &this.linked {
                         hits.retain(|hit| !same_hit(hit, linked));
@@ -613,12 +650,15 @@ impl Search {
                     albums: kept_albums,
                     playlists: kept_playlists,
                     artists: kept_artists,
+                    ..
                 } = std::mem::take(&mut this.catalog);
                 this.catalog = Catalog {
                     tracks: salvaged(found.tracks, tracks, &mut trouble),
                     albums: salvaged(found.albums, kept_albums, &mut trouble),
                     playlists: salvaged(found.playlists, kept_playlists, &mut trouble),
                     artists: salvaged(found.artists, kept_artists, &mut trouble),
+                    // a kind kept from before has no place in the new ranking
+                    mixed: found.mixed.filter(|_| trouble.is_empty()),
                 };
                 match trouble.first() {
                     Some(reason) if !local => Network::failed(reason, cx),
@@ -851,6 +891,9 @@ fn rank_kept(
     if query.terms.is_empty() {
         return Vec::new();
     }
+    if let Some(mixed) = &catalog.mixed {
+        return in_provider_order(rows, kept, stations, catalog, mixed, portraits, asked);
+    }
 
     let mut folded = Folded::default();
     let mut all = songs(rows.tracks, kept, &catalog.tracks, &query, &mut folded);
@@ -879,6 +922,98 @@ fn rank_kept(
     order(&mut all);
 
     all.into_iter().map(|scored| scored.hit).collect()
+}
+
+/// The hits of a search the provider ranked across every kind at once: the provider's first row
+/// when it is not a song, then what the library and the stations hold that fits `asked`, ranked
+/// as `rank_kept` ranks them, then the provider's other rows in its own order, less those already
+/// listed. No artist or album is drawn from the
+/// provider's songs, since its ranking already picked the ones that fit.
+fn in_provider_order(
+    rows: SearchRows<'_>,
+    kept: &dyn Fn(&TrackId) -> bool,
+    stations: &[&RadioStation],
+    catalog: &Catalog,
+    mixed: &Mixed,
+    portraits: &HashMap<String, String>,
+    asked: &str,
+) -> Vec<Hit> {
+    let mut hits = rank_kept(rows, kept, stations, &Catalog::default(), portraits, asked);
+    let mut listed: HashSet<String> = hits.iter().map(Hit::key).collect();
+
+    let mut found: Vec<(usize, Hit)> = Vec::new();
+    found.extend(
+        mixed
+            .tracks
+            .iter()
+            .zip(&catalog.tracks)
+            .map(|(&at, track)| (at, Hit::Song(Box::new(track.clone())))),
+    );
+    found.extend(
+        mixed
+            .albums
+            .iter()
+            .zip(&catalog.albums)
+            .map(|(&at, album)| {
+                let hit = Hit::Album(AlbumHit {
+                    id: album.id.clone(),
+                    name: album.name.clone(),
+                    artists: album.artists.clone(),
+                    artist_refs: album.artist_refs.clone(),
+                    cover: album.cover.clone(),
+                    year: album.year,
+                });
+                (at, hit)
+            }),
+    );
+    found.extend(
+        mixed
+            .playlists
+            .iter()
+            .zip(&catalog.playlists)
+            .map(|(&at, list)| {
+                let hit = Hit::Playlist(PlaylistHit {
+                    id: list.id.clone(),
+                    name: list.name.clone(),
+                    owner: list.owner.clone(),
+                    cover: list.cover.clone(),
+                });
+                (at, hit)
+            }),
+    );
+    found.extend(
+        mixed
+            .artists
+            .iter()
+            .zip(&catalog.artists)
+            .map(|(&at, artist)| {
+                let hit = Hit::Artist(ArtistHit {
+                    name: artist.name.clone(),
+                    id: Some(artist.id.clone()),
+                    cover: pictured(artist.cover.as_ref(), Some(&artist.id), portraits)
+                        .map(str::to_owned),
+                    saved: 0,
+                });
+                (at, hit)
+            }),
+    );
+    found.sort_by_key(|(at, _)| *at);
+    let mut found = found.into_iter().map(|(_, hit)| hit).peekable();
+    // The provider's best answer leads when it is an artist, album or playlist, so the library's
+    // songs that mention its name never bury it. A song it puts first leaves the library ahead,
+    // since the listener's own copy is the one they are after.
+    if let Some(top) = found.next_if(|hit| hit.kind() != Kind::Song) {
+        let key = top.key();
+        match hits.iter().position(|hit| hit.key() == key) {
+            Some(at) => hits[..=at].rotate_right(1),
+            None => {
+                listed.insert(key);
+                hits.insert(0, top);
+            }
+        }
+    }
+    hits.extend(found.filter(|hit| listed.insert(hit.key())));
+    hits
 }
 
 /// The hits of `kind` for `asked` in the local library alone, best first and at most `take` of
@@ -952,6 +1087,9 @@ struct AlbumRow<'a> {
     rank: Option<u32>,
     popularity: u32,
     year: i32,
+    /// Whether the row is a track's album rather than one listed as an album, so its id may be
+    /// no more than the track's pointer at it.
+    guessed: bool,
 }
 
 impl AlbumRow<'_> {
@@ -983,6 +1121,7 @@ fn albums_of(
         rank: None,
         popularity: 0,
         year: album.year,
+        guessed: false,
     });
     let total = catalog.albums.len();
     let found = catalog
@@ -998,6 +1137,7 @@ fn albums_of(
             rank: Some(placed(at, total)),
             popularity: 0,
             year: album.year,
+            guessed: false,
         });
     let derived = sources(library, &catalog.tracks).filter_map(|(track, rank)| {
         Some(AlbumRow {
@@ -1009,14 +1149,22 @@ fn albums_of(
             rank,
             popularity: track.popularity,
             year: 0,
+            guessed: true,
         })
     });
 
     let mut scored = Vec::new();
     let mut seen: HashSet<&ItemId> = HashSet::new();
+    let mut named: HashSet<(String, String)> = HashSet::new();
     for row in saved.chain(found).chain(derived) {
         // an album already listed stays as it was first found, however this row fits
         if !seen.is_empty() && seen.contains(row.id) {
+            continue;
+        }
+        // and so does one of the same name by the same artists, which a track's album is
+        // whatever id it points at it by
+        let name = (row.name.to_lowercase(), row.artists.to_lowercase());
+        if row.guessed && named.contains(&name) {
             continue;
         }
         let fields = [(TITLE, row.name), (ARTIST, row.artists)];
@@ -1025,6 +1173,7 @@ fn albums_of(
             continue;
         };
         seen.insert(row.id);
+        named.insert(name);
 
         scored.push(Scored {
             score,
@@ -1147,10 +1296,10 @@ struct Tallies<'a> {
     /// The earliest tally holding each id.
     by_id: HashMap<&'a ItemId, usize>,
     /// The tally of each name that has no id yet. There is at most one, since a credit without
-    /// an id joins it.
-    nameless: HashMap<&'a str, usize>,
-    /// The earliest tally of each name holding a streaming id.
-    streaming: HashMap<&'a str, usize>,
+    /// an id joins it. Names are matched in lower case, as credits write one name either way.
+    nameless: HashMap<String, usize>,
+    /// The earliest tally of each name holding a streaming id, in lower case.
+    streaming: HashMap<String, usize>,
 }
 
 impl<'a> Tallies<'a> {
@@ -1158,12 +1307,13 @@ impl<'a> Tallies<'a> {
     /// without an id joins one of the same name, except that a local artist keeps apart from a
     /// streaming one of the same name.
     fn find(&self, name: &str, id: Option<&ItemId>) -> Option<usize> {
+        let name = named_key(name);
         let [first, second] = match id {
             Some(id) => [
                 self.by_id.get(id),
-                self.nameless.get(name).filter(|_| !id.is_local()),
+                self.nameless.get(&name).filter(|_| !id.is_local()),
             ],
-            None => [self.streaming.get(name), self.nameless.get(name)],
+            None => [self.streaming.get(&name), self.nameless.get(&name)],
         };
         first.into_iter().chain(second).copied().min()
     }
@@ -1183,7 +1333,7 @@ impl<'a> Tallies<'a> {
             match id {
                 Some(id) => self.identified(name, id, at),
                 None => {
-                    self.nameless.insert(name, at);
+                    self.nameless.insert(named_key(name), at);
                 }
             }
             self.rows.push(Scored {
@@ -1209,7 +1359,7 @@ impl<'a> Tallies<'a> {
         {
             row.hit.id = Some(id);
             let name = row.hit.name;
-            self.nameless.remove(name);
+            self.nameless.remove(&named_key(name));
             self.identified(name, id, at);
         }
     }
@@ -1219,10 +1369,15 @@ impl<'a> Tallies<'a> {
         let earliest = self.by_id.entry(id).or_insert(at);
         *earliest = (*earliest).min(at);
         if !id.is_local() {
-            let earliest = self.streaming.entry(name).or_insert(at);
+            let earliest = self.streaming.entry(named_key(name)).or_insert(at);
             *earliest = (*earliest).min(at);
         }
     }
+}
+
+/// How `Tallies` matches an artist's name: trimmed and in lower case.
+fn named_key(name: &str) -> String {
+    name.trim().to_lowercase()
 }
 
 /// The artists that fit `query`. The ones the provider's artist search found rank by their whole

@@ -171,11 +171,29 @@ impl HistoryView {
         self.clearing = false;
         cx.notify();
     }
+
+    /// Reads the provider's older plays once the page is scrolled to within a screen of its end,
+    /// so the next ones are in before the list runs out. Not while a search narrows the list,
+    /// whose end is always in sight and would read the whole history.
+    fn read_on(&self, cx: &mut Context<Self>) {
+        let scroll = self.scrollbar.read(cx).scroll();
+        let left = scroll.max_offset().y + scroll.offset().y;
+        if left >= scroll.bounds().size.height
+            || self.table.filtering(cx)
+            || !self.history.read(cx).has_more()
+        {
+            return;
+        }
+        let history = self.history.clone();
+        cx.defer(move |cx| history.update(cx, |history, cx| history.more(cx)));
+    }
 }
 
 impl Render for HistoryView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let inset = cx.theme().metrics.inset;
+        self.read_on(cx);
+
         let note = self.note(cx);
         let page = Page::new("history-page", &self.scrollbar)
             .pt(inset)

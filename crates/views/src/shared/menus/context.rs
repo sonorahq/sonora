@@ -538,6 +538,23 @@ impl ItemMenu {
                 ),
             ),
         };
+        // a song of a provider that lets the listener repost goes to their followers from here
+        let reposts = Sonora::global(cx).reposts.clone();
+        let repost = track
+            .id
+            .clone()
+            .filter(|id| !many && reposts.read(cx).can_repost(id, cx))
+            .map(|id| {
+                let label = match reposts.read(cx).reposted(&id) {
+                    true => t!("menu-unrepost"),
+                    false => t!("menu-repost"),
+                };
+                MenuItem::new("repost", label)
+                    .icon("icons/repost.svg")
+                    .on_click(move |_, _, cx| {
+                        reposts.update(cx, |reposts, cx| reposts.toggle(&id, cx));
+                    })
+            });
         let tiles = track_tiles(tracks, &ids, shelf, imported, pinnable, cx);
 
         sections(
@@ -545,7 +562,11 @@ impl ItemMenu {
                 .relative()
                 .when(many, |menu| menu.min_w(SELECTION_MENU_WIDTH)),
             vec![
-                add_to_playlist.into_iter().chain(library_action).collect(),
+                add_to_playlist
+                    .into_iter()
+                    .chain(library_action)
+                    .chain(repost)
+                    .collect(),
                 vec![next, queue, last],
                 album.into_iter().chain(artist).chain(radio).collect(),
                 details

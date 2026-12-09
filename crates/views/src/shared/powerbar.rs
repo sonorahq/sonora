@@ -233,7 +233,13 @@ impl Powerbar {
         let search = self.search.read(cx);
         let hits: Vec<Hit> = match search.query().trim().is_empty() {
             true => recent(cx),
-            false => search.hits().iter().take(MAX_HITS).cloned().collect(),
+            false => search
+                .hits()
+                .iter()
+                .filter(|hit| hit.opens())
+                .take(MAX_HITS)
+                .cloned()
+                .collect(),
         };
 
         // A result the arrow keys moved to keeps the cursor as a new answer reorders the list,
