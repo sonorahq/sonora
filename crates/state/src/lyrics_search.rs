@@ -310,6 +310,12 @@ impl LyricsSearch {
                 };
                 let query = format!("{} {}", recording.title, recording.artist);
                 let tracks = client.search(&query).await?;
+                if let Some(track) = match_recording(&recording, &tracks) {
+                    return Ok(Some(track.clone()));
+                }
+                // some catalogues, Jellyfin's among them, match the text against titles alone,
+                // so title and artist together find nothing there
+                let tracks = client.search(&recording.title).await?;
                 Ok(match_recording(&recording, &tracks).cloned())
             },
             move |this, result, cx| this.resolved(key, result, cx),

@@ -8,6 +8,22 @@ use lyrics::romanize::{Romanizer, Scripts};
 use music::{Isrc, LyricMatch, LyricsHit, LyricsProvider, LyricsQuery, Track, TrackId};
 use tokio::task::JoinSet;
 
+/// Words in a title that make it another recording of the song, which title matching ignores
+/// along with the rest of a bracketed or dashed suffix.
+const VERSIONS: [&str; 11] = [
+    "instrumental",
+    "live",
+    "acoustic",
+    "remix",
+    "karaoke",
+    "demo",
+    "unplugged",
+    "cappella",
+    "acapella",
+    "slowed",
+    "sped",
+];
+
 /// Hits sent to a lookup, with the provider that has now answered. Hits held from an earlier
 /// lookup come with no provider.
 pub type Reply = (Option<&'static str>, Vec<LyricsHit>);
@@ -157,7 +173,9 @@ pub fn match_recording<'a>(hit: &LyricMatch, tracks: &'a [Track]) -> Option<&'a 
     tracks
         .iter()
         .filter(|track| {
-            playable(track) && lyrics::matches(&query, &track.name, &track.artists, duration(track))
+            playable(track)
+                && same_version(&hit.title, &track.name)
+                && lyrics::matches(&query, &track.name, &track.artists, duration(track))
         })
         .min_by_key(|track| match (hit.duration, duration(track)) {
             (Some(wanted), Some(found)) => wanted.abs_diff(found),
@@ -225,7 +243,21 @@ fn same_recording(kept: &LyricMatch, hit: &LyricMatch) -> bool {
         duration: kept.duration.unwrap_or_default(),
         ..LyricsQuery::default()
     };
-    lyrics::matches(&query, &hit.title, &hit.artist, hit.duration)
+    same_version(&kept.title, &hit.title)
+        && lyrics::matches(&query, &hit.title, &hit.artist, hit.duration)
+}
+
+/// Whether two titles name the same kind of recording: an instrumental, live or remixed take
+/// never stands in for the original, whatever else the titles share. A remaster does.
+fn same_version(left: &str, right: &str) -> bool {
+    let marks = |title: &str| {
+        let title = title.to_lowercase();
+        let words: Vec<&str> = title
+            .split(|letter: char| !letter.is_alphanumeric())
+            .collect();
+        VERSIONS.map(|version| words.contains(&version))
+    };
+    marks(left) == marks(right)
 }
 
 /// Stations and empty ids do not name recordings the player can open.
@@ -375,5 +407,38 @@ mod tests {
         let rows = merge_matches("anything", answers);
         let ids: Vec<_> = rows.iter().map(|(row, _)| row.key.id.as_str()).collect();
         assert_eq!(ids, ["A", "2"]);
+    }
+
+    #[test]
+    fn another_take_of_the_song_is_neither_played_nor_merged() {
+        let instrumental = track(
+            "inst",
+            "Quiet Waters (Instrumental)",
+            "The Orchards",
+            180_000,
+            None,
+        );
+        let remaster = track(
+            "remaster",
+            "Quiet Waters - Remastered 2011",
+            "The Orchards",
+            180_000,
+            None,
+        );
+        let unnamed = LyricMatch {
+            isrc: None,
+            ..hit()
+        };
+        assert_eq!(
+            match_recording(&unnamed, &[instrumental.clone(), remaster.clone()]),
+            Some(&remaster)
+        );
+        assert!(match_recording(&unnamed, &[instrumental]).is_none());
+
+        let answers = vec![
+            vec![found("lrc", "A", "Quiet Waters", None, "")],
+            vec![found("net", "1", "Quiet Waters (Live)", None, "")],
+        ];
+        assert_eq!(merge_matches("anything", answers).len(), 2);
     }
 }
