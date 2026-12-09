@@ -28,6 +28,7 @@ use ui::{
 use crate::chrome::{Chrome, PlayerBar};
 use crate::shared::{effects, quiet};
 
+use super::rows::{RowLook, VerseRows};
 use super::verse::{
     Drag, Haze as _, LaidRows, Wrapped, active_instrumental, active_lyrics_row, active_verse_size,
     adrift, anchored_lyrics_offset, background_line_singing, elapsed, fixed_lyrics_lane, font_key,
@@ -105,8 +106,8 @@ enum Warm {
 }
 
 /// How near the pointer a spot is, and how far it has been pressed.
-#[derive(Clone, Copy, Default)]
-struct Touch {
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(super) struct Touch {
     warmth: f32,
     depth: f32,
     waking: bool,
@@ -276,6 +277,8 @@ pub(crate) struct LyricsSheet {
     was_settled: Vec<bool>,
     /// The views the words of the karaoke rows are drawn through.
     word_views: WordViews,
+    /// The views the settled rows are drawn through.
+    verse_rows: VerseRows,
 }
 
 impl Credit {
@@ -407,6 +410,7 @@ impl LyricsSheet {
             settled: Vec::new(),
             was_settled: Vec::new(),
             word_views: WordViews::default(),
+            verse_rows: VerseRows::default(),
         }
     }
 
@@ -583,6 +587,7 @@ impl LyricsSheet {
 
     fn forget_measurements(&mut self) {
         self.lyrics_wraps.clear();
+        self.verse_rows.clear();
         self.lane_rooms.clear();
         self.sheet_layout = None;
         self.settled.clear();
@@ -742,6 +747,7 @@ impl LyricsSheet {
         let following =
             (self.verse_of.as_ref() != lyrics.following()).then(|| lyrics.following().cloned());
         let take = lyrics.revision();
+        let sheet = cx.entity().downgrade();
         let settings = self.settings.read(cx);
         let karaoke_effects = settings.karaoke_lyrics() && effects();
         let romanization_scripts = settings
@@ -1021,7 +1027,6 @@ impl LyricsSheet {
                         continue;
                     }
                     let verse_touch = self.touch(Warm::Verse(index), sharpen, sink);
-                    let wrapped = self.lyrics_wraps.get(&index);
                     let line_has_ended = active_line.is_some_and(|active| index < active)
                         || line_has_passed(line, position);
                     let worded = karaoke_effects && line.worded() && line.words.is_some();
@@ -1091,126 +1096,12 @@ impl LyricsSheet {
                         ..sung
                     };
 
-                    let primary = match (primary_karaoke, line.words.as_ref(), wrapped) {
-                        (true, Some(words), Some(plan)) => karaoke_lane(
-                            plan,
-                            line.start,
-                            words,
-                            position,
-                            line.voice,
-                            &sung,
-                            Some(&mut Words {
-                                views: &mut self.word_views,
-                                cx,
-                            }),
-                        )
-                        .into_any_element(),
-                        (_, _, Some(plan)) => {
-                            fixed_lyrics_lane(&plan.text, line.voice, &sung).into_any_element()
-                        }
-                        _ => div()
-                            .child(SharedString::from(line.text.clone()))
-                            .into_any_element(),
-                    };
                     let fade = match (line.secondary.is_empty(), active, departing) {
                         (true, _, _) => None,
                         (_, true, _) => Some(("lane-in", self.arrival, growing)),
                         (_, _, true) => Some(("lane-out", self.departure, animations)),
                         _ => None,
                     };
-                    // gpui wraps a lane by assuming each glyph sits right of the one before
-                    // it, which right-to-left text breaks, so such a lane is measured here
-                    let lanes =
-                        fade.map(|(tag, take, animated)| {
-                            let room = *self.lane_rooms.entry(index).or_insert_with(|| {
-                                lanes_room(
-                                    &line.secondary,
-                                    romanization_scripts,
-                                    lane_size,
-                                    line_height,
-                                    wrap_width,
-                                    window,
-                                )
-                            });
-                            let arriving = tag == "lane-in";
-                            let group = div().flex().flex_col().gap_1().children(
-                                line.secondary.iter().map(|lane| {
-                                    let plan = has_right_to_left(&lane.text)
-                                        .then(|| {
-                                            let parts =
-                                                lyrics_parts(&lane.text, lane.words.as_deref());
-                                            lyrics_wrap_rows(&parts, lane_size, wrap_width, window)
-                                        })
-                                        .flatten();
-                                    let sung_by_end =
-                                        line.sung_end().is_some_and(|end| end >= lane.start);
-                                    secondary_lyrics_lane(
-                                        lane,
-                                        plan.as_ref(),
-                                        line_has_ended,
-                                        position,
-                                        dimming.filter(|_| sung_by_end),
-                                        line.voice,
-                                        &sung,
-                                    )
-                                }),
-                            );
-                            match animated {
-                                true => group
-                                    .overflow_hidden()
-                                    .with_animation(
-                                        (tag, take as usize),
-                                        Animation::new(Motion::Base.span())
-                                            .with_easing(ease_in_out),
-                                        move |this, t| {
-                                            let shown = match arriving {
-                                                true => t,
-                                                false => 1. - t,
-                                            };
-                                            this.opacity(shown).max_h(room * shown)
-                                        },
-                                    )
-                                    .into_any_element(),
-                                false => group.into_any_element(),
-                            }
-                        });
-                    let romanized = selected_romanization(&line.romanized, romanization_scripts);
-                    // the romanization and the backing vocals under a line are read after it
-                    let lanes_spoken = romanized
-                        .iter()
-                        .chain(line.secondary.iter().map(|lane| &lane.text))
-                        .filter(|text| !text.is_empty())
-                        .map(String::as_str)
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    // The hover tint sits on the content rather than the row, so a one-row verse
-                    // ends it where the words do. A wrapped verse spans the row instead of
-                    // ending at its longest row.
-                    let spans_row = wrapped.is_some_and(|plan| plan.text.len() > 1);
-                    let content = div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .min_w_0()
-                        .px(verse_pad)
-                        .when(spans_row, |this| this.w_full())
-                        .py(verse * VERSE_PADDING)
-                        .rounded(theme.radius)
-                        .when(verse_touch.warmth > 0., |this| {
-                            this.bg(theme.table_hover.opacity(verse_touch.warmth))
-                        })
-                        .when(hugs_end(line.voice, sung.mirrored), |this| {
-                            this.items_end().text_right()
-                        })
-                        .child(primary)
-                        .when_some(romanized, |this, text| {
-                            this.child(romanized_lyrics_lane(text, lane_size, &theme))
-                        })
-                        .children(lanes)
-                        .when(verse_touch.depth > 0., |this| {
-                            this.layer_scale(1. - (1. - PRESSED) * verse_touch.depth)
-                        });
-
                     let softness = match hazing && Some(index) != active_line {
                         true => clearing(
                             verse_touch,
@@ -1225,28 +1116,57 @@ impl LyricsSheet {
                     let traded = index
                         .checked_sub(1)
                         .is_some_and(|previous| lines[previous].voice != line.voice);
-                    let verse_line = Self::spot(Warm::Verse(index), row, line.start, cx)
-                        .aria_label(SharedString::from(line.text.clone()))
-                        .when(!lanes_spoken.is_empty(), |this| {
-                            this.aria_description(SharedString::from(lanes_spoken))
-                        })
-                        .when(active, |this| this.aria_selected(true))
-                        .aria_position_in_set(index + 1)
-                        .aria_size_of_set(lines.len())
-                        .when(hugs_end(line.voice, sung.mirrored), |this| {
-                            this.justify_end()
-                        })
-                        .when(traded, |this| this.mt(phrase_gap * 0.5))
-                        .text_size(verse)
-                        .line_height(line_height)
-                        .text_color(tint)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(content)
-                        .haze(softness, stepped(row_blur * softness))
-                        .when(growing || shrinking || active, |this| {
-                            this.text_size(size).text_color(paint)
-                        });
-                    rendered.push(adrift(verse_line, translation, traded, window));
+                    let look = RowLook {
+                        index,
+                        row,
+                        take,
+                        active,
+                        growing,
+                        shrinking,
+                        dimming,
+                        line_has_ended,
+                        primary_karaoke,
+                        size,
+                        tint,
+                        paint,
+                        sung,
+                        touch: verse_touch,
+                        fade,
+                        softness,
+                        row_blur,
+                        position: (primary_karaoke || fade.is_some()).then_some(position),
+                        verse,
+                        lane_size,
+                        line_height,
+                        wrap_width,
+                        verse_pad,
+                        scripts: romanization_scripts,
+                    };
+                    // A settled row that stood still last frame replays what it drew then, at
+                    // the height it was laid out at.
+                    let still = settled
+                        && measured
+                        && !traded
+                        && translation == px(0.)
+                        && self.was_settled.get(row) == Some(&true)
+                        && look.position.is_none()
+                        && verse_touch == Touch::default();
+                    let height = still
+                        .then(|| laid_rows.row(row))
+                        .flatten()
+                        .map(|bounds| bounds.size.height);
+                    let cached = height
+                        .and_then(|height| self.verse_rows.place(&look, height, sheet.clone(), cx));
+                    let element = match cached {
+                        Some(cached) => cached,
+                        None => {
+                            let verse_line = self
+                                .verse_line(&look, window, cx)
+                                .when(traded, |this| this.mt(phrase_gap * 0.5));
+                            adrift(verse_line, translation, traded, window)
+                        }
+                    };
+                    rendered.push(element);
                 }
 
                 rendered
@@ -1321,6 +1241,7 @@ impl LyricsSheet {
             window.request_animation_frame();
         }
         self.word_views.finish();
+        self.verse_rows.finish();
 
         let (over, under) = match &lines {
             Some(lines) => self.verse_slack(lyric_row_count(lines), window, cx),
@@ -1379,6 +1300,182 @@ impl LyricsSheet {
                 .into_any_element(),
             false => sheet.into_any_element(),
         }
+    }
+
+    /// The row of the synced line `look` describes, drawn inline or by its [`VerseRow`]. It
+    /// reads the line from the lyrics on show, which a look only ever describes for the sheet
+    /// it was made for.
+    pub(super) fn verse_line(
+        &mut self,
+        look: &RowLook,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let RowLook {
+            index,
+            row,
+            active,
+            growing,
+            shrinking,
+            dimming,
+            line_has_ended,
+            primary_karaoke,
+            size,
+            tint,
+            paint,
+            sung,
+            touch,
+            fade,
+            softness,
+            row_blur,
+            position,
+            verse,
+            lane_size,
+            line_height,
+            wrap_width,
+            verse_pad,
+            scripts,
+            ..
+        } = *look;
+        let lines = match self.lyrics.read(cx).current().map(|hit| &hit.lyrics) {
+            Some(music::Lyrics::Synced { lines }) if index < lines.len() => lines.clone(),
+            _ => return div().id(("verse", index)),
+        };
+        let line = &lines[index];
+        let theme = sung.theme;
+        let position = position.unwrap_or_default();
+        let wrapped = self.lyrics_wraps.get(&index);
+        let primary = match (primary_karaoke, line.words.as_ref(), wrapped) {
+            (true, Some(words), Some(plan)) => karaoke_lane(
+                plan,
+                line.start,
+                words,
+                position,
+                line.voice,
+                &sung,
+                Some(&mut Words {
+                    views: &mut self.word_views,
+                    cx,
+                }),
+            )
+            .into_any_element(),
+            (_, _, Some(plan)) => {
+                fixed_lyrics_lane(&plan.text, line.voice, &sung).into_any_element()
+            }
+            _ => div()
+                .child(SharedString::from(line.text.clone()))
+                .into_any_element(),
+        };
+        // gpui wraps a lane by assuming each glyph sits right of the one before it, which
+        // right-to-left text breaks, so such a lane is measured here
+        let lanes = fade.map(|(tag, take, animated)| {
+            let room = *self.lane_rooms.entry(index).or_insert_with(|| {
+                lanes_room(
+                    &line.secondary,
+                    scripts,
+                    lane_size,
+                    line_height,
+                    wrap_width,
+                    window,
+                )
+            });
+            let arriving = tag == "lane-in";
+            let group = div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .children(line.secondary.iter().map(|lane| {
+                    let plan = has_right_to_left(&lane.text)
+                        .then(|| {
+                            let parts = lyrics_parts(&lane.text, lane.words.as_deref());
+                            lyrics_wrap_rows(&parts, lane_size, wrap_width, window)
+                        })
+                        .flatten();
+                    let sung_by_end = line.sung_end().is_some_and(|end| end >= lane.start);
+                    secondary_lyrics_lane(
+                        lane,
+                        plan.as_ref(),
+                        line_has_ended,
+                        position,
+                        dimming.filter(|_| sung_by_end),
+                        line.voice,
+                        &sung,
+                    )
+                }));
+            match animated {
+                true => group
+                    .overflow_hidden()
+                    .with_animation(
+                        (tag, take as usize),
+                        Animation::new(Motion::Base.span()).with_easing(ease_in_out),
+                        move |this, t| {
+                            let shown = match arriving {
+                                true => t,
+                                false => 1. - t,
+                            };
+                            this.opacity(shown).max_h(room * shown)
+                        },
+                    )
+                    .into_any_element(),
+                false => group.into_any_element(),
+            }
+        });
+        let romanized = selected_romanization(&line.romanized, scripts);
+        // the romanization and the backing vocals under a line are read after it
+        let lanes_spoken = romanized
+            .iter()
+            .chain(line.secondary.iter().map(|lane| &lane.text))
+            .filter(|text| !text.is_empty())
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join("\n");
+        // The hover tint sits on the content rather than the row, so a one-row verse ends it
+        // where the words do. A wrapped verse spans the row instead of ending at its longest row.
+        let spans_row = wrapped.is_some_and(|plan| plan.text.len() > 1);
+        let content = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .min_w_0()
+            .px(verse_pad)
+            .when(spans_row, |this| this.w_full())
+            .py(verse * VERSE_PADDING)
+            .rounded(theme.radius)
+            .when(touch.warmth > 0., |this| {
+                this.bg(theme.table_hover.opacity(touch.warmth))
+            })
+            .when(hugs_end(line.voice, sung.mirrored), |this| {
+                this.items_end().text_right()
+            })
+            .child(primary)
+            .when_some(romanized, |this, text| {
+                this.child(romanized_lyrics_lane(text, lane_size, &theme))
+            })
+            .children(lanes)
+            .when(touch.depth > 0., |this| {
+                this.layer_scale(1. - (1. - PRESSED) * touch.depth)
+            });
+
+        Self::spot(Warm::Verse(index), row, line.start, cx)
+            .aria_label(SharedString::from(line.text.clone()))
+            .when(!lanes_spoken.is_empty(), |this| {
+                this.aria_description(SharedString::from(lanes_spoken))
+            })
+            .when(active, |this| this.aria_selected(true))
+            .aria_position_in_set(index + 1)
+            .aria_size_of_set(lines.len())
+            .when(hugs_end(line.voice, sung.mirrored), |this| {
+                this.justify_end()
+            })
+            .text_size(verse)
+            .line_height(line_height)
+            .text_color(tint)
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(content)
+            .haze(softness, stepped(row_blur * softness))
+            .when(growing || shrinking || active, |this| {
+                this.text_size(size).text_color(paint)
+            })
     }
 
     /// An empty element that marks the sheet as laid out once the frame it renders in has been.
