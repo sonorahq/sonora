@@ -15,6 +15,7 @@ use ui::{ActiveTheme as _, Label, snapped};
 
 use crate::chrome::Chrome;
 
+mod placed;
 mod queue;
 mod rows;
 mod sheet;

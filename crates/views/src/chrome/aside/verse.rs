@@ -11,7 +11,7 @@ use gpui::prelude::*;
 use gpui::accesskit::Role;
 use gpui::{
     AnyElement, Bounds, Div, FontWeight, Pixels, ScrollHandle, SharedString, Size, SpringConfig,
-    Stateful, Window, div, ease_in_out, px, relative, size, svg,
+    Stateful, Window, div, ease_in_out, point, px, relative, size, svg,
 };
 use music::{LyricsLane, LyricsLine, LyricsWord, Voice};
 use state::RomanizationScripts;
@@ -1735,24 +1735,46 @@ pub(super) fn adrift(
 }
 
 /// The bounds the sheet's scroll handle holds for its rows, which read as none at all while they
-/// still describe the sheet shown before this one.
+/// still describe the sheet shown before this one. `slots` says where each row stood among the
+/// children last frame, and a row past them is the child at its own position.
 #[derive(Clone, Copy)]
 pub(super) struct LaidRows<'a> {
     scroll: &'a ScrollHandle,
     stale: bool,
+    slots: &'a [RowSlot],
+}
+
+/// Where a row of the sheet stood among the scroller's children: the child it was drawn in, how
+/// far down that child it began, and its own height when the child stood for more rows than it.
+#[derive(Clone, Copy)]
+pub(super) struct RowSlot {
+    pub(super) child: usize,
+    pub(super) top: Pixels,
+    pub(super) height: Option<Pixels>,
 }
 
 impl<'a> LaidRows<'a> {
-    pub(super) fn new(scroll: &'a ScrollHandle, stale: bool) -> Self {
-        Self { scroll, stale }
+    pub(super) fn new(scroll: &'a ScrollHandle, stale: bool, slots: &'a [RowSlot]) -> Self {
+        Self {
+            scroll,
+            stale,
+            slots,
+        }
     }
 
     /// Where layout put `row` last frame, or `None` before this sheet's rows have been laid out.
     pub(super) fn row(&self, row: usize) -> Option<Bounds<Pixels>> {
-        match self.stale {
-            true => None,
-            false => self.scroll.bounds_for_item(row),
+        if self.stale {
+            return None;
         }
+        let Some(slot) = self.slots.get(row) else {
+            return self.scroll.bounds_for_item(row);
+        };
+        let child = self.scroll.bounds_for_item(slot.child)?;
+        Some(Bounds::new(
+            point(child.origin.x, child.origin.y + slot.top),
+            size(child.size.width, slot.height.unwrap_or(child.size.height)),
+        ))
     }
 
     /// Where `row` stands in `view` once drawn `shift` away from where layout put it.

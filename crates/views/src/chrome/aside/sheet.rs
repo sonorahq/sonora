@@ -28,16 +28,17 @@ use ui::{
 use crate::chrome::{Chrome, PlayerBar};
 use crate::shared::{effects, quiet};
 
+use super::placed::Placed;
 use super::rows::{RowLook, VerseRows};
 use super::verse::{
-    Drag, Haze as _, LaidRows, Wrapped, active_instrumental, active_lyrics_row, active_verse_size,
-    adrift, anchored_lyrics_offset, background_line_singing, elapsed, fixed_lyrics_lane, font_key,
-    has_right_to_left, hugs_end, instrumental_gap_before, instrumental_row, karaoke_lane,
-    karaoke_tint, lag_spring, lanes_room, letter_rise, line_has_passed, lyric_row_count,
-    lyrics_frame_scale, lyrics_parts, lyrics_wrap_rows, own_sung_end, pace_limit, plain_lyrics,
-    primary_karaoke_visible, progress_between, ramp, reads_right_to_left, romanized_lyrics_lane,
-    secondary_lyrics_lane, selected_romanization, stepped, stepped_size, sung_line, verse_gap,
-    verse_sizes, wordless,
+    Drag, Haze as _, LaidRows, RowSlot, Wrapped, active_instrumental, active_lyrics_row,
+    active_verse_size, adrift, anchored_lyrics_offset, background_line_singing, elapsed,
+    fixed_lyrics_lane, font_key, has_right_to_left, hugs_end, instrumental_gap_before,
+    instrumental_row, karaoke_lane, karaoke_tint, lag_spring, lanes_room, letter_rise,
+    line_has_passed, lyric_row_count, lyrics_frame_scale, lyrics_parts, lyrics_wrap_rows,
+    own_sung_end, pace_limit, plain_lyrics, primary_karaoke_visible, progress_between, ramp,
+    reads_right_to_left, romanized_lyrics_lane, secondary_lyrics_lane, selected_romanization,
+    stepped, stepped_size, sung_line, verse_gap, verse_sizes, wordless,
 };
 use super::words::{WordViews, Words};
 use super::{PanelFrame, PanelHeader};
@@ -279,6 +280,9 @@ pub(crate) struct LyricsSheet {
     word_views: WordViews,
     /// The views the settled rows are drawn through.
     verse_rows: VerseRows,
+    /// Where each row stood among the scroller's children last frame, which the bounds the
+    /// scroll handle holds are read through.
+    row_slots: Vec<RowSlot>,
 }
 
 impl Credit {
@@ -411,6 +415,7 @@ impl LyricsSheet {
             was_settled: Vec::new(),
             word_views: WordViews::default(),
             verse_rows: VerseRows::default(),
+            row_slots: Vec::new(),
         }
     }
 
@@ -880,13 +885,14 @@ impl LyricsSheet {
         let laid = self.laid.replace(false);
         let measured = laid && self.sheet_layout == Some(layout);
         self.unlaid &= !laid;
-        let laid_rows = LaidRows::new(&scroll, self.unlaid);
+        let slots = std::mem::take(&mut self.row_slots);
+        let laid_rows = LaidRows::new(&scroll, self.unlaid, &slots);
         self.sheet_layout = Some(layout);
         std::mem::swap(&mut self.settled, &mut self.was_settled);
         self.settled.clear();
 
         let mut drifting = false;
-        let mut body: Vec<gpui::AnyElement> = match (&lines, &state) {
+        let mut body = match (&lines, &state) {
             (Some(lines), _) => {
                 let active_line = sung_line(lines, position);
                 if singing
@@ -929,7 +935,7 @@ impl LyricsSheet {
                 if hazing && laid_rows.row(0).is_none() {
                     self.panel.remeasure.wanted.set(true);
                 }
-                let mut rendered = Vec::with_capacity(lyric_row_count(lines) + 1);
+                let mut rendered = Placed::new(phrase_gap, window);
 
                 for (index, line) in lines.iter().enumerate() {
                     let gap = instrumental_gap_before(lines, index);
@@ -942,7 +948,7 @@ impl LyricsSheet {
                     };
                     if gap >= INSTRUMENTAL_BREAK {
                         let notes_touch = self.touch(Warm::Break(index), sharpen, sink);
-                        let notes_row = rendered.len();
+                        let notes_row = rendered.row();
                         let breaking = instrumental_line == Some(index);
                         self.settled.push(false);
                         if singing && breaking {
@@ -983,7 +989,7 @@ impl LyricsSheet {
                         rendered.push(adrift(notes, notes_translation, false, window));
                     }
 
-                    let row = rendered.len();
+                    let row = rendered.row();
                     let along = laid_rows.along(row, view, drag.downward);
                     let drift = self.dragged(row, along, drag);
                     drifting |= drift.is_some();
@@ -1017,13 +1023,7 @@ impl LyricsSheet {
                         });
                     self.settled.push(settled);
                     if let Some(place) = spared {
-                        rendered.push(
-                            div()
-                                .flex_none()
-                                .w_full()
-                                .h(place.height)
-                                .into_any_element(),
-                        );
+                        rendered.spare(place.height);
                         continue;
                     }
                     let verse_touch = self.touch(Warm::Verse(index), sharpen, sink);
@@ -1176,23 +1176,26 @@ impl LyricsSheet {
                     Some(music::Lyrics::Plain { text, romanized }) => {
                         let romanized = selected_romanization(romanized, romanization_scripts);
                         let plain = plain_lyrics(text, romanized, wrap_width, &sung, window);
-                        vec![plain.px(verse_pad).into_any_element()]
+                        Placed::alone(plain.px(verse_pad).into_any_element(), window)
                     }
-                    _ => vec![wordless("lyrics-missing", "icons/mic-off.svg")],
+                    _ => Placed::alone(wordless("lyrics-missing", "icons/mic-off.svg"), window),
                 }
             }
-            (None, LyricsState::Idle) => vec![empty("lyrics-idle")],
-            (None, LyricsState::Loading) => vec![empty("lyrics-loading")],
-            (None, LyricsState::Instrumental) => {
-                vec![wordless("lyrics-instrumental", "icons/audio-lines.svg")]
-            }
+            (None, LyricsState::Idle) => Placed::alone(empty("lyrics-idle"), window),
+            (None, LyricsState::Loading) => Placed::alone(empty("lyrics-loading"), window),
+            (None, LyricsState::Instrumental) => Placed::alone(
+                wordless("lyrics-instrumental", "icons/audio-lines.svg"),
+                window,
+            ),
             (None, LyricsState::Missing) => {
-                vec![wordless("lyrics-missing", "icons/mic-off.svg")]
+                Placed::alone(wordless("lyrics-missing", "icons/mic-off.svg"), window)
             }
             (None, LyricsState::Failed(reason)) => {
                 match Network::lost(cx) || music::trouble::offline(reason) {
-                    true => vec![wordless("trouble-offline", "icons/wifi-off.svg")],
-                    false => vec![empty("lyrics-failed")],
+                    true => {
+                        Placed::alone(wordless("trouble-offline", "icons/wifi-off.svg"), window)
+                    }
+                    false => Placed::alone(empty("lyrics-failed"), window),
                 }
             }
         };
@@ -1209,7 +1212,7 @@ impl LyricsSheet {
         {
             let (from, link, submitter, by) =
                 (from.clone(), link.clone(), submitter.clone(), by.clone());
-            let credit = body.len();
+            let credit = body.row();
             let along = laid_rows.along(credit, scroll.bounds(), drag.downward);
             let drift = self.dragged(credit, along, drag);
             drifting |= drift.is_some();
@@ -1244,9 +1247,11 @@ impl LyricsSheet {
         self.verse_rows.finish();
 
         let (over, under) = match &lines {
-            Some(lines) => self.verse_slack(lyric_row_count(lines), window, cx),
+            Some(lines) => self.verse_slack(lyric_row_count(lines), &slots, window, cx),
             None => (px(REST), px(REST)),
         };
+        let body = body.finish();
+        self.row_slots = body.slots;
         // A sheet following the sung line holds that line in place when it reflows, in the same
         // frame, and a sheet the listener scrolled holds its top.
         let kept = self.followed.filter(|_| self.pinned && lines.is_some());
@@ -1254,6 +1259,7 @@ impl LyricsSheet {
         let sheet = Scroller::new("lyrics", &self.verse_bar)
             .hold_while(!self.pinned || kept.is_some())
             .keep(kept)
+            .keys(body.keys)
             .reflowed(rewrapped)
             .bottom_inset(self.panel.bottom(cx))
             .bar_bottom(self.panel.bar_clearance)
@@ -1283,7 +1289,7 @@ impl LyricsSheet {
                 let fade = verse * VERSE_FADE;
                 this.fade_edges(fade, fade)
             })
-            .children(body);
+            .children(body.children);
 
         // A sheet only ever replaces another once, when every source has
         // answered, and that is the one change worth showing.
@@ -1486,7 +1492,15 @@ impl LyricsSheet {
             .size_0()
     }
 
-    fn verse_slack(&self, count: usize, window: &Window, cx: &App) -> (Pixels, Pixels) {
+    /// The room above the first row and below the last, which lets the sung line stand at the
+    /// pin from either end of a sheet of `count` rows laid out last frame in `slots`.
+    fn verse_slack(
+        &self,
+        count: usize,
+        slots: &[RowSlot],
+        window: &Window,
+        cx: &App,
+    ) -> (Pixels, Pixels) {
         let scroll = self.verse_bar.read(cx).scroll().clone();
         let view = self.shown(scroll.bounds(), window, cx).size.height;
         if view <= px(0.) {
@@ -1495,7 +1509,7 @@ impl LyricsSheet {
         }
         let tail = count
             .checked_sub(1)
-            .and_then(|last| scroll.bounds_for_item(last))
+            .and_then(|last| LaidRows::new(&scroll, false, slots).row(last))
             .map_or(px(0.), |item| item.size.height);
 
         (
@@ -1634,9 +1648,8 @@ impl LyricsSheet {
             window.request_animation_frame();
             return;
         }
-        let Some((row, item)) =
-            sung.and_then(|index| Some((index, scroll.bounds_for_item(index)?)))
-        else {
+        let laid = LaidRows::new(&scroll, false, &self.row_slots);
+        let Some((row, item)) = sung.and_then(|index| Some((index, laid.row(index)?))) else {
             return;
         };
         let view = self.shown(scroll.bounds(), window, cx);
