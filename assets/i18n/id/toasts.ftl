@@ -169,6 +169,7 @@ toast-downloads-cancelled = { $count ->
    *[other] Unduhan { $count } lagu dibatalkan
 }
 toast-settings-broken = Perbaiki baris { $name } di settings.toml untuk menyimpan perubahan
+toast-settings-unmoved = Perbaiki { $name } lalu mulai ulang Sonora agar pengaturan Anda tetap tersimpan
 toast-tray-unavailable = Tidak ada baki sistem untuk menampilkan ikon
 toast-link-copied = Tautan disalin
 toast-share-failed = Server tidak dapat membuat tautan berbagi

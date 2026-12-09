@@ -203,7 +203,7 @@ Discord is the primary one, but we do have a Matrix bridge.
 | Català (`ca`) | 1448/1600 | 90% |
 | Français (`fr`) | 1415/1600 | 88% |
 | Italiano (`it`) | 1415/1600 | 88% |
-| Bahasa Indonesia (`id`) | 1469/1600 | 92% |
+| Bahasa Indonesia (`id`) | 1600/1600 | 100% |
 | 日本語 (`ja`) | 1415/1600 | 88% |
 | 한국어 (`ko`) | 1600/1600 | 100% |
 | Русский (`ru`) | 1438/1600 | 90% |
