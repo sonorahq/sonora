@@ -1237,6 +1237,29 @@ impl<S: TableSource> TableState<S> {
         }
     }
 
+    /// Consumes the deferred press and snapshots the current selection when the drag starts.
+    fn begin_drag(&mut self, row: usize, dragged: &DraggedPin, cx: &mut Context<Self>) {
+        let rows = match self.deferred_pick.take() == Some(row) {
+            true => self.delegate.picked(),
+            false => Vec::new(),
+        };
+        let selection = match rows.len() {
+            0 | 1 => DragSelection::Single,
+            count => match self.delegate.source.drag_selection(&rows, cx) {
+                DragSelection::Group(pins) if pins.len() != count => DragSelection::Ineligible,
+                selection => selection,
+            },
+        };
+        let collapse = rows.len() > 1 && matches!(selection, DragSelection::Single);
+        if collapse {
+            self.delegate.pick(row, false, false);
+        }
+        dragged.begin(selection);
+        if self.drop_gap.take().is_some() || collapse {
+            cx.notify();
+        }
+    }
+
     /// Marks the gap a row dragged over displayed row `target` would land in, leaving out the
     /// two gaps beside the dragged row, where it would not move.
     fn hover_gap(
@@ -2305,30 +2328,7 @@ impl<S: TableSource> TableState<S> {
                     DraggedPin::new(pin, spot),
                     move |dragged, position, _, cx| {
                         if let Some(table) = table.upgrade() {
-                            table.update(cx, |this, cx| {
-                                let rows = match this.deferred_pick.take() == Some(row) {
-                                    true => this.delegate.picked(),
-                                    false => Vec::new(),
-                                };
-                                let selection = match rows.len() {
-                                    0 | 1 => DragSelection::Single,
-                                    count => match this.delegate.source.drag_selection(&rows, cx) {
-                                        DragSelection::Group(pins) if pins.len() != count => {
-                                            DragSelection::Ineligible
-                                        }
-                                        selection => selection,
-                                    },
-                                };
-                                let collapse =
-                                    rows.len() > 1 && matches!(selection, DragSelection::Single);
-                                if collapse {
-                                    this.delegate.pick(row, false, false);
-                                }
-                                dragged.begin(selection);
-                                if this.drop_gap.take().is_some() || collapse {
-                                    cx.notify();
-                                }
-                            });
+                            table.update(cx, |this, cx| this.begin_drag(row, dragged, cx));
                         } else {
                             dragged.begin(DragSelection::Single);
                         }
@@ -3169,7 +3169,11 @@ mod tests {
             if rows.contains(&997) {
                 return DragSelection::Single;
             }
-            DragSelection::Group(rows.iter().map(|&row| self.pin(row, cx).unwrap()).collect())
+            let pins = rows
+                .iter()
+                .filter(|&&row| row != 996)
+                .map(|&row| self.pin(row, cx).unwrap());
+            DragSelection::Group(pins.collect())
         }
     }
 
@@ -3464,7 +3468,7 @@ mod tests {
         cx.simulate_mouse_up(target, left, plain);
         assert_eq!(group(), [0, 2]);
 
-        for other in [2, 998] {
+        for other in [2, 998, 996] {
             select(other, cx);
             cx.simulate_mouse_move(first, None, plain);
             cx.simulate_mouse_down(first, left, plain);
@@ -3475,11 +3479,28 @@ mod tests {
             assert!(!moved.get());
         }
 
+        for other in [998, 996] {
+            select(other, cx);
+            cx.simulate_mouse_move(first, None, plain);
+            cx.simulate_mouse_down(first, left, plain);
+            cx.simulate_mouse_move(target, left, plain);
+            cx.simulate_mouse_up(target, left, plain);
+            let rejected = dropped.borrow_mut().take().expect("probe received a drop");
+            assert!(!rejected.is_single());
+            assert!(rejected.group().is_none());
+            assert!(rejected.spot(ROWS).is_none());
+            assert_eq!(
+                view.read_with(cx, |table, _| table.delegate.picked()),
+                [0, other]
+            );
+        }
+
         let toggle = Modifiers {
             control: true,
             platform: true,
             ..Default::default()
         };
+        cx.simulate_mouse_move(fourth, None, toggle);
         cx.simulate_mouse_down(fourth, left, toggle);
         cx.simulate_mouse_move(target, left, toggle);
         cx.simulate_mouse_up(target, left, toggle);

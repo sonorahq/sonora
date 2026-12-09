@@ -651,7 +651,7 @@ impl SidebarLeft {
         let active = station.is_none() && destination == self.trail.read(cx).current();
         let opened = pin.clone();
         let target = pin.clone();
-        let aimed = self.drop_into.as_ref() == Some(&pin);
+        let aimed = self.drop_into.as_ref().is_some_and(|aim| aim.same(&pin));
         let dropped_on = pin.clone();
         let held = index < count;
         // Only worth marking when the library sits alongside, since otherwise every row is a pin.
@@ -732,7 +732,7 @@ impl SidebarLeft {
                 cx.listener(move |this, event: &DragMoveEvent<DraggedPin>, _, cx| {
                     let Some(gap) = drop_gap(event.bounds, event.event.position, index) else {
                         // A fast move can skip the edges, so the row lets go of its aim itself.
-                        if this.drop_into.as_ref() == Some(&target) {
+                        if this.drop_into.as_ref().is_some_and(|aim| aim.same(&target)) {
                             this.drop_into = None;
                             cx.notify();
                         }
@@ -751,7 +751,12 @@ impl SidebarLeft {
                         (None, true, true) => Some(gap),
                         (None, true, false) => Some(count),
                     };
-                    if this.drop_gap != gap || this.drop_into != into {
+                    let same_aim = match (&this.drop_into, &into) {
+                        (Some(aim), Some(target)) => aim.same(target),
+                        (None, None) => true,
+                        _ => false,
+                    };
+                    if this.drop_gap != gap || !same_aim {
                         this.drop_gap = gap;
                         this.drop_into = into;
                         cx.notify();
@@ -825,9 +830,9 @@ impl SidebarLeft {
                     self.pins.update(cx, |pins, cx| pins.place(pin, gap, cx));
                 }
             }
-        } else if let Some(target) = aim
-            && card == Some(&target)
-            && let Some((playlist, mut tracks)) = self.group_into(dragged, &target, cx)
+        } else if let (Some(aim), Some(target)) = (aim, card)
+            && aim.same(target)
+            && let Some((playlist, mut tracks)) = self.group_into(dragged, target, cx)
         {
             let library = self.library.read(cx);
             let mut seen = HashSet::new();

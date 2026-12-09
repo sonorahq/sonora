@@ -31,6 +31,7 @@ common-not-now = Not now
 common-not-connected = Not connected
 common-sonora = Sonora
 common-more-count = +{ $count }
+common-drag-ineligible = Can’t drag selection
 option-variants = Variants of { $name }
 table-sorted-ascending = Sorted ascending
 table-sorted-descending = Sorted descending

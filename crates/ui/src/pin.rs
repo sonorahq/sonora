@@ -252,22 +252,21 @@ impl DraggedPin {
         self.position = position;
         self
     }
-}
 
-impl Render for DraggedPin {
-    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    /// The drag chip's label, whether it shows artwork, and its operation badge.
+    fn preview(&self, shift: bool) -> (SharedString, bool, Option<&'static str>) {
+        if matches!(*self.selection.borrow(), DragSelection::Ineligible) {
+            return (i18n::t!("common-drag-ineligible"), false, None);
+        }
+
         let group = self.group();
         let badge = match (self.is_single(), group.is_some(), self.discards()) {
             (_, true, _) => Some("icons/copy.svg"),
             (true, _, true) => Some("icons/trash-2.svg"),
-            (true, _, false) => self
-                .pin
-                .origin
-                .as_ref()
-                .map(|_| match window.modifiers().shift {
-                    true => "icons/arrow-right-left.svg",
-                    false => "icons/copy.svg",
-                }),
+            (true, _, false) => self.pin.origin.as_ref().map(|_| match shift {
+                true => "icons/arrow-right-left.svg",
+                false => "icons/copy.svg",
+            }),
             _ => None,
         };
         let label = match group {
@@ -278,10 +277,20 @@ impl Render for DraggedPin {
             None => self.pin.label(),
         };
 
+        (label, true, badge)
+    }
+}
+
+impl Render for DraggedPin {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let (label, art, badge) = self.preview(window.modifiers().shift);
         Ghost::new(self.position, label)
-            .art(self.pin.cover.clone())
-            .fallback(self.pin.kind.icon())
-            .when(self.pin.kind.round(), Ghost::circle)
+            .when(art, |ghost| {
+                ghost
+                    .art(self.pin.cover.clone())
+                    .fallback(self.pin.kind.icon())
+                    .when(self.pin.kind.round(), Ghost::circle)
+            })
             .when_some(badge, Ghost::badge)
     }
 }
@@ -305,4 +314,24 @@ fn haul<T: StatefulInteractiveElement>(element: T, dragged: DraggedPin) -> T {
     element.on_drag(dragged, |dragged, position, _, cx| {
         cx.new(|_| dragged.clone().at(position))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ineligible_drag_preview_is_label_only() {
+        let pin = Pin::new(PinKind::Song, "song", "Pressed row")
+            .cover(Some("cover".into()))
+            .origin(Some(DragOrigin::new(())));
+        let dragged = DraggedPin::new(pin, None);
+        dragged.begin(DragSelection::Ineligible);
+        dragged.mark_discard(true);
+
+        let (label, art, badge) = dragged.preview(true);
+        assert_eq!(label.as_ref(), "Can’t drag selection");
+        assert!(!art);
+        assert_eq!(badge, None);
+    }
 }
