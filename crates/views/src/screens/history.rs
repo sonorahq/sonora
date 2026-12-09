@@ -12,6 +12,7 @@ use crate::chrome::{Searchable, Tool, Toolbar, Tooled};
 use crate::shared::blend::Joined;
 use crate::shared::hero::{HeroMetaStrip, PageHero};
 use crate::shared::page::Page;
+use crate::shared::stage::Stage;
 use crate::shared::tracks::{HISTORY_COLUMNS, TrackSource, TrackTable as _, Tracks};
 
 struct HistoryTracks(Entity<History>);
@@ -126,6 +127,7 @@ impl HistoryView {
         PageHero::new("history-hero", t!("nav-history"))
             .fallback("icons/rotate-ccw-clock.svg")
             .accent()
+            .when(Stage::shown(cx), PageHero::shadowed)
             .eyebrow(t!("kind-playlist"))
             .meta(strip)
             .actions(
@@ -178,7 +180,7 @@ impl Render for HistoryView {
         let page = Page::new("history-page", &self.scrollbar)
             .pt(inset)
             .pb(inset)
-            .child(div().px(inset).child(self.header(cx)))
+            .child(Stage::new(self.header(cx), &self.scrollbar).accent())
             .table(&self.table)
             .when_some(note, |this, note| {
                 this.child(Label::new(note).vacant().status("history-empty"))

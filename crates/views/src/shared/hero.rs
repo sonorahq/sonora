@@ -618,6 +618,15 @@ impl RenderOnce for PageHero {
                         _ => artwork(self.cover).into_any_element(),
                     },
                 };
+                // A placeholder tile is see-through, so over a banner the page colour under it
+                // keeps the banner from showing through.
+                let artwork = div()
+                    .map(|this| match self.circle {
+                        true => this.rounded_full(),
+                        false => this.rounded(Self::cover_radius(&theme)),
+                    })
+                    .when(self.shadowed, |this| this.bg(theme.background))
+                    .child(artwork);
                 let cover =
                     div()
                         .flex_none()

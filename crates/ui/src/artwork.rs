@@ -1471,7 +1471,7 @@ impl RenderOnce for Artwork {
         let theme = *cx.theme();
         let muted = theme.muted_foreground;
         let glyph = match accent {
-            true => legible(theme.tint.unwrap_or(theme.primary), theme.background),
+            true => legible(theme.primary, theme.background),
             false => muted.opacity(0.5),
         };
         let size = snapped(size, window);
