@@ -80,10 +80,10 @@ pub struct ToastStack {
     toasts: Entity<Toasts>,
     /// The footing the shell on show declares, which root hands over every frame.
     footing: Footing,
-    /// How high the pile stands over the window's foot, following the footing's height so the
-    /// toasts rise and sink when the footing changes under them rather than jump. It is set
-    /// afresh whenever the pile empties, so a toast on its own enters at the footing.
-    floor: Option<Spring>,
+    /// Where the pile stands, following the footing so the toasts glide when it changes under
+    /// them rather than jump. It is set afresh whenever the pile empties, so a toast on its own
+    /// enters at the footing.
+    stand: Option<Stand>,
     slots: Vec<Slot>,
     measured: Rc<RefCell<HashMap<usize, Pixels>>>,
     hovered: bool,
@@ -108,6 +108,21 @@ struct Slot {
     clip: Spring,
     drop: Spring,
     sway: Spring,
+}
+
+/// Where the pile stands on its footing, each edge on a spring of its own.
+struct Stand {
+    /// How far above the window's foot the pile stands.
+    bottom: Spring,
+    left: Spring,
+    width: Spring,
+    /// The window width the stand was laid out for. A resize puts it in place at once, since a
+    /// pile that trailed the window's edges would lag every frame of the drag.
+    viewport: Pixels,
+    /// Whether the stand was just put in place. The workspace declares where its island stood
+    /// the frame before, so the frame after a resize puts the stand in place once more rather
+    /// than gliding from where the island was.
+    fresh: bool,
 }
 
 /// A drag on a toast, measured from where the button went down.
@@ -206,7 +221,7 @@ impl ToastStack {
         Self {
             toasts,
             footing: Footing::bar(Pixels::ZERO),
-            floor: None,
+            stand: None,
             slots: Vec::new(),
             measured: Rc::new(RefCell::new(HashMap::new())),
             hovered: false,
@@ -632,40 +647,67 @@ impl Render for ToastStack {
                 self.swipe = None;
                 self.hold(cx);
             }
-            self.floor = None;
+            self.stand = None;
             return div();
         }
         let footing = self.footing(cx);
-        let floor = self
-            .floor
-            .get_or_insert_with(|| Spring::at(footing.height / px(1.), PIXEL_REST));
-        floor.aim(footing.height / px(1.), Springs::RESPONSIVE);
-        floor.step(window, cx);
-        let floor = px(floor.now());
+        let viewport = window.viewport_size().width;
+        let (left, width) = footing.span.unwrap_or((Pixels::ZERO, viewport));
+        let stand = match self.stand.take() {
+            Some(stand) if stand.viewport == viewport && !stand.fresh => stand,
+            stand => Stand {
+                bottom: Spring::at(footing.height / px(1.), PIXEL_REST),
+                left: Spring::at(left / px(1.), PIXEL_REST),
+                width: Spring::at(width / px(1.), PIXEL_REST),
+                viewport,
+                fresh: stand.is_none_or(|stand| stand.viewport != viewport),
+            },
+        };
+        let stand = self.stand.insert(stand);
+        for (spring, to) in [
+            (&mut stand.bottom, footing.height),
+            (&mut stand.left, left),
+            (&mut stand.width, width),
+        ] {
+            spring.aim(to / px(1.), Springs::RESPONSIVE);
+            spring.step(window, cx);
+        }
+        let fresh = stand.fresh;
+        let (bottom, left, width) = (
+            px(stand.bottom.now()),
+            px(stand.left.now()),
+            px(stand.width.now()),
+        );
         let height = self.arrange(cx);
         // every spring asks for the next frame while it moves; a toast waiting to be measured or
-        // to be dropped once it has faded asks here, since under reduced motion nothing moves
+        // to be dropped once it has faded asks here, since under reduced motion nothing moves,
+        // and so does a stand just put in place, which the next frame settles
         for slot in &mut self.slots {
             slot.step(window, cx);
         }
-        if self.swipe.is_some() || self.slots.iter().any(|slot| !slot.entered || slot.leaving) {
+        if fresh
+            || self.swipe.is_some()
+            || self.slots.iter().any(|slot| !slot.entered || slot.leaving)
+        {
             window.request_animation_frame();
         }
 
         let cards: Vec<Toast> = self.slots.iter().map(|slot| self.card(slot, cx)).collect();
 
         // The stack hangs from the top of the band the screen keeps at its foot. Over a bar it
-        // clips there, so a toast entering or leaving slides out from under the bar rather than
-        // across it.
-        div()
+        // clips there, across the whole window so a toast swiped away is cut only along the bar,
+        // and a toast entering or leaving slides out from under the bar rather than across it.
+        // A layer over the whole window holds still on the pixel grid and leaves it for
+        // everything inside, since gpui rounds the place of an off-grid subtree's root, so only
+        // what moves inside it glides as the footing changes rather than stepping, and a toast's
+        // place, height and text glide too rather than stepping a pixel at a time.
+        let viewport = window.viewport_size().height;
+        let span = div()
             .absolute()
-            .bottom(floor)
-            .map(|this| match footing.span {
-                Some((left, width)) => this.left(left).w(width),
-                None => this.left_0().right_0(),
-            })
-            .h(window.viewport_size().height)
-            .when(footing.under, |this| this.overflow_hidden())
+            .top_0()
+            .bottom_0()
+            .left(left)
+            .w(width)
             .flex()
             .flex_col()
             .justify_end()
@@ -678,16 +720,29 @@ impl Render for ToastStack {
                     .role(Role::Log)
                     .relative()
                     .occlude()
-                    // off the pixel grid, so a toast's place, height and text glide instead of
-                    // stepping a pixel at a time as they slow down
-                    .pixel_snap(false)
                     .w(theme.font_size * WIDTH)
                     .max_w_full()
                     .h(height)
                     .on_hover(cx.listener(|this, hovered: &bool, _, cx| this.hover(*hovered, cx)))
                     .children(cards)
                     .when(self.swipe.is_some(), |stack| stack.child(self.tracker(cx))),
-            )
+            );
+        let band = div()
+            .absolute()
+            .bottom(bottom)
+            .left_0()
+            .right_0()
+            .h(viewport)
+            .when(footing.under, |this| this.overflow_hidden())
+            .child(span);
+        div()
+            .absolute()
+            .bottom_0()
+            .left_0()
+            .right_0()
+            .h(viewport)
+            .pixel_snap(false)
+            .child(band)
     }
 }
 

@@ -299,6 +299,8 @@ impl CoverViewer {
         }
         self.open = None;
         self.grab = false;
+        // The page under the viewer may not draw it again, as when it shows a failure instead.
+        Footing::lower(cx.entity_id(), cx);
         if let (Some(window), Some(focus)) = (window, self.restore.take()) {
             focus.focus_after_frame(window, cx);
         }

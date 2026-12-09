@@ -163,6 +163,11 @@ impl Workspace {
                 }
             },
         };
+        // Root reads where the island stood for the toasts before this frame lays it out, so a
+        // move with nothing else animating draws once more to bring them along.
+        if self.island_at != Some(shown) {
+            window.request_animation_frame();
+        }
         self.island_at = Some(shown);
         shown
     }
