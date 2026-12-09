@@ -1825,7 +1825,6 @@ impl Render for FullscreenView {
             true => 1.,
             false => 1. - hide,
         };
-        let backdrops = ShellSwap::global(cx).backdrops;
         if visualizer_presence > 0. && veiled > 0. && shared::effects() {
             let band = viewport.height * VEIL;
             spectrum.push(
@@ -1835,7 +1834,7 @@ impl Render for FullscreenView {
                     .right_0()
                     .bottom_0()
                     .h(band)
-                    .opacity(backdrops * veiled * (visualizer_presence * VEIL_LEAD).min(1.))
+                    .opacity(veiled * (visualizer_presence * VEIL_LEAD).min(1.))
                     .child(veil(
                         VeilEdge::Bottom,
                         VeilRamp::Steep,
