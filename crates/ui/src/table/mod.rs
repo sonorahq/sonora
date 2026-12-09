@@ -105,6 +105,25 @@ pub enum RowMoves {
     On,
 }
 
+/// Which rows of a table's source play now, asked once a frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Playing {
+    /// At most this one row plays.
+    One(Option<usize>),
+    /// Any row may play, so the table asks each one through [`TableSource::playing`].
+    Each,
+}
+
+impl Playing {
+    /// Whether `row` of `source` plays.
+    fn has<S: TableSource>(self, row: usize, source: &S, cx: &App) -> bool {
+        match self {
+            Playing::One(playing) => playing == Some(row),
+            Playing::Each => source.playing(row, cx),
+        }
+    }
+}
+
 pub struct Cell<F> {
     pub field: F,
     pub width: Pixels,
@@ -316,6 +335,12 @@ pub trait TableSource: 'static {
 
     fn playing(&self, _row: usize, _cx: &App) -> bool {
         false
+    }
+
+    /// Which rows play now. The table asks once a frame, so a source that finds its playing
+    /// row at once answers here rather than have the table ask every row through `playing`.
+    fn playing_rows(&self, _cx: &App) -> Playing {
+        Playing::Each
     }
 
     fn is_loading(&self, _cx: &App) -> bool {
@@ -2258,6 +2283,7 @@ impl<S: TableSource> TableState<S> {
         &mut self,
         head: Pixels,
         row_height: Pixels,
+        playing: Playing,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
@@ -2301,7 +2327,7 @@ impl<S: TableSource> TableState<S> {
                     count,
                     selected: self.delegate.marked.contains(&row),
                     caret: caret == Some(row),
-                    playing: self.delegate.source.playing(row, cx),
+                    playing: playing.has(row, &self.delegate.source, cx),
                     tail,
                     corners: (self.corners.bottom_left, self.corners.bottom_right),
                     ruled: !tail || bottom == Pixels::ZERO,
@@ -2857,12 +2883,16 @@ impl<S: TableSource> Render for TableState<S> {
             false => pinned + head,
         };
         let column_menu = self.column_menu.map(|at| self.column_menu(at, cx));
-        let playing_slot = self
-            .delegate
-            .order
-            .iter()
-            .position(|row| self.delegate.source.playing(*row, cx))
-            .map(|display| self.delegate.slot_of(display));
+        let playing = self.delegate.source.playing_rows(cx);
+        let playing_slot = match playing {
+            Playing::One(row) => row.and_then(|row| self.delegate.display_of(row)),
+            Playing::Each => self
+                .delegate
+                .order
+                .iter()
+                .position(|row| self.delegate.source.playing(*row, cx)),
+        }
+        .map(|display| self.delegate.slot_of(display));
         let context_menu = self.context_menu.clone().and_then(|open| {
             let visible = self.delegate.visible();
             self.delegate
@@ -2965,7 +2995,7 @@ impl<S: TableSource> Render for TableState<S> {
                             .right_0()
                             .h(height)
                             .children(match placeholders {
-                                0 => self.rows(head, row, window, cx),
+                                0 => self.rows(head, row, playing, window, cx),
                                 count => self.skeletons(head, row, count, cx),
                             }),
                     ),

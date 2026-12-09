@@ -149,10 +149,10 @@ pub use swipe::Swipe;
 pub use switch::Switch;
 pub use table::{
     Activate, Cell, ColumnSpec, Deselect, Layout, Listing, MoveRowDown, MoveRowUp, PageDown,
-    PageUp, Pending, ROW_GROUP, Remove, RowMoves, STACKED_LEADING, SelectAllRows, SelectFirst,
-    SelectLast, SelectNext, SelectPrevious, Sort, Sorting, TABLE_CONTEXT, Table, TableDelegate,
-    TableEvent, TableSource, TableState, Toggle, Viewport, Width, clear_listing, rank,
-    show_listing, shown_listing, table,
+    PageUp, Pending, Playing, ROW_GROUP, Remove, RowMoves, STACKED_LEADING, SelectAllRows,
+    SelectFirst, SelectLast, SelectNext, SelectPrevious, Sort, Sorting, TABLE_CONTEXT, Table,
+    TableDelegate, TableEvent, TableSource, TableState, Toggle, Viewport, Width, clear_listing,
+    rank, show_listing, shown_listing, table,
 };
 pub use tabs::{TabBar, Tabs};
 pub use theme::{
