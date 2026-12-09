@@ -176,7 +176,8 @@ impl ArtistView {
 
         cx.observe(&detail, |this, detail, cx| {
             let artist_id = detail.read(cx).id().cloned();
-            if this.artist_id != artist_id {
+            let switched = this.artist_id != artist_id;
+            if switched {
                 this.artist_id = artist_id;
                 this.release_filter = ReleaseFilter::All;
                 this.releases_expanded = false;
@@ -192,10 +193,11 @@ impl ArtistView {
             }
             // a page of releases arriving leaves where the listener stands in the popular tracks
             let tracks = detail.read(cx).tracks();
-            let other = !tracks
-                .iter()
-                .map(|track| &track.id)
-                .eq(this.popular.iter().map(|track| &track.id));
+            let other = switched
+                || !tracks
+                    .iter()
+                    .map(|track| &track.id)
+                    .eq(this.popular.iter().map(|track| &track.id));
             this.popular = Rc::new(tracks.to_vec());
             if other {
                 this.popular_page = 0;
