@@ -1,9 +1,11 @@
 # track menu
 menu-new-playlist = 새 플레이리스트
+menu-new-folder = 새 폴더
 menu-import-playlist = 플레이리스트 가져오기…
 menu-playlist-from-folder = 폴더에서 플레이리스트 만들기…
 menu-no-playlists = 플레이리스트 없음
 menu-search-playlists = 플레이리스트 검색
+menu-search-folders = 폴더 검색
 menu-save-library = 라이브러리
 menu-add-to-library = 즐겨찾기에 추가
 menu-remove-from-library = 즐겨찾기에서 제거
@@ -23,6 +25,8 @@ menu-go-to-album = 앨범으로 이동
 menu-go-to-artist = 아티스트로 이동
 menu-go-to-playlist = 플레이리스트로 이동
 menu-go-to-folder = 폴더로 이동
+menu-move-to-folder = 폴더로 이동
+menu-folder-top = 폴더 없음
 menu-view-details = 상세 정보 보기
 menu-copy-link = 링크 복사
 menu-select-all = 전체 선택
@@ -120,6 +124,11 @@ playlist-cover-not-a-picture = JPEG, PNG 또는 WebP 이미지 파일이 아닙�
 
 # cover viewer
 playlist-delete-title = 플레이리스트 삭제
+folder-name-placeholder = 폴더 이름
+folder-create-title = 폴더 만들기
+folder-rename-title = 폴더 이름 바꾸기
+folder-delete-title = 폴더 삭제
+folder-delete-confirm = “{ $name }” 폴더를 삭제하시겠습니까? 폴더 안의 플레이리스트는 라이브러리에 그대로 유지됩니다.
 playlist-again-title = 다시 추가하시겠습니까?
 playlist-again-confirm = 이 트랙은 이미 “{ $name }”에 있습니다. 중복해서 추가하시겠습니까?
 playlist-again-add = 다시 추가

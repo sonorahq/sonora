@@ -161,6 +161,7 @@ search-open-link = Sonora에서 링크 열기
 search-recent = 최근 검색어
 search-forget = 기록에서 제거
 genre-empty = 여기에 표시할 항목이 아직 없습니다.
+genre-featured = 추천
 search-best-match = 상위 결과
 search-no-matches = 일치하는 항목 없음
 search-results = 결과
@@ -273,6 +274,23 @@ releases-no-artists = 아티스트를 팔로우하면 최신 발매작을 여기
 releases-filtered = 선택한 유형의 발매작이 없습니다.
 releases-not-loaded = 최신 발매작을 불러올 수 없습니다.
 releases-load-more = 더 불러오기
+releases-this-week = 이번 주
+releases-last-week = 지난주
+releases-month = { $month ->
+    [1] 1월
+    [2] 2월
+    [3] 3월
+    [4] 4월
+    [5] 5월
+    [6] 6월
+    [7] 7월
+    [8] 8월
+    [9] 9월
+    [10] 10월
+    [11] 11월
+   *[12] 12월
+}
+releases-month-year = { $year }년 { releases-month }
 releases-unsupported = 이 서비스는 아직 최신 발매작을 지원하지 않습니다.
 releases-guest = 게스트 모드에서는 최신 발매작을 이용할 수 없습니다. 로그인된 계정이 없으면 팔로우하는 아티스트를 확인할 수 없습니다.
 releases-offline = 최신 발매작을 마저 불러오려면 다시 연결하세요.
