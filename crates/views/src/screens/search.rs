@@ -660,35 +660,23 @@ impl SearchView {
     fn mode_tabs(&self, gutter: Sides, cx: &Context<Self>) -> impl IntoElement {
         let chosen = self.lyrics_search.read(cx).mode();
         let tabs = [
-            (
-                "search-mode-catalog",
-                SearchMode::Catalog,
-                t!("search-mode-catalog"),
-            ),
-            (
-                "search-mode-lyrics",
-                SearchMode::Lyrics,
-                t!("search-mode-lyrics"),
-            ),
+            (SearchMode::Catalog, t!("search-mode-catalog")),
+            (SearchMode::Lyrics, t!("search-mode-lyrics")),
         ];
         div().map(|this| gutter.pad(this)).flex().child(
-            TabBar::new("search-mode")
-                .name(t!("search-mode"))
-                .items(tabs.map(|(id, mode, label)| {
-                    Button::new(id)
-                        .label(label)
-                        .small()
-                        .ghost()
-                        .selected(mode == chosen)
-                        .tab_index(0)
-                        .focus_visible(|style| style.underline())
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.context_menu = None;
-                            this.close_panel(cx);
-                            this.lyrics_search
-                                .update(cx, |search, cx| search.set_mode(mode, cx));
-                        }))
-                })),
+            TabBar::segmented(
+                "search-mode",
+                tabs,
+                chosen,
+                cx.listener(|this, mode: &SearchMode, window, cx| {
+                    this.context_menu = None;
+                    this.lyrics_search
+                        .update(cx, |search, cx| search.set_mode(*mode, cx));
+                    this.focus(window, cx);
+                }),
+            )
+            .name(t!("search-mode"))
+            .tab_stops(),
         )
     }
 
