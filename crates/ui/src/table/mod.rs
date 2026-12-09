@@ -1161,8 +1161,8 @@ pub struct TableState<S: TableSource> {
     /// the table, so a row drawn under another generation is built again.
     generation: u64,
     /// The rows past the edge whose covers were all ready when last prefetched, so a render
-    /// that would prefetch the same rows under the same cache leaves them out.
-    prefetched: Rc<RefCell<Option<Upcoming>>>,
+    /// leaves out every row it already found ready under the same cache.
+    prefetched: Rc<RefCell<Prefetched>>,
     /// Draws the table again for the hover light on its rows. See [`Pulse`].
     pulse: Entity<Pulse>,
     /// The head, which replays while only the scroll moved. See [`TableHead`].
@@ -1214,18 +1214,23 @@ impl<S: TableSource> Render for TableHead<S> {
     }
 }
 
-/// What the thumbnails prefetched past the drawn rows depend on. Two renders with the same one
-/// lay out the same covers.
+/// What the thumbnails prefetched past the drawn rows depend on. A row whose covers were all
+/// ready under one of these finds them ready again under the same one.
 #[derive(Clone, PartialEq)]
 struct Upcoming {
-    drawn: Range<usize>,
-    reach: usize,
     count: usize,
     row_height: Pixels,
     widths: Vec<Pixels>,
     revision: u64,
     generation: u64,
     epoch: u64,
+}
+
+/// The displayed rows a table found its covers ready for, and the cache they held under.
+#[derive(Default)]
+struct Prefetched {
+    under: Option<Upcoming>,
+    ready: HashSet<usize>,
 }
 
 /// One row of a table drawn as a cached view of its own, so a scroll moves the rows it drew
@@ -2625,8 +2630,6 @@ impl<S: TableSource> TableState<S> {
         let before = drawn.start.saturating_sub(reach)..drawn.start;
         let after = drawn.end..(drawn.end + reach).min(count);
         let key = Upcoming {
-            drawn,
-            reach,
             count,
             row_height,
             widths: (0..self.delegate.columns.len())
@@ -2636,12 +2639,24 @@ impl<S: TableSource> TableState<S> {
             generation: self.generation,
             epoch: artwork_epoch(),
         };
-        if self.prefetched.borrow().as_ref() == Some(&key) {
+        let wanted: Vec<usize> = {
+            let mut prefetched = self.prefetched.borrow_mut();
+            if prefetched.under.as_ref() != Some(&key) {
+                prefetched.under = Some(key.clone());
+                prefetched.ready.clear();
+            }
+            before
+                .chain(after)
+                .filter(|display| !prefetched.ready.contains(display))
+                .collect()
+        };
+        if wanted.is_empty() {
             return None;
         }
 
         let mut cells = Vec::new();
-        for display in before.chain(after) {
+        let mut owners = Vec::new();
+        for &display in &wanted {
             let row = self.delegate.row(display);
             for (ix, column) in self.delegate.columns.iter().enumerate() {
                 if !matches!(column.spec.width, Width::Thumb) {
@@ -2661,11 +2676,26 @@ impl<S: TableSource> TableState<S> {
                     place: self.delegate.place(display),
                 };
                 cells.push(self.delegate.source.cell(cell, cx));
+                owners.push(display);
             }
         }
         let prefetched = self.prefetched.clone();
         Some(Prefetch::new(cells).on_settled(move |ready| {
-            *prefetched.borrow_mut() = ready.then_some(key);
+            let mut prefetched = prefetched.borrow_mut();
+            if prefetched.under.as_ref() != Some(&key) {
+                return;
+            }
+            let missed: HashSet<usize> = owners
+                .iter()
+                .zip(ready)
+                .filter(|(_, ready)| !**ready)
+                .map(|(display, _)| *display)
+                .collect();
+            prefetched.ready.extend(
+                wanted
+                    .into_iter()
+                    .filter(|display| !missed.contains(display)),
+            );
         }))
     }
 }
