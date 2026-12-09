@@ -10,9 +10,9 @@ use std::time::Instant;
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    App, ClipboardItem, Context, DispatchPhase, FocusHandle, Hsla, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, Rems, Render, ScrollEvent, SharedString, Size,
-    WeakEntity, Window, anchored, canvas, deferred, div, point, px, rems, size,
+    App, ClipboardItem, Context, DispatchPhase, Entity, FocusHandle, Hsla, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Rems, Render, ScrollEvent,
+    SharedString, Size, WeakEntity, Window, anchored, canvas, deferred, div, point, px, rems, size,
 };
 use input::{COVER_VIEWER_CONTEXT, ToggleFullscreen, ZoomIn, ZoomOut, ZoomReset};
 use ui::FocusAfterFrame as _;
@@ -266,6 +266,12 @@ impl CoverViewer {
         });
         self.grab = true;
         cx.notify();
+    }
+
+    /// Hands the toasts back to the shell for a frame the page draws without `viewer`, such as
+    /// one that shows a failure in its place. The viewer raises them again once it draws open.
+    pub(crate) fn unseen(viewer: &Entity<Self>, cx: &mut App) {
+        Footing::lower(viewer.entity_id(), cx);
     }
 
     /// Whether the viewer shows a cover, including while it flies back onto the page.
