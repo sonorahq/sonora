@@ -11,6 +11,10 @@ use gpui::{
     Window, div, px,
 };
 
+/// How far apart the fronts of two crossed letters may be and still share one fade. Letters of one
+/// row reach the same front through different sums, which can differ in their last bits.
+const FRONT_SLACK: Pixels = px(0.001);
+
 /// One letter of a karaoke row as it stands at the current position, everything it draws from.
 #[derive(Clone, PartialEq)]
 pub(super) struct LetterLook {
@@ -115,19 +119,15 @@ impl LetterLook {
         )
     }
 
-    /// The letter itself, with its sung self laid over it once the sweep has crossed it all, and
-    /// the part of its sung self the sweep has reached while it crosses.
-    fn body(&self, bleed: Pixels, rtl: bool) -> Div {
-        let sweep = self.sweep.map(|(reached, soft)| {
-            self.grid(self.place(div().absolute().top_0().bottom_0(), px(0.), rtl))
-                .w(reached)
-                .overflow_hidden()
-                .text_color(self.lit)
-                .map(|this| match rtl {
-                    true => this.fade_sides(soft, px(0.)),
-                    false => this.fade_sides(px(0.), soft),
-                })
-                .child(self.glyph(bleed, rtl))
+    /// The letter itself, with its sung self laid over it once the sweep has crossed it all. The
+    /// part of its sung self the sweep has reached while it crosses comes with it when `swept`,
+    /// faded by a layer of its own, and is left to [`Self::swept`] otherwise.
+    fn body(&self, bleed: Pixels, rtl: bool, swept: bool) -> Div {
+        let sweep = self.sweep.filter(|_| swept).map(|(reached, soft)| {
+            self.reached(reached, bleed, rtl).map(|this| match rtl {
+                true => this.fade_sides(soft, px(0.)),
+                false => this.fade_sides(px(0.), soft),
+            })
         });
         self.frame(bleed, rtl)
             .child(self.glyph(bleed, rtl))
@@ -137,6 +137,32 @@ impl LetterLook {
                 this.child(self.glyph(bleed, rtl).text_color(self.lit))
             })
             .children(sweep)
+    }
+
+    /// The part of the letter's sung self the sweep has reached while it crosses, in the letter's
+    /// box, left for the fade the sweeps ending at the same front share.
+    fn swept(&self, bleed: Pixels, rtl: bool) -> Option<Div> {
+        let (reached, _) = self.sweep?;
+        Some(
+            self.frame(bleed, rtl)
+                .child(self.reached(reached, bleed, rtl)),
+        )
+    }
+
+    /// The letter's sung self cut off `reached` into its box.
+    fn reached(&self, reached: Pixels, bleed: Pixels, rtl: bool) -> Div {
+        self.grid(self.place(div().absolute().top_0().bottom_0(), px(0.), rtl))
+            .w(reached)
+            .overflow_hidden()
+            .text_color(self.lit)
+            .child(self.glyph(bleed, rtl))
+    }
+
+    /// Where the sweep crossing the letter ends along the row, from the edge the row is read
+    /// from, and how soft its edge is.
+    fn front(&self) -> Option<(Pixels, Pixels)> {
+        self.sweep
+            .map(|(reached, soft)| (self.near + reached, soft))
     }
 
     /// Places `this` `near` along the row from its left edge or, when `rtl`, from its right edge.
@@ -159,7 +185,8 @@ impl LetterLook {
 
 /// The letters of one word or row of a karaoke verse. Every glow is drawn before every letter,
 /// so the glows of neighbouring letters, which are all the same tint, share one blurred layer
-/// rather than each taking a layer of its own between the letters.
+/// rather than each taking a layer of its own between the letters. The sweep is drawn over all of
+/// them, and the letters it crosses that end at the same front share one faded layer.
 #[derive(IntoElement)]
 pub(super) struct Lettering {
     looks: Vec<LetterLook>,
@@ -178,11 +205,53 @@ impl Lettering {
 impl RenderOnce for Lettering {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let Self { looks, bleed, rtl } = self;
+        // A right-to-left row places its letters from its right edge, which a box ending at the
+        // front cannot share without moving them, so its letters keep a fade each.
+        let shared = !rtl;
+        let mut sweeps: Vec<(Pixels, Pixels, Vec<&LetterLook>)> = Vec::new();
+        for look in looks.iter().filter(|_| shared) {
+            let Some((front, soft)) = look.front() else {
+                continue;
+            };
+            match sweeps.last_mut() {
+                Some((at, edge, group)) if (*at - front).abs() < FRONT_SLACK && *edge == soft => {
+                    group.push(look)
+                }
+                _ => sweeps.push((front, soft, vec![look])),
+            }
+        }
+        let sweeps = sweeps.into_iter().map(|(front, soft, group)| {
+            // The fade reaches past the row on every side by a power of two, so the box inside
+            // it, which takes the reach back, starts exactly where the row does and every
+            // letter lands where it would without the fade.
+            let needed = group
+                .iter()
+                .map(|look| (bleed + look.lift).max(-look.near))
+                .fold(bleed, Pixels::max);
+            let reach = px(2f32.powi(needed.as_f32().max(1.).log2().ceil() as i32));
+            div()
+                .absolute()
+                .left(-reach)
+                .top(-reach)
+                .bottom(-reach)
+                .w(front + reach)
+                .fade_sides(px(0.), soft)
+                .child(
+                    div()
+                        .absolute()
+                        .left(reach)
+                        .top(reach)
+                        .bottom(reach)
+                        .right_0()
+                        .children(group.iter().filter_map(|look| look.swept(bleed, rtl))),
+                )
+        });
         div()
             .absolute()
             .inset_0()
             .children(looks.iter().filter_map(|look| look.halo(bleed, rtl)))
-            .children(looks.iter().map(|look| look.body(bleed, rtl)))
+            .children(looks.iter().map(|look| look.body(bleed, rtl, !shared)))
+            .children(sweeps)
     }
 }
 
