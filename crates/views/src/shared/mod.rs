@@ -37,6 +37,7 @@ pub(crate) mod shelves;
 pub(crate) mod sign_in;
 pub(crate) mod smart_playlist;
 pub(crate) mod soloist;
+pub(crate) mod stage;
 pub(crate) mod station_editor;
 pub(crate) mod station_menu;
 pub(crate) mod steps;

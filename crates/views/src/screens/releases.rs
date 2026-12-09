@@ -19,6 +19,7 @@ use crate::shared::album_grid::CardGrid;
 use crate::shared::cards;
 use crate::shared::hero::{HeroMetaStrip, PageHero};
 use crate::shared::page::Page;
+use crate::shared::stage::Stage;
 use crate::shared::trouble;
 
 /// How many rows of placeholder cards stand in for the feed while nothing has landed.
@@ -101,6 +102,7 @@ impl ReleasesView {
         PageHero::new("releases-hero", t!("nav-releases"))
             .fallback("icons/bell.svg")
             .accent()
+            .when(Stage::shown(cx), PageHero::shadowed)
             .when(releases.state() != ReleasesState::Unsupported, |hero| {
                 hero.eyebrow(t!("releases-eyebrow")).meta(strip)
             })
@@ -296,14 +298,15 @@ impl Render for ReleasesView {
         let note = self.note(shown, cx);
 
         Page::new("releases-page", &self.scrollbar)
-            .side(pad)
             .py(pad)
+            .child(Stage::new(self.header(count, cx), &self.scrollbar).accent())
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .gap_6()
-                    .child(self.header(count, cx))
+                    .pt_6()
+                    .px(pad)
                     .when(supported, |content| content.child(self.filters(cx)))
                     .children(note)
                     .children(body)

@@ -1,11 +1,11 @@
 use gpui::prelude::*;
 use gpui::{
-    App, Div, Pixels, StyleRefinement, Window, div, linear_color_stop, linear_gradient, px,
-    relative,
+    AnyElement, App, Div, Hsla, Pixels, StyleRefinement, Window, div, linear_color_stop,
+    linear_gradient, px, relative,
 };
 
 use ui::ActiveTheme as _;
-use ui::{Artwork, effects};
+use ui::{Artwork, contrast, effects};
 
 use crate::chrome::Chrome;
 
@@ -59,20 +59,43 @@ const SHADE: f32 = 0.85;
 /// The blur over a picture washed down to its colours, such as a portrait standing in for a
 /// missing banner or an album's cover.
 const WASH: Pixels = px(48.);
+/// How much of the theme's accent an accent banner mixes into the page colour, for a darkened
+/// accent that sits behind the hero without competing with it.
+const ACCENT_MIX: f32 = 0.35;
+/// The most contrast the accent fill keeps against the page colour. A light accent such as
+/// orange mixes in less to stay under it, so it sits as quietly as a dark violet.
+const ACCENT_CONTRAST: f32 = 1.2;
+/// How far down the hero the accent banner has faded into the page, as a share of the hero's
+/// height. It fades from its top, so the hero's cover tile stands on the page colour rather than
+/// on an accent of nearly its own lightness.
+const ACCENT_FADE_TO: f32 = 0.5;
 
 /// A picture behind a page's hero, `height` tall with the hero's top `hero` below its own,
 /// drawn across `span`, the width of the content area it bleeds to. The caller places it, as a
 /// rule absolutely over the page's top edge. It is dimmed throughout and stays sharp above the
 /// hero, then blurs, darkens and fades harder until it is gone at its bottom. A washed banner
-/// blurs its picture down to its colours instead and draws nothing while blurs are off. On a
-/// see-through window the banner keeps the window's opacity, as the page under it does.
+/// blurs its picture down to its colours instead and draws nothing while blurs are off, and an
+/// accent banner lays the darkened accent in its place. On a see-through window the banner keeps
+/// the window's opacity, as the page under it does.
 #[derive(IntoElement)]
 pub(crate) struct Banner {
     base: Div,
-    url: String,
+    source: Source,
     span: Pixels,
     height: Pixels,
     hero: Pixels,
+}
+
+/// What a banner draws.
+enum Source {
+    Picture(Picture),
+    /// The theme's accent darkened toward the page colour, for a page with no picture of its own.
+    Accent,
+}
+
+/// The picture a banner shows.
+struct Picture {
+    url: String,
     /// The size the washed picture is decoded at, when the banner is washed.
     washed: Option<Pixels>,
     preview: Option<String>,
@@ -80,14 +103,27 @@ pub(crate) struct Banner {
 
 impl Banner {
     pub(crate) fn new(url: String, span: Pixels, height: Pixels, hero: Pixels) -> Self {
+        let picture = Picture {
+            url,
+            washed: None,
+            preview: None,
+        };
+        Self::of(Source::Picture(picture), span, height, hero)
+    }
+
+    /// A banner filled with the theme's accent, darkened toward the page colour, instead of a
+    /// picture. It draws nothing while blurs are off, as a washed one does.
+    pub(crate) fn accent(span: Pixels, height: Pixels, hero: Pixels) -> Self {
+        Self::of(Source::Accent, span, height, hero)
+    }
+
+    fn of(source: Source, span: Pixels, height: Pixels, hero: Pixels) -> Self {
         Self {
             base: div(),
-            url,
+            source,
             span,
             height,
             hero,
-            washed: None,
-            preview: None,
         }
     }
 
@@ -95,19 +131,23 @@ impl Banner {
     /// the hero beside it as a square `cover` wide. The wash decodes the picture at that size,
     /// so it shares the hero's decode and shows as soon as the cover does.
     pub(crate) fn washed(mut self, cover: Pixels) -> Self {
-        self.washed = Some(cover);
+        if let Source::Picture(picture) = &mut self.source {
+            picture.washed = Some(cover);
+        }
         self
     }
 
     /// A smaller copy of the picture already at hand, which a washed banner draws until the
     /// picture itself has been decoded.
     pub(crate) fn preview(mut self, preview: Option<String>) -> Self {
-        self.preview = preview;
+        if let Source::Picture(picture) = &mut self.source {
+            picture.preview = preview;
+        }
         self
     }
 
     /// The room a banner across `span` adds above a hero whose cover is `cover` wide, on a page
-    /// padded by `inset`. A washed banner adds the same room at any width.
+    /// padded by `inset`. A washed or accent banner adds the same room at any width.
     pub(crate) fn rise(span: Pixels, inset: Pixels, cover: Pixels, washed: bool) -> Pixels {
         match washed {
             true => cover * RISE_WASH,
@@ -127,23 +167,98 @@ impl Styled for Banner {
 impl RenderOnce for Banner {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let overrides = std::mem::take(self.base.style());
-        let wash = self.washed.map(|_| WASH);
-        let (url, height, hero) = (self.url, self.height, self.hero);
+        let (height, hero) = (self.height, self.hero);
+        let theme = cx.theme();
+        let page = theme.background;
+        // The box meets the sheet's top corners, and the frame that rounds them only paints over
+        // the page, which a see-through window cannot hide. The box takes their curve itself.
+        let corners = Chrome::sheet_corners(cx);
+        let opacity = theme.opacity;
+        let base = div()
+            .h(height)
+            .rounded_tl(corners.top_left)
+            .rounded_tr(corners.top_right);
+
+        // The accent banner is one flat colour, so its dim and fade come down to a single
+        // dithered gradient into the page, drawn straight into the frame. Inside a layer it would
+        // pass through an offscreen texture whose dark steps no dither hides. On an opaque window
+        // it ends on the page colour rather than fading out, since the dither is scaled down with
+        // the alpha and would all but vanish toward the bottom.
+        // A see-through window's page colour already carries the window's opacity, so the fill is
+        // mixed from its opaque colour and takes the opacity once, at its top.
+        let picture = match self.source {
+            Source::Picture(picture) => picture,
+            Source::Accent => {
+                let opaque = Hsla { a: 1., ..page };
+                let accent = accent_fill(opaque, theme.primary).blend(opaque.opacity(DIM));
+                let end = match opacity < 1. {
+                    true => accent.opacity(0.),
+                    false => page,
+                };
+                let mut banner = base.when(effects(), |this| {
+                    this.bg(linear_gradient(
+                        180.,
+                        linear_color_stop(accent.opacity(opacity), 0.),
+                        linear_color_stop(end, (hero + (height - hero) * ACCENT_FADE_TO) / height),
+                    ))
+                });
+                banner.style().refine(&overrides);
+                return banner;
+            }
+        };
         // The box stretches to the page's edges at once, while the width measured here arrives a
         // frame later, so a window being resized would show the box's edge past the picture.
         // Everything is drawn a little wider than the box, centred in it, and the box clips the
         // rest.
         let width = self.span * (1. + SLACK);
-        let theme = cx.theme();
-        let shade = div()
-            .absolute()
-            .inset_0()
-            .bg(theme.background.opacity(DIM))
-            .child(div().absolute().inset_0().bg(linear_gradient(
-                180.,
-                linear_color_stop(theme.background.opacity(0.), hero / height * SHADE_FROM),
-                linear_color_stop(theme.background.opacity(SHADE), 1.),
-            )));
+        let shade =
+            div()
+                .absolute()
+                .inset_0()
+                .bg(page.opacity(DIM))
+                .child(div().absolute().inset_0().bg(linear_gradient(
+                    180.,
+                    linear_color_stop(page.opacity(0.), hero / height * SHADE_FROM),
+                    linear_color_stop(page.opacity(SHADE), 1.),
+                )));
+        let below = height - hero;
+        let layers = match picture.washed.is_some() && !effects() {
+            true => Vec::new(),
+            false => {
+                let mut layers = picture.layers(width, height, hero, window, cx);
+                layers.push(shade.into_any_element());
+                layers
+            }
+        };
+
+        let mut banner = base
+            .overflow_hidden()
+            .clip_corners()
+            .fade_edges(Pixels::ZERO, below)
+            .when(opacity < 1., |this| this.opacity(opacity));
+        banner.style().refine(&overrides);
+        banner.children(layers)
+    }
+}
+
+impl Picture {
+    /// The copies of the picture a banner `width` by `height` lays down, sharp with blurs
+    /// stepping in below `hero`, or washed down to its colours from a square decode at `washed`.
+    /// The steps and the copy spread under the sharp picture come only with blurs on.
+    fn layers(
+        self,
+        width: Pixels,
+        height: Pixels,
+        hero: Pixels,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Vec<AnyElement> {
+        let Self {
+            url,
+            washed,
+            preview,
+        } = self;
+        let wash = washed.map(|_| WASH);
         // Every copy reaches past the box by twice the widest blur, so no blur pulls in the
         // transparent edge, and they all share one geometry so they line up.
         let bleed = wash.unwrap_or(BLURS[BLURS.len() - 1].1) * 2.;
@@ -158,18 +273,6 @@ impl RenderOnce for Banner {
         // the point where the picture stops filling it does not flick the fade on and off.
         let side = bleed + ((width - across) / 2.).min(across * SIDE_FADE);
         let lifted = (tall - height) * ANCHOR;
-        // The same picture lies under the banner across the whole box, washed out the same way,
-        // so a picture narrower than the page has its colours either side.
-        let spread = WASH * 2.;
-        let backdrop = Artwork::new(Some(url.clone()))
-            .size(width + spread * 2.)
-            .wide(height + spread * 2.)
-            .overlay()
-            .absolute()
-            .left(relative(0.5))
-            .ml(-(width / 2. + spread))
-            .top(-spread)
-            .blur(WASH);
         let picture = |top: Pixels| {
             Artwork::new(Some(url.clone()))
                 .size(across + bleed * 2.)
@@ -181,17 +284,17 @@ impl RenderOnce for Banner {
                 .top(-top - lifted - bleed)
                 .fade_sides(side, side)
         };
-        // The wash is a square copy at the hero cover's decode, centred and cropped to the
-        // picture's box the way the wide picture would be, so the blur only covers that box.
-        // Under a blur this heavy no detail of a larger decode would show.
-        let washed = self.washed.map(|sample| {
-            let shown = match self.preview {
+        if let Some(sample) = washed {
+            // The wash is a square copy at the hero cover's decode, centred and cropped to the
+            // picture's box the way the wide picture would be, so the blur only covers that box.
+            // Under a blur this heavy no detail of a larger decode would show.
+            let shown = match preview {
                 Some(preview) if !Artwork::decoded(&url, sample, window, cx) => preview,
                 _ => url.clone(),
             };
             let (wide, high) = (across + bleed * 2., tall + bleed * 2.);
             let edge = wide.max(high);
-            div()
+            let washed = div()
                 .absolute()
                 .left(relative(0.5))
                 .ml(-wide / 2.)
@@ -209,8 +312,22 @@ impl RenderOnce for Banner {
                         .absolute()
                         .left((wide - edge) / 2.)
                         .top((high - edge) / 2.),
-                )
-        });
+                );
+            return vec![washed.into_any_element()];
+        }
+        let effects = effects();
+        // The same picture lies under the banner across the whole box, washed out the same way,
+        // so a picture narrower than the page has its colours either side.
+        let spread = WASH * 2.;
+        let backdrop = Artwork::new(Some(url.clone()))
+            .size(width + spread * 2.)
+            .wide(height + spread * 2.)
+            .overlay()
+            .absolute()
+            .left(relative(0.5))
+            .ml(-(width / 2. + spread))
+            .top(-spread)
+            .blur(WASH);
         let below = height - hero;
         let steps = BLURS.iter().map(|&(mark, blur)| {
             let top = hero + below * (mark - RAMP);
@@ -223,29 +340,35 @@ impl RenderOnce for Banner {
                 .overflow_hidden()
                 .fade_edges(below * RAMP, Pixels::ZERO)
                 .child(picture(top).blur(blur))
+                .into_any_element()
         });
-
-        // The box meets the sheet's top corners, and the frame that rounds them only paints over
-        // the page, which a see-through window cannot hide. The box takes their curve itself.
-        let corners = Chrome::sheet_corners(cx);
-        let opacity = cx.theme().opacity;
-        let mut banner = div()
-            .h(height)
-            .overflow_hidden()
-            .rounded_tl(corners.top_left)
-            .rounded_tr(corners.top_right)
-            .clip_corners()
-            .fade_edges(Pixels::ZERO, below)
-            .when(opacity < 1., |this| this.opacity(opacity));
-        banner.style().refine(&overrides);
-        banner.map(|this| match (washed, effects()) {
-            (Some(_), false) => this,
-            (Some(washed), true) => this.child(washed).child(shade),
-            (None, effects) => this
-                .when(effects, |this| this.child(backdrop))
-                .child(picture(Pixels::ZERO))
-                .when(effects, |this| this.children(steps))
-                .child(shade),
-        })
+        let mut layers = Vec::new();
+        if effects {
+            layers.push(backdrop.into_any_element());
+        }
+        layers.push(picture(Pixels::ZERO).into_any_element());
+        if effects {
+            layers.extend(steps);
+        }
+        layers
     }
+}
+
+/// The fill of an accent banner: `accent` mixed into `page` by `ACCENT_MIX`, or by as much less
+/// as keeps it within `ACCENT_CONTRAST` of the page.
+fn accent_fill(page: Hsla, accent: Hsla) -> Hsla {
+    let mixed = |amount: f32| page.blend(accent.opacity(amount));
+    let quiet = |amount: f32| contrast(mixed(amount), page) <= ACCENT_CONTRAST;
+    if quiet(ACCENT_MIX) {
+        return mixed(ACCENT_MIX);
+    }
+    let (mut low, mut high) = (0., ACCENT_MIX);
+    for _ in 0..12 {
+        let middle = (low + high) / 2.;
+        match quiet(middle) {
+            true => low = middle,
+            false => high = middle,
+        }
+    }
+    mixed(low)
 }
