@@ -196,6 +196,13 @@ pub trait MusicApi: Send + Sync {
 
     fn share_url(&self, kind: MediaKind, id: &str) -> Option<String>;
 
+    /// Whether a page of `kind` is cheap enough to read while the pointer only rests on a link
+    /// to it. A provider whose page fans out into a request per row, or whose service bans
+    /// a whole network for a burst, turns the kinds it cannot afford down.
+    fn reads_ahead(&self, _kind: MediaKind) -> bool {
+        true
+    }
+
     async fn profile(&self) -> Result<UserProfile>;
 
     async fn user(&self, _user_id: &str) -> Result<UserDetail> {

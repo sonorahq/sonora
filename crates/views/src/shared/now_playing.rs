@@ -4,10 +4,11 @@ use gpui::{
     Context, Entity, MouseButton, MouseDownEvent, Pixels, Point, SharedString, Window, div,
 };
 use i18n::t;
-use router::{Destination, Link};
+use router::Destination;
 use state::{Playback, QueuePosition};
 use ui::{ActiveTheme as _, Badge, ClippedText, Perch, Pinnable, Sparkle, Tails as _};
 
+use crate::shared::ahead::LinkAhead as _;
 use crate::shared::artist_links::ArtistLinks as _;
 use crate::shared::pins::Pinned as _;
 use crate::shared::transport::LikeButton;
@@ -47,7 +48,7 @@ pub(crate) fn track_details<V: 'static>(
                     Some(album_id) => this
                         .aria_label(name.clone())
                         .hover(|style| style.underline())
-                        .link(Destination::Album(album_id.text().into())),
+                        .link_ahead(Destination::Album(album_id.text().into())),
                     None => this.role(Role::Label).aria_value(name.clone()),
                 })
                 .on_mouse_down(

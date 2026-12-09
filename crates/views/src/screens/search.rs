@@ -22,6 +22,7 @@ use ui::{
 };
 
 use crate::chrome::{Chrome, Sides};
+use crate::shared::ahead::CardAhead as _;
 use crate::shared::artist_links::ArtistLinks as _;
 use crate::shared::cards;
 use crate::shared::hits::{HitActions as _, HitCard as _, KindName as _};
@@ -977,6 +978,7 @@ impl SearchView {
             })
             .when_some(hit.pin(), Pinnable::pin)
             .when(opens(hit), |card| card.press(pressed(hit, &me)))
+            .when_some(hit.peek(), |card, peek| card.reads_ahead(peek))
             .when_some(HitMenu::of(hit, cx), |card, target| {
                 card.on_mouse_down(MouseButton::Right, menu(target, &me))
             })

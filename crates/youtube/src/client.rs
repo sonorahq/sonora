@@ -165,6 +165,12 @@ impl MusicApi for YouTubeClient {
         Some(url)
     }
 
+    /// An album is one browse. A playlist searches for every video row on it and an artist asks
+    /// for every top track without a length, and Google answers a burst by blocking the network.
+    fn reads_ahead(&self, kind: MediaKind) -> bool {
+        kind == MediaKind::Album
+    }
+
     async fn profile(&self) -> Result<UserProfile> {
         Ok(wire::profile(self.api.profile().await?))
     }

@@ -1,4 +1,4 @@
-use router::{Destination, Link};
+use router::Destination;
 use ui::ActiveTheme as _;
 
 use gpui::accesskit::Role;
@@ -25,6 +25,7 @@ use crate::chrome::panels;
 use crate::chrome::sessions_button::SessionsButton;
 use crate::chrome::timeline::{Released, Timeline};
 use crate::chrome::{jam, members};
+use crate::shared::ahead::LinkAhead as _;
 use crate::shared::menus::ItemMenu;
 use crate::shared::now_playing::track_details;
 use crate::shared::pins::Pinned as _;
@@ -443,7 +444,7 @@ impl PlayerBar {
             .when_some(track.and_then(|track| track.pin()), Pinnable::pin)
             .when_some(
                 track.and_then(|track| track.album_id.clone()),
-                |this, album| this.link(Destination::Album(album.text().into())),
+                |this, album| this.link_ahead(Destination::Album(album.text().into())),
             )
             .when_some(album, |this, album| this.aria_label(album))
             .when(track.is_some(), |this| {

@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, UNIX_EPOCH};
 
 use anyhow::{Result, anyhow};
@@ -8,7 +8,7 @@ use futures::StreamExt as _;
 use moka::{future::Cache, sync::Cache as SyncCache};
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Credit,
-    GenreDetail, ItemId, MusicApi, Playlist, PlaylistDetail, PlaylistPreview, Track,
+    GenreDetail, ItemId, MediaKind, MusicApi, Playlist, PlaylistDetail, PlaylistPreview, Track,
 };
 use tokio::sync::mpsc;
 
@@ -26,9 +26,19 @@ const CREDITS_DEADLINE: Duration = Duration::from_secs(10);
 /// How many playlists [`CatalogSource::warm_playlists`] reads at once. The library's own reads of
 /// playlist contents run beside it, and Apple's library answers worse the more it is asked at once.
 const WARM_AT_ONCE: usize = 2;
+/// How many playlists read ahead of a press are held for the page that opens next.
+const AHEAD: u64 = 8;
+/// How long a playlist read ahead of a press stands in for the read its page makes on opening.
+const AHEAD_FRESH: Duration = Duration::from_secs(60);
 
 #[async_trait]
 trait CatalogBackend: Send + Sync {
+    /// Whether a page of `kind` may be read before anyone asks for it, see
+    /// [`MusicApi::reads_ahead`].
+    fn reads_ahead(&self, _kind: MediaKind) -> bool {
+        true
+    }
+
     async fn artist(&self, id: &str) -> Result<Artist>;
 
     async fn artist_catalogue(&self, _id: &str, _known: &[Track]) -> Result<ArtistCatalogue> {
@@ -88,6 +98,10 @@ struct ApiBackend(Arc<dyn MusicApi>);
 
 #[async_trait]
 impl CatalogBackend for ApiBackend {
+    fn reads_ahead(&self, kind: MediaKind) -> bool {
+        self.0.reads_ahead(kind)
+    }
+
     async fn artist(&self, id: &str) -> Result<Artist> {
         self.0.artist(id).await
     }
@@ -223,6 +237,39 @@ pub(crate) struct CatalogSource {
     songs: CatalogCache<SongPage>,
     /// Where every whole playlist read is kept, for a provider whose playlists are worth it.
     pages: Option<PlaylistPages>,
+    /// Whole playlists read while the pointer rested on a link to them, each handed to the one
+    /// page that opens next in place of the read it would make.
+    ahead: Cache<String, Arc<PlaylistDetail>>,
+    /// The playlists whose read ahead is still on its way, so an opening page waits for it
+    /// rather than reading the same playlist beside it.
+    pending: Arc<Mutex<HashSet<String>>>,
+}
+
+/// Marks a playlist read ahead as on its way for as long as it lives, so a read that is aborted
+/// or fails takes the mark with it.
+struct Pending {
+    set: Arc<Mutex<HashSet<String>>>,
+    key: String,
+}
+
+impl Pending {
+    fn new(set: &Arc<Mutex<HashSet<String>>>, key: &str) -> Self {
+        if let Ok(mut pending) = set.lock() {
+            pending.insert(key.to_owned());
+        }
+        Self {
+            set: set.clone(),
+            key: key.to_owned(),
+        }
+    }
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        if let Ok(mut pending) = self.set.lock() {
+            pending.remove(&self.key);
+        }
+    }
 }
 
 impl CatalogSource {
@@ -240,6 +287,11 @@ impl CatalogSource {
             album_catalogues: CatalogCache::new(ALBUM_CATALOGUES),
             songs: CatalogCache::new(SONGS),
             pages: None,
+            ahead: Cache::builder()
+                .max_capacity(AHEAD)
+                .time_to_live(AHEAD_FRESH)
+                .build(),
+            pending: Arc::default(),
         }
     }
 
@@ -253,6 +305,11 @@ impl CatalogSource {
     #[cfg(test)]
     fn test(backend: Arc<dyn CatalogBackend>) -> Self {
         Self::from_backend(backend)
+    }
+
+    /// Whether a page of `kind` is cheap enough on this provider to read ahead of a press.
+    pub(crate) fn reads_ahead(&self, kind: MediaKind) -> bool {
+        self.backend.reads_ahead(kind)
     }
 
     pub(crate) fn peek_artist(&self, id: &str) -> Option<Arc<Artist>> {
@@ -400,6 +457,64 @@ impl CatalogSource {
     /// it opens.
     pub(crate) async fn whole_playlist(&self, id: &ItemId) -> Result<PlaylistDetail> {
         self.read_whole(id, None).await
+    }
+
+    /// Reads a whole playlist before its page opens and holds it for [`AHEAD_FRESH`], so
+    /// [`Self::renew_playlist`] takes it instead of reading again. It is kept on disk as well, so
+    /// the page shows its rows at once.
+    pub(crate) async fn read_playlist_ahead(&self, id: &ItemId) -> Result<()> {
+        let _pending = Pending::new(&self.pending, id.as_str());
+        self.ahead
+            .try_get_with(id.as_str().to_owned(), async {
+                self.read_whole(id, None).await.map(Arc::new)
+            })
+            .await
+            .map_err(|error| anyhow!("{error:#}"))?;
+        Ok(())
+    }
+
+    /// The whole playlist an opening page reads behind its kept rows. A read made ahead of the
+    /// press, or one still on its way, is taken and let go, so the next opening reads afresh.
+    pub(crate) async fn renew_playlist(&self, id: &ItemId) -> Result<PlaylistDetail> {
+        let key = id.as_str().to_owned();
+        let read = self
+            .ahead
+            .try_get_with(key.clone(), async {
+                self.read_whole(id, None).await.map(Arc::new)
+            })
+            .await
+            .map_err(|error| anyhow!("{error:#}"));
+        self.ahead.invalidate(&key).await;
+        read.map(Arc::unwrap_or_clone)
+    }
+
+    /// Whether a read ahead of `id` is held or still on its way, which an opening page with no
+    /// kept rows waits for rather than reading the playlist a second time.
+    pub(crate) fn reading_ahead(&self, id: &ItemId) -> bool {
+        self.ahead.contains_key(id.as_str())
+            || self
+                .pending
+                .lock()
+                .is_ok_and(|pending| pending.contains(id.as_str()))
+    }
+
+    /// Drops a playlist read ahead of a press, once the listener changed the playlist since.
+    pub(crate) async fn forget_ahead(&self, id: &ItemId) {
+        self.ahead.invalidate(id.as_str()).await;
+    }
+
+    /// Whether the page kept for `row` still matches it, so opening it shows every row at once
+    /// and reading it ahead would only move the read its page makes anyway.
+    pub(crate) async fn kept_matches(&self, row: &Playlist) -> bool {
+        let Some(pages) = self.pages.clone() else {
+            return false;
+        };
+        let (id, stamp) = (row.id.clone(), Stamp::of(row));
+        tokio::task::spawn_blocking(move || pages.stamps(std::slice::from_ref(&id)))
+            .await
+            .ok()
+            .and_then(|stamps| stamps.into_iter().next().flatten())
+            == Some(stamp)
     }
 
     /// Reads each of `rows` whose kept page no longer matches it, [`WARM_AT_ONCE`] at a time, so
@@ -820,6 +935,22 @@ mod tests {
                 .is_err()
         );
         assert_eq!(*cache.load("bad", async { Ok(9) }).await.unwrap(), 9);
+    }
+
+    #[tokio::test]
+    async fn a_playlist_read_ahead_stands_in_for_one_opening() {
+        let api = Arc::new(FakeBackend::new("remote"));
+        let catalog = CatalogSource::test(api.clone());
+        let id = ItemId::provider("list");
+        catalog.read_playlist_ahead(&id).await.unwrap();
+        assert!(catalog.reading_ahead(&id));
+
+        catalog.renew_playlist(&id).await.unwrap();
+        assert_eq!(api.called("playlist", id.as_str()), 1);
+        assert!(!catalog.reading_ahead(&id));
+
+        catalog.renew_playlist(&id).await.unwrap();
+        assert_eq!(api.called("playlist", id.as_str()), 2);
     }
 
     #[tokio::test]

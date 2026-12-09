@@ -7,13 +7,16 @@ use gpui::{
 use i18n::t;
 use music::{Credit, CreditSection, ItemId, Lyrics, Track};
 use router::{Destination, Link as _};
-use state::{LyricsState, Outcome, Playback, Shelf, SongDetail, SongPageChanged, Sonora, Toasts};
+use state::{
+    LyricsState, Outcome, Peek, Playback, Shelf, SongDetail, SongPageChanged, Sonora, Spot, Toasts,
+};
 use ui::{
     ActiveTheme as _, Avatar, Button, Fact, Glowing as _, InfoCard, Initials, Label, Popup,
     Scrollbar, Skeleton, Tails as _, Text, clock,
 };
 
 use crate::shared::about::{AboutArtist, about_modal};
+use crate::shared::ahead::rest;
 use crate::shared::artist_links::ArtistLinks as _;
 use crate::shared::cover_viewer::CoverViewer;
 use crate::shared::format;
@@ -467,6 +470,10 @@ impl SongView {
                     .rounded(theme.radius)
                     .link(Destination::Artist(id.text().into()))
                     .glowed(theme.secondary_hover)
+                    .on_hover({
+                        let peek = Peek::Artist(id);
+                        move |resting, _, cx| rest(peek.clone(), Spot::Link, *resting, cx)
+                    })
                     .into_any_element(),
                 None => row.into_any_element(),
             });
