@@ -48,6 +48,11 @@ const REORDER_RETRY: Duration = Duration::from_millis(300);
 /// How long a pause in the favorite answers waits before the library announces it, so
 /// favoriting many items at once announces once instead of once per item.
 const SETTLE_PAUSE: Duration = Duration::from_millis(100);
+/// How long a refresh waits on a library load under way before it takes the load for stalled
+/// and starts another. A whole library that Apple answers slowly still lands well within it.
+const LOAD_PATIENCE: Duration = Duration::from_secs(60);
+/// How often a refresh waiting on a load looks whether that load has ended.
+const LOAD_CHECK: Duration = Duration::from_millis(250);
 
 /// Lets a few playlists have their contents or mosaic covers read at a time. A library asks for
 /// all of its playlists at once. Each read holds every track of its playlist until it is cut down,
@@ -137,11 +142,12 @@ struct Held {
     edits: Vec<(TrackId, Option<Track>)>,
     /// Whether the favorite songs of a `Shape::Catalog` shelf are still being read.
     starring: bool,
-    /// The load under way, which finishes once every part of it has landed. Dropping it stops
-    /// the load.
-    loading: Option<Task<()>>,
-    /// Whether a refresh asked for while a load was under way still has to run once it ends.
-    again: bool,
+    tasks: Vec<Task<()>>,
+    /// When the last load started, so a refresh can tell a load worth waiting for from one
+    /// that has stalled.
+    started: Option<Instant>,
+    /// The refresh asked for while a load was under way, which runs once that load ends.
+    again: Option<Task<()>>,
     /// How the provider files the shelf's playlists into folders. Empty for a provider
     /// without folders, and until the first read of them lands.
     outline: Outline,
@@ -173,16 +179,22 @@ impl Held {
             starred: Starred::default(),
             edits: Vec::new(),
             starring: false,
-            loading: None,
-            again: false,
+            tasks: Vec::new(),
+            started: None,
+            again: None,
             outline: Outline::default(),
             outlining: None,
             unlisted: Vec::new(),
         }
     }
 
+    /// Whether a load is still reading from the provider and young enough to wait for. One
+    /// older than [`LOAD_PATIENCE`] has likely stalled on a dead connection, so a refresh
+    /// replaces it instead.
     fn loading(&self) -> bool {
-        self.loading.as_ref().is_some_and(|task| !task.is_ready())
+        self.started
+            .is_some_and(|started| started.elapsed() < LOAD_PATIENCE)
+            && self.tasks.iter().any(|task| !task.is_ready())
     }
 
     /// Whether a load that may replace the favorite songs is under way, which is when the
@@ -4779,12 +4791,35 @@ impl Library {
     /// can be snapshotted. Asked while a load is under way, it runs once that load ends, so a
     /// burst of refreshes reads the provider twice at most.
     pub fn refresh(&mut self, shelf: Shelf, cx: &mut Context<Self>) {
-        let held = self.held_mut(shelf);
-        if held.loading() {
-            held.again = true;
+        if self.held(shelf).loading() {
+            self.refresh_after_load(shelf, cx);
             return;
         }
         self.refresh_now(shelf, cx);
+    }
+
+    /// Refreshes `shelf` once its load under way has ended. Asked again before then, it changes
+    /// nothing. A new load drops the wait, since it reads everything the refresh would.
+    fn refresh_after_load(&mut self, shelf: Shelf, cx: &mut Context<Self>) {
+        if self.held(shelf).again.is_some() {
+            return;
+        }
+        let wait = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(LOAD_CHECK).await;
+                match this.read_with(cx, |this, _| this.held(shelf).loading()) {
+                    Ok(true) => continue,
+                    Ok(false) => break,
+                    Err(_) => return,
+                }
+            }
+            this.update(cx, |this, cx| {
+                this.held_mut(shelf).again = None;
+                this.refresh_now(shelf, cx);
+            })
+            .ok();
+        });
+        self.held_mut(shelf).again = Some(wait);
     }
 
     fn refresh_now(&mut self, shelf: Shelf, cx: &mut Context<Self>) {
@@ -4804,14 +4839,15 @@ impl Library {
     /// `refresh` is the quiet one that keeps rows on screen. The local shelf is only as fresh as
     /// the last scan, so its folders are scanned again first and the shelf loads once that lands.
     /// Asked while a load is under way, it becomes a refresh once that load ends rather than a
-    /// second read of the whole library beside it.
+    /// second read of the whole library beside it. A rescan goes ahead at once, since it replaces
+    /// the scan under way.
     pub fn reload(&mut self, shelf: Shelf, cx: &mut Context<Self>) {
-        let held = self.held_mut(shelf);
-        if held.loading() {
-            held.again = true;
+        let rescan = shelf == Shelf::Local && !self.session.read(cx).local_paths().is_empty();
+        if !rescan && self.held(shelf).loading() {
+            self.refresh_after_load(shelf, cx);
             return;
         }
-        held.stale.clear();
+        self.held_mut(shelf).stale.clear();
         match shelf {
             Shelf::Streaming => self.sync_pin_targets(cx),
             Shelf::Local if !self.session.read(cx).local_paths().is_empty() => {
@@ -4852,7 +4888,8 @@ impl Library {
         let held = self.held_mut(shelf);
         held.shape = shape;
         held.arrival = arrival;
-        held.again = false;
+        held.started = Some(Instant::now());
+        held.again = None;
         held.edits.retain(|(id, _)| asked.contains(id));
         held.awaited = LibraryPart::ALL.to_vec();
         held.starring = shape.is_catalog();
@@ -4954,16 +4991,7 @@ impl Library {
                 ),
             ]);
         }
-        let loading = cx.spawn(async move |this, cx| {
-            futures::future::join_all(tasks).await;
-            this.update(cx, |this, cx| {
-                if std::mem::take(&mut this.held_mut(shelf).again) {
-                    this.refresh_now(shelf, cx);
-                }
-            })
-            .ok();
-        });
-        self.held_mut(shelf).loading = Some(loading);
+        self.held_mut(shelf).tasks = tasks;
     }
 
     /// Loads one part a page at a time. A part with nothing primed shows each page as it lands
