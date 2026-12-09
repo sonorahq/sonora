@@ -7,7 +7,9 @@ use std::sync::Mutex;
 use std::time::{Duration, UNIX_EPOCH};
 
 use music::progress;
-use music::{Album, ItemId, ReleaseType, SavedArtist, ScanDepth, ScanReport, Track, TrackId};
+use music::{
+    Album, ItemId, ReleaseDate, ReleaseType, SavedArtist, ScanDepth, ScanReport, Track, TrackId,
+};
 
 use super::index::{Changes, Index, Remembered};
 use super::remote;
@@ -611,7 +613,7 @@ fn group_albums(parsed: &[Tagged], looks: &[Look]) -> Vec<Album> {
                 .cloned()
                 .unwrap_or_else(|| wire::shared_artists(&tracks));
             let name = tracks[0].album.clone();
-            let year = album_year(indices, parsed);
+            let date = album_date(indices, parsed);
             let release = indices
                 .iter()
                 .find_map(|&i| parsed[i].release)
@@ -632,7 +634,7 @@ fn group_albums(parsed: &[Tagged], looks: &[Look]) -> Vec<Album> {
                 .map(|cover| (*cover).clone());
 
             let mut album =
-                wire::album_from_tracks(id, &name, &album_artists, &tracks, year, release, label);
+                wire::album_from_tracks(id, &name, &album_artists, &tracks, date, release, label);
             // The album folder's own cover replaces the art the first track brought with it.
             if let Some(cover) = folder_cover {
                 album.cover_large = Some(cover.clone());
@@ -643,14 +645,13 @@ fn group_albums(parsed: &[Tagged], looks: &[Look]) -> Vec<Album> {
         .collect()
 }
 
-/// The year an album is dated by: the first year any of its tracks carries, and the year in its
-/// folder's name when none of them does. The years come from the scan's own reads, so dating an
-/// album of a hundred tracks costs nothing on top.
-fn album_year(indices: &[usize], parsed: &[Tagged]) -> i32 {
+/// The date an album is released on: the first date any of its tracks carries, to the day when
+/// the tags give one, and the year in its folder's name when none of them does. The dates come
+/// from the scan's own reads, so dating an album of a hundred tracks costs nothing on top.
+fn album_date(indices: &[usize], parsed: &[Tagged]) -> Option<ReleaseDate> {
     indices
         .iter()
-        .map(|&i| parsed[i].year)
-        .find(|year| *year > 0)
+        .find_map(|&i| parsed[i].track.release_date)
         .or_else(|| {
             parsed[indices[0]]
                 .track
@@ -659,8 +660,8 @@ fn album_year(indices: &[usize], parsed: &[Tagged]) -> i32 {
                 .and_then(TrackId::local)
                 .and_then(Path::parent)
                 .and_then(|dir| dated(&folder_name(dir)).1)
+                .and_then(|year| ReleaseDate::from_parts(year, 0, 0))
         })
-        .unwrap_or(0)
 }
 
 /// Groups track credits by artist id, keeping the first spelling and best available cover.
@@ -1359,6 +1360,37 @@ mod tests {
     fn a_folder_opening_with_a_year_gives_the_album_and_the_year() {
         assert_eq!(dated("1999 - Album"), ("Album".to_owned(), Some(1999)));
         assert_eq!(dated("[2004] Album"), ("Album".to_owned(), Some(2004)));
+    }
+
+    #[test]
+    fn an_album_is_dated_to_the_day_its_tracks_give() {
+        let tagged = |path: &str, release_date| Tagged {
+            track: Track {
+                id: Some(wire::track_id(Path::new(path))),
+                release_date,
+                ..Track::default()
+            },
+            fingerprint: None,
+            readable: true,
+            album_artist: None,
+            album_artists: Vec::new(),
+            year: release_date.map_or(0, |date: ReleaseDate| date.year() as i32),
+            release: None,
+            label: String::new(),
+        };
+        let parsed = [
+            tagged("/music/2019 - Album/1.mp3", None),
+            tagged(
+                "/music/2019 - Album/2.mp3",
+                ReleaseDate::parse("2020-05-01"),
+            ),
+        ];
+
+        assert_eq!(
+            album_date(&[0, 1], &parsed),
+            ReleaseDate::parse("2020-05-01")
+        );
+        assert_eq!(album_date(&[0], &parsed), ReleaseDate::parse("2019"));
     }
 
     #[test]

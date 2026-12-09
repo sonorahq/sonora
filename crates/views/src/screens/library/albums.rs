@@ -512,8 +512,8 @@ impl TableSource for AlbumSource {
             ),
             AlbumField::Year => albums
                 .get(a)
-                .map(|album| album.year)
-                .cmp(&albums.get(b).map(|album| album.year)),
+                .map(|album| (album.year, album.release_date))
+                .cmp(&albums.get(b).map(|album| (album.year, album.release_date))),
             AlbumField::TrackCount => albums
                 .get(a)
                 .map(|album| album.track_count)
