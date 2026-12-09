@@ -148,6 +148,7 @@ fn show(value: &Value) -> String {
             }),
         ),
         Value::Queue(queue) => show_queue(queue),
+        Value::Tracks(listed) => serde_json::to_string(listed).unwrap_or_default(),
         Value::Playlists(playlists) if playlists.is_empty() => String::new(),
         Value::Playlists(playlists) => table(
             PLAYLISTS,
@@ -278,6 +279,7 @@ fn json(value: &Value) -> String {
         Value::Lyrics(lyrics) => serde_json::to_string(lyrics),
         Value::Liked(liked) => serde_json::to_string(liked),
         Value::Playlists(playlists) => serde_json::to_string(playlists),
+        Value::Tracks(listed) => serde_json::to_string(listed),
     };
     printed.unwrap_or_default()
 }

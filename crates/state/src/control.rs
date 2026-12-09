@@ -4,7 +4,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use cli::commands::{
-    self, Item, Kind, Level, PlaybackCommand, PlaylistCommand, ProviderCommand, QueueCommand,
+    self, Item, Kind, Level, PhoneCommand, PlaybackCommand, PlaylistCommand, ProviderCommand,
+    QueueCommand,
     Request, SearchQuery, SessionCommand, Switch, Time, Watch,
 };
 use cli::wire::{
@@ -27,6 +28,11 @@ use crate::{
     QueueKind, QueuePlacement, QueuePosition, Repeat, Session, SessionState, Shelf, Sonora, Whence,
     join, noted,
 };
+
+/// How many songs the phone app is given at most, so a large library never makes an unbounded
+/// reply.
+const PHONE_FAVORITES: usize = 2000;
+const PHONE_HISTORY: usize = 200;
 
 /// What `sonora current` calls the provider of a local file, the slug `sonora providers` gives it.
 const LOCAL: &str = "local";
@@ -77,6 +83,8 @@ struct Switching {
 enum Place {
     Now,
     Queue(QueuePlacement),
+    /// Not played at all: liked, as the phone app asks for a song liked there.
+    Like,
 }
 
 /// An item to queue, checked on the main thread and fetched on tokio.
@@ -208,6 +216,24 @@ impl Control {
             Request::Session(command) => session(command, cx),
             Request::Lyrics => return lyrics(self.playback.read(cx), reply, cx),
             Request::Like(switch) => return self.like(switch, reply, cx),
+            Request::Phone(PhoneCommand::Like(link)) => {
+                return self.enqueue(vec![Item::Link(link)], Place::Like, reply, cx);
+            }
+            Request::Phone(listed) => {
+                let tracks: Vec<wire::Track> = match listed {
+                    PhoneCommand::History => {
+                        let history = Sonora::global(cx).history.clone();
+                        let history = history.read(cx);
+                        history.tracks().iter().take(PHONE_HISTORY).map(wire_track).collect()
+                    }
+                    _ => {
+                        let liked = self.library.read(cx).liked_tracks();
+                        liked.iter().take(PHONE_FAVORITES).map(wire_track).collect()
+                    }
+                };
+                let provider = self.session.read(cx).provider_slug().map(str::to_owned);
+                Reply::Value(Value::Tracks(wire::Tracks { provider, tracks }))
+            }
             // a watch is answered as a stream, by `watch`, and never reaches here
             Request::Watch(_) => Reply::Failed(Failure::Malformed),
         };
@@ -857,6 +883,11 @@ impl Control {
         if tracks.is_empty() {
             return;
         }
+        if matches!(placement, Place::Like) {
+            self.library
+                .update(cx, |library, cx| library.save_tracks(tracks, true, cx));
+            return;
+        }
         // with nothing playing the tracks start by themselves, so only a queue that already
         // plays is skipped forward into them
         let playing = self.playback.read(cx).steered(cx).is_some()
@@ -869,6 +900,7 @@ impl Control {
                 }
             }
             Place::Queue(placement) => playback.enqueue_tracks(tracks, origin, placement, cx),
+            Place::Like => {}
         });
     }
 }

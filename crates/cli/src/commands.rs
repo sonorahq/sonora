@@ -55,6 +55,20 @@ pub enum Request {
     Lyrics,
     /// Reads or changes whether the current track is a favorite. Stands for `sonora like`
     Like(Option<Switch>),
+    /// What the phone app asks to keep its favorites and history in step with this Sonora
+    Phone(PhoneCommand),
+}
+
+/// Commands the phone app sends to keep in step with this Sonora
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PhoneCommand {
+    /// The liked songs of the current provider, as the library holds them
+    Favorites,
+    /// What played lately on the current provider, newest first
+    History,
+    /// Likes the song a link of the current provider points at
+    Like(String),
 }
 
 impl Request {

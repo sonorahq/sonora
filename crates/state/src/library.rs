@@ -2579,6 +2579,15 @@ impl Library {
 
     /// Favorites every track not yet a favorite, or takes every favorite out. Taking them out
     /// is reported in one toast with an Undo.
+    /// The liked songs of the streaming provider, in the order the library holds them. Empty
+    /// while they are not read in.
+    pub fn liked_tracks(&self) -> Arc<Vec<Track>> {
+        self.held(Shelf::Streaming)
+            .favorites()
+            .map(|favorites| favorites.tracks.share())
+            .unwrap_or_default()
+    }
+
     pub fn save_tracks(&mut self, tracks: Vec<Track>, saved: bool, cx: &mut Context<Self>) {
         // read everything first, so the row index is built once
         let mut seen: HashSet<TrackId> = HashSet::new();

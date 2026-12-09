@@ -55,6 +55,16 @@ pub enum Value {
     Liked(bool),
     /// The listener's playlists, as `sonora playlist list` prints them.
     Playlists(Vec<PlaylistSummary>),
+    /// A list of songs the phone app asked for.
+    Tracks(Tracks),
+}
+
+/// Songs of one provider, for the phone app to take into its own lists.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Tracks {
+    /// The slug of the provider they are from, `None` while none is signed in.
+    pub provider: Option<String>,
+    pub tracks: Vec<Track>,
 }
 
 /// One playlist in `sonora playlist list`.
