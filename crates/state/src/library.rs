@@ -3441,6 +3441,7 @@ impl Library {
         }
         let added = playlist_id.clone();
         let shelf = Shelf::of(&playlist_id);
+        let epoch = self.epochs[shelf.slot()];
         let known = match addition {
             Addition::Album(_) if !shelf.local() => self
                 .contents
@@ -3479,7 +3480,15 @@ impl Library {
             },
             move |this, outcome, cx| match outcome {
                 PlaylistAddition::Streaming(track_ids) => this.note_added(&added, track_ids, cx),
-                PlaylistAddition::Local(snapshot) => this.note_local_add(added, snapshot, cx),
+                PlaylistAddition::Local(snapshot) => {
+                    if this.epochs[shelf.slot()] == epoch {
+                        this.note_local_add(&added, snapshot, cx);
+                    } else {
+                        // The write succeeded, but only the current client can reconcile it.
+                        this.refresh(shelf, cx);
+                    }
+                    cx.emit(LibraryEvent::PlaylistChanged(added));
+                }
             },
             cx,
         );
@@ -3681,11 +3690,11 @@ impl Library {
     /// Reconciles a confirmed local add without counting the requested ids as inserts.
     fn note_local_add(
         &mut self,
-        id: ItemId,
+        id: &ItemId,
         snapshot: anyhow::Result<LocalPlaylistSnapshot>,
         cx: &mut Context<Self>,
     ) {
-        self.reading.remove(&id);
+        self.reading.remove(id);
         match snapshot {
             Ok(LocalPlaylistSnapshot {
                 track_count,
@@ -3693,7 +3702,7 @@ impl Library {
                 modified_at,
                 membership,
             }) => {
-                let found = self.amend_playlist_quietly(&id, |row| {
+                let found = self.amend_playlist_quietly(id, |row| {
                     row.track_count = track_count;
                     row.cover = cover;
                     row.modified_at = modified_at;
@@ -3707,11 +3716,10 @@ impl Library {
             }
             Err(error) => {
                 log::warn!("library: cannot read the changed local playlist: {error:#}");
-                self.contents.remove(&id);
+                self.contents.remove(id);
                 self.refresh(Shelf::Local, cx);
             }
         }
-        cx.emit(LibraryEvent::PlaylistChanged(id));
     }
 
     /// Records tracks a provider added to a playlist.
