@@ -1,7 +1,7 @@
 use std::fs::{File, FileTimes};
 use std::io::Read as _;
 use std::ops::RangeInclusive;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result};
@@ -316,10 +316,30 @@ pub fn rewrite(
         .with_context(|| format!("cannot restore the dates of {}", path.display()))
 }
 
+/// Applies `change` to a copy of the file and moves the copy over it, so a decoder playing the file
+/// keeps reading the audio it opened rather than bytes the new tag has shifted. A file whose folder
+/// takes no copy, or whose copy cannot replace it, is rewritten in place.
+fn update(path: &Path, change: impl Fn(&mut Tag)) -> Result<()> {
+    let Some(draft) = Draft::beside(path) else {
+        return edit_in_place(path, change);
+    };
+    edit_in_place(&draft.path, &change)?;
+    match draft.replace() {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            log::debug!(
+                "tags: cannot replace {}, rewriting it in place: {error}",
+                path.display()
+            );
+            edit_in_place(path, change)
+        }
+    }
+}
+
 /// Applies `change` to every tag the file holds, adding its primary tag when it has none, so a
 /// player that reads a secondary tag such as ID3v1 sees the edit too. A leading ID3v2.3 tag is
 /// saved as ID3v2.3 again, since players that cannot read ID3v2.4 fall back to the stale ID3v1.
-fn update(path: &Path, change: impl Fn(&mut Tag)) -> Result<()> {
+fn edit_in_place(path: &Path, change: impl Fn(&mut Tag)) -> Result<()> {
     let mut tagged = Probe::open(path)
         .with_context(|| format!("cannot open {}", path.display()))?
         .read()
@@ -347,6 +367,56 @@ fn update(path: &Path, change: impl Fn(&mut Tag)) -> Result<()> {
         drop_stacked_id3v2(path)?;
     }
     Ok(())
+}
+
+/// A copy of a file in its own folder, which takes the edit and then replaces the file. The copy
+/// keeps the file's name after a hidden prefix, since lofty tells the format by the extension, and
+/// a copy that never replaced the file is removed when dropped.
+struct Draft {
+    path: PathBuf,
+    target: PathBuf,
+}
+
+impl Draft {
+    /// Copies `path` beside the file it names, following a symbolic link so the link survives the
+    /// move. `None` when the copy cannot be made, or when a file of the copy's name is already
+    /// there, which is left alone.
+    fn beside(path: &Path) -> Option<Self> {
+        let target = std::fs::canonicalize(path).ok()?;
+        let name = target.file_name()?.to_string_lossy();
+        let draft = target.with_file_name(format!(".sonora-{name}"));
+        let mut copy = File::options()
+            .write(true)
+            .create_new(true)
+            .open(&draft)
+            .inspect_err(|error| log::debug!("tags: cannot copy {}: {error}", path.display()))
+            .ok()?;
+        let draft = Self {
+            path: draft,
+            target,
+        };
+        let copied = File::open(&draft.target).and_then(|mut original| {
+            std::io::copy(&mut original, &mut copy)?;
+            copy.set_permissions(original.metadata()?.permissions())
+        });
+        if let Err(error) = copied {
+            log::debug!("tags: cannot copy {}: {error}", path.display());
+            return None;
+        }
+        Some(draft)
+    }
+
+    /// Moves the edited copy over the file. A decoder holding the file open goes on reading the
+    /// replaced one until it closes it.
+    fn replace(self) -> std::io::Result<()> {
+        std::fs::rename(&self.path, &self.target)
+    }
+}
+
+impl Drop for Draft {
+    fn drop(&mut self) {
+        std::fs::remove_file(&self.path).ok();
+    }
 }
 
 fn leads_with_id3v23(path: &Path) -> bool {
@@ -658,5 +728,63 @@ pub(super) mod tests {
             stored(&path).get_string(ItemKey::RecordingDate),
             Some("2010")
         );
+    }
+
+    /// Regression for #2203: a save that rewrote the file in place shifted the audio under the
+    /// decoder playing it, which then skipped or blipped.
+    #[test]
+    fn saving_leaves_an_open_file_reading_the_old_bytes() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("song.flac");
+        flac(&path, &["TITLE=Song"]);
+        let before = std::fs::read(&path).unwrap();
+        let mut playing = File::open(&path).unwrap();
+
+        let mut tags = read(&path).unwrap();
+        tags.title = "A much longer title than the one the file had".to_owned();
+        write(&path, &tags).unwrap();
+
+        let mut seen = Vec::new();
+        playing.read_to_end(&mut seen).unwrap();
+        assert_eq!(seen, before);
+        assert_eq!(stored(&path).title().as_deref(), Some(tags.title.as_str()));
+        let left: Vec<_> = std::fs::read_dir(root.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(left, ["song.flac"]);
+    }
+
+    #[test]
+    fn saving_leaves_a_file_named_like_the_copy_alone() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("song.flac");
+        let other = root.path().join(".sonora-song.flac");
+        flac(&path, &["TITLE=Song"]);
+        std::fs::write(&other, b"not ours").unwrap();
+
+        let mut tags = read(&path).unwrap();
+        tags.title = "Renamed".to_owned();
+        write(&path, &tags).unwrap();
+
+        assert_eq!(std::fs::read(&other).unwrap(), b"not ours");
+        assert_eq!(stored(&path).title().as_deref(), Some("Renamed"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saving_through_a_link_keeps_the_link() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("song.flac");
+        let link = root.path().join("link.flac");
+        flac(&path, &["TITLE=Song"]);
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+
+        let mut tags = read(&link).unwrap();
+        tags.title = "Renamed".to_owned();
+        write(&link, &tags).unwrap();
+
+        assert!(link.symlink_metadata().unwrap().is_symlink());
+        assert_eq!(stored(&path).title().as_deref(), Some("Renamed"));
     }
 }

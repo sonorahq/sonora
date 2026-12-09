@@ -32,6 +32,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Apple Music likes go through while Apple's library is briefly busy.
 - The queue no longer empties when Soloist skips past a song on its own.
 - Moving and resizing elements glide smoothly instead of stepping a pixel at a time.
+- Editing the tags of the playing song no longer makes it skip or blip.
 
 ## [0.53.0] - 2026-12-08
 
