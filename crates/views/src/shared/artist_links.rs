@@ -1,7 +1,7 @@
 use gpui::{Hsla, SharedString};
 use music::{ArtistRef, SavedArtist};
 use router::{Destination, navigate};
-use state::{Peek, Sonora};
+use state::{Peek, Sonora, Spot};
 use ui::{InlineLink, InlineLinks, Pin, PinKind};
 
 use crate::shared::ahead::rest;
@@ -39,7 +39,7 @@ impl ArtistLinks for InlineLinks {
             color,
         )
         .on_click(|id, cx| navigate(Destination::Artist(id), cx))
-        .on_rest(|id, resting, cx| rest(Peek::Artist(routed(&id)), resting, cx))
+        .on_rest(|id, resting, cx| rest(Peek::Artist(routed(&id)), Spot::Link, resting, cx))
         .on_secondary(|link, event, window, cx| {
             let Some(id) = link.value.as_deref().map(routed) else {
                 return;

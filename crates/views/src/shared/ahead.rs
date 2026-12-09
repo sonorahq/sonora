@@ -1,14 +1,15 @@
 use gpui::prelude::*;
 use gpui::{App, Div, Stateful};
 use router::{Destination, Link as _};
-use state::{Ahead, Peek};
+use state::{Ahead, Peek, Spot};
 use ui::Card;
 
 use crate::shared::shelved::routed;
 
-/// Tells the reader ahead that the pointer came to the link to `peek`'s page, or left it.
-pub(crate) fn rest(peek: Peek, resting: bool, cx: &mut App) {
-    Ahead::global(cx).update(cx, |ahead, cx| ahead.rest(peek, resting, cx));
+/// Tells the reader ahead that the pointer came to a `spot` leading to `peek`'s page, or left
+/// it.
+pub(crate) fn rest(peek: Peek, spot: Spot, resting: bool, cx: &mut App) {
+    Ahead::global(cx).update(cx, |ahead, cx| ahead.rest(peek, spot, resting, cx));
 }
 
 /// The page `to` opens when it is one worth reading ahead. A router destination is text, so its
@@ -29,7 +30,7 @@ pub(crate) trait CardAhead {
 
 impl CardAhead for Card {
     fn reads_ahead(self, peek: Peek) -> Self {
-        self.ahead(move |resting, cx| rest(peek.clone(), resting, cx))
+        self.ahead(move |resting, cx| rest(peek.clone(), Spot::Card, resting, cx))
     }
 }
 
@@ -43,7 +44,7 @@ impl LinkAhead for Stateful<Div> {
     fn link_ahead(self, to: Destination) -> Self {
         let peek = peek(&to);
         self.link(to).when_some(peek, |this, peek| {
-            this.on_hover(move |resting, _, cx| rest(peek.clone(), *resting, cx))
+            this.on_hover(move |resting, _, cx| rest(peek.clone(), Spot::Link, *resting, cx))
         })
     }
 }

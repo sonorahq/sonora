@@ -30,6 +30,13 @@ pub enum Peek {
     Playlist(ItemId, u32),
 }
 
+/// What the pointer rests on: a card, or a link in a line of text, which can sit inside a card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Spot {
+    Card,
+    Link,
+}
+
 /// Reads ahead the page of the link the pointer rests on, one page at a time and only on a
 /// provider that says the kind of page is cheap. Nothing it reads is shown or reported: the
 /// catalog keeps it, and the page that opens next takes it from there.
@@ -37,7 +44,11 @@ pub struct Ahead {
     session: Entity<Session>,
     library: Entity<Library>,
     io: Io,
-    /// The link the pointer rests on, while it waits out the dwell.
+    /// The card the pointer is over.
+    card: Option<Peek>,
+    /// The link the pointer is over, which wins over the card it sits in.
+    link: Option<Peek>,
+    /// The page the pointer rests on, while it waits out the dwell.
     resting: Option<(Peek, Task<()>)>,
     /// The read on its way. It runs to its end, since a page that opened meanwhile waits on the
     /// same read in the catalog.
@@ -83,6 +94,8 @@ impl Ahead {
             session,
             library,
             io: Io::global(cx),
+            card: None,
+            link: None,
             resting: None,
             reading: None,
             next: None,
@@ -95,18 +108,34 @@ impl Ahead {
         Sonora::global(cx).ahead.clone()
     }
 
-    /// Tells it the pointer came to `peek`'s link, or left it when `resting` is false. The page
-    /// is read once the pointer stayed for [`DWELL`].
-    pub fn rest(&mut self, peek: Peek, resting: bool, cx: &mut Context<Self>) {
-        if !resting {
-            if self.resting.as_ref().is_some_and(|(at, _)| *at == peek) {
-                self.resting = None;
-            }
+    /// Tells it the pointer came to a `spot` leading to `peek`'s page, or left it when `resting`
+    /// is false. The page is read once the pointer stayed for [`DWELL`].
+    pub fn rest(&mut self, peek: Peek, spot: Spot, resting: bool, cx: &mut Context<Self>) {
+        let over = match spot {
+            Spot::Card => &mut self.card,
+            Spot::Link => &mut self.link,
+        };
+        match resting {
+            true => *over = Some(peek),
+            false if over.as_ref() == Some(&peek) => *over = None,
+            false => {}
+        }
+        self.aim(cx);
+    }
+
+    /// Waits out the dwell on what the pointer is over, a link before the card around it, and
+    /// drops the wait once the pointer is over nothing.
+    fn aim(&mut self, cx: &mut Context<Self>) {
+        let Some(peek) = self.link.clone().or_else(|| self.card.clone()) else {
+            self.resting = None;
+            return;
+        };
+        if self.resting.as_ref().is_some_and(|(at, _)| *at == peek) {
             return;
         }
-        let waiting = self.resting.as_ref().map(|(at, _)| at);
         let read = self.reading.as_ref().map(|reading| &reading.peek);
-        if waiting == Some(&peek) || read == Some(&peek) || self.next.as_ref() == Some(&peek) {
+        if read == Some(&peek) || self.next.as_ref() == Some(&peek) {
+            self.resting = None;
             return;
         }
         let dwelt = cx.spawn({
@@ -231,6 +260,8 @@ impl Ahead {
     /// Drops the wait, the read on its way and the page that waited, once there is no account
     /// left to read for.
     fn stop(&mut self) {
+        self.card = None;
+        self.link = None;
         self.resting = None;
         self.next = None;
         if let Some(reading) = self.reading.take() {

@@ -6,7 +6,7 @@ use gpui::{AnyElement, App, Entity, SharedString, div};
 use i18n::t;
 use music::TrackId;
 use router::{Destination, navigate};
-use state::{Hit, Kind, Origin, Peek, Playback, Sonora};
+use state::{Hit, Kind, Origin, Peek, Playback, Sonora, Spot};
 use ui::{ActiveTheme as _, Card, InlineLink, InlineLinks, Pinnable, Text, Theme, clock, tabular};
 
 use crate::shared::ahead::{CardAhead as _, rest};
@@ -289,7 +289,7 @@ fn subtitle(hit: &Hit, place: usize, compact: bool, theme: &Theme) -> AnyElement
             )
             .truncate()
             .on_click(|id, cx| navigate(Destination::Album(id), cx))
-            .on_rest(|id, resting, cx| rest(Peek::Album(routed(&id)), resting, cx)),
+            .on_rest(|id, resting, cx| rest(Peek::Album(routed(&id)), Spot::Link, resting, cx)),
         ),
         _ => None,
     };

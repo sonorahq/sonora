@@ -8,7 +8,7 @@ use i18n::t;
 use music::{Credit, CreditSection, ItemId, Lyrics, Track};
 use router::{Destination, Link as _};
 use state::{
-    LyricsState, Outcome, Peek, Playback, Shelf, SongDetail, SongPageChanged, Sonora, Toasts,
+    LyricsState, Outcome, Peek, Playback, Shelf, SongDetail, SongPageChanged, Sonora, Spot, Toasts,
 };
 use ui::{
     ActiveTheme as _, Avatar, Button, Fact, Glowing as _, InfoCard, Initials, Label, Popup,
@@ -472,7 +472,7 @@ impl SongView {
                     .glowed(theme.secondary_hover)
                     .on_hover({
                         let peek = Peek::Artist(id);
-                        move |resting, _, cx| rest(peek.clone(), *resting, cx)
+                        move |resting, _, cx| rest(peek.clone(), Spot::Link, *resting, cx)
                     })
                     .into_any_element(),
                 None => row.into_any_element(),

@@ -58,7 +58,7 @@ mod vault;
 mod wake;
 mod window_shape;
 
-pub use ahead::{Ahead, Peek};
+pub use ahead::{Ahead, Peek, Spot};
 pub use ai_filter::AiFilter;
 pub use artist::{ArtistDetail, ArtistDetailEvent};
 pub use autostart::Autostart;
