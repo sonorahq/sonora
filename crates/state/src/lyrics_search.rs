@@ -90,9 +90,18 @@ impl LyricsSearch {
                 cx.notify();
             }
             SessionEvent::LocalChanged => {
+                // a lookup started under the previous folders could start one of their files
+                if this
+                    .resolutions
+                    .values()
+                    .any(|resolution| matches!(resolution, LyricResolution::Resolving))
+                {
+                    this.cancel();
+                }
+                // the new files may hold what was unavailable, and the old ones may be gone
                 this.resolutions.retain(|_, resolution| {
-                    !matches!(resolution, LyricResolution::Available(track)
-                        if track.id.as_ref().is_some_and(TrackId::is_local))
+                    matches!(resolution, LyricResolution::Available(track)
+                        if !track.id.as_ref().is_some_and(TrackId::is_local))
                 });
                 cx.notify();
             }
@@ -184,7 +193,8 @@ impl LyricsSearch {
                         }
                     }
                 }
-                if found.is_empty()
+                // a failure says more than another source finding nothing
+                if found.iter().all(Vec::is_empty)
                     && let Some(err) = failure
                 {
                     return Err(err);
@@ -229,7 +239,8 @@ impl LyricsSearch {
         let library = Sonora::global(cx).library.read(cx);
         let client = session.browsing_client();
         let local = session.local_client();
-        let streaming = session.primary_shelf() == Shelf::Streaming && client.is_some();
+        let local_only = session.primary_shelf() == Shelf::Local;
+        let streaming = !local_only && client.is_some();
         let local_ready = library.stocked(Shelf::Local)
             && !library.loading(Shelf::Local, LibraryPart::Tracks)
             && !library.part_failed(Shelf::Local, LibraryPart::Tracks);
@@ -273,6 +284,15 @@ impl LyricsSearch {
         let key = key.clone();
         self.run(
             async move {
+                // Local search wants the whole text inside one field, so "title artist" finds
+                // nothing there: a local-only run compares every scanned file instead.
+                if local_only {
+                    let Some(local) = local else {
+                        return Ok(None);
+                    };
+                    let tracks = local.all_tracks().await?;
+                    return Ok(match_recording(&recording, &tracks).cloned());
+                }
                 // While the local shelf is loading, its client already holds the full scan.
                 if !local_ready
                     && let Some(isrc) = &recording.isrc

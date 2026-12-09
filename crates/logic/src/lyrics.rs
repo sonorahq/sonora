@@ -174,27 +174,43 @@ pub fn merge_matches(
     query: &str,
     answers: Vec<Vec<LyricMatch>>,
 ) -> Vec<(LyricMatch, Option<Range<usize>>)> {
-    let mut rows: Vec<(LyricMatch, Option<Range<usize>>)> = Vec::new();
+    let mut rows: Vec<Merged> = Vec::new();
     for hit in answers.into_iter().flatten() {
         let highlight = lyrics::excerpt_match(&hit.excerpt, query);
-        let kept = rows
-            .iter_mut()
-            .find(|(kept, _)| kept.key.source != hit.key.source && same_recording(kept, &hit));
+        // a row takes at most one result from each source, so two editions one source lists
+        // stay two rows
+        let kept = rows.iter_mut().find(|row| {
+            !row.sources.contains(&hit.key.source) && same_recording(&row.recording, &hit)
+        });
         match kept {
-            Some((kept, kept_highlight)) => {
-                if kept_highlight.is_none() && highlight.is_some() {
-                    kept.excerpt = hit.excerpt;
-                    *kept_highlight = highlight;
+            Some(row) => {
+                row.sources.push(hit.key.source);
+                if row.highlight.is_none() && highlight.is_some() {
+                    row.recording.excerpt = hit.excerpt;
+                    row.highlight = highlight;
                 }
-                if kept.isrc.is_none() {
-                    kept.isrc = hit.isrc;
+                if row.recording.isrc.is_none() {
+                    row.recording.isrc = hit.isrc;
                 }
             }
-            None => rows.push((hit, highlight)),
+            None => rows.push(Merged {
+                sources: vec![hit.key.source],
+                recording: hit,
+                highlight,
+            }),
         }
     }
-    rows.sort_by_key(|(_, highlight)| highlight.is_none());
-    rows
+    rows.sort_by_key(|row| row.highlight.is_none());
+    rows.into_iter()
+        .map(|row| (row.recording, row.highlight))
+        .collect()
+}
+
+/// A row being merged, with every source whose result it has taken in.
+struct Merged {
+    recording: LyricMatch,
+    highlight: Option<Range<usize>>,
+    sources: Vec<&'static str>,
 }
 
 /// Two sources' results name the same recording: the same ISRC when both know it, otherwise the
@@ -345,5 +361,19 @@ mod tests {
         let (first, highlight) = &rows[0];
         assert_eq!(first.isrc.as_ref().map(Isrc::as_str), Some("BBB"));
         assert_eq!(&first.excerpt[highlight.clone().unwrap()], query);
+    }
+
+    #[test]
+    fn a_merged_row_takes_one_result_per_source() {
+        let answers = vec![
+            vec![found("lrc", "A", "Quiet Waters", None, "")],
+            vec![
+                found("net", "1", "Quiet Waters", None, ""),
+                found("net", "2", "Quiet Waters", None, ""),
+            ],
+        ];
+        let rows = merge_matches("anything", answers);
+        let ids: Vec<_> = rows.iter().map(|(row, _)| row.key.id.as_str()).collect();
+        assert_eq!(ids, ["A", "2"]);
     }
 }
