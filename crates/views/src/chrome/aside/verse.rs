@@ -27,6 +27,10 @@ use super::words::{LetterLook, Lettering, Words};
 
 const HAZE: f32 = 0.45;
 const VEIL: f32 = 0.3;
+/// How many steps the veil of a row takes from clear to opaque: one per level of a colour
+/// channel, finer than any colour can show. A row that glides keeps its colours from one frame to
+/// the next until its veil has moved a whole step, so the renderer can reuse its blurred layer.
+const VEIL_STEPS: f32 = 255.;
 /// Below this a blur is not worth a layer of its own. The smallest `HAZE_STEP` falls under it,
 /// since a quarter of a pixel cannot be seen and every distinct blur costs a whole layer.
 const HAZE_LEAST: Pixels = px(0.3);
@@ -127,7 +131,7 @@ pub(super) trait Haze: Styled + Sized {
     /// Veils the element `softness` of `VEIL` and blurs it by `blur` once that is worth a layer.
     fn haze(self, softness: f32, blur: Pixels) -> Self {
         let veiled = match softness > 0. {
-            true => self.opacity(1. - VEIL * softness),
+            true => self.opacity(((1. - VEIL * softness) * VEIL_STEPS).round() / VEIL_STEPS),
             false => self,
         };
         match blur > HAZE_LEAST {
