@@ -22,6 +22,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Equalizer profiles are saved as one file each in the `equalizer` folder.
 - The Nix `programs.sonora.settings` option takes `settings.toml` tables, like `playback.gapless`.
 - `theme_overrides` is gone from settings; put colours in a theme file instead.
+- Local releases sort by their full tagged date, not only the year.
 
 ### Fixed
 
