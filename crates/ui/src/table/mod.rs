@@ -8,8 +8,8 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AbsoluteLength, AnyElement, App, Context, Corners, Div, DragMoveEvent, Empty, Entity,
-    EventEmitter, FocusHandle, Focusable, FontWeight, Global, Interactivity, MouseButton,
+    AbsoluteLength, AnyElement, App, ClickEvent, Context, Corners, Div, DragMoveEvent, Empty,
+    Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Global, Interactivity, MouseButton,
     MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollHandle, SharedString, Stateful,
     StyleRefinement, TextAlign, WeakEntity, Window, actions, div, point, px, rems, svg,
 };
@@ -25,7 +25,7 @@ use crate::layout::Steady;
 use crate::menu::{Menu, MenuItem};
 use crate::metrics::{Metrics, Text, snapped, text_width};
 use crate::motion::Glowing as _;
-use crate::pin::{DraggedPin, Pin, Pinnable, Spot};
+use crate::pin::{DragSelection, DraggedPin, Pin, Spot};
 use crate::popup::Popup;
 use crate::scrollbar::Scrollbar;
 use crate::scroller::MiddleScrolling as _;
@@ -218,6 +218,11 @@ pub trait TableSource: 'static {
 
     fn pin(&self, _row: usize, _cx: &App) -> Option<Pin> {
         None
+    }
+
+    /// Classifies a multi-selection in table order. Sources that do not group drag one row.
+    fn drag_selection(&self, _rows: &[usize], _cx: &App) -> DragSelection {
+        DragSelection::Single
     }
 
     /// Whether the rows can be dragged into a new order. A row only drags when it has a pin.
@@ -1117,6 +1122,8 @@ pub struct TableState<S: TableSource> {
     column_menu: Option<Point<Pixels>>,
     /// The gap a dragged row would land in, counted in displayed rows.
     drop_gap: Option<usize>,
+    /// A selected draggable row pressed without changing the selection yet.
+    deferred_pick: Option<usize>,
     /// The row views drawn since the last sweep, by source row, with the turn each was drawn on.
     drawn_rows: HashMap<usize, (Entity<TableRow<S>>, u64)>,
     /// Counts the renders, so a row view knows whether the table drew it since the last one.
@@ -1210,6 +1217,7 @@ impl<S: TableSource> TableState<S> {
             sizing: None,
             column_menu: None,
             drop_gap: None,
+            deferred_pick: None,
             drawn_rows: HashMap::new(),
             turn: 0,
             generation: 0,
@@ -1241,11 +1249,10 @@ impl<S: TableSource> TableState<S> {
         if !event.bounds.contains(&event.event.position) {
             return;
         }
-        let Some(held) = event.drag(cx).spot(ROWS) else {
-            return;
-        };
-        let gap = drop_gap(event.bounds, event.event.position, target)
-            .filter(|gap| *gap != held.index && *gap != held.index + 1);
+        let gap = event.drag(cx).spot(ROWS).and_then(|held| {
+            drop_gap(event.bounds, event.event.position, target)
+                .filter(|gap| *gap != held.index && *gap != held.index + 1)
+        });
         if self.drop_gap != gap {
             self.drop_gap = gap;
             cx.notify();
@@ -2244,6 +2251,9 @@ impl<S: TableSource> TableState<S> {
         };
         let stacked = self.delegate.stacked();
         let tip = self.delegate.source.tip(row, cx);
+        let pin = self.delegate.source.pin(row, cx);
+        let draggable = pin.is_some();
+        let table = cx.entity().downgrade();
         let cells: Vec<AnyElement> = (0..self.delegate.columns.len())
             .map(|ix| {
                 let column = &self.delegate.columns[ix];
@@ -2288,26 +2298,63 @@ impl<S: TableSource> TableState<S> {
             .when(playing, |this| this.bg(theme.muted))
             .when(selected, |this| this.bg(theme.table_active))
             .when(!selected, |this| this.glow(theme.table_hover, window, cx))
-            .when_some(self.delegate.source.pin(row, cx), |this, pin| match moves {
-                RowMoves::Off => this.pin(pin),
-                // Rows only move in the source's order, where a displayed row is its source
-                // row.
-                RowMoves::Refused | RowMoves::On => this
-                    .pin_from(pin, Spot::new(ROWS, row))
-                    .on_drag_move(cx.listener(
+            .when_some(pin, |this, pin| {
+                // Reorder stays in source order; a selection only rides along to other targets.
+                let spot = (moves != RowMoves::Off).then(|| Spot::new(ROWS, row));
+                this.on_drag(
+                    DraggedPin::new(pin, spot),
+                    move |dragged, position, _, cx| {
+                        if let Some(table) = table.upgrade() {
+                            table.update(cx, |this, cx| {
+                                let rows = match this.deferred_pick.take() == Some(row) {
+                                    true => this.delegate.picked(),
+                                    false => Vec::new(),
+                                };
+                                let selection = match rows.len() {
+                                    0 | 1 => DragSelection::Single,
+                                    count => match this.delegate.source.drag_selection(&rows, cx) {
+                                        DragSelection::Group(pins) if pins.len() != count => {
+                                            DragSelection::Ineligible
+                                        }
+                                        selection => selection,
+                                    },
+                                };
+                                let collapse =
+                                    rows.len() > 1 && matches!(selection, DragSelection::Single);
+                                if collapse {
+                                    this.delegate.pick(row, false, false);
+                                }
+                                dragged.begin(selection);
+                                if this.drop_gap.take().is_some() || collapse {
+                                    cx.notify();
+                                }
+                            });
+                        } else {
+                            dragged.begin(DragSelection::Single);
+                        }
+                        cx.new(|_| dragged.clone().at(position))
+                    },
+                )
+                .when(spot.is_some(), |this| {
+                    this.on_drag_move(cx.listener(
                         move |this, event: &DragMoveEvent<DraggedPin>, _, cx| {
                             this.hover_gap(event, display, cx)
                         },
                     ))
-                    .on_drop(cx.listener(move |this, dragged: &DraggedPin, _, cx| {
-                        this.land(dragged, display, cx)
-                    })),
+                    .on_drop(cx.listener(
+                        move |this, dragged: &DraggedPin, _, cx| this.land(dragged, display, cx),
+                    ))
+                })
             })
             .when_some(tip, |this, text| this.tip_label(text, Perch::Follow))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     window.focus(&this.focus.clone(), cx);
+                    this.deferred_pick = (draggable && this.delegate.holds(row)).then_some(row);
+                    if this.deferred_pick.is_some() {
+                        return;
+                    }
                     this.delegate.pick(
                         row,
                         event.modifiers.shift,
@@ -2319,6 +2366,26 @@ impl<S: TableSource> TableState<S> {
                     cx.notify();
                 }),
             )
+            .when(draggable, |this| {
+                this.on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                    let ClickEvent::Mouse(event) = event else {
+                        return;
+                    };
+                    if this.deferred_pick.take() != Some(row) {
+                        return;
+                    }
+                    let modifiers = event.down.modifiers;
+                    this.delegate.pick(
+                        row,
+                        modifiers.shift,
+                        modifiers.secondary(cx) && !modifiers.shift,
+                    );
+                    if event.down.click_count >= 2 {
+                        cx.emit(TableEvent::DoubleClicked(display));
+                    }
+                    cx.notify();
+                }))
+            })
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
@@ -3044,7 +3111,7 @@ impl<S: TableSource> Listing for Entity<TableState<S>> {
 
 #[cfg(test)]
 mod tests {
-    use gpui::{ScrollHandle, TestAppContext, VisualTestContext};
+    use gpui::{Modifiers, ScrollHandle, TestAppContext, VisualTestContext};
 
     use super::*;
     use crate::theme::Theme;
@@ -3077,6 +3144,32 @@ mod tests {
 
         fn matches(&self, row: usize, query: &str, _cx: &App) -> bool {
             query.is_empty() || row % 2 == 1
+        }
+
+        fn picking(&self) -> bool {
+            true
+        }
+
+        fn pin(&self, row: usize, _: &App) -> Option<Pin> {
+            Some(Pin::new(
+                crate::PinKind::Song,
+                row.to_string(),
+                row.to_string(),
+            ))
+        }
+
+        fn row_moves(&self, _: &App) -> RowMoves {
+            RowMoves::On
+        }
+
+        fn drag_selection(&self, rows: &[usize], cx: &App) -> DragSelection {
+            if rows.contains(&998) {
+                return DragSelection::Ineligible;
+            }
+            if rows.contains(&997) {
+                return DragSelection::Single;
+            }
+            DragSelection::Group(rows.iter().map(|&row| self.pin(row, cx).unwrap()).collect())
         }
     }
 
@@ -3218,6 +3311,192 @@ mod tests {
             "row 500 at {top:?} is outside {shown:?}..{:?}",
             shown + px(400.)
         );
+    }
+
+    #[gpui::test]
+    async fn pressing_a_marked_row_preserves_the_selection_until_click(cx: &mut TestAppContext) {
+        let (view, _, cx, row, head) = table(cx);
+        view.update(cx, |table, cx| {
+            table.delegate.pick(0, false, false);
+            table.delegate.pick(2, false, true);
+            cx.notify();
+        });
+        let first = point(px(20.), head + row / 2.);
+        cx.simulate_mouse_move(first, None, Modifiers::default());
+        cx.simulate_mouse_down(first, MouseButton::Left, Modifiers::default());
+        assert_eq!(
+            view.read_with(cx, |table, _| table.delegate.picked()),
+            [0, 2]
+        );
+        cx.simulate_mouse_up(first, MouseButton::Left, Modifiers::default());
+        let picked =
+            |cx: &mut VisualTestContext| view.read_with(cx, |table, _| table.delegate.picked());
+        assert_eq!(picked(cx), [0]);
+
+        let toggle = Modifiers {
+            control: true,
+            platform: true,
+            ..Default::default()
+        };
+        let second = point(first.x, first.y + row);
+        cx.simulate_mouse_move(second, None, toggle);
+        cx.simulate_click(second, toggle);
+        assert_eq!(picked(cx), [0, 1]);
+        cx.simulate_mouse_down(second, MouseButton::Left, toggle);
+        assert_eq!(picked(cx), [0, 1]);
+        cx.simulate_mouse_up(second, MouseButton::Left, toggle);
+        assert_eq!(picked(cx), [0]);
+
+        let shift = Modifiers {
+            shift: true,
+            ..Default::default()
+        };
+        cx.simulate_click(second, shift);
+        assert_eq!(picked(cx), [0, 1]);
+        cx.simulate_mouse_move(first, None, shift);
+        cx.simulate_mouse_down(first, MouseButton::Left, shift);
+        assert_eq!(picked(cx), [0, 1]);
+        cx.simulate_mouse_up(first, MouseButton::Left, shift);
+        assert_eq!(picked(cx), [0]);
+    }
+
+    /// Reads the actual GPUI drop payload at a target separate from the table.
+    struct DragProbe {
+        table: Entity<TableState<Rows>>,
+        dropped: Rc<RefCell<Option<DraggedPin>>>,
+    }
+
+    impl Render for DragProbe {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let dropped = self.dropped.clone();
+            div()
+                .relative()
+                .size_full()
+                .child(self.table.clone())
+                .child(
+                    div()
+                        .id("drop-probe")
+                        .absolute()
+                        .top_0()
+                        .left(px(100.))
+                        .size(px(50.))
+                        .on_drop(move |pin: &DraggedPin, _, _| {
+                            *dropped.borrow_mut() = Some(pin.clone())
+                        }),
+                )
+        }
+    }
+
+    #[gpui::test]
+    async fn row_drag_snapshots_current_picks_without_reorder(cx: &mut TestAppContext) {
+        let dropped = Rc::new(RefCell::new(None));
+        let target = dropped.clone();
+        cx.update(|cx| cx.set_global(Theme::dark()));
+        let (probe, cx) = cx.add_window_view(move |_, cx| DragProbe {
+            table: cx.new(|cx| {
+                let mut table = TableState::new(TableDelegate::new(Rows, px(800.), cx), cx);
+                table.set_viewport(seen_from(px(0.)));
+                table
+            }),
+            dropped: target,
+        });
+        let view = probe.read_with(cx, |probe, _| probe.table.clone());
+        let moved = Rc::new(StdCell::new(false));
+        let observed = moved.clone();
+        let _subscription = cx.update(|_, cx| {
+            cx.subscribe(&view, move |_, event, _| {
+                if matches!(event, TableEvent::Moved { .. }) {
+                    observed.set(true);
+                }
+            })
+        });
+        let (row, head) = view.update_in(cx, |table, window, cx| {
+            let metrics = cx.theme().metrics;
+            (
+                snapped(table.delegate.row_height(metrics), window),
+                snapped(metrics.header, window),
+            )
+        });
+        let first = point(px(20.), head + row / 2.);
+        let fourth = point(first.x, first.y + row * 3.);
+        let target = point(px(125.), px(20.));
+        let shift = Modifiers {
+            shift: true,
+            ..Default::default()
+        };
+        let plain = Modifiers::default();
+        let left = MouseButton::Left;
+        let select = |other, cx: &mut VisualTestContext| {
+            view.update(cx, |table, cx| {
+                table.delegate.pick(0, false, false);
+                table.delegate.pick(other, false, true);
+                cx.notify();
+            })
+        };
+        let group = || {
+            let pins = dropped
+                .borrow_mut()
+                .take()
+                .expect("probe received a drop")
+                .group()
+                .expect("drop carried the whole selection");
+            pins.iter()
+                .map(|pin| pin.id.parse::<usize>().unwrap())
+                .collect::<Vec<_>>()
+        };
+        select(999, cx);
+        cx.simulate_mouse_move(first, None, shift);
+        cx.simulate_mouse_down(first, left, shift);
+        cx.simulate_mouse_move(fourth, left, shift);
+        cx.simulate_mouse_move(target, left, shift);
+        cx.simulate_mouse_up(target, left, shift);
+        assert_eq!(group(), [0, 999]);
+        assert_eq!(
+            view.read_with(cx, |table, _| table.delegate.anchor),
+            Some(999)
+        );
+
+        select(2, cx);
+        cx.simulate_mouse_move(first, None, plain);
+        cx.simulate_mouse_down(first, left, plain);
+        cx.simulate_mouse_move(fourth, left, plain);
+        cx.simulate_mouse_move(target, left, plain);
+        cx.simulate_mouse_up(target, left, plain);
+        assert_eq!(group(), [0, 2]);
+
+        for other in [2, 998] {
+            select(other, cx);
+            cx.simulate_mouse_move(first, None, plain);
+            cx.simulate_mouse_down(first, left, plain);
+            cx.simulate_mouse_move(point(px(35.), first.y), left, plain);
+            cx.simulate_mouse_move(fourth, left, plain);
+            assert_eq!(view.read_with(cx, |table, _| table.drop_gap), None);
+            cx.simulate_mouse_up(fourth, left, plain);
+            assert!(!moved.get());
+        }
+
+        let toggle = Modifiers {
+            control: true,
+            platform: true,
+            ..Default::default()
+        };
+        cx.simulate_mouse_down(fourth, left, toggle);
+        cx.simulate_mouse_move(target, left, toggle);
+        cx.simulate_mouse_up(target, left, toggle);
+        let single = dropped.borrow_mut().take().unwrap();
+        assert!(single.is_single());
+        assert_eq!(single.pin.id, "3");
+
+        // This selection does not opt into groups, so only the pressed row travels.
+        select(997, cx);
+        cx.simulate_mouse_move(first, None, plain);
+        cx.simulate_mouse_down(first, left, plain);
+        cx.simulate_mouse_move(target, left, plain);
+        cx.simulate_mouse_up(target, left, plain);
+        let single = dropped.borrow_mut().take().expect("probe received a drop");
+        assert!(single.is_single(), "opted-out selection must drag one pin");
+        assert_eq!(single.pin.id, "0");
+        assert_eq!(view.read_with(cx, |table, _| table.delegate.picked()), [0]);
     }
 
     fn seen_from(top: Pixels) -> Viewport {

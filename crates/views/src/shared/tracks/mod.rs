@@ -28,8 +28,8 @@ use state::{
     Reorder, Shelf, Sonora,
 };
 use ui::{
-    ArrowRing, Button, Cell, ColumnSpec, DragOrigin, Menu, Metrics, Pending, Pin, ROW_GROUP,
-    RowMoves, Scrollbar, Sort, TableSource, TableState, Text,
+    ArrowRing, Button, Cell, ColumnSpec, DragOrigin, DragSelection, Menu, Metrics, Pending, Pin,
+    ROW_GROUP, RowMoves, Scrollbar, Sort, TableSource, TableState, Text,
 };
 
 use crate::shared::blend::{Joined, Reach};
@@ -1162,6 +1162,25 @@ impl TableSource for TrackSource {
         let tracks = self.provider.tracks(cx);
         let track = tracks.get(row)?;
         Some(track.pin()?.origin(self.origin_tag(track, tracks, cx)))
+    }
+
+    fn drag_selection(&self, rows: &[usize], cx: &App) -> DragSelection {
+        let tracks = self.provider.tracks(cx);
+        let local = |row| {
+            let track: &Track = tracks.get(row)?;
+            track.id.as_ref()?.is_local().then_some(track)
+        };
+        if !rows.iter().any(|&row| local(row).is_some()) {
+            return DragSelection::Single;
+        }
+        let pins = rows
+            .iter()
+            .map(|&row| local(row)?.pin())
+            .collect::<Option<Vec<_>>>();
+        match pins {
+            Some(pins) => DragSelection::Group(pins.into()),
+            None => DragSelection::Ineligible,
+        }
     }
 
     fn cell(&self, cell: Cell<TrackField>, cx: &mut App) -> AnyElement {

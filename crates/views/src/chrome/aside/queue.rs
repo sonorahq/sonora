@@ -268,6 +268,7 @@ impl QueuePanel {
     fn land(&mut self, dropped: Dragged<'_>, cx: &mut Context<Self>) {
         let gap = self.drop_gap.take();
         match dropped {
+            Dragged::Pin(dragged) if !dragged.is_single() => {}
             Dragged::Pin(dragged) => match (dragged.spot(QUEUE), gap) {
                 (Some(held), Some(gap)) => self.queue.update(cx, |queue, cx| {
                     if queue.revision() == held.revision {
@@ -453,13 +454,16 @@ impl QueuePanel {
         .when_some(queue_index, |this, target| {
             this.on_drag_move(
                 cx.listener(move |this, event: &DragMoveEvent<DraggedPin>, _, cx| {
-                    this.set_gap(
-                        event.bounds,
-                        event.event.position,
-                        target,
-                        event.drag(cx).spot(QUEUE),
-                        cx,
-                    );
+                    let dragged = event.drag(cx);
+                    if dragged.is_single() {
+                        this.set_gap(
+                            event.bounds,
+                            event.event.position,
+                            target,
+                            dragged.spot(QUEUE),
+                            cx,
+                        );
+                    }
                 }),
             )
             .on_drag_move(cx.listener(

@@ -1,5 +1,5 @@
 use std::any::Any;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::fmt;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -171,11 +171,25 @@ impl Spot {
     }
 }
 
+/// How a row drag handles its selection.
+#[derive(Debug, Default)]
+pub enum DragSelection {
+    /// Carry only the pressed row, including when the source opts out of grouping.
+    #[default]
+    Single,
+    /// Carry every selected row in table order.
+    Group(Rc<[Pin]>),
+    /// The selection belongs to a grouping scope but cannot be dragged as a whole.
+    Ineligible,
+}
+
+/// The pin drag and the selection shared by GPUI's payload and its preview.
 #[derive(Clone)]
 pub struct DraggedPin {
     pub pin: Pin,
     from: Option<Spot>,
     position: Point<Pixels>,
+    selection: Rc<RefCell<DragSelection>>,
     /// Whether the row's own list lets go of it on a drop here. Every copy of one drag shares it.
     discard: Rc<Cell<bool>>,
     /// Whether the pointer is over a place that takes the pin. Every copy of one drag shares it.
@@ -183,18 +197,38 @@ pub struct DraggedPin {
 }
 
 impl DraggedPin {
-    fn new(pin: Pin, from: Option<Spot>) -> Self {
+    pub(crate) fn new(pin: Pin, from: Option<Spot>) -> Self {
         Self {
             pin,
             from,
             position: Point::default(),
+            selection: Rc::default(),
             discard: Rc::default(),
             taken: Rc::default(),
         }
     }
 
+    /// Replaces the cached payload's selection at the start of each row gesture.
+    pub(crate) fn begin(&self, selection: DragSelection) {
+        *self.selection.borrow_mut() = selection;
+    }
+
+    /// Whether a target may handle this as an independent pin.
+    pub fn is_single(&self) -> bool {
+        matches!(*self.selection.borrow(), DragSelection::Single)
+    }
+
+    /// The complete ordered group, if all selected rows could be dragged together.
+    pub fn group(&self) -> Option<Rc<[Pin]>> {
+        match &*self.selection.borrow() {
+            DragSelection::Group(pins) => Some(pins.clone()),
+            _ => None,
+        }
+    }
+
     pub fn spot(&self, list: &str) -> Option<Spot> {
-        self.from.filter(|spot| spot.list == list)
+        self.from
+            .filter(|spot| self.is_single() && spot.list == list)
     }
 
     /// Marks whether dropping here would discard the row, unless a place that takes the pin
@@ -214,7 +248,7 @@ impl DraggedPin {
         self.discard.get() && !self.taken.get()
     }
 
-    fn at(mut self, position: Point<Pixels>) -> Self {
+    pub(crate) fn at(mut self, position: Point<Pixels>) -> Self {
         self.position = position;
         self
     }
@@ -222,9 +256,11 @@ impl DraggedPin {
 
 impl Render for DraggedPin {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let badge = match self.discards() {
-            true => Some("icons/trash-2.svg"),
-            false => self
+        let group = self.group();
+        let badge = match (self.is_single(), group.is_some(), self.discards()) {
+            (_, true, _) => Some("icons/copy.svg"),
+            (true, _, true) => Some("icons/trash-2.svg"),
+            (true, _, false) => self
                 .pin
                 .origin
                 .as_ref()
@@ -232,9 +268,17 @@ impl Render for DraggedPin {
                     true => "icons/arrow-right-left.svg",
                     false => "icons/copy.svg",
                 }),
+            _ => None,
+        };
+        let label = match group {
+            Some(pins) => {
+                let more = i18n::t!("common-more-count", count = pins.len() - 1);
+                format!("{} {more}", self.pin.label()).into()
+            }
+            None => self.pin.label(),
         };
 
-        Ghost::new(self.position, self.pin.label())
+        Ghost::new(self.position, label)
             .art(self.pin.cover.clone())
             .fallback(self.pin.kind.icon())
             .when(self.pin.kind.round(), Ghost::circle)
