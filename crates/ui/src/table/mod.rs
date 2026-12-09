@@ -1290,7 +1290,8 @@ struct RowLook {
     moves: RowMoves,
     revision: u64,
     generation: u64,
-    widths: Vec<Pixels>,
+    /// The inner width of each column, shared by every row of a frame.
+    widths: Rc<[Pixels]>,
 }
 
 impl<S: TableSource> Render for TableRow<S> {
@@ -2300,7 +2301,7 @@ impl<S: TableSource> TableState<S> {
             .filter(|_| moves == RowMoves::On && cx.has_active_drag());
         let revision = self.delegate.revision();
         let generation = self.generation;
-        let widths: Vec<Pixels> = (0..self.delegate.columns.len())
+        let widths: Rc<[Pixels]> = (0..self.delegate.columns.len())
             .map(|ix| self.delegate.inner_width(ix))
             .collect();
         let turn = self.turn;
@@ -2350,11 +2351,10 @@ impl<S: TableSource> TableState<S> {
                 let (view, changed) = match self.drawn_rows.get_mut(&row) {
                     Some((view, drawn)) if *drawn != turn => {
                         *drawn = turn;
-                        let changed = view.update(cx, |view, _| {
-                            let changed = view.look != look;
-                            view.look = look;
-                            changed
-                        });
+                        let changed = view.read(cx).look != look;
+                        if changed {
+                            view.update(cx, |view, _| view.look = look);
+                        }
                         (view.clone(), changed)
                     }
                     _ => {
@@ -2425,7 +2425,10 @@ impl<S: TableSource> TableState<S> {
         if look.selected {
             return (ground.into_any_element(), false);
         }
-        let (level, fading) = glow.update(cx, |glow, cx| glow.fading_level(false, cx));
+        let (level, fading) = match glow.read(cx).dark() {
+            true => (0., false),
+            false => glow.update(cx, |glow, cx| glow.fading_level(false, cx)),
+        };
         let ground = match glow_fill(solid_fill(ground.style()), theme.table_hover, level) {
             Some(color) => ground.bg(color),
             None => ground,

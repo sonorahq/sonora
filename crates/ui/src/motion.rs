@@ -543,6 +543,12 @@ impl Glow {
         level
     }
 
+    /// Whether nothing lights the element and no fade runs, so every level it gives is 0 until
+    /// the pointer comes back.
+    pub fn dark(&self) -> bool {
+        !self.hovered && self.lit == 0. && self.dimming.is_none()
+    }
+
     /// The same as [`level`](Self::level), for a caller that asks for the next frame itself
     /// while the second value says the fade still runs.
     pub fn fading_level(&mut self, on: bool, cx: &App) -> (f32, bool) {
