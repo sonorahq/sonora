@@ -1339,10 +1339,20 @@ impl From<String> for Isrc {
     }
 }
 
+/// Names a lyric search result by the source that found it and that source's own id, so a
+/// result without an ISRC still has a stable identity.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct MatchKey {
+    pub source: &'static str,
+    pub id: String,
+}
+
 /// A recording returned by a search for words in its lyrics.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LyricMatch {
-    pub isrc: Isrc,
+    pub key: MatchKey,
+    /// The recording code, when the source knows it.
+    pub isrc: Option<Isrc>,
     pub title: String,
     pub artist: String,
     pub album: Option<String>,

@@ -40,7 +40,7 @@ Kugou and NetEase are off by default. When turned on, they receive the title and
 
 Track lyrics can be turned off per source, for local files alone or with the general lyrics switch. Offline mode stops all online lookups.
 
-Search lyrics online is a separate setting and is off by default. When it is on, lrc.red receives the text you enter in By lyrics and your IP address when you press Enter or select Search. Loading covers from lrc.red also exposes your IP address to it. When you select a result to play and Sonora needs to look it up, the active streaming catalogue receives the recording's title and artist. Sonora keeps the submitted text out of the search history and logs.
+Search lyrics online is a separate setting and is off by default. When it is on, lrc.red and NetEase both receive the text you enter in By lyrics and your IP address when you press Enter or select Search. This is independent of whether NetEase is turned on as a source of lyrics for playing tracks. Loading covers from lrc.red also exposes your IP address to it. When you select a result to play and Sonora needs to look it up, the active streaming catalogue receives the recording's title and artist. Sonora keeps the submitted text out of the search history and logs.
 
 ## Streaming and third-party services
 

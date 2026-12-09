@@ -6,7 +6,7 @@ use jiff::{Timestamp, fmt::rfc2822::DateTimeParser};
 use reqwest::{StatusCode, header};
 use serde::Deserialize;
 
-use music::{LyricMatch, LyricsSearchSource, ReleaseDate, Throttled};
+use music::{Isrc, LyricMatch, LyricsSearchSource, MatchKey, ReleaseDate, Throttled};
 
 use super::{AGENT, LrcRed, SOURCE};
 
@@ -83,8 +83,13 @@ impl LyricsSearchSource for LrcRed {
 
 impl From<SearchHit> for LyricMatch {
     fn from(hit: SearchHit) -> Self {
+        let isrc = Isrc::from(hit.isrc);
         Self {
-            isrc: hit.isrc.into(),
+            key: MatchKey {
+                source: SOURCE,
+                id: isrc.as_str().to_owned(),
+            },
+            isrc: (!isrc.as_str().is_empty()).then_some(isrc),
             title: hit.title,
             artist: hit.artist,
             album: hit.album.filter(|album| !album.is_empty()),
@@ -124,7 +129,7 @@ mod tests {
     fn reads_first_page_with_raw_excerpt() {
         let page: SearchPage = serde_json::from_str(include_str!("search.json")).unwrap();
         let hit = LyricMatch::from(page.hits.into_iter().next().unwrap());
-        assert_eq!(hit.isrc.as_str(), "GBUM71100986");
+        assert_eq!(hit.isrc.as_ref().map(Isrc::as_str), Some("GBUM71100986"));
         assert_eq!(
             hit.title,
             "Bohemian Rhapsody (Operatic Section / 2011 A Cappella Mix)"
@@ -150,7 +155,7 @@ mod tests {
         )
         .unwrap();
         let hit = LyricMatch::from(page.hits.into_iter().next().unwrap());
-        assert!(hit.isrc.matches("GBUM71100986"));
+        assert!(hit.isrc.is_some_and(|isrc| isrc.matches("GBUM71100986")));
         assert_eq!(hit.duration, None);
         assert_eq!(hit.album, None);
         assert_eq!(hit.cover, None);

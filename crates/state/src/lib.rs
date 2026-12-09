@@ -368,7 +368,7 @@ pub fn init(
     providers: Vec<Arc<dyn MusicProvider>>,
     local_provider: Arc<dyn MusicProvider>,
     lyrics_providers: Vec<Arc<dyn LyricsProvider>>,
-    lyrics_search_source: Arc<dyn LyricsSearchSource>,
+    lyrics_search_sources: Vec<Arc<dyn LyricsSearchSource>>,
 ) {
     cx.set_global(io.clone());
     let settings = cx.new(|cx| {
@@ -479,8 +479,8 @@ pub fn init(
             cx,
         )
     });
-    let lyrics_search =
-        cx.new(|cx| LyricsSearch::new(lyrics_search_source, session.clone(), settings.clone(), cx));
+    let lyrics_search = cx
+        .new(|cx| LyricsSearch::new(lyrics_search_sources, session.clone(), settings.clone(), cx));
     let cover = cx.new(|cx| Cover::new(session.clone(), playback.clone(), io.clone(), cx));
     let portraits = cx.new(|cx| Portraits::new(session.clone(), io.clone(), cx));
     let reposts = cx.new(|cx| Reposts::new(session.clone(), io.clone(), cx));

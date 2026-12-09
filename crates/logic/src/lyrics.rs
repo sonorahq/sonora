@@ -1,5 +1,6 @@
 //! Asking every lyrics source at once and putting what comes back in order.
 
+use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -138,7 +139,11 @@ pub fn track_by_isrc<'a>(
 /// Resolves a lyrics hit among catalogue results. An exact recording code wins. Otherwise the
 /// closest known duration wins among songs whose metadata fits, in catalogue order on ties.
 pub fn match_recording<'a>(hit: &LyricMatch, tracks: &'a [Track]) -> Option<&'a Track> {
-    if let Some(track) = track_by_isrc(&hit.isrc, tracks) {
+    if let Some(track) = hit
+        .isrc
+        .as_ref()
+        .and_then(|isrc| track_by_isrc(isrc, tracks))
+    {
         return Some(track);
     }
 
@@ -161,6 +166,52 @@ pub fn match_recording<'a>(hit: &LyricMatch, tracks: &'a [Track]) -> Option<&'a 
         })
 }
 
+/// Joins what every lyric search source found for `query` into one list, with the part of each
+/// excerpt that contains the query. A recording two sources both found is listed once, keeping
+/// the first source's entry and filling in the other's ISRC or verified excerpt. Results whose
+/// excerpt contains the query come first; otherwise the sources' order is kept.
+pub fn merge_matches(
+    query: &str,
+    answers: Vec<Vec<LyricMatch>>,
+) -> Vec<(LyricMatch, Option<Range<usize>>)> {
+    let mut rows: Vec<(LyricMatch, Option<Range<usize>>)> = Vec::new();
+    for hit in answers.into_iter().flatten() {
+        let highlight = lyrics::excerpt_match(&hit.excerpt, query);
+        let kept = rows
+            .iter_mut()
+            .find(|(kept, _)| kept.key.source != hit.key.source && same_recording(kept, &hit));
+        match kept {
+            Some((kept, kept_highlight)) => {
+                if kept_highlight.is_none() && highlight.is_some() {
+                    kept.excerpt = hit.excerpt;
+                    *kept_highlight = highlight;
+                }
+                if kept.isrc.is_none() {
+                    kept.isrc = hit.isrc;
+                }
+            }
+            None => rows.push((hit, highlight)),
+        }
+    }
+    rows.sort_by_key(|(_, highlight)| highlight.is_none());
+    rows
+}
+
+/// Two sources' results name the same recording: the same ISRC when both know it, otherwise the
+/// same title and artist with a close length.
+fn same_recording(kept: &LyricMatch, hit: &LyricMatch) -> bool {
+    if let (Some(kept), Some(hit)) = (&kept.isrc, &hit.isrc) {
+        return kept == hit;
+    }
+    let query = LyricsQuery {
+        title: kept.title.clone(),
+        artist: kept.artist.clone(),
+        duration: kept.duration.unwrap_or_default(),
+        ..LyricsQuery::default()
+    };
+    lyrics::matches(&query, &hit.title, &hit.artist, hit.duration)
+}
+
 /// Stations and empty ids do not name recordings the player can open.
 fn playable(track: &Track) -> bool {
     track.playable
@@ -174,11 +225,15 @@ fn playable(track: &Track) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use music::TrackMeta;
+    use music::{MatchKey, TrackMeta};
 
     fn hit() -> LyricMatch {
         LyricMatch {
-            isrc: "GBUM71100986".to_owned().into(),
+            key: MatchKey {
+                source: "test",
+                id: "1".into(),
+            },
+            isrc: Some("GBUM71100986".to_owned().into()),
             title: "Quiet Waters".into(),
             artist: "The Orchards".into(),
             album: None,
@@ -244,5 +299,51 @@ mod tests {
         let close = track("close", "Quiet Waters", "The Orchards", 180_300, None);
         let tracks = [unknown, farther, close.clone()];
         assert_eq!(match_recording(&hit(), &tracks), Some(&close));
+    }
+
+    fn found(
+        source: &'static str,
+        id: &str,
+        title: &str,
+        isrc: Option<&str>,
+        excerpt: &str,
+    ) -> LyricMatch {
+        LyricMatch {
+            key: MatchKey {
+                source,
+                id: id.into(),
+            },
+            isrc: isrc.map(|code| code.to_owned().into()),
+            title: title.into(),
+            excerpt: excerpt.into(),
+            ..hit()
+        }
+    }
+
+    #[test]
+    fn merged_results_list_a_recording_once_and_verified_excerpts_first() {
+        let query = "no serviría de nada";
+        let answers = vec![
+            vec![
+                found("lrc", "A", "Other Song", Some("AAA"), "something else"),
+                found("lrc", "B", "Quiet Waters", Some("BBB"), "another verse"),
+                found("lrc", "C", "Quiet Waters", Some("CCC"), "a live take"),
+            ],
+            vec![found(
+                "net",
+                "9",
+                "Quiet Waters",
+                None,
+                "pero no serviría de nada",
+            )],
+        ];
+        let rows = merge_matches(query, answers);
+        let ids: Vec<_> = rows.iter().map(|(row, _)| row.key.id.as_str()).collect();
+        // the second source's copy fills in the first one's excerpt, and versions of one source
+        // with their own ISRCs stay apart
+        assert_eq!(ids, ["B", "A", "C"]);
+        let (first, highlight) = &rows[0];
+        assert_eq!(first.isrc.as_ref().map(Isrc::as_str), Some("BBB"));
+        assert_eq!(&first.excerpt[highlight.clone().unwrap()], query);
     }
 }

@@ -29,9 +29,12 @@ impl Results {
     }
 
     fn recordings(&self, rows: &[LyricSearchRow], cx: &App) -> impl IntoElement {
-        let search = self.search.read(cx);
         let caption = t!("search-lyrics-results", count = rows.len());
-        let credit = ::lyrics::credit(search.source_name()).map(|credit| {
+        // only a source whose results are on screen is credited
+        let credited = rows
+            .iter()
+            .find_map(|row| ::lyrics::credit(row.recording.key.source));
+        let credit = credited.map(|credit| {
             let label = t!("search-lyrics-credit");
             div()
                 .id("search-lyrics-credit")
@@ -154,7 +157,7 @@ fn recording(
     let hit = &row.recording;
     let id = (
         ElementId::from("lyric-hit"),
-        SharedString::from(hit.isrc.as_str().to_owned()),
+        SharedString::from(format!("{}:{}", hit.key.source, hit.key.id)),
     );
     let artist = SharedString::from(hit.artist.clone());
     let title = SharedString::from(hit.title.clone());
@@ -181,7 +184,7 @@ fn recording(
         (None, Some(date)) => Some(SharedString::from(date.year().to_string())),
         (None, None) => None,
     };
-    let status = match search.read(cx).resolution(&hit.isrc) {
+    let status = match search.read(cx).resolution(&hit.key) {
         LyricResolution::Unresolved | LyricResolution::Available(_) => None,
         LyricResolution::Resolving => Some(t!("search-lyrics-resolving")),
         LyricResolution::Unavailable => Some(t!("search-lyrics-unavailable")),
@@ -192,7 +195,7 @@ fn recording(
             Some(t!("search-lyrics-play-failed"))
         }
     };
-    let isrc = hit.isrc.clone();
+    let key = hit.key.clone();
     let search = search.clone();
 
     div()
@@ -211,7 +214,7 @@ fn recording(
         .cursor_pointer()
         .hover(move |style| style.bg(theme.table_hover))
         .focus_visible(move |style| style.bg(theme.table_active))
-        .on_click(move |_, _, cx| search.update(cx, |search, cx| search.play(&isrc, cx)))
+        .on_click(move |_, _, cx| search.update(cx, |search, cx| search.play(&key, cx)))
         .child(
             Artwork::new(hit.cover.clone())
                 .size(theme.metrics.thumb)

@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use gpui::{App, Context, Entity, Task};
-use logic::lyrics::{match_recording, track_by_isrc};
-use music::{Isrc, LyricMatch, LyricsSearchSource, Throttled, Track, TrackId};
+use logic::lyrics::{match_recording, merge_matches, track_by_isrc};
+use music::{LyricMatch, LyricsSearchSource, MatchKey, Throttled, Track, TrackId};
 use tokio::task::AbortHandle;
 
 use crate::{AppSettings, Io, Library, LibraryPart, Session, SessionEvent, Shelf, Sonora, join};
@@ -21,7 +21,7 @@ pub enum SearchMode {
 }
 
 /// The privacy or offline state that controls whether a phrase can be sent.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LyricsSearchAccess {
     Allowed,
     Disabled,
@@ -66,20 +66,20 @@ struct SearchTask {
 
 /// Explicit lyric searches and the playback resolutions kept for the rows they returned.
 pub struct LyricsSearch {
-    source: Arc<dyn LyricsSearchSource>,
+    sources: Vec<Arc<dyn LyricsSearchSource>>,
     session: Entity<Session>,
     settings: Entity<AppSettings>,
     mode: SearchMode,
     access: LyricsSearchAccess,
     state: LyricsSearchState,
-    resolutions: HashMap<Isrc, LyricResolution>,
+    resolutions: HashMap<MatchKey, LyricResolution>,
     generation: u64,
     task: Option<SearchTask>,
 }
 
 impl LyricsSearch {
     pub(crate) fn new(
-        source: Arc<dyn LyricsSearchSource>,
+        sources: Vec<Arc<dyn LyricsSearchSource>>,
         session: Entity<Session>,
         settings: Entity<AppSettings>,
         cx: &mut Context<Self>,
@@ -109,7 +109,7 @@ impl LyricsSearch {
         let prefs = settings.read(cx);
         let access = search_access(prefs.offline_mode(), prefs.lyrics_search_online());
         Self {
-            source,
+            sources,
             session,
             settings,
             mode: SearchMode::default(),
@@ -145,15 +145,10 @@ impl LyricsSearch {
         &self.state
     }
 
-    /// The source name used to find the required credit for the results.
-    pub fn source_name(&self) -> &'static str {
-        self.source.name()
-    }
-
     /// Returns the playback resolution for this recording.
-    pub fn resolution(&self, isrc: &Isrc) -> &LyricResolution {
+    pub fn resolution(&self, key: &MatchKey) -> &LyricResolution {
         self.resolutions
-            .get(isrc)
+            .get(key)
             .unwrap_or(&LyricResolution::Unresolved)
     }
 
@@ -171,15 +166,34 @@ impl LyricsSearch {
         }
 
         self.state = LyricsSearchState::Loading;
-        let source = self.source.clone();
+        let sources = self.sources.clone();
         self.run(
             async move {
-                let hits = source.search(&query).await?;
-                Ok(hits
+                let answers =
+                    futures::future::join_all(sources.iter().map(|source| source.search(&query)))
+                        .await;
+                // one source failing still shows what the others found
+                let mut found = Vec::new();
+                let mut failure = None;
+                for (source, answer) in sources.iter().zip(answers) {
+                    match answer {
+                        Ok(hits) => found.push(hits),
+                        Err(err) => {
+                            log::warn!("lyrics search: {} failed: {err:#}", source.name());
+                            failure.get_or_insert(err);
+                        }
+                    }
+                }
+                if found.is_empty()
+                    && let Some(err) = failure
+                {
+                    return Err(err);
+                }
+                Ok(merge_matches(&query, found)
                     .into_iter()
-                    .map(|recording| LyricSearchRow {
-                        highlight: lyrics::excerpt_match(&recording.excerpt, &query),
+                    .map(|(recording, highlight)| LyricSearchRow {
                         recording,
+                        highlight,
                     })
                     .collect())
             },
@@ -196,16 +210,16 @@ impl LyricsSearch {
 
     /// Plays the selected recording if it can be resolved. A later selection supersedes one
     /// still waiting on the catalogue.
-    pub fn play(&mut self, isrc: &Isrc, cx: &mut Context<Self>) {
+    pub fn play(&mut self, key: &MatchKey, cx: &mut Context<Self>) {
         if self.current_access(cx) != LyricsSearchAccess::Allowed
-            || matches!(self.resolution(isrc), LyricResolution::Resolving)
+            || matches!(self.resolution(key), LyricResolution::Resolving)
         {
             return;
         }
         let LyricsSearchState::Results(rows) = &self.state else {
             return;
         };
-        let Some(row) = rows.iter().find(|row| row.recording.isrc == *isrc) else {
+        let Some(row) = rows.iter().find(|row| row.recording.key == *key) else {
             return;
         };
         let recording = row.recording.clone();
@@ -220,7 +234,7 @@ impl LyricsSearch {
             && !library.loading(Shelf::Local, LibraryPart::Tracks)
             && !library.part_failed(Shelf::Local, LibraryPart::Tracks);
         let present = |track: &Track| present(track, library, local.is_some(), streaming);
-        match self.resolution(isrc) {
+        match self.resolution(key) {
             LyricResolution::Available(track) if present(track) => {
                 Self::start(track, cx);
                 cx.notify();
@@ -244,25 +258,30 @@ impl LyricsSearch {
             .chain(sonora.history.read(cx).tracks())
             .chain(library.state(Shelf::Local).tracks())
             .filter(|track| present(track));
-        if let Some(track) = track_by_isrc(isrc, tracks).cloned() {
-            self.resolved(isrc.clone(), Ok(Some(track)), cx);
+        let known = recording
+            .isrc
+            .as_ref()
+            .and_then(|isrc| track_by_isrc(isrc, tracks).cloned());
+        if let Some(track) = known {
+            self.resolved(recording.key.clone(), Ok(Some(track)), cx);
             cx.notify();
             return;
         }
 
         self.resolutions
-            .insert(isrc.clone(), LyricResolution::Resolving);
-        let isrc = isrc.clone();
+            .insert(key.clone(), LyricResolution::Resolving);
+        let key = key.clone();
         self.run(
             async move {
                 // While the local shelf is loading, its client already holds the full scan.
                 if !local_ready
+                    && let Some(isrc) = &recording.isrc
                     && let Some(local) = local
                     && let Ok(tracks) = local
                         .all_tracks()
                         .await
                         .inspect_err(|err| log::warn!("lyrics search: {err:#}"))
-                    && let Some(track) = track_by_isrc(&recording.isrc, &tracks)
+                    && let Some(track) = track_by_isrc(isrc, &tracks)
                 {
                     return Ok(Some(track.clone()));
                 }
@@ -273,7 +292,7 @@ impl LyricsSearch {
                 let tracks = client.search(&query).await?;
                 Ok(match_recording(&recording, &tracks).cloned())
             },
-            move |this, result, cx| this.resolved(isrc, result, cx),
+            move |this, result, cx| this.resolved(key, result, cx),
             cx,
         );
         cx.notify();
@@ -330,7 +349,7 @@ impl LyricsSearch {
 
     fn resolved(
         &mut self,
-        isrc: Isrc,
+        key: MatchKey,
         found: Result<Option<Track>, LyricsSearchError>,
         cx: &mut Context<Self>,
     ) {
@@ -352,7 +371,7 @@ impl LyricsSearch {
             Ok(_) => LyricResolution::Unavailable,
             Err(error) => LyricResolution::Failed(error),
         };
-        self.resolutions.insert(isrc, result);
+        self.resolutions.insert(key, result);
     }
 
     fn start(track: &Track, cx: &mut Context<Self>) {
@@ -404,9 +423,9 @@ mod tests {
 
     #[test]
     fn lyrics_search_access_is_independent_of_the_catalogue() {
-        assert!(search_access(true, true) == LyricsSearchAccess::Offline);
+        assert_eq!(search_access(true, true), LyricsSearchAccess::Offline);
         // A run using only the local library can still be online.
-        assert!(search_access(false, true) == LyricsSearchAccess::Allowed);
-        assert!(search_access(false, false) == LyricsSearchAccess::Disabled);
+        assert_eq!(search_access(false, true), LyricsSearchAccess::Allowed);
+        assert_eq!(search_access(false, false), LyricsSearchAccess::Disabled);
     }
 }

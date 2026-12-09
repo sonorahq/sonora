@@ -190,10 +190,10 @@ search-lyrics-empty = No songs found for these lyrics
 search-lyrics-failed = Couldn’t search lyrics. Try again.
 search-lyrics-rate-limited = Too many requests. Try again in a moment.
 search-lyrics-disabled = Online lyrics search is off
-search-lyrics-disabled-detail = If you turn it on, lrc.red receives the text you submit and your IP address.
+search-lyrics-disabled-detail = If you turn it on, lrc.red and NetEase receive the text you submit and your IP address.
 search-lyrics-settings = Open lyrics settings
 search-lyrics-offline = Lyrics search is unavailable in offline mode
-search-lyrics-offline-detail = Turn off offline mode to search lrc.red.
+search-lyrics-offline-detail = Turn off offline mode to search lyrics online.
 search-lyrics-results = { $count ->
     [one] One recording
    *[other] { $count } recordings
