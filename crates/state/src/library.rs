@@ -2547,6 +2547,11 @@ impl Library {
         }
     }
 
+    /// The local files deleted since the last scan, which the scan still lists until it runs again.
+    pub(crate) fn hidden_local_tracks(&self) -> &HashSet<TrackId> {
+        &self.hidden_local_tracks
+    }
+
     pub fn local_track_hidden(&self, id: &TrackId) -> bool {
         self.hidden_local_tracks.contains(id)
     }

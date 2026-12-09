@@ -244,6 +244,7 @@ impl LyricsSearch {
         let local_ready = library.stocked(Shelf::Local)
             && !library.loading(Shelf::Local, LibraryPart::Tracks)
             && !library.part_failed(Shelf::Local, LibraryPart::Tracks);
+        let hidden = library.hidden_local_tracks().clone();
         let present = |track: &Track| present(track, library, local.is_some(), streaming);
         match self.resolution(key) {
             LyricResolution::Available(track) if present(track) => {
@@ -284,13 +285,18 @@ impl LyricsSearch {
         let key = key.clone();
         self.run(
             async move {
+                // Deleted files stay in the scan until it runs again, and one of them must not
+                // win over a copy that is still there.
+                let deleted =
+                    move |track: &Track| track.id.as_ref().is_some_and(|id| hidden.contains(id));
                 // Local search wants the whole text inside one field, so "title artist" finds
                 // nothing there: a local-only run compares every scanned file instead.
                 if local_only {
                     let Some(local) = local else {
                         return Ok(None);
                     };
-                    let tracks = local.all_tracks().await?;
+                    let mut tracks = local.all_tracks().await?;
+                    tracks.retain(|track| !deleted(track));
                     return Ok(match_recording(&recording, &tracks).cloned());
                 }
                 // While the local shelf is loading, its client already holds the full scan.
@@ -301,7 +307,8 @@ impl LyricsSearch {
                         .all_tracks()
                         .await
                         .inspect_err(|err| log::warn!("lyrics search: {err:#}"))
-                    && let Some(track) = track_by_isrc(isrc, &tracks)
+                    && let Some(track) =
+                        track_by_isrc(isrc, tracks.iter().filter(|track| !deleted(track)))
                 {
                     return Ok(Some(track.clone()));
                 }

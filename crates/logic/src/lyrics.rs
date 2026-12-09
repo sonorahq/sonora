@@ -9,19 +9,19 @@ use music::{Isrc, LyricMatch, LyricsHit, LyricsProvider, LyricsQuery, Track, Tra
 use tokio::task::JoinSet;
 
 /// Words in a title that make it another recording of the song, which title matching ignores
-/// along with the rest of a bracketed or dashed suffix.
-const VERSIONS: [&str; 11] = [
-    "instrumental",
-    "live",
-    "acoustic",
-    "remix",
-    "karaoke",
-    "demo",
-    "unplugged",
-    "cappella",
-    "acapella",
-    "slowed",
-    "sped",
+/// along with the rest of a bracketed or dashed suffix. Spellings of one kind share a group.
+const VERSIONS: [&[&str]; 10] = [
+    &["instrumental"],
+    &["live"],
+    &["acoustic"],
+    &["remix"],
+    &["karaoke"],
+    &["demo"],
+    &["unplugged"],
+    // "a cappella" splits into "a" and "cappella"
+    &["cappella", "acapella", "acappella"],
+    &["slowed"],
+    &["sped"],
 ];
 
 /// Hits sent to a lookup, with the provider that has now answered. Hits held from an earlier
@@ -255,7 +255,7 @@ fn same_version(left: &str, right: &str) -> bool {
         let words: Vec<&str> = title
             .split(|letter: char| !letter.is_alphanumeric())
             .collect();
-        VERSIONS.map(|version| words.contains(&version))
+        VERSIONS.map(|spellings| spellings.iter().any(|spelling| words.contains(spelling)))
     };
     marks(left) == marks(right)
 }
@@ -440,5 +440,11 @@ mod tests {
             vec![found("net", "1", "Quiet Waters (Live)", None, "")],
         ];
         assert_eq!(merge_matches("anything", answers).len(), 2);
+
+        let answers = vec![
+            vec![found("lrc", "A", "Quiet Waters (A Cappella)", None, "")],
+            vec![found("net", "1", "Quiet Waters (Acapella)", None, "")],
+        ];
+        assert_eq!(merge_matches("anything", answers).len(), 1);
     }
 }
