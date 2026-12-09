@@ -23,6 +23,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Comments left at a moment of a song pop up as it plays.
 - Repost a SoundCloud song from its menu or its page.
 - View account in the account menu opens your Spotify or SoundCloud profile.
+- Find word-synced lyrics from Unison, the community lyrics database.
 - History keeps the songs you played on SoundCloud elsewhere.
 - The player's song title opens a SoundCloud song's own page.
 - A song's page has buttons to like it and open its comments.

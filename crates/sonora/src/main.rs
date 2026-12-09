@@ -171,6 +171,7 @@ fn main() -> ExitCode {
             Arc::new(spotify.lyrics()),
             Arc::new(youtube::YouTubeLyrics::new()),
             Arc::new(lyric_sources::lrcred::LrcRed::new(lyrics_http.clone())),
+            Arc::new(lyric_sources::unison::Unison::new(lyrics_http.clone())),
             Arc::new(lyric_sources::lrclib::LrcLib::new(lyrics_http.clone())),
             Arc::new(lyric_sources::kugou::Kugou::new(lyrics_http.clone())),
             Arc::new(lyric_sources::netease::NetEase::new(lyrics_http)),
