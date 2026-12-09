@@ -34,6 +34,16 @@ enum Loaded {
     Playlist(Arc<PlaylistDetail>),
 }
 
+/// What a playlist page found to open with before asking the provider page by page.
+enum Opening {
+    /// The page kept after the last whole read, read again behind it.
+    Kept(PlaylistDetail),
+    /// A whole read made while the pointer rested on a link to the playlist.
+    Read(PlaylistDetail),
+    /// Nothing, so the provider is asked as usual.
+    Unread,
+}
+
 /// Whether the tracks on a page can be dragged into a new order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reorder {
@@ -712,37 +722,52 @@ impl Detail {
     }
 
     /// Opens a playlist from the page kept after its last whole read and reads it again behind
-    /// that. Without a kept page the provider is asked as usual.
+    /// that. With no kept page it waits for a read made ahead of the press when one is on its
+    /// way, and otherwise asks the provider as usual.
     fn open_kept(&mut self, id: ItemId, catalog: Arc<CatalogSource>, cx: &mut Context<Self>) {
         self.loading = true;
         cx.notify();
         let read = self.io.spawn({
             let (catalog, id) = (catalog.clone(), id.clone());
-            async move { Ok(catalog.kept_playlist(&id).await) }
+            async move {
+                if let Some(kept) = catalog.kept_playlist(&id).await {
+                    return Ok(Opening::Kept(kept));
+                }
+                match catalog.reading_ahead(&id) {
+                    true => catalog.renew_playlist(&id).await.map(Opening::Read),
+                    false => Ok(Opening::Unread),
+                }
+            }
         });
         self.task = Some(cx.spawn(async move |this, cx| {
-            let kept = join(read).await.ok().flatten();
-            this.update(cx, |this, cx| match kept {
-                Some(kept) => {
+            let opened = join(read).await.unwrap_or(Opening::Unread);
+            this.update(cx, |this, cx| match opened {
+                Opening::Kept(kept) => {
                     this.loading = false;
                     this.adopt(Loaded::Playlist(Arc::new(kept)), cx);
                     this.renew(id, catalog, cx);
                 }
-                None => this.fetch(Collection::Playlist, id, false, catalog, cx),
+                Opening::Read(whole) => {
+                    this.loading = false;
+                    this.adopt(Loaded::Playlist(Arc::new(whole)), cx);
+                    cx.notify();
+                }
+                Opening::Unread => this.fetch(Collection::Playlist, id, false, catalog, cx),
             })
             .ok();
         }));
     }
 
     /// Reads the whole playlist behind the rows the page shows, which stay playable, and puts
-    /// it in their place once every row is in. A failure leaves the rows as they are.
+    /// it in their place once every row is in. A read made while the pointer rested on a link to
+    /// the playlist stands in for it. A failure leaves the rows as they are.
     fn renew(&mut self, id: ItemId, catalog: Arc<CatalogSource>, cx: &mut Context<Self>) {
         self.loading = false;
         self.stale = true;
         cx.notify();
         let request = self
             .io
-            .spawn(async move { catalog.whole_playlist(&id).await });
+            .spawn(async move { catalog.renew_playlist(&id).await });
         self.request = Some(request.abort_handle());
         self.task = Some(cx.spawn(async move |this, cx| {
             let loaded = join(request).await;

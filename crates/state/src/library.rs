@@ -3243,6 +3243,7 @@ impl Library {
     }
 
     pub fn rename_playlist(&mut self, id: ItemId, name: String, cx: &mut Context<Self>) {
+        self.forget_ahead(&id, cx);
         let renamed = (id.clone(), name.clone());
         self.mutate_playlist(
             PlaylistMutation {
@@ -3398,6 +3399,7 @@ impl Library {
             Toasts::show(Outcome::Info, "toast-playlist-ruled", cx);
             return;
         }
+        self.forget_ahead(&playlist_id, cx);
         let added = playlist_id.clone();
         let known = match addition {
             Addition::Album(_) => self
@@ -3701,6 +3703,7 @@ impl Library {
         if rows.is_empty() {
             return true;
         }
+        self.forget_ahead(&playlist_id, cx);
         let mut seen = HashSet::new();
         let track_ids: Vec<TrackId> = rows
             .iter()
@@ -3748,6 +3751,7 @@ impl Library {
         wanted: Vec<TrackId>,
         cx: &mut Context<Self>,
     ) {
+        self.forget_ahead(&playlist_id, cx);
         self.reorders
             .entry(playlist_id)
             .and_modify(|pending| pending.wanted.clone_from(&wanted))
@@ -4205,6 +4209,19 @@ impl Library {
 
     fn set_playlist_cover(&mut self, id: &ItemId, cover: String) {
         self.amend_playlist_quietly(id, |playlist| playlist.cover = Some(cover));
+    }
+
+    /// Drops the read of `id` made while the pointer rested on a link to it, since the listener
+    /// changed the playlist after it.
+    fn forget_ahead(&self, id: &ItemId, cx: &App) {
+        let Some(catalog) = self.session.read(cx).catalog(Shelf::of(id)) else {
+            return;
+        };
+        let id = id.clone();
+        drop(
+            self.io
+                .spawn(async move { catalog.forget_ahead(&id).await }),
+        );
     }
 
     /// Reads every streaming playlist whose kept page is out of date ahead of time, so opening

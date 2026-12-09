@@ -14,7 +14,9 @@ use music::{
 use serde::{Deserialize, Serialize};
 use tokio::task::AbortHandle;
 
-use crate::{Io, Library, Network, RadioStations, Session, SessionEvent, Shelf, Sonora, join};
+use crate::{
+    Io, Library, Network, Peek, RadioStations, Session, SessionEvent, Shelf, Sonora, join,
+};
 
 const DEBOUNCE: Duration = Duration::from_millis(250);
 /// How many artists' portraits are remembered between searches.
@@ -90,6 +92,16 @@ pub enum Hit {
 }
 
 impl Hit {
+    /// The page the hit opens that is worth reading ahead while the pointer rests on it.
+    pub fn peek(&self) -> Option<Peek> {
+        match self {
+            Hit::Artist(artist) => artist.id.clone().map(Peek::Artist),
+            Hit::Album(album) => Some(Peek::Album(album.id.clone())),
+            Hit::Playlist(list) => Some(Peek::Playlist(list.id.clone(), 0)),
+            Hit::Song(_) | Hit::Station(_) => None,
+        }
+    }
+
     pub fn kind(&self) -> Kind {
         match self {
             Hit::Song(_) => Kind::Song,

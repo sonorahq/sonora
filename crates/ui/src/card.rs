@@ -42,6 +42,7 @@ type Press = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 type Summon = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App) + 'static>;
 type DragStart = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App) + 'static>;
 type Warm = Rc<dyn Fn(&mut Window, &mut App) + 'static>;
+type Ahead = Box<dyn Fn(bool, &mut App) + 'static>;
 
 #[derive(IntoElement)]
 pub struct Card {
@@ -78,6 +79,8 @@ pub struct Card {
     tile: Option<Pixels>,
     play: Option<Press>,
     warm: Option<Warm>,
+    /// Told when the pointer comes onto the card and leaves it, see [`Card::ahead`].
+    ahead: Option<Ahead>,
     hint: bool,
     underline: bool,
     playing: bool,
@@ -127,6 +130,7 @@ impl Card {
             tile: None,
             play: None,
             warm: None,
+            ahead: None,
             hint: false,
             underline: false,
             playing: false,
@@ -210,6 +214,13 @@ impl Card {
     /// fetch ahead what a press would start.
     pub fn warm(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.warm = Some(Rc::new(handler));
+        self
+    }
+
+    /// Runs `handler` when the pointer comes onto the card and again with `false` when it
+    /// leaves, so the caller can read ahead the page a press opens.
+    pub fn ahead(mut self, handler: impl Fn(bool, &mut App) + 'static) -> Self {
+        self.ahead = Some(Box::new(handler));
         self
     }
 
@@ -437,6 +448,7 @@ impl RenderOnce for Card {
             tile,
             play,
             warm,
+            ahead,
             hint,
             underline,
             playing,
@@ -847,15 +859,22 @@ impl RenderOnce for Card {
             false => card,
         };
         card.style().refine(&overrides);
+        let heard = ahead.map(|ahead| {
+            Box::new(move |hovered: &bool, _: &mut Window, cx: &mut App| ahead(*hovered, cx))
+                as Box<dyn Fn(&bool, &mut Window, &mut App)>
+        });
         let Some(fill) = glow_color else {
-            return card;
+            return match heard {
+                Some(heard) => card.on_hover(heard),
+                None => card,
+            };
         };
         let rest = solid_fill(&overrides);
         // A card with a fill of its own tints it under the pointer rather than trading it for
         // the translucent hover colour.
         let fill = rest.map_or(fill, |rest| rest.blend(fill));
         let lit = lit.is_some_and(|(lit, _)| lit);
-        let (card, level) = card.glow_level(&id, lit, 1., window, cx);
+        let (card, level) = card.glow_level_hearing(&id, lit, 1., heard, window, cx);
         match glow_fill(rest, fill, level) {
             Some(color) => card.bg(color),
             None => card,

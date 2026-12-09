@@ -615,9 +615,23 @@ pub trait Glowing: StatefulInteractiveElement + Styled + Sized {
         window: &mut Window,
         cx: &mut App,
     ) -> (Self, f32) {
+        self.glow_level_hearing(id, on, hover, None, window, cx)
+    }
+
+    /// [`glow_level`](Self::glow_level) that also tells `heard` as the pointer comes and goes,
+    /// since the glow holds the element's own `on_hover`.
+    fn glow_level_hearing(
+        self,
+        id: &ElementId,
+        on: bool,
+        hover: f32,
+        heard: Option<Hover>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (Self, f32) {
         let glow = Glow::keyed(id, window, cx);
         let level = glow.update(cx, |glow, cx| glow.peaked(on, hover, window, cx));
-        (hearing(self, glow, None), level)
+        (hearing(self, glow, heard), level)
     }
 
     /// Fills the element with `fill` under the pointer at once, and lets the fill fade back to
