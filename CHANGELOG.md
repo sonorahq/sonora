@@ -37,8 +37,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `theme_overrides` is gone from settings; put colours in a theme file instead.
 - Local releases sort by their full tagged date, not only the year.
 - Search suggestions show songs, artists and albums as each one arrives.
-- A song's page leaves out the details its service does not give.
-- Liked songs start at once from their pin instead of loading again.
+- A song's page leaves out genres, tempo and other details its service lacks.
+- Liked songs start at once from their pin once the library has loaded.
 
 ### Fixed
 

@@ -190,10 +190,18 @@ impl ArtistView {
                     bar.scroll().set_offset(gpui::Point::default());
                 });
             }
-            this.popular = Rc::new(detail.read(cx).tracks().to_vec());
-            this.popular_page = 0;
-            this.track_menu.reset(cx);
-            this.track_context = None;
+            // a page of releases arriving leaves where the listener stands in the popular tracks
+            let tracks = detail.read(cx).tracks();
+            let other = !tracks
+                .iter()
+                .map(|track| &track.id)
+                .eq(this.popular.iter().map(|track| &track.id));
+            this.popular = Rc::new(tracks.to_vec());
+            if other {
+                this.popular_page = 0;
+                this.track_menu.reset(cx);
+                this.track_context = None;
+            }
             this.rebuild(cx);
             cx.notify();
         })
@@ -420,12 +428,16 @@ impl ArtistView {
     }
 
     /// Whether the page is in and has nothing of the artist's own to play, as for an account
-    /// that only listens, which then shows no popular tracks nor a way to play them.
+    /// that only listens, which then shows no popular tracks nor a way to play them. An artist
+    /// with releases but no ranking, as when the provider failed to rank them, still plays.
     fn silent(&self, cx: &App) -> bool {
         let detail = self.detail.read(cx);
         // a catalogue still on its way may rank the popular tracks yet
         let settled = !detail.is_loading() && !detail.is_filling();
-        detail.artist().is_some() && settled && self.popular.is_empty()
+        detail.artist().is_some()
+            && settled
+            && self.popular.is_empty()
+            && detail.albums().is_empty()
     }
 
     fn saved_artist(&self, cx: &App) -> Option<SavedArtist> {
