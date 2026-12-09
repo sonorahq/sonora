@@ -72,6 +72,7 @@ pub struct Ghost {
     base: Div,
     position: Point<Pixels>,
     label: SharedString,
+    more_count: Option<SharedString>,
     cover: Option<String>,
     fallback: Option<SharedString>,
     badge: Option<SharedString>,
@@ -85,6 +86,7 @@ impl Ghost {
             base: div(),
             position,
             label: label.into(),
+            more_count: None,
             cover: None,
             fallback: None,
             badge: None,
@@ -106,6 +108,12 @@ impl Ghost {
 
     pub fn circle(mut self) -> Self {
         self.round = true;
+        self
+    }
+
+    /// The localized additional-item count, which stays visible when the title truncates.
+    pub(crate) fn more_count(mut self, count: SharedString) -> Self {
+        self.more_count = Some(count);
         self
     }
 
@@ -148,6 +156,9 @@ impl RenderOnce for Ghost {
             .text_color(theme.foreground)
             .children(leading)
             .child(div().min_w_0().truncate().child(self.label))
+            .when_some(self.more_count, |chip, count| {
+                chip.child(div().flex_none().whitespace_nowrap().child(count))
+            })
             .when_some(self.badge, |chip, badge| {
                 chip.child(
                     svg()

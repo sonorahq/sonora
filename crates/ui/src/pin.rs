@@ -253,10 +253,18 @@ impl DraggedPin {
         self
     }
 
-    /// The drag chip's label, whether it shows artwork, and its operation badge.
-    fn preview(&self, shift: bool) -> (SharedString, bool, Option<&'static str>) {
+    /// The drag chip's label, additional-item count, artwork visibility, and operation badge.
+    fn preview(
+        &self,
+        shift: bool,
+    ) -> (
+        SharedString,
+        Option<SharedString>,
+        bool,
+        Option<&'static str>,
+    ) {
         if matches!(*self.selection.borrow(), DragSelection::Ineligible) {
-            return (i18n::t!("common-drag-ineligible"), false, None);
+            return (i18n::t!("common-drag-ineligible"), None, false, None);
         }
 
         let group = self.group();
@@ -269,22 +277,17 @@ impl DraggedPin {
             }),
             _ => None,
         };
-        let label = match group {
-            Some(pins) => {
-                let more = i18n::t!("common-more-count", count = pins.len() - 1);
-                format!("{} {more}", self.pin.label()).into()
-            }
-            None => self.pin.label(),
-        };
+        let more = group.map(|pins| i18n::t!("common-more-count", count = pins.len() - 1));
 
-        (label, true, badge)
+        (self.pin.label(), more, true, badge)
     }
 }
 
 impl Render for DraggedPin {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let (label, art, badge) = self.preview(window.modifiers().shift);
+        let (label, more, art, badge) = self.preview(window.modifiers().shift);
         Ghost::new(self.position, label)
+            .when_some(more, Ghost::more_count)
             .when(art, |ghost| {
                 ghost
                     .art(self.pin.cover.clone())
@@ -321,6 +324,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn group_drag_preview_keeps_count_out_of_truncated_label() {
+        let title = "A very long track title ".repeat(12);
+        let pin = Pin::new(PinKind::Song, "song", title.clone());
+        let dragged = DraggedPin::new(pin.clone(), None);
+        dragged.begin(DragSelection::Group(Rc::from([
+            pin,
+            Pin::new(PinKind::Song, "other", "Other track"),
+        ])));
+
+        let (label, more, _, _) = dragged.preview(false);
+        assert_eq!(
+            label.as_ref(),
+            title.as_str(),
+            "only the title can truncate"
+        );
+        assert_eq!(more, Some(i18n::t!("common-more-count", count = 1)));
+    }
+
+    #[test]
     fn ineligible_drag_preview_is_label_only() {
         let pin = Pin::new(PinKind::Song, "song", "Pressed row")
             .cover(Some("cover".into()))
@@ -329,8 +351,9 @@ mod tests {
         dragged.begin(DragSelection::Ineligible);
         dragged.mark_discard(true);
 
-        let (label, art, badge) = dragged.preview(true);
+        let (label, more, art, badge) = dragged.preview(true);
         assert_eq!(label.as_ref(), "Can’t drag selection");
+        assert_eq!(more, None);
         assert!(!art);
         assert_eq!(badge, None);
     }
