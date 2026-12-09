@@ -629,7 +629,7 @@ impl FullscreenView {
         &mut self,
         layout_side: Pixels,
         raster_side: Pixels,
-        presentation_scale: f32,
+        presented_side: Pixels,
         narrow: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -764,7 +764,7 @@ impl FullscreenView {
             .reports(self.cover_zoom.clone())
             .follows(self.switch.is_some())
             .reach((raster_side - layout_side) / 2. + pad)
-            .presents_at(presentation_scale)
+            .presents(presented_side, raster_side)
             .above()
     }
 
@@ -1720,7 +1720,6 @@ impl Render for FullscreenView {
         // animate only the fixed large raster surface in the compositor.
         let side = snapped(near, window);
         let raster_side = snapped(far, window);
-        let cover_scale = presentation_scale(presented_side, raster_side);
         let staged = self.panel.is_none() || split;
         // The column settles by half of what the dock gives up and the meta by half of what the
         // cover grows, both straight along `hide` to a rest that sits on the device grid.
@@ -1953,7 +1952,7 @@ impl Render for FullscreenView {
                         // A split column carries the pill in its dock, and its cover
                         // holds still while the panel beside it enters.
                         .when(!split, |this| this.entering(switching))
-                        .child(self.artwork(side, raster_side, cover_scale, narrow, cx))
+                        .child(self.artwork(side, raster_side, presented_side, narrow, cx))
                         // The title and artist travel with the cover when a panel
                         // comes or goes. Below `Room::Wide` the bar along the bottom carries
                         // them, and an empty line under the cover only marks where the
@@ -2207,10 +2206,6 @@ fn keep<T: Copy + PartialEq + 'static>(
     }
 }
 
-fn presentation_scale(presented: Pixels, layout: Pixels) -> f32 {
-    presented.as_f32() / layout.as_f32()
-}
-
 /// Whether the pointer is over the window, focused or not, so hovering an unfocused player still
 /// wakes its controls. macOS answers `is_window_hovered` with focus, so there the view's exit
 /// event alone tells.
@@ -2234,18 +2229,4 @@ fn clock_width(text: SharedString, size: Pixels, window: &Window) -> Pixels {
         .text_system()
         .shape_line(text, size, &[run], None)
         .width
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cover_spring_preserves_a_subpixel_size() {
-        let presented = px(200.25);
-        let layout = px(200.);
-        let scale = presentation_scale(presented, layout);
-
-        assert!((layout.as_f32() * scale - presented.as_f32()).abs() < 0.001);
-    }
 }
