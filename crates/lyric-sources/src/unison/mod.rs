@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use serde::Deserialize;
@@ -8,6 +10,8 @@ use music::{Lyrics, LyricsAttribution, LyricsHit, LyricsProvider, LyricsQuery, L
 const SOURCE: &str = lyrics::UNISON;
 const LOOKUP: &str = "https://unison.betterlyrics.org/lyrics";
 const SITE: &str = "https://unison.betterlyrics.org";
+/// How long one lookup may take, body included, since the shared client sets no timeout.
+const TIMEOUT: Duration = Duration::from_secs(10);
 /// Community sheets are timed by hand, so they rank above the catalogue matches of the streaming
 /// services and are never reshaped to another source's lines.
 const TRUST: u32 = 120;
@@ -43,6 +47,7 @@ impl Unison {
             .get(LOOKUP)
             .query(params)
             .header("User-Agent", AGENT)
+            .timeout(TIMEOUT)
             .send()
             .await
             .context("cannot reach unison")?;
@@ -128,10 +133,11 @@ impl LyricsProvider for Unison {
                 reply => reply,
             },
         };
-        let Reply::Found(answer) = reply else {
-            return Ok(Vec::new());
-        };
-        Ok(answer.hit().into_iter().collect())
+        match reply {
+            Reply::Found(answer) => Ok(answer.hit().into_iter().collect()),
+            Reply::Missing => Ok(Vec::new()),
+            Reply::Pending => anyhow::bail!("unison is not ready to answer yet"),
+        }
     }
 }
 
