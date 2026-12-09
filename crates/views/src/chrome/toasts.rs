@@ -697,10 +697,6 @@ impl Render for ToastStack {
         // The stack hangs from the top of the band the screen keeps at its foot. Over a bar it
         // clips there, across the whole window so a toast swiped away is cut only along the bar,
         // and a toast entering or leaving slides out from under the bar rather than across it.
-        // A layer over the whole window holds still on the pixel grid and leaves it for
-        // everything inside, since gpui rounds the place of an off-grid subtree's root, so only
-        // what moves inside it glides as the footing changes rather than stepping, and a toast's
-        // place, height and text glide too rather than stepping a pixel at a time.
         let viewport = window.viewport_size().height;
         let span = div()
             .absolute()
@@ -741,7 +737,6 @@ impl Render for ToastStack {
             .left_0()
             .right_0()
             .h(viewport)
-            .pixel_snap(false)
             .child(band)
     }
 }
