@@ -85,6 +85,9 @@ pub struct Stub {
     /// Whether the service marked the track as made by AI when it listed it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub ai: bool,
+    /// The recording's ISRC, which scrobblers use to match the track after a restart.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub isrc: Option<String>,
 }
 
 impl<O> Default for Resume<O> {
@@ -241,6 +244,7 @@ fn stub(track: &Track) -> Option<Stub> {
         recommended: false,
         released: track.release_date,
         ai: track.meta.ai,
+        isrc: track.meta.isrc.clone(),
     })
 }
 
@@ -260,6 +264,7 @@ fn hydrate(stub: Stub) -> Track {
         explicit: stub.explicit,
         meta: TrackMeta {
             ai: stub.ai,
+            isrc: stub.isrc,
             ..TrackMeta::default()
         }
         .into(),
@@ -1757,6 +1762,9 @@ mod tests {
         source.album_id = Some(ItemId::provider("al"));
         source.cover = Some("https://cover".into());
         source.explicit = true;
+        source
+            .meta
+            .edit(|meta| meta.isrc = Some("USQW18300001".to_owned()));
 
         let saved = stub(&source).expect("a track with an id");
         let json = serde_json::to_string(&saved).expect("a serializable stub");
@@ -1772,6 +1780,7 @@ mod tests {
         assert_eq!(restored.duration, source.duration);
         assert!(restored.explicit);
         assert!(restored.playable);
+        assert_eq!(restored.meta.isrc.as_deref(), Some("USQW18300001"));
     }
 
     #[test]

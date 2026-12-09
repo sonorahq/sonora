@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use music::{
     Album, Artist, ArtistProfile, ArtistRef, ItemId, PinTarget, PinTargetKind, Playlist,
-    ReleaseType, SavedArtist, Track, TrackId, UpcomingRelease, calendar,
+    ReleaseType, SavedArtist, Track, TrackId, TrackMeta, UpcomingRelease, calendar,
 };
 use serde::Deserialize;
 use serde::de::value::MapAccessDeserializer;
@@ -217,6 +217,7 @@ pub struct Attributes<'a> {
     pub has_see_all: Leaf<'a>,
     #[serde(deserialize_with = "loose")]
     pub genre_names: Vec<Leaf<'a>>,
+    pub isrc: Leaf<'a>,
     /// Present whenever Apple sent play parameters, which is what makes a song streamable. Apple
     /// sends null for a song that does not stream, and that reads as absent.
     #[serde(deserialize_with = "nullable")]
@@ -1471,6 +1472,11 @@ fn song_as(value: &Resource, id: String, root: &str) -> Option<Track> {
             .filter(|genre| *genre != root)
             .map(str::to_owned)
             .collect(),
+        meta: TrackMeta {
+            isrc: text(&attributes.isrc),
+            ..TrackMeta::default()
+        }
+        .into(),
         ..Track::default()
     })
 }
@@ -1557,12 +1563,13 @@ mod tests {
                 "contentRating": "explicit",
                 "genreNames": ["Alternative", "Music"],
                 "playParams": { "id": "1440857781", "kind": "song" },
-                "artwork": { "url": "https://is1.mzstatic.com/a/{w}x{h}bb.{f}" }
+                "artwork": { "url": "https://is1.mzstatic.com/a/{w}x{h}bb.{f}" },
+                "isrc": "USQW18300001"
             },
             "relationships": {
                 "artists": { "data": [{ "id": "555", "attributes": { "name": "New Order" } }] },
                 "albums": { "data": [{ "id": "888" }] }
-            }
+            },
         })
     }
 
@@ -1585,6 +1592,7 @@ mod tests {
             track.artist_refs[0].id.as_ref().map(ItemId::as_str),
             Some("555")
         );
+        assert_eq!(track.meta.isrc.as_deref(), Some("USQW18300001"))
     }
 
     #[test]
