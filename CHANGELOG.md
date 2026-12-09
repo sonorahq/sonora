@@ -27,6 +27,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Local playlist counts stay in sync when adding tracks again.
 - The buttons on the Customize panels page sit centred in full rows instead of leaning to one side.
 - Notifications slide out from the player bar in every layout and keep clear of the fullscreen player's controls and the cover view's buttons.
 - Apple Music likes go through while Apple's library is briefly busy.
