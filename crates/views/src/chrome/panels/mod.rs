@@ -745,16 +745,23 @@ impl Lift {
             origin,
             // An item grabbed under the pointer shows its active press tint, so it lifts looking
             // just as it did on mouse-down.
-            morph: Morph::at(Pose {
-                fill: match dragged.item {
-                    Item::Separator => 0.,
-                    _ => 1.,
+            morph: Morph::at(snap_icon_centre(
+                Pose {
+                    fill: match dragged.item {
+                        Item::Separator => 0.,
+                        _ => 1.,
+                    },
+                    ..match dragged.from {
+                        Some((slot, _)) => {
+                            shape.pose(grabbed, cx).inked(ink(dragged.item, slot, cx))
+                        }
+                        None => shape.pose(grabbed, cx),
+                    }
                 },
-                ..match dragged.from {
-                    Some((slot, _)) => shape.pose(grabbed, cx).inked(ink(dragged.item, slot, cx)),
-                    None => shape.pose(grabbed, cx),
-                }
-            }),
+                dragged.from.map(|(slot, _)| slot),
+                window,
+                cx,
+            )),
             tint: Tint::at(initial_tint),
             hold: [
                 Sprung::at(share(grab.x, grabbed.width)),
@@ -800,16 +807,21 @@ impl Lift {
         let shape_gap = over.or_else(|| self.last_slot.filter(|gap| gap.slot.stacks() && lingers));
         let (target, hold, target_tint) = match shape_gap {
             Some(gap) => {
-                let pose = Pose {
-                    fill: match self.item {
-                        Item::Separator => 0.,
-                        _ => 1.,
+                let pose = snap_icon_centre(
+                    Pose {
+                        fill: match self.item {
+                            Item::Separator => 0.,
+                            _ => 1.,
+                        },
+                        ..gap
+                            .shape
+                            .pose(gap.bounds.size, cx)
+                            .inked(ink(self.item, gap.slot, cx))
                     },
-                    ..gap
-                        .shape
-                        .pose(gap.bounds.size, cx)
-                        .inked(ink(self.item, gap.slot, cx))
-                };
+                    Some(gap.slot),
+                    window,
+                    cx,
+                );
                 let hold = match self.from_stack && gap.slot.stacks() {
                     true => self.grabbed,
                     false => CHIP_HOLD,
@@ -1595,13 +1607,18 @@ fn tile(
             let bounds = measured.get();
             Arranging::vacate(slot, variant, rest, bounds, cx);
             if !item.repeats() {
-                let pose = Pose {
-                    fill: match item {
-                        Item::Separator => 0.,
-                        _ => 1.,
+                let pose = snap_icon_centre(
+                    Pose {
+                        fill: match item {
+                            Item::Separator => 0.,
+                            _ => 1.,
+                        },
+                        ..shape.pose(bounds.size, cx).inked(ink(item, slot, cx))
                     },
-                    ..shape.pose(bounds.size, cx).inked(ink(item, slot, cx))
-                };
+                    Some(slot),
+                    window,
+                    cx,
+                );
                 let tint = Tint::at(slot_tint(item, slot, false, window, cx));
                 Arranging::fly(item, (pose, bounds.origin, tint, [0., 0.]), None, None, cx);
                 Arranging::face(slot, variant, cx);
@@ -2157,6 +2174,31 @@ fn figure_at(item: Item, pose: Pose, tint: Hsla, content: f32, cx: &App) -> Div 
         })
 }
 
+/// Aligns `pose.centre` so its icon top-left lands on the device pixel layout picks for the
+/// matching static button or tile, so the handover between them never steps a pixel at
+/// fractional scales. A title bar button sits inside an odd-parity bordered bar, so its icon
+/// follows the bar's unrounded centre rather than the button's rounded top edge.
+fn snap_icon_centre(mut pose: Pose, slot: Option<Slot>, window: &Window, cx: &App) -> Pose {
+    let half = pose.icon / 2.;
+    let icon_x = window.pixel_snap(pose.centre.x - half);
+    let icon_y = match slot {
+        Some(Slot::TitleStart | Slot::TitleEnd) => {
+            let scale = window.scale_factor();
+            let bar = (f32::from(cx.theme().metrics.title_bar) * scale).round() as i32;
+            let border = (f32::from(window.pixel_snap(RULE)) * scale).round().max(1.) as i32;
+            let interior = bar - border;
+            let button_h = (f32::from(pose.size.height) * scale).round() as i32;
+            let icon_h = (f32::from(pose.icon) * scale).round() as i32;
+            let button_y = (interior - button_h) / 2;
+            let screen_y = (interior - icon_h) / 2;
+            px((screen_y - button_y) as f32 / scale)
+        }
+        _ => window.pixel_snap(pose.centre.y - half),
+    };
+    pose.centre = point(icon_x + half, icon_y + half);
+    pose
+}
+
 /// The size of the icon button `slot` draws, which an empty slot keeps so that the first item
 /// dropped in fills it without the slot changing size.
 fn item_size(slot: Slot, window: &Window, cx: &App) -> Size<Pixels> {
@@ -2338,7 +2380,7 @@ pub(crate) fn flying(window: &Window, cx: &App) -> Option<AnyElement> {
             let hovered = bounds.contains(&window.mouse_position());
             let (target_pose, target_tint) = match (shape, face) {
                 (Shape::Tile, _) => (
-                    shape.pose(bounds.size, cx),
+                    snap_icon_centre(shape.pose(bounds.size, cx), None, window, cx),
                     match hovered {
                         true => tile_hover_card(cx),
                         false => card(cx),
@@ -2351,16 +2393,29 @@ pub(crate) fn flying(window: &Window, cx: &App) -> Option<AnyElement> {
                     let base = shape.pose(bounds.size, cx);
                     let base = bright.map_or(base, |bright| base.inked(bright));
                     (
-                        Pose {
-                            fill: f32::from(u8::from(keep_fill)),
-                            ..base
-                        },
+                        snap_icon_centre(
+                            Pose {
+                                fill: f32::from(u8::from(keep_fill)),
+                                ..base
+                            },
+                            Some(target_slot),
+                            window,
+                            cx,
+                        ),
                         slot_tint(item, target_slot, false, window, cx),
                     )
                 }
                 (_, None) => {
                     let base = shape.pose(bounds.size, cx);
-                    (bright.map_or(base, |bright| base.inked(bright)), card(cx))
+                    (
+                        snap_icon_centre(
+                            bright.map_or(base, |bright| base.inked(bright)),
+                            None,
+                            window,
+                            cx,
+                        ),
+                        card(cx),
+                    )
                 }
             };
             let pose = landing.morph.follow(target_pose, LAND, window, cx);
