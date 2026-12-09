@@ -533,6 +533,9 @@ struct Appearance {
     /// for a blurred desktop behind the window, so a stored preference carries over.
     blur: bool,
     fullscreen_controls_autohide: String,
+    /// Whether artists, albums and playlists lay a banner or their washed cover behind the hero,
+    /// which then stands lower to leave it room. Set only in settings.toml.
+    backdrops: bool,
 }
 
 /// The `[window]` table: the window frame and its controls.
@@ -980,6 +983,7 @@ impl Default for Appearance {
             font_size: DEFAULT_FONT_SIZE,
             blur: true,
             fullscreen_controls_autohide: FullscreenControlsAutohide::Automatic.id().to_owned(),
+            backdrops: true,
         }
     }
 }
@@ -2100,6 +2104,11 @@ impl AppSettings {
     /// How wide pages stretch on a wide window. An unknown saved id reads as centred.
     pub fn page_width(&self) -> PageWidth {
         PageWidth::from_id(&self.values.appearance.page_width)
+    }
+
+    /// Whether artists, albums and playlists lay a banner behind the hero.
+    pub fn backdrops(&self) -> bool {
+        self.values.appearance.backdrops
     }
 
     /// Whether the app paints its frosted treatments. See `ui::blurring`.
