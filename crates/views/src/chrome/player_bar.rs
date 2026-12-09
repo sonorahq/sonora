@@ -178,18 +178,20 @@ impl PlayerBar {
         cx.observe(&settings, |_, _, cx| cx.notify()).detach();
         cx.observe_global::<ShellSwap>(|_, cx| cx.notify()).detach();
         // The bar's buttons turn into tiles while the customize page shows, and any item it holds
-        // shows or lights as stations, sessions and listening along come and go.
+        // shows or lights as stations, sessions, listening along and comments come and go.
         cx.observe(&router::trail(cx), |_, _, cx| cx.notify())
             .detach();
         let sonora = Sonora::global(cx);
-        let (stations, session, listening) = (
+        let (stations, session, listening, comments) = (
             sonora.radio_stations.clone(),
             sonora.session.clone(),
             sonora.listening.clone(),
+            sonora.comments.clone(),
         );
         cx.observe(&stations, |_, _, cx| cx.notify()).detach();
         cx.observe(&session, |_, _, cx| cx.notify()).detach();
         cx.observe(&listening, |_, _, cx| cx.notify()).detach();
+        cx.observe(&comments, |_, _, cx| cx.notify()).detach();
 
         let me = cx.entity_id();
         let playlist_scrollbar = cx.new(|_| Scrollbar::inset().watching(me));
@@ -566,23 +568,37 @@ impl PlayerBar {
 
     /// The clear space the island keeps around its pill, above and below as on the sheet's
     /// sides.
-    fn clear(cx: &App) -> Pixels {
+    pub(crate) fn clear(cx: &App) -> Pixels {
         cx.theme().metrics.pad * ISLAND_CLEAR
     }
 
     /// The narrowest the island's pill draws around `layout`. The minimal row counts every
     /// control, sized the way the classic bar sizes its right side, around a middle that keeps
-    /// `MINIMAL_MIDDLE` for the cover and the title. The other layouts take as much as the
-    /// narrowest window they lay out in one row.
+    /// `MINIMAL_MIDDLE` for the cover and the title. The centred layout takes as much as the
+    /// narrowest window it lays out in one row. The classic row takes that too, and never less
+    /// than its transport needs between two sides as wide as its right one, which grows with
+    /// every panel button.
     fn island_least(layout: PlayerBarLayout, window: &Window, cx: &App) -> Pixels {
-        if layout != PlayerBarLayout::Minimal {
-            return Self::one_row(layout).least();
+        let pill = Self::slim_height(cx);
+        let rem = window.rem_size();
+        match layout {
+            PlayerBarLayout::Minimal => {
+                Self::island_pad(pill, cx) * 2.
+                    + Self::transport_width(window)
+                    + rem * MINIMAL_GAP * 2.
+                    + cx.theme().metrics.cover * MINIMAL_MIDDLE
+                    + Self::rising_side(window, cx)
+            }
+            PlayerBarLayout::Centered => Self::one_row(layout).least(),
+            PlayerBarLayout::Classic | PlayerBarLayout::Compact => {
+                let row = Self::island_lead(pill, cx)
+                    + Self::island_pad(pill, cx)
+                    + rem * COLUMN_GAP * 2.
+                    + Self::transport_width(window)
+                    + Self::rising_side(window, cx) * 2.;
+                Self::one_row(layout).least().max(row)
+            }
         }
-        Self::island_pad(Self::slim_height(cx), cx) * 2.
-            + Self::transport_width(window)
-            + window.rem_size() * MINIMAL_GAP * 2.
-            + cx.theme().metrics.cover * MINIMAL_MIDDLE
-            + Self::rising_side(window, cx)
     }
 
     /// How wide the small transport stands: five icon buttons `TRANSPORT_GAP` apart.

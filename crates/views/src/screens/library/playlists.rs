@@ -6,7 +6,6 @@ use gpui::{AnyElement, App, Entity, TextAlign};
 use i18n::t;
 use music::ItemId;
 use music::Playlist;
-use router::Destination;
 use state::{
     Collection, Folder, Library, LibraryPart, LibraryState, Network, Origin, Playback, Shelf,
     Sonora,
@@ -16,7 +15,9 @@ use ui::{Cell, ColumnSpec, Menu, Pin, PinKind, Sort, TableSource, Width};
 
 use crate::shared::blend::{self, Joined, Reach};
 use crate::shared::cards::{folder_pin, holding};
-use crate::shared::cells::{ArtworkCell, DATE, IndexCell, LinkCell, NUMBER, TRAILING, TextCell};
+use crate::shared::cells::{
+    self, ArtworkCell, DATE, IndexCell, LinkCell, NUMBER, TRAILING, TextCell,
+};
 use crate::shared::format;
 use crate::shared::menus::{Item, ItemMenu};
 use crate::shared::pins::Pinned as _;
@@ -466,7 +467,7 @@ impl TableSource for PlaylistSource {
                     &cell,
                     "playlist-owner",
                     playlist.owner.clone(),
-                    Destination::User(playlist.owner_id.clone().into()),
+                    cells::account(playlist.owner_id.clone(), Shelf::of(&playlist.id), cx),
                 )
                 .text_color(muted)
                 .into_any_element(),

@@ -2433,6 +2433,34 @@ impl Library {
         self.held(shelf).shape
     }
 
+    /// The favorite songs of `shelf` in the provider's order, when the library holds all of them:
+    /// this run's once the last page is in, or the last run's snapshot until then. Playing the
+    /// favorites starts from these rather than reading every page from the provider again.
+    /// `None` while only some have arrived, when reading them failed, and when there are none,
+    /// so the provider is asked instead.
+    pub fn whole_favorites(&self, shelf: Shelf) -> Option<Arc<Vec<Track>>> {
+        let held = self.held(shelf);
+        let tracks = match held.shape {
+            Shape::Saved => {
+                let ready = held.ready()?;
+                // a snapshot stands whole while this run's pages come in behind it
+                let arriving = held.awaited.contains(&LibraryPart::Tracks)
+                    && !held.stale.contains(&LibraryPart::Tracks);
+                let failed = ready
+                    .problems
+                    .iter()
+                    .any(|problem| problem.part == LibraryPart::Tracks);
+                if arriving || failed {
+                    return None;
+                }
+                &ready.tracks
+            }
+            // the starred songs land whole, from a snapshot or in one read
+            Shape::Catalog(_) => &held.starred.tracks,
+        };
+        (!tracks.is_empty()).then(|| tracks.share())
+    }
+
     /// When the listener favorited an item of `part`, on a catalog shelf whose rows carry the day
     /// each item joined the catalog instead. `None` for an item that is not a favorite and on a
     /// shelf whose rows are the favorites, since their `added_at` already holds that day.

@@ -4,9 +4,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result};
 use gpui::{App, Context, Entity, Task};
-use music::{ArtistRef, ItemId, Track, TrackId};
+use music::{ArtistRef, ItemId, Plays, Track, TrackId};
 use rusqlite::types::Value;
-use rusqlite::{Connection, params, params_from_iter};
+use rusqlite::{Connection, OptionalExtension as _, TransactionBehavior, params, params_from_iter};
 use storage::Database;
 
 use crate::playback::PlaybackEvent;
@@ -20,6 +20,9 @@ const LOCAL_LIMIT: usize = 5000;
 const COLUMNS: &str = "scope, provider, track_id, played_at, name, playable, artists, \
                        artist_refs, album, album_id, cover, duration_ms, explicit";
 const COLUMN_COUNT: usize = 13;
+/// How far apart two plays of one track may lie and still be one play, in milliseconds. A
+/// provider times a play made here by when it heard of it, a moment after the log did.
+const SAME_PLAY_MS: i64 = 5 * 60 * 1_000;
 
 /// One `plays` row as stored, column by column, so a removed play goes back exactly as it was.
 type Row = Vec<Value>;
@@ -48,39 +51,56 @@ impl Store {
     }
 
     fn save(&self, scope: &str, provider: &str, track: &Track, played_at: i64) -> Result<()> {
-        let Some(track_id) = track.id.as_ref().map(TrackId::to_string) else {
-            return Ok(());
-        };
-        let artist_refs = serde_json::to_string(&track.artist_refs)
-            .context("cannot encode listening history artists")?;
-        self.open()?
-            .execute(
-                "INSERT OR IGNORE INTO plays (
-                    scope, provider, track_id, played_at, name, playable, artists,
-                    artist_refs, album, album_id, cover, duration_ms, explicit
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                params![
-                    scope,
-                    provider,
-                    track_id,
-                    played_at,
-                    track.name,
-                    track.playable,
-                    track.artists,
-                    artist_refs,
-                    track.album,
-                    track.album_id.as_ref().map(ItemId::as_str),
-                    track.cover,
-                    track.duration.as_millis().min(i64::MAX as u128) as i64,
-                    track.explicit,
-                ],
-            )
-            .context("cannot save listening history")?;
+        insert(&self.open()?, scope, provider, track, played_at)?;
         self.prune(scope)
     }
 
+    /// Writes the plays a provider reported with their times into the log, so they outlive the
+    /// provider's own history, and returns the ones it did not hold yet. A play the log holds
+    /// within [`SAME_PLAY_MS`], such as the provider's copy of one made here, a play removed from
+    /// the history and one from before it was cleared stay out.
+    fn keep(&self, scope: &str, provider: &str, plays: &[Track]) -> Result<Vec<Track>> {
+        let mut connection = self.open()?;
+        // It reads before it writes, so it takes the write lock up front rather than find its
+        // snapshot stale once a removal or a clear lands in between.
+        let transaction = connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .context("cannot start keeping plays")?;
+        let cleared: i64 = transaction
+            .query_row(
+                "SELECT cleared_at FROM play_horizons WHERE scope = ?",
+                params![scope],
+                |row| row.get(0),
+            )
+            .optional()
+            .context("cannot read when the history was cleared")?
+            .unwrap_or(i64::MIN);
+        let mut kept = Vec::new();
+        for track in plays {
+            let (Some(track_id), Some(at)) =
+                (track.id.as_ref().map(TrackId::to_string), track.added_at)
+            else {
+                continue;
+            };
+            let played_at = at.saturating_mul(1_000);
+            if played_at <= cleared || known(&transaction, scope, provider, &track_id, played_at)? {
+                continue;
+            }
+            if insert(&transaction, scope, provider, track, played_at)? {
+                kept.push(track.clone());
+            }
+        }
+        transaction.commit().context("cannot keep plays")?;
+        if !kept.is_empty() {
+            self.prune(scope)?;
+        }
+        Ok(kept)
+    }
+
+    /// Trims the account's log, and its removed plays, to the newest [`LOCAL_LIMIT`].
     fn prune(&self, scope: &str) -> Result<()> {
-        self.open()?
+        let connection = self.open()?;
+        connection
             .execute(
                 "DELETE FROM plays
                  WHERE scope = ?1
@@ -93,6 +113,19 @@ impl Store {
                 params![scope, LOCAL_LIMIT as i64],
             )
             .context("cannot trim listening history")?;
+        connection
+            .execute(
+                "DELETE FROM forgotten_plays
+                 WHERE scope = ?1
+                   AND rowid NOT IN (
+                       SELECT rowid FROM forgotten_plays
+                       WHERE scope = ?1
+                       ORDER BY played_at DESC
+                       LIMIT ?2
+                   )",
+                params![scope, LOCAL_LIMIT as i64],
+            )
+            .context("cannot trim removed plays")?;
         Ok(())
     }
 
@@ -109,7 +142,8 @@ impl Store {
     }
 
     /// Deletes the plays of `track` in the second the list shows for it, and returns the rows
-    /// it deleted.
+    /// it deleted. They are remembered as removed, so a provider still reporting them cannot
+    /// bring them back.
     fn take(&self, scope: &str, track: &Track) -> Result<Vec<Row>> {
         let (Some(track_id), Some(played_at)) =
             (track.id.as_ref().map(TrackId::to_string), track.added_at)
@@ -141,6 +175,14 @@ impl Store {
         };
         transaction
             .execute(
+                "INSERT OR IGNORE INTO forgotten_plays (scope, provider, track_id, played_at)
+                 SELECT scope, provider, track_id, played_at FROM plays
+                 WHERE scope = ? AND track_id = ? AND played_at >= ? AND played_at < ?",
+                window,
+            )
+            .context("cannot remember a removed play")?;
+        transaction
+            .execute(
                 "DELETE FROM plays
                  WHERE scope = ? AND track_id = ? AND played_at >= ? AND played_at < ?",
                 window,
@@ -164,16 +206,44 @@ impl Store {
             transaction
                 .execute(&insert, params_from_iter(row))
                 .context("cannot restore a play")?;
+            transaction
+                .execute(
+                    "DELETE FROM forgotten_plays
+                     WHERE scope = ? AND provider = ? AND track_id = ? AND played_at = ?",
+                    params_from_iter(&row[..4]),
+                )
+                .context("cannot restore a play")?;
         }
         transaction.commit().context("cannot restore plays")?;
         Ok(())
     }
 
+    /// Deletes every play of the account and notes when, so a provider still reporting older
+    /// plays cannot bring them back.
     fn wipe(&self, scope: &str) -> Result<()> {
-        self.open()?
+        let mut connection = self.open()?;
+        let transaction = connection
+            .transaction()
+            .context("cannot start clearing listening history")?;
+        transaction
             .execute("DELETE FROM plays WHERE scope = ?", params![scope])
             .context("cannot clear listening history")?;
-        Ok(())
+        transaction
+            .execute(
+                "DELETE FROM forgotten_plays WHERE scope = ?",
+                params![scope],
+            )
+            .context("cannot clear removed plays")?;
+        transaction
+            .execute(
+                "INSERT INTO play_horizons (scope, cleared_at) VALUES (?1, ?2)
+                 ON CONFLICT (scope) DO UPDATE SET cleared_at = excluded.cleared_at",
+                params![scope, now()],
+            )
+            .context("cannot note when the history was cleared")?;
+        transaction
+            .commit()
+            .context("cannot clear listening history")
     }
 
     fn load(&self, scope: &str) -> Result<Vec<Track>> {
@@ -238,6 +308,17 @@ enum Applied {
     Wiped(Result<()>),
 }
 
+/// How far the account's own history has been read past its newest page, which is all a refresh
+/// reads again.
+struct Paging {
+    /// The account the pages are of.
+    scope: String,
+    /// The plays read past the newest page as the list was scrolled to its end, newest first.
+    older: Vec<Track>,
+    /// Where the page after the last one read starts, while there is one.
+    next: Option<String>,
+}
+
 /// A play removed while the Removed toast is up, kept so its Undo can put the play back.
 struct Removal {
     scope: String,
@@ -255,6 +336,10 @@ pub struct History {
     pending: Vec<Track>,
     active: Option<(String, TrackId)>,
     task: Option<Task<()>>,
+    /// How far the provider's own history has been read.
+    paging: Option<Paging>,
+    /// Reads the next page of the provider's own history.
+    reading: Option<Task<()>>,
     /// Edits waiting for the batch under way to finish.
     edits: Vec<Edit>,
     writing: Option<Task<()>>,
@@ -299,6 +384,8 @@ impl History {
             pending: Vec::new(),
             active: None,
             task: None,
+            paging: None,
+            reading: None,
             edits: Vec::new(),
             writing: None,
             removals: Vec::new(),
@@ -315,6 +402,95 @@ impl History {
 
     pub fn tracks(&self) -> &[Track] {
         &self.tracks
+    }
+
+    /// Whether the provider holds older plays than the list shows.
+    pub fn has_more(&self) -> bool {
+        self.paging
+            .as_ref()
+            .is_some_and(|paging| paging.next.is_some())
+    }
+
+    /// Reads the provider's next page of older plays into the list, unless a read is under way
+    /// or the oldest play is in. A page of plays the list already holds adds nothing.
+    pub fn more(&mut self, cx: &mut Context<Self>) {
+        if self.reading.is_some() || self.task.is_some() {
+            return;
+        }
+        let Some(paging) = &self.paging else {
+            return;
+        };
+        let Some(next) = paging.next.clone() else {
+            return;
+        };
+        let session = self.session.read(cx);
+        let Some(client) = session.client() else {
+            return;
+        };
+        let provider = session.provider_slug();
+        let scope = paging.scope.clone();
+        let read = scope.clone();
+        let store = self.store.clone();
+        let io = self.io.clone();
+        self.reading = Some(cx.spawn(async move |this, cx| {
+            let page =
+                join(io.spawn(async move { client.recently_played_page(Some(&next)).await })).await;
+            let page = match page {
+                Ok(mut plays) => io
+                    .spawn_blocking(move || {
+                        let kept = remember(&store, &read, provider, &mut plays);
+                        (plays, kept)
+                    })
+                    .await
+                    .map_err(anyhow::Error::from),
+                Err(error) => Err(error),
+            };
+            this.update(cx, |this, cx| {
+                this.reading = None;
+                if this
+                    .paging
+                    .as_ref()
+                    .is_none_or(|paging| paging.scope != scope)
+                {
+                    return;
+                }
+                let (plays, kept) = match page {
+                    Ok(page) => page,
+                    Err(error) => {
+                        log::warn!("history: cannot load older plays: {error:#}");
+                        // The end of the list asks again on every frame, so a failed page
+                        // ends the reading until the history is loaded anew.
+                        if let Some(paging) = &mut this.paging {
+                            paging.next = None;
+                        }
+                        return;
+                    }
+                };
+                for track in kept {
+                    this.put_back(track);
+                }
+                let mut seen: HashSet<TrackId> = this
+                    .tracks
+                    .iter()
+                    .filter_map(|track| track.id.clone())
+                    .collect();
+                let room = LOCAL_LIMIT.saturating_sub(this.tracks.len());
+                let fresh: Vec<Track> = plays
+                    .tracks
+                    .into_iter()
+                    .filter(|track| track.id.as_ref().is_some_and(|id| seen.insert(id.clone())))
+                    .take(room)
+                    .collect();
+                this.tracks.extend(fresh.iter().cloned());
+                this.tracks.truncate(LOCAL_LIMIT);
+                if let Some(paging) = &mut this.paging {
+                    paging.next = plays.next.filter(|_| this.tracks.len() < LOCAL_LIMIT);
+                    paging.older.extend(fresh);
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
     }
 
     /// Removes one play and offers to put it back. A play no longer in the list, such as one
@@ -502,13 +678,16 @@ impl History {
     /// A load already under way is left to finish and fills the list in its place.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         self.tracks.clear();
+        self.paging = None;
+        self.reading = None;
         self.state = HistoryState::Loading;
         cx.notify();
         self.refresh(cx);
     }
 
     /// Loads the plays again and keeps the list on screen until they land, which is how the
-    /// history picks up plays from other devices in the background.
+    /// history picks up plays from other devices in the background. A provider that dates its
+    /// plays has them kept in the log, so they stay after the provider forgets them.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         if self.task.is_some() {
             return;
@@ -520,23 +699,34 @@ impl History {
         let io = self.io.clone();
         // The provider's own cross-device recently played folds in here.
         let client = self.session.read(cx).client();
+        let provider = self.session.read(cx).provider_slug();
         // A refresh with something to show must not blank the list back to a skeleton.
         if self.tracks.is_empty() {
             self.state = HistoryState::Loading;
             cx.notify();
         }
 
+        let read = scope.clone();
         self.task = Some(cx.spawn(async move |this, cx| {
-            let loaded = join(io.spawn(async move {
-                tokio::task::spawn_blocking(move || store.load(&scope)).await?
-            }))
-            .await;
             let recent = match client {
-                Some(client) => join(io.spawn(async move { client.recently_played().await })).await,
-                None => Ok(Vec::new()),
+                Some(client) => {
+                    join(io.spawn(async move { client.recently_played_page(None).await })).await
+                }
+                None => Ok(Plays::default()),
             };
+            let (loaded, recent) = io
+                .spawn_blocking(move || {
+                    let mut recent = recent;
+                    if let Ok(plays) = &mut recent {
+                        remember(&store, &read, provider, plays);
+                    }
+                    (store.load(&read), recent)
+                })
+                .await
+                .unwrap_or_else(|error| (Err(error.into()), Ok(Plays::default())));
             this.update(cx, |this, cx| {
                 this.task = None;
+                let recent = this.page_in(&scope, recent);
                 match loaded {
                     Ok(tracks) => {
                         let mut plays = std::mem::take(&mut this.pending);
@@ -644,8 +834,37 @@ impl History {
         Some(format!("{provider}:{}", profile.id))
     }
 
+    /// Takes in the provider's newest page of plays and returns every play of its history the
+    /// list shows, the older ones read before included, since a refresh reads only that page.
+    /// Plays elsewhere that pushed more than a page between two refreshes leave a gap before
+    /// the older ones, which the next load from scratch fills.
+    fn page_in(&mut self, scope: &str, newest: Result<Plays>) -> Result<Vec<Track>> {
+        let paging = self.paging.take().filter(|paging| paging.scope == scope);
+        let newest = match newest {
+            Ok(newest) => newest,
+            Err(error) => {
+                self.paging = paging;
+                return Err(error);
+            }
+        };
+        let paging = match paging {
+            Some(paging) if !paging.older.is_empty() => paging,
+            _ => Paging {
+                scope: scope.to_owned(),
+                older: Vec::new(),
+                next: newest.next,
+            },
+        };
+        let mut tracks = newest.tracks;
+        tracks.extend(paging.older.iter().cloned());
+        self.paging = Some(paging);
+        Ok(tracks)
+    }
+
     fn reset(&mut self, cx: &mut Context<Self>) {
         self.task = None;
+        self.reading = None;
+        self.paging = None;
         self.active = None;
         self.tracks.clear();
         self.pending.clear();
@@ -657,6 +876,98 @@ impl History {
         self.state = HistoryState::Ready;
         cx.notify();
     }
+}
+
+/// Keeps the plays of a provider that dates them in the log, which the list reads, and takes
+/// them out of `plays`. Returns the plays the log did not hold yet. A log that cannot be written
+/// leaves `plays` whole, to be shown as the provider's.
+fn remember(store: &Store, scope: &str, provider: Option<&str>, plays: &mut Plays) -> Vec<Track> {
+    let Some(provider) = provider.filter(|_| plays.dated) else {
+        return Vec::new();
+    };
+    match store.keep(scope, provider, &plays.tracks) {
+        Ok(kept) => {
+            plays.tracks.clear();
+            kept
+        }
+        Err(error) => {
+            log::warn!("history: cannot keep the provider's plays: {error:#}");
+            Vec::new()
+        }
+    }
+}
+
+/// Writes one play into the log, unless it holds that play already, and says whether it did.
+fn insert(
+    connection: &Connection,
+    scope: &str,
+    provider: &str,
+    track: &Track,
+    played_at: i64,
+) -> Result<bool> {
+    let Some(track_id) = track.id.as_ref().map(TrackId::to_string) else {
+        return Ok(false);
+    };
+    let artist_refs = serde_json::to_string(&track.artist_refs)
+        .context("cannot encode listening history artists")?;
+    let added = connection
+        .prepare_cached(
+            "INSERT OR IGNORE INTO plays (
+                scope, provider, track_id, played_at, name, playable, artists,
+                artist_refs, album, album_id, cover, duration_ms, explicit
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .and_then(|mut statement| {
+            statement.execute(params![
+                scope,
+                provider,
+                track_id,
+                played_at,
+                track.name,
+                track.playable,
+                track.artists,
+                artist_refs,
+                track.album,
+                track.album_id.as_ref().map(ItemId::as_str),
+                track.cover,
+                track.duration.as_millis().min(i64::MAX as u128) as i64,
+                track.explicit,
+            ])
+        })
+        .context("cannot save listening history")?;
+    Ok(added > 0)
+}
+
+/// Whether the log holds a play of the track within [`SAME_PLAY_MS`] of `played_at`, or held
+/// one there that was removed.
+fn known(
+    connection: &Connection,
+    scope: &str,
+    provider: &str,
+    track_id: &str,
+    played_at: i64,
+) -> Result<bool> {
+    let near = params![
+        scope,
+        provider,
+        track_id,
+        played_at.saturating_sub(SAME_PLAY_MS),
+        played_at.saturating_add(SAME_PLAY_MS),
+    ];
+    connection
+        .prepare_cached(
+            "SELECT EXISTS (
+                 SELECT 1 FROM plays
+                 WHERE scope = ?1 AND provider = ?2 AND track_id = ?3
+                   AND played_at BETWEEN ?4 AND ?5
+             ) OR EXISTS (
+                 SELECT 1 FROM forgotten_plays
+                 WHERE scope = ?1 AND provider = ?2 AND track_id = ?3
+                   AND played_at BETWEEN ?4 AND ?5
+             )",
+        )
+        .and_then(|mut statement| statement.query_row(near, |row| row.get(0)))
+        .context("cannot look for a play in the history")
 }
 
 /// Shows that a change to the history failed, with the error below it.

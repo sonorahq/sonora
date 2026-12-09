@@ -14,6 +14,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Songs, Liked Songs, History, Radio and Releases show the accent colour behind the header.
 - Keep a file's date when editing its tags, so it holds its place.
 - Remove songs you already played from the queue history.
+- Sign in to SoundCloud to play your likes, playlists, albums and followed artists.
+- SoundCloud artist pages list their singles and playlists, loading more as you scroll.
+- A SoundCloud song's album name opens the album it came out on.
+- SoundCloud song pages show its top fans and which people you follow liked it.
+- Read SoundCloud and YouTube Music song comments in the Comments panel.
+- Like, reply to, write and delete comments on SoundCloud songs.
+- Comments left at a moment of a song pop up as it plays.
+- Repost a SoundCloud song from its menu or its page.
+- View account in the account menu opens your Spotify or SoundCloud profile.
+- History keeps the songs you played on SoundCloud elsewhere.
+- The player's song title opens a SoundCloud song's own page.
+- A song's page has buttons to like it and open its comments.
 
 ### Changed
 
@@ -24,9 +36,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The Nix `programs.sonora.settings` option takes `settings.toml` tables, like `playback.gapless`.
 - `theme_overrides` is gone from settings; put colours in a theme file instead.
 - Local releases sort by their full tagged date, not only the year.
+- Search suggestions show songs, artists and albums as each one arrives.
+- A song's page leaves out genres, tempo and other details its service lacks.
+- Liked songs start at once from their pin once the library has loaded.
 
 ### Fixed
 
+- Search suggestions no longer offer artists whose page opens nothing.
 - Local playlist counts stay in sync when adding tracks again.
 - The buttons on the Customize panels page sit centred in full rows instead of leaning to one side.
 - Notifications slide out from the player bar in every layout and keep clear of the fullscreen player's controls and the cover view's buttons.
@@ -34,6 +50,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The queue no longer empties when Soloist skips past a song on its own.
 - Moving and resizing elements glide smoothly instead of stepping a pixel at a time.
 - Editing the tags of the playing song no longer makes it skip or blip.
+- Remove songs from the queue one after another without moving the mouse.
 
 ## [0.53.0] - 2026-12-08
 

@@ -165,6 +165,7 @@ song-album = Альбом
 song-album-artist = Исполнитель альбома
 song-released = Дата выхода
 song-streams = Прослушивания
+song-description = Описание
 song-position = Позиция
 song-label = Лейбл
 song-popularity = Популярность

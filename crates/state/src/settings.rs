@@ -239,6 +239,8 @@ pub enum SideTab {
     Lyrics,
     /// The people in the Sonora Session or Spotify Jam the listener is in.
     Members,
+    /// The listeners' comments on the song playing, on a provider that keeps them.
+    Comments,
 }
 
 /// The writing systems lyrics romanization applies to. Only CJK are enabled by default.
@@ -307,13 +309,13 @@ pub struct VisualizerScreens {
 
 impl VisualizerScreens {
     /// Whether the visualizer is drawn while the fullscreen player shows `panel`, which is the
-    /// cover alone when there is none. The members panel never shows there.
+    /// cover alone when there is none. The members and comments panels never show there.
     pub fn contains(self, panel: Option<SideTab>) -> bool {
         match panel {
             None => self.cover,
             Some(SideTab::Lyrics) => self.lyrics,
             Some(SideTab::Queue) => self.queue,
-            Some(SideTab::Members) => false,
+            Some(SideTab::Members | SideTab::Comments) => false,
         }
     }
 
@@ -322,7 +324,7 @@ impl VisualizerScreens {
             None => self.cover = shown,
             Some(SideTab::Lyrics) => self.lyrics = shown,
             Some(SideTab::Queue) => self.queue = shown,
-            Some(SideTab::Members) => {}
+            Some(SideTab::Members | SideTab::Comments) => {}
         }
     }
 }

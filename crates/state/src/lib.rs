@@ -3,6 +3,8 @@ mod ai_filter;
 mod artist;
 mod autostart;
 mod catalog;
+mod challenge;
+mod comments;
 mod contributors;
 mod control;
 mod cover;
@@ -38,6 +40,7 @@ mod queue;
 mod radio_stations;
 mod releases;
 mod remote;
+mod reposts;
 mod requirements;
 mod scan;
 mod scrobble;
@@ -51,6 +54,7 @@ mod soloist;
 mod song;
 mod sponsorblock;
 mod tags;
+mod tally;
 mod toast;
 mod updates;
 mod usage;
@@ -62,6 +66,7 @@ pub use ahead::{Ahead, Peek, Spot};
 pub use ai_filter::AiFilter;
 pub use artist::{ArtistDetail, ArtistDetailEvent};
 pub use autostart::Autostart;
+pub use comments::{Comments, CommentsState};
 pub use contributors::{Contributor, Contributors};
 pub use control::Control;
 pub use cover::Cover;
@@ -107,6 +112,7 @@ pub use releases::{
     groups as release_groups,
 };
 pub use remote::{Remote, attach as attach_remote};
+pub use reposts::Reposts;
 pub use requirements::{Requirement, Requirements};
 pub use scan::Scan;
 pub use scrobble::{ScrobbleRow, ScrobbleState, Scrobbling};
@@ -123,6 +129,7 @@ pub use soloist::{Soloist, SoloistProblem, SoloistState, SoloistStep, SoloistSwi
 pub use song::{SongDetail, SongPageChanged};
 pub use sponsorblock::SponsorBlock;
 pub use tags::{TagState, Tags};
+pub use tally::Tally;
 pub use toast::{Outcome, Target, Toast, ToastAction, Toasts};
 pub use updates::{
     Channel, Release, UpdateState, Updates, commit, start_staged, updates_itself, version,
@@ -294,6 +301,8 @@ pub struct Sonora {
     /// Reads the page of the link the pointer rests on before it is pressed.
     pub ahead: Entity<Ahead>,
     pub control: Entity<Control>,
+    /// The comments on the song playing, for the right sidebar's Comments panel.
+    pub comments: Entity<Comments>,
     pub cover: Entity<Cover>,
     pub devices: Entity<Devices>,
     pub downloads: Entity<Downloads>,
@@ -317,11 +326,16 @@ pub struct Sonora {
     /// The window that mints YouTube's proof-of-origin token. Nothing reads it; it is held so
     /// that it keeps ticking.
     pub potoken: Entity<potoken::PoToken>,
+    /// The window where the listener passes a provider's anti-bot check. Nothing reads it; it is
+    /// held so that it keeps watching.
+    pub challenges: Entity<challenge::Challenges>,
     pub queue: Entity<Queue>,
     /// The internet radio stations of the Radio page.
     pub radio_stations: Entity<RadioStations>,
     /// The new releases of the followed artists.
     pub releases: Entity<Releases>,
+    /// The tracks the listener reposted to their followers.
+    pub reposts: Entity<Reposts>,
     pub requirements: Entity<Requirements>,
     pub scan: Entity<Scan>,
     pub scrobbling: Entity<Scrobbling>,
@@ -460,6 +474,16 @@ pub fn init(
     });
     let cover = cx.new(|cx| Cover::new(session.clone(), playback.clone(), io.clone(), cx));
     let portraits = cx.new(|cx| Portraits::new(session.clone(), io.clone(), cx));
+    let reposts = cx.new(|cx| Reposts::new(session.clone(), io.clone(), cx));
+    let comments = cx.new(|cx| {
+        Comments::new(
+            playback.clone(),
+            session.clone(),
+            reposts.clone(),
+            io.clone(),
+            cx,
+        )
+    });
     let drm = cx.new(|cx| Drm::new(session.clone(), io.clone(), cx));
     let soloist = cx.new(|cx| Soloist::new(session.clone(), io.clone(), cx));
     let updates = cx.new(|cx| Updates::new(settings.clone(), io.clone(), cx));
@@ -477,6 +501,7 @@ pub fn init(
     let usage = cx.new(|cx| Usage::new(session.clone(), database, io.clone(), cx));
     let pins = cx.new(|cx| Pins::new(settings.clone(), library.clone(), session.clone(), cx));
     let potoken = potoken::attach(cx);
+    let challenges = challenge::attach(cx);
     let signal = cx.new(|cx| Signal::new(playback.clone(), outputs.clone(), equalizer.clone(), cx));
     let wake = cx.new(|cx| Wake::new(settings.clone(), playback.clone(), io.clone(), cx));
     let autostart = cx.new(|cx| Autostart::new(settings.clone(), io.clone(), cx));
@@ -531,6 +556,8 @@ pub fn init(
         ai_filter,
         session,
         control,
+        comments,
+        reposts,
         cover,
         devices,
         downloads,
@@ -548,6 +575,7 @@ pub fn init(
         playback,
         portraits,
         potoken,
+        challenges,
         queue,
         radio_stations,
         releases,
