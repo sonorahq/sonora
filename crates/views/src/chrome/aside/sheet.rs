@@ -283,7 +283,16 @@ pub(crate) struct LyricsSheet {
     /// Where each row stood among the scroller's children last frame, which the bounds the
     /// scroll handle holds are read through.
     row_slots: Vec<RowSlot>,
+    /// Whether the sheet was pinned when a view outside it last drew its follow button, `None`
+    /// until one has. The sheet draws alone while it follows the song, so it tells that view
+    /// with [`PerchMoved`] when the button comes or goes.
+    perch_drawn: Cell<Option<bool>>,
 }
+
+/// Says that the follow button a view outside the sheet draws for it has come or gone.
+pub(crate) struct PerchMoved;
+
+impl gpui::EventEmitter<PerchMoved> for LyricsSheet {}
 
 impl Credit {
     /// The credit of `hit`. A source that asks to be credited is named as that service, linked to
@@ -416,6 +425,7 @@ impl LyricsSheet {
             word_views: WordViews::default(),
             verse_rows: VerseRows::default(),
             row_slots: Vec::new(),
+            perch_drawn: Cell::new(None),
         }
     }
 
@@ -446,6 +456,9 @@ impl LyricsSheet {
 
     /// The button that brings a sheet the reader scrolled away back to the sung line.
     pub(super) fn follow(&self, cx: &mut Context<Self>) -> Option<Div> {
+        if !self.panel.titled {
+            self.perch_drawn.set(Some(self.pinned));
+        }
         (!self.pinned).then(|| {
             let button = Button::new("resume-pin")
                 .secondary()
@@ -1693,6 +1706,15 @@ impl LyricsSheet {
 impl Render for LyricsSheet {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.panel.remeasure.wanted.set(false);
+        let verses = self.verses(window, cx).into_any_element();
+        if self
+            .perch_drawn
+            .get()
+            .is_some_and(|pinned| pinned != self.pinned)
+        {
+            self.perch_drawn.set(None);
+            cx.emit(PerchMoved);
+        }
         div()
             .flex()
             .flex_col()
@@ -1709,7 +1731,7 @@ impl Render for LyricsSheet {
                     .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .child(self.verses(window, cx))
+                    .child(verses)
                     .child(self.witness())
                     .when(self.panel.titled, |this| this.children(self.follow(cx))),
             )

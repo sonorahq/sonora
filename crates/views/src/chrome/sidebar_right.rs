@@ -248,10 +248,13 @@ impl Render for SidebarRight {
             SideTab::Members => self.members.clone().into_any_element(),
             SideTab::Comments => self.comments.clone().into_any_element(),
             _ if dissolving => self.aside.clone().into_any_element(),
+            // The lyrics sheet redraws on its own while a song plays, which leaves the sidebar
+            // and the workspace around it be.
             _ => self
                 .aside
                 .clone()
                 .cached(StyleRefinement::default().size_full())
+                .when(self.tab == SideTab::Lyrics, |this| this.island())
                 .into_any_element(),
         };
 

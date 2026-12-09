@@ -25,7 +25,7 @@ mod words;
 use queue::QueuePanel;
 use sheet::LyricsSheet;
 
-pub(crate) use sheet::VerseLook;
+pub(crate) use sheet::{PerchMoved, VerseLook};
 pub(crate) use verse::{verse, verse_gap, verse_sizes};
 
 /// How many frames in a row a panel asks for to measure what its render could not.
@@ -88,12 +88,15 @@ impl Aside {
     ) -> Self {
         let queue_frame = PanelFrame::new(titled, tab == SideTab::Queue);
         let sheet_frame = PanelFrame::new(titled, tab == SideTab::Lyrics);
+        let sheet = cx.new(|cx| LyricsSheet::new(&queue, playback.clone(), sheet_frame, cx));
+        cx.subscribe(&sheet, |_, _, _: &PerchMoved, cx| cx.emit(PerchMoved))
+            .detach();
 
         Self {
             tab,
             titled,
             shown: true,
-            sheet: cx.new(|cx| LyricsSheet::new(&queue, playback.clone(), sheet_frame, cx)),
+            sheet,
             queue: cx.new(|cx| QueuePanel::new(queue, playback, queue_frame, cx)),
         }
     }
@@ -304,6 +307,8 @@ impl RenderOnce for PanelHeader {
             .children(self.controls)
     }
 }
+
+impl gpui::EventEmitter<PerchMoved> for Aside {}
 
 impl Render for Aside {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
