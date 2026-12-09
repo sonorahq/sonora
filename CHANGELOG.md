@@ -12,6 +12,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Album and playlist pages show their blurred cover behind the header.
 - Use Sonora in Traditional Chinese, picked automatically on matching systems.
 - Songs, Liked Songs, History, Radio and Releases show the accent colour behind the header.
+- Keep a file's date when editing its tags, so it holds its place.
 
 ### Changed
 

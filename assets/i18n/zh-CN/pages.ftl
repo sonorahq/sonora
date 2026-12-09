@@ -195,3 +195,4 @@ tags-composer = 作曲家
 tags-publisher = 发行商
 tags-isrc = ISRC
 tags-comment = 备注
+tags-keep-dates = 保留文件日期

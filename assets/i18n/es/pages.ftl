@@ -262,6 +262,7 @@ tags-composer = Compositor
 tags-publisher = Editora
 tags-isrc = ISRC
 tags-comment = Comentario
+tags-keep-dates = Mantener fecha del archivo
 
 # Nuevos lanzamientos
 releases-eyebrow = De los artistas que sigues

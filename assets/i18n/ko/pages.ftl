@@ -260,6 +260,7 @@ tags-composer = 작곡가
 tags-publisher = 레이블/배급사
 tags-isrc = ISRC
 tags-comment = 설명
+tags-keep-dates = 파일 날짜 유지
 
 # New releases
 releases-eyebrow = 팔로우하는 아티스트의 신곡

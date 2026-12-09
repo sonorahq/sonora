@@ -236,6 +236,7 @@ tags-composer = آهنگساز
 tags-publisher = ناشر
 tags-isrc = ISRC
 tags-comment = نظر
+tags-keep-dates = حفظ تاریخ فایل
 
 # New releases
 releases-eyebrow = از هنرمندانی که دنبال می‌کنید

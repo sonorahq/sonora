@@ -230,6 +230,7 @@ tags-composer = 作曲家
 tags-publisher = 發行商
 tags-isrc = ISRC
 tags-comment = 備註
+tags-keep-dates = 保留檔案日期
 # New releases and radio
 release-countdown-heading = 發行倒數
 release-countdown-left = 距離發行還有 { $days } 天 { $hours } 小時 { $minutes } 分 { $seconds } 秒
