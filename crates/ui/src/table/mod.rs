@@ -1163,6 +1163,18 @@ pub struct TableState<S: TableSource> {
     /// The rows past the edge whose covers were all ready when last prefetched, so a render
     /// that would prefetch the same rows under the same cache leaves them out.
     prefetched: Rc<RefCell<Option<Upcoming>>>,
+    /// Draws the table again for the hover light on its rows. See [`Pulse`].
+    pulse: Entity<Pulse>,
+}
+
+/// An empty view a table draws among its rows. Notifying it draws the table again, as the hover
+/// light on its rows needs, without notifying the table, which would build every row again.
+struct Pulse;
+
+impl Render for Pulse {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        Empty
+    }
 }
 
 /// What the thumbnails prefetched past the drawn rows depend on. Two renders with the same one
@@ -1254,6 +1266,7 @@ impl<S: TableSource> TableState<S> {
             turn: 0,
             generation: 0,
             prefetched: Rc::default(),
+            pulse: cx.new(|_| Pulse),
         }
     }
 
@@ -2179,6 +2192,7 @@ impl<S: TableSource> TableState<S> {
         let turn = self.turn;
         let table = cx.entity().downgrade();
         let plain = crate::prefetching();
+        let mut fading = false;
 
         let mut rows: Vec<AnyElement> = (first..last)
             .flat_map(|slot| {
@@ -2239,7 +2253,8 @@ impl<S: TableSource> TableState<S> {
                         (view, false)
                     }
                 };
-                let ground = Self::ground(&view, place.clone(), window, cx);
+                let (ground, fades) = Self::ground(&view, place.clone(), cx);
+                fading |= fades;
                 let row = match plain || changed {
                     true => {
                         let mut wrapper = div();
@@ -2261,18 +2276,22 @@ impl<S: TableSource> TableState<S> {
         );
         self.drawn_rows.retain(|_, (_, drawn)| *drawn == turn);
         self.turn += 1;
+        if fading {
+            let pulse = self.pulse.clone();
+            window.on_next_frame(move |_, cx| pulse.update(cx, |_, cx| cx.notify()));
+        }
         rows
     }
 
     /// What the row `view` stands on at `place`: its fill, the light the pointer leaves on it,
-    /// its rule and the rounded corners of the last row. It is painted just before the row and
-    /// outside its cache, so the light fades without building the row again.
+    /// its rule and the rounded corners of the last row, and whether the light is still fading.
+    /// It is painted just before the row and outside its cache, so the light fades without
+    /// building the row again.
     fn ground(
         view: &Entity<TableRow<S>>,
         place: StyleRefinement,
-        window: &mut Window,
         cx: &mut App,
-    ) -> AnyElement {
+    ) -> (AnyElement, bool) {
         let theme = *cx.theme();
         let (look, glow) = {
             let row = view.read(cx);
@@ -2290,13 +2309,14 @@ impl<S: TableSource> TableState<S> {
             .when(look.playing, |this| this.bg(theme.muted))
             .when(look.selected, |this| this.bg(theme.table_active));
         if look.selected {
-            return ground.into_any_element();
+            return (ground.into_any_element(), false);
         }
-        let level = glow.update(cx, |glow, cx| glow.level(false, window, cx));
-        match glow_fill(solid_fill(ground.style()), theme.table_hover, level) {
-            Some(color) => ground.bg(color).into_any_element(),
-            None => ground.into_any_element(),
-        }
+        let (level, fading) = glow.update(cx, |glow, cx| glow.fading_level(false, cx));
+        let ground = match glow_fill(solid_fill(ground.style()), theme.table_hover, level) {
+            Some(color) => ground.bg(color),
+            None => ground,
+        };
+        (ground.into_any_element(), fading)
     }
 
     /// The row `look` describes, filling the row view that draws it. Its ground is painted by
@@ -2360,7 +2380,12 @@ impl<S: TableSource> TableState<S> {
             .items_center()
             // The ground under the row draws its rule, so the row keeps the rule's room.
             .when(ruled, |this| this.pb(ROW_RULE))
-            .when(!selected, |this| this.glow_for(glow))
+            .when(!selected, |this| {
+                let pulse = self.pulse.clone();
+                this.glow_for(glow, move |_, _, cx| {
+                    pulse.update(cx, |_, cx| cx.notify());
+                })
+            })
             .when_some(self.delegate.source.pin(row, cx), |this, pin| match moves {
                 RowMoves::Off => this.pin(pin),
                 // Rows only move in the source's order, where a displayed row is its source
@@ -2849,6 +2874,7 @@ impl<S: TableSource> Render for TableState<S> {
             )
             .when_some(context_menu, |this, menu| this.child(menu))
             .when_some(column_menu, |this, menu| this.child(menu))
+            .child(self.pulse.clone())
     }
 }
 
