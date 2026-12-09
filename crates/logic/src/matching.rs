@@ -3,6 +3,7 @@
 //! where the provider can, and searched by its name where it cannot or the code finds nothing,
 //! and only a candidate that is plainly the same recording is taken.
 
+use std::cmp::Reverse;
 use std::collections::BTreeSet;
 use std::time::Duration;
 
@@ -15,23 +16,30 @@ use music::{MusicApi, SongRef, Track};
 const DRIFT: Duration = Duration::from_secs(10);
 /// How close the lengths are for the two to count as the same cut.
 const CLOSE: Duration = Duration::from_secs(3);
-/// Words in a title's brackets or after its dash that make it another recording of the song.
-/// A remaster or a year is left out, since it is the same performance.
+/// Words that make a title or an album another recording of the song, or not the artist's own:
+/// a concert, a remix, a cover. A remaster or a year is left out, since it is the same
+/// performance. Each is matched as the start of a word, so `remix` also covers `remixed`.
 const VERSIONS: &[&str] = &[
     "acapella",
     "acoustic",
+    "bootleg",
     "cover",
     "demo",
+    "drumless",
     "extended",
+    "famous",
     "instrumental",
     "karaoke",
     "live",
     "nightcore",
     "orchestral",
+    "rehearsal",
     "remix",
     "reverb",
+    "rmx",
     "slowed",
     "sped",
+    "tribute",
     "unplugged",
 ];
 
@@ -54,11 +62,21 @@ enum Proof {
     Name,
 }
 
-/// A title split into what names the song and the version words its decoration carries.
+/// A title split into what names the song, the rest of it folded, and the version words that
+/// rest carries.
 #[derive(Debug, PartialEq, Eq)]
 struct Title {
     base: String,
+    decoration: String,
     versions: BTreeSet<&'static str>,
+}
+
+/// What every candidate is held against: the shared song's title, and the version words its
+/// title and album may carry anywhere, which a candidate's album is then allowed to carry too.
+struct Wanted<'a> {
+    song: &'a SongRef,
+    title: Title,
+    allowed: BTreeSet<&'static str>,
 }
 
 /// Finds `song` on the provider `here`, or `None` when nothing there is plainly the same
@@ -97,19 +115,49 @@ fn query(song: &SongRef) -> String {
     }
 }
 
-/// The best of `found` that is `song`, by how much more than the essentials agrees.
+/// The best of `found` that is `song`. Among candidates that fit, the earliest release and the
+/// most popular one gain, since the artist's original comes out before any compilation, cover
+/// or concert that reuses it. A tie goes to whichever the provider listed first.
 fn best(song: &SongRef, found: Vec<Track>, proof: Proof) -> Option<Track> {
-    let wanted = Title::read(&song.title);
-    found
+    let wanted = Wanted::of(song);
+    let fits: Vec<(u32, Track)> = found
         .into_iter()
-        .filter_map(|track| Some((fit(song, &wanted, &track, proof)?, track)))
-        .max_by_key(|(score, _)| *score)
-        .map(|(_, track)| track)
+        .enumerate()
+        .filter_map(|(rank, track)| {
+            let listed = 10u32.saturating_sub(2 * u32::try_from(rank).unwrap_or(u32::MAX));
+            Some((fit(&wanted, &track, proof)? + listed, track))
+        })
+        .collect();
+    let earliest = fits
+        .iter()
+        .filter_map(|(_, track)| track.release_date)
+        .min()
+        .map(|date| date.year());
+    let popular = fits
+        .iter()
+        .map(|(_, track)| track.popularity)
+        .max()
+        .filter(|most| *most > 0);
+    fits.into_iter()
+        .map(|(score, track)| {
+            let original =
+                earliest.is_some() && track.release_date.map(|date| date.year()) == earliest;
+            let liked = popular == Some(track.popularity);
+            (
+                score + u32::from(original) * 25 + u32::from(liked) * 15,
+                track,
+            )
+        })
+        .enumerate()
+        .max_by_key(|(rank, (score, _))| (*score, Reverse(*rank)))
+        .map(|(_, (_, track))| track)
 }
 
-/// How well `track` fits `song`, or `None` when it cannot be the same recording. A track
-/// carrying the song's ISRC is the recording whatever `proof` says.
-fn fit(song: &SongRef, wanted: &Title, track: &Track, proof: Proof) -> Option<u32> {
+/// How well `track` fits the song, or `None` when it cannot be the same recording. A track
+/// carrying the song's ISRC is the recording whatever `proof` says. A search hit has to carry
+/// the song's name and versions, be the main artist's own, and run about as long.
+fn fit(wanted: &Wanted, track: &Track, proof: Proof) -> Option<u32> {
+    let song = wanted.song;
     if !track.playable {
         return None;
     }
@@ -127,33 +175,49 @@ fn fit(song: &SongRef, wanted: &Title, track: &Track, proof: Proof) -> Option<u3
         (false, false) => Some(song.duration.abs_diff(track.duration)),
         _ => None,
     };
-    let named = alike(&title.base, &wanted.base);
-    let credited = credited(&song.artists, track);
+    let named = alike(&title.base, &wanted.title.base);
+    let credits = credits(track);
+    let leads = credits
+        .first()
+        .is_some_and(|lead| song.artists.iter().any(|artist| alike(lead, &fold(artist))));
+    let credited = song
+        .artists
+        .iter()
+        .any(|artist| credits.iter().any(|name| alike(name, &fold(artist))));
+    let plain_album = markers(&track.album).is_subset(&wanted.allowed);
+    let same_versions = title.versions == wanted.title.versions;
     if proof == Proof::Name
-        && (!named || !credited || title.versions != wanted.versions || drift > Some(DRIFT))
+        && (!named
+            || !leads
+            || !same_versions
+            || drift > Some(DRIFT)
+            || (!plain_album && !song.album.is_empty()))
     {
         return None;
     }
 
     let mut score = 0;
     score += u32::from(same_isrc) * 100;
-    score += u32::from(title.versions == wanted.versions) * 40;
+    score += u32::from(same_versions) * 40;
+    score += u32::from(plain_album) * 30;
     score += match drift {
         Some(drift) if drift <= CLOSE => 30,
         Some(drift) if drift <= DRIFT => 10,
         _ => 0,
     };
     score += u32::from(named) * 20;
-    score += u32::from(credited) * 20;
+    score += u32::from(leads) * 20;
+    score += u32::from(credited) * 10;
     score +=
         u32::from(!song.album.is_empty() && alike(&fold(&track.album), &fold(&song.album))) * 20;
+    score += u32::from(title.decoration == wanted.title.decoration) * 15;
     score += u32::from(track.explicit == song.explicit) * 10;
     Some(score)
 }
 
-/// Whether any of `artists` is credited on `track`.
-fn credited(artists: &[String], track: &Track) -> bool {
-    let named: Vec<String> = match track.artist_refs.is_empty() {
+/// The artists credited on `track`, folded, main artist first.
+fn credits(track: &Track) -> Vec<String> {
+    match track.artist_refs.is_empty() {
         true => track
             .artists
             .split([',', '&', ';'])
@@ -165,27 +229,42 @@ fn credited(artists: &[String], track: &Track) -> bool {
             .iter()
             .map(|artist| fold(&artist.name))
             .collect(),
-    };
-    artists
-        .iter()
-        .map(|artist| fold(artist))
-        .any(|artist| named.iter().any(|name| alike(name, &artist)))
+    }
+}
+
+impl<'a> Wanted<'a> {
+    fn of(song: &'a SongRef) -> Self {
+        let mut allowed = markers(&song.title);
+        allowed.extend(markers(&song.album));
+        Self {
+            song,
+            title: Title::read(&song.title),
+            allowed,
+        }
+    }
 }
 
 impl Title {
     /// Splits `title` into the text outside brackets and before a ` - `, which names the song,
-    /// and the version words found in the rest.
+    /// and the rest, with the version words found in it.
     fn read(title: &str) -> Self {
-        let base = fold(bare(title));
-        let decoration = &title[bare(title).len()..];
-        let spaced = fold_spaced(decoration);
-        let versions = spaced
-            .split_whitespace()
-            .filter_map(|word| VERSIONS.iter().find(|version| word.starts_with(**version)))
-            .copied()
-            .collect();
-        Self { base, versions }
+        let bare = bare(title);
+        let decoration = &title[bare.len()..];
+        Self {
+            base: fold(bare),
+            decoration: fold(decoration),
+            versions: markers(decoration),
+        }
     }
+}
+
+/// The version words anywhere in `text`.
+fn markers(text: &str) -> BTreeSet<&'static str> {
+    fold_spaced(text)
+        .split_whitespace()
+        .filter_map(|word| VERSIONS.iter().find(|version| word.starts_with(**version)))
+        .copied()
+        .collect()
 }
 
 /// `title` up to its first bracket or ` - `, so `Song (feat. X) - Live` names `Song`. A title
@@ -236,7 +315,7 @@ fn fold_spaced(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use music::{ArtistRef, Isrc, TrackMeta};
+    use music::{ArtistRef, Isrc, ReleaseDate, TrackMeta};
 
     use super::*;
 
@@ -352,6 +431,111 @@ mod tests {
         let found = vec![single, album];
         let chosen = best(&wanted, found, Proof::Isrc).unwrap();
         assert_eq!(chosen.track_number, 3);
+    }
+
+    fn dated(mut track: Track, date: &str) -> Track {
+        track.release_date = ReleaseDate::parse(date);
+        track
+    }
+
+    fn on(mut track: Track, album: &str) -> Track {
+        track.album = album.into();
+        track
+    }
+
+    #[test]
+    fn a_tie_goes_to_the_first_listed() {
+        let wanted = song("Song", "Artist", 200);
+        let mut first = track("Song", "Artist", 200);
+        first.track_number = 1;
+        let mut second = track("Song", "Artist", 200);
+        second.track_number = 2;
+        let chosen = best(&wanted, vec![first, second], Proof::Name).unwrap();
+        assert_eq!(chosen.track_number, 1);
+    }
+
+    #[test]
+    fn the_original_release_wins_over_a_later_compilation() {
+        let mut wanted = song("Smells Like Teen Spirit", "Nirvana", 301);
+        wanted.isrc = Isrc::read("USGF19942501");
+        let found = vec![
+            on(
+                dated(
+                    track("Smells Like Teen Spirit", "Nirvana", 301),
+                    "2019-05-01",
+                ),
+                "Best Clean Hits",
+            ),
+            on(
+                dated(
+                    track("Smells Like Teen Spirit", "Nirvana", 301),
+                    "1991-09-24",
+                ),
+                "Nevermind",
+            ),
+        ];
+        let chosen = best(&wanted, found, Proof::Isrc).unwrap();
+        assert_eq!(&*chosen.album, "Nevermind");
+    }
+
+    #[test]
+    fn a_concert_album_loses_to_the_studio_one() {
+        let typed = song("Bohemian Rhapsody", "Queen", 0);
+        let found = vec![
+            on(
+                track("Bohemian Rhapsody", "Queen", 360),
+                "Live at Rock in Rio",
+            ),
+            on(
+                track("Bohemian Rhapsody", "Queen", 354),
+                "A Night at the Opera",
+            ),
+        ];
+        let chosen = best(&typed, found.clone(), Proof::Name).unwrap();
+        assert_eq!(&*chosen.album, "A Night at the Opera");
+
+        let mut known = song("Bohemian Rhapsody", "Queen", 354);
+        known.album = "A Night at the Opera".into();
+        let concert = vec![found[0].clone()];
+        assert_eq!(picked(&known, concert, Proof::Name), None);
+    }
+
+    #[test]
+    fn a_cover_crediting_the_original_artist_second_is_dropped() {
+        let wanted = song("Bohemian Rhapsody", "Queen", 0);
+        let mut cover = track("Bohemian Rhapsody", "ASU Marching Band", 300);
+        cover.artist_refs = vec![
+            ArtistRef {
+                name: "ASU Marching Band".into(),
+                ..ArtistRef::default()
+            },
+            ArtistRef {
+                name: "Queen".into(),
+                ..ArtistRef::default()
+            },
+        ]
+        .into();
+        assert_eq!(picked(&wanted, vec![cover], Proof::Name), None);
+    }
+
+    #[test]
+    fn a_plain_title_wins_over_a_guest_version() {
+        let wanted = song("bad guy", "Billie Eilish", 0);
+        let found = vec![
+            track("bad guy (with Justin Bieber)", "Billie Eilish", 195),
+            track("bad guy", "Billie Eilish", 194),
+        ];
+        assert_eq!(
+            picked(&wanted, found, Proof::Name).as_deref(),
+            Some("bad guy")
+        );
+    }
+
+    #[test]
+    fn a_drumless_cut_is_another_recording() {
+        let wanted = song("Get Lucky", "Daft Punk", 0);
+        let found = vec![track("Get Lucky (Drumless Edition)", "Daft Punk", 369)];
+        assert_eq!(picked(&wanted, found, Proof::Name), None);
     }
 
     #[test]
