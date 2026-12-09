@@ -18,6 +18,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - Library playlists open instantly and update in the background.
+- Albums, artists and playlists open instantly when the pointer rested on their link first.
 - Settings live in a commented `settings.toml` holding only what you changed.
 - Equalizer profiles are saved as one file each in the `equalizer` folder.
 - The Nix `programs.sonora.settings` option takes `settings.toml` tables, like `playback.gapless`.

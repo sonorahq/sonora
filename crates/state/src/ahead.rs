@@ -122,15 +122,19 @@ impl Ahead {
         let Some(catalog) = self.session.read(cx).catalog(Shelf::of(&id)) else {
             return;
         };
-        if !catalog.reads_ahead(peek.kind()) {
+        let skip = match &peek {
+            _ if !catalog.reads_ahead(peek.kind()) => Some("the provider reads none ahead"),
+            Peek::Album(id) if catalog.peek_album(id.as_str()).is_some() => Some("cached"),
+            Peek::Artist(id) if catalog.peek_artist(id.as_str()).is_some() => Some("cached"),
+            Peek::Playlist(_, rows) if *rows > ROWS => Some("too many rows"),
+            Peek::Playlist(id, _) if catalog.reading_ahead(id) => Some("already read"),
+            _ => None,
+        };
+        if let Some(reason) = skip {
+            log::debug!("ahead: skip {peek:?}, {reason}");
             return;
         }
-        let held = match &peek {
-            Peek::Album(id) => catalog.peek_album(id.as_str()).is_some(),
-            Peek::Artist(id) => catalog.peek_artist(id.as_str()).is_some(),
-            Peek::Playlist(id, rows) => *rows > ROWS || catalog.reading_ahead(id),
-        };
-        if held || !self.afford() {
+        if !self.afford() {
             return;
         }
         let row = match &peek {
