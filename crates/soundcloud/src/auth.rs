@@ -180,7 +180,7 @@ fn token_like(value: &str) -> bool {
 pub(crate) fn expiry(token: &str) -> Option<SystemTime> {
     let payload = URL_SAFE_NO_PAD.decode(token.split('.').nth(1)?).ok()?;
     let claims: serde_json::Value = serde_json::from_slice(&payload).ok()?;
-    Some(UNIX_EPOCH + Duration::from_secs(claims.get("exp")?.as_u64()?))
+    UNIX_EPOCH.checked_add(Duration::from_secs(claims.get("exp")?.as_u64()?))
 }
 
 fn path() -> PathBuf {
@@ -358,4 +358,22 @@ fn header(jar: &BTreeMap<String, String>, keep: impl Fn(&str) -> bool) -> String
         .map(|(name, value)| format!("{name}={value}"))
         .collect::<Vec<_>>()
         .join("; ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_expiry_past_what_the_clock_holds_reads_as_lasting() {
+        let token = |exp: u64| {
+            let claims = URL_SAFE_NO_PAD.encode(format!(r#"{{"exp":{exp}}}"#));
+            format!("head.{claims}.signature")
+        };
+        assert_eq!(expiry(&token(u64::MAX)), None);
+        assert_eq!(
+            expiry(&token(1_700_000_000)),
+            Some(UNIX_EPOCH + Duration::from_secs(1_700_000_000))
+        );
+    }
 }

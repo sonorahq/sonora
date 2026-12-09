@@ -25,7 +25,7 @@ use music::features::{
 };
 use music::{
     Arrival, Features, InputSource, MusicProvider, PromptSink, ProviderSession, Shape, SignIn,
-    SignInPrompt, WebSignIn,
+    SignInFailure, SignInProblem, SignInPrompt, WebSignIn,
 };
 
 pub use auth::CLIENT_ID_ENV;
@@ -75,6 +75,8 @@ impl SoundCloudProvider {
         match SoundCloudClient::connect(credentials, since).await {
             Ok((client, me)) => Ok(Some(session(client, wire::profile(&me)))),
             Err(error) if music::trouble::offline(&format!("{error:#}")) => Err(error),
+            // a refused account ends the session rather than being waited on to come back
+            Err(error) if refused(&error) => Err(error),
             Err(error) => {
                 log::warn!("soundcloud: the stored session is no longer usable: {error:#}");
                 Ok(None)
@@ -200,4 +202,13 @@ impl MusicProvider for SoundCloudProvider {
             style: Some(SIGN_IN_STYLE),
         })
     }
+}
+
+/// Whether SoundCloud refused the session itself, rather than failing to answer.
+fn refused(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause
+            .downcast_ref::<SignInFailure>()
+            .is_some_and(|failure| failure.0 == SignInProblem::Credentials)
+    })
 }

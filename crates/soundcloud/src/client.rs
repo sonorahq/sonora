@@ -103,8 +103,9 @@ struct Inner {
     http: reqwest::Client,
     credentials: RwLock<Credentials>,
     /// The sign-outs that came before this client connected, which its writes of the session
-    /// carry so none lands after the listener signed out.
-    since: u64,
+    /// carry so none lands after the listener signed out. None until SoundCloud named the
+    /// account, so cookies that turn out not to sign in never reach the disk.
+    since: Option<u64>,
     client_id: RwLock<String>,
     /// The signed-in user's numeric id, which write paths name.
     user: String,
@@ -130,7 +131,7 @@ impl SoundCloudClient {
             inner: Arc::new(Inner {
                 http,
                 credentials: RwLock::new(credentials),
-                since,
+                since: None,
                 client_id: RwLock::new(client_id),
                 user: String::new(),
                 revoked: AtomicBool::new(false),
@@ -147,6 +148,7 @@ impl SoundCloudClient {
             .to_string();
         let inner = Arc::get_mut(&mut client.inner).context("the client is already shared")?;
         inner.user = user.clone();
+        inner.since = Some(since);
         inner.credentials.get_mut().user = Some(user);
         auth::store(&*client.inner.credentials.read().await, since)?;
         Ok((client, me))
@@ -513,9 +515,7 @@ impl SoundCloudClient {
         if credentials.datadome() != before {
             log::debug!("soundcloud: datadome renewed its cookie");
         }
-        if let Err(error) = auth::store(&credentials, self.inner.since) {
-            log::warn!("soundcloud: {error:#}");
-        }
+        self.persist(&credentials);
     }
 
     /// Keeps the `datadome` cookie a check handed over, in the session and on disk.
@@ -524,7 +524,15 @@ impl SoundCloudClient {
         credentials
             .cookies
             .insert(auth::DATADOME.to_owned(), cookie.to_owned());
-        if let Err(error) = auth::store(&credentials, self.inner.since) {
+        self.persist(&credentials);
+    }
+
+    /// Writes the session to disk, once SoundCloud has accepted it.
+    fn persist(&self, credentials: &Credentials) {
+        let Some(since) = self.inner.since else {
+            return;
+        };
+        if let Err(error) = auth::store(credentials, since) {
             log::warn!("soundcloud: {error:#}");
         }
     }
