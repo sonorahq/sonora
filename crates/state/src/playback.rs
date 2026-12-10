@@ -1703,6 +1703,13 @@ impl Playback {
         if tracks.is_empty() {
             return playing.then_some(placement);
         }
+        if !self.local
+            && let Some(devices) = self.devices.as_ref().and_then(WeakEntity::upgrade)
+            && devices.read(cx).jam().is_some_and(|jam| !jam.owner)
+        {
+            devices.update(cx, |devices, cx| devices.enqueue_in_jam(&tracks, cx));
+            return None;
+        }
         // the device that plays keeps its own queue, whatever this one holds
         if let Some(sent) = self.queue_elsewhere(&tracks, cx) {
             let placed = match placement {
