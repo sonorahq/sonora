@@ -302,7 +302,7 @@ releases-incomplete = 일부 아티스트의 발매작을 불러오지 못했습
 song-fans = 팬
 song-fans-boards = 팬 순위표
 song-fans-top = 최다 재생
-song-fans-first = 최초 청취자
+song-fans-first = 초기 최다 재생
 song-fans-top-caption = 가장 많이 재생함
 song-fans-first-caption = 발매 후 첫 { $days ->
     [one] { $days }일
