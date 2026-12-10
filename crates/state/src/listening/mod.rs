@@ -12,7 +12,7 @@ mod wire;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
-use gpui::{App, Context, Entity, Task};
+use gpui::{App, Context, Entity, SharedString, Task};
 use music::features::IsrcLookup;
 use music::{Track, TrackId, TrackMeta};
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -107,6 +107,20 @@ struct Mark {
     upcoming: Vec<(TrackId, bool)>,
 }
 
+/// Playback here held for a song of the session that cannot play on this provider: one still
+/// being looked for, one this provider does not have, or one that failed to load. The hold stands
+/// until the session moves on, since nothing here is shared meanwhile, so playback let loose
+/// would take the listener through their own queue, away from everyone else.
+struct Hold {
+    /// Whichever id the song goes under here.
+    id: TrackId,
+    /// The song as the session names it, for what the listener is told.
+    song: SharedString,
+    /// `Playback::starts` when the hold began, so the listener starting another song here is
+    /// told apart from this app holding playback.
+    asked: u64,
+}
+
 /// The listener's Sonora Session: the link to the server, the room it reports, and the work of
 /// keeping playback here and in the session the same.
 pub struct Listening {
@@ -170,14 +184,8 @@ pub struct Listening {
     matches: Matches,
     /// The lookup of those songs under way.
     finding: Option<Task<()>>,
-    /// The session's song that cannot play here for now, by whichever id it goes under here:
-    /// one still being looked for, one this provider does not have, or one that failed to load.
-    /// Playback is held for as long as it stands, so nothing here wanders off the session.
-    stopped_for: Option<TrackId>,
-    /// `Playback::starts` when the hold on the session's song began, so the listener starting
-    /// another song here is told from this app holding playback. It is read only while
-    /// `stopped_for` stands, and set with it.
-    asked: u64,
+    /// The hold on playback while the session's song cannot play here.
+    hold: Option<Hold>,
     /// The song the listener was told the session plays and this app cannot, so they hear it
     /// once.
     told: Option<TrackId>,
@@ -241,8 +249,7 @@ impl Listening {
             reading: None,
             matches: Matches::default(),
             finding: None,
-            stopped_for: None,
-            asked: 0,
+            hold: None,
             told: None,
             cleaned: None,
             unplayable: HashSet::new(),
@@ -295,9 +302,9 @@ impl Listening {
         );
     }
 
-    /// Joins the session `code` names. Unless each member plays from its own provider, the
-    /// server checks that this app has an account for the session's, and the app switches to it
-    /// when another one is current.
+    /// Joins the session `code` names. The server checks that this app can listen to it: on the
+    /// provider signed in here where every member finds the others' songs on their own, else on
+    /// the session's, which the app switches to.
     pub fn join(&mut self, code: &str, cx: &mut Context<Self>) {
         let code: String = code.chars().filter(char::is_ascii_digit).collect();
         if code.len() != CODE_LENGTH || self.asking {
@@ -706,7 +713,7 @@ impl Listening {
         self.reading = None;
         self.matches.clear();
         self.finding = None;
-        self.stopped_for = None;
+        self.hold = None;
         self.told = None;
         self.cleaned = None;
         self.unplayable.clear();
@@ -746,7 +753,7 @@ impl Listening {
                 self.reading = None;
                 self.matches.clear();
                 self.finding = None;
-                self.stopped_for = None;
+                self.hold = None;
                 self.told = None;
                 self.cleaned = None;
                 self.unplayable.clear();
@@ -958,8 +965,9 @@ impl Listening {
                 "listening {}: the host moved on from a song it cannot play",
                 self.tag()
             );
-            self.stopped_for = None;
+            self.hold = None;
             self.told = None;
+            cx.notify();
             return self.share_here("skip", cx);
         }
         let state = match self.matches.localise(&state, &session, here) {
@@ -995,8 +1003,9 @@ impl Listening {
             self.waiting = Some(state);
             return;
         }
-        self.stopped_for = None;
+        self.hold = None;
         self.told = None;
+        cx.notify();
         if let (Some(wanted), Some(playing)) = (&wanted, &state.track) {
             self.tell_clean(wanted, playing, cx);
         }
@@ -1022,31 +1031,47 @@ impl Listening {
     /// this app starts by itself is counted in before the hold begins, so a song that failed to
     /// load here is never read as the host moving on.
     fn took_over(&self, cx: &App) -> bool {
-        self.stopped_for.is_some()
+        self.hold
+            .as_ref()
+            .is_some_and(|hold| self.playback.read(cx).starts() != hold.asked)
             && self.room.as_ref().is_some_and(Room::hosting)
-            && self.playback.read(cx).starts() != self.asked
     }
 
-    /// Holds playback here while the session plays `track`, which cannot play here for now: one
-    /// still being looked for, one this provider does not have, or one that failed to load. The
-    /// hold stands until the session moves on, since nothing here is shared meanwhile: playback
-    /// let loose would take the listener through their own queue, away from what everyone else
-    /// hears, without a word of it reaching them. Only the listener hosting the session can move
-    /// it off such a song, by starting another one here. The hold is said once.
+    /// Holds playback here while the session plays `track`, which cannot play here for now. Only
+    /// the listener hosting the session can move it off such a song, by starting another one
+    /// here, and the controls say as much while the hold stands. It is logged once.
     fn stop_for(&mut self, track: &Track, cx: &mut Context<Self>) {
         let Some(id) = track.id.clone() else {
             return;
         };
-        if self.stopped_for.as_ref() != Some(&id) {
+        if self.hold.as_ref().map(|hold| &hold.id) != Some(&id) {
             log::info!(
                 "listening {}: {} cannot play here, holding playback for it",
                 self.tag(),
                 track.name
             );
-            self.stopped_for = Some(id);
-            self.asked = self.playback.read(cx).starts();
+            self.hold = Some(Hold {
+                id,
+                song: track.name.clone().into(),
+                asked: self.playback.read(cx).starts(),
+            });
+            // the controls go dim with the hold, which a pause alone would not say
+            cx.notify();
         }
         self.pause_here(cx);
+    }
+
+    /// The session's song playback here is held for, so play, pause and seek do nothing until
+    /// the session moves on. The controls go dim and say which song it waits on.
+    pub fn held(&self) -> Option<&SharedString> {
+        self.hold.as_ref().map(|hold| &hold.song)
+    }
+
+    /// Whether moving to another song here is held too. Only the listener hosting the session
+    /// can move it off a song this service does not have, so for everyone else the whole
+    /// transport waits.
+    pub fn held_from_moving_on(&self) -> bool {
+        self.hold.is_some() && !self.room.as_ref().is_some_and(Room::hosting)
     }
 
     /// Stops playback here as this app's own doing rather than the listener's, so the pause is

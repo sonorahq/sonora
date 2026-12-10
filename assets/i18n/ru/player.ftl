@@ -68,6 +68,7 @@ devices-session-join = Присоединиться к сессии…
 devices-session-join-title = Присоединиться к сессии
 devices-session-join-detail = Введите код, которым с вами поделились
 devices-session-join-confirm = Присоединиться
+player-session-held = Ждём, пока сессия перейдёт дальше с «{ $name }»
 devices-session-code = Код сессии
 devices-session-code-menu = Показать код сессии
 devices-session-code-title = Код вашей сессии

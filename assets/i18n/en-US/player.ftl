@@ -67,6 +67,7 @@ devices-session-join = Join a Session…
 devices-session-join-title = Join a Session
 devices-session-join-detail = Enter the code a friend shared with you
 devices-session-join-confirm = Join
+player-session-held = Waiting until the Session moves on from { $name }
 devices-session-code = Session code
 devices-session-code-menu = Show Session code
 devices-session-code-title = Your Session code

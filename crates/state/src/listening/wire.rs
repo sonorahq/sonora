@@ -166,7 +166,7 @@ pub struct Member {
 
 impl Member {
     /// Whether their app can do `feature`.
-    pub fn can(&self, feature: Feature) -> bool {
+    pub(crate) fn can(&self, feature: Feature) -> bool {
         self.features
             .iter()
             .any(|listed| Feature::read(listed) == Some(feature))
