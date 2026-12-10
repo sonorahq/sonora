@@ -1102,39 +1102,50 @@ impl Listening {
     /// Playback here as the session sees it. A local file stands for nothing shared, and a song
     /// found here for another provider's goes as the track the session carries it as.
     fn snapshot(&self, cx: &App) -> Shared {
-        let queue = self.queue.read(cx);
-        let playback = self.playback.read(cx);
-        let public_art = self.session.read(cx).public_art();
+        let (track, sent) = self.carried(self.shared.as_ref(), cx);
         let (session, here) = self.providers(cx).unwrap_or_default();
-        let carried =
-            |track: &Track| match track.id.as_ref().and_then(|id| self.matches.shared_as(id)) {
-                Some(shared) => shared.clone(),
-                None => Carried::new(outgoing(track, public_art), here),
-            };
-        let sent = shared_upcoming(queue)
-            .into_iter()
-            .map(|(track, queued)| (carried(&track), queued))
-            .collect();
         let sent = match &self.shared {
             Some(shared) => self.matches.keep_unfound(sent, shared, &session, here),
             None => sent,
         };
         let (upcoming, queued) = sent.into_iter().unzip::<_, _, Vec<_>, Vec<_>>();
+        let playback = self.playback.read(cx);
         Shared {
-            track: queue
-                .current()
-                .filter(|track| shareable(track))
-                .map(carried),
+            track,
             upcoming,
-            queued: queued
-                .into_iter()
-                .enumerate()
-                .filter_map(|(index, queued)| queued.then_some(index))
-                .collect(),
+            queued: marked(queued),
             playing: playback.wants_playing(),
             position: playback.live_position().as_millis() as u64,
             at: 0,
         }
+    }
+
+    /// What plays here and what is queued here, each as the session's own copy of it where the
+    /// session has one. The tracks are paired with `shared` in play order, the one playing
+    /// first, so two of the session's songs that were found here as the same track still go
+    /// back as themselves. A track the session does not carry goes as this provider's own.
+    fn carried(
+        &self,
+        shared: Option<&Shared>,
+        cx: &App,
+    ) -> (Option<Carried>, Vec<(Carried, bool)>) {
+        let queue = self.queue.read(cx);
+        let (session, here) = self.providers(cx).unwrap_or_default();
+        let public_art = self.session.read(cx).public_art();
+        let mut pairing = self.matches.pairing(shared, &session, here);
+        let mut carried = |track: &Track| match track.id.as_ref().and_then(|id| pairing.take(id)) {
+            Some(carried) => carried,
+            None => Carried::new(outgoing(track, public_art), here),
+        };
+        let track = queue
+            .current()
+            .filter(|track| shareable(track))
+            .map(&mut carried);
+        let upcoming = shared_upcoming(queue)
+            .into_iter()
+            .map(|(track, queued)| (carried(&track), queued))
+            .collect();
+        (track, upcoming)
     }
 
     /// Compares playback here with the session's every `CHECK`. A state held back for the track
@@ -1300,6 +1311,15 @@ fn upcoming_ids(queue: &Queue) -> Vec<(TrackId, bool)> {
         .shared_upcoming(WINDOW)
         .take(UPCOMING)
         .filter_map(|(track, queued)| Some((track.id.clone()?, queued)))
+        .collect()
+}
+
+/// Which of the upcoming tracks were queued by hand, by index, the way a state carries it.
+fn marked(queued: Vec<bool>) -> Vec<usize> {
+    queued
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, queued)| queued.then_some(index))
         .collect()
 }
 

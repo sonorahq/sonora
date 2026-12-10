@@ -180,6 +180,26 @@ impl Matches {
         self.shared_as.get(id)
     }
 
+    /// A reader that gives each track playing or queued here the session's own copy of it,
+    /// pairing them in order with `shared`. Two session tracks that were found here as the
+    /// same song, as an original and its remaster can be, each go back as themselves rather
+    /// than both as whichever was found last.
+    pub fn pairing<'a>(
+        &'a self,
+        shared: Option<&'a Shared>,
+        session: &str,
+        here: &str,
+    ) -> Pairing<'a> {
+        Pairing {
+            matches: self,
+            session: shared
+                .into_iter()
+                .flat_map(|state| state.track.iter().chain(&state.upcoming))
+                .map(|carried| (self.here_id(carried, session, here), carried, false))
+                .collect(),
+        }
+    }
+
     /// The upcoming tracks to share, given the ones in the queue here. While those are the
     /// session's upcoming tracks this provider has, in the same order and marks, the session
     /// keeps the ones not found here as well, so a member who lacks a song does not take it
@@ -226,6 +246,32 @@ impl Matches {
                     .map(|track| Carried::new(track, here)),
             ),
             None => Some(Some(carried.clone())),
+        }
+    }
+}
+
+/// The session's own copy of each track playing or queued here, handed out in play order.
+pub(super) struct Pairing<'a> {
+    matches: &'a Matches,
+    /// Every track of the session's state, with the id it goes under here and whether it has
+    /// been handed out already.
+    session: Vec<(Option<TrackId>, &'a Carried, bool)>,
+}
+
+impl Pairing<'_> {
+    /// The session's copy of the track `id` here: the first one of its state not handed out
+    /// yet that was found as this track, else whatever this track was last found as.
+    pub fn take(&mut self, id: &TrackId) -> Option<Carried> {
+        let next = self
+            .session
+            .iter_mut()
+            .find(|(found, _, taken)| !*taken && found.as_ref() == Some(id));
+        match next {
+            Some((_, carried, taken)) => {
+                *taken = true;
+                Some((*carried).clone())
+            }
+            None => self.matches.shared_as(id).cloned(),
         }
     }
 }
@@ -424,5 +470,27 @@ mod tests {
             matches.localise(&shared, "spotify", "deezer"),
             Localised::Missing(_)
         ));
+    }
+
+    /// Two releases of one song can be found here as the same track. Each session track still
+    /// goes back as itself, so a member that shared the original is not moved to the remaster.
+    #[test]
+    fn each_session_track_goes_back_as_itself() {
+        let shared = state(
+            carried("original", "spotify"),
+            vec![carried("remaster", "spotify")],
+            vec![],
+        );
+        let mut matches = Matches::default();
+        for wanted in matches.wanted(&shared, "spotify", "deezer") {
+            matches.record(wanted, Found::Here(Box::new(track("one-dz"))));
+        }
+        let one = TrackId::Provider("one-dz".into());
+        assert_eq!(matches.shared_as(&one).unwrap().name, "remaster");
+        let mut pairing = matches.pairing(Some(&shared), "spotify", "deezer");
+        assert_eq!(pairing.take(&one).unwrap().name, "original");
+        assert_eq!(pairing.take(&one).unwrap().name, "remaster");
+        // a song the session does not have goes as whatever it was last found as
+        assert_eq!(pairing.take(&one).unwrap().name, "remaster");
     }
 }
