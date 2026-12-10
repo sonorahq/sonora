@@ -14,6 +14,7 @@ const JAM_JOIN: &str = "/social-connect/v2/sessions/join";
 const JAM_CURRENT: &str = "/social-connect/v2/sessions/current";
 const JAM_START: &str = "/social-connect/v2/sessions/current_or_new";
 const JAM_INFO: &str = "/social-connect/v2/sessions/info";
+const JAM_SESSIONS: &str = "/social-connect/v2/sessions";
 const JAM_ACTIONS: &str = "/social-connect/v3/sessions";
 
 #[derive(prost::Message, Deserialize)]
@@ -224,6 +225,47 @@ impl Session {
         );
         self.jam_request(Method::POST, &path, connection).await?;
         Ok(())
+    }
+
+    /// Asks a joined Jam to append `uri` to its shared queue. The entry carries `uid` under
+    /// `marker` too, so it can be recognised after a host renumbers it. An accepted request does
+    /// not prove the host queued it; only the next shared queue shows that.
+    pub async fn add_to_jam_queue(
+        &self,
+        id: &str,
+        device: &str,
+        uri: &str,
+        uid: &str,
+        marker: &str,
+    ) -> Result<()> {
+        let body = serde_json::json!({
+            "command": {
+                "endpoint": "add_to_queue",
+                "track": {
+                    "uri": uri,
+                    "uid": uid,
+                    "provider": "queue",
+                    "metadata": { "is_queued": "true", (marker): uid },
+                },
+            },
+        });
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert(
+            reqwest::header::CONTENT_TYPE,
+            reqwest::header::HeaderValue::from_static("application/json"),
+        );
+        let path = format!(
+            "{}/{}/commands/from/{}",
+            JAM_SESSIONS,
+            component(id),
+            component(device)
+        );
+        let reply = http::send(self, Method::POST, &path, headers, body.to_string().into()).await?;
+        let reply: serde_json::Value = serde_json::from_slice(&reply)?;
+        match reply.get("status").and_then(serde_json::Value::as_str) {
+            Some("RECOVERED" | "SUCCESS") => Ok(()),
+            _ => anyhow::bail!("the jam rejected the queue addition"),
+        }
     }
 
     async fn read_jam(
