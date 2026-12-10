@@ -5,6 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use futures::future::join_all;
 use logic::matching::{self, Here};
@@ -16,6 +17,16 @@ use super::wire::{Carried, Shared};
 /// How many songs one lookup looks for before what it found is applied, so the track playing
 /// does not wait for the whole queue.
 const BATCH: usize = 4;
+/// How long one song may be looked for before the lookup counts as failed, so a provider that
+/// never answers does not leave the listener waiting on it.
+const TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a failed lookup waits before it goes out again, by how many times it has failed. A
+/// song whose lookups all failed counts as one this provider does not have.
+const BACKOFF: &[Duration] = &[
+    Duration::from_secs(1),
+    Duration::from_secs(5),
+    Duration::from_secs(20),
+];
 
 /// A track of another provider, as the session names it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -40,6 +51,17 @@ pub(super) enum Localised {
     Missing(Track),
 }
 
+/// What looking for one song came back with. A lookup that failed is told apart from a song
+/// this provider does not have, since it is still there to be found once the provider answers.
+pub(super) enum Found {
+    /// The song as it plays here, boxed to keep the outcome of a lookup small.
+    Here(Box<Track>),
+    /// Nothing on this provider is the song.
+    Missing,
+    /// The lookup itself failed, or took too long.
+    Failed,
+}
+
 /// What every foreign track of the session was found as here.
 #[derive(Default)]
 pub(super) struct Matches {
@@ -47,12 +69,15 @@ pub(super) struct Matches {
     found: HashMap<Foreign, Option<Track>>,
     /// The session's copy of each track found here, by its id here.
     shared_as: HashMap<TrackId, Carried>,
+    /// How many times a song's lookup failed, and when the next one may go out.
+    failed: HashMap<Foreign, (usize, Instant)>,
 }
 
 impl Matches {
     pub fn clear(&mut self) {
         self.found.clear();
         self.shared_as.clear();
+        self.failed.clear();
     }
 
     /// The foreign tracks of `state` not looked for yet, the one playing first, no more than
@@ -65,23 +90,53 @@ impl Matches {
             .chain(&state.upcoming)
             .filter_map(|carried| {
                 let foreign = foreign(carried, session, here)?;
-                (!self.found.contains_key(&foreign) && seen.insert(foreign.clone())).then(|| {
-                    Wanted {
-                        foreign,
-                        carried: carried.clone(),
-                    }
+                let left = !self.found.contains_key(&foreign) && self.due(&foreign);
+                (left && seen.insert(foreign.clone())).then(|| Wanted {
+                    foreign,
+                    carried: carried.clone(),
                 })
             })
             .take(BATCH)
             .collect()
     }
 
-    /// Keeps what a lookup found for `wanted`.
-    pub fn record(&mut self, wanted: Wanted, track: Option<Track>) {
+    /// Keeps what looking for `wanted` came back with. A failed lookup is kept for later,
+    /// until it has failed as often as `BACKOFF` allows.
+    pub fn record(&mut self, wanted: Wanted, found: Found) {
+        let track = match found {
+            Found::Here(track) => Some(*track),
+            Found::Missing => None,
+            Found::Failed => {
+                let tries = self.tries(&wanted.foreign) + 1;
+                match BACKOFF.get(tries - 1) {
+                    Some(wait) => {
+                        let next = Instant::now() + *wait;
+                        self.failed.insert(wanted.foreign, (tries, next));
+                        return;
+                    }
+                    // a provider that keeps failing is taken to be one without the song,
+                    // rather than hold the session's queue up for the rest of the session
+                    None => None,
+                }
+            }
+        };
+        self.failed.remove(&wanted.foreign);
         if let Some(id) = track.as_ref().and_then(|track| track.id.clone()) {
             self.shared_as.insert(id, wanted.carried);
         }
         self.found.insert(wanted.foreign, track);
+    }
+
+    /// Whether a song whose lookup failed may be looked for again by now.
+    fn due(&self, foreign: &Foreign) -> bool {
+        self.failed
+            .get(foreign)
+            .is_none_or(|(_, next)| *next <= Instant::now())
+    }
+
+    /// How many times looking for `foreign` failed in a row.
+    fn tries(&self, foreign: &Foreign) -> usize {
+        self.failed.get(foreign).map_or(0, |(tries, _)| *tries)
     }
 
     /// `state` with this provider's track in place of every foreign one.
@@ -176,13 +231,14 @@ impl Matches {
 }
 
 /// Looks for every song of `wanted` on the provider `here` signed in here, at once. A song that
-/// cannot be looked for, or whose search failed, counts as not found.
+/// cannot be looked for at all counts as one this provider does not have, while a lookup that
+/// failed or ran past `TIMEOUT` is one to try again.
 pub(super) async fn find(
     wanted: Vec<Wanted>,
     here: &'static str,
     api: Arc<dyn MusicApi>,
     isrc: Option<Arc<dyn IsrcLookup>>,
-) -> Vec<(Wanted, Option<Track>)> {
+) -> Vec<(Wanted, Found)> {
     let place = Here {
         provider: music::credentials::kind(here),
         api: api.as_ref(),
@@ -190,12 +246,21 @@ pub(super) async fn find(
     };
     let found = join_all(wanted.iter().map(|wanted| async {
         // no origin: another account of the same provider keeps its ids apart from this one's
-        let song = SongRef::of(&wanted.carried)?;
-        matching::find(&song, place)
-            .await
-            .inspect_err(|error| log::warn!("listening: cannot look for {}: {error:#}", song.title))
-            .ok()
-            .flatten()
+        let Some(song) = SongRef::of(&wanted.carried) else {
+            return Found::Missing;
+        };
+        match tokio::time::timeout(TIMEOUT, matching::find(&song, place)).await {
+            Ok(Ok(Some(track))) => Found::Here(Box::new(track)),
+            Ok(Ok(None)) => Found::Missing,
+            Ok(Err(error)) => {
+                log::warn!("listening: cannot look for {}: {error:#}", song.title);
+                Found::Failed
+            }
+            Err(_) => {
+                log::warn!("listening: looking for {} took too long", song.title);
+                Found::Failed
+            }
+        }
     }))
     .await;
     wanted.into_iter().zip(found).collect()
@@ -258,11 +323,11 @@ mod tests {
         );
         let mut matches = Matches::default();
         for wanted in matches.wanted(&shared, "spotify", "deezer") {
-            let here = match wanted.carried.name.as_str() {
-                "b" => None,
-                name => Some(track(&format!("{name}-dz"))),
+            let found = match wanted.carried.name.as_str() {
+                "b" => Found::Missing,
+                name => Found::Here(Box::new(track(&format!("{name}-dz")))),
             };
-            matches.record(wanted, here);
+            matches.record(wanted, found);
         }
         (matches, shared)
     }
@@ -330,5 +395,34 @@ mod tests {
         let kept = matches.keep_unfound(sent, &shared, "spotify", "deezer");
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].0.from("spotify"), "deezer");
+    }
+
+    /// A failed lookup is not an answer about the song, so it goes out again rather than leave
+    /// the song missing for the rest of the session.
+    #[test]
+    fn a_failed_lookup_is_tried_again_and_then_given_up_on() {
+        let shared = state(carried("a", "spotify"), vec![], vec![]);
+        let mut matches = Matches::default();
+        for _ in 0..BACKOFF.len() {
+            let wanted = matches.wanted(&shared, "spotify", "deezer");
+            assert_eq!(wanted.len(), 1, "a failed lookup is still wanted");
+            matches.record(wanted.into_iter().next().unwrap(), Found::Failed);
+            // the next one waits for its backoff
+            assert!(matches.wanted(&shared, "spotify", "deezer").is_empty());
+            matches
+                .failed
+                .values_mut()
+                .for_each(|(_, next)| *next = Instant::now());
+        }
+        let wanted = matches.wanted(&shared, "spotify", "deezer");
+        matches.record(wanted.into_iter().next().unwrap(), Found::Failed);
+        assert!(
+            matches.wanted(&shared, "spotify", "deezer").is_empty(),
+            "a provider that keeps failing counts as one without the song"
+        );
+        assert!(matches!(
+            matches.localise(&shared, "spotify", "deezer"),
+            Localised::Missing(_)
+        ));
     }
 }

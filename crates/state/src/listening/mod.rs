@@ -23,7 +23,7 @@ use crate::{
     AppSettings, Io, Outcome, Playback, Queue, Session, SessionEvent, SessionState, Toasts,
 };
 use link::{Heard, Link};
-use matches::{Localised, Matches};
+use matches::{Found, Localised, Matches};
 use wire::{Carried, Reason, Reply, Request, Shared, VERSION};
 
 /// How many digits a session code has.
@@ -814,15 +814,15 @@ impl Listening {
                     return;
                 }
                 let mut fresh = false;
-                for (wanted, track) in found.unwrap_or_default() {
-                    if let Some(track) = &track
+                for (wanted, found) in found.unwrap_or_default() {
+                    if let Found::Here(track) = &found
                         && let Some(id) = &track.id
                     {
                         // found with this account, so it needs no copy of its own
-                        this.own.insert(id.clone(), Some(track.clone()));
+                        this.own.insert(id.clone(), Some((**track).clone()));
                         fresh = true;
                     }
-                    this.matches.record(wanted, track);
+                    this.matches.record(wanted, found);
                 }
                 let Some(shared) = this.shared.clone() else {
                     return;
