@@ -310,8 +310,8 @@ fn invite(url: &str) -> Option<String> {
 /// Jam details and the session ID needed for membership changes.
 #[derive(PartialEq, Eq)]
 pub(super) struct Read {
-    jam: Jam,
-    id: String,
+    pub(super) jam: Jam,
+    pub(super) id: String,
 }
 
 /// Converts one decoded session, retaining owner-only invite links.
@@ -366,7 +366,7 @@ fn read_social(session: SocialSession, own: &str) -> Read {
 }
 
 /// Checks that a nonempty ID contains only allowed URL path characters.
-fn is_path_id(id: &str, extra: &str) -> bool {
+pub(super) fn is_path_id(id: &str, extra: &str) -> bool {
     !id.is_empty()
         && id
             .chars()
