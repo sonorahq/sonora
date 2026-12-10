@@ -30,6 +30,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Settings previews show the song playing, or the last one you played.
 - Compact sidebar covers open their page, and album and playlist menus offer Play.
 - Library playlists open instantly and update in the background.
 - Albums, artists and playlists open instantly when the pointer rested on their link first.
