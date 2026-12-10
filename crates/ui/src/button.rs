@@ -221,6 +221,12 @@ impl Button {
         INSET * 2. + BORDER * 2. + ICON + label
     }
 
+    /// How wide this button draws as a regular, bordered one with an icon: `Button::width` of
+    /// the label it has, for a caller fitting buttons whose labels differ into known space.
+    pub fn measure(&self, window: &Window) -> Pixels {
+        Self::width(self.label.clone(), window)
+    }
+
     /// Names the button for screen readers in place of its label, which is then read after the
     /// name. A picker passes the setting it changes, so the current choice is not its only name.
     pub fn name(mut self, name: impl Into<SharedString>) -> Self {

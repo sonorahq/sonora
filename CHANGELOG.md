@@ -14,6 +14,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Songs, Liked Songs, History, Radio and Releases show the accent colour behind the header.
 - Keep a file's date when editing its tags, so it holds its place.
 - Remove songs you already played from the queue history.
+- A song's page tells your plays, like date, playlists and download of it.
+- Song pages show the first comments, and seed a radio from the header.
+- SoundCloud song pages draw the waveform, and comments pop up along it.
+- Times and links in a SoundCloud song's description can be pressed.
+- YouTube Music song pages name the album and every artist.
 - Sign in to SoundCloud to play your likes, playlists, albums and followed artists.
 - SoundCloud artist pages list their singles and playlists, loading more as you scroll.
 - A SoundCloud song's album name opens the album it came out on.
@@ -39,10 +44,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Local releases sort by their full tagged date, not only the year.
 - Search suggestions show songs, artists and albums as each one arrives.
 - A song's page leaves out genres, tempo and other details its service lacks.
+- Song pages are redesigned around the song's album, credits and similar songs.
 - Liked songs start at once from their pin once the library has loaded.
 
 ### Fixed
 
+- A name written with reversed text no longer flips the line it is in.
 - Search suggestions no longer offer artists whose page opens nothing.
 - The buttons on the Customize panels page sit centred in full rows instead of leaning to one side.
 - Notifications slide out from the player bar in every layout and keep clear of the fullscreen player's controls and the cover view's buttons.

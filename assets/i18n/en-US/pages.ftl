@@ -193,17 +193,28 @@ search-saved =
 # song page
 song-eyebrow = Song
 song-view-album = View album
-song-about = About this song
-song-album = Album
+song-on-album = On { $album }
+song-similar = More like this
+song-waveform = Waveform
+song-yours = Yours
+song-yours-plays = { $count ->
+    [one] Played once
+   *[other] Played { $count } times
+}
+song-yours-liked = Liked on { $date }
+song-yours-offline = Plays without a connection
+song-yours-playlists = { $count ->
+    [one] In your playlist
+   *[other] In your playlists
+}
 song-album-artist = Album artist
-song-released = Released
-song-streams = Streams
+song-streams-count = { $count ->
+    [one] { $shown } stream
+   *[other] { $shown } streams
+}
 song-description = Description
 song-position = Position
 song-label = Label
-song-popularity = Popularity
-song-disc-track = Disc { $disc }, track { $track }
-song-track = Track { $track }
 song-credits = Credits
 song-performed-by = Performed by
 song-credits-performance = Performers
@@ -237,16 +248,10 @@ song-role-soloist = Soloist
 song-role-choir = Choir
 song-role-chorus-master = Chorus master
 song-role-concertmaster = Concertmaster
-song-details = Genres & details
-song-genres = Genres
 song-tempo = Tempo
-song-moods = Moods
-song-tags = Tags
 song-language = Language
-song-content = Content
 song-explicit = Explicit
 song-local = Local file
-song-clean = Clean
 artist-about = About the artist
 artist-about-fallback = Explore the artist's popular songs and releases.
 artist-about-open = Go to artist

@@ -754,9 +754,6 @@ impl Root {
                     artist.update(cx, |view, cx| view.escape(cx));
                 }
             }
-            Destination::Song(_) => {
-                self.screens.song.update(cx, |view, cx| view.escape(cx));
-            }
             Destination::Customize => customize::done(cx),
             _ => {}
         }

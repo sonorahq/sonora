@@ -12,6 +12,7 @@ mod links;
 mod playback;
 mod segments;
 mod transcoding;
+mod waveform;
 mod wire;
 
 use std::sync::Arc;
@@ -21,7 +22,7 @@ use async_trait::async_trait;
 use music::features::{
     AccountPages, CollectionRadio, CommentLikes, CommentWriting, Comments, FixedCovers, Playcounts,
     PlaylistArrival, PlaylistCovers, PlaylistOrder, PlaylistVisibility, Qualities, Radio, Reposts,
-    ServerShares, TrackOpensDetails,
+    ServerShares, TrackOpensDetails, Waveforms,
 };
 use music::{
     Arrival, Features, InputSource, MusicProvider, PromptSink, ProviderSession, Shape, SignIn,
@@ -106,6 +107,7 @@ fn session(client: SoundCloudClient, profile: music::UserProfile) -> ProviderSes
             .with::<dyn CommentLikes>(api.clone())
             .with::<dyn CommentWriting>(api.clone())
             .with::<dyn Reposts>(api.clone())
+            .with::<dyn Waveforms>(api.clone())
             .fact(Playcounts)
             // a playlist's rows carry no date, and new tracks go to the end
             .fact(PlaylistArrival(Arrival::OldestFirst))
