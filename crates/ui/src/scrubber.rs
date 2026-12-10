@@ -446,15 +446,7 @@ impl RenderOnce for Scrubber {
                                     .flex()
                                     .items_center()
                                     .child(
-                                        // a clock fits the bubble, and a longer label such as a
-                                        // chapter title stays on one line, cut where it would
-                                        // run too wide
                                         div()
-                                            .flex_none()
-                                            .max_w(bubble_width * BUBBLE_WIDEST)
-                                            .overflow_hidden()
-                                            .whitespace_nowrap()
-                                            .text_ellipsis()
                                             .px_1p5()
                                             .rounded_md()
                                             .bg(popover)
@@ -538,7 +530,15 @@ impl RenderOnce for Scrubber {
                                     .flex()
                                     .justify_center()
                                     .child(
+                                        // a clock fits the bubble, and a longer label such as a
+                                        // chapter title stays on one line, cut where it would
+                                        // run too wide
                                         div()
+                                            .flex_none()
+                                            .max_w(bubble_width * BUBBLE_WIDEST)
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .text_ellipsis()
                                             .px_1p5()
                                             .rounded_md()
                                             .bg(popover)
