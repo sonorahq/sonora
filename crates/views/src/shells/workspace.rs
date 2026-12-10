@@ -457,6 +457,8 @@ impl Render for Workspace {
                 .into_any_element(),
         };
 
+        // The full height matters only where the root lays the workspace out cached, on its own,
+        // and leaves it no flex line to grow in.
         div()
             .id("workspace")
             .role(Role::Main)
@@ -464,6 +466,7 @@ impl Render for Workspace {
             .flex()
             .flex_col()
             .w_full()
+            .h_full()
             .flex_1()
             .min_h_0()
             .key_context(super::shell_context(WORKSPACE_CONTEXT))

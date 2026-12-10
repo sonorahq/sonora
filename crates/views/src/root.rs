@@ -1579,11 +1579,18 @@ impl Render for Root {
         if cx.try_global::<ShellSwap>().is_none_or(|was| *was != swap) {
             cx.set_global(swap);
         }
-        // A settled player replays while the ambient field under it drifts. Every move between
+        // A settled shell replays while something inside it redraws alone: the ambient field
+        // under the player, or the page and the lyrics sheet in the workspace. Every move between
         // the shells renders it whole, since a cached view would replay the opacity and zoom it
         // was cached under.
         let settled = zooming == 0. && hidden == 0. && left.is_none();
         let shell = match self.view {
+            RootView::Workspace if settled => self
+                .shells
+                .workspace
+                .clone()
+                .cached(StyleRefinement::default().flex_1().min_h_0().w_full())
+                .into_any_element(),
             RootView::Workspace => self.shells.workspace.clone().into_any_element(),
             RootView::Fullscreen if settled => self
                 .shells
