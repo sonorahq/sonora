@@ -49,6 +49,8 @@ pub(super) enum Localised {
     Pending(Track),
     /// Nothing here is the song playing in the session.
     Missing(Track),
+    /// The song could not be looked for at all, so whether this provider has it is unknown.
+    Unchecked(Track),
 }
 
 /// What looking for one song came back with. A lookup that failed is told apart from a song
@@ -72,6 +74,9 @@ pub(super) struct Matches {
     shared_as: HashMap<TrackId, Carried>,
     /// How many times a song's lookup failed, and when the next one may go out.
     failed: HashMap<Foreign, (usize, Instant)>,
+    /// The songs given up on after every lookup for them failed, which the listener hears as
+    /// something else than a song this provider does not have.
+    gave_up: HashSet<Foreign>,
 }
 
 impl Wanted {
@@ -86,6 +91,7 @@ impl Matches {
         self.found.clear();
         self.shared_as.clear();
         self.failed.clear();
+        self.gave_up.clear();
     }
 
     /// The foreign tracks of `state` not looked for yet, the one playing first, no more than
@@ -124,7 +130,10 @@ impl Matches {
                     }
                     // a provider that keeps failing is taken to be one without the song,
                     // rather than hold the session's queue up for the rest of the session
-                    None => None,
+                    None => {
+                        self.gave_up.insert(wanted.foreign.clone());
+                        None
+                    }
                 }
             }
         };
@@ -142,6 +151,12 @@ impl Matches {
             .is_none_or(|(_, next)| *next <= Instant::now())
     }
 
+    /// Whether the song was given up on because its lookups kept failing, rather than answered
+    /// for by the provider.
+    fn unchecked(&self, carried: &Carried, session: &str, here: &str) -> bool {
+        foreign(carried, session, here).is_some_and(|foreign| self.gave_up.contains(&foreign))
+    }
+
     /// How many times looking for `foreign` failed in a row.
     fn tries(&self, foreign: &Foreign) -> usize {
         self.failed.get(foreign).map_or(0, |(tries, _)| *tries)
@@ -152,7 +167,12 @@ impl Matches {
         let track = match &state.track {
             Some(carried) => match self.here(carried, session, here) {
                 Some(Some(track)) => Some(track),
-                Some(None) => return Localised::Missing(carried.track.clone()),
+                Some(None) => {
+                    return match self.unchecked(carried, session, here) {
+                        true => Localised::Unchecked(carried.track.clone()),
+                        false => Localised::Missing(carried.track.clone()),
+                    };
+                }
                 None => return Localised::Pending(carried.track.clone()),
             },
             None => None,
@@ -535,7 +555,7 @@ mod tests {
         );
         assert!(matches!(
             matches.localise(&shared, "spotify", "deezer"),
-            Localised::Missing(_)
+            Localised::Unchecked(_)
         ));
     }
 

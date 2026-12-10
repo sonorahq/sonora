@@ -159,9 +159,11 @@ pub struct Listening {
     /// one still being looked for, one this provider does not have, or one that failed to load.
     /// Playback stops for it once, so a listener who presses play again is not held down.
     stopped_for: Option<TrackId>,
-    /// The song the listener was told the session plays without this provider having it, so
-    /// they hear it once.
+    /// The song the listener was told the session plays and this app cannot, so they hear it
+    /// once.
     told: Option<TrackId>,
+    /// The song the listener was told plays here as a clean copy, so they hear that once too.
+    cleaned: Option<TrackId>,
     /// The session's songs that failed to load here. They are not loaded again, so a failure of
     /// this app's own, such as a region or a tier, never takes the song from the others.
     unplayable: HashSet<TrackId>,
@@ -222,6 +224,7 @@ impl Listening {
             finding: None,
             stopped_for: None,
             told: None,
+            cleaned: None,
             unplayable: HashSet::new(),
         }
     }
@@ -684,6 +687,7 @@ impl Listening {
         self.finding = None;
         self.stopped_for = None;
         self.told = None;
+        self.cleaned = None;
         self.unplayable.clear();
         self.clocked = false;
         cx.notify();
@@ -723,6 +727,7 @@ impl Listening {
                 self.finding = None;
                 self.stopped_for = None;
                 self.told = None;
+                self.cleaned = None;
                 self.unplayable.clear();
                 // what plays here is another provider's now, so the session is played anew and
                 // the others see where this app listens
@@ -914,6 +919,8 @@ impl Listening {
             return;
         };
         self.find(&state, cx);
+        // the song as the session shares it, to hold what plays here against
+        let wanted = state.track.as_ref().map(|carried| carried.track.clone());
         let state = match self.matches.localise(&state, &session, here) {
             Localised::Ready(local) => local,
             Localised::Pending(track) => {
@@ -923,7 +930,13 @@ impl Listening {
             }
             Localised::Missing(track) => {
                 self.stop_for(&track, cx);
-                self.tell_missing(&track, cx);
+                self.tell_about(&track, Outcome::Info, "toast-session-not-here", cx);
+                self.waiting = Some(state);
+                return;
+            }
+            Localised::Unchecked(track) => {
+                self.stop_for(&track, cx);
+                self.tell_about(&track, Outcome::Warning, "toast-session-lookup-failed", cx);
                 self.waiting = Some(state);
                 return;
             }
@@ -943,6 +956,9 @@ impl Listening {
         }
         self.stopped_for = None;
         self.told = None;
+        if let (Some(wanted), Some(playing)) = (&wanted, &state.track) {
+            self.tell_clean(wanted, playing, cx);
+        }
         self.read_own(&state, cx);
         // a track that plays here already, as one this app started does, needs no copy first
         let current = state.track.as_ref().and_then(|track| track.id.as_ref());
@@ -991,16 +1007,36 @@ impl Listening {
         });
     }
 
-    /// Tells the listener once that the session plays a song this provider does not have.
-    fn tell_missing(&mut self, track: &Track, cx: &mut Context<Self>) {
+    /// Tells the listener once what keeps the session's song from playing here, so a song the
+    /// session stays on does not say the same thing over and over.
+    fn tell_about(
+        &mut self,
+        track: &Track,
+        outcome: Outcome,
+        key: &'static str,
+        cx: &mut Context<Self>,
+    ) {
         if track.id.is_none() || self.told == track.id {
             return;
         }
         self.told = track.id.clone();
+        Toasts::about(outcome, key, track.name.clone(), cx);
+    }
+
+    /// Tells the listener once that the session shares the explicit copy of the song and only a
+    /// clean one is here, so the words they hear are muted while the others' are not.
+    fn tell_clean(&mut self, wanted: &Track, playing: &Carried, cx: &mut Context<Self>) {
+        if !wanted.explicit || playing.explicit || playing.id.is_none() {
+            return;
+        }
+        if self.cleaned == playing.id {
+            return;
+        }
+        self.cleaned = playing.id.clone();
         Toasts::about(
-            Outcome::Info,
-            "toast-session-not-here",
-            track.name.clone(),
+            Outcome::Warning,
+            "toast-session-clean-only",
+            wanted.name.clone(),
             cx,
         );
     }
@@ -1376,6 +1412,12 @@ impl Listening {
         );
         self.unplayable.insert(failed);
         self.stop_for(&carried.track, cx);
+        self.tell_about(
+            &carried.track,
+            Outcome::Info,
+            "toast-session-track-failed",
+            cx,
+        );
         self.waiting = Some(shared);
     }
 
