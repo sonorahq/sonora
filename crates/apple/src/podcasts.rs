@@ -23,12 +23,14 @@ const SHOW: &str = "podcast:";
 const EPISODE: &str = "episode:";
 /// The most episodes Apple sends a page.
 const PAGE: &str = "100";
-/// The most pages of episodes read before a show is taken as whole.
-const MAX_PAGES: usize = 20;
 /// How many shows a search or a chart lists.
 const HITS: &str = "25";
 /// The account's followed shows.
 const LIBRARY: &str = "/me/library/podcasts";
+/// The most followed shows Apple sends a page.
+const LIBRARY_PAGE: &str = "60";
+/// What a `next` link starts with in front of the path the gateway takes.
+const VERSION: &str = "/v1";
 
 /// Whether `id` names a show rather than an album.
 pub fn is_show(id: &str) -> bool {
@@ -55,7 +57,7 @@ pub async fn show(client: &AppleClient, id: &str) -> Result<AlbumDetail> {
     let mut tracks = Vec::new();
     let path = gateway.catalog(&format!("/podcasts/{catalog}/episodes"));
     let mut offset = String::from("0");
-    for _ in 0..MAX_PAGES {
+    loop {
         let body = gateway
             .get(&path, &[("limit", PAGE), ("offset", &offset)])
             .await?;
@@ -67,10 +69,10 @@ pub async fn show(client: &AppleClient, id: &str) -> Result<AlbumDetail> {
                 .flatten()
                 .filter_map(|row| episode_from(row, &album)),
         );
-        let Some(next) = read["next"].as_str().and_then(next_offset) else {
-            break;
-        };
-        offset = next;
+        match read["next"].as_str().and_then(next_offset) {
+            Some(next) if further(&offset, &next) => offset = next,
+            _ => break,
+        }
     }
     Ok(AlbumDetail {
         album: Album {
@@ -139,12 +141,41 @@ pub async fn search(client: &AppleClient, query: &str) -> Result<Vec<Album>> {
     Ok(shows(&read["results"]["podcasts"]["data"]))
 }
 
-/// The shows the account follows.
+/// The shows the account follows, every page of them, each under its catalog id.
 pub async fn saved(client: &AppleClient) -> Result<Vec<Album>> {
     let gateway = client.podcasts();
-    let body = gateway.get(LIBRARY, &[("limit", PAGE)]).await?;
-    let read: Value = serde_json::from_str(&body).context("cannot read the followed shows")?;
-    Ok(shows(&read["data"]))
+    let mut found = Vec::new();
+    let mut body = gateway
+        .get(LIBRARY, &[("limit", LIBRARY_PAGE), ("include", "catalog")])
+        .await
+        .context("cannot read the followed shows")?;
+    // An offset past the end makes the library fail outright, so only the link Apple hands out
+    // is followed, and never the same one twice.
+    let mut seen = Vec::new();
+    loop {
+        let read: Value = serde_json::from_str(&body).context("cannot read the followed shows")?;
+        found.extend(
+            read["data"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(followed),
+        );
+        let Some(next) = read["next"]
+            .as_str()
+            .and_then(|next| next.strip_prefix(VERSION))
+            .filter(|next| !seen.iter().any(|seen| seen == next))
+            .map(str::to_owned)
+        else {
+            break;
+        };
+        body = gateway
+            .get(&next, &[])
+            .await
+            .context("cannot read the followed shows")?;
+        seen.push(next);
+    }
+    Ok(found)
 }
 
 /// Follows or stops following the show `id`.
@@ -235,6 +266,32 @@ fn next_offset(next: &str) -> Option<String> {
         .split('&')
         .find_map(|pair| pair.strip_prefix("offset="))
         .map(str::to_owned)
+}
+
+/// Whether a page's `next` offset moves on, which keeps a listing that repeats itself from
+/// being read forever.
+fn further(offset: &str, next: &str) -> bool {
+    match (offset.parse::<u64>(), next.parse::<u64>()) {
+        (Ok(offset), Ok(next)) => next > offset,
+        _ => false,
+    }
+}
+
+/// A followed show under its catalog id. A library row may carry a library id of its own,
+/// which the podcast catalog does not know, so the catalog copy or the catalog id it plays as
+/// is what names it.
+fn followed(row: &Value) -> Option<Album> {
+    if let Some(catalog) = row.pointer("/relationships/catalog/data/0") {
+        return show_from(catalog);
+    }
+    let id = row
+        .pointer("/attributes/playParams/catalogId")
+        .and_then(Value::as_str)
+        .or_else(|| row["id"].as_str())
+        .filter(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()))?;
+    let mut row = row.clone();
+    row["id"] = Value::from(id);
+    show_from(&row)
 }
 
 fn shows(rows: &Value) -> Vec<Album> {
@@ -357,6 +414,26 @@ mod tests {
             Some("100")
         );
         assert_eq!(next_offset("/v1/catalog/es/podcasts/1/episodes"), None);
+    }
+
+    #[test]
+    fn names_a_followed_show_by_its_catalog_id() {
+        let row = serde_json::json!({
+            "id": "l.AbCd",
+            "type": "library-podcasts",
+            "attributes": { "name": "Show", "playParams": { "catalogId": "1501968107" } },
+        });
+        let show = followed(&row).expect("a followed show");
+        assert_eq!(show.id.as_str(), "podcast:1501968107");
+        let bare = serde_json::json!({ "id": "l.AbCd", "attributes": { "name": "Show" } });
+        assert!(followed(&bare).is_none());
+    }
+
+    #[test]
+    fn stops_paging_when_the_offset_does_not_move_on() {
+        assert!(further("0", "100"));
+        assert!(!further("100", "100"));
+        assert!(!further("100", "x"));
     }
 
     #[test]

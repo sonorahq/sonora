@@ -4,8 +4,9 @@ Research for [sonorahq/sonora#2217](https://github.com/sonorahq/sonora/issues/22
 Music half. `ytmusic-rs` has no podcast support, but `YtMusic::execute` reaches any InnerTube
 endpoint, so everything below can live in `crates/youtube` the way `subscriptions.rs` reads the
 library artists. Checked with the ignored probe `crates/probe/src/live/youtube_podcasts.rs`
-(`cargo test -p probe youtube_podcast -- --ignored --nocapture`), signed out, against
-The Wild Project.
+(`cargo test -p probe youtube_podcast -- --ignored --nocapture --skip youtube_podcasts_through_the_provider`),
+signed out, against The Wild Project. `youtube_podcasts_through_the_provider` needs a YouTube
+Music session stored by Sonora, signed in or as a guest.
 
 ## Ids
 

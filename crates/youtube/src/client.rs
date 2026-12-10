@@ -440,10 +440,8 @@ impl MusicApi for YouTubeClient {
             .into_iter()
             .map(wire::album)
             .collect();
-        match podcasts::saved(&self.api).await {
-            Ok(shows) => saved.extend(shows),
-            Err(error) => log::warn!("youtube: cannot read the saved shows: {error:#}"),
-        }
+        // a missing page of shows must not pass for a library without them
+        saved.extend(podcasts::saved(&self.api).await?);
         Ok(saved)
     }
 

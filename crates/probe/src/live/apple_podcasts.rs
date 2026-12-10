@@ -191,3 +191,22 @@ async fn apple_podcasts_through_the_provider() -> Result<()> {
     println!("library: {} albums, {followed} shows", saved.len());
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "reads which query the Apple podcast library takes"]
+async fn apple_podcast_library_queries() -> Result<()> {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    for query in [
+        "?limit=100",
+        "?limit=25&offset=25",
+        "?limit=25&include=catalog",
+    ] {
+        let path = format!("/me/library/podcasts{query}");
+        let (status, body) = get(PODCASTS, "https://podcasts.apple.com", &path, true).await?;
+        println!(
+            "{path}: {status} {}",
+            body.chars().take(300).collect::<String>()
+        );
+    }
+    Ok(())
+}

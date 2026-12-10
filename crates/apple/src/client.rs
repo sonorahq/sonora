@@ -497,6 +497,10 @@ impl AppleClient {
             .header(reqwest::header::ORIGIN, self.origin())
             .header(reqwest::header::REFERER, format!("{}/", self.origin()))
             .query(query);
+        // the podcast gateway reads the account token under the name its own site sends
+        if self.api.as_ref() == PODCASTS_API {
+            request = request.header("Media-User-Token", self.user_token.as_ref());
+        }
         request = match body {
             Some(body) => request.json(body),
             // Apple's gateway refuses a write with no length at all.
@@ -1803,21 +1807,24 @@ impl MusicApi for AppleClient {
 
     /// Every kind in one catalog request. Apple counts requests against the web player's token,
     /// and four searches per query were enough to draw a 429 while typing.
+    /// The music catalog answers every kind in one request, and the shows come from the
+    /// podcast catalog beside it. A show search that fails leaves the albums as they are.
     async fn search_all(&self, query: &str) -> Found {
         let limit = HITS.to_string();
-        let body = self
-            .get(
-                &self.catalog("/search"),
-                &[
-                    ("term", query),
-                    ("types", "songs,albums,playlists,artists"),
-                    ("limit", &limit),
-                    ("include[songs]", "artists,albums"),
-                    ALBUM_ARTISTS,
-                    TRACK_COUNT,
-                ],
-            )
-            .await;
+        let path = self.catalog("/search");
+        let asked = [
+            ("term", query),
+            ("types", "songs,albums,playlists,artists"),
+            ("limit", &limit),
+            ("include[songs]", "artists,albums"),
+            ALBUM_ARTISTS,
+            TRACK_COUNT,
+        ];
+        let (body, shows) = tokio::join!(self.get(&path, &asked), podcasts::search(self, query));
+        let shows = shows.unwrap_or_else(|error| {
+            log::warn!("apple: cannot search shows: {error:#}");
+            Vec::new()
+        });
         let body = match body {
             Ok(body) => body,
             Err(error) => return Found::failed(error),
@@ -1836,6 +1843,7 @@ impl MusicApi for AppleClient {
                 .rows()
                 .iter()
                 .filter_map(wire::album)
+                .chain(shows)
                 .collect()),
             playlists: Ok(results
                 .playlists
@@ -2045,13 +2053,48 @@ impl MusicApi for AppleClient {
         Ok(self.paged(SONGS, PAGE, SONGS_QUERY, move |row| songs.read(row, &root)))
     }
 
+    /// The library albums, then the followed shows, which Apple keeps in its podcast library.
     async fn all_albums(&self) -> Result<Vec<Album>> {
-        self.walk(ALBUMS, PAGE, ALBUMS_QUERY, wire::library_album)
-            .await
+        let (albums, shows) = tokio::join!(
+            self.walk(ALBUMS, PAGE, ALBUMS_QUERY, wire::library_album),
+            podcasts::saved(self),
+        );
+        let mut albums = albums?;
+        albums.extend(shows?);
+        Ok(albums)
     }
 
+    /// The library albums a page at a time, with the followed shows read first and handed over
+    /// with the first page, counted in its total.
     async fn all_albums_paged(&self) -> Result<Pages<Album>> {
-        Ok(self.paged(ALBUMS, PAGE, ALBUMS_QUERY, wire::library_album))
+        let shows = podcasts::saved(self).await?;
+        let mut albums = self.paged(ALBUMS, PAGE, ALBUMS_QUERY, wire::library_album);
+        let (sink, pages) = tokio::sync::mpsc::channel(1);
+        tokio::spawn(async move {
+            let mut shows = Some(shows);
+            while let Some(page) = albums.recv().await {
+                let page = page.map(|mut page| {
+                    if let Some(shows) = shows.take() {
+                        page.total = page.total.map(|total| total + shows.len());
+                        page.items.extend(shows);
+                    }
+                    page
+                });
+                if sink.send(page).await.is_err() {
+                    return;
+                }
+            }
+            if let Some(shows) = shows.filter(|shows| !shows.is_empty()) {
+                let total = Some(shows.len());
+                sink.send(Ok(Page {
+                    total,
+                    items: shows,
+                }))
+                .await
+                .ok();
+            }
+        });
+        Ok(pages)
     }
 
     /// Every artist with music in the library. Apple derives this list itself from the songs
@@ -2088,10 +2131,7 @@ impl MusicApi for AppleClient {
             })
             .await?;
         let mut saved = self.rated("albums", RATED_ALBUMS, albums).await?;
-        match podcasts::saved(self).await {
-            Ok(shows) => saved.extend(shows),
-            Err(error) => log::warn!("apple: cannot read the followed shows: {error:#}"),
-        }
+        saved.extend(podcasts::saved(self).await?);
         Ok(saved)
     }
 

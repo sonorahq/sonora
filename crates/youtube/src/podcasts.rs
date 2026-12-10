@@ -46,7 +46,7 @@ pub async fn show(api: &YtMusic, id: &str) -> Result<AlbumDetail> {
     let album = show_from(id, &response).context("show page has no header")?;
     let mut tracks = episodes(&response, &album);
     let mut next = next_page(&response);
-    for page in 1..MAX_PAGES {
+    for page in 1.. {
         let Some(token) = next else {
             break;
         };
@@ -55,7 +55,8 @@ pub async fn show(api: &YtMusic, id: &str) -> Result<AlbumDetail> {
             .await
             .with_context(|| format!("cannot load page {} of show {id}", page + 1))?;
         tracks.extend(episodes(&more, &album));
-        next = next_page(&more);
+        // a page that hands back its own token would be read forever
+        next = next_page(&more).filter(|again| *again != token);
     }
     Ok(AlbumDetail {
         album: Album {
@@ -206,16 +207,16 @@ fn show_row(row: &Value) -> Option<Album> {
 
 /// The episodes a show page or one of its later pages lists.
 fn episodes(response: &Value, show: &Album) -> Vec<Track> {
-    let today = jiff::ZonedDateTime::now().date();
+    let now = jiff::ZonedDateTime::now().datetime();
     ytmusic::parse::find_renderers(response, "musicMultiRowListItemRenderer")
         .into_iter()
-        .filter_map(|row| episode(row, show, today))
+        .filter_map(|row| episode(row, show, now))
         .collect()
 }
 
 /// An episode row as a track of `show`. Its date is in English, since the client asks for it,
 /// and only the latest ones say how long ago they came out.
-fn episode(row: &Value, show: &Album, today: jiff::civil::Date) -> Option<Track> {
+fn episode(row: &Value, show: &Album, now: jiff::civil::DateTime) -> Option<Track> {
     let video_id = row.str_at(&["onTap", "watchEndpoint", "videoId"])?;
     let wide = row
         .at(&["thumbnail"])
@@ -244,7 +245,7 @@ fn episode(row: &Value, show: &Album, today: jiff::civil::Date) -> Option<Track>
             .runs(&["subtitle"])
             .last()
             .and_then(|run| run.str_at(&["text"]))
-            .and_then(|text| published(text, today)),
+            .and_then(|text| published(text, now)),
         meta: music::TrackMeta {
             episode: true,
             description: row
@@ -295,19 +296,23 @@ fn length(text: &str) -> Duration {
     Duration::from_secs(seconds)
 }
 
-/// The day an episode came out, from `Dec 3`, `Dec 3, 2024` or `5h ago`. A day without a year
-/// is the latest one that is not ahead of `today`.
-fn published(text: &str, today: jiff::civil::Date) -> Option<ReleaseDate> {
+/// The day an episode came out, from `Dec 3`, `Dec 3, 2024` or `5h ago`. A relative age counts
+/// back from `now`, so five hours ago can be yesterday, and a day without a year is the latest
+/// one that is not ahead of today.
+fn published(text: &str, now: jiff::civil::DateTime) -> Option<ReleaseDate> {
+    let today = now.date();
     if let Some(ago) = text.strip_suffix(" ago") {
         let split = ago.find(|c: char| !c.is_ascii_digit())?;
         let count: i64 = ago[..split].parse().ok()?;
-        let days = match &ago[split..] {
-            "d" => count,
-            "w" => count * 7,
-            "m" | "h" | "s" => 0,
+        let span = match &ago[split..] {
+            "s" => jiff::Span::new().seconds(count),
+            "m" => jiff::Span::new().minutes(count),
+            "h" => jiff::Span::new().hours(count),
+            "d" => jiff::Span::new().days(count),
+            "w" => jiff::Span::new().weeks(count),
             _ => return None,
         };
-        let day = today.checked_sub(jiff::Span::new().days(days)).ok()?;
+        let day = now.checked_sub(span).ok()?.date();
         return ReleaseDate::from_parts(day.year().into(), day.month().into(), day.day().into());
     }
     let (day, year) = match text.split_once(", ") {
@@ -337,12 +342,13 @@ mod tests {
 
     #[test]
     fn dates_episodes_without_a_year_in_the_past() {
-        let today = jiff::civil::date(2026, 1, 10);
+        let today = jiff::civil::date(2026, 1, 10).at(1, 0, 0, 0);
         let day = |year, month, day| ReleaseDate::from_parts(year, month, day);
         assert_eq!(published("Jan 3", today), day(2026, 1, 3));
         assert_eq!(published("Dec 3", today), day(2025, 12, 3));
         assert_eq!(published("Dec 3, 2023", today), day(2023, 12, 3));
-        assert_eq!(published("5h ago", today), day(2026, 1, 10));
+        assert_eq!(published("30m ago", today), day(2026, 1, 10));
+        assert_eq!(published("5h ago", today), day(2026, 1, 9));
         assert_eq!(published("2d ago", today), day(2026, 1, 8));
         assert_eq!(published("137K views", today), None);
     }
