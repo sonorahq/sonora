@@ -46,6 +46,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Letters like "fi" and "fl" no longer overlap on the sung lyrics line.
 - Search suggestions no longer offer artists whose page opens nothing.
 - Local playlist counts stay in sync when adding tracks again.
 - The buttons on the Customize panels page sit centred in full rows instead of leaning to one side.
