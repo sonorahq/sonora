@@ -200,10 +200,11 @@ impl Matches {
         }
     }
 
-    /// The upcoming tracks to share, given the ones in the queue here. While those are the
-    /// session's upcoming tracks this provider has, in the same order and marks, the session
-    /// keeps the ones not found here as well, so a member who lacks a song does not take it
-    /// from everyone else's queue. A queue changed here goes as it is.
+    /// The upcoming tracks to share, given the ones in the queue here. While the queue here
+    /// opens with the session's upcoming tracks this provider has, in the same order and marks,
+    /// the session keeps the ones not found here as well, so a member who lacks a song does not
+    /// take it from everyone else's queue, and whatever plays on here follows them. A queue
+    /// changed here goes as it is.
     pub fn keep_unfound(
         &self,
         sent: Vec<(Carried, bool)>,
@@ -211,28 +212,52 @@ impl Matches {
         session: &str,
         here: &str,
     ) -> Vec<(Carried, bool)> {
+        match self.tail(&sent, shared, session, here) {
+            Some(tail) => listed(shared).chain(tail).collect(),
+            None => sent,
+        }
+    }
+
+    /// The session's own upcoming tracks with whatever plays on here after them, for the host
+    /// moving the session on. The session's queue stands, since it holds the songs this
+    /// provider does not have, and a queue changed here adds nothing to it.
+    pub fn with_tail(
+        &self,
+        sent: &[(Carried, bool)],
+        shared: &Shared,
+        session: &str,
+        here: &str,
+    ) -> Vec<(Carried, bool)> {
+        let tail = self.tail(sent, shared, session, here).unwrap_or_default();
+        listed(shared).chain(tail).collect()
+    }
+
+    /// The tracks of `sent` that play on after the session's upcoming ones, as the collection
+    /// here reaches past what the session knows of it. `None` when `sent` no longer opens with
+    /// the session's upcoming songs this provider has, which means the queue here was changed.
+    fn tail(
+        &self,
+        sent: &[(Carried, bool)],
+        shared: &Shared,
+        session: &str,
+        here: &str,
+    ) -> Option<Vec<(Carried, bool)>> {
         let key = |carried: &Carried, queued: bool| {
             (carried.from(session).to_owned(), carried.id.clone(), queued)
         };
-        let playable = shared
+        let playable: Vec<_> = shared
             .upcoming
             .iter()
             .enumerate()
             .filter(|(_, carried)| matches!(self.here(carried, session, here), Some(Some(_))))
-            .map(|(index, carried)| key(carried, shared.queued.contains(&index)));
-        let same = sent
+            .map(|(index, carried)| key(carried, shared.queued.contains(&index)))
+            .collect();
+        let follows = sent
             .iter()
             .map(|(carried, queued)| key(carried, *queued))
-            .eq(playable);
-        if !same {
-            return sent;
-        }
-        shared
-            .upcoming
-            .iter()
-            .enumerate()
-            .map(|(index, carried)| (carried.clone(), shared.queued.contains(&index)))
-            .collect()
+            .take(playable.len())
+            .eq(playable.iter().cloned());
+        follows.then(|| sent[playable.len()..].to_vec())
     }
 
     /// What `carried` plays as here: `Some(None)` when it was not found, and `None` while it is
@@ -310,6 +335,15 @@ pub(super) async fn find(
     }))
     .await;
     wanted.into_iter().zip(found).collect()
+}
+
+/// The session's upcoming tracks as it carries them, each with whether it was queued by hand.
+fn listed(shared: &Shared) -> impl Iterator<Item = (Carried, bool)> + '_ {
+    shared
+        .upcoming
+        .iter()
+        .enumerate()
+        .map(|(index, carried)| (carried.clone(), shared.queued.contains(&index)))
 }
 
 /// The foreign track `carried` names, or `None` for a track of this provider, a file or a
@@ -441,6 +475,21 @@ mod tests {
         let kept = matches.keep_unfound(sent, &shared, "spotify", "deezer");
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].0.from("spotify"), "deezer");
+    }
+
+    /// The collection here plays on past what the session knows of it, and those songs follow
+    /// the session's own, so the session's queue never runs dry while one plays here.
+    #[test]
+    fn the_songs_after_the_session_s_queue_follow_it() {
+        let (matches, shared) = found_but_b();
+        let c = TrackId::Provider("c-dz".into());
+        let sent = vec![
+            (matches.shared_as(&c).unwrap().clone(), true),
+            (carried("e-dz", "deezer"), false),
+        ];
+        let kept = matches.keep_unfound(sent, &shared, "spotify", "deezer");
+        let names: Vec<_> = kept.iter().map(|(c, q)| (c.name.as_str(), *q)).collect();
+        assert_eq!(names, [("b", false), ("c", true), ("e-dz", false)]);
     }
 
     /// A failed lookup is not an answer about the song, so it goes out again rather than leave

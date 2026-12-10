@@ -1098,35 +1098,49 @@ impl Listening {
         }
         // a track playing out moves every member on by itself, and the host says where that
         // landed, so the members do not each pull the others to their own idea of it
-        let ended = ends != self.ends;
-        if ended && !hosting {
-            if !loading {
-                self.baseline = Some(mark);
-                self.seeks = seeks;
-                self.ends = ends;
+        if ends != self.ends {
+            match hosting {
+                // the session has a next track of its own, which the queue here may lack
+                true => self.advance_session(cx),
+                false if !loading => self.settle(cx),
+                false => {}
             }
             return;
         }
         let started = self.starting && !loading;
         let same = self.baseline.as_ref() == Some(&mark) && seeks == self.seeks;
         // the next track is heard only once it loads, and that is the moment worth sharing
-        if (same && !ended && !started) || (ended && loading) {
+        if same && !started {
             return;
         }
         let reason = match &self.baseline {
             _ if started => "load",
-            _ if ended => "end",
             None => "first state",
             Some(baseline) if baseline.track != mark.track => "track",
             Some(baseline) if baseline.playing != mark.playing => "play or pause",
             Some(baseline) if baseline.upcoming != mark.upcoming => "queue",
             Some(_) => "seek",
         };
+        self.share_here(reason, cx);
+    }
+
+    /// Shares what plays here now.
+    fn share_here(&mut self, reason: &str, cx: &mut Context<Self>) {
         let mut state = self.snapshot(cx);
+        let loading = self.playback.read(cx).is_loading();
         // nothing plays while the track loads here, so the others load it paused and play once
         // this app says it does
         self.starting = loading && state.playing;
         state.playing &= !loading;
+        self.share(state, reason, cx);
+    }
+
+    /// Tells the session that `state` is what it plays now, and keeps it as such. `reason` only
+    /// goes to the log.
+    fn share(&mut self, state: Shared, reason: &str, cx: &mut Context<Self>) {
+        let Some(link) = &self.link else {
+            return;
+        };
         // the server stamps the state as it arrives, by when the track has moved on that far
         let lead = match state.playing {
             true => self.one_way(),
@@ -1135,26 +1149,30 @@ impl Listening {
         self.sent += 1;
         log::debug!(
             "listening: sharing {:?} for its {reason}, playing {}, at {} ms",
-            mark.track,
+            state.track.as_ref().and_then(|carried| carried.id.as_ref()),
             state.playing,
             state.position
         );
-        if let Some(link) = &self.link {
-            link.send(Request::State {
-                state: Box::new(Shared {
-                    position: state.position + lead,
-                    ..state.clone()
-                }),
-                seq: self.sent,
-            });
-        }
+        link.send(Request::State {
+            state: Box::new(Shared {
+                position: state.position + lead,
+                ..state.clone()
+            }),
+            seq: self.sent,
+        });
         self.shared = Some(Shared {
             at: self.server_now(),
             ..state
         });
-        self.baseline = Some(mark);
-        self.seeks = seeks;
-        self.ends = ends;
+        self.settle(cx);
+    }
+
+    /// Takes playback here as what the session plays, so a change made here later is told apart
+    /// from one the session made.
+    fn settle(&mut self, cx: &mut Context<Self>) {
+        let playback = self.playback.read(cx);
+        (self.seeks, self.ends, self.fails) = (playback.seeks(), playback.ends(), playback.fails());
+        self.baseline = Some(self.mark(cx));
     }
 
     /// Keeps the session on the song that failed to load here, and waits for the next one. The
@@ -1184,6 +1202,52 @@ impl Listening {
         self.unplayable.insert(failed);
         self.stop_for(&carried.track, cx);
         self.waiting = Some(shared);
+    }
+
+    /// Moves the session on to the next track of its own queue, which the host announces when
+    /// the track the session plays is over. The session keeps the songs this provider does not
+    /// have, so that track may be one this app cannot play, and the host then follows the
+    /// session as any other member does. What plays on here carries the session on once its own
+    /// queue runs out.
+    fn advance_session(&mut self, cx: &mut Context<Self>) {
+        let Some((session, here)) = self.providers(cx) else {
+            return;
+        };
+        // the session has nothing of its own to move on to, so what plays here is what it plays
+        let Some(shared) = self.shared.clone() else {
+            return self.share_here("end", cx);
+        };
+        let mut upcoming = shared.upcoming;
+        let Some(track) = (!upcoming.is_empty()).then(|| upcoming.remove(0)) else {
+            return self.share_here("end", cx);
+        };
+        let queued = shared
+            .queued
+            .iter()
+            .filter_map(|index| index.checked_sub(1))
+            .collect();
+        let mut state = Shared {
+            track: Some(track),
+            upcoming,
+            queued,
+            playing: true,
+            position: 0,
+            at: 0,
+        };
+        // the collection here reaches past what the session knows of it, and those songs play
+        // on after the session's own
+        let (_, sent) = self.carried(Some(&state), cx);
+        let (upcoming, queued) = self
+            .matches
+            .with_tail(&sent, &state, &session, here)
+            .into_iter()
+            .unzip::<_, _, Vec<_>, Vec<_>>();
+        state.upcoming = upcoming;
+        state.queued = marked(queued);
+        self.starting = false;
+        self.share(state, "end", cx);
+        self.waiting = self.shared.clone();
+        self.catch_up(cx);
     }
 
     fn mark(&self, cx: &App) -> Mark {
