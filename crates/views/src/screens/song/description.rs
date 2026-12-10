@@ -180,7 +180,10 @@ fn rich(text: SharedString, moments: Option<(Duration, OnMoment)>, cx: &App) -> 
 fn pressable(text: &str, length: Option<Duration>) -> Vec<(Range<usize>, Pressed)> {
     words(text)
         .filter_map(|(at, word)| {
-            if let Some(start) = SCHEMES.iter().find_map(|scheme| word.find(scheme)) {
+            let found = SCHEMES
+                .iter()
+                .find_map(|scheme| Some((scheme, word.find(scheme)?)));
+            if let Some((scheme, start)) = found {
                 // what closes a sentence or a bracket around the address is not part of it
                 let address = word[start..].trim_end_matches(|letter: char| {
                     matches!(
@@ -188,8 +191,7 @@ fn pressable(text: &str, length: Option<Duration>) -> Vec<(Range<usize>, Pressed
                         '.' | ',' | ';' | ':' | '!' | '?' | ')' | ']' | '"' | '\''
                     )
                 });
-                let named = SCHEMES.iter().any(|scheme| address.len() > scheme.len());
-                return named.then(|| {
+                return (address.len() > scheme.len()).then(|| {
                     let from = at + start;
                     (
                         from..from + address.len(),

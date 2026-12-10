@@ -270,7 +270,8 @@ impl Waveform {
     }
 
     /// How long the bars of `track` have been rising, while they still are. The bars of a song
-    /// rise once, as its waveform first shows.
+    /// rise once, as its waveform first shows, and whatever was drawn of the song the page
+    /// showed before is forgotten then.
     fn rising(
         &mut self,
         track: &Option<TrackId>,
@@ -279,6 +280,8 @@ impl Waveform {
     ) -> Option<Duration> {
         if self.risen.as_ref().is_none_or(|(risen, _)| risen != track) {
             self.risen = Some((track.clone(), Instant::now()));
+            (self.over, self.shown, self.glide) = (None, None, None);
+            (self.pop, self.leaving, self.hovered) = (None, None, None);
         }
         let elapsed = self.risen.as_ref()?.1.elapsed();
         if !ui::motion::animates(cx) || elapsed >= ui::paced(RISE + STAGGER) {
@@ -422,12 +425,12 @@ impl Render for Waveform {
         let played = self.played(cx);
         self.seen = self.seen(cx);
         self.keep_time(cx);
-        let over = self.over;
         let position = track.duration.mul_f32(played.unwrap_or_default());
-        let width = Page::framed_width(window, cx);
+        let width = Page::content_width(window, theme.metrics.inset * 2., cx);
         let face = theme.text(Text::Small) * FACE;
-        let shown = self.fill(played, bars(width), window, cx);
         let rising = self.rising(&track.id, window, cx);
+        let over = self.over;
+        let shown = self.fill(played, bars(width), window, cx);
         let faces = self.faces(&pinned, &track, width, face, cx);
         let pops = self.pops(&pinned, &track, width, face, window, cx);
 

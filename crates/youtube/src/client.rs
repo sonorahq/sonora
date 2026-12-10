@@ -339,8 +339,11 @@ impl MusicApi for YouTubeClient {
         // album
         match listed {
             Ok(Some(listed)) => {
-                track.artists = listed.artists;
-                track.artist_refs = listed.artist_refs;
+                // an entry that names nobody leaves the player's author standing
+                if !listed.artist_refs.is_empty() {
+                    track.artists = listed.artists;
+                    track.artist_refs = listed.artist_refs;
+                }
                 track.album = listed.album;
                 track.album_id = listed.album_id;
                 track.explicit = listed.explicit;

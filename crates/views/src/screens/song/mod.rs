@@ -139,6 +139,8 @@ impl SongView {
         cx.observe(&playback, |_, _, cx| cx.notify()).detach();
         let library = Sonora::global(cx).library.clone();
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
+        let downloads = Sonora::global(cx).downloads.clone();
+        cx.observe(&downloads, |_, _, cx| cx.notify()).detach();
         let history = Sonora::global(cx).history.clone();
         cx.observe(&history, |this, _, cx| {
             this.count_plays(cx);
@@ -222,9 +224,8 @@ impl SongView {
     }
 
     /// The song's hero: who it is by, the album it is on, when it came out, how long it runs
-    /// and how often it was played, over the buttons that play, like, repost and discuss it.
-    /// `panel` is whether the window has room for the right sidebar, which the comments open in.
-    fn hero(&self, track: &Track, panel: bool, cx: &Context<Self>) -> PageHero {
+    /// and how often it was played, over `actions`, its row of buttons.
+    fn hero(&self, track: &Track, actions: Div, cx: &Context<Self>) -> PageHero {
         let theme = *cx.theme();
         let cover = self.cover(track, cx);
 
@@ -249,28 +250,6 @@ impl SongView {
                 shown = shown.as_ref()
             ));
         }
-
-        let overflow = Picker::icon("song-overflow", &self.popovers, "icons/ellipsis.svg")
-            .tooltip("common-more")
-            .large()
-            .left()
-            .menu(self.overflow(track, cx));
-        let actions = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(ACTION_GAP)
-            .child(HeroPlayButton::new(
-                "play-song",
-                vec![track.clone()],
-                self.playback.clone(),
-            ))
-            .children(self.like_button(track, cx))
-            .children(self.repost_button(track, cx))
-            .children(self.comments_button(track, panel, cx))
-            .children(self.radio_button(track, cx))
-            .child(overflow)
-            .children(self.likers(track, cx));
 
         let pin = track.pin().map(|pin| pin.cover(cover.clone()));
         let view = self.me.clone();
@@ -301,6 +280,73 @@ impl SongView {
                 view.update(cx, |this, cx| this.open_menu(Menued::Song, event, cx))
                     .ok();
             })
+    }
+
+    /// The hero's row of buttons, which play, like, repost and discuss the song and start its
+    /// station, and the line of who liked it when the row has no room for it, which then goes
+    /// under the hero. The buttons the row has no room for leave it, the station and the repost
+    /// first, since the song's menu offers both. Play, the heart and More always show. `panel`
+    /// is whether the window has room for the right sidebar, which the comments open in.
+    fn actions(
+        &self,
+        track: &Track,
+        panel: bool,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> (Div, Option<AnyElement>) {
+        let gap = ACTION_GAP.to_pixels(window.rem_size());
+        let play = HeroPlayButton::new("play-song", vec![track.clone()], self.playback.clone());
+        let like = self.like_button(track, cx);
+        let overflow = Picker::icon("song-overflow", &self.popovers, "icons/ellipsis.svg")
+            .tooltip("common-more")
+            .large()
+            .left()
+            .menu(self.overflow(track, cx));
+
+        let taken = play.width(window)
+            + gap
+            + Button::width(std::iter::empty::<SharedString>(), window)
+            + like
+                .as_ref()
+                .map_or(Pixels::ZERO, |like| like.measure(window) + gap);
+        let width = Page::content_width(window, cx.theme().metrics.inset * 2., cx);
+        let mut spare = PageHero::room(width, window, cx) - taken;
+        let mut fits = |button: Option<Button>| {
+            let button = button?;
+            let wide = button.measure(window) + gap;
+            (wide <= spare).then(|| {
+                spare -= wide;
+                button
+            })
+        };
+        // comments that cannot open, for want of the sidebar, are the first to leave
+        let mut comments = self.comments_button(track, panel, cx);
+        let opening = fits(comments.take_if(|_| panel));
+        let repost = fits(self.repost_button(track, cx));
+        let radio = fits(self.radio_button(track, cx));
+        let comments = opening.or_else(|| fits(comments));
+
+        let mut likers = self.likers(track, cx);
+        let beside = spare >= rems(LIKERS).to_pixels(window.rem_size()) + gap;
+        let row = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(ACTION_GAP)
+            .child(play)
+            .children(like)
+            .children(repost)
+            .children(comments)
+            .children(radio)
+            .child(overflow)
+            .children(likers.take_if(|_| beside).map(|line| {
+                div()
+                    .flex_1()
+                    .min_w(rems(LIKERS))
+                    .pl(ACTION_GAP)
+                    .child(line)
+            }));
+        (row, likers)
     }
 
     /// The song's album as the link that opens it, or `None` for a song that came out on none.
@@ -470,18 +516,11 @@ impl SongView {
     }
 
     /// Who of the people the listener follows liked the song, the line that follows the
-    /// hero's buttons and wraps under them where they leave it too little room.
-    fn likers(&self, track: &Track, cx: &Context<Self>) -> Option<Div> {
+    /// hero's buttons, or stands under the hero where they leave it too little room.
+    fn likers(&self, track: &Track, cx: &Context<Self>) -> Option<AnyElement> {
         let shelf = Shelf::of_track(track.id.as_ref()?);
         let likers = self.detail.read(cx).likers();
-        let line = liked_by("song-likers", likers, shelf, cx.theme().background, cx)?;
-        Some(
-            div()
-                .flex_1()
-                .min_w(rems(LIKERS))
-                .pl(ACTION_GAP)
-                .child(line),
-        )
+        liked_by("song-likers", likers, shelf, cx.theme().background, cx)
     }
 
     /// The button that opens the song's comments in the right sidebar, pressed while they show
@@ -772,8 +811,8 @@ impl SongView {
 
     /// The hero with the cover washed down to its colours behind it. A song with no cover goes
     /// without.
-    fn stage(&self, track: &Track, panel: bool, cx: &Context<Self>) -> Stage {
-        let stage = Stage::new(self.hero(track, panel, cx), &self.scrollbar);
+    fn stage(&self, track: &Track, actions: Div, cx: &Context<Self>) -> Stage {
+        let stage = Stage::new(self.hero(track, actions, cx), &self.scrollbar);
         match self.cover(track, cx) {
             Some(cover) => stage.cover(Some(cover), None),
             None => stage,
@@ -897,13 +936,24 @@ impl Render for SongView {
                         .collect();
                         let fine_print = self.fine_print(&track, cx);
                         let waveform = detail.waveform().map(|_| self.waveform.clone());
-                        page.child(self.stage(&track, panel, cx)).child(
+                        let (actions, likers) = self.actions(&track, panel, window, cx);
+                        // the line of who liked the song keeps close to the waveform, as part
+                        // of what its listeners made of it
+                        let listeners = (likers.is_some() || waveform.is_some()).then(|| {
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_4()
+                                .children(likers)
+                                .children(waveform)
+                        });
+                        page.child(self.stage(&track, actions, cx)).child(
                             div()
                                 .px(inset)
                                 .flex()
                                 .flex_col()
                                 .gap(rems(GUTTER))
-                                .children(waveform)
+                                .children(listeners)
                                 .children(columns(main, side, wide))
                                 .children(closing)
                                 .when(!fine_print.is_empty(), |this| this.child(fine_print)),
@@ -951,7 +1001,7 @@ fn play_from(playback: &Entity<Playback>, song: &Track, at: Duration, cx: &mut A
     playback.update(cx, |playback, cx| {
         match playback.track().map(|track| &track.id) == Some(&song.id) {
             true => playback.seek(at, cx),
-            false => playback.start_at(vec![song.clone()], 0, None, at, cx),
+            false => playback.start_from(song.clone(), at, cx),
         }
     });
 }

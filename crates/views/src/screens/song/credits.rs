@@ -78,7 +78,12 @@ impl Credits {
         rows.splice(0..0, missing);
 
         let rows = whole(rows);
-        if rows.len() <= 1 {
+        // one performer and nothing else they did only repeats the hero
+        let repeats = matches!(
+            rows.as_slice(),
+            [row] if row.section == CreditSection::Performance && row.roles.len() <= 1
+        );
+        if rows.is_empty() || repeats {
             return None;
         }
         let portraits = detail.portraits();
