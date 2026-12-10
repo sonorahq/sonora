@@ -452,6 +452,26 @@ fn lowercase_drop(window: &Window, cx: &App) -> Pixels {
     window.pixel_snap((text.cap_height(font, size) - text.x_height(font, size)) / 2.)
 }
 
+/// How far a heading's count rises from the bottom of the title's line to stand on the title's
+/// baseline. gpui lines text up by its line box and knows no baseline, and the baseline of the
+/// count's smaller text lies nearer the bottom of its box than the title's does. Each line and
+/// baseline is put on the pixel grid before the two are compared, as gpui draws them, so the
+/// digits land on the very row the title's letters stand on.
+fn count_lift(window: &Window, cx: &App) -> Pixels {
+    let theme = cx.theme();
+    let style = window.text_style();
+    let text = window.text_system();
+    let font = text.resolve_font(&style.font());
+    let below = |size: Pixels| {
+        let line = window.pixel_snap(style.line_height.to_pixels(size.into(), window.rem_size()));
+        // a font's descent reads as a negative height, and a line stands its text in the middle
+        // of what its ascent and descent leave of it
+        let (ascent, descent) = (text.ascent(font, size), text.descent(font, size).abs());
+        line - window.pixel_snap((line - ascent - descent) / 2. + ascent)
+    };
+    below(theme.text(Text::Title)) - below(theme.text(Text::Large))
+}
+
 fn head(window: &Window, cx: &App) -> Pixels {
     let theme = *cx.theme();
 
@@ -737,13 +757,15 @@ impl RenderOnce for PagedHead {
             None => heading.into_any_element(),
             Some(count) => div()
                 .flex()
-                .items_baseline()
+                .items_end()
                 .gap_2()
                 .min_w_0()
                 .child(heading)
                 .child(
                     div()
                         .flex_none()
+                        .relative()
+                        .bottom(count_lift(window, cx))
                         .text_size(theme.text(Text::Large))
                         .text_color(theme.muted_foreground)
                         .font_features(tabular())
