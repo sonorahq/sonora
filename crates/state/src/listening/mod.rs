@@ -313,6 +313,12 @@ impl Listening {
         if self.room.as_ref().is_some_and(|room| room.code == code) {
             return;
         }
+        // a listener signed in nowhere has nothing to play the session on, and would sit in it
+        // hearing none of it
+        let session = self.session.read(cx);
+        if session.client().is_none() || session.provider_slug().is_none() {
+            return Toasts::show(Outcome::Info, "toast-session-join-needs-provider", cx);
+        }
         if self.room.is_some() {
             self.leave(cx);
         }

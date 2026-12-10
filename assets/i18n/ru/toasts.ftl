@@ -161,6 +161,7 @@ toast-jam-ended = Jam завершён
 toast-jam-left = Вы покинули Jam
 toast-jam-leave-failed = Не удалось завершить или покинуть Jam.
 toast-session-needs-provider = Войдите в стриминговый сервис, чтобы начать сессию.
+toast-session-join-needs-provider = Войдите в стриминговый сервис, чтобы присоединиться к сессии.
 toast-session-not-found = Сессии с таким кодом нет.
 toast-session-provider = Эта сессия играет из { $name }. Войдите в { $name }, чтобы присоединиться.
 toast-session-not-here = Трека «{ $name }» нет в этом сервисе. Здесь он на паузе, пока сессия не перейдёт дальше.
