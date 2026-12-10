@@ -38,6 +38,8 @@ menu-remove-playlist-from-library = 라이브러리에서 제거
 menu-make-playlist-public = 공개로 전환
 menu-make-playlist-private = 비공개로 전환
 menu-play-artist = 아티스트 재생
+menu-play-album = 앨범 재생
+menu-play-playlist = 플레이리스트 재생
 
 # playlist editor
 menu-copy-link-none = 공유할 링크가 없습니다.
