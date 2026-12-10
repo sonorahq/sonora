@@ -66,6 +66,9 @@ const GUTTER: f32 = 2.5;
 const LIKERS: f32 = 14.;
 /// How many rows stand in for the page's lists while it loads.
 const PENDING_ROWS: usize = 5;
+/// How many rows a column of the songs like this one holds, fewer than a deck's usual five so
+/// the section does not outweigh the page.
+const SIMILAR_ROWS: usize = 3;
 
 /// A song's own page. Under the hero one column leads with what the song belongs to, its album
 /// or what its uploader wrote, and a narrower one beside it names who made it and who listens
@@ -635,7 +638,7 @@ impl SongView {
         if tracks.is_empty() && !loading {
             return None;
         }
-        let pages = Shape::new(width, tracks.len()).pages;
+        let pages = Shape::deep(width, tracks.len(), SIMILAR_ROWS).pages;
         let origin = track
             .id
             .as_ref()
@@ -653,6 +656,7 @@ impl SongView {
                 self.similar_page,
             )
             .title("song-similar")
+            .rows(SIMILAR_ROWS)
             .detailed()
             .credited()
             .loading(loading)
