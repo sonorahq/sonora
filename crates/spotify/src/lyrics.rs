@@ -119,7 +119,8 @@ fn read_along(transcript: Transcript) -> Option<Lyrics> {
     let sentences: Vec<_> = transcript
         .section
         .into_iter()
-        .filter_map(|section| Some((section.start_ms, section.text?.sentence?)))
+        // a section without a start has no place in time, so it is left out
+        .filter_map(|section| Some((section.start_ms?, section.text?.sentence?)))
         .filter(|(_, sentence)| !sentence.text.trim().is_empty())
         .collect();
     let mut lines = Vec::with_capacity(sentences.len());
@@ -129,20 +130,26 @@ fn read_along(transcript: Transcript) -> Option<Lyrics> {
             continue;
         };
         let end = next.and_then(stamp).filter(|end| *end > start);
-        let data: Vec<SyncData> = sentence
+        // a word missing its start or length leaves the whole line without word timing, so no
+        // neighbour takes its time
+        let words: Option<Vec<(i64, u32)>> = sentence
             .highlight
             .iter()
+            .map(|word| Some((word.start_ms?, word.num_chars?)))
+            .collect();
+        let words = words.unwrap_or_default();
+        let data: Vec<SyncData> = words
+            .iter()
             .enumerate()
-            .map(|(at, word)| SyncData {
-                start_time_ms: word.start_ms,
-                end_time_ms: sentence
-                    .highlight
+            .map(|(at, &(begins, chars))| SyncData {
+                start_time_ms: begins,
+                end_time_ms: words
                     .get(at + 1)
-                    .map(|after| after.start_ms)
+                    .map(|after| after.0)
                     .or(next)
-                    .unwrap_or(word.start_ms + WORD_TAIL_MS)
-                    .max(word.start_ms + 1),
-                num_chars: word.num_chars.into(),
+                    .unwrap_or(begins + WORD_TAIL_MS)
+                    .max(begins + 1),
+                num_chars: chars.into(),
             })
             .collect();
         lines.push(LyricsLine {

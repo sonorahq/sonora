@@ -12,11 +12,10 @@ use router::{Destination, navigate};
 use ui::{ActiveTheme as _, Artwork, Button, Glowing as _, Label, Modal, Scrollbar, Scroller};
 
 use crate::shared::effects;
+use crate::shared::page::Page;
 
 const PORTRAIT: Pixels = px(88.);
 const LINES: usize = 3;
-/// How many characters a description holds before it is cut to `LINES` and can be opened.
-const SHORT: usize = 240;
 const DIALOG: f32 = 4.5;
 const BIO_HEIGHT: Pixels = px(360.);
 const FADE: Pixels = px(64.);
@@ -256,7 +255,7 @@ impl RenderOnce for AboutShow {
         let open = window.use_keyed_state((ElementId::from(self.id), "open"), cx, |_, _| false);
         let opened = *open.read(cx);
         let description = rich(&self.about.description).0;
-        let long = description.lines().count() > LINES || description.len() > SHORT;
+        let long = !description.is_empty() && wrapped_lines(&description, window, cx) > LINES;
         // the locale's message writes the decimal mark, so the average goes in as its digits
         let rating = self.about.rating.map(|average| {
             let tenths = (average * 10.).round() as u32;
@@ -335,4 +334,28 @@ impl RenderOnce for AboutShow {
                 })
             })
     }
+}
+
+/// How many lines `text` wraps to across the width a podcast page gives its description, so the
+/// toggle shows exactly when the clamp hides some of it.
+fn wrapped_lines(text: &str, window: &Window, cx: &App) -> usize {
+    let style = window.text_style();
+    let font_size = style.font_size.to_pixels(window.rem_size());
+    let width = Page::content_width(window, cx.theme().metrics.inset * 2., cx);
+    let run = style.to_run(text.len());
+    window
+        .text_system()
+        .shape_text(
+            SharedString::from(text.to_owned()),
+            font_size,
+            &[run],
+            Some(width),
+            None,
+        )
+        .map_or(0, |lines| {
+            lines
+                .iter()
+                .map(|line| line.wrap_boundaries().len() + 1)
+                .sum()
+        })
 }

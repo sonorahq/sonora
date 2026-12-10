@@ -324,6 +324,12 @@ pub trait TableSource: 'static {
         false
     }
 
+    /// The height of every row where the source draws its rows itself, so the keys that walk
+    /// and page the table step by its rows rather than a table row.
+    fn row_height(&self, _metrics: &Metrics) -> Option<Pixels> {
+        None
+    }
+
     /// The skeleton rows to draw while the source has no rows yet, so the page keeps the
     /// height it is about to have. A loading source fills the viewport by default, and `None`
     /// leaves the table empty while it waits.
@@ -714,6 +720,9 @@ impl<S: TableSource> TableDelegate<S> {
     /// How tall a row stands, a little taller once a column folded under the title or the source
     /// asks for tall rows.
     fn row_height(&self, metrics: Metrics) -> Pixels {
+        if let Some(height) = self.source.row_height(&metrics) {
+            return height;
+        }
         match self.stacked() || self.source.tall(&metrics) {
             true => metrics.table_stack,
             false => metrics.table_row,

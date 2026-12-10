@@ -13,7 +13,7 @@ use i18n::t;
 use music::{EpisodeProgress, Track};
 use state::Sonora;
 use ui::{
-    ActiveTheme as _, Artwork, Button, Deck, Glowing as _, Label, Listing as _, Popup, TableSource,
+    ActiveTheme as _, Artwork, Button, Deck, Glowing as _, Label, Metrics, Popup, TableSource,
     TableState, Text, runtime,
 };
 
@@ -48,9 +48,12 @@ impl EpisodeList {
     }
 
     /// The height every row of the list stands at.
+    pub(crate) fn height(metrics: &Metrics) -> Pixels {
+        metrics.cover * COVER_SHARE + metrics.pad * 4.
+    }
+
     fn row(cx: &App) -> Pixels {
-        let theme = cx.theme();
-        theme.metrics.cover * COVER_SHARE + theme.metrics.pad * 4.
+        Self::height(&cx.theme().metrics)
     }
 }
 
@@ -61,8 +64,6 @@ impl RenderOnce for EpisodeList {
         let count = self.table.read(cx).delegate().row_count();
         let row = Self::row(cx);
         let table = self.table;
-        // the keys that walk and play a page's rows reach the episodes through their table
-        table.claim(cx);
         // the row a menu was opened on, and where
         let menu =
             window.use_keyed_state("episodes-menu", cx, |_, _| None::<(Point<Pixels>, usize)>);

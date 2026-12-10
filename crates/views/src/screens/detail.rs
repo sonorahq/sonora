@@ -211,8 +211,17 @@ impl DetailView {
                 this.table.filter(FilterChange::Reset, cx);
                 this.restore_filters(cx);
             }
-            // a podcast is known as one only once its page arrives, and keeps its own order and
-            // filters
+            // a podcast is known as one only once its page arrives, and keeps its own order,
+            // filters and rows
+            let podcast = detail
+                .read(cx)
+                .album()
+                .is_some_and(|album| album.release_type == ReleaseType::Podcast);
+            this.table.update(cx, |table, cx| {
+                if table.delegate_mut().source_mut().set_episodes(podcast) {
+                    table.rebuild(cx);
+                }
+            });
             if this.restore_sorting(cx) {
                 this.table.filter(FilterChange::Reset, cx);
                 this.restore_filters(cx);
@@ -947,7 +956,10 @@ impl Render for DetailView {
                             }),
                     )
                     .map(|page| match podcast {
-                        true => page.child(div().px(inset).child(EpisodeList::new(&self.table))),
+                        true => page.listing(
+                            &self.table,
+                            div().px(inset).child(EpisodeList::new(&self.table)),
+                        ),
                         false => page.table(&self.table),
                     })
                     .children(self.notices(cx))

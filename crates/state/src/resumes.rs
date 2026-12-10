@@ -30,9 +30,10 @@ pub struct Resumes {
     resumed: Option<String>,
     /// How many updates the playing episode has waited for its position to settle.
     waits: usize,
-    /// The episode seen playing from its beginning before its point was decided, so a slow
-    /// answer from the provider still moves it.
-    top: Option<String>,
+    /// The episode seen playing from its beginning before its point was decided, with the
+    /// playback's seek count then, so a slow answer from the provider still moves it unless the
+    /// listener moved it themselves meanwhile.
+    top: Option<(String, u64)>,
 }
 
 impl Resumes {
@@ -136,9 +137,10 @@ impl Resumes {
         let at = playback.live_position();
         let total = track.duration;
         let playing = *playback.state() == PlaybackState::Playing;
+        let seeks = playback.seeks();
         if self.resumed.as_deref() != Some(id.as_str()) {
-            if playing && at < LEAD {
-                self.top = Some(id.clone());
+            if playing && at < LEAD && self.top.as_ref().is_none_or(|(top, _)| *top != id) {
+                self.top = Some((id.clone(), seeks));
             }
             if !self.asked {
                 self.want(cx);
@@ -159,7 +161,10 @@ impl Resumes {
                 }
                 _ => None,
             };
-            let top = self.top.as_deref() == Some(id.as_str());
+            let top = self
+                .top
+                .as_ref()
+                .is_some_and(|(top, at)| *top == id && *at == seeks);
             match kept {
                 // the player already went back there itself
                 Some(kept) if at.abs_diff(kept) <= LEAD => self.resumed = Some(id.clone()),

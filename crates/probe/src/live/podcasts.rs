@@ -705,7 +705,7 @@ async fn spotify_episode_read_along() -> Result<()> {
     {
         let sentence = section.text.as_ref().and_then(|t| t.sentence.as_ref());
         println!(
-            "  {} {:?}",
+            "  {:?} {:?}",
             section.start_ms,
             sentence.map(|s| (&s.text, s.highlight.len()))
         );

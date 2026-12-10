@@ -23,8 +23,8 @@ pub struct Transcript {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Section {
-    #[serde(deserialize_with = "null_default")]
-    pub start_ms: i64,
+    /// `None` where Spotify gave no start, which leaves the section untimed rather than at 0.
+    pub start_ms: Option<i64>,
     pub text: Option<SectionText>,
 }
 
@@ -46,11 +46,11 @@ pub struct Sentence {
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
+/// A word of a sentence. Either field is `None` where Spotify gave none, so a missing timing is
+/// never read as one at 0.
 pub struct Highlight {
-    #[serde(deserialize_with = "null_default")]
-    pub num_chars: u32,
-    #[serde(deserialize_with = "null_default")]
-    pub start_ms: i64,
+    pub num_chars: Option<u32>,
+    pub start_ms: Option<i64>,
 }
 
 impl Session {

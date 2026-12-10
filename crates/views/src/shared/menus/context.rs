@@ -6,7 +6,8 @@ use gpui::{App, ClickEvent, Entity, Pixels, SharedString, Window, div, px};
 use i18n::t;
 use music::features::{FolderEdits, PlaylistVisibility, Radio, ServerShares, SmartPlaylists};
 use music::{
-    Album, Filed, GenreItem, ItemId, MediaKind, Playlist, RadioSeed, SavedArtist, Track, TrackId,
+    Album, Filed, GenreItem, ItemId, MediaKind, Playlist, RadioSeed, ReleaseType, SavedArtist,
+    Track, TrackId,
 };
 use router::{Destination, navigate};
 use state::{
@@ -1076,20 +1077,24 @@ pub(crate) fn album_menu(
 ) -> Menu {
     let album_id = album.id.clone();
     let from = Origin::album(album_id.clone()).named(album.name.clone());
-    let add_to_playlist = MenuItem::new(
-        "add-album-to-playlist",
-        t!("menu-add-to-playlist", count = 1),
-    )
-    .icon("icons/square-plus.svg")
-    .submenu(
-        menus.playlist_rows(
-            Addition::Album(album_id.clone()),
-            Shelf::of(&album_id),
-            Vec::new(),
-            cx,
-        ),
-        menus.playlist_submenu.clone(),
-    );
+    // a podcast's episodes go to no playlist
+    let podcast = album.release_type == ReleaseType::Podcast;
+    let add_to_playlist = (!podcast).then(|| {
+        MenuItem::new(
+            "add-album-to-playlist",
+            t!("menu-add-to-playlist", count = 1),
+        )
+        .icon("icons/square-plus.svg")
+        .submenu(
+            menus.playlist_rows(
+                Addition::Album(album_id.clone()),
+                Shelf::of(&album_id),
+                Vec::new(),
+                cx,
+            ),
+            menus.playlist_submenu.clone(),
+        )
+    });
 
     sections(
         item_shell("album-context-menu", album_tiles(&album, cx)),
@@ -1099,7 +1104,7 @@ pub(crate) fn album_menu(
                 "menu-go-to-album",
                 cx,
             ),
-            vec![add_to_playlist],
+            add_to_playlist.into_iter().collect(),
             radio_item(
                 RadioSeed::Album,
                 &album_id,
