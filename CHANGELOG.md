@@ -51,6 +51,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Editing the tags of the playing song no longer makes it skip or blip.
 - Remove songs from the queue one after another without moving the mouse.
 - Leaving Customize panels no longer flashes a remove badge under the pointer.
+- Lyrics no longer jump a pixel as a new line settles into place.
 
 ## [0.53.0] - 2026-12-08
 
