@@ -978,7 +978,10 @@ impl Listening {
         if !self.ready(cx) {
             return;
         }
-        let (Some(state), Some((session, here))) = (self.waiting.take(), self.providers(cx)) else {
+        let Some((session, here)) = self.providers(cx) else {
+            return;
+        };
+        let Some(state) = self.waiting.take() else {
             return;
         };
         self.find(&state, cx);
