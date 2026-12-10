@@ -17,7 +17,7 @@ use futures::{StreamExt as _, TryStreamExt as _};
 use music::cover::{self, CoverLimits};
 use music::features::{
     CollectionRadio, CommentLikes, CommentWriting, Comments, PlaylistCovers, PlaylistOrder,
-    PlaylistVisibility, Radio, Reposts, ServerShares,
+    PlaylistVisibility, Radio, Reposts, ServerShares, Waveforms,
 };
 use music::{
     Album, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Comment, Contributor, CoverSize,
@@ -915,6 +915,15 @@ impl Comments for SoundCloudClient {
             .and_then(TrackId::provider)
             .context("the track has no soundcloud id")?;
         Ok(Some(self.waveform_comments(numeric(id)?).await?))
+    }
+}
+
+#[async_trait]
+impl Waveforms for SoundCloudClient {
+    async fn waveform(&self, track_id: &str) -> Result<Option<Vec<f32>>> {
+        self.levels(numeric(track_id)?)
+            .await
+            .context("cannot load the track's waveform")
     }
 }
 

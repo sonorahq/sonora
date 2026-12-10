@@ -1311,8 +1311,6 @@ fn said(comment: &Comment, answered: Option<&Comment>) -> SharedString {
     SharedString::from(rest.unwrap_or(body).to_owned())
 }
 
-/// A button set as a word among the small muted text around it: no taller than that text, and
-/// filled only under the pointer.
 /// Whose comments the panel shows while it shows a song other than the one playing: its title and
 /// artists, which open its page.
 fn subject(song: &music::Track, cx: &App) -> Option<AnyElement> {
@@ -1344,7 +1342,9 @@ fn subject(song: &music::Track, cx: &App) -> Option<AnyElement> {
     )
 }
 
-fn inline(button: Button, cx: &App) -> Button {
+/// A button set as a word among the small muted text around it: no taller than that text, and
+/// filled only under the pointer.
+pub(crate) fn inline(button: Button, cx: &App) -> Button {
     let theme = cx.theme();
     button
         .ghost()
@@ -1879,7 +1879,7 @@ fn places(cx: &App) -> impl IntoElement {
 
 /// How long ago a comment was written, the way comment lists put it. A provider that only tells
 /// the age roughly is shown no more precisely than it told it.
-fn age(posted: Option<i64>) -> SharedString {
+pub(crate) fn age(posted: Option<i64>) -> SharedString {
     let Some(posted) = posted else {
         return SharedString::default();
     };

@@ -1,12 +1,20 @@
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{App, Context, Entity, EventEmitter, Task};
-use music::{AlbumDetail, ArtistProfile, Contributor, Fans, Track, TrackId};
+use music::features::{AiMarks, Comments, Radio, Waveforms};
+use music::{AlbumDetail, ArtistProfile, Comment, Contributor, Fans, Track, TrackId};
 use tokio::task::AbortHandle;
 
 use crate::catalog::SongPage;
 use crate::{Io, LyricsState, Session, SessionEvent, Shelf, Sonora, Tally, join};
+
+/// How many songs the page offers to play after the open one.
+const SIMILAR_LIMIT: usize = 15;
+
+/// How many of the song's comments the page shows before the panel that lists them all.
+const COMMENTS_SHOWN: usize = 3;
 
 /// Signals a change to the song page itself.
 pub struct SongPageChanged;
@@ -33,6 +41,17 @@ pub struct SongDetail {
     /// The record label the song names as its own, apart from its album's.
     label: Option<String>,
     audience_task: Option<Task<()>>,
+    /// The songs the provider's radio plays after the open one.
+    similar: Rc<Vec<Track>>,
+    similar_task: Option<Task<()>>,
+    /// The first comments on the song, as its provider ranks them.
+    comments: Vec<Comment>,
+    comments_task: Option<Task<()>>,
+    /// How loud the song is along its length, where its provider draws that.
+    waveform: Option<Rc<Vec<f32>>>,
+    /// The comments pinned along the waveform, in the song's order.
+    pinned: Rc<Vec<Comment>>,
+    waveform_task: Option<Task<()>>,
 }
 
 impl EventEmitter<SongPageChanged> for SongDetail {}
@@ -88,6 +107,13 @@ impl SongDetail {
             description: None,
             label: None,
             audience_task: None,
+            similar: Rc::default(),
+            similar_task: None,
+            comments: Vec::new(),
+            comments_task: None,
+            waveform: None,
+            pinned: Rc::default(),
+            waveform_task: None,
         }
     }
 
@@ -152,6 +178,34 @@ impl SongDetail {
         self.label.as_deref()
     }
 
+    /// The songs the provider's radio plays after the open one, the start of its station. Empty
+    /// until they are read and where the provider seeds no radio.
+    pub fn similar(&self) -> &Rc<Vec<Track>> {
+        &self.similar
+    }
+
+    /// Whether the songs like the open one are still being read.
+    pub fn similar_loading(&self) -> bool {
+        self.similar_task.is_some()
+    }
+
+    /// The first comments on the open song, in the order its provider ranks them and without
+    /// their replies. Empty until they are read and where the provider keeps no comments.
+    pub fn comments(&self) -> &[Comment] {
+        &self.comments
+    }
+
+    /// How loud the open song is at evenly spaced moments from its start to its end, each from
+    /// 0 to 1, where its provider draws a waveform.
+    pub fn waveform(&self) -> Option<&Rc<Vec<f32>>> {
+        self.waveform.as_ref()
+    }
+
+    /// The comments pinned along the open song's waveform, in the song's order.
+    pub fn pinned(&self) -> &Rc<Vec<Comment>> {
+        &self.pinned
+    }
+
     pub fn error(&self) -> Option<&str> {
         self.error.as_deref()
     }
@@ -206,7 +260,7 @@ impl SongDetail {
         };
         if let Some(page) = catalog.peek_song(&id.to_string()) {
             self.page = Some(page);
-            self.read_audience(cx);
+            self.read_listening(cx);
             Self::page_changed(cx);
             return;
         }
@@ -255,7 +309,7 @@ impl SongDetail {
                 match crate::settled(loaded, cx) {
                     Ok(page) => {
                         this.page = Some(page);
-                        this.read_audience(cx);
+                        this.read_listening(cx);
                     }
                     Err(reason) => this.error = Some(reason),
                 }
@@ -263,6 +317,15 @@ impl SongDetail {
             })
             .ok();
         }));
+    }
+
+    /// Reads everything about the open song that stays out of its page in the catalog, since
+    /// it changes with every play, like and comment.
+    fn read_listening(&mut self, cx: &mut Context<Self>) {
+        self.read_audience(cx);
+        self.read_similar(cx);
+        self.read_comments(cx);
+        self.read_waveform(cx);
     }
 
     /// Reads who played the open song the most, who of the people the listener follows liked it,
@@ -317,6 +380,135 @@ impl SongDetail {
         }));
     }
 
+    /// Reads the start of the open song's station, which is what the page offers to play after
+    /// it. The station changes from one asking to the next, so it stays out of the catalog too.
+    fn read_similar(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.id.clone() else {
+            return;
+        };
+        let features = self.session.read(cx).features_of(Shelf::of_track(&id));
+        let Some(radio) = features.get::<dyn Radio>() else {
+            return;
+        };
+        let marks = Sonora::global(cx)
+            .settings
+            .read(cx)
+            .skip_ai_music()
+            .then(|| features.get::<dyn AiMarks>())
+            .flatten();
+        let seed = id.clone();
+        self.similar_task = Some(self.io.load(
+            async move {
+                let (mut tracks, _) = radio.track_radio(&seed.to_string(), None).await?;
+                tracks.retain(|track| track.id.as_ref() != Some(&seed));
+                crate::ai_filter::drop_marked(marks, &mut tracks).await;
+                tracks.truncate(SIMILAR_LIMIT);
+                anyhow::Ok(tracks)
+            },
+            move |this: &mut Self, loaded, cx| {
+                if this.id.as_ref() != Some(&id) {
+                    return;
+                }
+                this.similar_task = None;
+                match loaded {
+                    Ok(tracks) => this.similar = Rc::new(tracks),
+                    Err(error) => log::warn!("song: cannot read songs like the song: {error:#}"),
+                }
+                cx.notify();
+            },
+            cx,
+        ));
+    }
+
+    /// Reads the first of the open song's comments, which the page shows ahead of the panel
+    /// that lists them all.
+    fn read_comments(&mut self, cx: &mut Context<Self>) {
+        let (Some(id), Some(track)) = (self.id.clone(), self.track().cloned()) else {
+            return;
+        };
+        let features = self.session.read(cx).features_of(Shelf::of_track(&id));
+        let Some(comments) = features.get::<dyn Comments>() else {
+            return;
+        };
+        self.comments_task = Some(self.io.load(
+            async move {
+                let mut pages = comments.comments(&track).await?;
+                let first = pages.recv().await.transpose()?;
+                anyhow::Ok(first.map(|page| page.items).unwrap_or_default())
+            },
+            move |this: &mut Self, loaded, cx| {
+                if this.id.as_ref() != Some(&id) {
+                    return;
+                }
+                this.comments_task = None;
+                match loaded {
+                    Ok(comments) => {
+                        this.comments = comments
+                            .into_iter()
+                            .filter(|comment| comment.parent.is_none())
+                            .take(COMMENTS_SHOWN)
+                            .collect();
+                    }
+                    Err(error) => log::warn!("song: cannot read the song's comments: {error:#}"),
+                }
+                cx.notify();
+            },
+            cx,
+        ));
+    }
+
+    /// Reads how loud the open song is along its length, where its provider draws a waveform,
+    /// and the comments it pins along that.
+    fn read_waveform(&mut self, cx: &mut Context<Self>) {
+        let (Some(id), Some(track)) = (self.id.clone(), self.track().cloned()) else {
+            return;
+        };
+        let features = self.session.read(cx).features_of(Shelf::of_track(&id));
+        let (Some(waveforms), Some(listed)) = (features.get::<dyn Waveforms>(), id.provider())
+        else {
+            return;
+        };
+        let listed = listed.to_owned();
+        let comments = features.get::<dyn Comments>();
+        self.waveform_task = Some(self.io.load(
+            async move {
+                let pinned = async {
+                    match comments {
+                        Some(comments) => comments.timed_comments(&track).await,
+                        None => Ok(None),
+                    }
+                };
+                let (levels, pinned) = tokio::join!(waveforms.waveform(&listed), pinned);
+                anyhow::Ok((levels?, pinned))
+            },
+            move |this: &mut Self, loaded, cx| {
+                if this.id.as_ref() != Some(&id) {
+                    return;
+                }
+                this.waveform_task = None;
+                match loaded {
+                    Ok((levels, pinned)) => {
+                        this.waveform = levels.map(Rc::new);
+                        match pinned {
+                            Ok(pinned) => {
+                                let mut pinned = pinned.unwrap_or_default();
+                                pinned.retain(|comment| comment.at.is_some());
+                                pinned.sort_by_key(|comment| comment.at);
+                                this.pinned = Rc::new(pinned);
+                            }
+                            Err(error) => {
+                                log::warn!("song: cannot read the waveform's comments: {error:#}")
+                            }
+                        }
+                    }
+                    Err(error) => log::warn!("song: cannot read the song's waveform: {error:#}"),
+                }
+                cx.notify();
+            },
+            cx,
+        ));
+    }
+
     fn page_changed(cx: &mut Context<Self>) {
         cx.emit(SongPageChanged);
         cx.notify();
@@ -338,6 +530,13 @@ impl SongDetail {
         self.description = None;
         self.label = None;
         self.audience_task = None;
+        self.similar = Rc::default();
+        self.similar_task = None;
+        self.comments.clear();
+        self.comments_task = None;
+        self.waveform = None;
+        self.pinned = Rc::default();
+        self.waveform_task = None;
     }
 }
 

@@ -285,10 +285,11 @@ impl MusicApi for YouTubeClient {
     }
 
     async fn track(&self, track_id: &str) -> Result<Track> {
-        let response = self
-            .api
-            .player_response(track_id, ytmusic::Client::Music)
-            .await?;
+        let (response, listed) = tokio::join!(
+            self.api.player_response(track_id, ytmusic::Client::Music),
+            radio::listed(&self.api, track_id),
+        );
+        let response = response?;
         let details = response
             .get("videoDetails")
             .context("player response has no video details")?;
@@ -334,6 +335,19 @@ impl MusicApi for YouTubeClient {
             .get("thumbnail")
             .and_then(|thumbnail| wire::cover(&collect_thumbnails(thumbnail)))
             .map(Into::into);
+        // the watch panel knows what the player leaves out: each artist on their own, and the
+        // album
+        match listed {
+            Ok(Some(listed)) => {
+                track.artists = listed.artists;
+                track.artist_refs = listed.artist_refs;
+                track.album = listed.album;
+                track.album_id = listed.album_id;
+                track.explicit = listed.explicit;
+            }
+            Ok(None) => {}
+            Err(error) => log::debug!("youtube: cannot read the watch panel of a song: {error:#}"),
+        }
         Ok(track)
     }
 

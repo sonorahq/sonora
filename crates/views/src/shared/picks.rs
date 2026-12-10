@@ -67,6 +67,7 @@ pub(crate) struct Picks {
     width: Pixels,
     page: usize,
     detailed: bool,
+    credited: bool,
     loading: bool,
     on_previous: Option<PagingClick>,
     on_next: Option<PagingClick>,
@@ -91,6 +92,7 @@ impl Picks {
             width,
             page,
             detailed: false,
+            credited: false,
             loading: false,
             on_previous: None,
             on_next: None,
@@ -117,6 +119,7 @@ impl Picks {
             width,
             page,
             detailed: false,
+            credited: false,
             loading: false,
             on_previous: None,
             on_next: None,
@@ -137,6 +140,12 @@ impl Picks {
 
     pub(crate) fn detailed(mut self) -> Self {
         self.detailed = true;
+        self
+    }
+
+    /// Names the artists on every detailed row, for a deck of songs by different artists.
+    pub(crate) fn credited(mut self) -> Self {
+        self.credited = true;
         self
     }
 
@@ -244,6 +253,7 @@ impl RenderOnce for Picks {
                                                         self.playback.clone(),
                                                     )
                                                     .detailed(self.detailed)
+                                                    .credited(self.credited)
                                                     .context(on_context_menu.clone())
                                                     .start(on_start.clone())
                                                     .render(cx)

@@ -40,25 +40,45 @@ macro_rules! values {
     };
 }
 
-values![
-    i8, i16, i32, i64, isize, u8, u16, u32, u64, usize, f32, f64, String
-];
+values![i8, i16, i32, i64, isize, u8, u16, u32, u64, usize, f32, f64];
+
+impl<'a> Value<'a> for String {
+    fn value(self) -> FluentValue<'a> {
+        text(Cow::Owned(self))
+    }
+}
 
 impl<'a> Value<'a> for &'a str {
     fn value(self) -> FluentValue<'a> {
-        FluentValue::from(self)
+        text(Cow::Borrowed(self))
     }
 }
 
 impl<'a> Value<'a> for &'a String {
     fn value(self) -> FluentValue<'a> {
-        FluentValue::from(self.as_str())
+        text(Cow::Borrowed(self.as_str()))
     }
 }
 
 impl<'a> Value<'a> for &'a SharedString {
     fn value(self) -> FluentValue<'a> {
-        FluentValue::from(self.as_ref())
+        text(Cow::Borrowed(self.as_ref()))
+    }
+}
+
+/// Opens a stretch of text whose direction is its own, whatever stands around it.
+const ISOLATE: char = '\u{2068}';
+/// Closes the stretch [`ISOLATE`] opened, and every override left open inside it.
+const ISOLATE_END: char = '\u{2069}';
+
+/// Text filled into a message. Text that steers its own direction, as a name written with a
+/// right-to-left override is, is closed off from the sentence around it, which it would turn
+/// around as well when it leaves the override open.
+fn text(text: Cow<'_, str>) -> FluentValue<'_> {
+    let steers = |letter: char| matches!(letter, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}');
+    match text.contains(steers) {
+        true => FluentValue::String(Cow::Owned(format!("{ISOLATE}{text}{ISOLATE_END}"))),
+        false => FluentValue::String(text),
     }
 }
 
@@ -256,6 +276,16 @@ mod tests {
                 assert!(format(language, key, None).is_some(), "{key} has no value");
             }
         }
+    }
+
+    #[test]
+    fn a_name_that_overrides_direction_is_closed_off() {
+        assert_eq!(t!("likers-one", first = "Ada").as_ref(), "Liked by Ada");
+        // the override is never closed, so the rest of the sentence would read backwards
+        assert_eq!(
+            t!("likers-one", first = "\u{202E}adA").as_ref(),
+            "Liked by \u{2068}\u{202E}adA\u{2069}"
+        );
     }
 
     #[test]

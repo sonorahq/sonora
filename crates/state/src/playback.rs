@@ -1469,8 +1469,9 @@ impl Playback {
     }
 
     /// Replaces the queue with `tracks` and plays the one at `index` here from `at`, as another
-    /// device handed it over. A seek after `start` would be lost while the track loads.
-    pub(crate) fn start_at(
+    /// device handed it over or as a page plays a song from one of its moments. A seek after
+    /// `start` would be lost while the track loads.
+    pub fn start_at(
         &mut self,
         tracks: Vec<Track>,
         index: usize,
