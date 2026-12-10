@@ -1250,6 +1250,42 @@ impl Listening {
         self.catch_up(cx);
     }
 
+    /// Moves the session on when its track is over and nothing here will announce it: a host
+    /// whose song is not on this provider, or whose copy of it already played out, hears no end
+    /// of its own, and the members never announce one, so the session would otherwise stand
+    /// still. A host still playing the song announces its end itself, however long its copy is.
+    fn carry_on(&mut self, cx: &mut Context<Self>) {
+        let hosting = self.room.as_ref().is_some_and(Room::hosting);
+        if !hosting || self.asking || !self.ready(cx) {
+            return;
+        }
+        let Some(shared) = self.shared.as_ref() else {
+            return;
+        };
+        if !shared.playing || !self.past_end(shared) || self.playing_along(cx) {
+            return;
+        }
+        log::info!("listening: the session's song is over here, moving it on");
+        self.advance_session(cx);
+    }
+
+    /// Whether the session's song is the one playing here, so its end is heard here too.
+    fn playing_along(&self, cx: &App) -> bool {
+        let (Some(state), Some((session, here))) = (&self.shared, self.providers(cx)) else {
+            return false;
+        };
+        let playing = state
+            .track
+            .as_ref()
+            .and_then(|carried| self.matches.here_id(carried, &session, here));
+        let current = self
+            .queue
+            .read(cx)
+            .current()
+            .and_then(|track| track.id.clone());
+        playing.is_some() && playing == current && self.playback.read(cx).wants_playing()
+    }
+
     fn mark(&self, cx: &App) -> Mark {
         let queue = self.queue.read(cx);
         Mark {
@@ -1318,9 +1354,12 @@ impl Listening {
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(CHECK).await;
-                let alive = this.update(cx, |this, cx| match this.waiting.is_some() {
-                    true => this.catch_up(cx),
-                    false => this.realign(DRIFT, cx),
+                let alive = this.update(cx, |this, cx| {
+                    this.carry_on(cx);
+                    match this.waiting.is_some() {
+                        true => this.catch_up(cx),
+                        false => this.realign(DRIFT, cx),
+                    }
                 });
                 if alive.is_err() {
                     break;
