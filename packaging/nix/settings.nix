@@ -49,8 +49,9 @@ let
     )
   ) { } renamed;
   # The rest of the settings, without the old keys and without top-level keys that are not a
-  # table, since settings.toml has nothing else at its top.
-  rest = lib.filterAttrs (_: value: lib.isAttrs value && value != { }) (
+  # table, since settings.toml has nothing else at its top. A table only the move emptied goes,
+  # while one set empty on purpose stays, since an empty `panels` means empty slots.
+  rest = lib.filterAttrs (key: value: lib.isAttrs value && (value != { } || settings.${key} == { })) (
     lib.foldl' (acc: from: without (split from) acc) settings renamed
   );
   # A key already spelt the new way wins over its old spelling.
