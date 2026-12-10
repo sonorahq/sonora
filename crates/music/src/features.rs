@@ -17,10 +17,11 @@ use async_trait::async_trait;
 use jiff::civil::Date;
 
 use crate::{
-    Arrival, ArtistCatalogue, Comment, Filed, GenreDetail, ImportedPlaylist, ItemId, MediaKind,
-    MusicApi, Offer, OutlineEntry, Pages, PinOutcome, PinTarget, PinTargetKind, RadioSeed,
-    RadioStation, RuleVocabulary, SkipSegment, SmartPlaylist, SmartPlaylistUpdate, SmartRules,
-    StationDraft, Track, TrackId, TrackTags,
+    Arrival, ArtistCatalogue, Chapter, Comment, EpisodeProgress, Filed, GenreDetail,
+    ImportedPlaylist, ItemId, MediaKind, MusicApi, Offer, OutlineEntry, Pages, PinOutcome,
+    PinTarget, PinTargetKind, PodcastChart, RadioSeed, RadioStation, RuleVocabulary, ShowAbout,
+    SkipSegment, SmartPlaylist, SmartPlaylistUpdate, SmartRules, StationDraft, Track, TrackId,
+    TrackTags,
 };
 
 /// A type that can sit in [`Features`]. Only the feature traits and facts of this module
@@ -303,6 +304,38 @@ pub trait PlaylistFiles: Send + Sync {
     async fn export_playlist(&self, playlist_id: &str, path: &Path) -> Result<()>;
 }
 
+/// The provider remembers how far the listener got through each podcast episode.
+#[async_trait]
+pub trait ResumePoints: Send + Sync {
+    /// The progress the service keeps, keyed by episode id.
+    async fn resume_points(&self) -> Result<HashMap<String, EpisodeProgress>>;
+}
+
+/// The provider ranks podcasts, so a listener can find shows they do not follow yet.
+#[async_trait]
+pub trait PodcastCharts: Send + Sync {
+    /// The service's podcast charts for the listener's country, the most listened first.
+    async fn podcast_charts(&self) -> Result<Vec<PodcastChart>>;
+}
+
+/// The provider tells about its podcasts and their episodes beyond listing them.
+#[async_trait]
+pub trait ShowPages: Send + Sync {
+    /// What the page of the show `show_id` shows above its episodes.
+    async fn show_about(&self, show_id: &str) -> Result<ShowAbout>;
+
+    /// The publisher's description of the episode `episode_id`, `None` for a song.
+    async fn episode_description(&self, episode_id: &str) -> Result<Option<String>>;
+}
+
+/// The provider splits podcast episodes into titled chapters.
+#[async_trait]
+pub trait Chapters: Send + Sync {
+    /// The chapters of `track_id`, a provider id of this provider's, in order. Empty for a song
+    /// or an episode its publisher did not split.
+    async fn chapters(&self, track_id: &str) -> Result<Vec<Chapter>>;
+}
+
 /// The provider knows sections of a track that are not music, such as a sponsor read in a
 /// video, so playback can skip them.
 #[async_trait]
@@ -484,6 +517,10 @@ impl Feature for dyn TagEditing {}
 impl Feature for dyn FileDeletion {}
 impl Feature for dyn PlaylistFiles {}
 impl Feature for dyn SkipSegments {}
+impl Feature for dyn Chapters {}
+impl Feature for dyn ShowPages {}
+impl Feature for dyn PodcastCharts {}
+impl Feature for dyn ResumePoints {}
 impl Feature for dyn AiMarks {}
 impl Feature for dyn Comments {}
 impl Feature for dyn CommentLikes {}

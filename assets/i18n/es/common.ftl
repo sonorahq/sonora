@@ -64,6 +64,7 @@ account-manage = Gestionar cuentas
 account-label-numbered = { $label } ({ $number })
 nav-songs = Canciones
 nav-albums = Álbumes
+nav-podcasts = Pódcasts
 nav-playlists = Playlists
 nav-artists = Artistas
 nav-local = Música local
@@ -78,6 +79,7 @@ nav-pin-hint = Suelta aquí para fijar
 library-liked-songs = Favoritos
 library-no-songs = Todavía no tienes favoritos
 library-no-albums = Todavía no tienes álbumes guardados
+library-no-podcasts = Todavía no sigues ningún pódcast
 library-no-playlists = Todavía no tienes listas de reproducción
 library-no-artists = Todavía no tienes artistas favoritos
 library-no-local-songs = No se encontraron canciones importadas
@@ -253,3 +255,4 @@ nav-return-top = Volver arriba
 
 # power
 wake-reason = Se está reproduciendo música
+podcasts-followed = Tus pódcasts

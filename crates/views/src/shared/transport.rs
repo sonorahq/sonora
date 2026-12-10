@@ -1,7 +1,7 @@
 use gpui::accesskit::Toggled;
 use gpui::prelude::*;
 use gpui::{App, Entity, Window, div};
-use state::{ListenMode, Playback, Repeat, Sonora};
+use state::{EPISODE_JUMP, ListenMode, Playback, Repeat, Sonora};
 use ui::{ActiveTheme as _, Button, Side};
 
 use crate::shared::ambient;
@@ -104,16 +104,27 @@ impl RenderOnce for Transport {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let (playback, big) = (&self.playback, self.big);
         let frosted = big && ambient::shown(cx);
+        // an episode is listened through, so its outer buttons jump within it instead
+        let episode = playback
+            .read(cx)
+            .shown_track(cx)
+            .is_some_and(|track| track.is_episode());
 
         div()
             .flex()
             .items_center()
             .gap_2()
-            .child(shuffle(playback, frosted, cx))
+            .child(match episode {
+                true => jump(playback, false, frosted),
+                false => shuffle(playback, frosted, cx),
+            })
             .child(previous(playback, frosted, cx))
             .child(toggle(playback, big, frosted, cx))
             .child(next(playback, frosted, cx))
-            .child(repeat(playback, frosted, cx))
+            .child(match episode {
+                true => jump(playback, true, frosted),
+                false => repeat(playback, frosted, cx),
+            })
     }
 }
 
@@ -145,6 +156,29 @@ fn toggle(playback: &Entity<Playback>, big: bool, frosted: bool, cx: &App) -> Bu
         .on_click(move |_, _, cx| {
             playback.update(cx, |playback, cx| playback.toggle_play(cx));
         })
+}
+
+/// Jumps back or forward through an episode by [`EPISODE_JUMP`].
+fn jump(playback: &Entity<Playback>, forward: bool, frosted: bool) -> Button {
+    let playback = playback.clone();
+    Button::new(match forward {
+        true => "jump-forward",
+        false => "jump-back",
+    })
+    .ghost()
+    .when(frosted, Button::frosted)
+    .small()
+    .icon(match forward {
+        true => "icons/redo-2.svg",
+        false => "icons/undo-2.svg",
+    })
+    .tooltip_above(match forward {
+        true => "player-jump-forward",
+        false => "player-jump-back",
+    })
+    .on_click(move |_, _, cx| {
+        playback.update(cx, |playback, cx| playback.jump(EPISODE_JUMP, forward, cx));
+    })
 }
 
 fn shuffle(playback: &Entity<Playback>, frosted: bool, cx: &App) -> Button {

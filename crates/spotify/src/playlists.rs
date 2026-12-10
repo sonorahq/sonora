@@ -127,7 +127,7 @@ pub async fn add_tracks(session: &Session, playlist_id: &str, track_ids: &[Strin
     if track_ids.is_empty() {
         return Ok(());
     }
-    let items = track_ids.iter().map(|id| format!("{TRACK_PREFIX}{id}"));
+    let items = track_ids.iter().map(|id| spotifyapis::id::track_uri(id));
     let body = playlist_v2::changes(None, [playlist_v2::append(items)]);
 
     edit(session, playlist_id, &body)
@@ -136,7 +136,7 @@ pub async fn add_tracks(session: &Session, playlist_id: &str, track_ids: &[Strin
 }
 
 pub async fn remove_track(session: &Session, playlist_id: &str, track_id: &str) -> Result<()> {
-    let uri = format!("{TRACK_PREFIX}{track_id}");
+    let uri = spotifyapis::id::track_uri(track_id);
     let content = edit_snapshot(session, playlist_id).await?;
     let index =
         position(&content, &uri).ok_or_else(|| anyhow!("cannot find the track in the playlist"))?;

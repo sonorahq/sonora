@@ -91,6 +91,8 @@ impl Timeline {
             .detach();
         let sponsorblock = Sonora::global(cx).sponsorblock.clone();
         cx.observe(&sponsorblock, |_, _, cx| cx.notify()).detach();
+        let chapters = Sonora::global(cx).chapters.clone();
+        cx.observe(&chapters, |_, _, cx| cx.notify()).detach();
         Self {
             playback,
             settings,
@@ -234,11 +236,14 @@ impl Render for Timeline {
 
         // A drag outranks the last hover, since hover is suspended during a drag and would leave
         // the bubble behind once the pointer slips off the bar or out of the window.
-        let bubble = self
-            .pending
-            .or(self.over)
-            .filter(|_| !streaming)
-            .map(|at| (at, clock(total.mul_f32(at))));
+        let bubble = self.pending.or(self.over).filter(|_| !streaming).map(|at| {
+            let at_time = total.mul_f32(at);
+            let text = match Sonora::global(cx).chapters.read(cx).title_at(at_time) {
+                Some(title) => SharedString::from(format!("{} · {title}", clock(at_time))),
+                None => clock(at_time),
+            };
+            (at, text)
+        });
 
         let clock_label = |id: &'static str, text: SharedString, align_end: bool| {
             Label::new(text)
@@ -328,6 +333,10 @@ impl Render for Timeline {
                         .ranges(
                             Sonora::global(cx).sponsorblock.read(cx).ranges(cx),
                             theme.foreground.opacity(0.4),
+                        )
+                        .marks(
+                            Sonora::global(cx).chapters.read(cx).marks(total),
+                            theme.background,
                         )
                         .enabled(seekable)
                         .when_some(bubble, |this, (at, text)| this.bubble(at, text))

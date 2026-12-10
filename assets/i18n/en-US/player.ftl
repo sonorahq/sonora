@@ -27,6 +27,8 @@ player-previous = Previous track
 player-next = Next track
 player-previous-station = Previous station
 player-next-station = Next station
+player-jump-back = Back 15 seconds
+player-jump-forward = Forward 15 seconds
 player-fullscreen = Now playing
 player-fullscreen-leave = Leave Now playing
 player-time-left = -{ $time }
@@ -182,3 +184,7 @@ likers-more = Liked by { $first }, { $second } and { $others ->
     [one] one more you follow
    *[other] { $others } more you follow
 }
+chapters-title = Chapters
+chapters-empty = This episode has no chapters
+chapters-row = { $title }, from { $start }
+chapters-playing = Playing

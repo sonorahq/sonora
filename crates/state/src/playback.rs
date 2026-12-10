@@ -3311,6 +3311,20 @@ impl Playback {
         }
     }
 
+    /// Moves `by` forward or back from where the shown track plays, on the steered device
+    /// while one is, staying within the track.
+    pub fn jump(&mut self, by: Duration, forward: bool, cx: &mut Context<Self>) {
+        let (at, duration) = match self.steered(cx) {
+            Some(_) => self.shown_time(cx),
+            None => (self.live_position(), self.shown_time(cx).1),
+        };
+        let target = match forward {
+            true => (at + by).min(duration),
+            false => at.saturating_sub(by),
+        };
+        self.seek(target, cx);
+    }
+
     /// Moves to `position`. While playing, the clock parks there until the engine reports
     /// audio from it, and a second seek meanwhile waits for the first to land. A restored track
     /// not yet held by the engine only moves its resume point.

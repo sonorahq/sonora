@@ -41,6 +41,7 @@ pub enum Item {
     Settings,
     Songs,
     Albums,
+    Podcasts,
     Artists,
     Playlists,
     Radio,
@@ -56,6 +57,8 @@ pub enum Item {
     Members,
     /// The right panel's comments on the song playing.
     Comments,
+    /// The right panel's chapters of the episode playing.
+    Chapters,
     Sessions,
     /// The quick search over pages, songs and actions.
     QuickSearch,
@@ -68,6 +71,13 @@ pub enum Item {
 pub struct Panels {
     slots: [Vec<Item>; Slot::ALL.len()],
 }
+
+/// The stored key listing the items of the default arrangement a stored layout has already been
+/// offered, so one added to the default later is placed once on top of an older layout.
+const OFFERED: &str = "offered";
+/// The items the default arrangement gained after layouts began to be stored without
+/// [`OFFERED`], which a layout lacking it has never been offered.
+const LATER: [Item; 2] = [Item::Podcasts, Item::Chapters];
 
 /// [`Panels`] as `settings.toml` keeps it: item ids by slot id.
 pub(crate) type StoredPanels = BTreeMap<String, Vec<String>>;
@@ -119,7 +129,7 @@ impl Slot {
 }
 
 impl Item {
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 25] = [
         Self::Home,
         Self::Search,
         Self::Picks,
@@ -128,6 +138,7 @@ impl Item {
         Self::Settings,
         Self::Songs,
         Self::Albums,
+        Self::Podcasts,
         Self::Artists,
         Self::Playlists,
         Self::Radio,
@@ -140,6 +151,7 @@ impl Item {
         Self::Queue,
         Self::Members,
         Self::Comments,
+        Self::Chapters,
         Self::Sessions,
         Self::QuickSearch,
         Self::Separator,
@@ -157,6 +169,7 @@ impl Item {
             Self::Settings => "settings",
             Self::Songs => "songs",
             Self::Albums => "albums",
+            Self::Podcasts => "podcasts",
             Self::Artists => "artists",
             Self::Playlists => "playlists",
             Self::Radio => "radio",
@@ -169,6 +182,7 @@ impl Item {
             Self::Queue => "queue",
             Self::Members => "members",
             Self::Comments => "comments",
+            Self::Chapters => "chapters",
             Self::Sessions => "sessions",
             Self::QuickSearch => "quick-search",
             Self::Separator => "separator",
@@ -207,8 +221,8 @@ impl Default for Panels {
                 vec![Back, Forward, Refresh],
                 Vec::new(),
                 vec![Home, Search, History],
-                vec![Songs, Albums, Artists, Playlists, Radio],
-                vec![Sessions, Comments, Lyrics, Queue],
+                vec![Songs, Albums, Podcasts, Artists, Playlists, Radio],
+                vec![Sessions, Comments, Lyrics, Chapters, Queue],
             ],
         }
     }
@@ -240,6 +254,15 @@ impl Panels {
         let mut panels = Self {
             slots: Default::default(),
         };
+        // an item the default arrangement holds that this layout has never been offered is
+        // placed once, where the default puts it, and stays wherever the listener moves it then
+        let offered = stored.get(OFFERED).cloned().unwrap_or_else(|| {
+            Self::default()
+                .placed()
+                .filter(|item| !LATER.contains(item))
+                .map(|item| item.id().to_owned())
+                .collect()
+        });
         for slot in Slot::ALL {
             let Some(ids) = stored.get(slot.id()) else {
                 continue;
@@ -250,17 +273,55 @@ impl Panels {
                 }
             }
         }
+        let new: Vec<Item> = Self::default()
+            .placed()
+            .filter(|item| !offered.iter().any(|id| id == item.id()))
+            .collect();
+        for item in new {
+            panels.offer(item);
+        }
         panels
     }
 
-    pub(crate) fn stored(&self) -> StoredPanels {
+    /// Places an item the layout has never held right after the item it follows in the default
+    /// arrangement, or where it usually goes when the layout no longer holds that one.
+    fn offer(&mut self, item: Item) {
+        let default = Self::default();
+        let after = default.find(item).and_then(|(slot, index)| {
+            let before = *default.slot(slot).get(index.checked_sub(1)?)?;
+            let (held_slot, at) = self.find(before)?;
+            (held_slot == slot).then_some((slot, at + 1))
+        });
+        match after {
+            Some((slot, at)) => self.slot_mut(slot).insert(at, item),
+            None => {
+                self.show(item);
+            }
+        }
+    }
+
+    /// Every item the slots hold, once each.
+    fn placed(&self) -> impl Iterator<Item = Item> + '_ {
         Slot::ALL
+            .into_iter()
+            .flat_map(|slot| self.slot(slot).iter().copied())
+            .filter(|item| !item.repeats())
+    }
+
+    pub(crate) fn stored(&self) -> StoredPanels {
+        let mut stored: StoredPanels = Slot::ALL
             .into_iter()
             .map(|slot| {
                 let ids = self.slot(slot).iter().map(|item| item.id().to_owned());
                 (slot.id().to_owned(), ids.collect())
             })
-            .collect()
+            .collect();
+        let offered = Self::default()
+            .placed()
+            .map(|item| item.id().to_owned())
+            .collect();
+        stored.insert(OFFERED.to_owned(), offered);
+        stored
     }
 
     pub fn slot(&self, slot: Slot) -> &[Item] {
@@ -376,5 +437,37 @@ fn usual(item: Item) -> Slot {
             Item::Members => Slot::Player,
             _ => Slot::TitleEnd,
         },
+    }
+}
+
+#[cfg(test)]
+mod offered_tests {
+    use super::*;
+
+    #[test]
+    fn a_layout_stored_before_podcasts_gains_them_once() {
+        let mut stored = StoredPanels::new();
+        stored.insert(
+            Slot::Library.id().to_owned(),
+            ["songs", "albums", "artists", "new"]
+                .map(str::to_owned)
+                .to_vec(),
+        );
+        let panels = Panels::read(&stored);
+        assert_eq!(
+            panels.slot(Slot::Library),
+            &[
+                Item::Songs,
+                Item::Albums,
+                Item::Podcasts,
+                Item::Artists,
+                Item::Picks
+            ]
+        );
+        assert!(panels.find(Item::Chapters).is_some());
+
+        let mut hidden = panels;
+        hidden.hide(Item::Podcasts);
+        assert_eq!(Panels::read(&hidden.stored()).find(Item::Podcasts), None);
     }
 }

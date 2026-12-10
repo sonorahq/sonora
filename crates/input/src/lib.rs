@@ -48,6 +48,7 @@ actions!(
         SearchQueue,
         ShowMembers,
         ToggleComments,
+        ToggleChapters,
         CloseWindow,
         MinimizeWindow,
         ZoomWindow,

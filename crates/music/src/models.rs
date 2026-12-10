@@ -332,6 +332,16 @@ pub struct TrackMeta {
     /// and the other services answer through [`crate::features::AiMarks`].
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub ai: bool,
+    /// Whether the track is a podcast episode, which the player steps through in fixed jumps
+    /// rather than by track.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub episode: bool,
+    /// What the publisher wrote about an episode, shown under its title in a show's list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// A 16:9 picture of an episode, where the publisher made one, for a show's list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wide_cover: Option<String>,
 }
 
 /// What a track with no [`TrackMeta`] reads as.
@@ -345,6 +355,9 @@ static NO_META: TrackMeta = TrackMeta {
     languages: Vec::new(),
     work: None,
     ai: false,
+    episode: false,
+    description: None,
+    wide_cover: None,
 };
 
 impl TrackMeta {
@@ -410,6 +423,11 @@ impl<'de> Deserialize<'de> for Meta {
 }
 
 impl Track {
+    /// Whether the track is a podcast episode rather than a song.
+    pub fn is_episode(&self) -> bool {
+        self.meta.episode
+    }
+
     /// The id the signed-in provider knows the song by, or `None` for a file or a station.
     pub fn provider_id(&self) -> Option<&str> {
         self.id.as_ref().and_then(TrackId::provider)
@@ -938,6 +956,46 @@ impl GenreDetail {
             })
         })
     }
+}
+
+/// How far the listener got through a podcast episode, as the service remembers it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EpisodeProgress {
+    /// Started and left at this point.
+    At(Duration),
+    /// Started, with no point kept.
+    Started,
+    /// Heard to the end or marked as heard.
+    Finished,
+}
+
+/// A ranking of podcasts the service keeps, such as the most listened in the listener's country.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PodcastChart {
+    pub title: String,
+    /// The shows, highest ranked first.
+    pub shows: Vec<Album>,
+}
+
+/// What a podcast's page tells about it beyond its episodes.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ShowAbout {
+    pub description: String,
+    /// The average of the listeners' star ratings, out of five, when the service shows one.
+    pub rating: Option<f32>,
+    /// How many listeners rated it.
+    pub ratings: u64,
+    /// The topics the show is filed under, such as Culture or Health.
+    pub topics: Vec<String>,
+}
+
+/// A titled part of a podcast episode, which the listener can jump to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Chapter {
+    pub title: String,
+    pub start: Duration,
+    /// Where the next chapter starts, or the episode ends.
+    pub end: Duration,
 }
 
 /// A section of a track to skip, such as a sponsor read in a video, with an exclusive end.
@@ -1504,6 +1562,9 @@ mod tests {
                 languages: vec!["en".to_owned()],
                 work: None,
                 ai: false,
+                episode: false,
+                description: None,
+                wide_cover: None,
             }
             .into(),
         }

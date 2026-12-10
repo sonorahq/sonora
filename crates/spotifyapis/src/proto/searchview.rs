@@ -16,6 +16,7 @@ pub enum SearchKind {
     Album,
     Artist,
     Playlist,
+    Show,
 }
 
 /// Ranked hits from a SearchView main-view request.
@@ -221,6 +222,7 @@ impl Session {
             SearchKind::Album => "album",
             SearchKind::Artist => "artist",
             SearchKind::Playlist => "playlist",
+            SearchKind::Show => "show",
         };
         let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
         let id = (fastrand::u128(..) & !0x00000000_0000_f000_c000_000000000000)

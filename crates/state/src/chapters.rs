@@ -1,0 +1,166 @@
+use gpui::{Context, Entity, Task};
+use music::Chapter;
+use music::features::{Chapters as ChapterSource, ShowPages};
+
+use crate::playback::PlaybackEvent;
+use crate::{Io, Playback, Session, SessionEvent, Shelf, join};
+
+/// How far the skip buttons of an episode jump.
+pub const EPISODE_JUMP: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// Follows the playing track and holds the chapters its provider marks in it, so the chapters
+/// panel can list them and jump between them.
+pub struct Chapters {
+    playback: Entity<Playback>,
+    session: Entity<Session>,
+    /// The provider id the chapters belong to, set as soon as a lookup starts.
+    track: Option<String>,
+    chapters: Vec<Chapter>,
+    /// The publisher's description of the playing episode.
+    description: Option<String>,
+    lookup: Option<Task<()>>,
+}
+
+impl Chapters {
+    pub fn new(
+        playback: Entity<Playback>,
+        session: Entity<Session>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        cx.observe(&playback, |this, _, cx| this.follow(cx))
+            .detach();
+        cx.subscribe(&session, |this, _, event, cx| {
+            if matches!(event, SessionEvent::SignedOut) {
+                this.clear();
+                cx.notify();
+            }
+        })
+        .detach();
+        cx.subscribe(&playback, |this, _, event, cx| {
+            if matches!(event, PlaybackEvent::EndedPlayback) {
+                this.clear();
+                cx.notify();
+            }
+        })
+        .detach();
+        Self {
+            playback,
+            session,
+            track: None,
+            chapters: Vec::new(),
+            description: None,
+            lookup: None,
+        }
+    }
+
+    /// The chapters of the playing track, empty while none are known.
+    pub fn chapters(&self) -> &[Chapter] {
+        &self.chapters
+    }
+
+    /// The publisher's description of the playing episode, once read.
+    pub fn description(&self) -> Option<&str> {
+        self.description.as_deref()
+    }
+
+    /// The chapter playback is in, by index.
+    pub fn current(&self, cx: &gpui::App) -> Option<usize> {
+        let at = self.playback.read(cx).live_position();
+        self.chapters
+            .iter()
+            .rposition(|chapter| chapter.start <= at)
+    }
+
+    /// Where the chapters meet, as fractions of an episode `total` long, for a seek bar.
+    pub fn marks(&self, total: std::time::Duration) -> Vec<f32> {
+        if total.is_zero() {
+            return Vec::new();
+        }
+        self.chapters
+            .iter()
+            .skip(1)
+            .map(|chapter| (chapter.start.as_secs_f64() / total.as_secs_f64()) as f32)
+            .collect()
+    }
+
+    /// The title of the chapter `at` falls in.
+    pub fn title_at(&self, at: std::time::Duration) -> Option<&str> {
+        self.chapters
+            .iter()
+            .rfind(|chapter| chapter.start <= at)
+            .map(|chapter| chapter.title.as_str())
+    }
+
+    /// Plays from the start of chapter `index`.
+    pub fn jump(&self, index: usize, cx: &mut Context<Self>) {
+        let Some(chapter) = self.chapters.get(index) else {
+            return;
+        };
+        let start = chapter.start;
+        self.playback
+            .update(cx, |playback, cx| playback.seek(start, cx));
+    }
+
+    fn clear(&mut self) {
+        self.track = None;
+        self.chapters.clear();
+        self.description = None;
+        self.lookup = None;
+    }
+
+    /// Starts a lookup when the playing track changes to one whose provider marks chapters.
+    fn follow(&mut self, cx: &mut Context<Self>) {
+        let playback = self.playback.read(cx);
+        let wanted = playback.track().and_then(|track| {
+            let id = track.id.as_ref()?;
+            let features = self.session.read(cx).features_of(Shelf::of_track(id));
+            let source = features.get::<dyn ChapterSource>()?;
+            let pages = features.get::<dyn ShowPages>();
+            Some((track.provider_id()?.to_owned(), (source, pages)))
+        });
+        let id = wanted.as_ref().map(|(id, _)| id.clone());
+        if id == self.track {
+            return;
+        }
+        self.clear();
+        self.track = id;
+        cx.notify();
+        let Some((id, (source, pages))) = wanted else {
+            return;
+        };
+        let io = Io::global(cx);
+        self.lookup = Some(cx.spawn(async move |this, cx| {
+            let requested = id.clone();
+            let found = join(io.spawn(async move {
+                let description = match pages {
+                    Some(pages) => {
+                        pages
+                            .episode_description(&requested)
+                            .await
+                            .unwrap_or_else(|error| {
+                                log::warn!("chapters: cannot read the description: {error:#}");
+                                None
+                            })
+                    }
+                    None => None,
+                };
+                Ok((source.chapters(&requested).await?, description))
+            }))
+            .await;
+            this.update(cx, |this, cx| {
+                if this.track.as_deref() != Some(id.as_str()) {
+                    return;
+                }
+                match found {
+                    Ok((chapters, description)) => {
+                        this.chapters = chapters;
+                        this.description = description;
+                    }
+                    Err(error) => log::warn!("chapters: {error:#}"),
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+}

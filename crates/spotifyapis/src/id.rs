@@ -1,14 +1,24 @@
 //! Spotify track URIs and binary and base62 catalogue IDs.
 
 pub const TRACK_PREFIX: &str = "spotify:track:";
+pub const EPISODE_PREFIX: &str = "spotify:episode:";
 
-/// Returns the ID from a nonempty Spotify track URI.
+/// Returns the track id of a nonempty Spotify track or episode URI. A song's id is its base62
+/// id, and an episode's is its whole URI, so the two never collide.
 pub fn track_id(uri: &str) -> Option<&str> {
-    uri.strip_prefix(TRACK_PREFIX).filter(|id| !id.is_empty())
+    if let Some(id) = uri.strip_prefix(TRACK_PREFIX) {
+        return Some(id).filter(|id| !id.is_empty());
+    }
+    let episode = uri.strip_prefix(EPISODE_PREFIX)?;
+    (!episode.is_empty()).then_some(uri)
 }
 
+/// The URI of a track id as [`track_id`] reads it.
 pub fn track_uri(id: &str) -> String {
-    format!("{TRACK_PREFIX}{id}")
+    match id.starts_with(EPISODE_PREFIX) {
+        true => id.to_owned(),
+        false => format!("{TRACK_PREFIX}{id}"),
+    }
 }
 
 /// A borrowed catalogue ID or the inline base-62 form of a binary GID.
@@ -79,5 +89,15 @@ mod tests {
         assert_eq!(base62(&[0; 16]).as_deref(), Some("0000000000000000000000"));
         assert_eq!(raw_id("ZZZZZZZZZZZZZZZZZZZZZZ"), None);
         assert_eq!(raw_id("100000000000000000000!"), None);
+    }
+
+    #[test]
+    fn an_episode_keeps_its_uri_as_its_track_id() {
+        let episode = "spotify:episode:16npgLIrE5Pg55gCe4dIMs";
+        assert_eq!(track_id(episode), Some(episode));
+        assert_eq!(track_uri(episode), episode);
+        assert_eq!(track_id("spotify:track:abc"), Some("abc"));
+        assert_eq!(track_uri("abc"), "spotify:track:abc");
+        assert_eq!(track_id("spotify:episode:"), None);
     }
 }

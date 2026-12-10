@@ -5840,6 +5840,7 @@ dependencies = [
  "rustls",
  "serde_json",
  "spotify",
+ "spotifyapis",
  "storage",
  "subsonic",
  "tempfile",

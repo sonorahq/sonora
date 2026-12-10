@@ -27,7 +27,7 @@ use spotifyapis::proto::extended_metadata::{
 const LIKED_TRACKS: &str = "spotify:collection:tracks";
 pub(super) use spotifyapis::id::TRACK_PREFIX;
 const UNKNOWN: &str = "Unknown";
-pub(super) const BATCH: usize = 500;
+pub(crate) const BATCH: usize = 500;
 pub(super) const TRACK_DETAILS: &[ExtensionKind] = &[
     ExtensionKind::TrackV4,
     ExtensionKind::TrackDescriptor,
@@ -77,7 +77,14 @@ pub(super) fn saved_collection(session: Session) -> SavedCollectionPages {
         }
         tokio::join!(
             send_saved_tracks(&session, tracks_out, &tracks),
-            send_saved_page(albums_out, hydrate_saved_albums(&session, albums)),
+            send_saved_page(albums_out, async {
+                let mut saved = hydrate_saved_albums(&session, albums).await?;
+                match crate::podcasts::saved_shows(&session).await {
+                    Ok(shows) => saved.extend(shows),
+                    Err(error) => log::warn!("spotify: cannot read the followed shows: {error:#}"),
+                }
+                Ok(saved)
+            }),
         );
     });
     SavedCollectionPages { tracks, albums }

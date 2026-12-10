@@ -4,8 +4,8 @@ use std::rc::Rc;
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    App, ClickEvent, Entity, FontStyle, HighlightStyle, Pixels, SharedString, StyledText, Window,
-    div, px,
+    App, ClickEvent, ElementId, Entity, FontStyle, HighlightStyle, Pixels, SharedString,
+    StyledText, Window, div, px,
 };
 use i18n::t;
 use router::{Destination, navigate};
@@ -15,6 +15,8 @@ use crate::shared::effects;
 
 const PORTRAIT: Pixels = px(88.);
 const LINES: usize = 3;
+/// How many characters a description holds before it is cut to `LINES` and can be opened.
+const SHORT: usize = 240;
 const DIALOG: f32 = 4.5;
 const BIO_HEIGHT: Pixels = px(360.);
 const FADE: Pixels = px(64.);
@@ -232,4 +234,102 @@ fn bio_text(biography: &str) -> StyledText {
             },
         )
     }))
+}
+
+/// What a podcast's page tells above its episodes: its rating, its topics and the publisher's
+/// description, cut to a few lines until the listener opens it.
+#[derive(IntoElement)]
+pub(crate) struct AboutShow {
+    id: &'static str,
+    about: music::ShowAbout,
+}
+
+impl AboutShow {
+    pub(crate) fn new(id: &'static str, about: music::ShowAbout) -> Self {
+        Self { id, about }
+    }
+}
+
+impl RenderOnce for AboutShow {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = *cx.theme();
+        let open = window.use_keyed_state((ElementId::from(self.id), "open"), cx, |_, _| false);
+        let opened = *open.read(cx);
+        let description = rich(&self.about.description).0;
+        let long = description.lines().count() > LINES || description.len() > SHORT;
+        let rating = self.about.rating.map(|average| {
+            t!(
+                "show-rating",
+                average = format!("{average:.1}"),
+                count = self.about.ratings
+            )
+        });
+
+        div()
+            .id(self.id)
+            .role(Role::Group)
+            .aria_label(t!("show-about"))
+            .flex()
+            .flex_col()
+            .gap_3()
+            .when(rating.is_some() || !self.about.topics.is_empty(), |this| {
+                this.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .when_some(rating, |this, rating| {
+                            this.child(Label::new(rating).text_color(theme.foreground))
+                        })
+                        .children(self.about.topics.into_iter().enumerate().map(
+                            |(index, topic)| {
+                                div()
+                                    .id(("show-topic", index))
+                                    .role(Role::Label)
+                                    .aria_label(SharedString::from(topic.clone()))
+                                    .px_3()
+                                    .py_1()
+                                    .rounded_full()
+                                    .bg(theme.secondary)
+                                    .text_size(theme.text(ui::Text::Small))
+                                    .child(topic)
+                            },
+                        )),
+                )
+            })
+            .when(!description.is_empty(), |this| {
+                this.child(
+                    div()
+                        .id("show-description")
+                        .role(Role::Paragraph)
+                        .aria_label(description.clone())
+                        .min_w_0()
+                        .text_color(theme.muted_foreground)
+                        .when(!opened, |this| {
+                            this.overflow_hidden().line_clamp(LINES).text_ellipsis()
+                        })
+                        .child(description),
+                )
+                .when(long, |this| {
+                    this.child(
+                        div().flex().child(
+                            Button::new("show-description-toggle")
+                                .label(match opened {
+                                    true => t!("common-show-less"),
+                                    false => t!("common-show-all"),
+                                })
+                                .ghost()
+                                .small()
+                                .on_click(move |_, _, cx| {
+                                    open.update(cx, |open, cx| {
+                                        *open = !*open;
+                                        cx.notify();
+                                    })
+                                }),
+                        ),
+                    )
+                })
+            })
+    }
 }

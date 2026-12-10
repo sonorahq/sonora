@@ -1,4 +1,5 @@
 mod aside;
+mod chapters;
 mod comments;
 mod downloads;
 pub(crate) mod jam;
@@ -21,6 +22,7 @@ mod toolbar;
 pub(crate) mod tools;
 
 pub(crate) use aside::{Aside, VerseLook, verse, verse_gap, verse_sizes};
+pub(crate) use chapters::Chapters;
 pub(crate) use comments::Comments;
 pub(crate) use jam::{JamCode, JamInvite, JamJoin};
 pub(crate) use members::Members;

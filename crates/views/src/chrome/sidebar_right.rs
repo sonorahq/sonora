@@ -3,7 +3,7 @@ use gpui::{App, Context, Entity, Pixels, Render, StyleRefinement, Window, div, p
 use state::{AppSettings, Playback, Queue, SideTab, Sonora};
 use ui::{ActiveTheme as _, Entrance, MIN_CONTENT, Panel, Room, Side, Veiled as _};
 
-use crate::chrome::{Aside, Comments, Members};
+use crate::chrome::{Aside, Chapters, Comments, Members};
 
 const MIN_WIDTH: Pixels = px(240.);
 const MAX_WIDTH: Pixels = px(560.);
@@ -18,6 +18,7 @@ pub(crate) struct SidebarRight {
     aside: Entity<Aside>,
     members: Entity<Members>,
     comments: Entity<Comments>,
+    chapters: Entity<Chapters>,
     settings: Entity<AppSettings>,
     width: Pixels,
     open: bool,
@@ -44,12 +45,13 @@ impl SidebarRight {
         let tab = settings.read(cx).sidebar_right_tab();
         // the shared view starts on the queue while the members or the comments are what shows
         let shown = match tab {
-            SideTab::Members | SideTab::Comments => SideTab::Queue,
+            SideTab::Members | SideTab::Comments | SideTab::Chapters => SideTab::Queue,
             tab => tab,
         };
         let aside = cx.new(|cx| Aside::new(queue, playback, shown, true, cx));
         let members = cx.new(Members::new);
         let comments = cx.new(Comments::new);
+        let chapters = cx.new(Chapters::new);
         cx.observe(&settings, |this, settings, cx| {
             if this.tab != SideTab::Lyrics || settings.read(cx).lyrics_enabled() {
                 return;
@@ -71,6 +73,7 @@ impl SidebarRight {
             aside,
             members,
             comments,
+            chapters,
             settings,
             width,
             open,
@@ -246,6 +249,7 @@ impl Render for SidebarRight {
         let tab = match self.tab {
             SideTab::Members => self.members.clone().into_any_element(),
             SideTab::Comments => self.comments.clone().into_any_element(),
+            SideTab::Chapters => self.chapters.clone().into_any_element(),
             _ if dissolving => self.aside.clone().into_any_element(),
             _ => self
                 .aside

@@ -44,13 +44,14 @@ pub use features::{Feature, Features};
 pub use models::SearchPart;
 pub use models::{
     Album, AlbumCatalogue, AlbumDetail, Arrival, Artist, ArtistCatalogue, ArtistProfile, ArtistRef,
-    Comment, Contributor, CoverSize, Credit, CreditSection, Engagement, Fan, Fans, Featured, Filed,
-    Found, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, ImportedPlaylist, Lyrics,
-    LyricsAttribution, LyricsHit, LyricsLane, LyricsLine, LyricsQuery, LyricsSubmitter, LyricsWord,
-    Meta, Mixed, OutlineEntry, PinOutcome, PinTarget, PinTargetKind, Playlist, PlaylistDetail,
-    PlaylistFolder, Plays, RadioStation, ReleaseType, RomanizedText, SavedArtist, ScanDepth,
-    ScanReport, SectionLink, SkipSegment, StationDraft, Track, TrackKey, TrackMeta, TrackNotes,
-    TrackTags, UpcomingRelease, UserDetail, UserProfile, Voice, WritingSystem, share_text,
+    Chapter, Comment, Contributor, CoverSize, Credit, CreditSection, Engagement, EpisodeProgress,
+    Fan, Fans, Featured, Filed, Found, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed,
+    ImportedPlaylist, Lyrics, LyricsAttribution, LyricsHit, LyricsLane, LyricsLine, LyricsQuery,
+    LyricsSubmitter, LyricsWord, Meta, Mixed, OutlineEntry, PinOutcome, PinTarget, PinTargetKind,
+    Playlist, PlaylistDetail, PlaylistFolder, Plays, PodcastChart, RadioStation, ReleaseType,
+    RomanizedText, SavedArtist, ScanDepth, ScanReport, SectionLink, ShowAbout, SkipSegment,
+    StationDraft, Track, TrackKey, TrackMeta, TrackNotes, TrackTags, UpcomingRelease, UserDetail,
+    UserProfile, Voice, WritingSystem, share_text,
 };
 pub use redact::redact;
 pub use smart::{
@@ -632,6 +633,12 @@ pub trait MusicApi: Send + Sync {
 pub trait LyricsProvider: Send + Sync {
     fn name(&self) -> &'static str;
     async fn search(&self, query: &LyricsQuery) -> Result<Vec<LyricsHit>>;
+
+    /// Whether the source reads a podcast episode's own transcript. Only such a source is
+    /// asked about an episode, since the others would match songs that share its title.
+    fn reads_episodes(&self) -> bool {
+        false
+    }
 }
 
 /// What an engine is started with. `equalizer` is shared rather than copied: the engine keeps

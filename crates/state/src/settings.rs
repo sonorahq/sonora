@@ -241,6 +241,8 @@ pub enum SideTab {
     Members,
     /// The listeners' comments on the song playing, on a provider that keeps them.
     Comments,
+    /// The chapters of the episode playing.
+    Chapters,
 }
 
 /// The writing systems lyrics romanization applies to. Only CJK are enabled by default.
@@ -315,7 +317,7 @@ impl VisualizerScreens {
             None => self.cover,
             Some(SideTab::Lyrics) => self.lyrics,
             Some(SideTab::Queue) => self.queue,
-            Some(SideTab::Members | SideTab::Comments) => false,
+            Some(SideTab::Members | SideTab::Comments | SideTab::Chapters) => false,
         }
     }
 
@@ -324,7 +326,7 @@ impl VisualizerScreens {
             None => self.cover = shown,
             Some(SideTab::Lyrics) => self.lyrics = shown,
             Some(SideTab::Queue) => self.queue = shown,
-            Some(SideTab::Members | SideTab::Comments) => {}
+            Some(SideTab::Members | SideTab::Comments | SideTab::Chapters) => {}
         }
     }
 }

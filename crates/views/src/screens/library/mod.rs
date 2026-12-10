@@ -36,6 +36,7 @@ use crate::shared::blend::{self, Joined};
 use crate::shared::hero::{HeroMetaStrip, HeroPlayButton, PageHero};
 use crate::shared::page::Page;
 use crate::shared::pins::Pinned as _;
+use crate::shared::shelves::{CardRail, PagedHead};
 use crate::shared::stage::Stage;
 use crate::shared::table_memory::TableMemory;
 use crate::shared::tracks::{
@@ -43,7 +44,7 @@ use crate::shared::tracks::{
     playback_status,
 };
 use crate::shared::{cards, local, text, trouble};
-use albums::{AlbumField, AlbumSource};
+use albums::{AlbumField, AlbumSource, Kind};
 use artists::{ArtistField, ArtistSource};
 use playlists::{PlaylistField, PlaylistSource};
 
@@ -52,6 +53,7 @@ impl From<LibraryTab> for Section {
         match tab {
             LibraryTab::Songs => Section::Songs,
             LibraryTab::Albums => Section::Albums,
+            LibraryTab::Podcasts => Section::Podcasts,
             LibraryTab::Playlists => Section::Playlists,
             LibraryTab::Artists => Section::Artists,
         }
@@ -65,6 +67,7 @@ impl From<LibraryTab> for Section {
 pub enum Section {
     Songs,
     Albums,
+    Podcasts,
     Playlists,
     Artists,
 }
@@ -93,13 +96,20 @@ enum DeckKey {
 }
 
 impl Section {
-    const ALL: [Self; 4] = [Self::Songs, Self::Albums, Self::Playlists, Self::Artists];
+    const ALL: [Self; 5] = [
+        Self::Songs,
+        Self::Albums,
+        Self::Podcasts,
+        Self::Playlists,
+        Self::Artists,
+    ];
 
     /// The settings key a section's layout is stored under.
     fn key(self) -> &'static str {
         match self {
             Section::Songs => "songs",
             Section::Albums => "albums",
+            Section::Podcasts => "podcasts",
             Section::Playlists => "playlists",
             Section::Artists => "artists",
         }
@@ -108,7 +118,9 @@ impl Section {
     fn mode(self) -> Mode {
         match self {
             Section::Songs => Mode::List,
-            Section::Albums | Section::Playlists | Section::Artists => Mode::Grid,
+            Section::Albums | Section::Podcasts | Section::Playlists | Section::Artists => {
+                Mode::Grid
+            }
         }
     }
 
@@ -116,8 +128,9 @@ impl Section {
         match self {
             Section::Songs => 0,
             Section::Albums => 1,
-            Section::Playlists => 2,
-            Section::Artists => 3,
+            Section::Podcasts => 2,
+            Section::Playlists => 3,
+            Section::Artists => 4,
         }
     }
 
@@ -129,6 +142,7 @@ impl Section {
         match (shelf, shape, self) {
             (Shelf::Local, _, Section::Songs) => "library-no-local-songs",
             (Shelf::Local, _, Section::Albums) => "library-no-local-albums",
+            (_, _, Section::Podcasts) => "library-no-podcasts",
             (Shelf::Local, _, Section::Playlists) => "library-no-local-playlists",
             (Shelf::Local, _, Section::Artists) => "library-no-local-artists",
             (Shelf::Streaming, Shape::Saved, Section::Songs) => "library-no-songs",
@@ -146,6 +160,7 @@ impl Section {
             (Section::Songs, Shape::Saved) => "icons/heart.svg",
             (Section::Songs, Shape::Catalog(_)) => LibraryTab::Songs.icon(),
             (Section::Albums, _) => LibraryTab::Albums.icon(),
+            (Section::Podcasts, _) => LibraryTab::Podcasts.icon(),
             (Section::Playlists, _) => LibraryTab::Playlists.icon(),
             (Section::Artists, _) => LibraryTab::Artists.icon(),
         }
@@ -155,6 +170,7 @@ impl Section {
         match self {
             Section::Songs => LibraryPart::Tracks,
             Section::Albums => LibraryPart::Albums,
+            Section::Podcasts => LibraryPart::Albums,
             Section::Playlists => LibraryPart::Playlists,
             Section::Artists => LibraryPart::Artists,
         }
@@ -233,7 +249,7 @@ pub struct LibraryView {
     /// The listed duration is reused until the song table rebuilds its rows.
     duration: Cell<Option<(u64, Duration)>>,
     section: Section,
-    views: [Mode; 4],
+    views: [Mode; 5],
     /// The mode the view toggle last offered to leave. A section without a grid keeps it, so
     /// the toggle folds away with the icon it showed rather than swapping it on the way out.
     toggled: Cell<Mode>,
@@ -244,24 +260,25 @@ pub struct LibraryView {
     cards_dirty: bool,
     /// The tables, by section slot, whose rows changed since they were last read. Only the
     /// shown section reads its rows again, and the others wait until they are shown.
-    stale: [bool; 4],
+    stale: [bool; 5],
     /// What the filter field holds, and the tables, by section slot, that have not been
     /// filtered by it yet. Only the shown section filters as the listener types, and the others
     /// catch up when they are shown.
     query: String,
-    unqueried: [bool; 4],
+    unqueried: [bool; 5],
     /// The album cards drawn as views of their own, shared with the deck that draws them.
     album_tiles: Rc<RefCell<AlbumTiles>>,
     card_scrollbar: Entity<Scrollbar>,
     scrollbar: Entity<Scrollbar>,
     songs: Entity<TableState<TrackSource>>,
     albums: Entity<TableState<AlbumSource>>,
+    podcasts: Entity<TableState<AlbumSource>>,
     playlists: Entity<TableState<PlaylistSource>>,
     artists: Entity<TableState<ArtistSource>>,
     context_menu: Option<(LibraryMenu, Point<Pixels>)>,
     toolbar: Entity<Toolbar>,
     popovers: Popovers,
-    sliders: [Sliders; 4],
+    sliders: [Sliders; 5],
     me: WeakEntity<Self>,
 }
 
@@ -306,16 +323,20 @@ impl LibraryView {
             TableMemory::of(Section::Songs.key()).recall(&settings, &mut delegate, cx);
             TableState::new(delegate, cx).follow(&scrollbar, cx)
         });
-        let albums = cx.new(|cx| {
-            let playlist_scrollbar = cx.new(|_| Scrollbar::inset().watching(id));
-            let menu = ItemMenu::new(playlist_scrollbar, cx);
-            let source = AlbumSource::shelved(library.clone(), playback.clone(), menu);
-            let mut delegate = TableDelegate::new(source, width, cx)
-                .with_column_menu(&PINNED)
-                .with_sort(AlbumField::AddedAt, RECENT, cx);
-            TableMemory::of(Section::Albums.key()).recall(&settings, &mut delegate, cx);
-            TableState::new(delegate, cx).follow(&scrollbar, cx)
-        });
+        let shelf_of_albums = |kind: Kind, section: Section, cx: &mut App| {
+            cx.new(|cx| {
+                let playlist_scrollbar = cx.new(|_| Scrollbar::inset().watching(id));
+                let menu = ItemMenu::new(playlist_scrollbar, cx);
+                let source = AlbumSource::shelved(kind, library.clone(), playback.clone(), menu);
+                let mut delegate = TableDelegate::new(source, width, cx)
+                    .with_column_menu(&PINNED)
+                    .with_sort(AlbumField::AddedAt, RECENT, cx);
+                TableMemory::of(section.key()).recall(&settings, &mut delegate, cx);
+                TableState::new(delegate, cx).follow(&scrollbar, cx)
+            })
+        };
+        let albums = shelf_of_albums(Kind::Albums, Section::Albums, cx);
+        let podcasts = shelf_of_albums(Kind::Podcasts, Section::Podcasts, cx);
         let playlists = cx.new(|cx| {
             let playlist_scrollbar = cx.new(|_| Scrollbar::inset().watching(id));
             let menu = ItemMenu::new(playlist_scrollbar, cx);
@@ -360,6 +381,8 @@ impl LibraryView {
 
         let chrome = Chrome::entity(cx);
         cx.observe(&chrome, |_, _, cx| cx.notify()).detach();
+        let charts = Sonora::global(cx).podcast_charts.clone();
+        cx.observe(&charts, |_, _, cx| cx.notify()).detach();
         cx.observe(&Scan::global(cx), |_, _, cx| cx.notify())
             .detach();
 
@@ -392,12 +415,24 @@ impl LibraryView {
 
         cx.subscribe(&albums, |this, _, event, cx| match event {
             TableEvent::DoubleClicked(display) | TableEvent::Activated(display) => {
-                this.open_album(*display, cx)
+                this.open_album(Section::Albums, *display, cx)
             }
-            TableEvent::Removed => this.drop_albums(cx),
+            TableEvent::Removed => this.drop_albums(Section::Albums, cx),
             _ => {
                 this.cards_dirty = true;
                 this.persist(Section::Albums, cx);
+            }
+        })
+        .detach();
+
+        cx.subscribe(&podcasts, |this, _, event, cx| match event {
+            TableEvent::DoubleClicked(display) | TableEvent::Activated(display) => {
+                this.open_album(Section::Podcasts, *display, cx)
+            }
+            TableEvent::Removed => this.drop_albums(Section::Podcasts, cx),
+            _ => {
+                this.cards_dirty = true;
+                this.persist(Section::Podcasts, cx);
             }
         })
         .detach();
@@ -445,14 +480,15 @@ impl LibraryView {
             card_heading: Pixels::ZERO,
             card_rows: Rc::from([]),
             cards_dirty: true,
-            stale: [false; 4],
+            stale: [false; 5],
             query: String::new(),
-            unqueried: [false; 4],
+            unqueried: [false; 5],
             album_tiles: Rc::new(RefCell::new(AlbumTiles::new("library-album"))),
             card_scrollbar,
             scrollbar,
             songs,
             albums,
+            podcasts,
             playlists,
             artists,
             context_menu: None,
@@ -486,13 +522,28 @@ impl LibraryView {
         match section {
             Section::Songs => &self.songs,
             Section::Albums => &self.albums,
+            Section::Podcasts => &self.podcasts,
             Section::Playlists => &self.playlists,
             Section::Artists => &self.artists,
         }
     }
 
-    fn tables(&self) -> [&dyn ui::Listing; 4] {
-        [&self.songs, &self.albums, &self.playlists, &self.artists]
+    fn tables(&self) -> [&dyn ui::Listing; 5] {
+        [
+            &self.songs,
+            &self.albums,
+            &self.podcasts,
+            &self.playlists,
+            &self.artists,
+        ]
+    }
+
+    /// The table of the albums page or of the podcasts page, which `section` names.
+    fn albums_of(&self, section: Section) -> &Entity<TableState<AlbumSource>> {
+        match section {
+            Section::Podcasts => &self.podcasts,
+            _ => &self.albums,
+        }
     }
 
     fn tracks(&self) -> &Entity<TableState<TrackSource>> {
@@ -665,6 +716,10 @@ impl LibraryView {
             table.delegate_mut().source_mut().reshuffle();
             table.rebuild(cx);
         });
+        self.podcasts.update(cx, |table, cx| {
+            table.delegate_mut().source_mut().reshuffle();
+            table.rebuild(cx);
+        });
         self.artists.update(cx, |table, cx| {
             table.delegate_mut().source_mut().reshuffle();
             table.rebuild(cx);
@@ -776,9 +831,9 @@ impl LibraryView {
         self.tracks().play(display, cx);
     }
 
-    fn open_album(&mut self, display: usize, cx: &mut Context<Self>) {
+    fn open_album(&mut self, section: Section, display: usize, cx: &mut Context<Self>) {
         let album = {
-            let state = self.albums.read(cx);
+            let state = self.albums_of(section).read(cx);
             let row = state.delegate().row(display);
             state.delegate().source().at(row, cx)
         };
@@ -818,10 +873,11 @@ impl LibraryView {
         navigate(Destination::Artist(artist.id.text().into()), cx);
     }
 
-    fn drop_albums(&mut self, cx: &mut Context<Self>) {
-        let rows = self.albums.read(cx).delegate().picked();
+    fn drop_albums(&mut self, section: Section, cx: &mut Context<Self>) {
+        let table = self.albums_of(section).clone();
+        let rows = table.read(cx).delegate().picked();
         let albums: Vec<_> = {
-            let state = self.albums.read(cx);
+            let state = table.read(cx);
             let source = state.delegate().source();
             rows.iter().filter_map(|&row| source.at(row, cx)).collect()
         };
@@ -833,7 +889,7 @@ impl LibraryView {
                 library.toggle_album(album, cx);
             }
         });
-        self.albums.update(cx, |table, cx| {
+        table.update(cx, |table, cx| {
             table.delegate_mut().clear_selection();
             cx.notify();
         });
@@ -890,13 +946,13 @@ impl LibraryView {
 
     /// Marks every table's rows as out of date after the library changed. See `invalidate`.
     fn rebuild(&mut self, cx: &mut Context<Self>) {
-        self.invalidate([true; 4], cx);
+        self.invalidate([true; 5], cx);
     }
 
     /// Marks the tables `stale` picks, by section slot, as out of date. The shown section reads
     /// its rows again at once while the library page is on screen, and every other table waits
     /// for `freshen` to meet it, so a like does not sort four lists nobody is looking at.
-    fn invalidate(&mut self, stale: [bool; 4], cx: &mut Context<Self>) {
+    fn invalidate(&mut self, stale: [bool; 5], cx: &mut Context<Self>) {
         self.cards_dirty = true;
         for section in Section::ALL {
             self.stale[section.slot()] |= stale[section.slot()];
@@ -964,7 +1020,14 @@ impl LibraryView {
             .into_any_element()
     }
 
-    fn cards(&mut self, window: &Window, cx: &App) -> AnyElement {
+    /// The section as a grid of cards, with `before` over them and `after` under them.
+    fn cards(
+        &mut self,
+        window: &Window,
+        before: Option<AnyElement>,
+        after: Option<AnyElement>,
+        cx: &App,
+    ) -> AnyElement {
         let theme = *cx.theme();
         let inset = theme.metrics.inset;
         let room = Page::framed_width(window, cx);
@@ -1005,6 +1068,7 @@ impl LibraryView {
             self.card_rows = match self.section {
                 Section::Songs => deck(&self.songs, columns, cx),
                 Section::Albums => deck(&self.albums, columns, cx),
+                Section::Podcasts => deck(&self.podcasts, columns, cx),
                 Section::Playlists => deck(&self.playlists, columns, cx),
                 Section::Artists => deck(&self.artists, columns, cx),
             }
@@ -1036,6 +1100,7 @@ impl LibraryView {
         Page::new("library-cards", &self.card_scrollbar)
             .pt(lead)
             .pb(inset)
+            .children(before)
             .child(
                 Deck::new("library-deck")
                     .rows(heights)
@@ -1058,6 +1123,9 @@ impl LibraryView {
                                     Section::Albums => {
                                         view.albums.read(cx).delegate().group(*display, cx)
                                     }
+                                    Section::Podcasts => {
+                                        view.podcasts.read(cx).delegate().group(*display, cx)
+                                    }
                                     Section::Playlists => {
                                         view.playlists.read(cx).delegate().group(*display, cx)
                                     }
@@ -1078,8 +1146,9 @@ impl LibraryView {
                                             view.read(cx).track_card(display, row, card, cx)
                                         }))
                                         .into_any_element(),
-                                    Section::Albums => {
-                                        let looks = view.read(cx).album_looks(cards, card, cx);
+                                    Section::Albums | Section::Podcasts => {
+                                        let looks =
+                                            view.read(cx).album_looks(section, cards, card, cx);
                                         tiles
                                             .borrow_mut()
                                             .row(layout, tile, looks, &playback, cx)
@@ -1102,6 +1171,7 @@ impl LibraryView {
                         }
                     }),
             )
+            .children(after)
             .into_any_element()
     }
 
@@ -1172,8 +1242,14 @@ impl LibraryView {
 
     /// What each album card in a deck row shows, `width` wide. Whether one is playing is read
     /// here, so the cards themselves never read `Playback`.
-    fn album_looks(&self, cards: &[(usize, usize)], width: Pixels, cx: &App) -> Vec<TileLook> {
-        let delegate = self.albums.read(cx).delegate();
+    fn album_looks(
+        &self,
+        section: Section,
+        cards: &[(usize, usize)],
+        width: Pixels,
+        cx: &App,
+    ) -> Vec<TileLook> {
+        let delegate = self.albums_of(section).read(cx).delegate();
         let source = delegate.source();
         let marks = source.marks_local(cx);
         let count = delegate.row_count();
@@ -1299,6 +1375,18 @@ impl Render for LibraryView {
         let view = cx.entity().downgrade();
         let section = self.section;
         let note = self.note(cx);
+        let discover = match self.section {
+            Section::Podcasts => self.discover(window, cx),
+            _ => None,
+        };
+        // the shows followed get a heading of their own once charts stand under them
+        let followed = discover.is_some().then(|| {
+            div()
+                .px(inset)
+                .pb_4()
+                .child(PagedHead::new("podcasts-followed", t!("podcasts-followed")))
+                .into_any_element()
+        });
         let content = match (self.section, mode) {
             _ if self.unconfigured(cx) => {
                 local::unconfigured("configure-local-folder", cx).into_any_element()
@@ -1316,6 +1404,10 @@ impl Render for LibraryView {
                 match section {
                     Section::Songs => page.table(&self.songs),
                     Section::Albums => page.table(&self.albums),
+                    Section::Podcasts => page
+                        .children(followed)
+                        .table(&self.podcasts)
+                        .children(discover),
                     Section::Playlists => page.table(&self.playlists),
                     Section::Artists => page.table(&self.artists),
                 }
@@ -1327,7 +1419,7 @@ impl Render for LibraryView {
                 Some(note) => crate::chrome::Chrome::sides(Pixels::ZERO, window, cx)
                     .pad(note.size_full())
                     .into_any_element(),
-                None => self.cards(window, cx),
+                None => self.cards(window, followed, discover, cx),
             },
         };
 
@@ -1349,6 +1441,53 @@ impl Render for LibraryView {
             })
             .child(content)
             .when_some(context_menu, |this, menu| this.child(menu))
+    }
+}
+
+impl LibraryView {
+    /// The podcast charts under the shows the listener follows, one rail each, so the Podcasts
+    /// page also finds shows they do not follow yet.
+    fn discover(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let charts = Sonora::global(cx).podcast_charts.clone();
+        if !charts.read(cx).offered(cx) {
+            return None;
+        }
+        if charts.read(cx).charts().is_empty() {
+            cx.defer(move |cx| charts.update(cx, |charts, cx| charts.want(cx)));
+            return None;
+        }
+        let theme = *cx.theme();
+        let inset = theme.metrics.inset;
+        let width = Page::table_width(window, cx) - inset * 2.;
+        let rails = charts
+            .read(cx)
+            .charts()
+            .iter()
+            .enumerate()
+            .map(|(place, chart)| {
+                let me = self.me.clone();
+                let count = chart.shows.len();
+                CardRail::new("podcast-chart", place, chart.title.clone().into(), width)
+                    .cards(count, move |position, _, cx| {
+                        let view = me.upgrade()?;
+                        let charts = Sonora::global(cx).podcast_charts.read(cx);
+                        let show = charts.charts().get(place)?.shows.get(position)?;
+                        let id = SharedString::from(format!("podcast-chart-{place}-{}", show.id));
+                        Some(cards::album_card(id, show, &view.read(cx).playback, cx))
+                    })
+                    .into_any_element()
+            })
+            .collect::<Vec<_>>();
+        Some(
+            div()
+                .px(inset)
+                .pt_10()
+                .flex()
+                .flex_col()
+                .gap_10()
+                .children(rails.into_iter().map(|rail| div().mx(-inset).child(rail)))
+                .into_any_element(),
+        )
     }
 }
 

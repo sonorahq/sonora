@@ -4,6 +4,7 @@ mod artist;
 mod autostart;
 mod catalog;
 mod challenge;
+mod chapters;
 mod comments;
 mod contributors;
 mod control;
@@ -33,6 +34,7 @@ mod panels;
 mod pins;
 mod playback;
 mod playlist_pages;
+mod podcast_charts;
 mod portraits;
 mod potoken;
 mod profile;
@@ -42,6 +44,7 @@ mod releases;
 mod remote;
 mod reposts;
 mod requirements;
+mod resumes;
 mod scan;
 mod scrobble;
 mod search;
@@ -66,6 +69,7 @@ pub use ahead::{Ahead, Peek, Spot};
 pub use ai_filter::AiFilter;
 pub use artist::{ArtistDetail, ArtistDetailEvent};
 pub use autostart::Autostart;
+pub use chapters::{Chapters, EPISODE_JUMP};
 pub use comments::{Comments, CommentsState};
 pub use contributors::{Contributor, Contributors};
 pub use control::Control;
@@ -100,6 +104,7 @@ pub use pins::{PinSort, Pins, pinned_item, pinned_track, station_pin};
 pub use playback::{
     Origin, Playback, PlaybackState, PositionTick, Sleep, Unreachable, VOLUME_STEP, Whence,
 };
+pub use podcast_charts::PodcastCharts;
 pub use portraits::Portraits;
 pub use profile::Profile;
 pub use queue::{
@@ -114,6 +119,7 @@ pub use releases::{
 pub use remote::{Remote, attach as attach_remote};
 pub use reposts::Reposts;
 pub use requirements::{Requirement, Requirements};
+pub use resumes::Resumes;
 pub use scan::Scan;
 pub use scrobble::{ScrobbleRow, ScrobbleState, Scrobbling};
 pub use search::{AlbumHit, ArtistHit, Hit, Kind, PlaylistHit, Search};
@@ -320,6 +326,12 @@ pub struct Sonora {
     pub playback: Entity<Playback>,
     pub portraits: Entity<Portraits>,
     pub sponsorblock: Entity<SponsorBlock>,
+    /// The chapters of the playing episode.
+    pub chapters: Entity<Chapters>,
+    /// The podcast charts the Podcasts page offers to discover shows.
+    pub podcast_charts: Entity<PodcastCharts>,
+    /// How far the listener got through each podcast episode.
+    pub resumes: Entity<Resumes>,
     /// Takes songs marked as made by AI out of the queue. Nothing reads it; it is held so that
     /// it keeps watching the queue.
     pub ai_filter: Entity<AiFilter>,
@@ -415,6 +427,9 @@ pub fn init(
             cx,
         )
     });
+    let chapters = cx.new(|cx| Chapters::new(playback.clone(), session.clone(), cx));
+    let podcast_charts = cx.new(|cx| PodcastCharts::new(session.clone(), cx));
+    let resumes = cx.new(|cx| Resumes::new(playback.clone(), session.clone(), cx));
     let ai_filter = cx.new(|cx| {
         AiFilter::new(
             playback.clone(),
@@ -553,6 +568,9 @@ pub fn init(
     cx.set_global(Sonora {
         ahead,
         sponsorblock,
+        chapters,
+        podcast_charts,
+        resumes,
         ai_filter,
         session,
         control,

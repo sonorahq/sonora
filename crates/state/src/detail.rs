@@ -3,10 +3,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{App, Context, Entity, EventEmitter, Task};
-use music::features::PlaylistOrder;
+use music::features::{PlaylistOrder, ShowPages};
 use music::{
     Album, AlbumCatalogue, AlbumDetail, ArtistRef, Contributor, ItemId, Playlist, PlaylistDetail,
-    PlaylistPreview, ReleaseType, SavedArtist, Track, TrackId,
+    PlaylistPreview, ReleaseType, SavedArtist, ShowAbout, Track, TrackId,
 };
 use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
@@ -119,6 +119,9 @@ pub struct Detail {
     also_like: Vec<Album>,
     more_by: bool,
     similar: Vec<SavedArtist>,
+    /// What a podcast's page tells above its episodes.
+    about: Option<ShowAbout>,
+    about_task: Option<Task<()>>,
     loading: bool,
     loading_more: bool,
     loaded: bool,
@@ -292,6 +295,8 @@ impl Detail {
             also_like: Vec::new(),
             more_by: false,
             similar: Vec::new(),
+            about: None,
+            about_task: None,
             loading: false,
             loading_more: false,
             loaded: false,
@@ -341,6 +346,11 @@ impl Detail {
     /// What the provider lists as related to the page's album, with more from the same
     /// artist first and similar artists' releases topping the rail up, filled in behind
     /// the tracks.
+    /// The description, rating and topics of a podcast's page, once read.
+    pub fn about(&self) -> Option<&ShowAbout> {
+        self.about.as_ref()
+    }
+
     pub fn also_like(&self) -> &[Album] {
         &self.also_like
     }
@@ -1039,11 +1049,48 @@ impl Detail {
         self.also_like.clear();
         self.more_by = false;
         self.similar.clear();
+        self.about = None;
+        self.about_task = None;
         self.loading = false;
         self.loading_more = false;
         self.loaded = false;
         self.filling = false;
         self.error = None;
+    }
+
+    /// Reads what a podcast's page tells above its episodes, where the provider has it.
+    fn tell(&mut self, id: &ItemId, cx: &mut Context<Self>) {
+        let podcast = self
+            .album
+            .as_ref()
+            .is_some_and(|album| album.release_type == ReleaseType::Podcast);
+        let pages = self
+            .session
+            .read(cx)
+            .features_of(Shelf::of(id))
+            .get::<dyn ShowPages>();
+        let (true, Some(pages), None) = (podcast, pages, self.about.as_ref()) else {
+            return;
+        };
+        let id = id.clone();
+        let request = self.io.spawn({
+            let id = id.clone();
+            async move { pages.show_about(id.as_str()).await }
+        });
+        self.about_task = Some(cx.spawn(async move |this, cx| {
+            let about = join(request).await;
+            this.update(cx, |this, cx| {
+                if this.id.as_ref() != Some(&id) {
+                    return;
+                }
+                match about {
+                    Ok(about) => this.about = Some(about),
+                    Err(error) => log::warn!("detail: cannot read the show's page: {error:#}"),
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
     }
 
     /// Asks the provider for the rest of an album page once its tracks are up: related
@@ -1054,6 +1101,7 @@ impl Detail {
         let Some(id) = self.id.clone() else {
             return;
         };
+        self.tell(&id, cx);
         let artist = self.album.as_ref().and_then(|album| {
             album
                 .artist_refs
