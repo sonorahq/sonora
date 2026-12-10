@@ -1563,12 +1563,13 @@ mod tests {
                 "contentRating": "explicit",
                 "genreNames": ["Alternative", "Music"],
                 "playParams": { "id": "1440857781", "kind": "song" },
-                "artwork": { "url": "https://is1.mzstatic.com/a/{w}x{h}bb.{f}" }
+                "artwork": { "url": "https://is1.mzstatic.com/a/{w}x{h}bb.{f}" },
+                "isrc": "USQW18300001"
             },
             "relationships": {
                 "artists": { "data": [{ "id": "555", "attributes": { "name": "New Order" } }] },
                 "albums": { "data": [{ "id": "888" }] }
-            }
+            },
         })
     }
 
@@ -1591,6 +1592,7 @@ mod tests {
             track.artist_refs[0].id.as_ref().map(ItemId::as_str),
             Some("555")
         );
+        assert_eq!(track.meta.isrc.as_deref(), Some("USQW18300001"))
     }
 
     #[test]

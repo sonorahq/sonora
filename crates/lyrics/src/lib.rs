@@ -62,9 +62,22 @@ const LRC_RED_CREDIT: LyricsCredit = LyricsCredit {
     url: "https://lrc.red",
 };
 
+/// The community lyrics database of Better Lyrics.
+pub const UNISON: &str = "Unison";
+/// Unison's license asks every app to credit it with a link back, and each sheet also names its
+/// own page and submitter through `LyricsHit::attribution`.
+const UNISON_CREDIT: LyricsCredit = LyricsCredit {
+    name: "Unison",
+    url: "https://unison.betterlyrics.org",
+};
+
 /// The credit a sheet from `source` has to carry, or `None` when its source asks for none.
 pub fn credit(source: &str) -> Option<LyricsCredit> {
-    (source == LRC_RED).then_some(LRC_RED_CREDIT)
+    match source {
+        LRC_RED => Some(LRC_RED_CREDIT),
+        UNISON => Some(UNISON_CREDIT),
+        _ => None,
+    }
 }
 
 pub fn rank(query: &LyricsQuery, hits: Vec<LyricsHit>) -> Vec<LyricsHit> {
@@ -422,6 +435,7 @@ mod tests {
             album: None,
             duration: Some(Duration::from_secs(seconds)),
             writers: Vec::new(),
+            attribution: None,
         }
     }
 

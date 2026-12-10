@@ -101,6 +101,11 @@ pub(crate) trait Tracks: 'static {
         None
     }
 
+    /// Whether rows of this list can carry a Date added at all, asked while it has no rows yet.
+    fn dates_rows(&self, _cx: &App) -> bool {
+        true
+    }
+
     /// When a row was added, as the Date added column shows and sorts it. A list may leave out
     /// a date the track carries when its neighbours from the same provider have none.
     fn added_at(&self, track: &Track, _cx: &App) -> Option<i64> {
@@ -970,7 +975,7 @@ impl TableSource for TrackSource {
         }
         let tracks = self.provider.tracks(cx);
         if tracks.is_empty() {
-            return true;
+            return field != TrackField::AddedAt || self.provider.dates_rows(cx);
         }
 
         // a column nothing fills is read to its last row, so the answer is kept for the rows

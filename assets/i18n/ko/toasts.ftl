@@ -11,6 +11,10 @@ toast-local-delete-failed = 일부 트랙 파일을 삭제하지 못했습니다
 toast-playlist-added = 플레이리스트가 라이브러리에 추가되었습니다.
 toast-playlist-removed = 플레이리스트가 라이브러리에서 제거되었습니다.
 toast-playlist-visibility = 플레이리스트 공개 설정이 변경되었습니다.
+toast-folder-created = 폴더가 생성되었습니다.
+toast-folder-renamed = 폴더 이름이 변경되었습니다.
+toast-folder-deleted = 폴더가 삭제되었습니다.
+toast-folder-left = 폴더에서 이동되었습니다.
 toast-track-added = { $name }에 추가됨
 toast-track-removed = { $name }에서 제거됨
 toast-track-moved = { $name }(으)로 이동됨
@@ -175,7 +179,8 @@ toast-downloads-cancelled = { $count ->
     [one] { $count }트랙 다운로드 취소됨
    *[other] { $count }트랙 다운로드 취소됨
 }
-toast-settings-broken = 변경 사항을 저장하려면 settings.json의 { $name }번째 줄을 수정하세요.
+toast-settings-broken = 변경 사항을 저장하려면 settings.toml의 { $name }번째 줄을 수정하세요.
+toast-settings-unmoved = 설정을 유지하려면 { $name }을(를) 수정하고 Sonora를 다시 시작하세요.
 toast-tray-unavailable = 아이콘을 표시할 시스템 트레이가 없습니다.
 toast-autostart-failed = 로그인 시 Sonora 실행 설정을 변경하지 못했습니다.
 toast-link-copied = 링크가 복사되었습니다.
@@ -189,7 +194,7 @@ toast-theme-install-failed = { $name }을(를) 설치할 수 없습니다.
 toast-theme-delete-failed = { $name }을(를) 삭제할 수 없습니다.
 toast-code-copied = 코드가 복사되었습니다.
 toast-settings-save-failed = 설정을 저장하지 못했습니다.
-toast-settings-overwritten = 디스크에서 settings.json이 변경되어 마지막 변경 사항이 저장되지 않았습니다.
+toast-settings-overwritten = 디스크에서 settings.toml이 변경되어 마지막 변경 사항이 저장되지 않았습니다.
 toast-widevine-download-failed = Widevine을 다운로드하지 못했습니다.
 toast-widevine-install-failed = Widevine을 설치하지 못했습니다.
 toast-widevine-remove-failed = Widevine을 제거하지 못했습니다.

@@ -20,7 +20,6 @@ menu-downloading = 正在下载。点击停止
 menu-start-radio = 开启电台
 menu-go-to-album = 前往专辑
 menu-go-to-artist = 前往歌手
-menu-go-to-playlist = 前往播放列表
 menu-view-details = 查看详情
 menu-copy-link = 复制链接
 menu-select-all = 全选

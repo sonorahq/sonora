@@ -292,8 +292,9 @@ pub struct Tagged {
     pub album_artist: Option<String>,
     /// The individual album artists, empty when no album artist is tagged.
     pub album_artists: Vec<ArtistRef>,
-    /// The year the tags date the track by, 0 when they give none. Not an `Option`, so a row an
-    /// older build stored without a year is read again and picks up a full date it missed.
+    /// The year the tags date the track by, 0 when they give none. Albums are dated by the
+    /// track's full release date instead. The field stays required, so a row an older build
+    /// stored without a year is read again and picks up a full date it missed.
     pub year: i32,
     /// The release type the tags name, `None` when they name neither a type nor a compilation.
     pub release: Option<ReleaseType>,
@@ -723,7 +724,7 @@ pub fn album_from_tracks(
     name: &str,
     artist_refs: &[ArtistRef],
     tracks: &[Track],
-    year: i32,
+    release_date: Option<music::ReleaseDate>,
     release: ReleaseType,
     label: String,
 ) -> Album {
@@ -743,9 +744,9 @@ pub fn album_from_tracks(
         cover: cover.clone(),
         cover_large: cover,
         release_type: release,
-        year,
+        year: release_date.map_or(0, |date| date.year() as i32),
         track_count: tracks.len() as u32,
-        release_date: music::ReleaseDate::from_parts(year, 0, 0),
+        release_date,
         label,
         copyrights: Vec::new(),
         added_at: tracks.iter().filter_map(|track| track.added_at).max(),
@@ -1325,7 +1326,7 @@ mod tests {
             "Album",
             &[artist_ref("Artist")],
             &[older, newer],
-            2026,
+            music::ReleaseDate::from_parts(2026, 0, 0),
             ReleaseType::Album,
             String::new(),
         );

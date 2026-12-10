@@ -99,6 +99,9 @@ impl SidebarLeft {
         cx.observe(&stations, |_, _, cx| cx.notify()).detach();
         let session = Sonora::global(cx).session.clone();
         cx.observe(&session, |_, _, cx| cx.notify()).detach();
+        // a Comments item placed here shows while a song can carry them
+        let comments = Sonora::global(cx).comments.clone();
+        cx.observe(&comments, |_, _, cx| cx.notify()).detach();
         let chrome = super::Chrome::entity(cx);
         cx.observe(&chrome, |_, _, cx| cx.notify()).detach();
         let me = cx.entity_id();
@@ -332,18 +335,9 @@ impl SidebarLeft {
         if panels::tiled(cx) {
             for slot in [Slot::Sidebar, Slot::Library] {
                 if slot == Slot::Library {
-                    let above = panels::carry(Slot::Sidebar, cx);
-                    let heading = match folded {
+                    rows.push(match folded {
                         true => self.divider(cx),
                         false => self.section("sidebar-library", cx),
-                    };
-                    rows.push(match above != Pixels::ZERO {
-                        true => div()
-                            .w_full()
-                            .layer_translate(gpui::point(Pixels::ZERO, above))
-                            .child(heading)
-                            .into_any_element(),
-                        false => heading,
                     });
                 }
                 let tiles = panels::tiles(slot, variant, window, cx);
@@ -668,6 +662,7 @@ impl SidebarLeft {
         let live = station.is_some();
         let (started, pressed) = (station.clone(), station);
 
+        let folded = self.folded();
         let key = format!("{}-{}", pin.kind.key(), pin.id);
         let card = Card::new(SharedString::from(format!("pinned-{key}")), pin.label())
             .aria_description(i18n::lookup(pin.kind.key(), None))
@@ -676,7 +671,7 @@ impl SidebarLeft {
             .when(pin.kind.round(), Card::circle)
             .when(pin.kind == PinKind::Liked, Card::accent)
             .when(live, Card::stops)
-            .when(self.folded(), Card::glance)
+            .when(folded, Card::glance)
             .when(pin.kind == PinKind::Folder && pin.cover.is_some(), |card| {
                 card.glyph(pin.kind.icon())
             })
@@ -708,10 +703,17 @@ impl SidebarLeft {
             .meta(caption(pin.kind.key(), marked, cx))
             .lit(active && !aimed, accent)
             .chosen(aimed)
-            .press(move |_, _, cx| match &pressed {
-                Some(track) => tune_all(track, cx),
-                None => navigate(destination.clone(), cx),
-            })
+            // A folded row is only its cover, which opens the page, so a station there takes
+            // over the play control the cover drops: a tuned one pauses or stops.
+            .press(cx.listener(move |this, _, _, cx| {
+                match &pressed {
+                    Some(_) if folded && tuned => this
+                        .playback
+                        .update(cx, |playback, cx| playback.toggle_play(cx)),
+                    Some(track) => tune_all(track, cx),
+                    None => navigate(destination.clone(), cx),
+                }
+            }))
             .menu(cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                 this.track_menu.reset(cx);
                 this.context_menu = Some((opened.clone(), event.position));
@@ -844,21 +846,7 @@ impl Render for SidebarLeft {
 
         panels::animate(window, cx);
         let mut rows = self.navigation(window, cx);
-        let pins = self.pins(window, cx);
-        let pins_shift = panels::carry(Slot::Sidebar, cx) + panels::carry(Slot::Library, cx);
-        match pins_shift != Pixels::ZERO {
-            true => rows.push(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(panels::spacing(window))
-                    .w_full()
-                    .layer_translate(gpui::point(Pixels::ZERO, pins_shift))
-                    .children(pins)
-                    .into_any_element(),
-            ),
-            false => rows.extend(pins),
-        }
+        rows.extend(self.pins(window, cx));
 
         let overlaid = self.overlays();
         let rail = self.folded();

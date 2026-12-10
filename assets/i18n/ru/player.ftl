@@ -93,6 +93,73 @@ signal-path-codec-alac = ALAC
 signal-path-codec-pcm = PCM
 signal-path-codec-other = Другой кодек
 
+# comments
+comments-title = Комментарии
+comments-nothing = Включите что-нибудь, чтобы почитать, что о нём пишут слушатели
+comments-unsupported = У сервиса этой песни нет комментариев
+comments-failed = Не удалось загрузить комментарии
+comments-empty = Эту песню ещё никто не прокомментировал
+comments-loading = Загружаем ещё комментарии…
+comments-row = { $name }: { $text }
+comments-row-at = { $name } на { $time }: { $text }
+comments-play-from = Включить с { $time }
+comments-reply = Ответить
+comments-artist = Исполнитель
+comments-liked-by = Нравится { $name }
+comments-replies = { $count ->
+    [one] { $count } ответ
+    [few] { $count } ответа
+   *[other] { $count } ответов
+}
+comments-replies-hide = Скрыть ответы
+comments-replies-more = Ещё ответы
+comments-loading-replies = Загружаем ответы…
+comments-like = Нравится
+comments-unlike = Убрать лайк
+comments-likes = { $count ->
+    [one] { $count } лайк
+    [few] { $count } лайка
+   *[other] { $count } лайков
+}
+comments-count-thousands = { $value } тыс.
+comments-count-millions = { $value } млн
+comments-write-hint = Написать комментарий
+comments-reply-hint = Написать ответ
+comments-replying = Ответ для { $name }
+comments-reply-cancel = Отменить ответ
+comments-send = Отправить
+comments-post-failed = Не удалось отправить комментарий
+comments-age-minutes = { $count ->
+    [one] { $count } минуту назад
+    [few] { $count } минуты назад
+   *[other] { $count } минут назад
+}
+comments-age-hours = { $count ->
+    [one] { $count } час назад
+    [few] { $count } часа назад
+   *[other] { $count } часов назад
+}
+comments-age-days = { $count ->
+    [one] { $count } день назад
+    [few] { $count } дня назад
+   *[other] { $count } дней назад
+}
+comments-age-weeks = { $count ->
+    [one] { $count } неделю назад
+    [few] { $count } недели назад
+   *[other] { $count } недель назад
+}
+comments-age-months = { $count ->
+    [one] { $count } месяц назад
+    [few] { $count } месяца назад
+   *[other] { $count } месяцев назад
+}
+comments-age-years = { $count ->
+    [one] { $count } год назад
+    [few] { $count } года назад
+   *[other] { $count } лет назад
+}
+
 # lyrics
 lyrics-title = Текст
 lyrics-idle = Включите трек, чтобы увидеть текст

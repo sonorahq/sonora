@@ -153,6 +153,7 @@ fn main() -> ExitCode {
             Arc::new(jellyfin::JellyfinProvider::new()),
             Arc::new(plex::PlexProvider::new()),
             Arc::new(subsonic::SubsonicProvider::new()),
+            Arc::new(soundcloud::SoundCloudProvider::new()),
         ];
         let local_provider: Arc<dyn music::MusicProvider> = Arc::new(local::LocalProvider::new(
             dirs::cache_dir()
@@ -170,6 +171,7 @@ fn main() -> ExitCode {
             Arc::new(spotify.lyrics()),
             Arc::new(youtube::YouTubeLyrics::new()),
             Arc::new(lyric_sources::lrcred::LrcRed::new(lyrics_http.clone())),
+            Arc::new(lyric_sources::unison::Unison::new(lyrics_http.clone())),
             Arc::new(lyric_sources::lrclib::LrcLib::new(lyrics_http.clone())),
             Arc::new(lyric_sources::kugou::Kugou::new(lyrics_http.clone())),
             Arc::new(lyric_sources::netease::NetEase::new(lyrics_http)),

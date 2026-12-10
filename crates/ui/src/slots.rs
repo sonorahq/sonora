@@ -18,9 +18,6 @@ const LANDING: Pixels = px(0.5);
 /// How far a slot opens before its control starts to show. The control is gone by the time a
 /// closing slot comes back to this point, so it never shows over its neighbours as they close in.
 const CLEAR: f32 = 0.4;
-/// The narrowest a slot is drawn. Layout rounds a narrower one to nothing and then lays the row
-/// out a couple of pixels wider for a frame, so the neighbours jump.
-const SLIVER: Pixels = px(1.);
 
 /// The places of the controls in a row that come and go, such as a toolbar's tools. A control
 /// that comes grows its place from nothing while it fades in, and one that goes fades out while
@@ -184,11 +181,11 @@ impl Slots {
 
     /// Sizes `slot` so the row gives it `level` of its control's width and of the gap before it.
     /// Past 0 or 1 the margin takes or gives the rest, so an overshooting spring carries the
-    /// neighbours along. The slot itself is never narrower than `SLIVER`.
+    /// neighbours along.
     fn fit(&self, slot: Div, width: Pixels, level: f32, window: &Window) -> Div {
         let gap = self.gap.to_pixels(window.rem_size());
         let room = (width + gap) * level;
-        let drawn = (width * level).max(SLIVER);
+        let drawn = (width * level).max(Pixels::ZERO);
         slot.w(drawn).ml(room - drawn - gap)
     }
 }

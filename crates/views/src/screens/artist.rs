@@ -5,29 +5,29 @@ use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, ClickEvent, Context, Entity, FontWeight, Pixels, Point, Render, ScrollEvent,
-    ScrollHandle, SharedString, Task, WeakEntity, Window, div, linear_color_stop, linear_gradient,
-    point, px, relative,
+    ScrollHandle, SharedString, Task, WeakEntity, Window, div, point, px,
 };
 
 use crate::chrome::Chrome;
 use crate::shared::blend::Joined;
 use crate::shared::format;
 use i18n::t;
-use music::features::Playcounts;
-use music::{ItemId, SavedArtist, Track};
+use music::features::{BannerShape, Playcounts};
+use music::{ItemId, ReleaseType, SavedArtist, Track};
 use state::{AppSettings, ArtistDetail, Origin, Playback, Shelf, Sonora};
 use ui::ActiveTheme as _;
 use ui::Listing as _;
 use ui::{
-    Artwork, Button, Card, Deck, Label, MIN_CONTENT, Modal, Mode, Pending, Picker, Pin, PinKind,
-    Popovers, Popup, Scrollbar, Scroller, Steady, TabBar, TableDelegate, TableEvent, TableState,
-    Text, effects, scrolled, snapped, table,
+    Button, Card, Deck, Label, MIN_CONTENT, Modal, Mode, Pending, Picker, Pin, PinKind, Popovers,
+    Popup, Scrollbar, Scroller, Steady, TabBar, TableDelegate, TableEvent, TableState, Text,
+    scrolled, snapped, table,
 };
 
 use crate::chrome::tools;
 use crate::chrome::{Tool, Toolbar, Tooled};
 use crate::shared::about::{AboutArtist, about_modal};
 use crate::shared::album_grid::CardGrid;
+use crate::shared::banner::Banner;
 use crate::shared::cards::{self, ReleaseFilter};
 use crate::shared::countdown;
 use crate::shared::cover_viewer::CoverViewer;
@@ -49,56 +49,6 @@ const LISTED: usize = 5;
 const LISTED_MAX: usize = 10;
 /// The favorites dialog gives two song columns enough room for titles and controls.
 const FAVORITES_WIDTH: f32 = 5.;
-/// The least and the most room the banner adds above the hero, as shares of the cover's edge.
-/// In between, the banner box keeps `BANNER_BOX` as its aspect, so a narrow page lifts the
-/// hero less.
-const BANNER_RISE_LEAST: f32 = 0.35;
-const BANNER_RISE_MOST: f32 = 1.;
-const BANNER_BOX: f32 = 2.7;
-/// The room above the hero when only a blurred portrait stands in for the banner. The wash has
-/// no proportions to keep, so it stays this tall at any width.
-const BANNER_RISE_WASH: f32 = 0.6;
-/// The aspect the banner picture is drawn at. Spotify's banners are this wide, and the box is
-/// a little wider still, so the picture loses a strip at its top and bottom but never its sides.
-const BANNER_ASPECT: f32 = 2.33;
-/// How much of what the banner box cannot show is cut off above rather than below. Banners keep
-/// their subject a little above the middle.
-const BANNER_ANCHOR: f32 = 0.35;
-/// The tallest the banner picture grows, as a share of the banner's height. On a page wide enough
-/// to grow it further it keeps this size in the middle, and both its sides fade into a washed out
-/// copy over the room beside it, up to `BANNER_SIDE_FADE` of its width, so faces are never blown
-/// up past the box.
-const BANNER_OVERFLOW: f32 = 1.25;
-const BANNER_SIDE_FADE: f32 = 0.2;
-/// How much wider than the page the banner is drawn, so it still reaches both edges while the
-/// page width it was measured from lags a resize by a frame.
-const BANNER_SLACK: f32 = 0.06;
-/// The blurs the banner steps through on its way down, each with the share of the stretch from
-/// the hero's top to the banner's bottom at which it has fully taken over from the one above.
-/// Everything above the hero stays sharp, wherever the page width puts it, and the blur grows
-/// slowly at first so it has no visible start.
-const BANNER_BLURS: [(f32, Pixels); 7] = [
-    (0.25, px(1.)),
-    (0.375, px(2.5)),
-    (0.5, px(4.5)),
-    (0.625, px(7.5)),
-    (0.75, px(11.5)),
-    (0.875, px(17.)),
-    (1., px(24.)),
-];
-/// How far above its own mark each banner blur starts fading in, as a share of the same
-/// stretch. It is longer than the gap between marks, so each blur is still fading in when the
-/// next starts.
-const BANNER_RAMP: f32 = 0.25;
-/// How much of the page colour lies over the whole banner, so it sits back behind the page.
-const BANNER_DIM: f32 = 0.3;
-/// The shade that deepens toward the banner's bottom on top of `BANNER_DIM`: where it starts, as
-/// a share of the way down to the hero's top, and how much of the page colour it reaches at the
-/// bottom. The banner also fades out from the hero's top and is gone at its bottom.
-const BANNER_SHADE_FROM: f32 = 0.5;
-const BANNER_SHADE: f32 = 0.85;
-/// The blur over a portrait standing in for a missing banner, enough to leave only its colours.
-const BANNER_WASH: Pixels = px(48.);
 
 /// The popular tracks the list can expand to. The table caps how many show, after sorting, so
 /// the collapsed list is the head of the expanded one.
@@ -141,6 +91,9 @@ pub(crate) struct ArtistView {
     shown: usize,
     mode: Mode,
     popular: Rc<Vec<Track>>,
+    /// Whether the popular table holds the keys the workspace walks lists with, which it lets go
+    /// once the page turns out to have nothing to list.
+    claimed: bool,
     popular_page: usize,
     popular_columns: usize,
     track_menu: ItemMenu,
@@ -223,7 +176,8 @@ impl ArtistView {
 
         cx.observe(&detail, |this, detail, cx| {
             let artist_id = detail.read(cx).id().cloned();
-            if this.artist_id != artist_id {
+            let switched = this.artist_id != artist_id;
+            if switched {
                 this.artist_id = artist_id;
                 this.release_filter = ReleaseFilter::All;
                 this.releases_expanded = false;
@@ -237,10 +191,19 @@ impl ArtistView {
                     bar.scroll().set_offset(gpui::Point::default());
                 });
             }
-            this.popular = Rc::new(detail.read(cx).tracks().to_vec());
-            this.popular_page = 0;
-            this.track_menu.reset(cx);
-            this.track_context = None;
+            // a page of releases arriving leaves where the listener stands in the popular tracks
+            let tracks = detail.read(cx).tracks();
+            let other = switched
+                || !tracks
+                    .iter()
+                    .map(|track| &track.id)
+                    .eq(this.popular.iter().map(|track| &track.id));
+            this.popular = Rc::new(tracks.to_vec());
+            if other {
+                this.popular_page = 0;
+                this.track_menu.reset(cx);
+                this.track_context = None;
+            }
             this.rebuild(cx);
             cx.notify();
         })
@@ -280,6 +243,7 @@ impl ArtistView {
 
         Self {
             popular: Rc::new(detail.read(cx).tracks().to_vec()),
+            claimed: false,
             detail,
             playback,
             playback_status: current_playback,
@@ -366,26 +330,29 @@ impl ArtistView {
                 .left()
                 .menu(artist_menu(artist, self.playback.clone(), true, cx))
         });
+        let silent = self.silent(cx);
         let actions = div()
             .flex()
             .items_center()
             .gap_2()
-            .child(
-                HeroPlayButton::new(
-                    "play-artist",
-                    self.popular.as_ref().clone(),
-                    self.playback.clone(),
+            .when(!silent, |this| {
+                this.child(
+                    HeroPlayButton::new(
+                        "play-artist",
+                        self.popular.as_ref().clone(),
+                        self.playback.clone(),
+                    )
+                    .load_origin(self.playing_from(cx)),
                 )
-                .load_origin(self.playing_from(cx)),
-            )
-            .child(
-                HeroPlayButton::shuffle(
-                    "shuffle-artist",
-                    self.popular.as_ref().clone(),
-                    self.playback.clone(),
+                .child(
+                    HeroPlayButton::shuffle(
+                        "shuffle-artist",
+                        self.popular.as_ref().clone(),
+                        self.playback.clone(),
+                    )
+                    .load_origin(self.playing_from(cx)),
                 )
-                .load_origin(self.playing_from(cx)),
-            )
+            })
             .children(self.favorite_button(cx))
             .children(overflow);
 
@@ -408,9 +375,12 @@ impl ArtistView {
             }
         });
 
+        let banner = Sonora::global(cx).settings.read(cx).backdrops()
+            && (artist.is_some_and(|artist| artist.banner.is_some()) || cover.is_some());
         PageHero::new("artist-hero", title)
             .pending(artist.is_none() && self.detail.read(cx).is_loading())
             .pin(pin)
+            .when(banner, PageHero::shadowed)
             .cover(cover)
             .cover_away(self.cover_viewer.read(cx).is_open())
             .when_some(view_cover, |hero, on_cover| hero.on_cover_click(on_cover))
@@ -425,11 +395,9 @@ impl ArtistView {
     /// The artist's banner behind the hero, `height` tall and bled past the page's `inset` to
     /// its edges, with the hero's top `hero` below its own. It spans the side `margin` of a wide
     /// window too, so its parent has to be as wide as the content area, since its blurs never
-    /// reach far past that parent. It is dimmed throughout and stays sharp above the hero, then
-    /// blurs, darkens and fades harder until it is gone at its bottom.
-    /// Without a banner the portrait stands in, blurred to a wash of its colours so it does not
-    /// repeat the cover beside it. None when the artist has neither, or has only a portrait
-    /// while blurs are off.
+    /// reach far past that parent. Without a banner the portrait stands in, washed down to its
+    /// colours so it does not repeat the cover beside it. None when the artist has neither, or
+    /// with `backdrops` off in settings.toml.
     fn banner(
         &self,
         inset: Pixels,
@@ -437,107 +405,41 @@ impl ArtistView {
         height: Pixels,
         hero: Pixels,
         cx: &App,
-    ) -> Option<AnyElement> {
-        let artist = self.detail.read(cx).artist()?;
-        let (url, wash) = match &artist.banner {
-            Some(banner) => (banner.clone(), None),
-            None if effects() => (artist.cover_large.clone()?, Some(BANNER_WASH)),
-            None => return None,
-        };
-        // The box stretches to the page's edges at once, while the width measured here arrives a
-        // frame later, so a window being resized would show the box's edge past the picture.
-        // Everything is drawn a little wider than the box, centred in it, and the box clips the
-        // rest.
-        let width = (self.width.get() + (inset + margin) * 2.) * (1. + BANNER_SLACK);
-        let theme = cx.theme();
-        let shade = div()
-            .absolute()
-            .inset_0()
-            .bg(theme.background.opacity(BANNER_DIM))
-            .child(div().absolute().inset_0().bg(linear_gradient(
-                180.,
-                linear_color_stop(
-                    theme.background.opacity(0.),
-                    hero / height * BANNER_SHADE_FROM,
-                ),
-                linear_color_stop(theme.background.opacity(BANNER_SHADE), 1.),
-            )));
-        // Every copy reaches past the box by twice the widest blur, so no blur pulls in the
-        // transparent edge, and they all share one geometry so they line up.
-        let bleed = wash.unwrap_or(BANNER_BLURS[BANNER_BLURS.len() - 1].1) * 2.;
-        let natural = width / BANNER_ASPECT;
-        let tall = match wash {
-            Some(_) => natural,
-            None => natural.min(height * BANNER_OVERFLOW),
+    ) -> Option<Banner> {
+        if !Sonora::global(cx).settings.read(cx).backdrops() {
+            return None;
         }
-        .max(height);
-        let across = (tall * BANNER_ASPECT).min(width);
-        // The fade grows from nothing with the room either side, so a page whose width sits near
-        // the point where the picture stops filling it does not flick the fade on and off.
-        let side = bleed + ((width - across) / 2.).min(across * BANNER_SIDE_FADE);
-        let lifted = (tall - height) * BANNER_ANCHOR;
-        // The same picture lies under the banner across the whole box, washed out like a missing
-        // banner's portrait, so a picture narrower than the page has its colours either side.
-        let spread = BANNER_WASH * 2.;
-        let backdrop = Artwork::new(Some(url.clone()))
-            .size(width + spread * 2.)
-            .wide(height + spread * 2.)
-            .overlay()
-            .absolute()
-            .left(relative(0.5))
-            .ml(-(width / 2. + spread))
-            .top(-spread)
-            .blur(BANNER_WASH);
-        let picture = |top: Pixels| {
-            Artwork::new(Some(url.clone()))
-                .size(across + bleed * 2.)
-                .wide(tall + bleed * 2.)
-                .overlay()
-                .absolute()
-                .left(relative(0.5))
-                .ml(-(across / 2. + bleed))
-                .top(-top - lifted - bleed)
-                .fade_sides(side, side)
-        };
-        let below = height - hero;
-        let steps = BANNER_BLURS.iter().map(|&(mark, blur)| {
-            let top = hero + below * (mark - BANNER_RAMP);
-            div()
-                .absolute()
-                .left_0()
-                .right_0()
-                .top(top)
-                .bottom_0()
-                .overflow_hidden()
-                .fade_edges(below * BANNER_RAMP, Pixels::ZERO)
-                .child(picture(top).blur(blur))
+        let detail = self.detail.read(cx);
+        let artist = detail.artist()?;
+        let cover = cx.theme().metrics.cover;
+        let span = self.width.get() + (inset + margin) * 2.;
+        // a provider whose banners are wider than Spotify's keeps them whole
+        let shape = detail.id().and_then(|id| {
+            let session = Sonora::global(cx).session.read(cx);
+            session
+                .features_of(Shelf::of(id))
+                .get::<BannerShape>()
+                .map(|shape| *shape)
         });
+        let banner = match &artist.banner {
+            Some(banner) => Banner::new(banner.clone(), span, height, hero)
+                .when_some(shape, |banner, shape| banner.shape(shape)),
+            None => Banner::new(artist.cover_large.clone()?, span, height, hero).washed(cover),
+        };
+        Some(banner.absolute().top(-inset).left(-inset).right(-inset))
+    }
 
-        // The box meets the sheet's top corners, and the frame that rounds them only paints over
-        // the page, which a see-through window cannot hide. The box takes their curve itself.
-        let corners = crate::chrome::Chrome::sheet_corners(cx);
-        Some(
-            div()
-                .absolute()
-                .top(-inset)
-                .left(-inset)
-                .right(-inset)
-                .h(height)
-                .overflow_hidden()
-                .rounded_tl(corners.top_left)
-                .rounded_tr(corners.top_right)
-                .clip_corners()
-                .fade_edges(Pixels::ZERO, below)
-                .map(|this| match wash {
-                    Some(wash) => this.child(picture(Pixels::ZERO).blur(wash)),
-                    None => this
-                        .when(effects(), |this| this.child(backdrop))
-                        .child(picture(Pixels::ZERO))
-                        .when(effects(), |this| this.children(steps)),
-                })
-                .child(shade)
-                .into_any_element(),
-        )
+    /// Whether the page is in and has nothing of the artist's own to play, as for an account
+    /// that only listens, which then shows no popular tracks nor a way to play them. An artist
+    /// with releases but no ranking, as when the provider failed to rank them, still plays.
+    fn silent(&self, cx: &App) -> bool {
+        let detail = self.detail.read(cx);
+        // a catalogue still on its way may rank the popular tracks yet
+        let settled = !detail.is_loading() && !detail.is_filling();
+        detail.artist().is_some()
+            && settled
+            && self.popular.is_empty()
+            && detail.albums().is_empty()
     }
 
     fn saved_artist(&self, cx: &App) -> Option<SavedArtist> {
@@ -784,7 +686,8 @@ impl ArtistView {
         let detail = self.detail.read(cx);
         let albums = detail.albums();
         // A discography still on its way reads as loading only while nothing of it is up.
-        let loading = detail.is_loading() || (albums.is_empty() && detail.is_filling());
+        let waiting = detail.is_filling() || detail.has_more_releases();
+        let loading = detail.is_loading() || (albums.is_empty() && waiting);
         if albums.is_empty() && !loading {
             return None;
         }
@@ -828,6 +731,11 @@ impl ArtistView {
                 let card = grid.card;
                 let opened = cx.entity().downgrade();
                 let lead = self.release_lead.clone();
+                // the grid reads on as its last rows come into sight, while it shows them all or
+                // has too few yet to fill the rows it shows folded, and only where the singles
+                // still to come would show
+                let reads_on = self.release_filter.matches(ReleaseType::Single)
+                    && (self.releases_expanded || total < columns * RELEASE_ROWS);
 
                 Deck::new("artist-releases-deck")
                     .rows(std::iter::repeat_n(height, rows))
@@ -843,6 +751,12 @@ impl ArtistView {
                         // rebuilt on every frame a scroll asks for, so cloning a release,
                         // its credits and all of its strings to get here would be the whole
                         // cost of scrolling a long discography.
+                        let detail = view.read(cx).detail.clone();
+                        if reads_on && row + 2 >= rows && detail.read(cx).has_more_releases() {
+                            cx.defer(move |cx| {
+                                detail.update(cx, |detail, cx| detail.more_releases(cx))
+                            });
+                        }
                         let held = view.read(cx);
                         let listed = held.detail.read(cx).albums();
                         let cards = (start..end).filter_map(|seat| {
@@ -909,7 +823,9 @@ impl ArtistView {
             .iter()
             .filter(|album| self.release_filter.matches(album.release_type))
             .count();
-        if count <= columns * RELEASE_ROWS {
+        let more = self.detail.read(cx).has_more_releases()
+            && self.release_filter.matches(ReleaseType::Single);
+        if count <= columns * RELEASE_ROWS && !more {
             return None;
         }
         let expanded = self.releases_expanded;
@@ -937,39 +853,62 @@ impl ArtistView {
         let detail = self.detail.read(cx);
         let filling = detail.is_filling();
         let appears = detail.appears_on().len();
+        let playlists = detail.playlists().len();
+        // the playlists the artist put together, where the provider keeps them apart
+        let lists = (playlists > 0).then(|| {
+            let opened = self.me.clone();
+            CardRail::new(
+                "artist-playlists",
+                1,
+                t!("artist-playlists"),
+                self.width.get(),
+            )
+            .subject(&self.artist_id)
+            .cards(playlists, move |index, _, cx| {
+                let view = opened.upgrade()?;
+                let held = view.read(cx);
+                let playlist = held.detail.read(cx).playlists().get(index)?;
+                let id = SharedString::from(format!("artist-playlist-{}", playlist.id));
+                Some(cards::playlist_card(id, playlist, &held.playback, cx))
+            })
+            .into_any_element()
+        });
 
-        vec![match appears {
-            0 if filling => Some(
-                CardRail::new(
-                    "artist-appears",
-                    0,
-                    t!("artist-appears-on"),
-                    self.width.get(),
-                )
-                .into_any_element(),
-            ),
-            0 => None,
-            _ => {
-                let opened = self.me.clone();
-                Some(
+        vec![
+            lists,
+            match appears {
+                0 if filling => Some(
                     CardRail::new(
                         "artist-appears",
                         0,
                         t!("artist-appears-on"),
                         self.width.get(),
                     )
-                    .subject(&self.artist_id)
-                    .cards(appears, move |index, _, cx| {
-                        let view = opened.upgrade()?;
-                        let held = view.read(cx);
-                        let album = held.detail.read(cx).appears_on().get(index)?;
-                        let id = SharedString::from(format!("artist-appears-{}", album.id));
-                        Some(cards::album_card(id, album, &held.playback, cx))
-                    })
                     .into_any_element(),
-                )
-            }
-        }]
+                ),
+                0 => None,
+                _ => {
+                    let opened = self.me.clone();
+                    Some(
+                        CardRail::new(
+                            "artist-appears",
+                            0,
+                            t!("artist-appears-on"),
+                            self.width.get(),
+                        )
+                        .subject(&self.artist_id)
+                        .cards(appears, move |index, _, cx| {
+                            let view = opened.upgrade()?;
+                            let held = view.read(cx);
+                            let album = held.detail.read(cx).appears_on().get(index)?;
+                            let id = SharedString::from(format!("artist-appears-{}", album.id));
+                            Some(cards::album_card(id, album, &held.playback, cx))
+                        })
+                        .into_any_element(),
+                    )
+                }
+            },
+        ]
         .into_iter()
         .flatten()
         .map(|rail| div().pt_6().mx(-inset).child(rail).into_any_element())
@@ -1291,6 +1230,7 @@ impl Render for ArtistView {
             viewer.close_if_stale(owner.as_ref(), cover.as_deref(), window, cx)
         });
         if let Some(failure) = self.failure(cx) {
+            CoverViewer::unseen(&self.cover_viewer, cx);
             return div()
                 .id("artist-failure")
                 .role(Role::Alert)
@@ -1320,7 +1260,15 @@ impl Render for ArtistView {
             self.popular_columns = columns;
             self.popular_page = 0;
         }
-        if self.mode == Mode::List {
+        // an account with nothing of its own to play shows no popular tracks at all, and the
+        // table that is not there takes no keys
+        let silent = self.silent(cx);
+        let listed = self.mode == Mode::List && !silent;
+        if !listed && std::mem::take(&mut self.claimed) {
+            ui::clear_listing(cx);
+        }
+        if listed {
+            self.claimed = true;
             // The popular songs open the second child, under the hero.
             let seat = Seat {
                 place: 1,
@@ -1345,28 +1293,22 @@ impl Render for ArtistView {
             ))
         });
 
-        let listed = self.mode == Mode::List;
         let release_padding = self.release_padding;
         let head = self.header(cx);
         let cover = theme.metrics.cover;
-        let banner_shown = self
-            .detail
-            .read(cx)
-            .artist()
-            .is_some_and(|artist| artist.banner.is_some());
         let margin = crate::chrome::Chrome::margin(window, cx);
         let sides = crate::chrome::Chrome::sides(Pixels::ZERO, window, cx);
-        let rise = match banner_shown {
-            true => ((self.width.get() + (inset + margin) * 2.) / BANNER_BOX - inset - cover)
-                .max(cover * BANNER_RISE_LEAST)
-                .min(cover * BANNER_RISE_MOST),
-            false => cover * BANNER_RISE_WASH,
+        // Without backdrops the hero stands at the top of the page, as an album's does.
+        let rise = match Sonora::global(cx).settings.read(cx).backdrops() {
+            true => Banner::rise(cover),
+            false => Pixels::ZERO,
         };
         let rise = snapped(rise, window);
         let banner = self.banner(inset, margin, inset + rise + cover, inset + rise, cx);
-        let tracks = match self.mode {
-            Mode::Grid => self.popular(cx),
-            Mode::List => self.listed(cx),
+        let tracks = match (silent, self.mode) {
+            (true, _) => None,
+            (false, Mode::Grid) => Some(self.popular(cx)),
+            (false, Mode::List) => Some(self.listed(cx)),
         };
         let favorites = self.favorites_link(cx);
         let upcoming = self.upcoming_release(cx);
@@ -1401,7 +1343,7 @@ impl Render for ArtistView {
             .child(
                 div()
                     .map(|this| sides.pad(this))
-                    .child(tracks)
+                    .children(tracks)
                     .children(upcoming)
                     .children(grid)
                     .children(rails)

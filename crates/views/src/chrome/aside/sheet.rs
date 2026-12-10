@@ -10,12 +10,12 @@ use gpui::prelude::*;
 
 use gpui::accesskit::Role;
 use gpui::{
-    Animation, AnimationExt as _, App, Bounds, Context, Div, Entity, FontWeight, MouseUpEvent,
-    Pixels, Render, ScrollHandle, SharedString, Size, SpringState, Stateful, Task, Window, canvas,
-    div, ease_in_out, px,
+    Animation, AnimationExt as _, AnyElement, App, Bounds, Context, Div, Entity, FontWeight,
+    MouseUpEvent, Pixels, Render, ScrollHandle, SharedString, Size, SpringState, Stateful, Task,
+    Window, canvas, div, ease_in_out, px,
 };
 use i18n::t;
-use music::{LyricsLine, TrackId};
+use music::{LyricsAttribution, LyricsHit, LyricsLine, TrackId};
 use state::{
     AppSettings, Lyrics, LyricsState, Network, Playback, PlaybackState, Queue, RomanizationScripts,
     Sonora,
@@ -162,14 +162,18 @@ pub(crate) struct VerseLook {
 }
 
 /// The credit under a sheet: the source line, the address it opens when the source asks for a
-/// link back, and the writers when named. It is resolved once for the answer it names and the
-/// language it was read in, since the sheet redraws every frame while a song plays.
+/// link back, the submitter a community source names, and the writers when named. It is resolved
+/// once for the answer it names and the language it was read in, since the sheet redraws every
+/// frame while a song plays.
 struct Credit {
     source: &'static str,
     writers: Vec<String>,
+    attribution: Option<LyricsAttribution>,
     language: i18n::Language,
     from: SharedString,
-    link: Option<&'static str>,
+    link: Option<SharedString>,
+    /// The submitter line and the profile it opens.
+    submitter: Option<(SharedString, SharedString)>,
     by: Option<SharedString>,
 }
 
@@ -269,9 +273,10 @@ pub(crate) struct LyricsSheet {
 }
 
 impl Credit {
-    /// The credit of an answer from `source` by `writers`. A source that asks to be credited is
-    /// named as that service, with its link.
-    fn new(source: &'static str, writers: &[String], language: i18n::Language) -> Self {
+    /// The credit of `hit`. A source that asks to be credited is named as that service, linked to
+    /// the sheet's own page when the hit names one, and with its submitter.
+    fn new(hit: &LyricsHit, language: i18n::Language) -> Self {
+        let (source, writers, attribution) = (hit.source, &hit.writers, &hit.attribution);
         let credit = lyrics::credit(source);
         let from = match (source == lyrics::LOCAL, credit) {
             (true, _) => t!("lyrics-source-local"),
@@ -282,13 +287,27 @@ impl Credit {
             let writers = writers.join(", ");
             t!("lyrics-writers", writers = writers.as_str())
         });
-        let link = credit.map(|credit| credit.url);
+        let link = match attribution {
+            Some(attribution) => Some(SharedString::from(attribution.page.clone())),
+            None => credit.map(|credit| SharedString::from(credit.url)),
+        };
+        let submitter = attribution
+            .as_ref()
+            .and_then(|attribution| attribution.submitter.as_ref())
+            .map(|submitter| {
+                (
+                    t!("lyrics-submitter", name = submitter.name.as_str()),
+                    SharedString::from(submitter.page.clone()),
+                )
+            });
         Self {
             source,
             writers: writers.to_vec(),
+            attribution: attribution.clone(),
             language,
             from,
             link,
+            submitter,
             by,
         }
     }
@@ -706,10 +725,11 @@ impl LyricsSheet {
             let fresh = self.credit.as_ref().is_some_and(|credit| {
                 credit.source == hit.source
                     && credit.writers == hit.writers
+                    && credit.attribution == hit.attribution
                     && credit.language == language
             });
             if !fresh {
-                self.credit = Some(Credit::new(hit.source, &hit.writers, language));
+                self.credit = Some(Credit::new(hit, language));
             }
         }
         let following =
@@ -1242,9 +1262,16 @@ impl LyricsSheet {
 
         if state == LyricsState::Ready
             && shown
-            && let Some(Credit { from, link, by, .. }) = &self.credit
+            && let Some(Credit {
+                from,
+                link,
+                submitter,
+                by,
+                ..
+            }) = &self.credit
         {
-            let (from, link, by) = (from.clone(), *link, by.clone());
+            let (from, link, submitter, by) =
+                (from.clone(), link.clone(), submitter.clone(), by.clone());
             let credit = body.len();
             let along = laid_rows.along(credit, scroll.bounds(), drag.downward);
             let drift = self.dragged(credit, along, drag);
@@ -1262,20 +1289,14 @@ impl LyricsSheet {
                 .text_size(theme.text(Text::Small))
                 .text_color(quiet(&theme))
                 .child(match link {
-                    Some(url) => div()
-                        .id("lyrics-credit-link")
-                        .role(Role::Link)
-                        .aria_label(from.clone())
-                        .self_start()
-                        .cursor_pointer()
-                        .hover(|style| style.underline())
-                        .on_click(move |_, _, cx| cx.open_url(url))
-                        .child(from)
-                        .into_any_element(),
+                    Some(url) => credit_link("lyrics-credit-link", from, url),
                     None => Label::new(from)
                         .spoken("lyrics-credit-source")
                         .into_any_element(),
                 })
+                .children(
+                    submitter.map(|(name, url)| credit_link("lyrics-credit-submitter", name, url)),
+                )
                 .children(by.map(|by| Label::new(by).spoken("lyrics-credit-writers")));
             body.push(adrift(note, translation, false, window));
         }
@@ -1566,4 +1587,18 @@ impl Render for LyricsSheet {
             )
             .child(self.panel.remeasure.finish())
     }
+}
+
+/// A line of the credit that opens `url` when clicked.
+fn credit_link(id: &'static str, text: SharedString, url: SharedString) -> AnyElement {
+    div()
+        .id(id)
+        .role(Role::Link)
+        .aria_label(text.clone())
+        .self_start()
+        .cursor_pointer()
+        .hover(|style| style.underline())
+        .on_click(move |_, _, cx| cx.open_url(&url))
+        .child(text)
+        .into_any_element()
 }

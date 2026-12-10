@@ -252,3 +252,40 @@ count-stations =
     { $count ->
        *[other] { $count } stasiun
     }
+
+common-open-named = Buka { $name }
+shelf-earlier = Sebelumnya
+nav-releases = Rilisan Baru
+nav-new = Pilihan Editor
+panels-customize = Sesuaikan panel
+panels-title = Sesuaikan panel
+panels-offers = Item untuk ditambahkan
+panels-remove = Hapus { $name }
+panels-restore = Atur ulang
+panels-done = Selesai
+panels-separator = Pemisah
+toolbar-menu = Bilah alat
+toolbar-sidebar = Bilah sisi
+toolbar-sidebar-right = Lirik dan antrean
+panels-slot-title-start = Bilah judul, awal
+panels-slot-title-end = Bilah judul, akhir
+panels-slot-sidebar = Bilah sisi
+panels-slot-library = Koleksi bilah sisi
+panels-slot-player = Bilah pemutar
+kind-folder = Folder
+count-releases =
+    { $count ->
+        [one] { $count } rilisan
+       *[other] { $count } rilisan
+    }
+count-playlists =
+    { $count ->
+        [one] { $count } daftar putar
+       *[other] { $count } daftar putar
+    }
+count-folders =
+    { $count ->
+        [one] { $count } folder
+       *[other] { $count } folder
+    }
+autostart-reason = Buka Sonora saat Anda masuk

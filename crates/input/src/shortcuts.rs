@@ -78,7 +78,7 @@ enum Scope {
 
 /// One action the user can bind to keys of their own.
 pub struct Shortcut {
-    /// The id the user's choice is saved under in `settings.json`.
+    /// The id the user's choice is saved under in `settings.toml`.
     pub id: &'static str,
     /// The Fluent key of what the shortcut does.
     pub key: &'static str,
@@ -366,7 +366,7 @@ pub fn shown(id: &str, overrides: &BTreeMap<String, Vec<String>>) -> Option<Stri
 }
 
 /// The bindings of every shortcut, each to the user's keys or to its defaults. A saved key that
-/// does not parse, from a hand edit of `settings.json`, is skipped.
+/// does not parse, from a hand edit of `settings.toml`, is skipped.
 pub(crate) fn bindings(overrides: &BTreeMap<String, Vec<String>>, cx: &App) -> Vec<KeyBinding> {
     shortcuts()
         .flat_map(|shortcut| {

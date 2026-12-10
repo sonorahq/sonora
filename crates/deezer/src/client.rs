@@ -633,6 +633,8 @@ impl DeezerClient {
         let token = self.inner.session.read().await.api_token.clone();
         match self.gw_raw(method, &token, body.clone()).await {
             Ok(results) => Ok(results),
+            // A refused token is worth renewing, a busy gateway only answers the renewal the same.
+            Err(first) if music::trouble::busy(&format!("{first:#}")) => Err(first),
             Err(first) => {
                 self.refresh().await.ok();
                 let token = self.inner.session.read().await.api_token.clone();
@@ -666,6 +668,9 @@ impl DeezerClient {
             .send()
             .await
             .with_context(|| format!("cannot reach the deezer gateway for {method}"))?;
+        if response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
+            bail!("deezer {method}: too many requests");
+        }
         self.adopt_cookies(response.headers()).await;
         let text = response
             .text()

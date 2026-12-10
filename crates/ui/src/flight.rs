@@ -81,7 +81,7 @@ pub struct Flight {
     above: bool,
     scales: bool,
     present: f32,
-    shift: Point<Pixels>,
+    shown: Option<Pixels>,
     spring: SpringConfig,
     transfer_spring: Option<SpringConfig>,
 }
@@ -93,9 +93,6 @@ struct Course {
     drawn: Option<Bounds<Pixels>>,
     /// The window size last frame: a window that resizes moves everything, and nothing flies.
     viewport: Size<Pixels>,
-    /// The external paint-only shift applied last frame, so a flight started mid-shift leaves
-    /// from where the element painted rather than its layout alone.
-    shifted: Point<Pixels>,
     x: Sprung,
     y: Sprung,
     scale: Sprung,
@@ -142,7 +139,7 @@ impl Flight {
             above: false,
             scales: true,
             present: 1.,
-            shift: Point::default(),
+            shown: None,
             spring: Springs::FLIGHT,
             transfer_spring: None,
         }
@@ -207,12 +204,16 @@ impl Flight {
         self
     }
 
-    /// Draws the element at `scale` of its size about its centre, through the same layer that
-    /// carries it while it flies, for one shown larger or smaller than its layout. A layer scale
-    /// of the element's own would nest a second layer inside the flight's every frame it flies.
-    /// [`reports`](Self::reports) and sightings leave it out.
-    pub fn presents_at(mut self, scale: f32) -> Self {
-        self.present = scale;
+    /// Draws an element that paints `painted` wide at `shown` wide about its centre, through the
+    /// same layer that carries it while it flies, for one shown larger or smaller than its
+    /// layout. A layer scale of the element's own would nest a second layer inside the flight's
+    /// every frame it flies. A flight leaves from and lands on the element at its shown width,
+    /// while [`reports`](Self::reports) and sightings leave the presentation out.
+    pub fn presents(mut self, shown: Pixels, painted: Pixels) -> Self {
+        if painted > Pixels::ZERO {
+            self.present = shown / painted;
+            self.shown = Some(shown);
+        }
         self
     }
 
@@ -220,13 +221,6 @@ impl Flight {
     /// puts it.
     pub fn unscaled(mut self) -> Self {
         self.scales = false;
-        self
-    }
-
-    /// Adds a paint-only offset inside the flight's own composited layer, so an element riding an
-    /// adjacent subpixel layout animation glides without nesting a second layer.
-    pub fn shift(mut self, shift: Point<Pixels>) -> Self {
-        self.shift = shift;
         self
     }
 
@@ -287,7 +281,10 @@ impl Element for Flight {
             .and_then(|name| cx.try_global::<Sightings>()?.0.get(name).copied())
             .filter(|(_, seen)| !recent || seen.elapsed() < RECENT)
             .map(|(bounds, _)| bounds);
-        let (spring, scales, follows, shift) = (self.spring, self.scales, self.follows, self.shift);
+        let (spring, scales, follows) = (self.spring, self.scales, self.follows);
+        // The width the element shows at a flight scale of 1, which the scales it starts from
+        // and heads for are measured against.
+        let width = self.shown.unwrap_or(bounds.size.width);
         let transfer_spring = self.transfer_spring.unwrap_or(spring);
         let heading = self
             .heads_to
@@ -301,7 +298,6 @@ impl Element for Flight {
                     spring: transfer_spring,
                     drawn: None,
                     viewport,
-                    shifted: Point::default(),
                     x: Sprung::at(0.),
                     y: Sprung::at(0.),
                     scale: Sprung::at(1.),
@@ -312,12 +308,12 @@ impl Element for Flight {
                     Some(last) if follows && course.viewport == viewport && moved(last, bounds) => {
                         let flying =
                             !course.x.resting() || !course.y.resting() || !course.scale.resting();
-                        course.x.shift(f32::from(
-                            (last.center().x + course.shifted.x) - (bounds.center().x + shift.x),
-                        ));
-                        course.y.shift(f32::from(
-                            (last.center().y + course.shifted.y) - (bounds.center().y + shift.y),
-                        ));
+                        course
+                            .x
+                            .shift(f32::from(last.center().x - bounds.center().x));
+                        course
+                            .y
+                            .shift(f32::from(last.center().y - bounds.center().y));
                         if scales && bounds.size.width > Pixels::ZERO {
                             let ratio = last.size.width / bounds.size.width;
                             course
@@ -334,12 +330,12 @@ impl Element for Flight {
                     }
                     Some(_) => {}
                     None => {
-                        if let Some(start) = sighting.filter(|_| bounds.size.width > Pixels::ZERO) {
+                        if let Some(start) = sighting.filter(|_| width > Pixels::ZERO) {
                             let from = start.center() - bounds.center();
                             course.x.jump(f32::from(from.x));
                             course.y.jump(f32::from(from.y));
                             if scales {
-                                course.from = start.size.width / bounds.size.width;
+                                course.from = start.size.width / width;
                                 course.to = 1.;
                                 course.scale.jump(course.from);
                             }
@@ -353,17 +349,13 @@ impl Element for Flight {
                 }
                 course.drawn = Some(bounds);
                 course.viewport = viewport;
-                course.shifted = shift;
                 // Home is its own layout, unless it is leaving for where another stands.
                 if heading.is_some() {
                     course.spring = transfer_spring;
                 }
                 let spring = course.spring;
-                let (home, size) = match heading.filter(|_| bounds.size.width > Pixels::ZERO) {
-                    Some(there) => (
-                        there.center() - bounds.center(),
-                        there.size.width / bounds.size.width,
-                    ),
+                let (home, size) = match heading.filter(|_| width > Pixels::ZERO) {
+                    Some(there) => (there.center() - bounds.center(), there.size.width / width),
                     None => (Point::default(), 1.),
                 };
                 if course.to != size {
@@ -389,15 +381,14 @@ impl Element for Flight {
         if let Some(report) = &self.zoom {
             report.set(zoom);
         }
-        let total = offset + shift;
-        self.pose.set((total, scale * self.present));
+        self.pose.set((offset, scale * self.present));
         if let Some(name) = &self.seen_as {
             cx.default_global::<Sightings>()
                 .0
-                .insert(name.clone(), (posed(bounds, total, scale), Instant::now()));
+                .insert(name.clone(), (posed(bounds, offset, scale), Instant::now()));
         }
 
-        let flying = total != Point::default() || scale != 1.;
+        let flying = offset != Point::default() || scale != 1.;
         let mut inner = self.inner.take().expect("a flight prepaints once");
         if flying && self.above {
             let element_offset = window.element_offset();

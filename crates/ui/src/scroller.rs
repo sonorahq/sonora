@@ -237,10 +237,10 @@ impl RenderOnce for Scroller {
             }
         });
         let scroll = bar.read(cx).scroll().clone();
-        // The offset runs negative as the content moves up, so it sits between minus the furthest
-        // it can go and zero. Half a pixel of slack keeps a rounded offset from fading an end.
+        // Read from the bar, which follows a self-scrolling `list` as well as a scrolled area.
+        // Half a pixel of slack keeps a rounded offset from fading an end.
         let (above, below, scrolled, remaining) = {
-            let (at, end) = (-scroll.offset().y, scroll.max_offset().y);
+            let (at, end) = (bar.read(cx).offset(), bar.read(cx).hidden());
             (
                 at > px(0.5),
                 end - at > px(0.5),

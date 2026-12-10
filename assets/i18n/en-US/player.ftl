@@ -92,6 +92,77 @@ signal-path-codec-alac = ALAC
 signal-path-codec-pcm = PCM
 signal-path-codec-other = Other codec
 
+# comments
+comments-title = Comments
+comments-nothing = Play something to read what listeners say about it
+comments-unsupported = This song's service keeps no comments
+comments-failed = Could not load the comments
+comments-empty = Nobody has commented on this song yet
+comments-closed = Comments are turned off for this song
+comments-loading = Loading more comments…
+comments-row = { $name }: { $text }
+comments-row-at = { $name } at { $time }: { $text }
+comments-play-from = Play from { $time }
+comments-reply = Reply
+comments-delete = Delete
+comments-artist = Artist
+comments-liked-by = Liked by { $name }
+comments-replies = { $count ->
+    [one] { $count } reply
+   *[other] { $count } replies
+}
+comments-replies-hide = Hide replies
+comments-replies-more = More replies
+comments-loading-replies = Loading replies…
+comments-like = Like
+comments-unlike = Remove like
+comments-likes = { $count ->
+    [one] { $count } like
+   *[other] { $count } likes
+}
+comments-count = { $count ->
+    [one] { $count } comment
+   *[other] { $count } comments
+}
+comments-reposts = { $count ->
+    [one] { $count } repost
+   *[other] { $count } reposts
+}
+comments-repost = Repost
+comments-unrepost = Remove repost
+comments-count-thousands = { $value }K
+comments-count-millions = { $value }M
+comments-write-hint = Write a comment
+comments-reply-hint = Write a reply
+comments-replying = Replying to { $name }
+comments-reply-cancel = Cancel the reply
+comments-send = Send
+comments-post-failed = Could not post the comment
+comments-age-minutes = { $count ->
+    [one] A minute ago
+   *[other] { $count } minutes ago
+}
+comments-age-hours = { $count ->
+    [one] An hour ago
+   *[other] { $count } hours ago
+}
+comments-age-days = { $count ->
+    [one] A day ago
+   *[other] { $count } days ago
+}
+comments-age-weeks = { $count ->
+    [one] A week ago
+   *[other] { $count } weeks ago
+}
+comments-age-months = { $count ->
+    [one] A month ago
+   *[other] { $count } months ago
+}
+comments-age-years = { $count ->
+    [one] A year ago
+   *[other] { $count } years ago
+}
+
 # lyrics
 lyrics-title = Lyrics
 lyrics-idle = Play something to see its lyrics
@@ -104,4 +175,11 @@ lyrics-copy = Copy lyrics
 lyrics-source = Lyrics from { $source }
 lyrics-source-local = Lyrics from the local file
 lyrics-writers = Written by { $writers }
+lyrics-submitter = Submitted by { $name }
 lyrics-instrumental-break = Instrumental break
+likers-one = Liked by { $first }
+likers-two = Liked by { $first } and { $second }
+likers-more = Liked by { $first }, { $second } and { $others ->
+    [one] one more you follow
+   *[other] { $others } more you follow
+}

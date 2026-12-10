@@ -68,6 +68,10 @@ toast-queue-removed-tracks = { $count ->
 }
 toast-sleep-ended = Sleep timer ended
 toast-radio-failed = Could not start radio for { $name }
+toast-reposted = Reposted to your followers
+toast-repost-removed = Repost removed
+toast-repost-failed = Could not change the repost
+toast-comment-delete-failed = Could not delete the comment
 toast-similar-failed = Could not find tracks similar to { $name }
 toast-open-failed = Could not open { $name }
 toast-open-unsupported = { $name } is not an audio file Sonora can play
@@ -198,7 +202,8 @@ toast-downloads-cancelled = { $count ->
     [one] Cancelled downloading { $count } track
    *[other] Cancelled downloading { $count } tracks
 }
-toast-settings-broken = Fix line { $name } of settings.json to save changes
+toast-settings-broken = Fix line { $name } of settings.toml to save changes
+toast-settings-unmoved = Fix { $name } and restart Sonora to keep your settings
 toast-tray-unavailable = There is no system tray to put the icon in
 toast-autostart-failed = Could not change whether Sonora opens at login
 toast-link-copied = Link copied
@@ -212,7 +217,7 @@ toast-theme-install-failed = Cannot install { $name }
 toast-theme-delete-failed = Cannot delete { $name }
 toast-code-copied = Code copied
 toast-settings-save-failed = Settings could not be saved
-toast-settings-overwritten = settings.json changed on disk, so your last change was not saved
+toast-settings-overwritten = settings.toml changed on disk, so your last change was not saved
 toast-widevine-download-failed = Widevine could not be downloaded
 toast-widevine-install-failed = Widevine could not be installed
 toast-widevine-remove-failed = Widevine could not be removed

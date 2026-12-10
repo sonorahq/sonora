@@ -85,6 +85,9 @@ pub struct Stub {
     /// Whether the service marked the track as made by AI when it listed it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub ai: bool,
+    /// The recording's ISRC, which scrobblers use to match the track after a restart.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub isrc: Option<String>,
 }
 
 impl<O> Default for Resume<O> {
@@ -215,6 +218,8 @@ pub struct Removed<O> {
     entry: Entry<O>,
     index: usize,
     batch: u64,
+    /// Whether the track came out of the queue history rather than what is still to come.
+    played: bool,
 }
 
 impl<O> Removed<O> {
@@ -241,6 +246,7 @@ fn stub(track: &Track) -> Option<Stub> {
         recommended: false,
         released: track.release_date,
         ai: track.meta.ai,
+        isrc: track.meta.isrc.clone(),
     })
 }
 
@@ -260,6 +266,7 @@ fn hydrate(stub: Stub) -> Track {
         explicit: stub.explicit,
         meta: TrackMeta {
             ai: stub.ai,
+            isrc: stub.isrc,
             ..TrackMeta::default()
         }
         .into(),
@@ -911,6 +918,7 @@ impl<O: Clone + PartialEq> Order<O> {
                 entry: entry.clone(),
                 index: kept,
                 batch: self.suggested,
+                played: false,
             });
             false
         });
@@ -1290,34 +1298,51 @@ impl<O: Clone + PartialEq> Order<O> {
         self.changed();
     }
 
-    /// Removes an upcoming song or suggestion and answers it with its position, for Undo.
+    /// Removes a played or upcoming song or suggestion and answers it with its position, for
+    /// Undo. The current song cannot be removed this way.
     pub fn remove(&mut self, position: QueuePosition) -> Option<Removed<O>> {
-        let QueuePosition::Upcoming(index) = position else {
-            return None;
+        let (entry, index, played) = match position {
+            QueuePosition::Past(index) if index < self.past.len() => {
+                (self.past.remove(index), index, true)
+            }
+            QueuePosition::Upcoming(index) => (self.upcoming.remove(index)?, index, false),
+            QueuePosition::Past(_) | QueuePosition::Current => return None,
         };
-        let entry = self.upcoming.remove(index)?;
         self.changed();
         Some(Removed {
             entry,
             index,
             batch: self.suggested,
+            played,
         })
     }
 
     /// Restores removals newest first, clamping positions to today's queue. Occurrences already
-    /// played and recommendations from a replaced batch are not restored.
+    /// played and recommendations from a replaced batch are not restored. A song taken from the
+    /// history goes back there unless the queue holds that occurrence again by then.
     pub fn put_back(&mut self, removed: Vec<Removed<O>>) {
         // A reset or shuffle may have restored the same occurrence already. Identities
         // distinguish those from separate additions of the same song.
-        let restoring: HashSet<_> = removed.iter().map(|taken| &taken.entry.uid).collect();
+        let restoring: HashSet<_> = removed
+            .iter()
+            .filter(|taken| !taken.played)
+            .map(|taken| &taken.entry.uid)
+            .collect();
         self.upcoming
             .retain(|entry| !restoring.contains(&entry.uid));
         for Removed {
             entry,
             index,
             batch,
+            played,
         } in removed.into_iter().rev()
         {
+            if played {
+                if self.position(&entry.uid).is_none() {
+                    self.past.insert(index.min(self.past.len()), entry);
+                }
+                continue;
+            }
             if (entry.kind == QueueKind::Suggested && batch != self.suggested)
                 || self.current_uid() == Some(&entry.uid)
                 || self.past.iter().any(|played| played.uid == entry.uid)
@@ -1757,6 +1782,9 @@ mod tests {
         source.album_id = Some(ItemId::provider("al"));
         source.cover = Some("https://cover".into());
         source.explicit = true;
+        source
+            .meta
+            .edit(|meta| meta.isrc = Some("USQW18300001".to_owned()));
 
         let saved = stub(&source).expect("a track with an id");
         let json = serde_json::to_string(&saved).expect("a serializable stub");
@@ -1772,6 +1800,7 @@ mod tests {
         assert_eq!(restored.duration, source.duration);
         assert!(restored.explicit);
         assert!(restored.playable);
+        assert_eq!(restored.meta.isrc.as_deref(), Some("USQW18300001"));
     }
 
     #[test]
@@ -1897,6 +1926,28 @@ mod tests {
             local
         ));
         assert!(current.is_some());
+    }
+
+    #[test]
+    fn removed_history_comes_back_in_place() {
+        let mut order = super::Order::<()>::new(false);
+        let tracks = ["a", "b", "c", "d"].map(track).to_vec();
+        order.start(tracks, 3, None);
+
+        let first = order.remove(super::QueuePosition::Past(1)).unwrap();
+        let second = order.remove(super::QueuePosition::Past(1)).unwrap();
+        let names = |order: &super::Order<()>| {
+            order
+                .past()
+                .map(|track| track.name.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(&order), ["a"]);
+        assert!(order.remove(super::QueuePosition::Past(1)).is_none());
+
+        order.put_back(vec![first, second]);
+        assert_eq!(names(&order), ["a", "b", "c"]);
+        assert_eq!(order.current().unwrap().name, "d");
     }
 
     #[test]

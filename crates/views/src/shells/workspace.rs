@@ -3,21 +3,21 @@ use std::time::Duration;
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyView, App, Context, Corners, Div, Entity, FocusHandle, Pixels, Render, SpringConfig,
-    StyleRefinement, px,
+    AnyView, App, Context, Div, Entity, FocusHandle, Pixels, Render, SpringConfig, StyleRefinement,
+    px,
 };
-use gpui::{Window, deferred, div, linear_color_stop, linear_gradient};
+use gpui::{Window, deferred, div};
 use input::WORKSPACE_CONTEXT;
 use state::{AppSettings, Playback, Queue, SideTab, Sonora};
 use ui::{
     Activate, ActiveTheme as _, Deselect, Entrance, Listing, PageDown, PageUp, Remove,
-    SelectAllRows, SelectFirst, SelectLast, SelectNext, SelectPrevious, Sprung, VeilEdge, VeilRamp,
-    Veiled as _, shown_listing, veil,
+    SelectAllRows, SelectFirst, SelectLast, SelectNext, SelectPrevious, Sprung, Veiled as _,
+    shown_listing,
 };
 
 use crate::chrome::{
-    AppNotice, Chrome, Held, PlayerBar, SidebarLeft, SidebarRight, SwipeCue, TitleBarOptions,
-    sheet_frame,
+    AppNotice, Chrome, Footing, Held, PlayerBar, SidebarLeft, SidebarRight, SwipeCue,
+    TitleBarOptions, foot_fade, sheet_frame,
 };
 use crate::shells::Shell;
 
@@ -29,14 +29,8 @@ const SLIDE: SpringConfig = ui::spring(0.2, 0.);
 /// from where the pointer held it, has to come to its end to count as landed.
 const SHIFT_REST: f32 = 0.002;
 /// How tall the band the page fades out through under the island stands, as a multiple of the
-/// island's bar, and how far the page blurs at its foot.
+/// island's bar.
 const ISLAND_FADE: f32 = 2.;
-const ISLAND_BLUR: Pixels = px(6.);
-/// How far towards the sheet's colour the page fades at the window's foot.
-const ISLAND_HAZE: f32 = 0.5;
-/// How many straight pieces the eased fade under the island is drawn in, since a gradient only
-/// runs straight between two stops.
-const HAZE_PIECES: usize = 8;
 
 pub(crate) struct Workspace {
     sidebar: Entity<SidebarLeft>,
@@ -163,6 +157,11 @@ impl Workspace {
                 }
             },
         };
+        // Root reads where the island stood for the toasts before this frame lays it out, so a
+        // move with nothing else animating draws once more to bring them along.
+        if self.island_at != Some(shown) {
+            window.request_animation_frame();
+        }
         self.island_at = Some(shown);
         shown
     }
@@ -253,6 +252,18 @@ impl Shell for Workspace {
             sheet: true,
             content,
             transparent: false,
+        }
+    }
+
+    /// The player bar, or the island's pill while the bar floats. The island can stand off the
+    /// window's centre over the sheet, so the toasts centre on it and slide out from under it
+    /// whole. Root asks before the workspace renders, so that is where the island stood last
+    /// frame.
+    fn footing(&self, window: &Window, cx: &App) -> Footing {
+        let footing = Footing::bar(PlayerBar::top(window, cx));
+        match (PlayerBar::floating(window, cx), self.island_at) {
+            (true, Some((left, width))) => footing.across(left, width),
+            _ => footing,
         }
     }
 }
@@ -552,7 +563,11 @@ impl Render for Workspace {
                                     }),
                             )
                             .when(floating, |this| {
-                                this.child(island_fade(bar_height, window, cx))
+                                // the page blurs and fades under the island, as it passes
+                                // behind it rather than through it
+                                let ground = cx.theme().background;
+                                let band = bar_height * ISLAND_FADE;
+                                this.child(foot_fade(band, bar_height, ground, window, cx))
                             })
                             .child(self.swipe_cue.clone())
                             .child(sheet_frame(corners, edges, cx)),
@@ -611,69 +626,6 @@ fn slid(
                 .child(sidebar),
         )
         .into_any_element()
-}
-
-/// The band at the foot of the sheet that the island floats over. The page blurs and fades part
-/// of the way into the sheet's colour towards the window's edge, both easing in and out, so what
-/// scrolls under the island passes behind it rather than through it. A see-through window only
-/// blurs, since its colour laid over the sheet's own fill would darken the foot into a shadow.
-/// The part as tall as the island's bar takes no hover or click, so nothing lights up around the
-/// pill, though the page still scrolls there.
-fn island_fade(bar: Pixels, window: &Window, cx: &App) -> Div {
-    let theme = cx.theme();
-    let background = theme.background;
-    let band = bar * ISLAND_FADE;
-    let edges: Vec<Pixels> = (0..=HAZE_PIECES)
-        .map(|piece| ui::snapped(band * (piece as f32 / HAZE_PIECES as f32), window))
-        .collect();
-    let haze = |at: usize| {
-        background.opacity(ISLAND_HAZE * VeilRamp::Gentle.at(at as f32 / HAZE_PIECES as f32))
-    };
-    div()
-        .absolute()
-        .left_0()
-        .right_0()
-        .bottom_0()
-        .h(band)
-        .child(veil(
-            VeilEdge::Bottom,
-            VeilRamp::Gentle,
-            band,
-            ISLAND_BLUR,
-            background,
-            Corners::default(),
-            window,
-        ))
-        .when(!theme.transparent, |this| {
-            this.child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .flex_col()
-                    .children((0..HAZE_PIECES).map(|piece| {
-                        div()
-                            .flex_none()
-                            .w_full()
-                            .h(edges[piece + 1] - edges[piece])
-                            .bg(linear_gradient(
-                                180.,
-                                linear_color_stop(haze(piece), 0.),
-                                linear_color_stop(haze(piece + 1), 1.),
-                            ))
-                    })),
-            )
-        })
-        .child(
-            div()
-                .id("island-guard")
-                .absolute()
-                .left_0()
-                .right_0()
-                .bottom_0()
-                .h(bar)
-                .block_mouse_except_scroll(),
-        )
 }
 
 fn on_listing_focus<A: gpui::Action>(

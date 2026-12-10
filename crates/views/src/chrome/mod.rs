@@ -1,4 +1,5 @@
 mod aside;
+mod comments;
 mod downloads;
 pub(crate) mod jam;
 pub(crate) mod members;
@@ -20,6 +21,7 @@ mod toolbar;
 pub(crate) mod tools;
 
 pub(crate) use aside::{Aside, VerseLook, verse, verse_gap, verse_sizes};
+pub(crate) use comments::Comments;
 pub(crate) use jam::{JamCode, JamInvite, JamJoin};
 pub(crate) use members::Members;
 pub(crate) use notice::AppNotice;
@@ -36,16 +38,28 @@ pub(crate) use timeline::Timeline;
 #[cfg(target_os = "macos")]
 pub use title_bar::traffic_lights;
 pub(crate) use title_bar::{Busy, TitleBar, TitleBarEvent, TitleBarOptions};
+pub(crate) use toasts::Footing;
 pub use toasts::ToastStack;
 pub(crate) use toolbar::{Searchable, Tool, Toolbar, Tooled};
 
 use gpui::accesskit::Role;
 use gpui::prelude::*;
-use gpui::{App, Corners, Div, Edges, Entity, Global, Pixels, SharedString, Window, div};
+use gpui::{
+    App, Corners, Div, Edges, Entity, Global, Hsla, Pixels, SharedString, Window, div,
+    linear_color_stop, linear_gradient, px,
+};
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 use state::AppSettings;
 use state::{PageWidth, Sonora};
-use ui::{ActiveTheme as _, Label, MIN_CONTENT, Room, Rounding};
+use ui::{ActiveTheme as _, Label, MIN_CONTENT, Room, Rounding, VeilEdge, VeilRamp, veil};
+
+/// How far what passes under a floating control blurs at the foot it floats over.
+const FOOT_BLUR: Pixels = px(6.);
+/// How far towards its ground colour what passes under a floating control fades at the foot.
+const FOOT_HAZE: f32 = 0.5;
+/// How many straight pieces the eased fade at a foot is drawn in, since a gradient only runs
+/// straight between two stops.
+const HAZE_PIECES: usize = 8;
 
 /// How many insets a page keeps beside it on its narrower side when it moves towards the
 /// window's centre. A page with less room than that around it stays where it is.
@@ -78,6 +92,73 @@ pub(crate) fn section_label(key: &'static str, cx: &App) -> gpui::Stateful<Div> 
         .px_2()
         .pb_1()
         .child(Label::new(i18n::lookup(key, None)).eyebrow())
+}
+
+/// The band `band` tall at the foot of a surface that controls float over, the island over the
+/// sheet or the comment field over its list. What scrolls under it blurs and fades part of the
+/// way into the surface's `ground` colour towards the foot, both easing in and out, so it passes
+/// behind the controls rather than through them. A see-through window only blurs, since the
+/// colour laid over the surface's own fill would darken the foot into a shadow. The bottom
+/// `guard` of it takes no hover or click, so nothing lights up around what floats there, though
+/// what is under it still scrolls.
+pub(crate) fn foot_fade(
+    band: Pixels,
+    guard: Pixels,
+    ground: Hsla,
+    window: &Window,
+    cx: &App,
+) -> Div {
+    let theme = cx.theme();
+    let edges: Vec<Pixels> = (0..=HAZE_PIECES)
+        .map(|piece| ui::snapped(band * (piece as f32 / HAZE_PIECES as f32), window))
+        .collect();
+    let haze =
+        |at: usize| ground.opacity(FOOT_HAZE * VeilRamp::Gentle.at(at as f32 / HAZE_PIECES as f32));
+    div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .h(band)
+        .child(veil(
+            VeilEdge::Bottom,
+            VeilRamp::Gentle,
+            band,
+            FOOT_BLUR,
+            ground,
+            Corners::default(),
+            window,
+        ))
+        .when(!theme.transparent, |this| {
+            this.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .flex_col()
+                    .children((0..HAZE_PIECES).map(|piece| {
+                        div()
+                            .flex_none()
+                            .w_full()
+                            .h(edges[piece + 1] - edges[piece])
+                            .bg(linear_gradient(
+                                180.,
+                                linear_color_stop(haze(piece), 0.),
+                                linear_color_stop(haze(piece + 1), 1.),
+                            ))
+                    })),
+            )
+        })
+        .child(
+            div()
+                .id("foot-guard")
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .h(guard)
+                .block_mouse_except_scroll(),
+        )
 }
 
 pub(crate) fn cap(min: Pixels, max: Pixels, keep: Pixels, window: &Window) -> Pixels {
@@ -220,6 +301,16 @@ impl Chrome {
     /// The extra scroll space needed to bring a page's last item above the player bar.
     pub fn bottom(cx: &App) -> Pixels {
         Self::get(cx).player_bottom
+    }
+
+    /// How much of a sidebar's foot the player bar covers: what it covers of a page when it runs
+    /// under the sidebar, nothing while it stands as an island clear of it.
+    pub fn sidebar_bottom(cx: &App) -> Pixels {
+        let chrome = Self::get(cx);
+        match chrome.island_clear {
+            true => Pixels::ZERO,
+            false => chrome.player_bottom,
+        }
     }
 
     /// How far above a page's foot its scrollbar ends: clear of a translucent player bar, or of

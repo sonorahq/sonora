@@ -1,11 +1,15 @@
-//! An Apple Music track that decrypts as it is read, over bytes that are still arriving.
+//! A Widevine-protected track that decrypts as it is read, over bytes that are still arriving.
 //!
-//! The waiting, the seeking and the splice are [`sound::stream`]'s, the same spool every other
-//! provider streams through. What is Apple's own is the [`Cenc`] body: each `moof`/`mdat` pair
-//! is indexed as it completes, and a sample is handed to the CDM the moment a reader asks for
-//! the bytes it covers. CENC is size preserving and every sample carries its own IV, so
-//! decryption happens in place and in any order, and playback starts on the first fragment
-//! rather than the last.
+//! Nothing here belongs to one service: Apple Music and SoundCloud both stream CENC fMP4, one as
+//! a single file and the other as an init segment and media segments fetched one after another,
+//! and to this body both are one file of `moof`/`mdat` pairs. The waiting, the seeking and the
+//! splice are [`sound::stream`]'s, the same spool every other provider streams through. What is
+//! here is the [`Cenc`] body: each `moof`/`mdat` pair is indexed as it completes, and a sample
+//! is handed to the CDM the moment a reader asks for the bytes it covers. CENC is size
+//! preserving and every sample carries its own IV, so decryption happens in place and in any
+//! order, and playback starts on the first fragment rather than the last. Boxes between
+//! fragments, such as the `styp` and `sidx` that open every segment of a segmented stream, are
+//! framing and are passed over.
 //!
 //! A read decrypts whatever it lands on that is still encrypted, on whichever thread reads,
 //! which is the engine's audio thread and never a tokio worker or the output callback. A sample
@@ -22,7 +26,7 @@
 //! thread seldom meets ciphertext, and goes no further while the track plays. A skip then
 //! throws away that window rather than the rest of the track. The pass decrypts everything left
 //! and gives the license back only when the keys are needed no longer: once nothing is left
-//! encrypted, once no Apple Music track has been read for [`IDLE`], or once the license is
+//! encrypted, once no protected track has been read for [`IDLE`], or once the license is
 //! [`LICENSE_AGE`] old. The CDM lives in a host process that exits when no track holds a
 //! license, so a track that is paused, queued or left behind by another provider does not keep
 //! it running. A track that plays on gives its license back well before the next one is
@@ -56,7 +60,7 @@ const AHEAD: Duration = Duration::from_secs(15);
 /// How often the background pass looks again once it has filled the window.
 const TICK: Duration = Duration::from_secs(1);
 
-/// How long no Apple Music track may go unread before the pass decrypts the rest of every
+/// How long no protected track may go unread before the pass decrypts the rest of every
 /// track and gives the licenses back. While one plays, the host is up for it anyway.
 const IDLE: Duration = Duration::from_secs(15);
 
@@ -81,8 +85,9 @@ const MIN_SAMPLE: usize = 64;
 /// would otherwise hold playback until the whole track had downloaded.
 const TAIL: u64 = 8 * 1024;
 
-/// When an Apple Music track was last read or licensed, in milliseconds since [`EPOCH`]. It is
-/// shared by every track, since one track's license costs nothing extra while another plays.
+/// When a protected track was last read or licensed, in milliseconds since [`EPOCH`]. It is
+/// shared by every track, whichever provider it came from, since they all license through the
+/// one CDM host and one track's license costs nothing extra while another plays.
 static ACTIVE: AtomicU64 = AtomicU64::new(0);
 
 /// What [`ACTIVE`] counts from.
@@ -170,10 +175,12 @@ pub struct Entry {
     pub into: Duration,
 }
 
-/// The encrypted half of an Apple Music track: what has been accounted for, and the keys that
+/// The encrypted half of a protected track: what has been accounted for, and the keys that
 /// turn it into sound.
 #[derive(Default)]
 pub struct Cenc {
+    /// The provider the track came from, which its log lines and its decrypt thread are named by.
+    name: &'static str,
     /// Whether this track is an unencrypted uploaded track rather than a CENC stream. Kept as a
     /// flag on `Cenc` to avoid boxing `Fetch::Source`.
     plain: bool,
@@ -298,7 +305,8 @@ impl Cenc {
             return false;
         };
         log::debug!(
-            "apple: init segment is {} bytes, {} encrypted track(s)",
+            "{}: init segment is {} bytes, {} encrypted track(s)",
+            self.name,
             init.end,
             init.tracks.len()
         );
@@ -306,7 +314,7 @@ impl Cenc {
         // moves forward, so nothing reads the sample entry again.
         cenc::unlock(&mut front, &init);
         if let Err(error) = spool.write_at(0, &front) {
-            log::warn!("apple: cannot relabel the sample entry: {error}");
+            log::warn!("{}: cannot relabel the sample entry: {error}", self.name);
             return false;
         }
         self.walked = init.end;
@@ -344,7 +352,8 @@ impl Cenc {
             License::Pending => Err(io::Error::other("the track has no license loaded")),
             License::Released => {
                 log::error!(
-                    "apple: a sample of {} is still encrypted after the license was released",
+                    "{}: a sample of {} is still encrypted after the license was released",
+                    self.name,
                     self.samples.len()
                 );
                 Err(io::Error::other(
@@ -398,7 +407,10 @@ impl Cenc {
             }
             if let Err(error) = spool.write_at(sample.start, bytes) {
                 self.seals[*index] = Seal::Lost;
-                log::error!("apple: cannot keep the cleartext of sample {index}: {error}");
+                log::error!(
+                    "{}: cannot keep the cleartext of sample {index}: {error}",
+                    self.name
+                );
                 return Err(error);
             }
             self.seals[*index] = Seal::Clear;
@@ -598,7 +610,7 @@ impl Job<Cenc> for Decrypting {
     }
 }
 
-/// One Apple Music track being downloaded and decrypted. Clones share the download, the license
+/// One protected track being downloaded and decrypted. Clones share the download, the license
 /// and the index, so a track can be lined up behind the one playing and read twice without
 /// paying for any of it twice.
 #[derive(Clone)]
@@ -607,23 +619,38 @@ pub struct Media(Stream<Cenc>);
 impl Media {
     /// Starts pulling the encrypted file from `source`, which is `total` bytes long when that is
     /// known. Nothing can be decrypted until [`license`](Self::license) supplies the keys, so
-    /// the license exchange can run while the body is arriving.
-    pub(crate) fn pulling(source: impl Source, total: Option<u64>) -> Self {
-        Self(Stream::pulling(source, total, Cenc::default()))
+    /// the license exchange can run while the body is arriving. `name` is the provider, which
+    /// the track's log lines are prefixed with.
+    pub fn pulling(name: &'static str, source: impl Source, total: Option<u64>) -> Self {
+        Self(Stream::pulling(
+            source,
+            total,
+            Cenc {
+                name,
+                ..Cenc::default()
+            },
+        ))
     }
 
     /// How much of the encrypted file has arrived, from 0 to 1, when its length is known.
-    pub(crate) fn progress(&self) -> Option<f32> {
+    pub fn progress(&self) -> Option<f32> {
         let total = self.0.total().filter(|total| *total > 0)?;
         Some(self.0.arrived() as f32 / total as f32)
     }
 
-    /// Starts pulling an unencrypted uploaded track from `source` and waits for its preroll.
-    pub(crate) async fn plain(source: impl Source, total: Option<u64>) -> Result<Self> {
+    /// Starts pulling an unencrypted file from `source` and waits for its preroll, for a
+    /// provider whose catalog mixes protected tracks with plain ones, such as Apple Music's
+    /// uploads.
+    pub async fn plain(
+        name: &'static str,
+        source: impl Source,
+        total: Option<u64>,
+    ) -> Result<Self> {
         Stream::pulling(
             source,
             total,
             Cenc {
+                name,
                 plain: true,
                 ..Cenc::default()
             },
@@ -661,11 +688,12 @@ impl Media {
     /// stops the pass and is not kept downloading.
     pub fn decrypt_ahead(&self) {
         let weak = self.0.downgrade();
+        let name = self.0.with(|cenc, _| cenc.name).unwrap_or_default();
         let spawned = std::thread::Builder::new()
-            .name("apple-decrypt".into())
-            .spawn(move || ahead(&weak));
+            .name(format!("{name}-decrypt"))
+            .spawn(move || ahead(&weak, name));
         if let Err(error) = spawned {
-            log::warn!("apple: cannot start the decrypt pass, keeping the license: {error}");
+            log::warn!("{name}: cannot start the decrypt pass, keeping the license: {error}");
         }
     }
 
@@ -690,12 +718,12 @@ impl Media {
                 None => self.0.wait_for(arrived + 1).await?,
             }
         }
-        let (samples, indexed) = self
+        let (name, samples, indexed) = self
             .0
-            .with(|cenc, spool| (cenc.samples.len(), spool.len()))
+            .with(|cenc, spool| (cenc.name, cenc.samples.len(), spool.len()))
             .unwrap_or_default();
         log::info!(
-            "apple: prebuffer ready, {} KiB in, {samples} samples indexed",
+            "{name}: prebuffer ready, {} KiB in, {samples} samples indexed",
             indexed / 1024
         );
         Ok(())
@@ -769,7 +797,7 @@ impl Media {
 /// Runs go through the CDM outside the track's lock, so a read of cleartext never waits on
 /// them. Stops when every other handle on the track is gone, or on a failure, which leaves the
 /// keys in place for the reads to use.
-fn ahead(weak: &WeakStream<Cenc>) {
+fn ahead(weak: &WeakStream<Cenc>, name: &str) {
     let began = Instant::now();
     let mut count = 0usize;
     let mut emptying = false;
@@ -784,7 +812,7 @@ fn ahead(weak: &WeakStream<Cenc>) {
         let keys = match plan {
             Some(Ok(Plan::Decrypt { keys, rest })) => {
                 if rest && !emptying {
-                    log::info!("apple: the keys are needed no longer, decrypting the rest");
+                    log::info!("{name}: the keys are needed no longer, decrypting the rest");
                 }
                 emptying = rest;
                 keys
@@ -796,13 +824,13 @@ fn ahead(weak: &WeakStream<Cenc>) {
             Some(Ok(Plan::Finished(keys))) => {
                 drop(keys);
                 log::info!(
-                    "apple: decrypted {count} samples ahead over {:.1}s, license released",
+                    "{name}: decrypted {count} samples ahead over {:.1}s, license released",
                     began.elapsed().as_secs_f32()
                 );
                 return;
             }
             Some(Err(error)) => {
-                log::warn!("apple: cannot decrypt ahead, keeping the license: {error}");
+                log::warn!("{name}: cannot decrypt ahead, keeping the license: {error}");
                 return;
             }
             None => return,
@@ -810,7 +838,7 @@ fn ahead(weak: &WeakStream<Cenc>) {
         let decrypted = decrypt(&keys, &mut run);
         drop(keys);
         if let Err(error) = decrypted {
-            log::warn!("apple: cannot decrypt ahead, keeping the license: {error}");
+            log::warn!("{name}: cannot decrypt ahead, keeping the license: {error}");
             return;
         }
         let Some(stream) = weak.upgrade() else {
@@ -819,7 +847,7 @@ fn ahead(weak: &WeakStream<Cenc>) {
         match stream.with(|cenc, spool| cenc.settle(spool, &run)) {
             Some(Ok(written)) => count += written,
             Some(Err(error)) => {
-                log::warn!("apple: cannot decrypt ahead, keeping the license: {error}");
+                log::warn!("{name}: cannot decrypt ahead, keeping the license: {error}");
                 return;
             }
             None => return,
@@ -848,13 +876,13 @@ fn decrypt(keys: &Keys, run: &mut Run) -> io::Result<Duration> {
     Ok(began.elapsed())
 }
 
-/// Whether no Apple Music track has been read for [`IDLE`].
+/// Whether no protected track has been read for [`IDLE`].
 fn idle() -> bool {
     let now = EPOCH.elapsed().as_millis() as u64;
     now.saturating_sub(ACTIVE.load(Ordering::Relaxed)) >= IDLE.as_millis() as u64
 }
 
-/// Notes that an Apple Music track is in use, which puts off [`idle`].
+/// Notes that a protected track is in use, which puts off [`idle`].
 fn touch() {
     ACTIVE.store(EPOCH.elapsed().as_millis() as u64, Ordering::Relaxed);
 }

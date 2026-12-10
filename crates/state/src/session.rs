@@ -7,7 +7,7 @@ use std::time::Duration;
 use anyhow::Error;
 use gpui::{Context, Entity, EventEmitter, Task};
 use i18n::t;
-use music::features::{Downloads, Qualities};
+use music::features::{AccountPages, Downloads, Qualities};
 use music::link::Linked;
 use music::{
     Catalog, Features, ItemId, Libraries, Library, MusicApi, MusicProvider, Offer, PlaybackFactory,
@@ -730,6 +730,27 @@ impl Session {
         self.client.is_some() && !self.authenticated
     }
 
+    /// The id of the signed-in account, for telling what it wrote. A guest and an offline run
+    /// have none.
+    pub fn own_id(&self) -> Option<&str> {
+        let SessionState::SignedIn(profile) = &self.state else {
+            return None;
+        };
+        let signed = !self.local_only && !self.guest() && !profile.id.is_empty();
+        signed.then_some(profile.id.as_str())
+    }
+
+    /// The id of the signed-in account's own page, on a provider that keeps a page for every
+    /// account. A guest and an offline run have none.
+    pub fn own_page(&self) -> Option<&str> {
+        let SessionState::SignedIn(profile) = &self.state else {
+            return None;
+        };
+        let kept = self.features.has::<AccountPages>();
+        let shown = !self.local_only && !self.guest() && kept;
+        (shown && !profile.id.is_empty()).then_some(profile.id.as_str())
+    }
+
     /// What the provider of `shelf` can do beyond listing and playing. Nothing is offered while
     /// that shelf has no provider, which is what the empty set means.
     pub fn features_of(&self, shelf: Shelf) -> &Features {
@@ -1143,6 +1164,9 @@ impl Session {
             title: t!("login-choose-title", provider = provider.name()).to_string(),
             agent: sign_in.agent.map(str::to_owned),
             script: None,
+            style: sign_in.style.map(str::to_owned),
+            shown: true,
+            sign_in: true,
         };
         match webview::Page::open(target) {
             Ok(login) => self.window = Some(login),
@@ -1212,6 +1236,9 @@ impl Session {
             .to_string(),
             agent: None,
             script: None,
+            style: None,
+            shown: true,
+            sign_in: true,
         };
         let opened = match webview::supported() {
             true => webview::Page::open(target),
@@ -1378,7 +1405,7 @@ impl Session {
         self.settings.update(cx, |settings, cx| {
             settings.set_provider(slug, cx);
         });
-        self.catalog = Some(Arc::new(CatalogSource::new(session.api.clone())));
+        self.catalog = Some(self.streaming_catalog(session.api.clone()));
         self.client = Some(session.api);
         self.playback = Some(session.playback);
         self.shape = session.shape;
@@ -1481,9 +1508,18 @@ impl Session {
         true
     }
 
+    /// The catalog of the active streaming provider, which keeps every playlist it reads whole.
+    fn streaming_catalog(&self, api: Arc<dyn MusicApi>) -> Arc<CatalogSource> {
+        let catalog = CatalogSource::new(api);
+        Arc::new(match self.provider_slug() {
+            Some(slug) => catalog.keeping_playlists(slug),
+            None => catalog,
+        })
+    }
+
     fn reconnected(&mut self, session: ProviderSession, cx: &mut Context<Self>) {
         self.attempt = 0;
-        self.catalog = Some(Arc::new(CatalogSource::new(session.api.clone())));
+        self.catalog = Some(self.streaming_catalog(session.api.clone()));
         self.client = Some(session.api);
         self.playback = Some(session.playback);
         self.shape = session.shape;
