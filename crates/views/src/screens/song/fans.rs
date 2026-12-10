@@ -128,9 +128,10 @@ impl RenderOnce for FansBoard {
             )
             // the places pad themselves for their hover, so they step out by as much
             .when(raised > 0, |this| {
-                // second, first, third: the winner stands in the middle
+                // second, first, third: the winner stands in the middle. The places are as
+                // tall as the winner's, so the three light up as one row of equal cells
                 this.child(
-                    div().flex().items_end().mx(-pad).pb_1().children(
+                    div().flex().gap_1().mx(-pad).pb_1().children(
                         [1, 0, 2]
                             .into_iter()
                             .map(|place| stand(place, &fans[place], count, shelf, window, cx)),
@@ -188,6 +189,7 @@ fn stand(
         .flex_col()
         .flex_1()
         .items_center()
+        .justify_end()
         .min_w_0()
         .px(pad / 2.)
         .py(pad)
