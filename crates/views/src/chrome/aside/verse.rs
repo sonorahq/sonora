@@ -1373,18 +1373,25 @@ pub(super) fn lyrics_wrap_rows(
             let shaped = window
                 .text_system()
                 .shape_line(whole, font_size, &[run], None);
+            let glyphs = shaped
+                .runs
+                .iter()
+                .flat_map(|run| &run.glyphs)
+                .map(|glyph| (glyph.index, glyph.position.x))
+                .collect::<Vec<_>>();
+            let x = |index: usize| glyph_start(&glyphs, index, shaped.len, shaped.width);
             let mut widths = Vec::with_capacity(parts.len());
             let mut marks = Vec::with_capacity(parts.len());
             let mut at = 0;
-            let mut left = shaped.x_for_index(0);
+            let mut left = x(0);
             for (text, _) in parts {
                 marks.push(
                     text.char_indices()
-                        .map(|(char_at, _)| shaped.x_for_index(at + char_at) - left)
+                        .map(|(char_at, _)| x(at + char_at) - left)
                         .collect::<Vec<_>>(),
                 );
                 at += text.len();
-                let right = shaped.x_for_index(at);
+                let right = x(at);
                 widths.push(right - left);
                 left = right;
             }
@@ -1464,6 +1471,19 @@ pub(super) fn lyrics_wrap_rows(
         text,
         ..plan
     })
+}
+
+/// Where the glyph that draws the letter at byte `index` of a left-to-right line starts, given
+/// each glyph's first byte and left edge in order. A letter drawn inside another's glyph, like the
+/// "l" of an "fl" ligature, starts where that glyph does, so the ligature stays one cell.
+fn glyph_start(glyphs: &[(usize, Pixels)], index: usize, len: usize, width: Pixels) -> Pixels {
+    if index >= len {
+        return width;
+    }
+    match glyphs.partition_point(|&(start, _)| start <= index) {
+        0 => glyphs.first().map_or(px(0.), |&(_, x)| x),
+        after => glyphs[after - 1].1,
+    }
 }
 
 // a fragment's own slice of the word it belongs to
@@ -1949,9 +1969,9 @@ mod tests {
     use ui::{Motion, Springs};
 
     use super::{
-        active_lyrics_row, anchored_lyrics_offset, background_line_singing, karaoke_parts,
-        karaoke_tail, karaoke_window, lag_spring, line_has_passed, line_row, lyric_row_count,
-        plain_lyrics_fragments, primary_karaoke_fade, primary_karaoke_visible,
+        active_lyrics_row, anchored_lyrics_offset, background_line_singing, glyph_start,
+        karaoke_parts, karaoke_tail, karaoke_window, lag_spring, line_has_passed, line_row,
+        lyric_row_count, plain_lyrics_fragments, primary_karaoke_fade, primary_karaoke_visible,
         wrap_fragment_widths,
     };
 
@@ -2042,6 +2062,17 @@ mod tests {
 
         assert_eq!(fragments.concat(), "Ладони полны слёзок, но время");
         assert_eq!(fragments, ["Ладони ", "полны ", "слёзок, ", "но ", "время"]);
+    }
+
+    #[test]
+    fn a_letter_inside_a_ligature_starts_where_the_ligature_does() {
+        // "floor" shaped with an "fl" ligature: glyphs start at "fl", "o", "o" and "r"
+        let glyphs = [(0, px(0.)), (2, px(20.)), (3, px(32.)), (4, px(44.))];
+        let starts = (0..=5)
+            .map(|index| glyph_start(&glyphs, index, 5, px(52.)))
+            .collect::<Vec<_>>();
+
+        assert_eq!(starts, [px(0.), px(0.), px(20.), px(32.), px(44.), px(52.)]);
     }
 
     #[test]
