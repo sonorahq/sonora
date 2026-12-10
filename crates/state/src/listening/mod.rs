@@ -1002,6 +1002,17 @@ impl Listening {
             self.waiting = Some(state);
             return;
         }
+        // the copy here is shorter than the one shared, and the session is already past its
+        // end: there is nothing left to play, so it waits paused for the next song
+        if state.playing && self.past_end(&state) {
+            log::info!(
+                "listening: the copy of {} here is over, waiting for the session",
+                track.name
+            );
+            self.pause_here(cx);
+            self.waiting = Some(state);
+            return;
+        }
         self.deferred = None;
         let at = self.expected(&state);
         let queue = self.queue.clone();
@@ -1384,23 +1395,27 @@ impl Listening {
         else {
             return;
         };
-        let current = self
-            .queue
-            .read(cx)
-            .current()
-            .and_then(|track| track.id.as_ref());
+        let current = self.queue.read(cx).current();
+        let playing = current.and_then(|track| track.id.as_ref()) == Some(&id);
+        let total = current
+            .map(|track| track.duration)
+            .filter(|total| !total.is_zero());
         let playback = self.playback.read(cx);
-        if current != Some(&id)
-            || playback.is_loading()
-            || playback.wants_playing() != state.playing
-        {
+        if !playing || playback.is_loading() || playback.wants_playing() != state.playing {
             return;
         }
         // a session state from before its track played out says nothing of where it is now
         if self.past_end(state) {
             return;
         }
-        let at = self.expected(state);
+        let at = self.unclamped(state);
+        // the copy here may be shorter than the one shared, and seeking off its end would
+        // leave this app to play on through its own queue
+        if total.is_some_and(|total| at >= total) {
+            log::info!("listening: the copy here is over, waiting for the session to move on");
+            self.pause_here(cx);
+            return self.settle(cx);
+        }
         let drift = apart(playback.live_position(), at);
         if drift <= tolerance {
             return;
@@ -1412,7 +1427,9 @@ impl Listening {
         self.seeks = self.playback.read(cx).seeks();
     }
 
-    /// Where the session's track is now, going by when the server took `state`.
+    /// Where the session's track is now, going by when the server took `state`. It never runs
+    /// past the end of the track `state` carries, which is the copy playing here once the state
+    /// was localised.
     fn expected(&self, state: &Shared) -> Duration {
         let at = self.unclamped(state);
         match state.track.as_ref().map(|track| track.duration) {
