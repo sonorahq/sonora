@@ -12,8 +12,8 @@ let
   moved = lib.importJSON ../../crates/state/src/settings/legacy-keys.json;
   split = lib.splitString ".";
 
-  # A key counts as spelt the old way when it moved and the value under its old name is not
-  # already the table of the same name, as with `equalizer`.
+  # A key counts as spelt the old way when it moved and is set, unless its new place is inside
+  # a table of the old name and the value is that table, as with `equalizer`.
   isOld =
     from:
     let
@@ -21,7 +21,7 @@ let
     in
     moved.${from} != from
     && lib.hasAttrByPath path settings
-    && !(lib.length path == 1 && lib.isAttrs (lib.getAttrFromPath path settings));
+    && !(lib.hasPrefix "${from}." moved.${from} && lib.isAttrs (lib.getAttrFromPath path settings));
   renamed = lib.filter isOld (lib.attrNames moved);
   dropped = lib.filter (key: !lib.isAttrs settings.${key} && !(moved ? ${key})) (
     lib.attrNames settings
