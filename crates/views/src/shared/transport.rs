@@ -2,7 +2,7 @@ use gpui::accesskit::Toggled;
 use gpui::prelude::*;
 use gpui::{App, Entity, SharedString, Window, div};
 use i18n::t;
-use state::{ListenMode, Playback, Repeat, Sonora};
+use state::{Held, ListenMode, Playback, Repeat, Sonora};
 use ui::{ActiveTheme as _, Button, Side};
 
 use crate::shared::ambient;
@@ -131,9 +131,13 @@ impl RenderOnce for Transport {
 /// service does not have.
 fn waiting(cx: &App) -> Option<Waiting> {
     let listening = Sonora::global(cx).listening.read(cx);
-    let song = listening.held()?;
+    let (song, held) = listening.held()?;
+    let name = song.as_ref();
     Some(Waiting {
-        said: t!("player-session-held", name = song.as_ref()),
+        said: match held {
+            Held::Looking => t!("player-session-looking", name = name),
+            Held::MovingOn => t!("player-session-held", name = name),
+        },
         moving_on: listening.held_from_moving_on(),
     })
 }

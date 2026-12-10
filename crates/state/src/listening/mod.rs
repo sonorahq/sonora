@@ -50,6 +50,10 @@ const CHECK: Duration = Duration::from_secs(2);
 const SAMPLES: usize = 8;
 /// How many times a dropped connection is tried again before the session is given up.
 const RETRIES: u32 = 8;
+/// How long the session's song may be looked for here before the listener is told that nothing
+/// came of it. A lookup of its own gives up far sooner, so reaching this means no lookup
+/// answered at all.
+const LOOKING: Duration = Duration::from_secs(30);
 
 /// The session the listener is in, as the server last described it.
 #[derive(Clone, Debug)]
@@ -107,15 +111,32 @@ struct Mark {
     upcoming: Vec<(TrackId, bool)>,
 }
 
-/// Playback here held for a song of the session that cannot play on this provider: one still
-/// being looked for, one this provider does not have, or one that failed to load. The hold stands
-/// until the session moves on, since nothing here is shared meanwhile, so playback let loose
-/// would take the listener through their own queue, away from everyone else.
+/// What playback here is held for, which the controls say while they are off.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Held {
+    /// The song is still being looked for on this service, which is worth saying, since a
+    /// lookup that answers nothing would otherwise read as a dead button.
+    Looking,
+    /// Nothing more will come of it here: this service does not have the song, it could not be
+    /// looked for, or it would not load. The hold lasts until the session moves on.
+    MovingOn,
+}
+
+/// Playback here held for a song of the session that cannot play on this provider. The hold
+/// stands until the session moves on, since nothing here is shared meanwhile, so playback let
+/// loose would take the listener through their own queue, away from everyone else.
 struct Hold {
     /// Whichever id the song goes under here.
     id: TrackId,
     /// The song as the session names it, for what the listener is told.
     song: SharedString,
+    /// What the hold waits for, which the controls say.
+    waiting: Held,
+    /// When the hold began, so a lookup that never answers is noticed rather than left as a
+    /// silent hold.
+    since: Instant,
+    /// Whether the listener was told the lookup is overdue, so they hear it once.
+    overdue: bool,
     /// `Playback::starts` when the hold began, so the listener starting another song here is
     /// told apart from this app holding playback.
     asked: u64,
@@ -979,18 +1000,19 @@ impl Listening {
         let state = match self.matches.localise(&state, &session, here) {
             Localised::Ready(local) => local,
             Localised::Pending(track) => {
-                self.stop_for(&track, cx);
+                self.stop_for(&track, Held::Looking, cx);
+                self.note_overdue(&track, cx);
                 self.waiting = Some(state);
                 return;
             }
             Localised::Missing(track) => {
-                self.stop_for(&track, cx);
+                self.stop_for(&track, Held::MovingOn, cx);
                 self.tell_about(&track, Outcome::Info, "toast-session-not-here", cx);
                 self.waiting = Some(state);
                 return;
             }
             Localised::Unchecked(track) => {
-                self.stop_for(&track, cx);
+                self.stop_for(&track, Held::MovingOn, cx);
                 self.tell_about(&track, Outcome::Warning, "toast-session-lookup-failed", cx);
                 self.waiting = Some(state);
                 return;
@@ -1005,7 +1027,7 @@ impl Listening {
                 .is_some_and(|id| self.unplayable.contains(id))
         });
         if let Some(track) = failed.map(|carried| carried.track.clone()) {
-            self.stop_for(&track, cx);
+            self.stop_for(&track, Held::MovingOn, cx);
             self.waiting = Some(state);
             return;
         }
@@ -1043,34 +1065,78 @@ impl Listening {
             && self.room.as_ref().is_some_and(Room::hosting)
     }
 
-    /// Holds playback here while the session plays `track`, which cannot play here for now. Only
-    /// the listener hosting the session can move it off such a song, by starting another one
-    /// here, and the controls say as much while the hold stands. It is logged once.
-    fn stop_for(&mut self, track: &Track, cx: &mut Context<Self>) {
+    /// Holds playback here while the session plays `track`, which cannot play here for now, and
+    /// says through the controls what it is `waiting` for. Only the listener hosting the session
+    /// can move it off such a song, by starting another one here. A hold is logged once, and so
+    /// is a change in what it waits for.
+    fn stop_for(&mut self, track: &Track, waiting: Held, cx: &mut Context<Self>) {
         let Some(id) = track.id.clone() else {
             return;
         };
-        if self.hold.as_ref().map(|hold| &hold.id) != Some(&id) {
-            log::info!(
-                "listening {}: {} cannot play here, holding playback for it",
-                self.tag(),
-                track.name
-            );
-            self.hold = Some(Hold {
-                id,
-                song: track.name.clone().into(),
-                asked: self.playback.read(cx).starts(),
-            });
-            // the controls go dim with the hold, which a pause alone would not say
-            cx.notify();
+        match self.hold.as_mut() {
+            Some(hold) if hold.id == id => {
+                if hold.waiting != waiting {
+                    hold.waiting = waiting;
+                    // the controls go dim with the hold, which a pause alone would not say
+                    cx.notify();
+                }
+            }
+            _ => {
+                log::info!(
+                    "listening {}: {} cannot play here, holding playback for it",
+                    self.tag(),
+                    track.name
+                );
+                self.hold = Some(Hold {
+                    id,
+                    song: track.name.clone().into(),
+                    waiting,
+                    since: Instant::now(),
+                    overdue: false,
+                    asked: self.playback.read(cx).starts(),
+                });
+                cx.notify();
+            }
         }
         self.pause_here(cx);
     }
 
-    /// The session's song playback here is held for, so play, pause and seek do nothing until
-    /// the session moves on. The controls go dim and say which song it waits on.
-    pub fn held(&self) -> Option<&SharedString> {
-        self.hold.as_ref().map(|hold| &hold.song)
+    /// Says that the song has been looked for far longer than a lookup may take, so the
+    /// listener is not left at dim controls with nothing said. Reaching this means no lookup
+    /// answered for the song at all, and the log says which of the two reasons it was: a
+    /// lookup still in flight, or none ever sent out for it.
+    fn note_overdue(&mut self, track: &Track, cx: &mut Context<Self>) {
+        let Some(hold) = self.hold.as_mut() else {
+            return;
+        };
+        let waited = hold.since.elapsed();
+        if hold.overdue || waited < LOOKING {
+            return;
+        }
+        hold.overdue = true;
+        let looking = self.finding.is_some();
+        let signed_in = self.session.read(cx).client().is_some();
+        log::warn!(
+            "listening {}: {} has been looked for {waited:?} with no answer, \
+             a lookup is {}, this service is {}",
+            self.tag(),
+            track.name,
+            match looking {
+                true => "still out",
+                false => "not out at all",
+            },
+            match signed_in {
+                true => "signed in",
+                false => "signed out",
+            }
+        );
+        self.tell_about(track, Outcome::Warning, "toast-session-lookup-failed", cx);
+    }
+
+    /// The session's song playback here is held for, and what the hold waits for. The controls
+    /// go dim and say as much.
+    pub fn held(&self) -> Option<(&SharedString, Held)> {
+        self.hold.as_ref().map(|hold| (&hold.song, hold.waiting))
     }
 
     /// Whether moving to another song here is held too. Only the listener hosting the session
@@ -1495,7 +1561,7 @@ impl Listening {
             carried.name
         );
         self.unplayable.insert(failed);
-        self.stop_for(&carried.track, cx);
+        self.stop_for(&carried.track, Held::MovingOn, cx);
         self.tell_about(
             &carried.track,
             Outcome::Info,
