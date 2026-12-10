@@ -948,27 +948,29 @@ impl Render for SongView {
                             true => (similar, None),
                             false => (None, similar),
                         };
-                        // A song its uploader tagged wears the chips over what they wrote
-                        // about it, as one thing said about the song. Any other song keeps
-                        // them at the foot of the page.
+                        // Where the uploader both tagged the song and wrote about it, the
+                        // chips close what they wrote, as one thing said about the song. Any
+                        // other song keeps them at the foot of the page.
                         let chips = Chips::new()
                             .with(&track.genres)
                             .with(&track.meta.moods)
                             .with(&track.meta.tags);
-                        let leads = !track.meta.tags.is_empty() && !chips.is_empty();
-                        let (tags, chips) = match leads {
+                        let description = self.description(&track, cx);
+                        let closes = description.is_some()
+                            && !track.meta.tags.is_empty()
+                            && !chips.is_empty();
+                        let (tags, chips) = match closes {
                             true => (Some(chips), Chips::new()),
                             false => (None, chips),
                         };
-                        let description = self.description(&track, cx);
-                        let about = (tags.is_some() || description.is_some()).then(|| {
+                        let about = description.map(|description| {
                             div()
                                 .flex()
                                 .flex_col()
                                 .min_w_0()
                                 .gap_4()
+                                .child(description)
                                 .children(tags)
-                                .children(description)
                         });
                         let main: Vec<AnyElement> = [
                             place.map(IntoElement::into_any_element),
