@@ -1397,7 +1397,7 @@ impl Playback {
             }
         }
         if !track.playable {
-            return self.failed(format!("{} is not available to stream", track.name), cx);
+            return self.unavailable(track, cx);
         }
         if let Some(reason) = self.reason(&id, cx) {
             return Self::unreachable(reason, start, cx);
@@ -1533,7 +1533,7 @@ impl Playback {
             return self.failed(format!("{} has no track id", seed.name), cx);
         };
         if !seed.playable {
-            return self.failed(format!("{} is not available to stream", seed.name), cx);
+            return self.unavailable(seed, cx);
         }
         // a station has no radio of songs like it, so it plays on its own
         if ListenMode::of(Some(seed)).live() {
@@ -2259,11 +2259,17 @@ impl Playback {
             .update(cx, |queue, cx| queue.start(tracks, index, origin, cx))
         else {
             if !self.has_active_playback() {
-                let problem = match name {
+                let problem = match &name {
                     Some(name) => format!("{name} is not available to stream"),
                     None => "no tracks are available to stream".to_owned(),
                 };
                 self.failed(problem, cx);
+                match name {
+                    Some(name) => {
+                        Toasts::about(Outcome::Failed, "toast-track-unavailable", name, cx)
+                    }
+                    None => Toasts::show(Outcome::Failed, "toast-nothing-available", cx),
+                }
             }
             return false;
         };
@@ -4517,6 +4523,19 @@ impl Playback {
         log::error!("playback: {problem}");
         self.state = PlaybackState::Failed(problem);
         cx.notify();
+    }
+
+    /// Fails on a track its provider will not stream, such as a SoundCloud upload blocked in
+    /// this region, and says so in a toast that links to its song page.
+    fn unavailable(&mut self, track: &Track, cx: &mut Context<Self>) {
+        self.failed(format!("{} is not available to stream", track.name), cx);
+        Toasts::linked(
+            Outcome::Failed,
+            "toast-track-unavailable",
+            track.name.clone(),
+            song_target(track),
+            cx,
+        );
     }
 
     /// Asks for the current track again after the provider turned it down for now. The wait
