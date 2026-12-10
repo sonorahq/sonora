@@ -157,7 +157,7 @@ pub struct Listening {
     finding: Option<Task<()>>,
     /// The session's song that cannot play here for now, by whichever id it goes under here:
     /// one still being looked for, one this provider does not have, or one that failed to load.
-    /// Playback stops for it once, so a listener who presses play again is not held down.
+    /// Playback is held for as long as it stands, so nothing here wanders off the session.
     stopped_for: Option<TrackId>,
     /// The song the listener was told the session plays and this app cannot, so they hear it
     /// once.
@@ -976,23 +976,24 @@ impl Listening {
         self.apply(state, cx);
     }
 
-    /// Stops playback here while the session plays `track`, which cannot play here for now:
-    /// one still being looked for, one this provider does not have, or one that failed to load.
-    /// What played before must not run on, or this app wanders off onto its own queue. Nothing
-    /// is shared meanwhile, since what plays here is not what the session does.
+    /// Holds playback here while the session plays `track`, which cannot play here for now: one
+    /// still being looked for, one this provider does not have, or one that failed to load. The
+    /// hold stands until the session moves on, since nothing here is shared meanwhile: playback
+    /// let loose would take the listener through their own queue, away from what everyone else
+    /// hears, without a word of it reaching them. Only the listener hosting the session can move
+    /// it off such a song, by starting another one here. The hold is said once.
     fn stop_for(&mut self, track: &Track, cx: &mut Context<Self>) {
         let Some(id) = track.id.clone() else {
             return;
         };
-        if self.stopped_for.as_ref() == Some(&id) {
-            return;
+        if self.stopped_for.as_ref() != Some(&id) {
+            log::info!(
+                "listening {}: {} cannot play here, holding playback for it",
+                self.tag(),
+                track.name
+            );
+            self.stopped_for = Some(id);
         }
-        log::info!(
-            "listening {}: {} cannot play here, stopping for it",
-            self.tag(),
-            track.name
-        );
-        self.stopped_for = Some(id);
         self.pause_here(cx);
     }
 
