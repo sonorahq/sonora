@@ -6,18 +6,18 @@
 }:
 let
   toml = pkgs.formats.toml { };
-  generated = toml.generate "sonora-settings.toml" settings;
 
   # The map from each key of the settings.json an older Sonora kept to its place in
   # settings.toml, shared with the app's own import of that file.
   moved = lib.importJSON ../../crates/state/src/settings/legacy-keys.json;
+  split = lib.splitString ".";
 
   # A key counts as spelt the old way when it moved and the value under its old name is not
   # already the table of the same name, as with `equalizer`.
   isOld =
     from:
     let
-      path = lib.splitString "." from;
+      path = split from;
     in
     moved.${from} != from
     && lib.hasAttrByPath path settings
@@ -35,24 +35,26 @@ let
       programs.sonora.settings holds keys settings.toml no longer has, so they are left out:
       ${lib.concatStringsSep ", " dropped}'';
 
-  # Moves keys still spelt the settings.json way into their tables and drops every top-level
-  # key that is not a table, since settings.toml has nothing else at its top. A key already
-  # spelt the new way wins over its old spelling.
-  translate = pkgs.writeText "sonora-settings.jq" ''
-    def moved: ${builtins.toJSON moved};
-    . as $file
-    | [
-        moved | to_entries[] | select(.key != .value)
-        | (.key | split(".")) as $from
-        | ($file | try getpath($from) catch null) as $value
-        | select($value != null and (($from | length) > 1 or ($value | type) != "object"))
-        | {from: $from, to: (.value | split(".")), value: $value}
-      ] as $found
-    | (reduce $found[] as $move ({}; setpath($move.to; $move.value))) as $renamed
-    | (reduce $found[] as $move ($file; delpaths([$move.from])))
-    | with_entries(select((.value | type) == "object" and (.value | length) > 0))
-    | $renamed * .
-  '';
+  without =
+    path: attrs:
+    if lib.length path == 1 then
+      removeAttrs attrs path
+    else
+      attrs // { ${lib.head path} = without (lib.tail path) attrs.${lib.head path}; };
+  # The values set under old key names, at their new places.
+  fromOld = lib.foldl' (
+    acc: from:
+    lib.recursiveUpdate acc (
+      lib.setAttrByPath (split moved.${from}) (lib.getAttrFromPath (split from) settings)
+    )
+  ) { } renamed;
+  # The rest of the settings, without the old keys and without top-level keys that are not a
+  # table, since settings.toml has nothing else at its top.
+  rest = lib.filterAttrs (_: value: lib.isAttrs value && value != { }) (
+    lib.foldl' (acc: from: without (split from) acc) settings renamed
+  );
+  # A key already spelt the new way wins over its old spelling.
+  generated = toml.generate "sonora-settings.toml" (lib.recursiveUpdate fromOld rest);
 
   apply = pkgs.writeShellApplication {
     name = "sonora-apply-settings";
@@ -65,25 +67,21 @@ let
       dir="''${XDG_CONFIG_HOME:-$HOME/.config}/sonora"
       dest="$dir/settings.toml"
       mkdir -p "$dir"
-      wanted=$(yj -tj < "$generated" | jq -S -f ${translate})
-      write() {
-        tmp=$(mktemp "$dest.XXXXXX")
-        trap 'rm -f "$tmp"' EXIT
-        printf '%s' "$1" | yj -jtn > "$tmp"
-        chmod 600 "$tmp"
-        mv "$tmp" "$dest"
-      }
       if [[ -f "$dest" ]]; then
         if ! current=$(yj -tj < "$dest" | jq -S .); then
           echo "sonora: $dest is not valid TOML, so the Nix settings were not applied" >&2
           exit 0
         fi
-        merged=$(printf '%s' "$current" | jq -S -f ${translate} | jq -S --argjson wanted "$wanted" '. * $wanted')
+        merged=$(jq -S -s '.[0] * .[1]' <(printf '%s' "$current") <(yj -tj < "$generated"))
         if [[ "$merged" != "$current" ]]; then
-          write "$merged"
+          tmp=$(mktemp "$dest.XXXXXX")
+          trap 'rm -f "$tmp"' EXIT
+          printf '%s' "$merged" | yj -jtn > "$tmp"
+          chmod 600 "$tmp"
+          mv "$tmp" "$dest"
         fi
       elif [[ ! -f "$dir/settings.json" ]]; then
-        write "$wanted"
+        install -m600 "$generated" "$dest"
       fi
     '';
   };
