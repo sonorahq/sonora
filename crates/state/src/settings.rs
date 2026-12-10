@@ -419,14 +419,15 @@ const DEFAULT_STARTUP: &str = "home";
 pub const SYSTEM_FONT: &str = "auto";
 /// Every lyrics source Sonora knows by the name its provider reports, in the order a fresh
 /// install prefers them.
-pub const LYRICS_SOURCES: [&str; 10] = [
+pub const LYRICS_SOURCES: [&str; 11] = [
     LOCAL,
     "Subsonic",
     "Jellyfin",
     "Plex",
+    lyrics::UNISON,
+    "Apple Music",
     "Spotify",
     "YouTube Music",
-    "Apple Music",
     "LrcLib",
     "Kugou",
     "NetEase",
@@ -1080,7 +1081,7 @@ impl Default for Lyrics {
             // Kugou and NetEase, the last two, start switched off.
             sources: {
                 // sorted, as switching a source keeps them
-                let mut sources: Vec<String> = LYRICS_SOURCES[..8]
+                let mut sources: Vec<String> = LYRICS_SOURCES[..9]
                     .iter()
                     .map(|name| name.to_string())
                     .collect();
@@ -4181,9 +4182,10 @@ mod tests {
                 "Subsonic",
                 "Jellyfin",
                 "Plex",
+                "Unison",
+                "Apple Music",
                 "Spotify",
                 "YouTube Music",
-                "Apple Music",
                 "LrcLib",
                 "Kugou",
                 "NetEase"
