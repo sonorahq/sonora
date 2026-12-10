@@ -716,11 +716,11 @@ impl SongView {
     fn description(&self, track: &Track, cx: &Context<Self>) -> Option<Description> {
         let detail = self.detail.read(cx);
         let text = detail.description()?;
-        let title = t!("song-description");
+        let name = t!("song-description");
         let key = SharedString::from(format!("song-description-{}", detail.id()?));
         let (playback, song) = (self.playback.clone(), track.clone());
         Some(
-            Description::new(key, title, text)?.moments(track.duration, move |at, cx| {
+            Description::new(key, name, text)?.moments(track.duration, move |at, cx| {
                 play_from(&playback, &song, at, cx)
             }),
         )

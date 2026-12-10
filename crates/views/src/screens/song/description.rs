@@ -13,8 +13,6 @@ use gpui::{
 use i18n::t;
 use ui::{ActiveTheme as _, Button, SMALL_INSET};
 
-use crate::shared::shelves::PagedHead;
-
 /// How many lines of a description show until all of it is asked for.
 const LINES: usize = 6;
 /// How long a description runs, in characters, before it wraps past those lines in a usual
@@ -28,25 +26,27 @@ const SCHEMES: [&str; 2] = ["https://", "http://"];
 /// What pressing a moment of the song named in a description does with it.
 type OnMoment = Rc<dyn Fn(Duration, &mut App)>;
 
-/// A song's description under its title, folded to its first lines while it
-/// runs long, until the listener asks for all of it. Whether it is unfolded is kept per song.
+/// A song's description, folded to its first lines while it runs long, until the listener asks
+/// for all of it. It stands without a heading, as the first thing said about the song. Whether it is unfolded is kept per song.
 /// A web address in it opens in the browser, and a time such as `1:23` plays the song from
 /// there once `moments` says how.
 #[derive(IntoElement)]
 pub(crate) struct Description {
     /// What the fold's own state is kept under, which names the song.
     key: ElementId,
-    title: SharedString,
+    /// What screen readers call the section, which shows no heading.
+    name: SharedString,
     text: SharedString,
     /// How long the song runs and what a pressed moment of it does.
     moments: Option<(Duration, OnMoment)>,
 }
 
 impl Description {
-    /// The description `text` of the song `key` names, under `title`. `None` when it is blank.
+    /// The description `text` of the song `key` names, which screen readers reach as `name`.
+    /// `None` when it is blank.
     pub(crate) fn new(
         key: impl Into<ElementId>,
-        title: impl Into<SharedString>,
+        name: impl Into<SharedString>,
         text: &str,
     ) -> Option<Self> {
         let text = text.trim();
@@ -55,7 +55,7 @@ impl Description {
         }
         Some(Self {
             key: key.into(),
-            title: title.into(),
+            name: name.into(),
             text: SharedString::from(text.to_owned()),
             moments: None,
         })
@@ -90,11 +90,10 @@ impl RenderOnce for Description {
         div()
             .id("song-description")
             .role(Role::Group)
-            .aria_label(self.title.clone())
+            .aria_label(self.name)
             .flex()
             .flex_col()
             .min_w_0()
-            .child(PagedHead::new("song-description", self.title).pb_3())
             .child(
                 div()
                     .id("song-description-text")
