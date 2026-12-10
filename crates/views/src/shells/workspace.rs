@@ -3,8 +3,8 @@ use std::time::Duration;
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyView, App, Context, Div, Entity, FocusHandle, Pixels, Render, SpringConfig, StyleRefinement,
-    px,
+    AnyView, App, Context, Corners, Div, Entity, FocusHandle, Pixels, Render, SpringConfig,
+    StyleRefinement, px,
 };
 use gpui::{Window, deferred, div};
 use input::WORKSPACE_CONTEXT;
@@ -578,7 +578,18 @@ impl Render for Workspace {
                                 // behind it rather than through it
                                 let ground = cx.theme().background;
                                 let band = bar_height * ISLAND_FADE;
-                                this.child(foot_fade(band, bar_height, ground, window, cx))
+                                this.child(foot_fade(
+                                    band,
+                                    bar_height,
+                                    ground,
+                                    Corners {
+                                        bottom_left: sheet_left,
+                                        bottom_right: sheet_right,
+                                        ..Corners::default()
+                                    },
+                                    window,
+                                    cx,
+                                ))
                             })
                             .child(self.swipe_cue.clone())
                             .child(sheet_frame(corners, edges, cx)),

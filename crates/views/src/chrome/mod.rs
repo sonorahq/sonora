@@ -124,20 +124,30 @@ pub(crate) fn section_label(key: &'static str, cx: &App) -> gpui::Stateful<Div> 
 /// behind the controls rather than through them. A see-through window only blurs, since the
 /// colour laid over the surface's own fill would darken the foot into a shadow. The bottom
 /// `guard` of it takes no hover or click, so nothing lights up around what floats there, though
-/// what is under it still scrolls.
+/// what is under it still scrolls. The band rounds its bottom corners with `corners`, where they
+/// meet the window's own.
 pub(crate) fn foot_fade(
     band: Pixels,
     guard: Pixels,
     ground: Hsla,
+    corners: Corners<Pixels>,
     window: &Window,
     cx: &App,
 ) -> Div {
     let theme = cx.theme();
-    let edges: Vec<Pixels> = (0..=HAZE_PIECES)
+    let mut edges: Vec<Pixels> = (0..=HAZE_PIECES)
         .map(|piece| ui::snapped(band * (piece as f32 / HAZE_PIECES as f32), window))
         .collect();
-    let haze =
-        |at: usize| ground.opacity(FOOT_HAZE * VeilRamp::Gentle.at(at as f32 / HAZE_PIECES as f32));
+    // A piece clamps its radius to half its own height, so the pieces along the foot merge into
+    // one tall enough to carry the corner.
+    let radius = corners.bottom_left.max(corners.bottom_right);
+    if radius > Pixels::ZERO {
+        let merged = ui::snapped(radius * 2., window).min(band);
+        edges.retain(|at| *at <= band - merged || *at == band);
+        edges.insert(edges.len() - 1, band - merged);
+    }
+    let last = edges.len() - 2;
+    let haze = |at: Pixels| ground.opacity(FOOT_HAZE * VeilRamp::Gentle.at(at / band));
     div()
         .absolute()
         .left_0()
@@ -150,28 +160,27 @@ pub(crate) fn foot_fade(
             band,
             FOOT_BLUR,
             ground,
-            Corners::default(),
+            corners,
             window,
         ))
         .when(!theme.transparent, |this| {
-            this.child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .flex_col()
-                    .children((0..HAZE_PIECES).map(|piece| {
-                        div()
-                            .flex_none()
-                            .w_full()
-                            .h(edges[piece + 1] - edges[piece])
-                            .bg(linear_gradient(
-                                180.,
-                                linear_color_stop(haze(piece), 0.),
-                                linear_color_stop(haze(piece + 1), 1.),
-                            ))
-                    })),
-            )
+            this.child(div().absolute().inset_0().flex().flex_col().children(
+                edges.windows(2).enumerate().map(|(piece, span)| {
+                    div()
+                        .flex_none()
+                        .w_full()
+                        .h(span[1] - span[0])
+                        .when(piece == last, |this| {
+                            this.rounded_bl(corners.bottom_left)
+                                .rounded_br(corners.bottom_right)
+                        })
+                        .bg(linear_gradient(
+                            180.,
+                            linear_color_stop(haze(span[0]), 0.),
+                            linear_color_stop(haze(span[1]), 1.),
+                        ))
+                }),
+            ))
         })
         .child(
             div()
