@@ -1348,6 +1348,65 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn playlist_add_ignores_duplicates_without_changing_order_or_count() {
+        let root = tempfile::tempdir().unwrap();
+        let db = Database::at(root.path().join("state.sqlite"));
+        let index = Index::new(storage::Cache::at(root.path().join("cache.sqlite")));
+        let album = ItemId::local("album");
+        let tracks = ["local:existing", "local:b", "local:a"]
+            .into_iter()
+            .zip([2, 3, 1])
+            .map(|(id, number)| Track {
+                album_id: Some(album.clone()),
+                track_number: number,
+                ..test_track(id, id, "Artist", "Album")
+            })
+            .collect();
+        let client = LocalClient::new(
+            Scanned {
+                tracks,
+                albums: vec![],
+                portraits: HashMap::new(),
+                banners: HashMap::new(),
+                artists: vec![],
+                report: ScanReport::default(),
+            },
+            db,
+            index,
+        );
+        let add = async |id: &str, ids: &[&str]| {
+            let ids: Vec<_> = ids.iter().map(|id| (*id).to_owned()).collect();
+            client.add_tracks_to_playlist(id, &ids).await.unwrap();
+        };
+        let check = async |id: &str, expected: &[&str]| {
+            let detail = client.playlist(id).await.unwrap();
+            assert_eq!(detail.playlist.track_count as usize, expected.len());
+            let listed: Vec<_> = detail
+                .tracks
+                .into_iter()
+                .map(|t| t.id.unwrap().to_string())
+                .collect();
+            assert_eq!(listed, expected);
+        };
+        let id = client.create_playlist("Mix").await.unwrap();
+        add(&id, &["local:existing"]).await;
+        add(&id, &["local:existing"]).await;
+        check(&id, &["local:existing"]).await;
+        add(&id, &["local:existing", "local:a", "local:a", "local:b"]).await;
+        check(&id, &["local:existing", "local:a", "local:b"]).await;
+
+        let id = client.create_playlist("Album mix").await.unwrap();
+        add(&id, &["local:existing"]).await;
+        let songs = client.album_tracks(album.as_str()).await.unwrap();
+        let ids: Vec<_> = songs
+            .into_iter()
+            .map(|t| t.id.unwrap().to_string())
+            .collect();
+        client.add_tracks_to_playlist(&id, &ids).await.unwrap();
+        check(&id, &["local:existing", "local:a", "local:b"]).await;
+    }
+
+    #[tokio::test]
     async fn moves_a_playlist_track_down_and_up_and_keeps_the_order() {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path();

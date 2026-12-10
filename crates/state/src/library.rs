@@ -16,7 +16,7 @@ use music::features::{
 };
 use music::{
     Album, Arrival, Catalog, Feature, ImportedPlaylist, ItemId, MediaKind, MusicApi, Page, Pages,
-    PinTargetKind, Playlist, SavedArtist, ScanDepth, Shape, Track, TrackId,
+    PinTargetKind, Playlist, PlaylistDetail, SavedArtist, ScanDepth, Shape, Track, TrackId,
 };
 use tokio::sync::{Semaphore, oneshot};
 use tokio::task::AbortHandle;
@@ -1700,6 +1700,20 @@ impl LibraryState {
 struct Membership {
     tracks: HashSet<TrackId>,
     revision: Option<Vec<u8>>,
+}
+
+/// The result of adding tracks, with a separate read outcome for a confirmed local write.
+enum PlaylistAddition {
+    Streaming(Vec<TrackId>),
+    Local(anyhow::Result<LocalPlaylistSnapshot>),
+}
+
+/// The fields and membership a local add can change, resolved by the provider.
+struct LocalPlaylistSnapshot {
+    track_count: u32,
+    cover: Option<String>,
+    modified_at: Option<i64>,
+    membership: Membership,
 }
 
 impl gpui::EventEmitter<LibraryEvent> for Library {}
@@ -3407,9 +3421,8 @@ impl Library {
         self.add_tracks_to_playlist(playlist_id, Addition::Tracks(vec![track_id]), cx);
     }
 
-    /// Adds `addition` to a playlist. An album leaves out the tracks the playlist is known to
-    /// hold already, so adding it a second time adds only what it was missing. Named tracks
-    /// always go in, since adding one again is how a listener asks for a second copy.
+    /// Adds `addition` to a playlist. Local storage ignores duplicates. On streaming, an
+    /// album skips tracks the playlist is known to hold, while named tracks can be added again.
     pub fn add_tracks_to_playlist(
         &mut self,
         playlist_id: ItemId,
@@ -3427,13 +3440,15 @@ impl Library {
             return;
         }
         let added = playlist_id.clone();
+        let shelf = Shelf::of(&playlist_id);
+        let epoch = self.epochs[shelf.slot()];
         let known = match addition {
-            Addition::Album(_) => self
+            Addition::Album(_) if !shelf.local() => self
                 .contents
                 .get(&playlist_id)
                 .map(|membership| membership.tracks.clone())
                 .unwrap_or_default(),
-            Addition::Tracks(_) => HashSet::new(),
+            _ => HashSet::new(),
         };
         let name = self
             .playlist(&playlist_id)
@@ -3445,18 +3460,39 @@ impl Library {
                 done: Some("toast-track-added"),
                 name,
                 target,
-                shelf: Shelf::of(&playlist_id),
+                shelf,
                 invalidated: vec![playlist_id.clone()],
             },
             move |client| async move {
                 let mut track_ids = addition.resolve(&client).await?;
                 track_ids.retain(|id| !known.contains(id));
-                client
-                    .add_tracks_to_playlist(playlist_id.as_str(), &texts(&track_ids))
-                    .await?;
-                Ok(track_ids)
+                let ids = texts(&track_ids);
+                let write = client.add_tracks_to_playlist(playlist_id.as_str(), &ids);
+                if shelf.local() {
+                    let snapshot =
+                        read_after_local_add(write, || client.playlist(playlist_id.as_str()))
+                            .await?;
+                    Ok(PlaylistAddition::Local(snapshot))
+                } else {
+                    write.await?;
+                    Ok(PlaylistAddition::Streaming(track_ids))
+                }
             },
-            move |this, track_ids, cx| this.note_added(&added, track_ids, cx),
+            move |this, outcome, cx| match outcome {
+                PlaylistAddition::Streaming(track_ids) => this.note_added(&added, track_ids, cx),
+                PlaylistAddition::Local(snapshot) => {
+                    if this.epochs[shelf.slot()] == epoch {
+                        this.note_local_add(&added, snapshot, cx);
+                    } else {
+                        // The write succeeded, but only the current client can reconcile it. A
+                        // membership read begun before the rescan would land old rows, so drop it.
+                        this.reading.remove(&added);
+                        this.contents.remove(&added);
+                        this.refresh(shelf, cx);
+                    }
+                    cx.emit(LibraryEvent::PlaylistChanged(added));
+                }
+            },
             cx,
         );
     }
@@ -3652,6 +3688,41 @@ impl Library {
             },
             cx,
         );
+    }
+
+    /// Reconciles a confirmed local add without counting the requested ids as inserts.
+    fn note_local_add(
+        &mut self,
+        id: &ItemId,
+        snapshot: anyhow::Result<LocalPlaylistSnapshot>,
+        cx: &mut Context<Self>,
+    ) {
+        self.reading.remove(id);
+        match snapshot {
+            Ok(LocalPlaylistSnapshot {
+                track_count,
+                cover,
+                modified_at,
+                membership,
+            }) => {
+                let found = self.amend_playlist_quietly(id, |row| {
+                    row.track_count = track_count;
+                    row.cover = cover;
+                    row.modified_at = modified_at;
+                    row.revision = membership.revision.clone();
+                });
+                self.contents.insert(id.clone(), membership);
+                // An in-flight shelf load can still replace the updated row with an older one.
+                if !found || self.held(Shelf::Local).loading() {
+                    self.refresh(Shelf::Local, cx);
+                }
+            }
+            Err(error) => {
+                log::warn!("library: cannot read the changed local playlist: {error:#}");
+                self.contents.remove(id);
+                self.refresh(Shelf::Local, cx);
+            }
+        }
     }
 
     /// Records tracks a provider added to a playlist.
@@ -5237,4 +5308,84 @@ where
         }
     }
     Ok(done)
+}
+
+/// Writes first; a failed follow-up read does not turn a confirmed write into a failure.
+async fn read_after_local_add<R>(
+    write: impl Future<Output = anyhow::Result<()>>,
+    read: impl FnOnce() -> R,
+) -> anyhow::Result<anyhow::Result<LocalPlaylistSnapshot>>
+where
+    R: Future<Output = anyhow::Result<PlaylistDetail>>,
+{
+    write.await?;
+    Ok(read().await.map(|detail| LocalPlaylistSnapshot {
+        track_count: detail.playlist.track_count,
+        cover: detail.playlist.cover,
+        modified_at: detail.playlist.modified_at,
+        membership: Membership {
+            tracks: detail
+                .tracks
+                .into_iter()
+                .filter_map(|track| track.id)
+                .collect(),
+            revision: detail.playlist.revision,
+        },
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn local_add_uses_the_snapshot_after_the_write() {
+        let written = Cell::new(false);
+        let track = TrackId::Local("song.flac".into());
+        let result = read_after_local_add(
+            async {
+                written.set(true);
+                Ok(())
+            },
+            || async {
+                assert!(written.get());
+                Ok(PlaylistDetail {
+                    playlist: Playlist {
+                        track_count: 1,
+                        cover: Some("file:///cover.png".to_owned()),
+                        modified_at: Some(42),
+                        ..Playlist::default()
+                    },
+                    tracks: vec![Track {
+                        id: Some(track.clone()),
+                        ..Track::default()
+                    }],
+                    continuation: None,
+                })
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(result.track_count, 1);
+        assert_eq!(result.cover.as_deref(), Some("file:///cover.png"));
+        assert_eq!(result.modified_at, Some(42));
+        assert_eq!(result.membership.tracks, HashSet::from([track]));
+    }
+
+    #[tokio::test]
+    async fn local_add_distinguishes_failed_write_from_failed_read() {
+        let failed_write =
+            read_after_local_add(async { anyhow::bail!("write failed") }, || async {
+                panic!("a failed write must not read the playlist")
+            })
+            .await;
+        assert!(failed_write.is_err());
+
+        let failed_read =
+            read_after_local_add(async { Ok(()) }, || async { anyhow::bail!("read failed") }).await;
+        assert!(matches!(failed_read, Ok(Err(_))));
+    }
 }
