@@ -263,6 +263,7 @@ impl Worker {
     pub(super) fn reset_jam(&mut self) {
         self.jam = None;
         self.jam_read = None;
+        self.forget_jam_adds(None);
     }
 
     /// Records the latest Jam snapshot for actions that need its ID or owner.
@@ -271,6 +272,7 @@ impl Worker {
         if self.jam.as_ref() == Some(&read) {
             return;
         }
+        self.forget_jam_adds(read.as_ref().map(|read| read.id.as_str()));
         let jam = read.as_ref().map(|read| read.jam.clone());
         self.jam = Some(read);
         self.out.send(Event::Jam(jam)).ok();
