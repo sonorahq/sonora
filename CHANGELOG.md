@@ -29,6 +29,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Read along with podcast episodes through their word-synced transcripts.
 - Pick up podcast episodes where you left off, with the time left shown.
 - Search, save and play YouTube Music podcasts, with chapters for any video.
+- Search, follow and play Apple Podcasts shows, and see their top charts.
 - Find word-synced lyrics from Unison, the community lyrics database.
 - History keeps the songs you played on SoundCloud elsewhere.
 - The player's song title opens a SoundCloud song's own page.

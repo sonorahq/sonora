@@ -90,6 +90,15 @@ impl Fetch for Apple {
     /// only how long the file is.
     async fn load(&self, track: &TrackId, ask: Ask) -> Result<Loaded> {
         let id = track.require_provider()?;
+        if crate::podcasts::is_episode(id) {
+            let (url, duration) = crate::podcasts::asset(&self.client, id).await?;
+            return Ok(Loaded {
+                media: stream::episode(self.client.http(), &url).await?,
+                duration,
+                loudness: None,
+                extended: false,
+            });
+        }
         let (prepared, details) = tokio::join!(
             stream::prepare(
                 self.client.http(),

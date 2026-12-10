@@ -1,4 +1,5 @@
 mod add_album;
+mod apple_podcasts;
 mod follow_artist;
 mod playlist_cover;
 mod playlist_ownership;

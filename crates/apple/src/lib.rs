@@ -17,6 +17,7 @@ mod client;
 mod credits;
 mod links;
 mod playback;
+mod podcasts;
 mod recommend;
 mod stream;
 mod wire;
@@ -27,8 +28,8 @@ use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use music::features::{
     AiMarks, Downloads, EditableLibrary, EditorsPicks, FolderEdits, Keeps, NewReleases, Pins,
-    PlaylistArrival, PlaylistFolders, PlaylistOrder, PublicService, Qualities, Radio, ServiceIds,
-    ShelfPages, SongArrival,
+    PlaylistArrival, PlaylistFolders, PlaylistOrder, PodcastCharts, PublicService, Qualities,
+    Radio, ServiceIds, ShelfPages, ShowPages, SongArrival,
 };
 use music::{
     Arrival, Catalog, Features, InputSource, MusicApi as _, MusicProvider, PromptSink,
@@ -150,6 +151,8 @@ fn session(client: AppleClient, profile: music::UserProfile) -> ProviderSession 
             .with::<dyn PlaylistFolders>(api.clone())
             .with::<dyn PlaylistOrder>(api.clone())
             .with::<dyn FolderEdits>(api.clone())
+            .with::<dyn ShowPages>(api.clone())
+            .with::<dyn PodcastCharts>(api.clone())
             .with::<dyn AiMarks>(marks)
             .fact(Keeps)
             .fact(Downloads)

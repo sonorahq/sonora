@@ -574,6 +574,21 @@ async fn open_asset(
         .context("apple refused the encrypted track")
 }
 
+/// Opens the plain audio file of a podcast episode, on its publisher's host. Nothing of the
+/// account goes with it, since that host is no part of Apple's.
+pub async fn episode(http: &reqwest::Client, url: &str) -> Result<Media> {
+    let response = http
+        .get(url)
+        .header(reqwest::header::USER_AGENT, AGENT)
+        .send()
+        .await
+        .context("cannot reach the episode's audio")?
+        .error_for_status()
+        .context("the episode's host refused its audio")?;
+    let total = response.content_length();
+    Media::plain(NAME, Recording::through(response), total).await
+}
+
 /// Sends `request` and sends it once more when the connection could not be opened. The play
 /// hosts sit behind edges that are sometimes unreachable from a given network, and a second
 /// try often reaches one that answers. A request that got past the connect step is never sent

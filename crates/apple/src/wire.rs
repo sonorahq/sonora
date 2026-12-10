@@ -1509,7 +1509,7 @@ fn nullable<'de, D: Deserializer<'de>, T: Loose<'de>>(
 
 /// An artwork template with its placeholders filled in one pass: the sides with `width` and
 /// `height`, the format with `jpg` and the crop with nothing.
-fn sized(template: &str, width: u32, height: u32) -> String {
+pub(crate) fn sized(template: &str, width: u32, height: u32) -> String {
     let mut filled = String::with_capacity(template.len() + 8);
     let mut rest = template;
     while let Some(at) = rest.find('{') {
