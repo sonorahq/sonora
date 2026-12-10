@@ -449,16 +449,20 @@ impl Addition {
         matches!(self, Self::Tracks(ids) if ids.is_empty())
     }
 
-    /// The track ids to add, reading an album's tracks from `client` first.
+    /// The track ids to add, reading an album's tracks from `client` first. A podcast is
+    /// refused before anything is written, since its episodes go to no playlist, wherever the
+    /// addition came from.
     async fn resolve(self, client: &Arc<dyn MusicApi>) -> anyhow::Result<Vec<TrackId>> {
         match self {
             Self::Tracks(ids) => Ok(ids),
-            Self::Album(id) => Ok(client
-                .album_tracks(id.as_str())
-                .await?
-                .into_iter()
-                .filter_map(|track| track.id)
-                .collect()),
+            Self::Album(id) => {
+                let tracks = client.album_tracks(id.as_str()).await?;
+                anyhow::ensure!(
+                    !tracks.iter().any(Track::is_episode),
+                    "a podcast's episodes go to no playlist"
+                );
+                Ok(tracks.into_iter().filter_map(|track| track.id).collect())
+            }
         }
     }
 }
