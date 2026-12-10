@@ -18,7 +18,8 @@ const DRIFT: Duration = Duration::from_secs(10);
 const CLOSE: Duration = Duration::from_secs(3);
 /// Words that make a title or an album another recording of the song, or not the artist's own:
 /// a concert, a remix, a cover. A remaster or a year is left out, since it is the same
-/// performance. Each is matched as the start of a word, so `remix` also covers `remixed`.
+/// performance. Each is matched as the start of a word, so `remix` also covers `remixed`, and
+/// a word that has to stand whole goes into [`WHOLE`] instead.
 const VERSIONS: &[&str] = &[
     "acapella",
     "acoustic",
@@ -42,6 +43,9 @@ const VERSIONS: &[&str] = &[
     "tribute",
     "unplugged",
 ];
+/// Version words that count only as whole words, since the start of one opens another word that
+/// says nothing about the recording: `edit` would otherwise catch the `Edition` of an album.
+const WHOLE: &[&str] = &["edit"];
 
 /// The provider the listener is signed in to, as far as finding a song needs it.
 #[derive(Clone, Copy)]
@@ -295,7 +299,12 @@ impl Title {
 fn markers(text: &str) -> BTreeSet<&'static str> {
     fold_spaced(text)
         .split_whitespace()
-        .filter_map(|word| VERSIONS.iter().find(|version| word.starts_with(**version)))
+        .filter_map(|word| {
+            VERSIONS
+                .iter()
+                .find(|version| word.starts_with(**version))
+                .or_else(|| WHOLE.iter().find(|version| word == **version))
+        })
         .copied()
         .collect()
 }
@@ -401,6 +410,20 @@ mod tests {
             448,
         )];
         assert!(picked(&wanted, found, Proof::Name).is_some());
+    }
+
+    /// A radio edit runs within the drift of the album version, and the two part ways at the
+    /// cut, so the members would hear different audio from there on.
+    #[test]
+    fn a_radio_edit_is_another_cut_while_an_edition_is_not() {
+        let wanted = song("Blue Monday", "New Order", 447);
+        let found = vec![track("Blue Monday - Radio Edit", "New Order", 445)];
+        assert_eq!(picked(&wanted, found, Proof::Name), None);
+        let reissued = Track {
+            album: "Power, Corruption & Lies (Deluxe Edition)".into(),
+            ..track("Blue Monday", "New Order", 447)
+        };
+        assert!(picked(&wanted, vec![reissued], Proof::Name).is_some());
     }
 
     #[test]
