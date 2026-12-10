@@ -18,5 +18,6 @@ in
 
   config = lib.mkIf cfg.enable {
     environment.systemPackages = [ settings.package ];
+    warnings = settings.warnings;
   };
 }
