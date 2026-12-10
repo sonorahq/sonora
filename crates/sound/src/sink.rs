@@ -595,6 +595,22 @@ impl Paced {
         }
     }
 
+    /// Services an emit sink, which no device thread drains or watches the way a device's
+    /// stream does: writes what is queued while it has room, so audio left pending when it
+    /// filled is resumed without waiting for another packet. A sink that has failed is a lost
+    /// output, reported even while paused or full, when no write or play would notice it. A
+    /// device queue needs neither, and its loss is reported by the stream itself.
+    pub fn service(&mut self) -> Result<(), Gone> {
+        if self.output.is_some() {
+            return Ok(());
+        }
+        self.queue.drain_emit();
+        match self.queue.emit_failed() {
+            true => Err(self.disconnected()),
+            false => Ok(()),
+        }
+    }
+
     /// An empty sample buffer with room for `wanted` samples, for the next packet. It is one
     /// that has played out when there is one, so filling the queue in step with the output
     /// allocates nothing.
@@ -757,7 +773,7 @@ impl Queue {
             let Target::Emit(target) = &mut self.target else {
                 return;
             };
-            if !target.playing || target.sink.full() {
+            if !target.playing || target.sink.full() || target.sink.failed() {
                 return;
             }
             let Some((channels, rate, left)) = target.source.front() else {
@@ -1009,6 +1025,149 @@ mod tests {
                 .iter()
                 .all(|(_, channels, rate)| *channels == 2 && *rate == 48_000)
         );
+    }
+
+    /// A chain at unity gain with the equalizer off, as a device would hear it unchanged.
+    fn unity_chain() -> Chain {
+        Chain {
+            volume: Volume::new(1.0),
+            equalizer: EqualizerWriter::new(false, Curve::bands(&[])).reader(),
+            spectrum: Spectrum::new(),
+            meter: Meter::default(),
+            analyzer: Analyzer::default(),
+        }
+    }
+
+    /// An emit sink that fills on its first write and stays full until it is unbarred, unless
+    /// the barring was given up first.
+    struct Gated {
+        written: Written,
+        barred: Arc<std::sync::atomic::AtomicBool>,
+        armed: Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    impl Emit for Gated {
+        fn rate(&self) -> u32 {
+            48_000
+        }
+
+        fn full(&self) -> bool {
+            self.barred.load(Ordering::SeqCst)
+        }
+
+        fn write(&mut self, samples: &[f32], channels: u16, rate: u32) {
+            self.written
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push((samples.to_vec(), channels, rate));
+            if self.armed.load(Ordering::SeqCst) {
+                self.barred.store(true, Ordering::SeqCst);
+            }
+        }
+    }
+
+    /// Pending samples a full sink left behind are written in full once it has room again and
+    /// the queue is serviced, with no further packet written in between.
+    #[test]
+    fn a_full_emit_sink_resumes_its_pending_samples_on_service() {
+        let (cue, _) = Cue::new();
+        let (changed, _) = unbounded_channel();
+        let written: Written = Arc::default();
+        let barred = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let armed = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let mut paced = Paced::open_emit(
+            cue,
+            unity_chain(),
+            changed,
+            Box::new(Gated {
+                written: written.clone(),
+                barred: barred.clone(),
+                armed: armed.clone(),
+            }),
+        );
+        let tone: Vec<f32> = (0..24_576).map(|i| (i % 977) as f32 * 0.001).collect();
+        paced
+            .write(packet(tone.clone(), 2, 48_000).unwrap())
+            .unwrap();
+        paced.play().unwrap();
+        let heard: usize = written
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(samples, _, _)| samples.len())
+            .sum();
+        assert_eq!(
+            heard, 8192,
+            "only the first batch fits before the sink fills"
+        );
+
+        armed.store(false, Ordering::SeqCst);
+        barred.store(false, Ordering::SeqCst);
+        paced.service().unwrap();
+        let heard = written.lock().unwrap();
+        let joined: Vec<f32> = heard
+            .iter()
+            .flat_map(|(samples, _, _)| samples.clone())
+            .collect();
+        assert_eq!(joined, tone);
+    }
+
+    /// An emit sink that remembers its writes and can be failed on demand.
+    struct Dead {
+        written: Written,
+        failed: Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    impl Emit for Dead {
+        fn rate(&self) -> u32 {
+            48_000
+        }
+
+        fn write(&mut self, samples: &[f32], channels: u16, rate: u32) {
+            self.written
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push((samples.to_vec(), channels, rate));
+        }
+
+        fn failed(&self) -> bool {
+            self.failed.load(Ordering::SeqCst)
+        }
+    }
+
+    /// A sink that fails while paused is reported by servicing the queue, before any play or
+    /// write would notice, and the loss is announced on the changed channel as a lost output.
+    #[test]
+    fn a_failed_emit_sink_is_reported_while_paused() {
+        let (cue, _) = Cue::new();
+        let (changed, mut lost) = unbounded_channel();
+        let written: Written = Arc::default();
+        let failed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut paced = Paced::open_emit(
+            cue,
+            unity_chain(),
+            changed,
+            Box::new(Dead {
+                written: written.clone(),
+                failed: failed.clone(),
+            }),
+        );
+        paced
+            .write(packet(vec![0.25; 512], 2, 48_000).unwrap())
+            .unwrap();
+        paced.service().unwrap();
+        assert!(
+            written.lock().unwrap().is_empty(),
+            "nothing writes while paused"
+        );
+
+        failed.store(true, Ordering::SeqCst);
+        assert!(paced.service().is_err());
+        assert!(
+            lost.try_recv().is_ok(),
+            "the loss is announced as a lost output"
+        );
+        assert!(written.lock().unwrap().is_empty());
     }
 
     /// A stereo track comes out the same whichever way the mono one before it stopped: on its

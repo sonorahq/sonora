@@ -17,11 +17,12 @@ use std::time::Duration;
 use anyhow::{Context as _, Result, bail};
 use async_trait::async_trait;
 use engine::{self, Fetch, Loudness};
-use music::{Ask, Encoding, PlaybackFactory, TrackId};
+use music::{Ask, Encoding, PlaybackConfig, PlaybackEvents, PlaybackFactory, Player, TrackId};
 use rodio::Source as _;
 use sound::aac::Aac;
 use sound::decode::{Decoded, Media};
 use sound::radio::{self, Tuned};
+use sound::sink::Emit;
 
 use super::{tags, wire};
 
@@ -44,6 +45,15 @@ type Decoder = rodio::Decoder<'static, Media>;
 /// Starts the engine that plays files and radio stations, which needs no sign-in.
 pub fn factory() -> Arc<dyn PlaybackFactory> {
     engine::factory(|_| Local)
+}
+
+/// Starts that engine handing its samples to `emit` instead of an output device, for a
+/// caller with no device to play on. The pair it hands back is what a factory's start returns.
+pub fn start_with_emit(
+    config: PlaybackConfig,
+    emit: Box<dyn Emit>,
+) -> (Box<dyn Player>, Box<dyn PlaybackEvents>) {
+    engine::start_with_emit(Local, config, emit)
 }
 
 struct Local;
