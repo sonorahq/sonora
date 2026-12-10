@@ -4,7 +4,7 @@
 use anyhow::{Context as _, Result};
 use serde_json::Value;
 
-use crate::client::SoundCloudClient;
+use crate::client::{PATIENCE, SoundCloudClient};
 
 /// The hosts SoundCloud serves waveforms from.
 const HOST: &str = ".sndcdn.com";
@@ -20,6 +20,7 @@ impl SoundCloudClient {
         let drawn: Value = self
             .http()
             .get(address)
+            .timeout(PATIENCE)
             .send()
             .await?
             .error_for_status()?

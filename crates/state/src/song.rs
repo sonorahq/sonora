@@ -400,7 +400,7 @@ impl SongDetail {
         self.similar_task = Some(self.io.load(
             async move {
                 let (mut tracks, _) = radio.track_radio(&seed.to_string(), None).await?;
-                tracks.retain(|track| track.id.as_ref() != Some(&seed));
+                tracks.retain(|track| track.playable && track.id.as_ref() != Some(&seed));
                 crate::ai_filter::drop_marked(marks, &mut tracks).await;
                 tracks.truncate(SIMILAR_LIMIT);
                 anyhow::Ok(tracks)

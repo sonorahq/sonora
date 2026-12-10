@@ -44,7 +44,7 @@ const SITE_HOST: &str = "soundcloud.com";
 const RENEW_AHEAD: Duration = Duration::from_secs(5 * 60);
 
 /// How long a call may take before it counts as failed.
-const PATIENCE: Duration = Duration::from_secs(20);
+pub(crate) const PATIENCE: Duration = Duration::from_secs(20);
 
 /// How long a 429 is waited out at most before the call gives up with [`Throttled`].
 const SLOW_DOWN_CEILING: Duration = Duration::from_secs(10);

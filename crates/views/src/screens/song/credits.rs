@@ -77,6 +77,12 @@ impl Credits {
             .collect();
         rows.splice(0..0, missing);
 
+        // a credit that names no role says what it is by its section alone, and says so before
+        // the rows of one person join, or the section would be lost among their other roles
+        for row in rows.iter_mut().filter(|row| row.roles.is_empty()) {
+            row.roles
+                .push(i18n::lookup(section_key(row.section), None).to_string());
+        }
         let rows = whole(rows);
         // one performer and nothing else they did only repeats the hero
         let repeats = matches!(
@@ -90,11 +96,7 @@ impl Credits {
         let mut people = Vec::new();
         let mut others: Vec<Names> = Vec::new();
         for row in rows {
-            // a credit that names no role says what it is by its section alone
-            let roles: SharedString = match row.roles.is_empty() {
-                true => i18n::lookup(section_key(row.section), None),
-                false => row.roles.join(", ").into(),
-            };
+            let roles: SharedString = row.roles.join(", ").into();
             let Some(id) = row.id else {
                 match others.iter_mut().find(|line| line.roles == roles) {
                     Some(line) => line.names.push(row.name),

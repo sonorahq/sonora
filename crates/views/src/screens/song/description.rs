@@ -184,13 +184,7 @@ fn pressable(text: &str, length: Option<Duration>) -> Vec<(Range<usize>, Pressed
                 .iter()
                 .find_map(|scheme| Some((scheme, word.find(scheme)?)));
             if let Some((scheme, start)) = found {
-                // what closes a sentence or a bracket around the address is not part of it
-                let address = word[start..].trim_end_matches(|letter: char| {
-                    matches!(
-                        letter,
-                        '.' | ',' | ';' | ':' | '!' | '?' | ')' | ']' | '"' | '\''
-                    )
-                });
+                let address = bare(&word[start..]);
                 return (address.len() > scheme.len()).then(|| {
                     let from = at + start;
                     (
@@ -253,6 +247,23 @@ fn moment(time: &str) -> Option<Duration> {
     Some(Duration::from_secs(seconds))
 }
 
+/// An address without what closes a sentence or a bracket around it, which is not part of it.
+/// A bracket the address opened itself is.
+fn bare(mut address: &str) -> &str {
+    while let Some(last) = address.chars().next_back() {
+        let closes = match last {
+            ')' => address.matches(')').count() > address.matches('(').count(),
+            ']' => address.matches(']').count() > address.matches('[').count(),
+            _ => matches!(last, '.' | ',' | ';' | ':' | '!' | '?' | '"' | '\''),
+        };
+        if !closes {
+            break;
+        }
+        address = &address[..address.len() - last.len_utf8()];
+    }
+    address
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -260,6 +271,11 @@ mod tests {
     #[test]
     fn addresses_and_moments_within_the_song_are_pressable() {
         let text = "Intro (0:00), drop at 1:23. Buy: https://example.com/a?b=1). 9:99 and 7:00";
+        // a bracket the address opened itself stays part of it
+        assert_eq!(
+            bare("https://example.com/a_(live)."),
+            "https://example.com/a_(live)"
+        );
         let found = pressable(text, Some(Duration::from_secs(240)));
         let pressed: Vec<(&str, Pressed)> = found
             .into_iter()

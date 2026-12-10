@@ -23,8 +23,8 @@ use music::features::Radio;
 use music::{Lyrics, Track};
 use router::Destination;
 use state::{
-    LyricsState, Origin, Outcome, Peek, Playback, Shelf, SongDetail, SongPageChanged, Sonora, Spot,
-    Toasts,
+    LyricsState, Origin, Outcome, Peek, Playback, PlaybackState, Shelf, SongDetail,
+    SongPageChanged, Sonora, Spot, Toasts,
 };
 use ui::{
     ActiveTheme as _, Button, Card, InlineLink, InlineLinks, Menu, MenuItem, Picker, Popovers,
@@ -996,11 +996,17 @@ fn columns(main: Vec<AnyElement>, side: Vec<AnyElement>, wide: bool) -> Option<D
     }
 }
 
-/// Plays `song` from `at`: a seek while it is the song playing, a start from there otherwise.
+/// Plays `song` from `at`: a seek while it is the song playing, which also takes it off a
+/// pause, and a start from there otherwise.
 fn play_from(playback: &Entity<Playback>, song: &Track, at: Duration, cx: &mut App) {
     playback.update(cx, |playback, cx| {
         match playback.track().map(|track| &track.id) == Some(&song.id) {
-            true => playback.seek(at, cx),
+            true => {
+                playback.seek(at, cx);
+                if *playback.state() == PlaybackState::Paused {
+                    playback.resume(cx);
+                }
+            }
             false => playback.start_from(song.clone(), at, cx),
         }
     });

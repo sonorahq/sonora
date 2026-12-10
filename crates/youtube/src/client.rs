@@ -38,6 +38,9 @@ const EPISODES: &str = "SE";
 /// with an earlier edit, and how long it waits between reads.
 const LISTING_READS: usize = 6;
 const LISTING_RETRY: Duration = Duration::from_secs(1);
+/// How long a song waits on its watch panel, which only adds to what the player says of it,
+/// before it goes out without.
+const PANEL_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub struct YouTubeClient {
     api: Arc<YtMusic>,
@@ -287,7 +290,7 @@ impl MusicApi for YouTubeClient {
     async fn track(&self, track_id: &str) -> Result<Track> {
         let (response, listed) = tokio::join!(
             self.api.player_response(track_id, ytmusic::Client::Music),
-            radio::listed(&self.api, track_id),
+            tokio::time::timeout(PANEL_TIMEOUT, radio::listed(&self.api, track_id)),
         );
         let response = response?;
         let details = response
@@ -338,7 +341,7 @@ impl MusicApi for YouTubeClient {
         // the watch panel knows what the player leaves out: each artist on their own, and the
         // album
         match listed {
-            Ok(Some(listed)) => {
+            Ok(Ok(Some(listed))) => {
                 // an entry that names nobody leaves the player's author standing
                 if !listed.artist_refs.is_empty() {
                     track.artists = listed.artists;
@@ -348,8 +351,11 @@ impl MusicApi for YouTubeClient {
                 track.album_id = listed.album_id;
                 track.explicit = listed.explicit;
             }
-            Ok(None) => {}
-            Err(error) => log::debug!("youtube: cannot read the watch panel of a song: {error:#}"),
+            Ok(Ok(None)) => {}
+            Ok(Err(error)) => {
+                log::debug!("youtube: cannot read the watch panel of a song: {error:#}")
+            }
+            Err(_) => log::debug!("youtube: the watch panel of a song took too long"),
         }
         Ok(track)
     }
