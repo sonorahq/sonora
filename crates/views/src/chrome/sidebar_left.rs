@@ -833,6 +833,7 @@ impl Render for SidebarLeft {
         let theme = *cx.theme();
         let sidebar_bg = theme.sidebar;
         let sidebar_border = theme.sidebar_border;
+        let foot = super::foot_radius(window, cx);
 
         self.adapt(super::Chrome::reserved_right(cx), window, cx);
 
@@ -895,6 +896,7 @@ impl Render for SidebarLeft {
             }))
             .when(!self.is_open() && !self.lingering, |this| this.hidden())
             .bg(sidebar_bg)
+            .rounded_bl(foot)
             // Beside the page the sheet's own edge parts them. An overlaid sidebar floats over
             // the page and keeps its own.
             .border_color(match overlaid {
