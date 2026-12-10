@@ -329,22 +329,19 @@ impl Pairing<'_> {
     }
 }
 
-/// Looks for every song of `wanted` on the provider `here` signed in here, at once. A song that
-/// cannot be looked for at all counts as one this provider does not have, while a lookup that
-/// failed or ran past `TIMEOUT` is one to try again.
+/// Looks for every song of `wanted` on the provider signed in here, at once. A song that cannot
+/// be looked for at all counts as one this provider does not have, while a lookup that failed or
+/// ran past `TIMEOUT` is one to try again.
 pub(super) async fn find(
     wanted: Vec<Wanted>,
-    here: &'static str,
     api: Arc<dyn MusicApi>,
     isrc: Option<Arc<dyn IsrcLookup>>,
 ) -> Vec<(Wanted, Found)> {
     let place = Here {
-        provider: music::credentials::kind(here),
         api: api.as_ref(),
         isrc: isrc.as_deref(),
     };
     let found = join_all(wanted.iter().map(|wanted| async {
-        // no origin: another account of the same provider keeps its ids apart from this one's
         let Some(song) = SongRef::of(&wanted.carried) else {
             return Found::Missing;
         };

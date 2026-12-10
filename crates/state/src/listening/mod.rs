@@ -1092,7 +1092,7 @@ impl Listening {
             .features_of(crate::Shelf::Streaming)
             .get::<dyn IsrcLookup>();
         self.finding = Some(self.io.load(
-            async move { Ok(matches::find(wanted, here, api, isrc).await) },
+            async move { Ok(matches::find(wanted, api, isrc).await) },
             move |this: &mut Self, found, cx| {
                 this.finding = None;
                 // a lookup for a provider signed out since has nothing to say about this one

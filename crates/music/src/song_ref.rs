@@ -1,7 +1,7 @@
 //! A song described well enough for another listener to find it on their own provider: what it
-//! is called, who made it, how long it runs and its ISRC, with the sender's own copy beside it.
-//! It is what a shared song carries between apps, so it holds nothing that only makes sense
-//! inside one account, such as a cover link signed for it.
+//! is called, who made it, how long it runs and its ISRC. It is what a shared song carries
+//! between apps, so it holds nothing that only makes sense inside one account, such as a cover
+//! link signed for it, or an id only the sender's own service reads.
 
 use std::fmt;
 use std::time::Duration;
@@ -34,19 +34,6 @@ pub struct SongRef {
     pub isrc: Option<Isrc>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub explicit: bool,
-    /// The sender's own copy, which a listener on the same service plays as is.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub origin: Option<SongOrigin>,
-}
-
-/// A song as a public streaming service knows it. Only a service whose ids mean the same for
-/// every account goes here, never a server of the sender's own, whose ids nobody else can play.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SongOrigin {
-    /// The provider's kind, as [`crate::MusicProvider::kind`] names it.
-    pub provider: String,
-    /// The provider's own id for the song.
-    pub id: String,
 }
 
 impl Isrc {
@@ -94,8 +81,8 @@ impl From<Isrc> for String {
 }
 
 impl SongRef {
-    /// The song `track` is, with no origin, or `None` for a station or a track with no title,
-    /// which no other provider could find. A file of the music folder is described like any
+    /// The song `track` is, or `None` for a station or a track with no title, which no other
+    /// provider could find. A file of the music folder is described like any
     /// other song, so a listener who has it nowhere else can still find it on their provider.
     pub fn of(track: &Track) -> Option<Self> {
         if track.id.as_ref().is_some_and(|id| id.is_station()) || track.name.trim().is_empty() {
@@ -118,23 +105,7 @@ impl SongRef {
             duration: track.duration,
             isrc: track.meta.isrc.as_deref().and_then(Isrc::read),
             explicit: track.explicit,
-            origin: None,
         })
-    }
-
-    /// Names the sender's own copy on `provider`, a public service's kind, when the track was
-    /// that service's song. The caller only says so for a service whose ids every account shares.
-    pub fn on(mut self, provider: &str, track: &Track) -> Self {
-        self.origin = track
-            .id
-            .as_ref()
-            .and_then(|id| id.provider())
-            .filter(|id| !id.is_empty())
-            .map(|id| SongOrigin {
-                provider: provider.to_owned(),
-                id: id.to_owned(),
-            });
-        self
     }
 
     /// The main artist, or an empty name when none is known.
@@ -180,15 +151,7 @@ mod tests {
     }
 
     #[test]
-    fn origin_is_only_a_provider_song() {
-        let song = Track {
-            id: Some(TrackId::Local("/music/a.flac".into())),
-            name: "Blue Monday".into(),
-            ..Track::default()
-        };
-        let shared = SongRef::of(&song).unwrap().on("spotify", &song);
-        assert_eq!(shared.origin, None);
-
+    fn a_station_cannot_be_shared_as_a_song() {
         let station = Track {
             id: Some(TrackId::Station("https://stream".into())),
             name: "Radio".into(),
@@ -222,11 +185,11 @@ mod tests {
             .into(),
             ..Track::default()
         };
-        let shared = SongRef::of(&track).unwrap().on("spotify", &track);
+        let shared = SongRef::of(&track).unwrap();
         let wire = serde_json::to_string(&shared).unwrap();
         assert_eq!(
             wire,
-            r#"{"title":"Blue Monday","artists":["New Order","Arthur Baker"],"album":"Power, Corruption & Lies","duration":447500,"isrc":"GBAAP0300011","origin":{"provider":"spotify","id":"4uLU6hMCjMI75M1A2tKUQC"}}"#
+            r#"{"title":"Blue Monday","artists":["New Order","Arthur Baker"],"album":"Power, Corruption & Lies","duration":447500,"isrc":"GBAAP0300011"}"#
         );
         assert_eq!(serde_json::from_str::<SongRef>(&wire).unwrap(), shared);
     }

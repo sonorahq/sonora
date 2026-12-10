@@ -1,7 +1,6 @@
-//! Finding a song shared from another service on the listener's own provider. The sender's copy
-//! plays as is when both are on the same service. Otherwise the song is looked up by its ISRC
-//! where the provider can, and searched by its name where it cannot or the code finds nothing,
-//! and only a candidate that is plainly the same recording is taken.
+//! Finding a song shared from another service on the listener's own provider. The song is looked
+//! up by its ISRC where the provider can, and searched by its name where it cannot or the code
+//! finds nothing, and only a candidate that is plainly the same recording is taken.
 
 use std::cmp::Reverse;
 use std::collections::BTreeSet;
@@ -51,8 +50,6 @@ const WHOLE: &[&str] = &["edit"];
 /// The provider the listener is signed in to, as far as finding a song needs it.
 #[derive(Clone, Copy)]
 pub struct Here<'a> {
-    /// The provider's kind, as [`music::MusicProvider::kind`] names it.
-    pub provider: &'a str,
     pub api: &'a dyn MusicApi,
     /// The provider's ISRC lookup, when it has one.
     pub isrc: Option<&'a dyn IsrcLookup>,
@@ -61,8 +58,6 @@ pub struct Here<'a> {
 /// What vouches for a candidate being the shared song, from the strongest proof down.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Proof {
-    /// It is the very copy the sharer named, read from this provider by that id.
-    Same,
     /// The provider listed it under the song's ISRC, so its name may differ, as a title
     /// localised for another storefront does.
     Isrc,
@@ -116,23 +111,6 @@ struct Wanted<'a> {
 /// Finds `song` on the provider `here`, or `None` when nothing there is plainly the same
 /// recording. A failed ISRC lookup falls back to the search, and only a failed search fails.
 pub async fn find(song: &SongRef, here: Here<'_>) -> Result<Option<Hit>> {
-    if let Some(origin) = &song.origin
-        && origin.provider == here.provider
-    {
-        match here.api.track(&origin.id).await {
-            Ok(track) if track.playable => {
-                let drift = drift(song.duration, track.duration);
-                return Ok(Some(Hit {
-                    track,
-                    proof: Proof::Same,
-                    drift,
-                    score: None,
-                }));
-            }
-            Ok(_) => log::debug!("matching: the shared copy does not play here, looking further"),
-            Err(error) => log::debug!("matching: cannot read the shared copy: {error:#}"),
-        }
-    }
     if let (Some(isrc), Some(lookup)) = (&song.isrc, here.isrc) {
         match lookup.by_isrc(isrc).await {
             Ok(found) => {
@@ -284,7 +262,6 @@ fn credits(track: &Track) -> Vec<String> {
 impl fmt::Display for Proof {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         out.write_str(match self {
-            Self::Same => "the shared copy itself",
             Self::Isrc => "its ISRC",
             Self::Name => "a search",
         })
@@ -424,7 +401,6 @@ mod tests {
             duration: Duration::from_secs(secs),
             isrc: None,
             explicit: false,
-            origin: None,
         }
     }
 

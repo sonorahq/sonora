@@ -108,9 +108,7 @@ async fn songs_cross_between_services() -> Result<()> {
     for from in &signed {
         for &(artist, title, album) in SONGS {
             let source = find(from, &typed(artist, title, album)).await?;
-            let shared = SongRef::of(&source)
-                .context("the found song cannot be shared")?
-                .on(from.kind, &source);
+            let shared = SongRef::of(&source).context("the found song cannot be shared")?;
             for to in signed.iter().filter(|to| to.kind != from.kind) {
                 let line = format!("{} → {}: {artist} - {title}", from.name, to.name);
                 match matching::find(&shared, here(to)).await? {
@@ -210,7 +208,6 @@ async fn found(signed: &Signed, song: &SongRef) -> Result<Track> {
 
 fn here(signed: &Signed) -> Here<'_> {
     Here {
-        provider: signed.kind,
         api: signed.session.api.as_ref(),
         isrc: signed.isrc.as_deref(),
     }
@@ -225,7 +222,6 @@ fn typed(artist: &str, title: &str, album: &str) -> SongRef {
         duration: Duration::ZERO,
         isrc: None,
         explicit: false,
-        origin: None,
     }
 }
 
