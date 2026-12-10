@@ -16,6 +16,8 @@ const JAM_ADD_MARKER: &str = "sonora_queue_request";
 
 /// An addition the Jam accepted but that has not been seen in the shared queue yet.
 pub(super) struct JamAdd {
+    /// The Jam the addition went to. A different or ended Jam drops it.
+    jam: String,
     uid: String,
     id: String,
     /// Some hosts replace the uid. In that case the shared queue must hold one more copy.
@@ -64,6 +66,7 @@ impl Worker {
                 .await;
             match added {
                 Ok(()) => self.jam_adds.push(JamAdd {
+                    jam: jam.clone(),
                     uid,
                     id,
                     copies: present.max(sent) + 1,
@@ -78,6 +81,13 @@ impl Worker {
                 }
             }
         }
+    }
+
+    /// Drops the additions sent to any Jam but `current`, so a Jam this device left neither
+    /// reports them as unconfirmed nor counts them against a later addition.
+    pub(super) fn forget_jam_adds(&mut self, current: Option<&str>) {
+        self.jam_adds
+            .retain(|add| Some(add.jam.as_str()) == current);
     }
 
     /// When the oldest unconfirmed addition gives up waiting.
