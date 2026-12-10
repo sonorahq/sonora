@@ -1582,7 +1582,7 @@ impl RenderOnce for Artwork {
 fn refined<T: Styled + InteractiveElement>(mut element: T, mut caller: Interactivity) -> T {
     let mut style = std::mem::take(element.style());
     style.refine(&caller.base_style);
-    *caller.base_style = style;
+    caller.base_style = style;
     *element.interactivity() = caller;
     element
 }
