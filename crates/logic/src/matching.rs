@@ -5,6 +5,7 @@
 
 use std::cmp::Reverse;
 use std::collections::BTreeSet;
+use std::fmt;
 use std::time::Duration;
 
 use anyhow::Result;
@@ -57,14 +58,35 @@ pub struct Here<'a> {
     pub isrc: Option<&'a dyn IsrcLookup>,
 }
 
-/// What vouches for a candidate being the shared song.
+/// What vouches for a candidate being the shared song, from the strongest proof down.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Proof {
+pub enum Proof {
+    /// It is the very copy the sharer named, read from this provider by that id.
+    Same,
     /// The provider listed it under the song's ISRC, so its name may differ, as a title
     /// localised for another storefront does.
     Isrc,
     /// It only came up in a search, so its name, artist and length have to agree.
     Name,
+}
+
+/// A song found on the provider, and how sure the match is, so a caller can say in its log why
+/// the listener hears this recording and not another.
+pub struct Hit {
+    pub track: Track,
+    /// What vouches for it being the song.
+    pub proof: Proof,
+    /// How far its length is from the shared song's, when both are known.
+    pub drift: Option<Duration>,
+    /// How well it fitted among the candidates, for a song that had to be scored at all.
+    pub score: Option<u32>,
+}
+
+/// How well one candidate fits, once it can be the song at all.
+struct Fit {
+    score: u32,
+    proof: Proof,
+    drift: Option<Duration>,
 }
 
 /// A title split into what names the song, the rest of it folded, and the version words that
@@ -93,12 +115,20 @@ struct Wanted<'a> {
 
 /// Finds `song` on the provider `here`, or `None` when nothing there is plainly the same
 /// recording. A failed ISRC lookup falls back to the search, and only a failed search fails.
-pub async fn find(song: &SongRef, here: Here<'_>) -> Result<Option<Track>> {
+pub async fn find(song: &SongRef, here: Here<'_>) -> Result<Option<Hit>> {
     if let Some(origin) = &song.origin
         && origin.provider == here.provider
     {
         match here.api.track(&origin.id).await {
-            Ok(track) if track.playable => return Ok(Some(track)),
+            Ok(track) if track.playable => {
+                let drift = drift(song.duration, track.duration);
+                return Ok(Some(Hit {
+                    track,
+                    proof: Proof::Same,
+                    drift,
+                    score: None,
+                }));
+            }
             Ok(_) => log::debug!("matching: the shared copy does not play here, looking further"),
             Err(error) => log::debug!("matching: cannot read the shared copy: {error:#}"),
         }
@@ -106,8 +136,8 @@ pub async fn find(song: &SongRef, here: Here<'_>) -> Result<Option<Track>> {
     if let (Some(isrc), Some(lookup)) = (&song.isrc, here.isrc) {
         match lookup.by_isrc(isrc).await {
             Ok(found) => {
-                if let Some(track) = best(song, found, Proof::Isrc) {
-                    return Ok(Some(track));
+                if let Some(hit) = best(song, found, Proof::Isrc) {
+                    return Ok(Some(hit));
                 }
             }
             Err(error) => log::debug!("matching: cannot look {isrc} up: {error:#}"),
@@ -127,17 +157,20 @@ fn query(song: &SongRef) -> String {
     }
 }
 
-/// The best of `found` that is `song`. Among candidates that fit, the earliest release and the
-/// most popular one gain, since the artist's original comes out before any compilation, cover
-/// or concert that reuses it. A tie goes to whichever the provider listed first.
-fn best(song: &SongRef, found: Vec<Track>, proof: Proof) -> Option<Track> {
+/// The best of `found` that is `song`, and what vouches for it. Among candidates that fit, the
+/// earliest release and the most popular one gain, since the artist's original comes out before
+/// any compilation, cover or concert that reuses it. A tie goes to whichever the provider listed
+/// first.
+fn best(song: &SongRef, found: Vec<Track>, proof: Proof) -> Option<Hit> {
     let wanted = Wanted::of(song);
-    let fits: Vec<(u32, Track)> = found
+    let fits: Vec<(Fit, Track)> = found
         .into_iter()
         .enumerate()
         .filter_map(|(rank, track)| {
             let listed = 10u32.saturating_sub(2 * u32::try_from(rank).unwrap_or(u32::MAX));
-            Some((fit(&wanted, &track, proof)? + listed, track))
+            let fit = fit(&wanted, &track, proof)?;
+            let score = fit.score + listed;
+            Some((Fit { score, ..fit }, track))
         })
         .collect();
     let earliest = fits
@@ -151,24 +184,27 @@ fn best(song: &SongRef, found: Vec<Track>, proof: Proof) -> Option<Track> {
         .max()
         .filter(|most| *most > 0);
     fits.into_iter()
-        .map(|(score, track)| {
+        .map(|(fit, track)| {
             let original =
                 earliest.is_some() && track.release_date.map(|date| date.year()) == earliest;
             let liked = popular == Some(track.popularity);
-            (
-                score + u32::from(original) * 25 + u32::from(liked) * 15,
-                track,
-            )
+            let score = fit.score + u32::from(original) * 25 + u32::from(liked) * 15;
+            (Fit { score, ..fit }, track)
         })
         .enumerate()
-        .max_by_key(|(rank, (score, _))| (*score, Reverse(*rank)))
-        .map(|(_, (_, track))| track)
+        .max_by_key(|(rank, (fit, _))| (fit.score, Reverse(*rank)))
+        .map(|(_, (fit, track))| Hit {
+            track,
+            proof: fit.proof,
+            drift: fit.drift,
+            score: Some(fit.score),
+        })
 }
 
 /// How well `track` fits the song, or `None` when it cannot be the same recording. A track
 /// carrying the song's ISRC is the recording whatever `proof` says. A search hit has to carry
 /// the song's name and versions, be the main artist's own, and run about as long.
-fn fit(wanted: &Wanted, track: &Track, proof: Proof) -> Option<u32> {
+fn fit(wanted: &Wanted, track: &Track, proof: Proof) -> Option<Fit> {
     let song = wanted.song;
     if !track.playable {
         return None;
@@ -183,10 +219,7 @@ fn fit(wanted: &Wanted, track: &Track, proof: Proof) -> Option<u32> {
         false => proof,
     };
     let title = Title::read(&track.name);
-    let drift = match (song.duration.is_zero(), track.duration.is_zero()) {
-        (false, false) => Some(song.duration.abs_diff(track.duration)),
-        _ => None,
-    };
+    let drift = drift(song.duration, track.duration);
     let named = title.names(&wanted.title);
     let credits = credits(track);
     let leads = credits
@@ -224,7 +257,11 @@ fn fit(wanted: &Wanted, track: &Track, proof: Proof) -> Option<u32> {
         u32::from(!song.album.is_empty() && alike(&fold(&track.album), &fold(&song.album))) * 20;
     score += u32::from(title.decoration == wanted.title.decoration) * 15;
     score += u32::from(track.explicit == song.explicit) * 10;
-    Some(score)
+    Some(Fit {
+        score,
+        proof,
+        drift,
+    })
 }
 
 /// The artists credited on `track`, folded, main artist first.
@@ -241,6 +278,16 @@ fn credits(track: &Track) -> Vec<String> {
             .iter()
             .map(|artist| fold(&artist.name))
             .collect(),
+    }
+}
+
+impl fmt::Display for Proof {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.write_str(match self {
+            Self::Same => "the shared copy itself",
+            Self::Isrc => "its ISRC",
+            Self::Name => "a search",
+        })
     }
 }
 
@@ -355,6 +402,14 @@ fn fold_spaced(text: &str) -> String {
         .collect()
 }
 
+/// How far two lengths are apart, or `None` when either is unknown.
+fn drift(song: Duration, track: Duration) -> Option<Duration> {
+    match (song.is_zero(), track.is_zero()) {
+        (false, false) => Some(song.abs_diff(track)),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use music::{ArtistRef, Isrc, ReleaseDate, TrackMeta};
@@ -388,7 +443,7 @@ mod tests {
     }
 
     fn picked(song: &SongRef, found: Vec<Track>, proof: Proof) -> Option<String> {
-        best(song, found, proof).map(|track| track.name)
+        best(song, found, proof).map(|hit| hit.track.name)
     }
 
     #[test]
@@ -486,7 +541,7 @@ mod tests {
         album.track_number = 3;
         let found = vec![single, album];
         let chosen = best(&wanted, found, Proof::Isrc).unwrap();
-        assert_eq!(chosen.track_number, 3);
+        assert_eq!(chosen.track.track_number, 3);
     }
 
     fn dated(mut track: Track, date: &str) -> Track {
@@ -507,7 +562,7 @@ mod tests {
         let mut second = track("Song", "Artist", 200);
         second.track_number = 2;
         let chosen = best(&wanted, vec![first, second], Proof::Name).unwrap();
-        assert_eq!(chosen.track_number, 1);
+        assert_eq!(chosen.track.track_number, 1);
     }
 
     #[test]
@@ -531,7 +586,7 @@ mod tests {
             ),
         ];
         let chosen = best(&wanted, found, Proof::Isrc).unwrap();
-        assert_eq!(&*chosen.album, "Nevermind");
+        assert_eq!(&*chosen.track.album, "Nevermind");
     }
 
     #[test]
@@ -548,7 +603,7 @@ mod tests {
             ),
         ];
         let chosen = best(&typed, found.clone(), Proof::Name).unwrap();
-        assert_eq!(&*chosen.album, "A Night at the Opera");
+        assert_eq!(&*chosen.track.album, "A Night at the Opera");
 
         let mut known = song("Bohemian Rhapsody", "Queen", 354);
         known.album = "A Night at the Opera".into();

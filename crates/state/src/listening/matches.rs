@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures::future::join_all;
-use logic::matching::{self, Here};
+use logic::matching::{self, Here, Hit};
 use music::features::IsrcLookup;
 use music::{MusicApi, SongRef, Track, TrackId};
 
@@ -54,8 +54,9 @@ pub(super) enum Localised {
 /// What looking for one song came back with. A lookup that failed is told apart from a song
 /// this provider does not have, since it is still there to be found once the provider answers.
 pub(super) enum Found {
-    /// The song as it plays here, boxed to keep the outcome of a lookup small.
-    Here(Box<Track>),
+    /// The song as it plays here, with what vouches for the match, boxed to keep the outcome of
+    /// a lookup small.
+    Here(Box<Hit>),
     /// Nothing on this provider is the song.
     Missing,
     /// The lookup itself failed, or took too long.
@@ -71,6 +72,13 @@ pub(super) struct Matches {
     shared_as: HashMap<TrackId, Carried>,
     /// How many times a song's lookup failed, and when the next one may go out.
     failed: HashMap<Foreign, (usize, Instant)>,
+}
+
+impl Wanted {
+    /// The song the session shares, as the member that shared it named it.
+    pub fn song(&self) -> &Track {
+        &self.carried.track
+    }
 }
 
 impl Matches {
@@ -104,7 +112,7 @@ impl Matches {
     /// until it has failed as often as `BACKOFF` allows.
     pub fn record(&mut self, wanted: Wanted, found: Found) {
         let track = match found {
-            Found::Here(track) => Some(*track),
+            Found::Here(hit) => Some(hit.track),
             Found::Missing => None,
             Found::Failed => {
                 let tries = self.tries(&wanted.foreign) + 1;
@@ -321,7 +329,7 @@ pub(super) async fn find(
             return Found::Missing;
         };
         match tokio::time::timeout(TIMEOUT, matching::find(&song, place)).await {
-            Ok(Ok(Some(track))) => Found::Here(Box::new(track)),
+            Ok(Ok(Some(hit))) => Found::Here(Box::new(hit)),
             Ok(Ok(None)) => Found::Missing,
             Ok(Err(error)) => {
                 log::warn!("listening: cannot look for {}: {error:#}", song.title);
@@ -395,6 +403,16 @@ mod tests {
 
     /// Matches where a Spotify session's songs `a`, `b` and `c` were looked for on Deezer, and
     /// `b` was not found.
+    /// A lookup that found `name` here, however it was matched.
+    fn hit(name: &str) -> Found {
+        Found::Here(Box::new(Hit {
+            track: track(name),
+            proof: matching::Proof::Isrc,
+            drift: None,
+            score: None,
+        }))
+    }
+
     fn found_but_b() -> (Matches, Shared) {
         let shared = state(
             carried("a", "spotify"),
@@ -405,7 +423,7 @@ mod tests {
         for wanted in matches.wanted(&shared, "spotify", "deezer") {
             let found = match wanted.carried.name.as_str() {
                 "b" => Found::Missing,
-                name => Found::Here(Box::new(track(&format!("{name}-dz")))),
+                name => hit(&format!("{name}-dz")),
             };
             matches.record(wanted, found);
         }
@@ -532,7 +550,7 @@ mod tests {
         );
         let mut matches = Matches::default();
         for wanted in matches.wanted(&shared, "spotify", "deezer") {
-            matches.record(wanted, Found::Here(Box::new(track("one-dz"))));
+            matches.record(wanted, hit("one-dz"));
         }
         let one = TrackId::Provider("one-dz".into());
         assert_eq!(matches.shared_as(&one).unwrap().name, "remaster");

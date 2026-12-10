@@ -114,7 +114,11 @@ async fn songs_cross_between_services() -> Result<()> {
             for to in signed.iter().filter(|to| to.kind != from.kind) {
                 let line = format!("{} → {}: {artist} - {title}", from.name, to.name);
                 match matching::find(&shared, here(to)).await? {
-                    Some(found) => println!("{line} is {}", described(&found)),
+                    Some(hit) => println!(
+                        "{line} is {}, matched by {}",
+                        described(&hit.track),
+                        hit.proof
+                    ),
                     None => {
                         println!("{line} is MISSING");
                         missed.push(line);
@@ -200,6 +204,7 @@ async fn found(signed: &Signed, song: &SongRef) -> Result<Track> {
     matching::find(song, here(signed))
         .await
         .with_context(|| format!("{} cannot search", signed.name))?
+        .map(|hit| hit.track)
         .with_context(|| format!("{} has no {} - {}", signed.name, song.artist(), song.title))
 }
 

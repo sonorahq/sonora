@@ -23,7 +23,7 @@ use crate::{
     AppSettings, Io, Outcome, Playback, Queue, Session, SessionEvent, SessionState, Toasts,
 };
 use link::{Heard, Link};
-use matches::{Found, Localised, Matches};
+use matches::{Found, Localised, Matches, Wanted};
 use wire::{Carried, Reason, Reply, Request, Shared, VERSION};
 
 /// How many digits a session code has.
@@ -132,6 +132,9 @@ pub struct Listening {
     echoed: u64,
     /// Round trips and clock offsets of the latest pings, in milliseconds.
     clock: VecDeque<(u64, i64)>,
+    /// Whether the clock read off the server went to the log, which it does once a session, so
+    /// a member heard out of step can be told from one whose clock is off.
+    clocked: bool,
     /// Compares playback here with the session's every few seconds while in one.
     checking: Option<Task<()>>,
     code_shown: bool,
@@ -205,6 +208,7 @@ impl Listening {
             sent: 0,
             echoed: 0,
             clock: VecDeque::new(),
+            clocked: false,
             checking: None,
             code_shown: false,
             join_shown: false,
@@ -298,6 +302,14 @@ impl Listening {
             true => "toast-session-ended",
             false => "toast-session-left",
         };
+        log::info!(
+            "listening {}: {}",
+            room.code,
+            match room.hosting() {
+                true => "ending the session",
+                false => "leaving the session",
+            }
+        );
         if let Some(link) = &self.link {
             link.send(Request::Leave);
         }
@@ -310,6 +322,11 @@ impl Listening {
     pub fn kick(&self, id: &str) {
         let hosting = self.room.as_ref().is_some_and(Room::hosting);
         if let (true, Some(link)) = (hosting, &self.link) {
+            log::info!(
+                "listening {}: removing {} from the session",
+                self.tag(),
+                self.named(id)
+            );
             link.send(Request::Kick {
                 member: id.to_owned(),
             });
@@ -525,14 +542,10 @@ impl Listening {
                 }
                 self.checking = Some(self.check_every(cx));
                 if first {
-                    log::info!("listening: joined a session");
+                    self.note_joined();
                 }
             }
-            Reply::Members { members } => {
-                if let Some(room) = self.room.as_mut() {
-                    room.members = members;
-                }
-            }
+            Reply::Members { members } => self.note_members(members),
             Reply::State { state, by, seq } => {
                 let Some(room) = &self.room else {
                     return;
@@ -546,16 +559,32 @@ impl Listening {
                     log::debug!("listening: passing over a state older than our own");
                     return;
                 }
+                log::info!(
+                    "listening {}: {} shared {} as its state {seq}, playing {}, at {} ms",
+                    self.tag(),
+                    self.named(&by),
+                    state
+                        .track
+                        .as_ref()
+                        .map_or("nothing", |carried| carried.name.as_str()),
+                    state.playing,
+                    state.position
+                );
                 self.shared = Some(state.clone());
                 self.waiting = Some(state);
                 self.catch_up(cx);
             }
             Reply::Pong { t, now } => self.sample(t, now),
             Reply::Ended => {
+                log::info!("listening {}: the host ended the session", self.tag());
                 self.reset(cx);
                 Toasts::show(Outcome::Info, "toast-session-ended", cx);
             }
             Reply::Kicked => {
+                log::info!(
+                    "listening {}: the host removed us from the session",
+                    self.tag()
+                );
                 self.reset(cx);
                 Toasts::show(Outcome::Info, "toast-session-kicked", cx);
             }
@@ -568,7 +597,10 @@ impl Listening {
     /// the log, since the session carries on.
     fn refused(&mut self, reason: Reason, provider: Option<String>, cx: &mut Context<Self>) {
         if !self.asking {
-            log::warn!("listening: the server refused a request: {reason:?}");
+            log::warn!(
+                "listening {}: the server refused a request: {reason:?}",
+                self.tag()
+            );
             return;
         }
         let rejoining = self.room.is_some();
@@ -613,7 +645,10 @@ impl Listening {
         let wait = Duration::from_secs(1 << self.retries.min(4));
         self.retries += 1;
         self.asking = false;
-        log::info!("listening: connection lost, trying again in {wait:?}");
+        log::info!(
+            "listening {}: connection lost, trying again in {wait:?}",
+            self.tag()
+        );
         self.retry = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
             this.update(cx, |this, cx| {
@@ -650,6 +685,7 @@ impl Listening {
         self.stopped_for = None;
         self.told = None;
         self.unplayable.clear();
+        self.clocked = false;
         cx.notify();
     }
 
@@ -723,7 +759,10 @@ impl Listening {
         if self.session.read(cx).provider_slug() == Some(provider.as_str()) {
             return;
         }
-        log::info!("listening: switching to {provider} for the session");
+        log::info!(
+            "listening {}: switching to {provider} for the session",
+            self.tag()
+        );
         self.session
             .update(cx, |session, cx| session.switch(&provider, cx));
     }
@@ -737,6 +776,125 @@ impl Listening {
         let session = self.session.read(cx);
         (room.matching || session.provider_slug() == Some(room.provider.as_str()))
             && matches!(session.state(), SessionState::SignedIn(_))
+    }
+
+    /// The code of the session, for the log, so the logs of two members can be read side by
+    /// side. A session not joined yet has none.
+    fn tag(&self) -> &str {
+        self.room.as_ref().map_or("?", |room| room.code.as_str())
+    }
+
+    /// The name the session gives the member `id`, for the log.
+    fn named(&self, id: &str) -> &str {
+        self.room
+            .as_ref()
+            .and_then(|room| room.members.iter().find(|member| member.id == id))
+            .map_or("someone", |member| member.name.as_str())
+    }
+
+    /// Says in the log what session this app just joined, since every line after it is read
+    /// against that. A session that does not match songs across providers is worth a warning:
+    /// the server or the host is an older one, so every member plays from the session's own
+    /// provider instead of its own.
+    fn note_joined(&self) {
+        let Some(room) = &self.room else {
+            return;
+        };
+        log::info!(
+            "listening {}: joined a session of {} on {} as {}, protocol v{VERSION}",
+            room.code,
+            room.members.len(),
+            room.provider,
+            match room.hosting() {
+                true => "the host",
+                false => "a member",
+            }
+        );
+        if !room.matching {
+            log::warn!(
+                "listening {}: the session does not match songs across providers, so every member plays from {}",
+                room.code,
+                room.provider
+            );
+        }
+    }
+
+    /// Keeps the session's members, and says in the log who came and went and who hosts, since
+    /// what a member does is read against the list.
+    fn note_members(&mut self, members: Vec<Member>) {
+        let Some(room) = self.room.as_mut() else {
+            return;
+        };
+        let before = room.members.clone();
+        room.members = members;
+        let name = |member: &Member| member.name.clone();
+        let code = room.code.clone();
+        let joined: Vec<String> = room
+            .members
+            .iter()
+            .filter(|member| !before.iter().any(|was| was.id == member.id))
+            .map(name)
+            .collect();
+        let left: Vec<String> = before
+            .iter()
+            .filter(|was| !room.members.iter().any(|member| member.id == was.id))
+            .map(name)
+            .collect();
+        let hosted = before.iter().find(|member| member.host).map(name);
+        let hosts = room.host().map(name);
+        if !joined.is_empty() {
+            log::info!("listening {code}: {} joined", joined.join(", "));
+        }
+        if !left.is_empty() {
+            log::info!("listening {code}: {} left", left.join(", "));
+        }
+        if hosts != hosted
+            && let Some(host) = &hosts
+        {
+            log::info!("listening {code}: {host} hosts the session now");
+        }
+    }
+
+    /// Says in the log what looking for one of the session's songs came back with, and how sure
+    /// the match is, so a member hearing another recording, or none, can be read off the log.
+    fn note_found(&self, wanted: &Wanted, found: &Found, here: &str) {
+        let song = wanted.song();
+        let code = self.tag();
+        match found {
+            Found::Here(hit) => {
+                let drift = match hit.drift {
+                    Some(drift) => format!("{} ms apart", drift.as_millis()),
+                    None => "of unknown length".to_owned(),
+                };
+                let score = match hit.score {
+                    Some(score) => format!(", score {score}"),
+                    None => String::new(),
+                };
+                log::info!(
+                    "listening {code}: {} by {} plays here as {} from {}, vouched for by {}, {drift}{score}",
+                    song.name,
+                    song.artists,
+                    hit.track.name,
+                    hit.track.album,
+                    hit.proof
+                );
+                if song.explicit != hit.track.explicit {
+                    let copy = match hit.track.explicit {
+                        true => "an explicit",
+                        false => "a clean",
+                    };
+                    log::warn!(
+                        "listening {code}: only {copy} copy of {} is on {here}",
+                        song.name
+                    );
+                }
+            }
+            Found::Missing => log::info!("listening {code}: {} is not on {here}", song.name),
+            Found::Failed => log::info!(
+                "listening {code}: looking for {} on {here} failed, trying it again",
+                song.name
+            ),
+        }
     }
 
     /// The slugs of the session's provider and of the one signed in here.
@@ -814,7 +972,8 @@ impl Listening {
             return;
         }
         log::info!(
-            "listening: {} cannot play here, stopping for it",
+            "listening {}: {} cannot play here, stopping for it",
+            self.tag(),
             track.name
         );
         self.stopped_for = Some(id);
@@ -877,11 +1036,12 @@ impl Listening {
                 }
                 let mut fresh = false;
                 for (wanted, found) in found.unwrap_or_default() {
-                    if let Found::Here(track) = &found
-                        && let Some(id) = &track.id
+                    this.note_found(&wanted, &found, here);
+                    if let Found::Here(hit) = &found
+                        && let Some(id) = &hit.track.id
                     {
                         // found with this account, so it needs no copy of its own
-                        this.own.insert(id.clone(), Some((**track).clone()));
+                        this.own.insert(id.clone(), Some(hit.track.clone()));
                         fresh = true;
                     }
                     this.matches.record(wanted, found);
@@ -1006,7 +1166,8 @@ impl Listening {
         // end: there is nothing left to play, so it waits paused for the next song
         if state.playing && self.past_end(&state) {
             log::info!(
-                "listening: the copy of {} here is over, waiting for the session",
+                "listening {}: the copy of {} here is over, waiting for the session",
+                self.tag(),
                 track.name
             );
             self.pause_here(cx);
@@ -1021,10 +1182,11 @@ impl Listening {
         let upcoming = ids(&next);
         let shown = upcoming_ids(queue.read(cx));
         let playing = state.playing;
+        let code = self.tag().to_owned();
         self.playback.update(cx, |playback, cx| {
             playback.locally(cx, |playback, cx| {
                 if current.as_ref() != Some(&id) {
-                    log::info!("listening: playing {id} from {at:?} for the session");
+                    log::info!("listening {code}: playing {id} from {at:?} for the session");
                     if queue.read(cx).shuffle() {
                         queue.update(cx, |queue, cx| queue.set_shuffle(false, cx));
                     }
@@ -1159,7 +1321,8 @@ impl Listening {
         };
         self.sent += 1;
         log::debug!(
-            "listening: sharing {:?} for its {reason}, playing {}, at {} ms",
+            "listening {}: sharing {:?} for its {reason}, playing {}, at {} ms",
+            self.tag(),
             state.track.as_ref().and_then(|carried| carried.id.as_ref()),
             state.playing,
             state.position
@@ -1207,7 +1370,8 @@ impl Listening {
             return;
         }
         log::info!(
-            "listening: {} did not load here, staying on it",
+            "listening {}: {} did not load here, staying on it",
+            self.tag(),
             carried.name
         );
         self.unplayable.insert(failed);
@@ -1276,7 +1440,10 @@ impl Listening {
         if !shared.playing || !self.past_end(shared) || self.playing_along(cx) {
             return;
         }
-        log::info!("listening: the session's song is over here, moving it on");
+        log::info!(
+            "listening {}: the session's song is over here, moving it on",
+            self.tag()
+        );
         self.advance_session(cx);
     }
 
@@ -1412,7 +1579,10 @@ impl Listening {
         // the copy here may be shorter than the one shared, and seeking off its end would
         // leave this app to play on through its own queue
         if total.is_some_and(|total| at >= total) {
-            log::info!("listening: the copy here is over, waiting for the session to move on");
+            log::info!(
+                "listening {}: the copy here is over, waiting for the session to move on",
+                self.tag()
+            );
             self.pause_here(cx);
             return self.settle(cx);
         }
@@ -1420,7 +1590,10 @@ impl Listening {
         if drift <= tolerance {
             return;
         }
-        log::info!("listening: {drift:?} out of step, seeking to {at:?}");
+        log::debug!(
+            "listening {}: {drift:?} out of step, seeking to {at:?}",
+            self.tag()
+        );
         self.playback.update(cx, |playback, cx| {
             playback.locally(cx, |playback, cx| playback.seek(at, cx))
         });
@@ -1469,6 +1642,21 @@ impl Listening {
         self.clock.push_back((trip, offset));
         if self.clock.len() > SAMPLES {
             self.clock.pop_front();
+        }
+        // the reading playback is kept in step by, once a session: a member heard out of step
+        // is told from one whose clock is off by how far this strays from the others'
+        if !self.clocked && self.clock.len() >= SAMPLES {
+            self.clocked = true;
+            let (trip, offset) = self
+                .clock
+                .iter()
+                .min_by_key(|(trip, _)| *trip)
+                .copied()
+                .unwrap_or_default();
+            log::info!(
+                "listening {}: the server's clock reads {offset} ms off this one, round trip {trip} ms",
+                self.tag()
+            );
         }
     }
 
