@@ -25,7 +25,6 @@ menu-downloading = Скачивается. Щёлкните для остано�
 menu-start-radio = Запустить радио
 menu-go-to-album = Перейти к альбому
 menu-go-to-artist = Перейти к исполнителю
-menu-go-to-playlist = Перейти к плейлисту
 menu-go-to-folder = Перейти к папке
 menu-move-to-folder = Переместить в папку
 menu-folder-top = Без папки

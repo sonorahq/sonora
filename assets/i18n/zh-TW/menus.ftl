@@ -22,7 +22,6 @@ menu-downloading = 正在下載。點選停止
 menu-start-radio = 開啟電台
 menu-go-to-album = 前往專輯
 menu-go-to-artist = 前往藝人
-menu-go-to-playlist = 前往播放清單
 menu-go-to-folder = 前往資料夾
 menu-move-to-folder = 移至資料夾
 menu-folder-top = 不放入資料夾

@@ -653,6 +653,20 @@ fn open_item(destination: Destination, key: &'static str, cx: &App) -> Vec<MenuI
     ]
 }
 
+/// The entry that plays `origin` from its start, named by the Fluent `key`.
+fn play_item(
+    id: &'static str,
+    key: &'static str,
+    origin: Origin,
+    playback: Entity<Playback>,
+) -> MenuItem {
+    MenuItem::new(id, i18n::lookup(key, None))
+        .icon("icons/play.svg")
+        .on_click(move |_, _, cx| {
+            playback.update(cx, |playback, cx| playback.play_origin(origin.clone(), cx));
+        })
+}
+
 /// One toggle of the tile row on top of an item menu. A tile with no click is drawn disabled.
 struct Tile {
     id: &'static str,
@@ -1066,9 +1080,8 @@ fn album_tiles(album: &Album, cx: &App) -> Vec<Tile> {
         .collect()
 }
 
-/// An album's menu, laid out like a track's: the tiles on top, then the album's page unless it
-/// is open already, Add to playlist, the queue and the link. `menus` holds the playlist
-/// submenu's state.
+/// An album's menu, laid out like a track's: the tiles on top, then playing the album, Add to
+/// playlist, the queue and the link. `menus` holds the playlist submenu's state.
 pub(crate) fn album_menu(
     album: Album,
     playback: Entity<Playback>,
@@ -1099,22 +1112,28 @@ pub(crate) fn album_menu(
     sections(
         item_shell("album-context-menu", album_tiles(&album, cx)),
         vec![
-            open_item(
-                Destination::Album(album_id.text().into()),
-                "menu-go-to-album",
-                cx,
-            ),
+            vec![play_item(
+                "play-album",
+                "menu-play-album",
+                from.clone(),
+                playback.clone(),
+            )],
             add_to_playlist.into_iter().collect(),
-            radio_item(
-                RadioSeed::Album,
-                &album_id,
-                album.name.clone(),
-                &playback,
-                cx,
-            )
-            .into_iter()
-            .chain(collection_queue_items(from, playback, cx))
-            .collect(),
+            // a podcast starts no station
+            (!podcast)
+                .then(|| {
+                    radio_item(
+                        RadioSeed::Album,
+                        &album_id,
+                        album.name.clone(),
+                        &playback,
+                        cx,
+                    )
+                })
+                .flatten()
+                .into_iter()
+                .chain(collection_queue_items(from, playback, cx))
+                .collect(),
             vec![copy_link_item(
                 "copy-album-link",
                 MediaKind::Album,
@@ -1162,8 +1181,6 @@ pub(crate) fn artist_menu(
     let artist_id = artist.id.clone();
     let opened = artist_id.clone();
     let played = Origin::artist(artist_id.clone()).named(artist.name.clone());
-    let queued_from = played.clone();
-    let playing = playback.clone();
 
     let open = match opened_here {
         true => Vec::new(),
@@ -1178,13 +1195,12 @@ pub(crate) fn artist_menu(
         item_shell("artist-context-menu", artist_tiles(&artist, cx)),
         vec![
             open,
-            vec![
-                MenuItem::new("play-artist", t!("menu-play-artist"))
-                    .icon("icons/play.svg")
-                    .on_click(move |_, _, cx| {
-                        playing.update(cx, |playback, cx| playback.play_origin(played.clone(), cx));
-                    }),
-            ]
+            vec![play_item(
+                "play-artist",
+                "menu-play-artist",
+                played.clone(),
+                playback.clone(),
+            )]
             .into_iter()
             .chain(radio_item(
                 RadioSeed::Artist,
@@ -1193,7 +1209,7 @@ pub(crate) fn artist_menu(
                 &playback,
                 cx,
             ))
-            .chain(collection_queue_items(queued_from, playback, cx))
+            .chain(collection_queue_items(played, playback, cx))
             .collect(),
             vec![copy_link_item(
                 "copy-artist-link",
@@ -1236,8 +1252,8 @@ fn playlist_tiles(playlist: &Playlist, cx: &App) -> Vec<Tile> {
         .collect()
 }
 
-/// A playlist's menu: the tiles on top, then the playlist's page unless it is open already, the
-/// queue, the owner's edits and the link.
+/// A playlist's menu: the tiles on top, then playing the playlist, the queue, the owner's edits
+/// and the link.
 fn playlist_menu(
     playlist: Playlist,
     playback: Entity<Playback>,
@@ -1350,11 +1366,12 @@ fn playlist_menu(
     sections(
         item_shell("playlist-context-menu", tiles),
         vec![
-            open_item(
-                Destination::Playlist(id.text().into()),
-                "menu-go-to-playlist",
-                cx,
-            ),
+            vec![play_item(
+                "play-playlist",
+                "menu-play-playlist",
+                from.clone(),
+                playback.clone(),
+            )],
             radio
                 .into_iter()
                 .chain(collection_queue_items(from, playback, cx))
@@ -1374,15 +1391,20 @@ fn playlist_menu(
     )
 }
 
-/// The menu of the liked songs: their page unless it is open already, the queue and the pin.
+/// The menu of the liked songs: playing them, the queue and the pin.
 pub(crate) fn liked_menu(playback: Entity<Playback>, cx: &App) -> Menu {
     let pin = Pin::liked();
     let from = Origin::saved().named(pin.label());
 
     sections(
-        item_shell("liked-context-menu", vec![pin_tile(pin.clone(), cx)]),
+        item_shell("liked-context-menu", vec![pin_tile(pin, cx)]),
         vec![
-            open_item(Destination::from(&pin), "menu-go-to-playlist", cx),
+            vec![play_item(
+                "play-liked",
+                "menu-play-playlist",
+                from.clone(),
+                playback.clone(),
+            )],
             collection_queue_items(from, playback, cx),
         ],
     )
@@ -1474,7 +1496,7 @@ fn folder_menu(pin: &Pin, menus: &ItemMenu, cx: &App) -> Menu {
     sections(
         pin_shell("folder-context-menu", Some(pin.clone()), cx),
         vec![
-            open_item(Destination::from(pin), open_key(PinKind::Folder), cx),
+            open_item(Destination::from(pin), "menu-go-to-folder", cx),
             edits,
         ],
     )
@@ -1600,17 +1622,19 @@ fn sparse_menu(pin: &Pin, playback: Entity<Playback>, cx: &App) -> Menu {
     let destination = Destination::from(pin);
     let copied = Shelved::pinned(pin);
     let kind = media_kind(pin.kind);
-    let open = MenuItem::new("open-pin", i18n::lookup(open_key(pin.kind), None))
-        .icon(match pin.kind {
-            PinKind::Song => "icons/info.svg",
-            _ => OPEN_ICON,
-        })
-        .on_click(move |_, _, cx| navigate(destination.clone(), cx));
+    let open = open_key(pin.kind).map(|key| {
+        MenuItem::new("open-pin", i18n::lookup(key, None))
+            .icon(match pin.kind {
+                PinKind::Song => "icons/info.svg",
+                _ => OPEN_ICON,
+            })
+            .on_click(move |_, _, cx| navigate(destination.clone(), cx))
+    });
 
     sections(
         item_shell("pin-context-menu", vec![pin_tile(pin.clone(), cx)]),
         vec![
-            vec![open],
+            open.into_iter().collect(),
             transport_items(pin, playback, cx),
             vec![copy_link_item("copy-pin-link", kind, copied, cx)],
         ],
@@ -1618,16 +1642,14 @@ fn sparse_menu(pin: &Pin, playback: Entity<Playback>, cx: &App) -> Menu {
 }
 
 /// The Fluent key of the entry that opens a pin's page, worded the way the kind's full menu
-/// words it.
-fn open_key(kind: PinKind) -> &'static str {
+/// words it. An album or playlist menu plays it instead, so it has none.
+fn open_key(kind: PinKind) -> Option<&'static str> {
     match kind {
-        PinKind::Album => "menu-go-to-album",
-        PinKind::Playlist => "menu-go-to-playlist",
-        PinKind::Folder => "menu-go-to-folder",
-        PinKind::Artist => "menu-go-to-artist",
-        PinKind::Song => "menu-view-details",
-        PinKind::Liked => "menu-go-to-playlist",
-        PinKind::Station => "nav-radio",
+        PinKind::Album | PinKind::Playlist | PinKind::Liked => None,
+        PinKind::Folder => Some("menu-go-to-folder"),
+        PinKind::Artist => Some("menu-go-to-artist"),
+        PinKind::Song => Some("menu-view-details"),
+        PinKind::Station => Some("nav-radio"),
     }
 }
 
@@ -1684,24 +1706,19 @@ fn transport_items(pin: &Pin, playback: Entity<Playback>, cx: &App) -> Vec<MenuI
         PinKind::Artist => Some(RadioSeed::Artist),
         PinKind::Song | PinKind::Liked | PinKind::Station | PinKind::Folder => None,
     };
-    let mut items = match pin.kind {
-        PinKind::Song | PinKind::Artist => {
-            let playing = playback.clone();
-            let origin = played.clone();
-            let (label, icon) = match pin.kind {
-                PinKind::Song => ("menu-start-radio", "icons/radio.svg"),
-                _ => ("menu-play-artist", "icons/play.svg"),
-            };
-            vec![
-                MenuItem::new("play-pin", i18n::lookup(label, None))
-                    .icon(icon)
-                    .on_click(move |_, _, cx| {
-                        playing.update(cx, |playback, cx| playback.play_origin(origin.clone(), cx));
-                    }),
-            ]
-        }
-        _ => Vec::new(),
+    let play = match pin.kind {
+        PinKind::Song => Some(("menu-start-radio", "icons/radio.svg")),
+        PinKind::Artist => Some(("menu-play-artist", "icons/play.svg")),
+        PinKind::Album => Some(("menu-play-album", "icons/play.svg")),
+        PinKind::Playlist | PinKind::Liked => Some(("menu-play-playlist", "icons/play.svg")),
+        PinKind::Station | PinKind::Folder => None,
     };
+    let mut items: Vec<MenuItem> = play
+        .map(|(label, icon)| {
+            play_item("play-pin", label, played.clone(), playback.clone()).icon(icon)
+        })
+        .into_iter()
+        .collect();
     items.extend(seed.and_then(|seed| {
         radio_item(
             seed,
