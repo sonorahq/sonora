@@ -1,0 +1,78 @@
+ko: 1601/1664 translated (96%), 63 missing, 0 stale
+
+missing in ko (63)
+
+common.ftl (1)
+  account-view
+
+menus.ftl (4)
+  confirm-delete-comment
+  confirm-delete-comment-title
+  menu-repost
+  menu-unrepost
+
+pages.ftl (10)
+  artist-playlists
+  challenge-window-title
+  song-description
+  song-fan-plays
+  song-fans
+  song-fans-boards
+  song-fans-first
+  song-fans-first-caption
+  song-fans-top
+  song-fans-top-caption
+
+player.ftl (43)
+  comments-age-days
+  comments-age-hours
+  comments-age-minutes
+  comments-age-months
+  comments-age-weeks
+  comments-age-years
+  comments-artist
+  comments-closed
+  comments-count
+  comments-count-millions
+  comments-count-thousands
+  comments-delete
+  comments-empty
+  comments-failed
+  comments-like
+  comments-liked-by
+  comments-likes
+  comments-loading
+  comments-loading-replies
+  comments-nothing
+  comments-play-from
+  comments-post-failed
+  comments-replies
+  comments-replies-hide
+  comments-replies-more
+  comments-reply
+  comments-reply-cancel
+  comments-reply-hint
+  comments-replying
+  comments-repost
+  comments-reposts
+  comments-row
+  comments-row-at
+  comments-send
+  comments-title
+  comments-unlike
+  comments-unrepost
+  comments-unsupported
+  comments-write-hint
+  likers-more
+  likers-one
+  likers-two
+  lyrics-submitter
+
+settings.ftl (1)
+  settings-lyrics-provider-unison
+
+toasts.ftl (4)
+  toast-comment-delete-failed
+  toast-repost-failed
+  toast-repost-removed
+  toast-reposted
