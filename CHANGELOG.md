@@ -30,6 +30,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Instrumental breaks in synced lyrics show springy, breathing dots instead of notes.
 - Library playlists open instantly and update in the background.
 - Albums, artists and playlists open instantly when the pointer rested on their link first.
 - Settings live in a commented `settings.toml` holding only what you changed.
@@ -43,6 +44,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Better lyrics arriving mid-song fade in only the lines they change.
 - Search suggestions no longer offer artists whose page opens nothing.
 - The buttons on the Customize panels page sit centred in full rows instead of leaning to one side.
 - Notifications slide out from the player bar in every layout and keep clear of the fullscreen player's controls and the cover view's buttons.

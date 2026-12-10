@@ -11,7 +11,7 @@ use gpui::prelude::*;
 use gpui::accesskit::Role;
 use gpui::{
     Bounds, Div, FontWeight, Pixels, Point, ScrollHandle, SharedString, Size, SpringConfig,
-    Stateful, TextShadow, Window, div, ease_in_out, px, relative, size, svg,
+    Stateful, TextShadow, Window, div, ease_in_out, px, relative, size,
 };
 use music::{LyricsLane, LyricsLine, LyricsWord, Voice};
 use state::RomanizationScripts;
@@ -28,7 +28,7 @@ const HAZE: f32 = 0.45;
 const VEIL: f32 = 0.3;
 /// Below this a blur is not worth a layer of its own. The smallest `HAZE_STEP` falls under it,
 /// since a quarter of a pixel cannot be seen and every distinct blur costs a whole layer.
-const HAZE_LEAST: Pixels = px(0.3);
+pub(super) const HAZE_LEAST: Pixels = px(0.3);
 /// How wide the soft edge of the karaoke fill is, relative to the verse size.
 const REVEAL: f32 = 1.2;
 const ACTIVE_VERSE_GROWTH: Pixels = px(2.);
@@ -59,17 +59,17 @@ const GLOW_LONG: f32 = 1.2;
 /// How strong the glow of a syllable held `GLOW_LONG` is.
 const GLOW: f32 = 0.25;
 /// How soft that glow is, relative to the verse size.
-const GLOW_BLUR: f32 = 0.14;
+pub(super) const GLOW_BLUR: f32 = 0.14;
 /// The softest the glow gets however small the verse is, so the side panel's smaller text still
 /// shows a halo past the edges of its letters.
-const GLOW_BLUR_LEAST: Pixels = px(4.);
+pub(super) const GLOW_BLUR_LEAST: Pixels = px(4.);
 /// A syllable held this long, in seconds, brightens over the first half of its hold up to
 /// `GLOW_MOST`.
 const GLOW_LONGEST: f32 = 2.2;
-const GLOW_MOST: f32 = 0.35;
+pub(super) const GLOW_MOST: f32 = 0.35;
 /// How see-through a glowing letter turns at `GLOW_MOST`, so its glow shows through it the way
 /// it does in Apple Music while its outline stays sharp.
-const GLOW_SEE: f32 = 0.12;
+pub(super) const GLOW_SEE: f32 = 0.12;
 /// The finest step, in pixels, the font size of a swollen letter or of a verse growing into the
 /// lead moves by. Each step is drawn as text of its own, so a coarser step keeps fewer glyphs in
 /// the atlas.
@@ -827,7 +827,7 @@ fn rising(start: Duration, end: Duration, position: Duration) -> f32 {
 
 /// The opacity at `position` of the glow over a word sung from `start` to `end` whose longest
 /// syllable is `held`. Only a hold past `GLOW_SHORT` glows, and the glow fades once the word ends.
-fn glowing(start: Duration, end: Duration, held: Duration, position: Duration) -> f32 {
+pub(super) fn glowing(start: Duration, end: Duration, held: Duration, position: Duration) -> f32 {
     let secs = held.as_secs_f32();
     let weight = ((secs - GLOW_SHORT) / (GLOW_LONG - GLOW_SHORT)).clamp(0., 1.);
     if weight <= 0. || position < start {
@@ -1868,32 +1868,6 @@ pub(super) fn karaoke_tint(
 
 pub(super) fn background_line_singing(line: &LyricsLine, active: bool, position: Duration) -> bool {
     !active && position >= line.start && own_sung_end(line).is_some_and(|end| position < end)
-}
-
-pub(super) fn instrumental_row(progress: f32, past: bool, verse: Pixels, theme: &ui::Theme) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .py(verse * 0.45)
-        .children((0..3).map(|index| {
-            let note_progress = (progress * 3. - index as f32).clamp(0., 1.);
-            let tint = match past {
-                true => quiet(theme).opacity(PAST),
-                false => mix(quiet(theme).opacity(AHEAD), theme.primary, note_progress),
-            };
-            div()
-                .size(verse)
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    svg()
-                        .path(icons::path("icons/music-2.svg"))
-                        .size(verse)
-                        .text_color(tint),
-                )
-        }))
 }
 
 pub(super) fn wordless(key: &'static str, icon: &'static str) -> gpui::AnyElement {
