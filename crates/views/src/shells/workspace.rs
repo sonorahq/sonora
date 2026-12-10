@@ -3,8 +3,8 @@ use std::time::Duration;
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyView, App, Context, Div, Entity, FocusHandle, Pixels, Render, SpringConfig, StyleRefinement,
-    px,
+    AnyView, App, Context, Corners, Div, Entity, FocusHandle, Pixels, Render, SpringConfig,
+    StyleRefinement, px,
 };
 use gpui::{Window, deferred, div};
 use input::WORKSPACE_CONTEXT;
@@ -327,6 +327,15 @@ impl Render for Workspace {
             underlap,
             cx,
         );
+        // Under a translucent bar the row, the sheet and the sidebars reach the window's bottom
+        // corners, so each rounds the corner it meets.
+        let foot = crate::chrome::foot_radius(window, cx);
+        let at_edge = |shown: Pixels| match shown == Pixels::ZERO {
+            true => foot,
+            false => Pixels::ZERO,
+        };
+        let sheet_left = corners.bottom_left.max(at_edge(left + overlay_width));
+        let sheet_right = corners.bottom_right.max(at_edge(right));
         // A cached view is laid out from the style given here and its own root
         // style is never consulted, so it can only be cached while it is in the
         // flow at a width this knows: an overlaid sidebar places itself, and a
@@ -477,6 +486,7 @@ impl Render for Workspace {
                     // stacks the alpha of every fill laid over another, so there each sidebar and
                     // the sheet paint only their own part of it.
                     .when(!theme.transparent, |this| this.bg(theme.sidebar))
+                    .rounded_b(foot)
                     // The right sidebar comes after the sheet, so a blur on the page would find
                     // nothing painted beside its right edge yet and let the desktop through
                     // there. Its fill is laid first instead.
@@ -488,6 +498,7 @@ impl Render for Workspace {
                                 .bottom_0()
                                 .right_0()
                                 .w(right)
+                                .rounded_br(foot)
                                 .bg(theme.sidebar),
                         )
                     })
@@ -507,8 +518,8 @@ impl Render for Workspace {
                             .bg(theme.background)
                             .rounded_tl(corners.top_left)
                             .rounded_tr(corners.top_right)
-                            .rounded_bl(corners.bottom_left)
-                            .rounded_br(corners.bottom_right)
+                            .rounded_bl(sheet_left)
+                            .rounded_br(sheet_right)
                             .when(overlay, |this| this.overflow_hidden())
                             .when(covered, |this| this.hidden())
                             // A two-finger swipe across the page steps through its history,
@@ -567,7 +578,18 @@ impl Render for Workspace {
                                 // behind it rather than through it
                                 let ground = cx.theme().background;
                                 let band = bar_height * ISLAND_FADE;
-                                this.child(foot_fade(band, bar_height, ground, window, cx))
+                                this.child(foot_fade(
+                                    band,
+                                    bar_height,
+                                    ground,
+                                    Corners {
+                                        bottom_left: sheet_left,
+                                        bottom_right: sheet_right,
+                                        ..Corners::default()
+                                    },
+                                    window,
+                                    cx,
+                                ))
                             })
                             .child(self.swipe_cue.clone())
                             .child(sheet_frame(corners, edges, cx)),

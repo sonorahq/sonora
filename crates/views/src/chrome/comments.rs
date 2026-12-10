@@ -11,9 +11,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, Entity, EventEmitter, Focusable as _, FontWeight, ListAlignment,
-    ListOffset, ListState, Pixels, Render, SharedString, SpringConfig, StyleRefinement, Window,
-    div, list, px, svg,
+    AnyElement, App, Context, Corners, Entity, EventEmitter, Focusable as _, FontWeight,
+    ListAlignment, ListOffset, ListState, Pixels, Render, SharedString, SpringConfig,
+    StyleRefinement, Window, div, list, px, svg,
 };
 use i18n::t;
 use music::features::AccountPages;
@@ -1753,8 +1753,20 @@ impl Render for Pops {
         // them. Above it the blur eases in over as much again as the field's stretch.
         let floating = self.over(stack);
         let lead = self.zone.max(theme.metrics.row);
-        let band = (floating > Pixels::ZERO)
-            .then(|| foot_fade(floating + lead, floating, theme.sidebar, window, cx));
+        let band = (floating > Pixels::ZERO).then(|| {
+            let corners = Corners {
+                bottom_right: super::foot_radius(window, cx),
+                ..Corners::default()
+            };
+            foot_fade(
+                floating + lead,
+                floating,
+                theme.sidebar,
+                corners,
+                window,
+                cx,
+            )
+        });
         div().absolute().inset_0().children(band).child(
             div()
                 .id("comment-pops")
