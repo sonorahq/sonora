@@ -418,7 +418,10 @@ fn stroke(
 ) {
     let mut builder = PathBuilder::stroke(width);
     match outline {
-        None => trace(&mut builder, points),
+        None => {
+            builder = builder.with_capacity(points.len() * 3, points.len());
+            trace(&mut builder, points);
+        }
         Some(outline) => {
             let runs = cut_line(&flatten(points), outline);
             if runs.is_empty() {
@@ -449,6 +452,7 @@ fn fill(
     let mut builder = PathBuilder::fill();
     match outline {
         None => {
+            builder = builder.with_capacity(points.len() * 3 + 2, points.len() + 3);
             trace(&mut builder, points);
             builder.line_to(point(last.x, bottom));
             builder.line_to(point(first.x, bottom));
