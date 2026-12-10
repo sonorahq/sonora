@@ -159,6 +159,10 @@ pub struct Listening {
     /// one still being looked for, one this provider does not have, or one that failed to load.
     /// Playback is held for as long as it stands, so nothing here wanders off the session.
     stopped_for: Option<TrackId>,
+    /// `Playback::starts` when the hold on the session's song began, so the listener starting
+    /// another song here is told from this app holding playback. It is read only while
+    /// `stopped_for` stands, and set with it.
+    asked: u64,
     /// The song the listener was told the session plays and this app cannot, so they hear it
     /// once.
     told: Option<TrackId>,
@@ -223,6 +227,7 @@ impl Listening {
             matches: Matches::default(),
             finding: None,
             stopped_for: None,
+            asked: 0,
             told: None,
             cleaned: None,
             unplayable: HashSet::new(),
@@ -921,6 +926,18 @@ impl Listening {
         self.find(&state, cx);
         // the song as the session shares it, to hold what plays here against
         let wanted = state.track.as_ref().map(|carried| carried.track.clone());
+        // the listener hosting the session started another song here while the session's own was
+        // held back, so that song is what the session plays now, as any song the host moves on to
+        // is. Only the host can, so no member ever takes the others off a song they do have.
+        if self.took_over(cx) {
+            log::info!(
+                "listening {}: the host moved on from a song it cannot play",
+                self.tag()
+            );
+            self.stopped_for = None;
+            self.told = None;
+            return self.share_here("skip", cx);
+        }
         let state = match self.matches.localise(&state, &session, here) {
             Localised::Ready(local) => local,
             Localised::Pending(track) => {
@@ -976,6 +993,16 @@ impl Listening {
         self.apply(state, cx);
     }
 
+    /// Whether the listener hosting the session asked for another song here while the session's
+    /// own was held back. Starting a song counts and pressing play again does not, and whatever
+    /// this app starts by itself is counted in before the hold begins, so a song that failed to
+    /// load here is never read as the host moving on.
+    fn took_over(&self, cx: &App) -> bool {
+        self.stopped_for.is_some()
+            && self.room.as_ref().is_some_and(Room::hosting)
+            && self.playback.read(cx).starts() != self.asked
+    }
+
     /// Holds playback here while the session plays `track`, which cannot play here for now: one
     /// still being looked for, one this provider does not have, or one that failed to load. The
     /// hold stands until the session moves on, since nothing here is shared meanwhile: playback
@@ -993,6 +1020,7 @@ impl Listening {
                 track.name
             );
             self.stopped_for = Some(id);
+            self.asked = self.playback.read(cx).starts();
         }
         self.pause_here(cx);
     }
