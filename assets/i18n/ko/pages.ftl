@@ -1,6 +1,7 @@
 members-title = 멤버
 members-empty = 함께 듣는 사람을 보려면 세션을 시작하거나 참여하세요.
 members-picked = 현재 재생 중인 곡을 대기열에 추가함
+members-listens-on = { $name } ({ $service }에서 듣는 중)
 
 # login
 login-restoring = 저장된 세션 확인 중…
