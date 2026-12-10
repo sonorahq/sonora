@@ -1,8 +1,13 @@
+use std::time::{Duration, Instant};
+
 use gpui::{Context, Entity, Task};
 use music::PodcastChart;
 use music::features::PodcastCharts as ChartSource;
 
 use crate::{Io, Session, SessionEvent, Shelf, join};
+
+/// How long a failed read waits before a page showing the charts may ask again.
+const RETRY: Duration = Duration::from_secs(60);
 
 /// The podcast charts of the signed-in provider, read once when the Podcasts page first asks,
 /// so a listener can find shows they do not follow yet.
@@ -12,6 +17,8 @@ pub struct PodcastCharts {
     loading: Option<Task<()>>,
     /// Whether a read was made for this sign-in, so a failed one is not retried every frame.
     asked: bool,
+    /// When the last read failed, so a later page may try again after [`RETRY`].
+    failed: Option<Instant>,
 }
 
 impl PodcastCharts {
@@ -21,6 +28,7 @@ impl PodcastCharts {
                 this.charts.clear();
                 this.loading = None;
                 this.asked = false;
+                this.failed = None;
                 cx.notify();
             }
         })
@@ -30,6 +38,7 @@ impl PodcastCharts {
             charts: Vec::new(),
             loading: None,
             asked: false,
+            failed: None,
         }
     }
 
@@ -46,11 +55,13 @@ impl PodcastCharts {
             .has::<dyn ChartSource>()
     }
 
-    /// Reads the charts the first time a page shows them.
+    /// Reads the charts the first time a page shows them, and again a while after a failure.
     pub fn want(&mut self, cx: &mut Context<Self>) {
-        if self.asked {
+        let retry = self.failed.is_some_and(|failed| failed.elapsed() >= RETRY);
+        if self.asked && !retry {
             return;
         }
+        self.failed = None;
         let Some(source) = self
             .session
             .read(cx)
@@ -66,7 +77,10 @@ impl PodcastCharts {
             this.update(cx, |this, cx| {
                 match found {
                     Ok(charts) => this.charts = charts,
-                    Err(error) => log::warn!("podcast charts: {error:#}"),
+                    Err(error) => {
+                        log::warn!("podcast charts: {error:#}");
+                        this.failed = Some(Instant::now());
+                    }
                 }
                 cx.notify();
             })

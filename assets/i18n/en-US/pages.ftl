@@ -328,7 +328,7 @@ song-fan-plays = { $count ->
 
 show-about = About this podcast
 show-rating =
-    { $average } ★ ({ $count ->
+    { $whole }.{ $tenth } ★ ({ $count ->
         [one] { $count } rating
        *[other] { $count } ratings
     })

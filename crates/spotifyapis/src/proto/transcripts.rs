@@ -23,6 +23,7 @@ pub struct Transcript {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Section {
+    #[serde(deserialize_with = "null_default")]
     pub start_ms: i64,
     pub text: Option<SectionText>,
 }
@@ -46,7 +47,9 @@ pub struct Sentence {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Highlight {
+    #[serde(deserialize_with = "null_default")]
     pub num_chars: u32,
+    #[serde(deserialize_with = "null_default")]
     pub start_ms: i64,
 }
 

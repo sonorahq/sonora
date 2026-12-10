@@ -5,11 +5,17 @@ use std::rc::Rc;
 
 use gpui::accesskit::Role;
 use gpui::prelude::*;
-use gpui::{App, ElementId, Entity, FontWeight, Pixels, SharedString, Window, div};
+use gpui::{
+    App, ElementId, Entity, FontWeight, MouseButton, MouseDownEvent, Pixels, Point, SharedString,
+    Window, div,
+};
 use i18n::t;
 use music::{EpisodeProgress, Track};
 use state::Sonora;
-use ui::{ActiveTheme as _, Artwork, Button, Deck, Glowing as _, Label, TableState, Text, runtime};
+use ui::{
+    ActiveTheme as _, Artwork, Button, Deck, Glowing as _, Label, Listing as _, Popup, TableSource,
+    TableState, Text, runtime,
+};
 
 use crate::shared::hero::release_date_label;
 use crate::shared::tracks::{TrackSource, TrackTable as _};
@@ -26,6 +32,7 @@ const BAR_SHARE: f32 = 0.5;
 const BAR: Pixels = gpui::px(3.);
 
 type Press = Rc<dyn Fn(&mut App)>;
+type MenuPress = Rc<dyn Fn(Point<Pixels>, &mut Window, &mut App)>;
 
 /// Every episode the table keeps, in its order, drawn only while in view.
 #[derive(IntoElement)]
@@ -48,12 +55,28 @@ impl EpisodeList {
 }
 
 impl RenderOnce for EpisodeList {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let resumes = Sonora::global(cx).resumes.clone();
         cx.defer(move |cx| resumes.update(cx, |resumes, cx| resumes.want(cx)));
         let count = self.table.read(cx).delegate().row_count();
         let row = Self::row(cx);
         let table = self.table;
+        // the keys that walk and play a page's rows reach the episodes through their table
+        table.claim(cx);
+        // the row a menu was opened on, and where
+        let menu =
+            window.use_keyed_state("episodes-menu", cx, |_, _| None::<(Point<Pixels>, usize)>);
+        let popup = menu.read(cx).and_then(|(at, row)| {
+            let source = table.read(cx).delegate().source();
+            let open = source.context_menu(&[row], &[], cx)?;
+            let closed = menu.clone();
+            Some(Popup::new(at, open).on_close(move |_, _, cx| {
+                closed.update(cx, |menu, cx| {
+                    *menu = None;
+                    cx.notify();
+                });
+            }))
+        });
 
         div()
             .id("episodes")
@@ -63,12 +86,13 @@ impl RenderOnce for EpisodeList {
                 Deck::new("episodes-deck")
                     .rows(std::iter::repeat_n(row, count))
                     .draw(move |display, _, cx| {
-                        let (track, playing) = {
+                        let (track, playing, at, selected) = {
                             let state = table.read(cx);
                             let delegate = state.delegate();
                             let source = delegate.source();
                             let at = delegate.row(display);
-                            (source.at(at, cx), source.now_playing(at, cx))
+                            let selected = delegate.selected() == Some(at);
+                            (source.at(at, cx), source.now_playing(at, cx), at, selected)
                         };
                         let Some(track) = track else {
                             return div().into_any_element();
@@ -77,13 +101,28 @@ impl RenderOnce for EpisodeList {
                             .provider_id()
                             .and_then(|id| Sonora::global(cx).resumes.read(cx).progress(id, cx));
                         let pressed = table.clone();
+                        let opened = table.clone();
+                        let menu = menu.clone();
                         EpisodeRow::new(track, display, count)
                             .playing(playing)
+                            .selected(selected)
                             .progress(progress)
                             .on_play(move |cx| pressed.play_or_toggle(display, cx))
+                            .on_menu(move |position, _, cx| {
+                                opened
+                                    .read(cx)
+                                    .delegate()
+                                    .source()
+                                    .context_menu_will_open(&[at], cx);
+                                menu.update(cx, |menu, cx| {
+                                    *menu = Some((position, at));
+                                    cx.notify();
+                                });
+                            })
                             .into_any_element()
                     }),
             )
+            .children(popup)
     }
 }
 
@@ -95,8 +134,11 @@ pub(crate) struct EpisodeRow {
     size: usize,
     /// `Some(true)` while the episode plays, `Some(false)` while it is the paused one.
     playing: Option<bool>,
+    /// Whether the keyboard caret of the page stands on the episode.
+    selected: bool,
     progress: Option<EpisodeProgress>,
     on_play: Option<Press>,
+    on_menu: Option<MenuPress>,
 }
 
 impl EpisodeRow {
@@ -106,8 +148,10 @@ impl EpisodeRow {
             position,
             size,
             playing: None,
+            selected: false,
             progress: None,
             on_play: None,
+            on_menu: None,
         }
     }
 
@@ -124,6 +168,20 @@ impl EpisodeRow {
 
     pub(crate) fn on_play(mut self, on_play: impl Fn(&mut App) + 'static) -> Self {
         self.on_play = Some(Rc::new(on_play));
+        self
+    }
+
+    pub(crate) fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
+        self
+    }
+
+    /// Opens the episode's menu at the pointer on a right click.
+    pub(crate) fn on_menu(
+        mut self,
+        on_menu: impl Fn(Point<Pixels>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_menu = Some(Rc::new(on_menu));
         self
     }
 }
@@ -198,8 +256,19 @@ impl RenderOnce for EpisodeRow {
             .rounded(theme.radius)
             .cursor_pointer()
             .glow(theme.secondary, window, cx)
+            .when(self.selected, |this| this.bg(theme.secondary))
             .when_some(pressed, |this, press| {
                 this.on_click(move |_, _, cx| press(cx))
+            })
+            .when_some(self.on_menu, |this, open| {
+                this.on_mouse_down(
+                    MouseButton::Right,
+                    move |event: &MouseDownEvent, window, cx| {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        open(event.position, window, cx);
+                    },
+                )
             })
             .child(match wide {
                 Some(wide) => Artwork::new(Some(wide)).size(thumb * WIDE).wide(thumb),

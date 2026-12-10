@@ -35,7 +35,8 @@ impl LikeButton {
         Self {
             known: id.is_some(),
             saved: id.is_some_and(|id| library.saved(id)),
-            station: ListenMode::of(track).live(),
+            // an episode is not kept among the liked songs
+            station: ListenMode::of(track).live() || track.is_some_and(music::Track::is_episode),
             playback: playback.clone(),
             frosted: false,
         }

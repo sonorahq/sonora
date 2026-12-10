@@ -14,6 +14,8 @@ const TRACK: f32 = 0.5;
 const THUMB: f32 = 1.5;
 const HIT: f32 = 3.;
 const BUBBLE: f32 = 7.;
+/// How many bubble widths a bubble label may run to before it is cut short.
+const BUBBLE_WIDEST: f32 = 5.;
 /// How far the bubble stands off the track unless `lift` says otherwise.
 const LIFT: Pixels = px(12.);
 /// The width of the cut a mark makes across a horizontal track.
@@ -444,7 +446,15 @@ impl RenderOnce for Scrubber {
                                     .flex()
                                     .items_center()
                                     .child(
+                                        // a clock fits the bubble, and a longer label such as a
+                                        // chapter title stays on one line, cut where it would
+                                        // run too wide
                                         div()
+                                            .flex_none()
+                                            .max_w(bubble_width * BUBBLE_WIDEST)
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .text_ellipsis()
                                             .px_1p5()
                                             .rounded_md()
                                             .bg(popover)

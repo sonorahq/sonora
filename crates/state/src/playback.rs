@@ -3319,6 +3319,8 @@ impl Playback {
             None => (self.live_position(), self.shown_time(cx).1),
         };
         let target = match forward {
+            // a length the provider never gave bounds nothing
+            true if duration.is_zero() => at + by,
             true => (at + by).min(duration),
             false => at.saturating_sub(by),
         };

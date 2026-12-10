@@ -1379,12 +1379,18 @@ impl Render for LibraryView {
             Section::Podcasts => self.discover(window, cx),
             _ => None,
         };
-        // the shows followed get a heading of their own once charts stand under them
+        // with charts under them, the shows followed get a heading of their own, and a note
+        // that none are followed stays in their section rather than taking the page
+        let (note, vacant) = match discover.is_some() {
+            true => (None, note),
+            false => (note, None),
+        };
         let followed = discover.is_some().then(|| {
             div()
                 .px(inset)
                 .pb_4()
                 .child(PagedHead::new("podcasts-followed", t!("podcasts-followed")))
+                .children(vacant)
                 .into_any_element()
         });
         let content = match (self.section, mode) {

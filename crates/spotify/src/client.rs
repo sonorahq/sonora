@@ -132,6 +132,10 @@ impl MusicApi for SpotifyClient {
     }
 
     async fn set_track_saved(&self, track_id: &str, saved: bool) -> Result<()> {
+        anyhow::ensure!(
+            !podcasts::is_episode(track_id),
+            "an episode is not kept among the liked songs"
+        );
         collection::set_saved(
             &self.session,
             collection::COLLECTION,

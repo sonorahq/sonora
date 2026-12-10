@@ -29,6 +29,9 @@ impl Chapters {
     ) -> Self {
         cx.observe(&playback, |this, _, cx| this.follow(cx))
             .detach();
+        // a steered device moving to another episode reports through the position ticks
+        let ticks = playback.read(cx).ticks().clone();
+        cx.observe(&ticks, |this, _, cx| this.follow(cx)).detach();
         cx.subscribe(&session, |this, _, event, cx| {
             if matches!(event, SessionEvent::SignedOut) {
                 this.clear();
@@ -65,7 +68,7 @@ impl Chapters {
 
     /// The chapter playback is in, by index.
     pub fn current(&self, cx: &gpui::App) -> Option<usize> {
-        let at = self.playback.read(cx).live_position();
+        let at = self.playback.read(cx).shown_time(cx).0;
         self.chapters
             .iter()
             .rposition(|chapter| chapter.start <= at)
@@ -110,8 +113,8 @@ impl Chapters {
 
     /// Starts a lookup when the playing track changes to one whose provider marks chapters.
     fn follow(&mut self, cx: &mut Context<Self>) {
-        let playback = self.playback.read(cx);
-        let wanted = playback.track().and_then(|track| {
+        let shown = self.playback.read(cx).shown_track(cx);
+        let wanted = shown.as_ref().and_then(|track| {
             let id = track.id.as_ref()?;
             let features = self.session.read(cx).features_of(Shelf::of_track(id));
             let source = features.get::<dyn ChapterSource>()?;
@@ -144,7 +147,12 @@ impl Chapters {
                     }
                     None => None,
                 };
-                Ok((source.chapters(&requested).await?, description))
+                // the description stands on its own when the chapters cannot be read
+                let chapters = source.chapters(&requested).await.unwrap_or_else(|error| {
+                    log::warn!("chapters: {error:#}");
+                    Vec::new()
+                });
+                anyhow::Ok((chapters, description))
             }))
             .await;
             this.update(cx, |this, cx| {

@@ -257,10 +257,13 @@ impl RenderOnce for AboutShow {
         let opened = *open.read(cx);
         let description = rich(&self.about.description).0;
         let long = description.lines().count() > LINES || description.len() > SHORT;
+        // the locale's message writes the decimal mark, so the average goes in as its digits
         let rating = self.about.rating.map(|average| {
+            let tenths = (average * 10.).round() as u32;
             t!(
                 "show-rating",
-                average = format!("{average:.1}"),
+                whole = tenths / 10,
+                tenth = tenths % 10,
                 count = self.about.ratings
             )
         });

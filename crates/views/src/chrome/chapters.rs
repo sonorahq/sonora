@@ -61,12 +61,23 @@ impl Render for Chapters {
                 .text_color(theme.muted_foreground)
                 .child(text.to_owned())
         });
+        // a long description scrolls with the chapters, or alone where there are none
+        let scroll = div()
+            .id("chapters-scroll")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .children(description);
         if count == 0 {
-            return root.children(description).child(
-                Label::new(t!("chapters-empty"))
-                    .vacant()
-                    .spoken("chapters-empty")
-                    .flex_1(),
+            return root.child(
+                scroll.child(
+                    Label::new(t!("chapters-empty"))
+                        .vacant()
+                        .spoken("chapters-empty")
+                        .flex_1(),
+                ),
             );
         }
         let current = held.current(cx);
@@ -123,24 +134,16 @@ impl Render for Chapters {
         });
 
         root.child(
-            div()
-                .id("chapters-scroll")
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .children(description)
-                .child(
-                    div()
-                        .id("chapters-list")
-                        .role(Role::List)
-                        .aria_label(t!("chapters-title"))
-                        .flex()
-                        .flex_col()
-                        .p_2()
-                        .children(rows),
-                ),
+            scroll.child(
+                div()
+                    .id("chapters-list")
+                    .role(Role::List)
+                    .aria_label(t!("chapters-title"))
+                    .flex()
+                    .flex_col()
+                    .p_2()
+                    .children(rows),
+            ),
         )
     }
 }

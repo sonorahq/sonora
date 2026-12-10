@@ -284,7 +284,7 @@ releases-incomplete = No se pudieron cargar los lanzamientos de algunos artistas
 
 show-about = Acerca de este pódcast
 show-rating =
-    { $average } ★ ({ $count ->
+    { $whole },{ $tenth } ★ ({ $count ->
         [one] { $count } valoración
        *[other] { $count } valoraciones
     })

@@ -211,8 +211,12 @@ impl DetailView {
                 this.table.filter(FilterChange::Reset, cx);
                 this.restore_filters(cx);
             }
-            // a podcast is known as one only once its page arrives, and keeps its own order
-            this.restore_sorting(cx);
+            // a podcast is known as one only once its page arrives, and keeps its own order and
+            // filters
+            if this.restore_sorting(cx) {
+                this.table.filter(FilterChange::Reset, cx);
+                this.restore_filters(cx);
+            }
             this.retune(cx);
             this.rebuild(cx);
             cx.notify();
@@ -431,15 +435,17 @@ impl DetailView {
         }
     }
 
-    fn restore_sorting(&mut self, cx: &mut Context<Self>) {
+    /// Applies the order kept for the page, answering whether its key changed.
+    fn restore_sorting(&mut self, cx: &mut Context<Self>) -> bool {
         let key = self.sort_key(cx);
         if self.sorted.as_deref() == Some(key.as_str()) {
-            return;
+            return false;
         }
         self.sorted = Some(key.clone());
 
         let sorting = TableMemory::of(&key).sorting(&self.settings, cx);
         self.table.clone().set_sorting(sorting, cx);
+        true
     }
 
     fn persist(&mut self, cx: &mut Context<Self>) {

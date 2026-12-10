@@ -369,6 +369,8 @@ impl ItemMenu {
         };
         let count = tracks.len();
         let many = count > 1;
+        // episodes go to no playlist and start no station
+        let episodes = tracks.iter().any(Track::is_episode);
         let held: Vec<TrackId> = tracks.iter().filter_map(|track| track.id.clone()).collect();
         let imported = !held.is_empty() && held.iter().all(TrackId::is_local);
         let ids: Vec<TrackId> = match imported {
@@ -417,7 +419,7 @@ impl ItemMenu {
             .read(cx)
             .features_of(shelf)
             .has::<dyn Radio>();
-        let radio = (!many && stations).then(|| {
+        let radio = (!many && stations && !episodes).then(|| {
             let track = track.clone();
             MenuItem::new("song-radio", t!("menu-start-radio"))
                 .icon("icons/radio.svg")
@@ -524,7 +526,7 @@ impl ItemMenu {
             groups.push(trailing.into_iter().collect());
             return sections(pin_shell("track-context-menu", pinnable, cx), groups);
         }
-        let add_to_playlist = match ids.is_empty() {
+        let add_to_playlist = match ids.is_empty() || episodes {
             true => None,
             false => Some(
                 MenuItem::new(
@@ -828,6 +830,7 @@ fn track_tiles(
     let actionable = |pending: fn(&Library, &TrackId) -> bool| -> Vec<Track> {
         tracks
             .iter()
+            .filter(|track| !track.is_episode())
             .filter(|track| track.id.as_ref().is_some_and(|id| !pending(state, id)))
             .cloned()
             .collect()

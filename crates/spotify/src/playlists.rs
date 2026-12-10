@@ -127,6 +127,10 @@ pub async fn add_tracks(session: &Session, playlist_id: &str, track_ids: &[Strin
     if track_ids.is_empty() {
         return Ok(());
     }
+    anyhow::ensure!(
+        !track_ids.iter().any(|id| crate::podcasts::is_episode(id)),
+        "Spotify playlists here hold songs only"
+    );
     let items = track_ids.iter().map(|id| spotifyapis::id::track_uri(id));
     let body = playlist_v2::changes(None, [playlist_v2::append(items)]);
 

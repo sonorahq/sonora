@@ -30,6 +30,9 @@ pub struct Resumes {
     resumed: Option<String>,
     /// How many updates the playing episode has waited for its position to settle.
     waits: usize,
+    /// The episode seen playing from its beginning before its point was decided, so a slow
+    /// answer from the provider still moves it.
+    top: Option<String>,
 }
 
 impl Resumes {
@@ -40,6 +43,9 @@ impl Resumes {
     ) -> Self {
         cx.observe(&playback, |this, _, cx| this.follow(cx))
             .detach();
+        // plain position reports notify only the ticks, so listening goes on being kept
+        let ticks = playback.read(cx).ticks().clone();
+        cx.observe(&ticks, |this, _, cx| this.follow(cx)).detach();
         cx.subscribe(&session, |this, _, event, cx| {
             if matches!(event, SessionEvent::SignedOut | SessionEvent::SignedIn) {
                 this.points.clear();
@@ -60,6 +66,7 @@ impl Resumes {
             loaded: false,
             resumed: None,
             waits: 0,
+            top: None,
         }
     }
 
@@ -119,6 +126,7 @@ impl Resumes {
         let Some(track) = playback.track().filter(|track| track.is_episode()) else {
             self.resumed = None;
             self.waits = 0;
+            self.top = None;
             return;
         };
         let Some(id) = track.provider_id().map(str::to_owned) else {
@@ -129,6 +137,9 @@ impl Resumes {
         let total = track.duration;
         let playing = *playback.state() == PlaybackState::Playing;
         if self.resumed.as_deref() != Some(id.as_str()) {
+            if playing && at < LEAD {
+                self.top = Some(id.clone());
+            }
             if !self.asked {
                 self.want(cx);
             }
@@ -148,18 +159,20 @@ impl Resumes {
                 }
                 _ => None,
             };
+            let top = self.top.as_deref() == Some(id.as_str());
             match kept {
-                // starting from the top, so it moves to where it was left
-                Some(kept) if at < LEAD => {
+                // the player already went back there itself
+                Some(kept) if at.abs_diff(kept) <= LEAD => self.resumed = Some(id.clone()),
+                // started from the top, so it moves to where it was left
+                Some(kept) if top || at < LEAD => {
                     log::debug!("resumes: moving {id} to {kept:?}");
                     self.resumed = Some(id);
                     self.waits = 0;
+                    self.top = None;
                     self.playback
                         .update(cx, |playback, cx| playback.seek(kept, cx));
                     return;
                 }
-                // the player already went back there itself
-                Some(kept) if at.abs_diff(kept) <= LEAD => self.resumed = Some(id.clone()),
                 // the position may still belong to the track before, so this waits a few
                 // updates for it to settle, and then takes it as where the listener chose
                 Some(_) if self.waits < SETTLE => {
@@ -170,6 +183,7 @@ impl Resumes {
                 None => self.resumed = Some(id.clone()),
             }
             self.waits = 0;
+            self.top = None;
         }
         if at < LEAD {
             return;
