@@ -3484,7 +3484,10 @@ impl Library {
                     if this.epochs[shelf.slot()] == epoch {
                         this.note_local_add(&added, snapshot, cx);
                     } else {
-                        // The write succeeded, but only the current client can reconcile it.
+                        // The write succeeded, but only the current client can reconcile it. A
+                        // membership read begun before the rescan would land old rows, so drop it.
+                        this.reading.remove(&added);
+                        this.contents.remove(&added);
                         this.refresh(shelf, cx);
                     }
                     cx.emit(LibraryEvent::PlaylistChanged(added));
