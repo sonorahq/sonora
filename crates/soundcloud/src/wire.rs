@@ -351,6 +351,32 @@ pub(crate) const TRACK_RELEASE: &str = "soundcloud:tracks:";
 /// carries is the release's title. Opening it finds the set, or the track as a single.
 pub(crate) const TRACK_ALBUM: &str = "soundcloud:track-album:";
 
+/// What names an artist a track credits by name alone, in place of a user's id, since a track
+/// links no one but its uploader. Opening it finds the user who goes by that name.
+pub(crate) const CREDITED_ARTIST: &str = "soundcloud:credited-artist:";
+
+/// The name a [`CREDITED_ARTIST`] id stands for, or `None` for a user's own id.
+pub(crate) fn credited_name(id: &str) -> Option<&str> {
+    id.strip_prefix(CREDITED_ARTIST)
+}
+
+/// The id of the user a search for `name` found going by that name, as their username or the
+/// address of their profile spells it. Of several, the one most people follow, since fan and
+/// re-upload accounts take the names of the artists they copy.
+pub(crate) fn credited_user(found: &Value, name: &str) -> Option<String> {
+    rows(found)
+        .iter()
+        .rev()
+        .filter(|user| {
+            [text(user, "username"), text(user, "permalink")]
+                .into_iter()
+                .flatten()
+                .any(|own| same_name(own, name))
+        })
+        .max_by_key(|user| user["followers_count"].as_u64().unwrap_or(0))
+        .and_then(|user| id(&user["id"]))
+}
+
 /// The title of the release the publisher says `track` came out on.
 pub(crate) fn album_title(track: &Value) -> Option<&str> {
     shown(&track["publisher_metadata"], "album_title")
@@ -596,7 +622,8 @@ pub(crate) fn writers(track: &Value) -> Vec<Credit> {
 /// their profile spells it, links to their page under their username, the name the page shows.
 /// So does a lone name that is not, as on a re-upload or a label's upload, since that page is
 /// where the song lives, but under the credited name and as the uploader's channel, which search
-/// never offers as an artist. The rest have no page SoundCloud names.
+/// never offers as an artist. The rest link to their name, which their page is found by once it
+/// opens.
 fn credits(credited: &str, user: &Value) -> Vec<ArtistRef> {
     let uploader = credit(user);
     let permalink = text(user, "permalink").unwrap_or_default();
@@ -619,14 +646,14 @@ fn credits(credited: &str, user: &Value) -> Vec<ArtistRef> {
                     ..own.clone()
                 };
             }
-            let id = uploader
+            let channel = uploader
                 .as_ref()
                 .filter(|_| lone)
                 .and_then(|uploader| uploader.id.clone());
             ArtistRef {
+                channel: channel.is_some(),
+                id: channel.or_else(|| Some(ItemId::provider(format!("{CREDITED_ARTIST}{name}")))),
                 name,
-                channel: id.is_some(),
-                id,
             }
         })
         .collect();
@@ -690,4 +717,32 @@ fn same_name(left: &str, right: &str) -> bool {
     };
     let (left, right) = (plain(left), plain(right));
     !left.is_empty() && left == right
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_name_beside_the_uploader_links_to_its_lookup() {
+        let user = json!({"id": 7, "username": "mikano", "permalink": "mikano"});
+        let refs = credits("mikano, seraphdive", &user);
+        assert_eq!(refs[0].id, Some(ItemId::provider("7")));
+        let second = refs[1].id.as_ref().map(ItemId::as_str);
+        assert_eq!(second.and_then(credited_name), Some("seraphdive"));
+        assert!(!refs[1].channel);
+    }
+
+    #[test]
+    fn a_credited_name_finds_its_most_followed_namesake() {
+        let found = json!({"collection": [
+            {"id": 1, "username": "seraphdive fan", "followers_count": 900},
+            {"id": 2, "username": "Seraphdive", "followers_count": 40},
+            {"id": 3, "username": "sd", "permalink": "seraphdive", "followers_count": 300},
+        ]});
+        assert_eq!(credited_user(&found, "seraphdive").as_deref(), Some("3"));
+        assert_eq!(credited_user(&found, "nobody"), None);
+    }
 }
