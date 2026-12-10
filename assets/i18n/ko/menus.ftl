@@ -23,7 +23,6 @@ menu-downloading = 다운로드 중입니다. 중지하려면 클릭
 menu-start-radio = 라디오 시작
 menu-go-to-album = 앨범으로 이동
 menu-go-to-artist = 아티스트로 이동
-menu-go-to-playlist = 플레이리스트로 이동
 menu-go-to-folder = 폴더로 이동
 menu-move-to-folder = 폴더로 이동
 menu-folder-top = 폴더 없음
